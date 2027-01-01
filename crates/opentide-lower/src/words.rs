@@ -72,7 +72,7 @@ words! {
     Clock: Time "time", Arrived "arrived";
     DatePart: Year "year", Month "month", Day "day", Hour "hour", Minute "minute", Second "second", Weekday "weekday", Yearday "yearday";
     Depends: Args "args", Group "group", Table "table", Outside "outside";
-    Dialect: Re2 "re2", Pcre "pcre", Java "java", Lucene "lucene", Rust "rust", Oniguruma "oniguruma";
+    Dialect: Re2 "re2", Pcre "pcre", Java "java", Lucene "lucene", Rust "rust", Oniguruma "oniguruma", Kusto "kusto";
     Dir: Asc "asc", Desc "desc";
     DropKeep: Drop "drop", Keep "keep";
     Edge: Stays "stays", Splits "splits";

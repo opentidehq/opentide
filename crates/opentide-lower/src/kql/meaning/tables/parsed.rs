@@ -15,7 +15,7 @@
 //!
 //! # Known differences
 //!
-//! - `kind=regex`: what RE2 captures of each row is the box of `parse` here.
+//! - `kind=regex`: what Kusto captures of each row is the box of `parse` here.
 //! - What Kusto refuses is given rows here: a pattern with no column, two columns or `*`s in
 //!   a row, an empty text behind a column, and `parse-where` with `kind=relaxed`.
 //!
