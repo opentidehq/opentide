@@ -287,6 +287,7 @@ pub(super) open spec fn stands_at(v: Value, what: Value) -> Value {
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_index(e: Env, v: Value, what: Value)
     requires
         !(v is Str),

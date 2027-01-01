@@ -1,5 +1,5 @@
 //! What the nodes of `!match()` give is what the pages say of it, over a file by
-//! one key in exact mode.
+//! one key or several in exact mode.
 //!
 //! What is proved: the events that no row of the file meets, by the text of
 //! their field ([`unmatched`]), are what `match_table_not` asks of the file's
@@ -17,9 +17,13 @@ use opentide_semantics::value::{Record, Text, Value, column, one, value_at};
 use opentide_semantics::words::Case as Folding;
 
 #[cfg(verus_keep_ghost)]
+use super::keyed_all::meets_all;
+#[cfg(verus_keep_ghost)]
 use super::keyed_test::cell_of;
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
+#[cfg(verus_keep_ghost)]
+use super::stages::joins::meets_cell;
 #[cfg(verus_keep_ghost)]
 use super::stages::joins::{
     Include, Lookup, Mode, enriched, file_row, found, match_event, match_table, match_table_not,
@@ -38,9 +42,67 @@ use crate::told::plans::Ground;
 
 verus! {
 
-/// Whether no row of the file meets the event's field.
-pub open spec fn unmatched(file: Seq<Record>, column: Text, field: Text, e: Event) -> bool {
-    !has_meeting(file.map_values(|r: Record| stored(r)), column, e(field))
+/// What the event has in each field.
+pub open spec fn had(fields: Seq<Text>, e: Event) -> Seq<Value> {
+    fields.map_values(|f: Text| e(f))
+}
+
+/// Whether no row of the file meets the event's fields, each in its column.
+pub open spec fn unmatched(
+    file: Seq<Record>,
+    columns: Seq<Text>,
+    fields: Seq<Text>,
+    e: Event,
+) -> bool {
+    !has_meeting(file.map_values(|r: Record| stored(r)), columns, had(fields, e))
+}
+
+/// A row of the file meets an event as its cells meet what the event has.
+proof fn lemma_row_met(q: Asked, file: Seq<Record>, t: Lookup, e: Event, j: int)
+    requires
+        t.fields.len() == t.columns.len(),
+        t.mode is Exact,
+        !t.ignore_case,
+        forall|k: int| 0 <= k < t.columns.len() ==> (#[trigger] t.columns[k]).len() > 0,
+        forall|i: int, n: Text|
+            0 <= i < file.len() ==> one_string(#[trigger] value_at(stored(#[trigger] file[i]), n)),
+        0 <= j < file.len(),
+    ensures
+        row_meets(q, t, e, file_row(file[j])) == meets_all(
+            had(t.fields, e),
+            t.columns,
+            stored(file[j]),
+        ),
+{
+    let vs = had(t.fields, e);
+    let row = file_row(file[j]);
+    assert forall|n: Text| one_string(#[trigger] value_at(stored(file[j]), n)) by {}
+    assert forall|k: int| 0 <= k < t.columns.len() implies row(#[trigger] t.columns[k]) == cell_of(
+        stored(file[j]),
+        t.columns[k],
+    ) by {
+        lemma_cell(file[j], t.columns[k]);
+    }
+    if row_meets(q, t, e, row) {
+        assert forall|k: int| 0 <= k < t.columns.len() implies meets(
+            #[trigger] vs[k],
+            t.columns[k],
+            stored(file[j]),
+        ) by {
+            let f = t.fields[k];
+            assert(vs[k] == e(f));
+        }
+    }
+    if meets_all(vs, t.columns, stored(file[j])) {
+        assert forall|k: int| 0 <= k < t.fields.len() implies meets_cell(
+            t.mode,
+            Folding::Exact,
+            e(#[trigger] t.fields[k]),
+            row(t.columns[k]),
+        ) by {
+            assert(meets(vs[k], t.columns[k], stored(file[j])));
+        }
+    }
 }
 
 /// A cell of one string each is read from a row as its column is.
@@ -124,15 +186,16 @@ pub proof fn lemma_unmatched_said(
     before: Events,
     file: Seq<Record>,
     t: Lookup,
-    field: Text,
-    name: Text,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
 )
     requires
-        t.fields == seq![field],
-        t.columns == seq![name],
+        t.fields == fields,
+        t.columns == columns,
+        fields.len() == columns.len(),
         t.mode is Exact,
         !t.ignore_case,
-        name.len() > 0,
+        forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
         forall|i: int, n: Text|
             0 <= i < file.len() ==> one_string(#[trigger] value_at(stored(#[trigger] file[i]), n)),
     ensures
@@ -141,11 +204,11 @@ pub proof fn lemma_unmatched_said(
             before,
             file.map_values(|r: Record| file_row(r)),
             t,
-            before.filter(|e: Event| unmatched(file, name, field, e)),
+            before.filter(|e: Event| unmatched(file, columns, fields, e)),
         ),
 {
     let rows = file.map_values(|r: Record| file_row(r));
-    let keep = |e: Event| unmatched(file, name, field, e);
+    let keep = |e: Event| unmatched(file, columns, fields, e);
     let made = Seq::new(
         before.len(),
         |i: int|
@@ -160,19 +223,18 @@ pub proof fn lemma_unmatched_said(
         (exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]))
             <==> !#[trigger] keep(e) by {
         assert forall|j: int| 0 <= j < file.len() implies row_meets(q, t, e, #[trigger] rows[j])
-            == meets(e(field), name, held[j]) by {
-            assert forall|n: Text| one_string(#[trigger] value_at(stored(file[j]), n)) by {}
-            lemma_cell(file[j], name);
-            assert(t.fields[0] == field && t.columns[0] == name);
+            == meets_all(had(fields, e), columns, held[j]) by {
             assert(rows[j] == file_row(file[j]));
+            lemma_row_met(q, file, t, e, j);
         }
         if !keep(e) {
-            let k = choose|k: int| 0 <= k < held.len() && meets(e(field), name, #[trigger] held[k]);
+            let k = choose|k: int|
+                0 <= k < held.len() && meets_all(had(fields, e), columns, #[trigger] held[k]);
             assert(row_meets(q, t, e, rows[k]));
         }
         if exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]) {
             let j = choose|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]);
-            assert(meets(e(field), name, held[j]));
+            assert(meets_all(had(fields, e), columns, held[j]));
         }
     }
     lemma_each_or_none(before, keep, made);
@@ -195,16 +257,17 @@ pub proof fn lemma_unmatched_stage(
     before: Events,
     file: Text,
     t: Lookup,
-    field: Text,
-    name: Text,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
     into: Text,
 )
     requires
-        t.fields == seq![field],
-        t.columns == seq![name],
+        t.fields == fields,
+        t.columns == columns,
+        fields.len() == columns.len(),
         t.mode is Exact,
         !t.ignore_case,
-        name.len() > 0,
+        forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
         forall|i: int, n: Text|
             0 <= i < (g.env.references)(file).len() ==> one_string(
                 #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), n),
@@ -213,11 +276,11 @@ pub proof fn lemma_unmatched_stage(
         looked_up(file_rows(file), t, false, into, true)(
             g,
             before,
-            before.filter(|e: Event| unmatched((g.env.references)(file), name, field, e)),
+            before.filter(|e: Event| unmatched((g.env.references)(file), columns, fields, e)),
         ),
 {
     let rows = (g.env.references)(file).map_values(|r: Record| file_row(r));
-    lemma_unmatched_said(rows_asked(g), before, (g.env.references)(file), t, field, name);
+    lemma_unmatched_said(rows_asked(g), before, (g.env.references)(file), t, fields, columns);
     assert(file_rows(file)(g, rows));
 }
 
@@ -314,19 +377,20 @@ pub proof fn lemma_matched_stage(
     before: Events,
     file: Text,
     t: Lookup,
-    field: Text,
-    name: Text,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
     into: Text,
 )
     requires
-        t.fields == seq![field],
-        t.columns == seq![name],
+        t.fields == fields,
+        t.columns == columns,
+        fields.len() == columns.len(),
         t.mode is Exact,
         !t.ignore_case,
         t.include matches Include::Only(names) && names.len() == 0,
         t.nrows == 1,
         t.strict,
-        name.len() > 0,
+        forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
         forall|i: int, n: Text|
             0 <= i < (g.env.references)(file).len() ==> one_string(
                 #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), n),
@@ -335,13 +399,13 @@ pub proof fn lemma_matched_stage(
         looked_up(file_rows(file), t, false, into, false)(
             g,
             before,
-            before.filter(|e: Event| !unmatched((g.env.references)(file), name, field, e)),
+            before.filter(|e: Event| !unmatched((g.env.references)(file), columns, fields, e)),
         ),
 {
     let q = rows_asked(g);
     let file_of = (g.env.references)(file);
     let rows = file_of.map_values(|r: Record| file_row(r));
-    let keep = |e: Event| !unmatched(file_of, name, field, e);
+    let keep = |e: Event| !unmatched(file_of, columns, fields, e);
     let made = Seq::new(
         before.len(),
         |i: int|
@@ -356,19 +420,18 @@ pub proof fn lemma_matched_stage(
         (exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]))
             <==> #[trigger] keep(e) by {
         assert forall|j: int| 0 <= j < file_of.len() implies row_meets(q, t, e, #[trigger] rows[j])
-            == meets(e(field), name, held[j]) by {
-            assert forall|n: Text| one_string(#[trigger] value_at(stored(file_of[j]), n)) by {}
-            lemma_cell(file_of[j], name);
-            assert(t.fields[0] == field && t.columns[0] == name);
+            == meets_all(had(fields, e), columns, held[j]) by {
             assert(rows[j] == file_row(file_of[j]));
+            lemma_row_met(q, file_of, t, e, j);
         }
         if keep(e) {
-            let k = choose|k: int| 0 <= k < held.len() && meets(e(field), name, #[trigger] held[k]);
+            let k = choose|k: int|
+                0 <= k < held.len() && meets_all(had(fields, e), columns, #[trigger] held[k]);
             assert(row_meets(q, t, e, rows[k]));
         }
         if exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]) {
             let j = choose|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]);
-            assert(meets(e(field), name, held[j]));
+            assert(meets_all(had(fields, e), columns, held[j]));
         }
     }
     lemma_each_or_none(before, keep, made);

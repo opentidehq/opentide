@@ -45,6 +45,7 @@ pub open spec fn same_parts(w: World, v: World, of: Parts) -> bool {
     forall|i: int| 0 <= i < of.len() ==> same_part(w, v, (#[trigger] of[i]).0)
 }
 
+/// Two lots of parts are the same everywhere together exactly when each lot is.
 pub broadcast proof fn same_and(w: World, v: World, a: Parts, b: Parts)
     ensures
         #[trigger] same_parts(w, v, a + b) <==> same_parts(w, v, a) && same_parts(w, v, b),
@@ -60,6 +61,7 @@ pub broadcast proof fn same_and(w: World, v: World, a: Parts, b: Parts)
     }
 }
 
+/// Where the parts of all the lists are the same everywhere, so are those of each list.
 pub proof fn same_flat(w: World, v: World, of: Seq<Parts>)
     requires
         same_parts(w, v, of.flatten()),

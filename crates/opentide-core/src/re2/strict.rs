@@ -909,7 +909,7 @@ fn push_flag(v: &mut Vec<char>, c: char) {
     proof_decl! { let ghost was = v@; }
     v.push(c);
     proof! {
-        assert forall|m: int| 0 <= m < v@.len() implies flag_char(v@[m]) by {
+        assert forall|m: int| 0 <= m < v@.len() implies flag_char(#[trigger] v@[m]) by {
             if m < was.len() {
                 assert(v@[m] == was[m]);
             }
@@ -963,7 +963,7 @@ fn set_aside(pending: &mut Vec<char>, from: &[char]) {
         proof_decl! { let ghost was = pending@; }
         pending.push(from[k]);
         proof! {
-            assert forall|m: int| 0 <= m < pending@.len() implies flag_char(pending@[m]) by {
+            assert forall|m: int| 0 <= m < pending@.len() implies flag_char(#[trigger] pending@[m]) by {
                 if m < was.len() {
                     assert(pending@[m] == was[m]);
                 } else {
@@ -1929,7 +1929,7 @@ pub open spec fn renders_strict(piece: Seq<char>, out: Seq<char>) -> bool {
 
 /// The characters of the groups `(?i)`, `(?-s)`: text the strict reader writes late.
 pub open spec fn flag_text(s: Seq<char>) -> bool {
-    forall|k: int| 0 <= k < s.len() ==> flag_char(s[k])
+    forall|k: int| 0 <= k < s.len() ==> flag_char(#[trigger] s[k])
 }
 
 /// `v` as a literal of the normalised pattern the strict reader writes: an ASCII letter or
@@ -2255,7 +2255,7 @@ proof fn lemma_flush(chars: Seq<char>, i: int, out: Seq<char>, post: Seq<char>)
                 assert(os[k] + post =~= o + (p0 + post));
                 assert(flag_text(p0.add(post))) by {
                     assert forall|m: int| 0 <= m < p0.add(post).len() implies flag_char(
-                        p0.add(post)[m],
+                        #[trigger] p0.add(post)[m],
                     ) by {
                         if m < p0.len() {
                             assert(p0.add(post)[m] == p0[m]);

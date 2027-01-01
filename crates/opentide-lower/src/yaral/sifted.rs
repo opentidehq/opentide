@@ -611,8 +611,48 @@ proof fn lemma_group_rows(
     (input, at.part(0))
 }
 
+/// The first of the columns set one after the other are told as all of them are.
+proof fn lemma_few_told(
+    w: World,
+    columns: Seq<(String, Term)>,
+    s: Scope,
+    row: Record,
+    values: Seq<Value>,
+    b: int,
+)
+    requires
+        0 <= b < columns.len(),
+        turned_told(w, columns, s, row, values),
+    ensures
+        turned_told(w, columns.take(b), s, row, values.take(b)),
+{
+    let (few, of) = (columns.take(b), values.take(b));
+    assert(turned_told(w, columns, s, row, values));
+    let all = pairs_with(columns, values);
+    let some = pairs_with(few, of);
+    assert forall|i: int, c: int|
+        #![trigger few[i], some.take(c)]
+        0 <= c <= i < few.len() && (forall|d: int|
+            c <= d < i ==> !#[trigger] reads_name(few[i].1.formal(), few[d].0@)) implies worth(
+        w,
+        few[i].1,
+        Scope { row: over(row, some.take(c)), ..s },
+        of[i],
+    ) by {
+        assert(some.take(c) =~= all.take(c));
+        assert(columns[i] == few[i]);
+        assert forall|d: int| c <= d < i implies !#[trigger] reads_name(
+            columns[i].1.formal(),
+            columns[d].0@,
+        ) by {
+            assert(few[d] == columns[d]);
+        }
+    }
+}
+
 /// Each row of a plan with some columns set one after the other: it has them all, each with
 /// the value that its term has where what it reads is set.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_turned_rows(
     w: World,
     j: formal::Json,
@@ -660,30 +700,7 @@ pub(super) proof fn lemma_turned_rows(
             row,
             first(row),
         ) by {
-            assert(turned_told(w, columns, s, row, values(row)));
-            let all = pairs_with(columns, values(row));
-            let some = pairs_with(few, first(row));
-            assert forall|i: int, c: int|
-                #![trigger few[i], some.take(c)]
-                0 <= c <= i < few.len() && (forall|d: int|
-                    c <= d < i ==> !#[trigger] reads_name(
-                        few[i].1.formal(),
-                        few[d].0@,
-                    )) implies worth(
-                w,
-                few[i].1,
-                Scope { row: over(row, some.take(c)), ..s },
-                first(row)[i],
-            ) by {
-                assert(some.take(c) =~= all.take(c));
-                assert(columns[i] == few[i]);
-                assert forall|d: int| c <= d < i implies !#[trigger] reads_name(
-                    columns[i].1.formal(),
-                    columns[d].0@,
-                ) by {
-                    assert(few[d] == columns[d]);
-                }
-            }
+            lemma_few_told(w, columns, s, row, values(row), b);
         }
         // The rows that the last `map` reads.
         let half = |row: Record|

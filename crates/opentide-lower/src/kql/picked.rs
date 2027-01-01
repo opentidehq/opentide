@@ -13,9 +13,9 @@ use vstd::prelude::*;
 use super::extended::item_value;
 use super::grouped::{all_differ, key_name};
 use super::meaning::tables::grouped::{
-    aggregate_at, aggregates_of, arg_star, better, gives_the_row, in_a_group, is_grouping, keys_at,
-    keys_of, of_as_many, rows_at, rows_of, shown_alike, shown_as, shows_alike, stop_of, summaries,
-    summary_names, summary_of, summary_row,
+    aggregate_at, aggregates_of, arg_star, better, gives_the_row, in_a_group, is_grouping,
+    is_internal, keys_at, keys_of, of_as_many, rows_at, rows_of, shown_alike, shown_as,
+    shows_alike, stop_of, summaries, summary_names, summary_of, summary_row,
 };
 use super::meaning::tables::{cell, on_row};
 use super::meaning::{Asked, Tabled, found};
@@ -258,6 +258,28 @@ pub(in crate::kql) open spec fn picks_at(
         &&& one(cell(t, row, by.last())) == cell(t, row, by.last())
         &&& key(cell(t, row, by.last())) is Missing <==> cell(t, row, by.last()) is Missing
         &&& cell(t, row, by.last()) matches Value::Real(bits) ==> is_finite(bits)
+    }
+}
+
+/// Whether no column is one of the engine's own, which `*` leaves out.
+pub(in crate::kql) open spec fn none_internal(columns: Seq<(Text, Type)>) -> bool {
+    forall|i: int| 0 <= i < columns.len() ==> !is_internal((#[trigger] columns[i]).0)
+}
+
+/// A table whose names a module has as they are has no such column.
+pub(in crate::kql) proof fn lemma_as_they_are(columns: Seq<(Text, Type)>)
+    requires
+        forall|i: int|
+            0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0,
+    ensures
+        none_internal(columns),
+{
+    assert forall|i: int| 0 <= i < columns.len() implies !is_internal(
+        (#[trigger] columns[i]).0,
+    ) by {
+        let name = columns[i].0;
+        assert(doubled(name) == name);
+        assert((seq!['$'] + name).len() == name.len() + 1);
     }
 }
 
@@ -572,6 +594,38 @@ proof fn lemma_shown_columns(q: Asked, t: Tabled, s: Stage)
     }
 }
 
+/// Of all that is shown of its parts, rows are what a `summarize` that takes a row whole gives.
+#[verifier::spinoff_prover]
+proof fn lemma_summary_is(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    rows: Seq<Record>,
+    names: Seq<Text>,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+    out: Seq<Record>,
+)
+    requires
+        s.is is Summarize,
+        keys_at(q, t, s, rows, ks),
+        stop_of(ks.flatten()) is None,
+        is_grouping(ks, keys_of(s).len() > 0, groups),
+        ks.len() == rows.len(),
+        xs.len() == groups.len(),
+        vs.len() == groups.len(),
+        all_given(q, t, s, rows, groups, xs, vs),
+        stop_of(vs.flatten()) is None,
+        gives_the_row(aggregates_of(s)),
+        shown_alike(shown_as(q, t, s), out, rows_of(names, keys_of(s).len(), ks, groups, vs)),
+    ensures
+        summary_of(q, t, s, rows, names, ks, groups, xs, vs, Ok(out)),
+{
+    reveal(all_given);
+}
+
 /// What a `summarize` that takes a row whole gives, of all that is shown of its parts.
 #[verifier::spinoff_prover]
 proof fn lemma_summaries_are(
@@ -601,9 +655,13 @@ proof fn lemma_summaries_are(
     ensures
         summaries(q, t, s, names)(rows)(Ok(out)),
 {
-    reveal(all_given);
+    hide(summary_of);
+    hide(all_given);
+    hide(shown_alike);
+    hide(is_grouping);
+    hide(keys_at);
+    lemma_summary_is(q, t, s, rows, names, ks, groups, xs, vs, out);
     assert(of_as_many(rows, ks, groups, xs, vs));
-    assert(summary_of(q, t, s, rows, names, ks, groups, xs, vs, Ok(out)));
 }
 
 /// The rows made of the groups show what their picked rows do.

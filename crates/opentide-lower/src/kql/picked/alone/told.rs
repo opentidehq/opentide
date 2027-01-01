@@ -640,7 +640,11 @@ proof fn lemma_alone_arg_type(q: Asked, t: Tabled, a: Argument, x: Text, ty: Typ
             None => false,
         },
     ensures
-        a matches Argument::Of(e) && type_of(on_row(q, t, Seq::empty()), e) == ty,
+        match a {
+            Argument::Of(e) => type_of(on_row(q, t, Seq::empty()), e) == ty,
+            Argument::Named(_, Some(e), _) => type_of(on_row(q, t, Seq::empty()), e) == ty,
+            _ => false,
+        },
 {
 }
 

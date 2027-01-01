@@ -4476,3 +4476,123 @@ fn a_clean_filter_from_the_environment_is_applied() {
     write(&root, "rules/a.yaml", "abd\n");
     assert_eq!(differing(&root, &env, &folder), ["rules/a.yaml"]);
 }
+
+const UNREADABLE_HEAD: &str = "HEAD names no commit that can be read";
+
+/// Two commits of a rule, so that HEAD and its parent are there to lose.
+fn two_commits(args: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, args);
+    write(&root, "objects/rules/r.yaml", "a: 1\n");
+    commit(&root, "a");
+    write(&root, "objects/rules/r.yaml", "a: 2\n");
+    commit(&root, "b");
+    (dir, root)
+}
+
+/// What every read of the changes answers on the checkout at `root`.
+fn reads_of(root: &Path, pairs: &[(&str, &str)]) -> Vec<GitError> {
+    let map: HashMap<String, String> = pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let env = move |name: &str| map.get(name).cloned();
+    let os = |_: &str| None::<std::ffi::OsString>;
+    let folders = [root.join("objects/rules")];
+    vec![
+        git::changed_paths(root, root, &env, DiffSource::LastCommit).unwrap_err(),
+        git::changed_paths(root, root, &env, git::diff_source(&env)).unwrap_err(),
+        git::changed_through_head(root, root, &env, Some("HEAD")).unwrap_err(),
+        git::folder_history(root, &env, "objects/rules", 0).unwrap_err(),
+        git::changed_in_folders(root, &os, &folders, &|_| true).unwrap_err(),
+    ]
+}
+
+#[test]
+fn a_head_commit_that_cannot_be_read_is_not_an_unborn_branch() {
+    let (_dir, root) = two_commits(&["init", "-q", "-b", "main"]);
+    let objects = root.join(".git/objects");
+    std::fs::remove_dir_all(&objects).unwrap();
+    std::fs::create_dir(&objects).unwrap();
+    let github = [("GITHUB_ACTIONS", "true"), ("GITHUB_SHA", "0")];
+    for pairs in [&[][..], &github[..]] {
+        for error in reads_of(&root, pairs) {
+            assert_eq!(error, GitError::Failed(UNREADABLE_HEAD.into()));
+        }
+    }
+    let env = |_: &str| None::<String>;
+    assert_eq!(git::no_commits_warning(&root, &env, "x"), None);
+}
+
+#[test]
+fn a_branch_with_no_commit_still_reads_as_one() {
+    let (_dir, root) = two_commits(&["init", "-q", "-b", "main"]);
+    git_cmd(&root, &["checkout", "-q", "--orphan", "fresh"]);
+    let env = |_: &str| None::<String>;
+    assert!(changed(&root, &[]).unwrap().is_empty());
+    assert!(git::no_commits_warning(&root, &env, "x").is_some());
+    assert_eq!(
+        git::folder_history(&root, &env, "objects/rules", 0),
+        Ok(None)
+    );
+}
+
+/// The refusal of a repository in a format that is not read, for the reads
+/// that fail and those that only find nothing.
+fn refused_format(root: &Path, format: &str) {
+    for error in reads_of(root, &[]) {
+        let message = error.message();
+        assert!(message.contains(format), "{message}");
+        assert!(message.contains(&root.display().to_string()), "{message}");
+        assert!(message.contains("--all"), "{message}");
+    }
+    let env = |_: &str| None::<String>;
+    assert_eq!(git::no_commits_warning(root, &env, "x"), None);
+    // `doctor` still sees the checkout.
+    let os = |_: &str| None::<std::ffi::OsString>;
+    assert!(git::checkout(root, &os).is_some());
+}
+
+#[test]
+fn a_sha256_repository_is_refused() {
+    let (_dir, root) = two_commits(&["init", "-q", "-b", "main", "--object-format=sha256"]);
+    refused_format(&root, "SHA-256");
+}
+
+#[test]
+fn a_reftable_repository_is_refused() {
+    // Written by hand: the installed git may be too old to make one.
+    let (_dir, root) = two_commits(&["init", "-q", "-b", "main"]);
+    let git_dir = root.join(".git");
+    std::fs::remove_dir_all(git_dir.join("refs")).unwrap();
+    std::fs::create_dir_all(git_dir.join("refs")).unwrap();
+    std::fs::write(
+        git_dir.join("refs/heads"),
+        "this repository uses the reftable format\n",
+    )
+    .unwrap();
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+    let config = git_dir.join("config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = text.replace("repositoryformatversion = 0", "repositoryformatversion = 1");
+    std::fs::write(
+        &config,
+        format!("{text}[extensions]\n\trefStorage = reftable\n"),
+    )
+    .unwrap();
+    refused_format(&root, "reftable");
+}
+
+#[test]
+fn the_formats_git_writes_by_default_are_read() {
+    let (_dir, root) = two_commits(&["init", "-q", "-b", "main"]);
+    let config = root.join(".git/config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!("{text}[extensions]\n\trefStorage = files\n\tobjectFormat = sha1\n"),
+    )
+    .unwrap();
+    assert_eq!(changed(&root, &[]).unwrap(), ["objects/rules/r.yaml"]);
+}

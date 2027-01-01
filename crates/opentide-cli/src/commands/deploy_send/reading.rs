@@ -59,7 +59,7 @@ pub(super) fn strategies(
             None,
         )));
     }
-    if args.strategies.is_empty() {
+    if strategy::names_none(&args.strategies) {
         return Err(Box::new(usage(
             opentide_compile::dry_run::STRATEGY_REQUIRED,
             code::USAGE_MISSING_OPTION,

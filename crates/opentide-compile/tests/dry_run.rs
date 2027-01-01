@@ -357,6 +357,11 @@ fn usage_failures_name_the_option() {
         UsageCode::MissingOption
     );
     assert_eq!(missing.usage.unwrap().code.as_str(), "usage_missing_option");
+    for none in [&[""][..], &[","], &["", " , "]] {
+        let usage = run(&ws, all(none), &[]).usage.unwrap();
+        assert_eq!(usage.code, UsageCode::MissingOption, "{none:?}");
+    }
+    assert!(run(&ws, all(&["", "PREVIEW,"]), &[]).usage.is_none());
     let typo = run(&ws, all(&["PREVEW"]), &[]);
     let usage = typo.usage.unwrap();
     assert_eq!(usage.code.as_str(), "usage_invalid_choice");

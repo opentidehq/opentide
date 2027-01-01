@@ -18,15 +18,15 @@ use crate::kql::grouped::all_differ;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::grouped::arg_star;
+use crate::kql::meaning::tables::grouped::{arg_star, is_internal};
 #[cfg(verus_keep_ghost)]
 use crate::kql::narrowed::read;
 #[cfg(verus_keep_ghost)]
 use crate::kql::picked::alone::{is_keep_all, makes_picked_all};
 #[cfg(verus_keep_ghost)]
 use crate::kql::picked::{
-    Shown, argument_column, column_said, greatest_of, key_column, named_in, pick_of, picked_by,
-    picked_columns, picks_rows, shown_by, shown_of, taken_by,
+    Shown, argument_column, column_said, greatest_of, key_column, named_in, none_internal, pick_of,
+    picked_by, picked_columns, picks_rows, shown_by, shown_of, taken_by,
 };
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Expr, Gives, Item, Says, Stage};
@@ -74,7 +74,8 @@ pub(in crate::kql) open spec fn per_of(made: Seq<(Term, Type)>, shown: Shown) ->
 }
 
 /// Whether the table is closed, its names all differ, each column picked by is in it, and the
-/// one compared has a type that Kusto orders: it refuses a `guid`.
+/// one compared has a type that Kusto orders: it refuses a `guid`. With a `*`, whether no column
+/// is one that it leaves out.
 pub(in crate::kql) open spec fn can_pick(
     open: bool,
     columns: Seq<(Seq<char>, Type)>,
@@ -82,6 +83,7 @@ pub(in crate::kql) open spec fn can_pick(
     shown: Shown,
 ) -> bool {
     &&& !open
+    &&& shown.names is None ==> none_internal(columns)
     &&& forall|i: int|
         0 <= i < named_in(shown).len() ==> found(columns, #[trigger] named_in(shown)[i]) is Some
     &&& all_differ(columns.map_values(|c: (Seq<char>, Type)| c.0))
@@ -460,6 +462,30 @@ pub(super) fn said<'a>(
     Some((greatest, values, by, star, ordered))
 }
 
+/// Whether some column is one of the engine's own, which `*` leaves out.
+#[verus_spec(r =>
+    ensures
+        r == !none_internal(known(columns@)),
+)]
+fn any_internal(columns: &[(String, Type)]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            forall|j: int| 0 <= j < i ==> !is_internal((#[trigger] known(columns@)[j]).0),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        let name = columns[i].0.as_str();
+        proof! { assert(known(columns@)[i as int].0 == name@); }
+        if name.unicode_len() > 0 && name.get_char(0) == '$' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether the walk here takes a `summarize` of this table: it picks a row of each group by
 /// a column, and the keys are columns.
 #[verus_spec(r =>
@@ -481,7 +507,7 @@ pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
             && can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
 )]
 pub(super) fn can_take(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
-    let Some((_, values, by, _, ordered)) = said(keys, aggs) else {
+    let Some((_, values, by, star, ordered)) = said(keys, aggs) else {
         return false;
     };
     proof_decl! {
@@ -513,7 +539,7 @@ pub(super) fn can_take(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    if !differ(&names) {
+    if !differ(&names) || (star && any_internal(&table.columns)) {
         return false;
     }
     let mut n = 0;
