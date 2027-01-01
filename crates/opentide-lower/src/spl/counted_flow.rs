@@ -44,7 +44,7 @@ use super::flows::{
 use super::held::{Whole, is_flat};
 use super::meaning::stages::rows::{at as at_name, field_of};
 use super::meaning::stages::statistics::{
-    Asked, Function, How, Of, cells_of, grouped, names_of, read_of, texts_in, values_of,
+    Asked, Function, How, Of, cells_of, grouped, held_in, names_of, read_of, texts_in, values_of,
 };
 use super::meaning::stages::{Flow, Searched, on_row};
 use super::meaning::{self, Layout, On, can_hold, column_of, known_of, place_of};
@@ -1044,7 +1044,179 @@ pub(in crate::spl) open spec fn groups_of(
                 asks,
                 How { all: false, once: false, chart: false },
                 after,
-            ) && are_shaped(by, asks, after.rows)
+            ) && are_shaped(by, asks, after.rows) && (by.len() > 0 ==> are_steady(
+                asks_of(g, of),
+                cols,
+                asks,
+                before.rows,
+                after.rows,
+            ))
+}
+
+/// Whether each of some rows has one whole number where an aggregate reads.
+pub(in crate::spl) open spec fn every_has(
+    s: Searched,
+    cols: Layout,
+    rows: Seq<Record>,
+    of: Of,
+    x: int,
+) -> bool {
+    forall|i: int|
+        0 <= i < rows.len() ==> values_of(read_of(s, cols, #[trigger] rows[i], of)) == seq![
+            Value::Int(x),
+        ]
+}
+
+/// Whether the greatest of one whole number in every row is that.
+pub(in crate::spl) open spec fn are_steady(
+    s: Searched,
+    cols: Layout,
+    asks: Seq<Asked>,
+    before: Seq<Record>,
+    rows: Seq<Record>,
+) -> bool {
+    forall|i: int, j: int, x: int|
+        #![trigger rows[i], every_has(s, cols, before, asks[j].of, x)]
+        0 <= i < rows.len() && 0 <= j < asks.len() && asks[j].function is Greatest && every_has(
+            s,
+            cols,
+            before,
+            asks[j].of,
+            x,
+        ) ==> at_name(rows[i], column_of(asks[j].name)) == Value::Int(x)
+}
+
+/// What is read of such rows.
+pub(in crate::spl) proof fn lemma_every_held(
+    s: Searched,
+    cols: Layout,
+    rows: Seq<Record>,
+    of: Of,
+    x: int,
+)
+    requires
+        every_has(s, cols, rows, of, x),
+    ensures
+        held_in(s, cols, rows, of).len() == rows.len(),
+        forall|i: int|
+            0 <= i < rows.len() ==> #[trigger] held_in(s, cols, rows, of)[i] == Value::Int(x),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let front = rows.drop_last();
+        assert forall|i: int| 0 <= i < front.len() implies values_of(
+            read_of(s, cols, #[trigger] front[i], of),
+        ) == seq![Value::Int(x)] by {
+            assert(front[i] == rows[i]);
+        }
+        lemma_every_held(s, cols, front, of, x);
+        assert(rows.last() == rows[rows.len() - 1]);
+    }
+}
+
+/// The rows of a group have it where every row does.
+#[verifier::spinoff_prover]
+proof fn lemma_some_have(
+    s: Searched,
+    cols: Layout,
+    before: Seq<Record>,
+    rows: Tuples,
+    members: Seq<int>,
+    of: Of,
+    x: int,
+)
+    requires
+        before.to_multiset() == rows_in_turn(rows).to_multiset(),
+        every_has(s, cols, before, of, x),
+        forall|k: int| 0 <= k < members.len() ==> 0 <= #[trigger] members[k] < rows.len(),
+    ensures
+        every_has(s, cols, rows_at(rows, members), of, x),
+{
+    hide(read_of);
+    hide(values_of);
+    let (table, some) = (rows_in_turn(rows), rows_at(rows, members));
+    table.to_multiset_ensures();
+    before.to_multiset_ensures();
+    assert forall|k: int| 0 <= k < some.len() implies values_of(
+        read_of(s, cols, #[trigger] some[k], of),
+    ) == seq![Value::Int(x)] by {
+        let at = members[k];
+        assert(table[at] == some[k]);
+        assert(table.contains(some[k]));
+        assert(table.to_multiset().count(some[k]) > 0);
+        assert(before.contains(some[k]));
+        let n = choose|n: int| 0 <= n < before.len() && before[n] == some[k];
+        assert(before[n] == some[k]);
+    }
+}
+
+/// The rows of the node are so.
+#[verifier::spinoff_prover]
+proof fn lemma_steady(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    before: Seq<Record>,
+    rows: Tuples,
+    values: spec_fn(Record) -> Seq<Value>,
+    groups: Seq<Group>,
+    out: Tuples,
+    found: Seq<int>,
+)
+    requires
+        by.len() > 0,
+        groups_so(rows, by.len(), values, groups),
+        before.to_multiset() == rows_in_turn(rows).to_multiset(),
+        are_out(s, cols, by, asks, rows, groups, rows_in_turn(out)),
+        is_order(found, out.len()),
+    ensures
+        are_steady(s, cols, asks, before, crate::told::arranged::arranged(out, found)),
+{
+    hide(is_plain_row);
+    hide(held_in);
+    hide(read_of);
+    hide(values_of);
+    hide(every_has);
+    hide(groups_so);
+    hide(meaning::stages::statistics::gives);
+    hide(well);
+    let all = crate::told::arranged::arranged(out, found);
+    let table = rows_in_turn(rows);
+    assert forall|i: int, j: int, x: int|
+        #![trigger all[i], every_has(s, cols, before, asks[j].of, x)]
+        0 <= i < all.len() && 0 <= j < asks.len() && asks[j].function is Greatest && every_has(
+            s,
+            cols,
+            before,
+            asks[j].of,
+            x,
+        ) implies at_name(all[i], column_of(asks[j].name)) == Value::Int(x) by {
+        let g = found[i];
+        let row = rows_in_turn(out)[g];
+        assert(row == all[i]);
+        assert(has_said(s, cols, by, asks, rows, groups[g], row));
+        let said = choose|said: Seq<Value>|
+            is_row_of_group(s, cols, by, asks, rows, groups[g], row, said);
+        assert(asks_told(s, cols, asks)(j, rows, groups[g].rows, said[j]));
+        let of = asks[j].of;
+        let some = rows_at(rows, groups[g].rows);
+        assert(groups[g].rows.len() > 0 && forall|k: int|
+            0 <= k < groups[g].rows.len() ==> 0 <= #[trigger] groups[g].rows[k] < rows.len()) by {
+            reveal(groups_so);
+            crate::told::repeated::lemma_rows_within(
+                crate::told::repeated::ways_of(rows, values),
+                rows.len(),
+                opentide_semantics::keys::as_keys(groups[g].values),
+            );
+        }
+        lemma_some_have(s, cols, before, rows, groups[g].rows, of, x);
+        lemma_every_held(s, cols, some, of, x);
+        let held = held_in(s, cols, some, of);
+        assert(held.contains(said[j]));
+        assert(said[j] == Value::Int(x));
+        lemma_reads_itself(row, column_of(asks[j].name));
+    }
 }
 
 /// Whether the keys of some rows are texts, and what counts a whole number.
@@ -1421,6 +1593,10 @@ proof fn lemma_groups_flowing(
             new,
         );
         lemma_shaped(s, cols, by, asks, rows, groups, out, found);
+        if by.len() > 0 {
+            let values = keys_read(s, cols, by);
+            lemma_steady(s, cols, by, asks, before.rows, rows, values, groups, out, found);
+        }
     }
 }
 
