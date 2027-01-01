@@ -21381,6 +21381,31 @@
   ]
  },
  {
+  "name": "selectLast alone is the value of the latest event that has the field, and over no events it is one empty row where such an aggregate gives a row",
+  "query": "n=absent | selectLast(h)",
+  "covers": [
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"; https://library.humio.com/crowdstrike-query-language/functions-stats.html gives the empty row of several such aggregates. Whether one alone gives a row over no events no page says, so the case takes the reading that it does",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "h": "only"
+    }
+   }
+  ],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 0
+   }
+  }
+ },
+ {
   "name": "selectLast goes by the time the query set",
   "query": "@timestamp := n | selectLast([h])",
   "covers": [

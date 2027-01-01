@@ -356,7 +356,7 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
             seq![field@],
         ) && only(args_of(*call), call.stray, seq!["fields"@]),
 )]
-fn latest_asked(call: &Call) -> Option<String> {
+pub(super) fn latest_asked(call: &Call) -> Option<String> {
     let parameters = ["fields"];
     if call.stray || !each_once(call, &parameters) {
         return None;
