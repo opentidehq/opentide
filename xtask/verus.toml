@@ -345,6 +345,7 @@ opentide-lower = [
     "yaral::needs",
     "yaral::ordinary",
     "yaral::partly",
+    "yaral::returned",
     "yaral::rule_asked",
     "yaral::ruled",
     "yaral::started",

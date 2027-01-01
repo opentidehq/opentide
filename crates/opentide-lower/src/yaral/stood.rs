@@ -1304,7 +1304,7 @@ pub(super) open spec fn handed_all(
 }
 
 /// The premise of the theorems of `linked` and `by_window`, from the lines.
-proof fn lemma_all_stood(
+pub(super) proof fn lemma_all_stood(
     l: Lowering,
     events: Events,
     window: Option<Window>,
@@ -1644,7 +1644,7 @@ pub(super) open spec fn sorts_query(
 /// lines that assign a placeholder. This is what [`lemma_sorted_lines`] asks.
 pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query, r: Events)
     requires
-        are_sorted(l, is, query.events@, r),
+        are_sorted(l, is, query.events@, query.condition@, r),
         plain_lines(query),
         one_each(l, query),
     ensures
@@ -1663,7 +1663,7 @@ pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query,
         used: Seq<bool>,
         had: Events,
     | #[trigger]
-        sorted_from(l, mid, is, query.events@, lines, used, had, r);
+        sorted_from(l, mid, is, query.events@, query.condition@, lines, used, had, r);
     let at = lemma_sorted_query(l, mid, is, query, lines, used, had, r);
     assert(sorts_query(query, lines, at, used));
 }
@@ -1680,7 +1680,7 @@ pub(super) proof fn lemma_sorted_query(
     r: Events,
 ) -> (at: Seq<int>)
     requires
-        sorted_from(l, mid, is, query.events@, lines, used, had, r),
+        sorted_from(l, mid, is, query.events@, query.condition@, lines, used, had, r),
         plain_lines(query),
         one_each(l, query),
     ensures

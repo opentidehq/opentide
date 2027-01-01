@@ -62,6 +62,8 @@ use super::plain::{Sort, SortKey, Stage};
 use super::staged::{given, in_reach, reached, stage_said};
 use super::stages::natural;
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::table::reads;
 use super::table::{Kind, Running, Table};
 #[cfg(verus_keep_ghost)]
@@ -525,6 +527,8 @@ pub(in crate::spl) proof fn lemma_sorts(
 // unproved(pending #5244)
 #[verus_verify(external_body)]
 fn other_keys(item: &SortKey, table: &Table) -> Option<Vec<Term>> {
+    #[cfg(test)]
+    super::untold::note("sort by", "a field of no known kind");
     let read = table.read(&item.name);
     let kind = table.column(&item.name).kind;
     let how = item.how.as_deref().unwrap_or("auto");
@@ -628,7 +632,7 @@ pub(super) fn sort_keys(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok((to, _)) => forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
+            Ok((to, _)) => (forall|me: Lowering| #[trigger] carries(me, table, me, to)) && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
                 of.does == Does::Sort(*sort) ==> stage_said(me, table, me, to, *of, first),
             Err(from) => from == table && !told_sort(cols_of(table), *of, *sort),
         },
@@ -666,6 +670,9 @@ pub(super) fn sorted(
     };
     if n == 0 {
         proof! {
+            assert forall|me: Lowering| #[trigger] carries(me, from, me, table) by {
+                super::stopped::lemma_carries_placed(me, from, table);
+            }
             assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, table, *of, first)]
                 of.does == Does::Sort(*sort) implies stage_said(me, from, me, table, *of, first) by {
                 if told_sort(cols_of(from), *of, *sort) {
@@ -694,6 +701,17 @@ pub(super) fn sorted(
         }
         assert(keeps(to.plan.formal(), from.plan.formal(), n as nat, none, MissingKey::Drop, by)) by {
             assert(super::firsts::counts(most, n as nat) && super::table::runs_by(said, by));
+        }
+        let fields = start + seq![("order"@, said)];
+        reveal_strlit("node");
+        reveal_strlit("input");
+        reveal_strlit("n");
+        reveal_strlit("per");
+        reveal_strlit("order");
+        assert("node"@.len() == 4 && "input"@.len() == 5 && "n"@.len() == 1 && "per"@.len() == 3 && "order"@[0] == 'o' && "order"@.len() == 5 && "input"@[0] == 'i');
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, to) by {
+            lemma_goes_on_itself(me);
+            super::stopped::lemma_carries_first(me, from, me, to, fields);
         }
         assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, to, *of, first)]
             of.does == Does::Sort(*sort) implies stage_said(me, from, me, to, *of, first) by {
