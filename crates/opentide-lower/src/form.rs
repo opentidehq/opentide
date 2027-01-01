@@ -2928,6 +2928,20 @@ impl Plan {
         r
     }
 
+    /// Each row with new columns, and without some of those it had.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@))]),
+    )]
+    pub fn remapped(self, set: Vec<(String, Term)>, drop: Vec<String>) -> Self {
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@))], each(drop@)); }
+        let map = self.map(set);
+        let r = map.with("drop", names(drop));
+        proof! { assert(of + seq![("drop"@, more)] =~= seq![of[0], of[1], ("drop"@, more)]); }
+        r
+    }
+
     /// Each row without some of its columns.
     #[must_use]
     #[verus_spec(r =>
