@@ -80,7 +80,7 @@ pub(super) open spec fn each_is(rows: Table, is: spec_fn(Tuple) -> bool) -> bool
 }
 
 /// Some rows that each stand for something do so together.
-proof fn lemma_some_along<B>(rows: Table, is: spec_fn(Tuple, B) -> bool) -> (ys: Seq<B>)
+pub(super) proof fn lemma_some_along<B>(rows: Table, is: spec_fn(Tuple, B) -> bool) -> (ys: Seq<B>)
     requires
         each_is(rows, |t: Tuple| exists|b: B| #[trigger] is(t, b)),
     ensures
@@ -124,8 +124,12 @@ proof fn lemma_met_spread(a: Table, b: Table, passes: spec_fn(Record, Record) ->
 }
 
 /// Each row of a join is one of the left with one of the right that it goes with.
-proof fn lemma_met_from(a: Table, b: Table, passes: spec_fn(Record, Record) -> bool, n: int) -> (at:
-    (int, int))
+pub(super) proof fn lemma_met_from(
+    a: Table,
+    b: Table,
+    passes: spec_fn(Record, Record) -> bool,
+    n: int,
+) -> (at: (int, int))
     requires
         0 <= n < met(a, b, passes, Clash::Left).len(),
     ensures
@@ -190,7 +194,7 @@ proof fn lemma_turned_filter(
 
 /// The rows of a join of which a test holds, where it holds of two rows as one if one test does
 /// of the left and one of the right, are the join of the rows of which those hold.
-proof fn lemma_met_filter(
+pub(super) proof fn lemma_met_filter(
     a: Table,
     b: Table,
     passes: spec_fn(Record, Record) -> bool,
@@ -591,7 +595,7 @@ pub(super) open spec fn all_start(feds: Seq<Fed>, panes: Seq<Option<Lie>>, start
 }
 
 /// A row that a join takes of an input with windows has the start of its own.
-proof fn lemma_pane_start(f: Fed, l: Lie, start: int, u: Tuple, b: Bound)
+pub(super) proof fn lemma_pane_start(f: Fed, l: Lie, start: int, u: Tuple, b: Bound)
     requires
         paned_row(f, Some(l), start, u, b),
         has_own(f.reads.input.source),
@@ -1264,10 +1268,43 @@ proof fn lemma_start_known(
         starts_some(ctx, asked, value_at(t.row, above(input_at(l, chain, k), "$ws"@))),
 {
     hide(reached);
+    let p = lemma_reached_joint(w, links, s, all_panes(feds, panes), links.len() as int, t);
+    lemma_start_picked(l, chain, window, w, s, ctx, asked, lie, links, feds, panes, t, p, k);
+}
+
+/// The same of a row that is that of some picks.
+pub(super) proof fn lemma_start_picked(
+    l: Lowering,
+    chain: Chained,
+    window: Window,
+    w: World,
+    s: Scope,
+    ctx: MeansCtx,
+    asked: Matched,
+    lie: Lie,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    t: Tuple,
+    p: Picks,
+    k: int,
+)
+    requires
+        paned_right(l, chain, window, w, s, ctx, asked, lie, links, feds, panes),
+        links.len() == chain.len(),
+        vars_of(links).no_duplicates(),
+        named_apart(inputs_at(l, chain)),
+        rows_apart(inputs_at(l, chain), all_panes(feds, panes)),
+        joint(vars_of(links), all_panes(feds, panes), links.len() as int)(t, p),
+        0 <= k < links.len(),
+        variables(ctx.query).contains(links[k].var),
+        panes[k] is Some,
+    ensures
+        starts_some(ctx, asked, value_at(t.row, above(input_at(l, chain, k), "$ws"@))),
+{
     let all = all_panes(feds, panes);
     let vars = vars_of(links);
     let n = links.len() as int;
-    let p = lemma_reached_joint(w, links, s, all, n, t);
     let rows = lemma_joint_rows(inputs_at(l, chain), vars, all, n, t, p);
     assert(row_of_pick(vars, all, rows, p, k));
     let b = p[vars[k]];
@@ -1285,7 +1322,7 @@ proof fn lemma_start_known(
 }
 
 /// A row of the joins is in a window if any one of its events is.
-proof fn lemma_start_whole(
+pub(super) proof fn lemma_start_whole(
     l: Lowering,
     events: Events,
     window: Window,
@@ -1361,7 +1398,7 @@ proof fn lemma_start_whole(
 }
 
 /// The rows of one window are those of the inputs there, whose `$ws` is its start.
-proof fn lemma_one_told(
+pub(super) proof fn lemma_one_told(
     l: Lowering,
     events: Events,
     window: Window,
@@ -1612,7 +1649,7 @@ pub(super) proof fn lemma_links_inside(
 }
 
 /// A row of the joins is in a window where the row of each input is.
-proof fn lemma_all_inside(
+pub(super) proof fn lemma_all_inside(
     l: Lowering,
     chain: Chained,
     links: Seq<Link>,
@@ -1692,7 +1729,7 @@ proof fn lemma_all_inside(
 }
 
 /// The rows of one input in every window and in one.
-proof fn lemma_input_inside(
+pub(super) proof fn lemma_input_inside(
     ctx: MeansCtx,
     asked: Matched,
     sp: Span,

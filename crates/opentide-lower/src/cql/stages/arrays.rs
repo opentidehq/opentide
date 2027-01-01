@@ -22,6 +22,9 @@ use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::is_order;
+
+#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
@@ -32,6 +35,8 @@ use super::super::meaning::values::split_string_given;
 use super::super::meaning::{
     self, DEPTH, Layout, args_of, argument, bound, is_filter, passes_condition, room, step_holds,
 };
+#[cfg(verus_keep_ghost)]
+use super::named::{on_named, query_name};
 #[cfg(verus_keep_ghost)]
 use super::parsed::{but_for_array, each_zero_or_one, row_asked};
 #[cfg(verus_keep_ghost)]
@@ -104,11 +109,39 @@ pub open spec fn split_args(call: Call) -> Option<Text> {
     }
 }
 
+/// Some events in another order.
+pub open spec fn reordered(of: Events, order: Seq<int>) -> Events {
+    order.map_values(|i: int| of[i])
+}
+
+/// A stage that goes by no order: it may take the events in any, and gives what it
+/// makes in any.
+pub open spec fn in_any_order(stage: Stage) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        exists|taken: Seq<int>, made: Events, given: Seq<int>|
+            {
+                &&& #[trigger] is_order(taken, before.len())
+                &&& stage(g, reordered(before, taken), made)
+                &&& #[trigger] is_order(given, made.len())
+                &&& after == reordered(made, given)
+            }
+}
+
 /// `split()`: "Split an event structure that includes an array into multiple distinct
-/// events with each array element" ([`rows::split`]).
-pub open spec fn split_means(call: Call, stage: Stage) -> bool {
-    split_args(call) matches Some(array) && stage == (|g: Ground, before: Events, after: Events|
-        rows::split(rows_asked(g), before, array, after))
+/// events with each array element" ([`rows::split`]). Two things are not said:
+///
+/// - the order of the events it gives, as functions-split says none ([`in_any_order`]);
+/// - a field that the query does not name ([`on_named`]): so a field inside an element
+///   (`a[0].b`) or behind the array's first gap is not said to be in an event or not. A
+///   query that names one inside an element is a box.
+pub open spec fn split_means(query: Text, call: Call, stage: Stage) -> bool {
+    split_args(call) matches Some(array) && stage == on_named(
+        in_any_order(
+            |g: Ground, before: Events, after: Events|
+                rows::split(rows_asked(g), before, array, after),
+        ),
+        |name: Text| query_name(query, name),
+    )
 }
 
 // ---- splitString()
@@ -774,7 +807,7 @@ pub open spec fn array_means(
 ) -> bool {
     let name = call.name@;
     if name == "split"@ {
-        split_means(call, stage)
+        split_means(query, call, stage)
     } else if name == "splitString"@ {
         split_string_means(query, before, call, stage)
     } else if name == "array:filter"@ {

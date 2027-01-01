@@ -213,6 +213,30 @@ fn a_union_of_other_columns_names_them_as_kusto_does() {
     );
 }
 
+/// A text of a name of two types is "" in the rows of the other table, also where the query
+/// writes the name alone; a column of a type that nobody knows adds none.
+#[test]
+fn a_union_of_a_name_of_two_types_has_its_text_there() {
+    let two = "SigninLogs | project a = 1 | union (SigninLogs | project a = 'x')";
+    let unknown = format!("{two}, (MyTable_CL | project a)");
+    for query in [two, unknown.as_str()] {
+        let made = module(query);
+        assert!(
+            made.contains("[\"a_long\",{\"field\":\"a\"}]")
+                && made.contains("[\"a_string\",{\"field\":\"a\"}]")
+                && made.contains("[\"a_string\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"a_string\"},{\"const\":\"\"}]}]"),
+            "{made}"
+        );
+    }
+}
+
+#[test]
+fn a_union_of_one_table_with_kind_inner_keeps_its_columns() {
+    let made = module("union kind=inner (SigninLogs | project AppId, UserId)");
+    assert!(made.contains("\"keep\":[\"AppId\",\"UserId\"]"), "{made}");
+    assert!(!made.contains("\"node\":\"union\""), "{made}");
+}
+
 /// `withsource` has the name of a table, or the number of one that has none, in a column before
 /// the others. The table before a `union` has the number 0.
 #[test]
@@ -433,22 +457,14 @@ fn an_aggregate_has_its_value_its_test_and_its_limit() {
     assert!(!aggs("count_distinct(AppId)").contains("estimate"));
 }
 
-/// Of a key, the least of no text is the empty text, which the stage makes after its group. It reads the
-/// least from an aggregate of its own, last in the group, that no one sees.
+/// Of a key, the least of no text is the empty text, and the aggregate says so itself.
 #[test]
-fn the_least_text_is_made_after_the_group() {
+fn the_least_text_is_made_by_the_group_alone() {
     let made = module("SigninLogs | summarize x = min(AppId), n = count() by UserId");
-    let (n, hidden) = (
-        made.find("\"name\":\"n\""),
-        made.find("\"name\":\"agg::1\""),
-    );
-    assert!(n.is_some() && n < hidden, "{made}");
-    for part in [
-        "\"set\":[[\"x\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"agg::1\"},{\"const\":\"\"}],\"at\":[27,37]}]]",
-        "\"drop\":[\"agg::1\"]",
-    ] {
-        assert!(made.contains(part), "{part}: {made}");
-    }
+    let least = r#"{"name":"x","agg":"min","of":{"call":"coalesce","args":[{"field":"AppId","at":[31,36]}],"empty":true},"empty":"""#;
+    assert!(made.contains(least), "{made}");
+    assert!(!made.contains("agg::"), "{made}");
+    assert!(!made.contains(r#"[["x","#), "{made}");
 }
 
 /// `mv-expand` makes a row of each element of its lists, side by side, under the names that the
@@ -497,6 +513,58 @@ fn an_expand_makes_its_elements_the_types_that_are_asked() {
         "{made}"
     );
     assert!(!after.contains("[\"DeviceDetail\""), "{made}");
+}
+
+/// An aggregate that no name is given has Kusto's: its own and its argument's, as measured.
+#[test]
+fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
+    let made = module(
+        "SigninLogs | summarize count(), dcount(AppId), make_set(AppId), countif(AppId == 'a'), max(TimeGenerated) by UserId",
+    );
+    for name in [
+        "count_",
+        "dcount_AppId",
+        "set_AppId",
+        "countif_",
+        "max_TimeGenerated",
+    ] {
+        assert!(
+            made.contains(&format!(r#"{{"name":"{name}","agg":"#)),
+            "{name}: {made}"
+        );
+    }
+    assert!(!made.contains("agg::"), "{made}");
+}
+
+/// The mean of no number is NaN, which no constant writes: a box says so, and never a number. A
+/// mean of times is null there, and needs none.
+#[test]
+fn the_mean_of_no_number_is_a_box_that_says_so() {
+    let made = module("SigninLogs | summarize x = avg(strlen(AppId)) by UserId");
+    let says = r#"{"field":"x"},"op":"eq","values":[{"const":"nothing"}]"#;
+    assert!(made.contains(says), "{made}");
+    assert!(made.contains(r#""box":"the mean of no value""#), "{made}");
+    let times = module("SigninLogs | summarize x = avg(TimeGenerated) by UserId");
+    assert!(!times.contains("the mean of no value"), "{times}");
+}
+
+/// The row that `arg_max(t, *)` and `arg_min(t, *)` pick has the keys first, then the column it
+/// is picked by, then the others as the table has them: `distinct *` groups by them in turn.
+#[test]
+fn a_picked_row_has_its_keys_and_its_value_first() {
+    let table = "datatable(b:long,a:string,c:long,t:long)[1,'x',10,5]";
+    for agg in ["arg_max", "arg_min"] {
+        let made = module(&format!(
+            "{table} | summarize {agg}(t, *) by a | distinct *"
+        ));
+        let (_, keys) = made.split_once("\"node\":\"keep\"").expect("a keep");
+        let (_, keys) = keys.split_once("\"keys\":").expect("a group");
+        let at: Vec<usize> = ["a", "t", "b", "c"]
+            .iter()
+            .map(|name| keys.find(&format!("[\"{name}\",")).expect("a key"))
+            .collect();
+        assert!(at.is_sorted(), "{made}");
+    }
 }
 
 /// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,

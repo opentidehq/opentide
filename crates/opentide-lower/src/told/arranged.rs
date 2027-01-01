@@ -417,7 +417,7 @@ proof fn lemma_order_kept(order: Seq<int>, n: nat, f: spec_fn(int) -> bool)
 }
 
 /// What a filter leaves of numbers that are each there once.
-proof fn lemma_filter_once(all: Seq<int>, f: spec_fn(int) -> bool)
+pub proof fn lemma_filter_once(all: Seq<int>, f: spec_fn(int) -> bool)
     requires
         all.no_duplicates(),
     ensures

@@ -393,6 +393,9 @@ impl Lowerer<'_> {
                 assert(worth(w, x, s, u) && worth(w, y, s, v));
                 assert(said(q) == Some(holds_text(op, u, v)));
             }
+            assert(final(self).as_before(*old(self)));
+            assert(!call.stray && meaning::binds(call.name@, args_of(*call)));
+            assert(passes_as(old(self).place(*cols), r, said));
         }
         Some(r)
     }

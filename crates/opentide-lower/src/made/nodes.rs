@@ -1660,7 +1660,13 @@ pub proof fn lemma_agg_plain(j: formal::Json, a: means::Agg, word: Seq<char>)
 }
 
 /// A spread, of its two options.
-proof fn lemma_agg_spread(j: formal::Json, a: means::Agg, word: Seq<char>, over: Over, one: OfOne)
+pub proof fn lemma_agg_spread(
+    j: formal::Json,
+    a: means::Agg,
+    word: Seq<char>,
+    over: Over,
+    one: OfOne,
+)
     requires
         form::agg(j) == Some(a),
         get(j, "agg"@) == Some(formal::Json::Str(word)),
@@ -1683,7 +1689,12 @@ proof fn lemma_agg_spread(j: formal::Json, a: means::Agg, word: Seq<char>, over:
 }
 
 /// A percentile, of how many and by which method.
-proof fn lemma_agg_percentile(j: formal::Json, a: means::Agg, p: formal::Json, method: formal::Json)
+pub proof fn lemma_agg_percentile(
+    j: formal::Json,
+    a: means::Agg,
+    p: formal::Json,
+    method: formal::Json,
+)
     requires
         form::agg(j) == Some(a),
         get(j, "agg"@) == Some(formal::Json::Str("percentile"@)),
