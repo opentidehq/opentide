@@ -148,8 +148,8 @@ proof fn check_not_and_xor(cols: Layout, of: Expr)
 /// What is asked of a place is this and no more.
 proof fn check_asked(me: Lowering, table: Table, on: meaning::On, w: World, at: Scope)
     ensures
-        asked(me, table, on, w, at) == (me.fits(table, on, w, at) && answers_as_splunk(on.env)
-            && fields_as_splunk(on) && answers_no_span(on.env)),
+        asked(me, table, on, w, at) == (me.fits(table, on, w, at) && me.timely(on, w)
+            && answers_as_splunk(on.env) && fields_as_splunk(on) && answers_no_span(on.env)),
         cut_free(me, me),
 {
 }
@@ -412,12 +412,12 @@ proof fn check_an_address(a: Meant)
 }
 
 /// Whether an expression is a whole number that is written, 2.
-spec fn is_two_written(of: Expr) -> bool {
+pub(super) open spec fn is_two_written(of: Expr) -> bool {
     of.says is Number && place_written(of) == Some(2int)
 }
 
 /// Whether an expression compares two fields.
-spec fn is_two(of: Expr) -> bool {
+pub(super) open spec fn is_two(of: Expr) -> bool {
     of.says matches Says::Compare(_, _, a, b) && a.says is Field && b.says is Field
 }
 

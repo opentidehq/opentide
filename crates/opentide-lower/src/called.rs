@@ -844,9 +844,8 @@ proof fn lemma_over_each(
 )
     requires
         forall|i: int|
-            0 <= i < listed(v).len() ==> #[trigger] inner(i, listed(v)[i]) == Ok::<Value, Stop>(
-                f(listed(v)[i]),
-            ),
+            !(v is Missing) && 0 <= i < listed(v).len() ==> #[trigger] inner(i, listed(v)[i])
+                == Ok::<Value, Stop>(f(listed(v)[i])),
     ensures
         call(e, means::Function::ListMap { name, make }, seq![v], false, inner) == Ok::<
             Value,
@@ -856,6 +855,9 @@ proof fn lemma_over_each(
     reveal(call);
     reveal(function);
     assert(seq![v][0] == v);
+    if v is Missing {
+        return;
+    }
     let g = |i: int| inner(i, listed(v)[i]);
     lemma_each(listed(v).len(), g);
     if let Ok(of) = each_fate(listed(v).len(), g) {
@@ -866,42 +868,48 @@ proof fn lemma_over_each(
     }
 }
 
+/// The elements of a list that something holds for.
+pub open spec fn kept_of(v: Value, hold: spec_fn(Value) -> bool) -> Value {
+    if v is Missing {
+        Value::Missing
+    } else {
+        Value::List(listed(v).filter(hold))
+    }
+}
+
 /// `list_filter`.
 proof fn lemma_filtered(
     e: Env,
     name: Text,
     condition: Box<means::Predicate>,
-    items: Seq<Value>,
+    v: Value,
     inner: spec_fn(int, Value) -> Fate<Value>,
     hold: spec_fn(Value) -> bool,
 )
     requires
         forall|i: int|
-            0 <= i < items.len() ==> #[trigger] inner(i, items[i]) == Ok::<Value, Stop>(
-                Value::Bool(hold(items[i])),
-            ),
+            !(v is Missing) && 0 <= i < listed(v).len() ==> #[trigger] inner(i, listed(v)[i])
+                == Ok::<Value, Stop>(Value::Bool(hold(listed(v)[i]))),
     ensures
-        call(
-            e,
-            means::Function::ListFilter { name, condition },
-            seq![Value::List(items)],
-            false,
-            inner,
-        ) == Ok::<Value, Stop>(
-            Value::List(chosen(items, Seq::new(items.len(), |i: int| Value::Bool(hold(items[i]))))),
-        ),
+        call(e, means::Function::ListFilter { name, condition }, seq![v], false, inner) == Ok::<
+            Value,
+            Stop,
+        >(kept_of(v, hold)),
 {
     reveal(call);
     reveal(function);
-    let v = Value::List(items);
+    let items = listed(v);
     assert(seq![v][0] == v);
+    if v is Missing {
+        return;
+    }
     let g = |i: int| inner(i, listed(v)[i]);
     lemma_each(items.len(), g);
     if let Ok(of) = each_fate(items.len(), g) {
         assert forall|i: int| 0 <= i < of.len() implies of[i] == Value::Bool(hold(items[i])) by {
             assert(g(i) == Ok::<Value, Stop>(of[i]));
         }
-        assert(of =~= Seq::new(items.len(), |i: int| Value::Bool(hold(items[i]))));
+        lemma_chosen(items, of, hold);
     }
 }
 
@@ -911,8 +919,13 @@ proof fn lemma_chosen(items: Seq<Value>, said: Seq<Value>, hold: spec_fn(Value) 
         forall|i: int| 0 <= i < items.len() ==> said[i] == Value::Bool(hold(#[trigger] items[i])),
     ensures
         chosen(items, said).len() == holding(items, hold),
+        chosen(items, said) == items.filter(hold),
     decreases items.len(),
 {
+    reveal(Seq::filter);
+    if items.len() == 0 {
+        assert(items.filter(hold) =~= Seq::<Value>::empty());
+    }
     if items.len() > 0 {
         assert(said.last() == Value::Bool(hold(items[items.len() - 1])));
         assert forall|i: int| 0 <= i < items.len() - 1 implies said.drop_last()[i] == Value::Bool(
@@ -938,6 +951,27 @@ pub open spec fn bare(name: Text) -> Option<means::Function> {
         Some(means::Function::Get)
     } else if name == "concat"@ {
         Some(means::Function::Concat { missing: means::Choice::Set("spread"@) })
+    } else {
+        bare_of_lists(name)
+    }
+}
+
+/// Those that look at the places and the order of a list.
+pub open spec fn bare_of_lists(name: Text) -> Option<means::Function> {
+    if name == "least"@ {
+        Some(means::Function::Least)
+    } else if name == "slice"@ {
+        Some(means::Function::Slice)
+    } else if name == "list_sort"@ {
+        Some(means::Function::ListSort)
+    } else if name == "list_distinct"@ {
+        Some(means::Function::ListDistinct)
+    } else if name == "list_concat"@ {
+        Some(means::Function::ListConcat)
+    } else if name == "list_zip"@ {
+        Some(means::Function::ListZip)
+    } else if name == "index_of"@ {
+        Some(means::Function::IndexOf)
     } else {
         None
     }
@@ -1727,7 +1761,7 @@ pub proof fn lemma_mapped_worth(
         is_mapped(r, of, name, make),
         worth(w, of, at, v),
         forall|i: int|
-            0 <= i < listed(v).len() ==> worth(
+            !(v is Missing) && 0 <= i < listed(v).len() ==> worth(
                 w,
                 make,
                 at.element(0, name, #[trigger] listed(v)[i]),
@@ -1753,8 +1787,11 @@ pub proof fn lemma_mapped_worth(
             inner_of(w, g, here),
         ) == Ok::<Value, Stop>(over_each(v, f)) by {
             let inner = inner_of(w, g, here);
-            assert forall|i: int| 0 <= i < listed(v).len() implies #[trigger] inner(i, listed(v)[i])
-                == Ok::<Value, Stop>(f(listed(v)[i])) by {
+            assert forall|i: int|
+                !(v is Missing) && 0 <= i < listed(v).len() implies #[trigger] inner(
+                i,
+                listed(v)[i],
+            ) == Ok::<Value, Stop>(f(listed(v)[i])) by {
                 let there = at.element(0, name, listed(v)[i]);
                 assert(worth(w, make, there, f(listed(v)[i])));
                 assert(gives(w, *make_is, there, f(listed(v)[i])));
@@ -1873,6 +1910,65 @@ pub proof fn lemma_mapped_worth_any(
     }
 }
 
+/// Such a list has the elements that it holds for.
+pub proof fn lemma_kept_worth(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    holds: Predicate,
+    at: Scope,
+    v: Value,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, v),
+        forall|i: int|
+            !(v is Missing) && 0 <= i < listed(v).len() ==> true_when(
+                w,
+                holds,
+                at.element(0, name, #[trigger] listed(v)[i]),
+                hold(listed(v)[i]),
+            ),
+    ensures
+        worth(w, r, at, kept_of(v, hold)),
+{
+    let kept = kept_of(v, hold);
+    let items = listed(v);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        kept,
+    ) by {
+        let (g, xs) = (x->Call_0, x->Call_1);
+        let p = g->condition;
+        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            g,
+            seq![v],
+            false,
+            inner_of(w, g, here),
+        ) == Ok::<Value, Stop>(kept) by {
+            let inner = inner_of(w, g, here);
+            assert forall|i: int| !(v is Missing) && 0 <= i < items.len() implies #[trigger] inner(
+                i,
+                items[i],
+            ) == Ok::<Value, Stop>(Value::Bool(hold(items[i]))) by {
+                let there = at.element(0, name, items[i]);
+                assert(true_when(w, holds, there, hold(items[i])));
+                assert(tells(w, *p, there, hold(items[i])));
+                reveal(tells);
+                assert(alike(here.element(i as nat, name, items[i]), there));
+            }
+            lemma_filtered(w.env, name, p, v, inner, hold);
+        }
+        lemma_call_gives(w, g, xs, at, seq![v], kept);
+    }
+}
+
 /// Such a list is as long as the elements are many that it holds for.
 pub proof fn lemma_filtered_worth(
     w: World,
@@ -1898,39 +1994,9 @@ pub proof fn lemma_filtered_worth(
         exists|kept: Seq<Value>|
             kept.len() == holding(items, hold) && #[trigger] worth(w, r, at, Value::List(kept)),
 {
-    let v = Value::List(items);
-    let kept = chosen(items, Seq::new(items.len(), |i: int| Value::Bool(hold(items[i]))));
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
-        w,
-        x,
-        at,
-        Value::List(kept),
-    ) by {
-        let (g, xs) = (x->Call_0, x->Call_1);
-        let p = g->condition;
-        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
-        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
-            w.env,
-            g,
-            seq![v],
-            false,
-            inner_of(w, g, here),
-        ) == Ok::<Value, Stop>(Value::List(kept)) by {
-            let inner = inner_of(w, g, here);
-            assert forall|i: int| 0 <= i < items.len() implies #[trigger] inner(i, items[i])
-                == Ok::<Value, Stop>(Value::Bool(hold(items[i]))) by {
-                let there = at.element(0, name, items[i]);
-                assert(true_when(w, holds, there, hold(items[i])));
-                assert(tells(w, *p, there, hold(items[i])));
-                reveal(tells);
-                assert(alike(here.element(i as nat, name, items[i]), there));
-            }
-            lemma_filtered(w.env, name, p, items, inner, hold);
-        }
-        lemma_call_gives(w, g, xs, at, seq![v], Value::List(kept));
-    }
+    lemma_kept_worth(w, r, of, name, holds, at, Value::List(items), hold);
     lemma_chosen(items, Seq::new(items.len(), |i: int| Value::Bool(hold(items[i]))), hold);
-    assert(worth(w, r, at, Value::List(kept)));
+    assert(worth(w, r, at, Value::List(items.filter(hold))));
 }
 
 } // verus!
@@ -1954,6 +2020,28 @@ pub fn mapped(of: Term, name: &str, make: Term) -> Term {
     proof! {
         assert(given =~= seq![of]);
         lemma_mapped_made(a, b, r, of, name@, make);
+    }
+    r
+}
+
+/// The elements of a list that a predicate holds for, which reads each under a name.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        is_filtered(r, of, name@, holds),
+)]
+pub fn filtered(of: Term, name: &str, holds: Predicate) -> Term {
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let first = Term::call("list_filter", args);
+    proof_decl! { let ghost a = first; }
+    let second = first.with("as", name);
+    proof_decl! { let ghost b = second; }
+    let r = second.with("where", holds);
+    proof! {
+        assert(given =~= seq![of]);
+        lemma_filtered_made(a, b, r, of, name@, holds);
     }
     r
 }
@@ -1996,17 +2084,7 @@ pub fn count_of(values: Vec<Term>, name: &str, holds: Predicate) -> Term {
     proof_decl! { let ghost given = values@; }
     proof! { names!(); }
     let list = plain_call("list", values);
-    let args = vec![list];
-    proof_decl! { let ghost one = args@; }
-    let first = Term::call("list_filter", args);
-    proof_decl! { let ghost a = first; }
-    let second = first.with("as", name);
-    proof_decl! { let ghost b = second; }
-    let kept = second.with("where", holds);
-    proof! {
-        assert(one =~= seq![list]);
-        lemma_filtered_made(a, b, kept, list, name@, holds);
-    }
+    let kept = filtered(list, name, holds);
     let r = size(kept);
     proof! {
         assert forall|w: World, at: Scope, vs: Seq<Value>, hold: spec_fn(Value) -> bool| #[trigger] counted(w, given, name@, holds, at, vs, hold) implies worth(w, r, at, int_value(holding(present(vs), hold))) by {

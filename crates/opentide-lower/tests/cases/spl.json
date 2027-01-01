@@ -9006,5 +9006,96 @@
     "rows": [
       {"a": 3, "b": 7, "c": 4, "h": 1, "j": 10, "p": 1}
     ]
+  },
+  {
+    "name": "function: the values of a list by place, joined, in order and once",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvindex(l,1), b=mvindex(l,-1), c=mvindex(l,0,1), d=mvindex(l,3,9), e=mvindex(l,-3,-3), f=mvindex(l,7), g=mvjoin(l,\";\"), h=mvjoin(n,\";\")+1, i=mvsort(l), j=mvdedup(l), k=mvcount(l), m=mvcount(gone), o=mvcount(n), p=mvfind(l,\"^1\"), q=mvfind(l,\"z\"), r=mvappend(gone,n), s=mvappend(l,gone,n), t=mvindex(n,0)+1, u=mvjoin(gone,\";\"), v=mvdedup(mvappend(n,n)), w=mvindex(_time,0)-_time | table a b c d e f g h i j k m o p q r s t u v w",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvindex", "eval::mvjoin", "eval::mvsort", "eval::mvdedup", "eval::mvcount", "eval::mvfind", "eval::mvappend"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: places count from 0 and from the end, a list of one value is that value and one of none is no field, one value is joined, sorted and kept once as it is, and values are sorted and told apart as texts",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "l": "9,10,B,9"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": "10", "b": "9", "c": ["9", "10"], "d": "9", "e": "10", "g": "9;10;B;9", "h": 6, "i": ["10", "9", "9", "B"], "j": ["9", "10", "B"], "k": 4, "o": 1, "p": 1, "r": "5", "s": ["9", "10", "B", "9", "5"], "t": 6, "v": "5", "w": 0.0}
+    ]
+  },
+  {
+    "name": "function: strftime of seconds, of each of a list and of a date",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" k | eval a=strftime(_time,\"%H:%M:%S.%3N\"), b=strftime(_time,\"%Q %6N %9N\"), c=strftime(l,\"%F\"), d=strftime(k,\"%d\"), e=strftime(day,\"%F\"), f=strftime(gone,\"%F\"), g=strftime(n,\"100%% %e %-d\"), h=strftime(n+0,\"%y%j\"), i=strftime(n,\"plain\") | table a b c d e f g h i",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::strftime"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: each value of a list that is a number of seconds gives its text and another none, a date that is written is no time, and nine digits of a second are six and three zeros",
+    "events": [
+      {"fields": {"index": "main", "n": "345600", "l": "0,x,86400", "k": "x,86400", "day": "2026-01-01T00:00:00Z"}, "time": "2026-01-01T03:04:05.123456Z"}
+    ],
+    "rows": [
+      {"a": "03:04:05.123", "b": "123 123456 123456000", "c": ["1970-01-01", "1970-01-02"], "d": "02", "g": "100%  5 5", "h": "70005", "i": "plain"}
+    ]
+  },
+  {
+    "name": "function: one of a list of numbers among others",
+    "query": "index=main | eval a=min(mvindex(mvappend(n+0,\"x\"),0),7), b=max(mvindex(mvappend(n+0,\"x\"),0),7), c=tonumber(mvindex(mvappend(n+0,\"x\"),0))+1 | table a b c",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::min", "eval::max", "eval::mvindex", "eval::mvappend", "eval::tonumber"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: what a function takes out of a list is a text, also of a number, and `min` and `max` put a number before a text",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}}
+    ],
+    "rows": [
+      {"a": 7, "b": 5, "c": 6}
+    ]
+  },
+  {
+    "name": "function: relative_time of a time, of a number, of a text, and now",
+    "query": "index=main | eval a=strftime(relative_time(_time,\"-1d@d\"),\"%F %T.%3N\"), b=strftime(relative_time(_time,\"-1h\"),\"%F %T.%3N\"), c=strftime(relative_time(n,\"@d\"),\"%F\"), d=relative_time(day,\"-1h\"), e=relative_time(s,\"-1h\"), f=relative_time(gone,\"-1h\"), g=strftime(relative_time(n,\"-1h+30m@h\"),\"%T\"), h=if(relative_time(now(),\"-1h\")<now(),\"y\",\"n\"), i=if(_time<now(),\"y\",\"n\"), j=now()-now() | table a b c d e f g h i j",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::relative_time", "eval::strftime", "eval::now", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a time is moved by whole seconds, a text that is a number is seconds, a date that is written and another text are no time, and now is one time in a search",
+    "events": [
+      {"fields": {"index": "main", "n": "90000", "s": "abc", "day": "2026-01-01T00:00:00Z"}, "time": "2026-01-01T03:04:05.123456Z"}
+    ],
+    "rows": [
+      {"a": "2025-12-31 00:00:00.000", "b": "2026-01-01 02:04:05.000", "c": "1970-01-02", "g": "00:00:00", "h": "y", "i": "y", "j": 0.0}
+    ]
+  },
+  {
+    "name": "function: mvfilter and mvmap, and one within another",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvfilter(match(l,\"^[0-9]\")), b=mvfilter(l=\"a\"), c=mvfilter(l=\"z\"), d=mvfilter(n=\"5\"), e=mvmap(l,l.\"x\"), f=mvmap(l,if(l=\"a\",null(),l)), g=mvmap(n,n+1), h=mvfilter(mvcount(mvfilter(l=\"a\"))>0), i=mvmap(l,mvmap(l,l.\"y\")), j=mvfilter(_time>0)-_time, k=mvmap(gone,gone+1), m=mvfilter(isnull(gone)), o=mvmap(l,if(l=\"2\",l,null())), p=mvmap('l',mvcount(l)) | table a b c d e f g h i j k m o p",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvfilter", "eval::mvmap", "eval::match", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: inside either function the field's name is one value, what is left as one value is that value and what is left as none is no field, and one function within another has a value of its own",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "l": "1,2,a"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": ["1", "2"], "b": "a", "d": "5", "e": ["1x", "2x", "ax"], "f": ["1", "2"], "g": 6, "h": "a", "i": ["1y", "2y", "ay"], "j": 0.0, "o": "2", "p": [1, 1, 1]}
+    ]
+  },
+  {
+    "name": "function: mvzip pairs two lists as far as the shorter goes",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" m | eval a=mvzip(l,m), b=mvzip(l,m,\":\"), c=mvzip(l,gone), d=mvzip(gone,l,\"-\"), e=mvjoin(mvzip(l,l,\"=\"),\"&\"), f=mvcount(mvzip(m,l)) | table a b c d e f",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvzip", "eval::mvjoin", "eval::mvcount"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: mvzip makes a pair of each two values as far as the shorter list goes, with a comma between them where nothing else is written, and nothing where either has no value",
+    "events": [
+      {"fields": {"index": "main", "l": "1,2,a", "m": "x,y"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": ["1,x", "2,y"], "b": ["1:x", "2:y"], "e": "1=1&2=2&a=a", "f": 2}
+    ]
+  },
+  {
+    "name": "function: a list as what is between the values",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvjoin(one,l), b=mvjoin(l,one), c=mvjoin(l,gone) | table a b c",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvjoin"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: a function of texts gives nothing where one of them is a list or none",
+    "events": [
+      {"fields": {"index": "main", "one": "z", "l": "p,q"}}
+    ],
+    "rows": [
+      {"b": "pzq"}
+    ]
   }
 ]

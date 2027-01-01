@@ -186,6 +186,67 @@ proof fn lemma_unit_letters(s: Text)
     }
 }
 
+/// What begins with a point, and what is nothing, names no unit.
+pub(super) proof fn lemma_unit_starts(s: Text)
+    ensures
+        s.len() == 0 || s[0] == '.' ==> terms::unit(s) is None,
+{
+    if terms::unit(s) is Some {
+        lemma_unit_letters(s);
+        if s.len() == 0 {
+            letters![
+                "s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr"
+                "hrs" "hour" "hours" "d" "day" "days" "w" "week" "weeks" "mon" "month" "months"
+                "y" "yr" "yrs" "year" "years"];
+            assert(fold(Case::Ascii, s).len() == 0);
+        }
+    }
+}
+
+/// A text that is not of digits alone has something behind those it starts with.
+pub(super) proof fn lemma_not_digits(s: Text)
+    requires
+        s.len() == 0 || !(forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])),
+    ensures
+        s.len() == 0 || leading(s) < s.len(),
+{
+    lemma_leading(s);
+}
+
+/// More of a unit than 64 bits count are more nanoseconds than they count.
+pub(super) proof fn lemma_too_many(s: Text, many: int)
+    requires
+        many > i64::MAX,
+    ensures
+        terms::unit(s) matches Some(terms::Unit::Fixed(size)) ==> many * size > i64::MAX,
+{
+    if let Some(terms::Unit::Fixed(size)) = terms::unit(s) {
+        assert(size >= 1);
+        assert(many * size >= many) by (nonlinear_arith)
+            requires
+                many > 0,
+                size >= 1,
+        ;
+    }
+}
+
+/// Seconds that are too many are too many nanoseconds.
+pub(super) proof fn lemma_wide(many: int, each: int)
+    requires
+        many > 0,
+        each > 0,
+    ensures
+        many * each > 0,
+        many * (each * nanos()) == many * each * nanos(),
+{
+    assert(many * each > 0) by (nonlinear_arith)
+        requires
+            many > 0,
+            each > 0,
+    ;
+    assert(many * (each * nanos()) == many * each * nanos()) by (nonlinear_arith);
+}
+
 /// How many an amount says: the digits at its start, one where there is none.
 pub(super) open spec fn counted(s: Text) -> int {
     if leading(s) == 0 {
@@ -352,7 +413,7 @@ proof fn lemma_run_is(s: Text, many: int)
 }
 
 /// The characters up to the next sign, and that one follows them.
-proof fn lemma_unmarked(s: Text)
+pub(super) proof fn lemma_unmarked(s: Text)
     ensures
         unmarked(s) <= s.len(),
         forall|i: int| 0 <= i < unmarked(s) ==> !is_mark(#[trigger] s[i]),
@@ -1293,7 +1354,7 @@ proof fn lemma_bin_gives(
 
 /// `bin` of a time with a width cuts from the epoch.
 #[verifier::spinoff_prover]
-proof fn lemma_bin_worth(
+pub(super) proof fn lemma_bin_worth(
     w: World,
     sc: Scope,
     of: Term,
@@ -2382,6 +2443,67 @@ pub(super) proof fn lemma_format_worth(
         assert(x->Call_0 == f);
         lemma_zone(me, on, w, zj, zone);
         let values = seq![Held::Time(at)];
+        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
+        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Fate::<Held>::Ok(v) by {
+            reveal(call);
+            reveal(opentide_semantics::function::function);
+            let own = values.map_values(|v: Held| one(v));
+            assert(own =~= values);
+            assert(own[0] == values[0]);
+        }
+        lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
+}
+
+/// The same of nothing, which has no text.
+pub(super) proof fn lemma_format_none(
+    me: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    of: Term,
+    call_of: formal::Json,
+    dressed: formal::Json,
+    zj: formal::Json,
+    r: Term,
+    format: Text,
+)
+    requires
+        me.timely(on, w),
+        me.writes_zone(zj),
+        call_of == call_json("format_time"@, each(seq![of])),
+        put_in(call_of, "format"@, formal::Json::Str(format), dressed),
+        put_in(dressed, "zone"@, zj, r.formal()),
+        worth(w, of, sc, Held::Missing),
+    ensures
+        worth(w, r, sc, Held::Missing),
+{
+    let v = Held::Missing;
+    let args = each(seq![of]);
+    lemma_calls("format_time"@, args);
+    call_names!();
+    lemma_option(call_of, "format_time"@, args, "format"@, formal::Json::Str(format), dressed);
+    lemma_option(dressed, "format_time"@, args, "zone"@, zj, r.formal());
+    assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let deep = lemma_called(r.formal(), "format_time"@, args, x);
+        reveal(form::function_form);
+        reveal(form::format_time_form);
+        let zone = form::name_option(zj)->0;
+        let f = means::Function::FormatTime { format, zone };
+        assert(x->Call_0 == f);
+        let values = seq![Held::Missing];
         lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
         assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
             w.env,

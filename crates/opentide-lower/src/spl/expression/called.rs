@@ -1,6 +1,6 @@
 //! The calls of functions that are proved: `isnull`, `isnotnull`, `isnum`, `isstr`, `like`
 //! with a pattern that is written, and `nullif`.
-use super::addresses::{has_slash, within};
+use super::addresses::{has_sign, within};
 #[cfg(verus_keep_ghost)]
 use super::addresses::{is_cidr, lemma_cidr_said, lemma_no_network_said};
 #[cfg(verus_keep_ghost)]
@@ -20,6 +20,15 @@ use super::extremes_said::is_extreme;
 use super::finds::matches;
 #[cfg(verus_keep_ghost)]
 use super::finds::{is_match, lemma_match_said};
+use super::listed_calls::listed_of;
+#[cfg(verus_keep_ghost)]
+use super::listed_said::{is_appended, is_list_call};
+use super::looked_calls::looked_of;
+#[cfg(verus_keep_ghost)]
+use super::looked_said::is_looked;
+use super::moved_calls::{moved_by, parsed_by};
+#[cfg(verus_keep_ghost)]
+use super::moved_said::{is_moved, is_parsed};
 use super::number_calls::{how_of as number_of, pi_value};
 #[cfg(verus_keep_ghost)]
 use super::numbers_said::{found_apart, is_number_call};
@@ -34,6 +43,12 @@ use super::sides::{
 use super::text_calls::how_of;
 #[cfg(verus_keep_ghost)]
 use super::texts_said::is_text_call;
+use super::timed_calls::dated_of;
+#[cfg(verus_keep_ghost)]
+use super::timed_said::is_dated;
+use super::zipped_calls::zipped_by;
+#[cfg(verus_keep_ghost)]
+use super::zipped_said::is_zipped;
 use super::{Made, Val, told_text};
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -971,6 +986,9 @@ impl Lowering<'_> {
         if let Some(r) = replaced {
             return Made::Value(r);
         }
+        if name.as_str() == "now" && args.is_empty() {
+            return Made::Value(self.now_call(of, args.as_slice(), table));
+        }
         if args.len() == 1 && name.as_str() == "tostring" {
             proof! { assert(args@ =~= seq![args@[0]]); }
             if let Some(r) = self.shown_call(of, &args[0], table) {
@@ -978,7 +996,7 @@ impl Lowering<'_> {
             }
         }
         proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in"];
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend" "now" "mvfilter" "mvmap" "mvzip"];
             if !(name@ == "tostring"@ && args@.len() == 1) && name@ != "replace"@ {
                 lemma_uncovered(start, *table, *of);
             }
@@ -995,7 +1013,8 @@ impl Lowering<'_> {
     }
 
     /// A call of a function that gives a value and is found by its name and by what is
-    /// written: those of texts, `min` and `max`, and those of one number.
+    /// written: those of texts, of one number and of lists, `min`, `max` and
+    /// those of times.
     #[verus_spec(r =>
         requires
             of.says matches Says::Call(..),
@@ -1004,7 +1023,7 @@ impl Lowering<'_> {
             r matches Some(v) ==> cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(v)),
             r is None ==> *final(self) == *old(self) && (of.says matches Says::Call(name, args)
                 ==> !is_text_call(name@, args@) && !is_extreme(name@, args@) && (is_number_call(name@, args@)
-                ==> found_apart(name@, args@))),
+                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@) && !is_looked(name@, args@) && !is_zipped(name@, args@)),
         decreases *of, 2int,
     )]
     fn value_call(&mut self, of: &Expr, table: &Table) -> Option<Val> {
@@ -1020,6 +1039,27 @@ impl Lowering<'_> {
         }
         if let Some(how) = number_of(name.as_str(), args.as_slice()) {
             return Some(self.number_call(of, how, &args[0], table));
+        }
+        if let Some(how) = listed_of(name.as_str(), args.as_slice()) {
+            return Some(self.list_call(of, how, &args[0], table));
+        }
+        if name.as_str() == "mvappend" && args.len() >= 2 {
+            return Some(self.append_call(of, args.as_slice(), table));
+        }
+        if let Some(by) = zipped_by(name.as_str(), args.as_slice()) {
+            return Some(self.zip_call(of, args.as_slice(), by, table));
+        }
+        if let Some(format) = dated_of(name.as_str(), args.as_slice()) {
+            return Some(self.date_call(of, args.as_slice(), &format, table));
+        }
+        if let Some(modifier) = moved_by(name.as_str(), args.as_slice()) {
+            return Some(self.moved_call(of, args.as_slice(), modifier, table));
+        }
+        if let Some(format) = parsed_by(name.as_str(), args.as_slice()) {
+            return Some(self.parsed_call(of, args.as_slice(), format, table));
+        }
+        if let Some(list) = looked_of(name.as_str(), args.as_slice()) {
+            return Some(self.looked_call(of, args.as_slice(), list, table));
         }
         proof! { old(self).lemma_aside_self(); }
         None
@@ -1286,7 +1326,7 @@ impl Lowering<'_> {
                 if is_match("match"@, seq![*x, *y]) {
                     lemma_match_said(*old(self), *table, *of, *x, *y, pattern@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap" "mvzip"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }
@@ -1317,7 +1357,7 @@ impl Lowering<'_> {
             }
             return always(false);
         };
-        if !has_slash(network) {
+        if !has_sign(network, '/') {
             self.needless(y, "no address is in what is no network");
             let r = always(false);
             proof! { lemma_no_network_said(*old(self), *table, *of, *x, *y, network@, r); }
@@ -1332,7 +1372,7 @@ impl Lowering<'_> {
                 if is_cidr("cidrmatch"@, seq![*x, *y]) {
                     lemma_cidr_said(*old(self), *table, *of, *x, *y, network@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap" "mvzip"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }

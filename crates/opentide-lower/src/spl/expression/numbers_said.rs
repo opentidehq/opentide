@@ -179,7 +179,7 @@ pub(in crate::spl) open spec fn numbers_reached(
         ) matches Some(k) && fits(k)))
         &&& name == "tonumber"@ ==> (to_number(args[0]).v matches Value::Real(bits) ==> is_finite(
             bits,
-        ) && bits != SIGN)
+        ) && bits != SIGN) && (args[0].ty is Str ==> reads_as_it_is(args[0].v))
         &&& name == "min"@ || name == "max"@ ==> are_held(args)
         &&& of_bits(name) && args.len() == 2 ==> bit_held(args[0]) && bit_held(args[1])
     }
@@ -235,6 +235,7 @@ impl How {
         ) matches Some(k) && fits(k)))
         &&& self is Number ==> (to_number(a).v matches Value::Real(bits) ==> is_finite(bits) && bits
             != SIGN)
+        &&& self is Number && a.ty is Str ==> reads_as_it_is(a.v)
     }
 }
 
@@ -510,6 +511,12 @@ pub(super) proof fn lemma_round_given(digits: u32, x: Val, w: World, at: Scope, 
     lemma_read(x, w, at, a);
 }
 
+/// Whether the text of a value reads as the number that the value is. One of a list of numbers
+/// is a text to Splunk, and a number in a module.
+pub(in crate::spl) open spec fn reads_as_it_is(v: Value) -> bool {
+    !(v is Missing) ==> (as_text(plain(v)) matches Some(s) ==> number(plain(v)) == read_number(s))
+}
+
 /// What `tonumber` reads: a number as it is, and all else as its text.
 pub(super) open spec fn read_as(x: Val, v: Value) -> Value {
     if x.types.field {
@@ -576,7 +583,6 @@ pub(super) proof fn lemma_number_given(x: Val, w: World, at: Scope, a: Meant)
             lemma_once(made, read);
         } else {
             let s = as_text(v)->0;
-            assert(read == Value::Str(s));
             assert(number(read) == read_number(s));
             if let Some(n) = read_number(s) {
                 lemma_once(n, read);

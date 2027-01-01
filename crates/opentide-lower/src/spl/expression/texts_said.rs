@@ -134,7 +134,8 @@ pub(super) proof fn lemma_only_shown(args: Seq<Expr>)
 {
     letters!["tostring" "isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate"
         "coalesce" "ifnull" "null" "true" "false" "len" "length" "lower" "upper" "md5" "sha1"
-        "sha256" "sha512" "trim" "ltrim" "rtrim" "substr"];
+        "sha256" "sha512" "trim" "ltrim" "rtrim" "substr" "mvcount" "mvindex" "mvjoin" "mvsort"
+        "mvdedup" "mvfind" "mvappend"];
 }
 
 impl How<'_> {
@@ -579,7 +580,7 @@ pub(super) proof fn lemma_part_worth(
 }
 
 /// The texts of the values of a list.
-proof fn lemma_texts_of(all: Seq<Value>)
+pub(super) proof fn lemma_texts_of(all: Seq<Value>)
     requires
         forall|i: int| 0 <= i < all.len() ==> of_a_list(#[trigger] all[i]),
     ensures
