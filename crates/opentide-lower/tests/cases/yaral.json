@@ -18067,5 +18067,50 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a detection is the pivot of a window after its own",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $h = $e.principal.hostname\n    $d.detection.detection.rule_name = $h\n  match:\n    $h over 10m before $d\n  condition:\n    $e and $d\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; the window ends at the time of the detection, also where the detection's own time window is over before it starts",
+  "events": [
+   {
+    "time": "2026-01-01T01:25:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "R"
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:10:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:detection_windows": 0
+   }
+  },
+  "rows": [
+   {
+    "h": "R",
+    "window_start": "2026-01-01T01:20:00Z",
+    "window_end": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
