@@ -43,7 +43,7 @@ pub open spec fn dropping_keys(g: Ground, s: Shape, fields: Seq<Text>) -> spec_f
 
 /// Where the rows that a filter keeps stand: a filter of a table and of what is made of each
 /// row keeps the same places, in their order.
-proof fn lemma_kept_at<B>(
+pub(super) proof fn lemma_kept_at<B>(
     rows: Table,
     has: spec_fn(Tuple) -> bool,
     of: spec_fn(Tuple) -> B,

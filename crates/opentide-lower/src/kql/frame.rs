@@ -82,8 +82,9 @@ use super::tree::{
 };
 use super::types::Type;
 use super::worded::{
-    constants_said, fits_word, is_worded, lemma_is_worded, lemma_word_means, lemma_worded_apart,
-    typed_value, typed_word, walks_typed, walks_word, word_named, word_type, word_value,
+    constants_said, fits_word, is_worded, lemma_is_worded, lemma_slice_named, lemma_word_means,
+    lemma_worded_apart, typed_value, typed_word, walks_typed, walks_word, word_named, word_type,
+    word_value,
 };
 use super::wording::Wording;
 use super::{Held, Kql};
@@ -553,7 +554,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                     meaning::constants(q, c),
                 )
                 ||| is_chosen(q, c.name@, values_of(c.args@))
-                ||| typed_by(c.args@) is None && is_worded(
+                ||| typed_by(c.args@) is None && settles_its_list(q, c) && is_worded(
                     q,
                     c.name@,
                     values_said(q, values_of(c.args@)),
@@ -4073,6 +4074,13 @@ proof fn lemma_json_covered(q: Asked, of: Expr, c: Call)
     );
 }
 
+/// Whether the list of an `array_slice` is one that the query settles, where the query itself
+/// writes it: an element of a `dynamic(…)` is not, and a module may read it as a list of one.
+pub(in crate::kql) open spec fn settles_its_list(q: Asked, c: Call) -> bool {
+    c.name@ == "array_slice"@ ==> (meaning::written_argument(q, c, 0)
+        ==> meaning::constant_argument(q, c, 0) is Some)
+}
+
 /// A call that is worded comes to what KQL means by it.
 pub(in crate::kql) proof fn lemma_a_word(
     k: Kql,
@@ -4165,6 +4173,10 @@ proof fn lemma_word_covered(q: Asked, of: Expr, c: Call, word: Wording)
             lemma_settled_value(q, parts[i]);
         }
     }
+    assert(settles_its_list(q, c));
+    lemma_slice_named(c.name@, c.args@.len());
+    assert(meaning::writtens(q, c)[0] == meaning::written_argument(q, c, 0));
+    assert(cs[0] == meaning::constant_argument(q, c, 0));
     lemma_word_means(q, c.name@, word, vs, ts, cs, meaning::writtens(q, c), typed_by(c.args@));
     lemma_builtin_type(q, of, c);
     lemma_builtin(q, of, c);

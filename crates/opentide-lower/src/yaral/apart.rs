@@ -264,7 +264,7 @@ impl Lowering<'_, '_> {
         ensures
             btree_set_inv(&self.optional) ==> r@ == parted(*self, order@, absent),
     )]
-    fn part_of(&self, order: &[usize], absent: bool) -> Vec<usize> {
+    pub(super) fn part_of(&self, order: &[usize], absent: bool) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
         let mut i = 0;
         proof! { assert(order@.take(0) =~= Seq::empty()); reveal(Seq::filter); }

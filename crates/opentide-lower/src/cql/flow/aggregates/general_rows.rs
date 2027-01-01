@@ -102,7 +102,7 @@ proof fn lemma_mixed_layout(to: Seq<(Text, bool)>)
 /// A row of such columns is a sound one, and a field of its event is what stands in the
 /// column of its name.
 #[verifier::spinoff_prover]
-proof fn lemma_mixed_row(
+pub(super) proof fn lemma_mixed_row(
     g: Ground,
     t: Shape,
     to: Seq<(Text, bool)>,
