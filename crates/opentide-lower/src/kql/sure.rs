@@ -8,7 +8,7 @@
 use opentide_semantics::env::{Fate, Stop, each};
 use opentide_semantics::lazy::{
     Bit, held, holds_parts, is_first, is_group, lemma_captured, lemma_matched, number_of_bit,
-    reaches,
+    reaches, sooner,
 };
 use opentide_semantics::text::{Asks, regex_matches};
 use opentide_semantics::value::{Record, Text, Value, over, with};
@@ -38,13 +38,18 @@ use super::tree::Parse;
 use super::tree::Piece;
 use super::types::Type;
 use crate::esql::value::doubled;
+use crate::form::Predicate;
 use crate::form::{Term, Value as _};
+use crate::made::says_term;
 use crate::profile::RowsSay;
+use crate::told::exact::may_be;
 use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::told::outcomes::worth_any;
+use crate::told::outcomes::{Comes, told_truth};
 use crate::told::outcomes::{in_order, just};
 use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
+use opentide_semantics::module as means;
 use opentide_semantics::unicode::unicode_space;
 
 verus! {
@@ -962,6 +967,139 @@ pub(in crate::kql) proof fn lemma_fated_alike(
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ what is not sure
+/// Whether a term is a box, and nothing else: nobody here says what it gives.
+pub(in crate::kql) open spec fn is_box(b: Term) -> bool {
+    forall|x: means::Term| #[trigger] says_term(b.formal(), x) ==> x is Opaque
+}
+
+/// Whether the first match of the bits has a value that is not plain.
+pub(in crate::kql) open spec fn is_guessed(parts: Seq<Piece>, s: Text) -> bool {
+    exists|o: Seq<Text>, i: int|
+        #![trigger is_first(scan_bits(parts), is_closed(parts), s, 0, o), token_of(parts, o, i)]
+        is_first(scan_bits(parts), is_closed(parts), s, 0, o) && is_typed(parts, i) && !plain(
+            type_of_piece(parts, i),
+            token_of(parts, o, i),
+        )
+}
+
+/// Of such a text the test is what a box gives, read as a truth value: no answer of its own.
+pub(in crate::kql) open spec fn boxes_test(parts: Seq<Piece>, text: Term, r: Predicate) -> bool {
+    exists|b: Term| #[trigger]
+        is_box(b) && forall|w: World, at: Scope, v: Value, may: Comes|
+            #![trigger worth_any(w, text, at, fate(Ok(v))), worth_any(w, b, at, may)]
+            worth_any(w, text, at, fate(Ok(v))) && v is Str && is_guessed(parts, meant(v))
+                && worth_any(w, b, at, may) ==> may_be(w, r, at, told_truth(may))
+}
+
+/// Of such a text the column at `i` is what a box gives where the row's mark is true, and
+/// where it is false `""` for a `string` and null for another type.
+pub(in crate::kql) open spec fn boxes_column(
+    parts: Seq<Piece>,
+    i: int,
+    text: Term,
+    r: Term,
+) -> bool {
+    &&& exists|b: Term| #[trigger]
+        is_box(b) && forall|w: World, at: Scope, v: Value, may: Comes|
+            #![trigger worth_any(w, text, at, fate(Ok(v))), worth_any(w, b, at, may)]
+            worth_any(w, text, at, fate(Ok(v))) && v is Str && is_guessed(parts, meant(v))
+                && has_mark(at, true) && worth_any(w, b, at, may) ==> worth_any(w, r, at, may)
+    &&& forall|w: World, at: Scope, v: Value| #[trigger]
+        worth_any(w, text, at, fate(Ok(v))) && v is Str && is_guessed(parts, meant(v)) && has_mark(
+            at,
+            false,
+        ) ==> worth_any(w, r, at, just(no_value(type_of_piece(parts, i))))
+}
+
+/// What a column has where its row has no match.
+pub(in crate::kql) open spec fn no_value(ty: Type) -> Value {
+    if ty == Type::Str {
+        Value::Str(Seq::empty())
+    } else {
+        Value::Missing
+    }
+}
+
+/// A test and columns that give no value of their own to a row whose first match has a value
+/// that is not plain.
+pub(in crate::kql) open spec fn guesses_nothing(
+    parts: Seq<Piece>,
+    text: Term,
+    r: (Predicate, Seq<(String, Term)>),
+) -> bool {
+    &&& boxes_test(parts, text, r.0)
+    &&& forall|i: int|
+        0 <= i < parts.len() && #[trigger] parts[i] is Column ==> boxes_column(
+            parts,
+            i,
+            text,
+            r.1[named(parts.take(i)).len() as int].1,
+        )
+}
+
+/// Two splits of which neither is tried before the other are one.
+proof fn lemma_first_alike(
+    bits: Seq<Bit>,
+    closed: bool,
+    s: Text,
+    at: nat,
+    a: Seq<Text>,
+    b: Seq<Text>,
+)
+    requires
+        reaches(bits, closed, s, at, a),
+        reaches(bits, closed, s, at, b),
+        !sooner(bits, a, b),
+        !sooner(bits, b, a),
+    ensures
+        a == b,
+    decreases bits.len(),
+{
+    if bits.len() == 0 {
+        assert(a =~= b);
+    } else {
+        assert(a[0].len() == b[0].len());
+        assert(a[0] == b[0]);
+        lemma_first_alike(bits.skip(1), closed, s, at + a[0].len(), a.skip(1), b.skip(1));
+        assert(a =~= seq![a[0]] + a.skip(1));
+        assert(b =~= seq![b[0]] + b.skip(1));
+    }
+}
+
+/// What the module takes for a typed column is the token of the first match, sure or not.
+pub(in crate::kql) proof fn lemma_token_of_first(parts: Seq<Piece>, s: Text, o: Seq<Text>, i: int)
+    requires
+        parts.len() > 0,
+        all_covered(parts, false),
+        !all_plain(parts),
+        is_first(scan_bits(parts), is_closed(parts), s, 0, o),
+        is_typed(parts, i),
+    ensures
+        taken(parts, named(parts.take(i)).len() as int, s) == token_of(parts, o, i),
+{
+    let (bits, closed) = (scan_bits(parts), is_closed(parts));
+    lemma_captured(bits, closed, s);
+    let all = regex_matches(
+        Dialect::Kusto,
+        pattern_of(parts),
+        Seq::empty(),
+        Case::Exact,
+        Asks::First,
+        s,
+    )->0;
+    assert(all.len() > 0);
+    let groups = all[0].groups;
+    let x = choose|x: Seq<Text>| #[trigger]
+        is_first(bits, closed, s, 0, x) && holds_parts(bits, groups, x);
+    lemma_first_alike(bits, closed, s, 0, x, o);
+    assert(parts[i] is Column);
+    lemma_column_group(parts, i);
+    let at = group_bit(parts, i);
+    assert(is_group(bits[at]));
+    assert(groups[number_of_bit(bits, at) as int] == Some(o[at]));
 }
 
 } // verus!

@@ -224,6 +224,9 @@ impl Lowerer<'_> {
         if let Some(written) = negated {
             self.none_found(flow, at, call.at, written);
         }
+        if left {
+            self.may_keep(&include, &flow.cols);
+        }
         for (name, numeric) in columns {
             flow.cols.set(&name, numeric);
         }
@@ -812,6 +815,7 @@ impl Lowerer<'_> {
             if counted {
                 self.one_row_or_box(call, flow, &fields, &include, most, at);
             }
+            self.may_keep(&include, &flow.cols);
             for name in &include {
                 flow.cols.set(name, false);
             }

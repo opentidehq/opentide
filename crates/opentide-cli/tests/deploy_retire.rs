@@ -734,21 +734,33 @@ fn a_rule_moved_to_another_workspaces_own_rules_folder_is_not_deleted() {
 
 /// Two workspaces may each keep a copy of a rule, one for each tenant: the one
 /// that deletes its copy retires it, though the same commit edits the other.
+/// Where both deploy to one tenant, the rule is the other's too, and stays
+/// (#5410).
 #[test]
 fn a_rule_that_another_workspace_also_keeps_is_still_pruned() {
     let copy = rule("B rule", GONE, &sentinel_block("PRODUCTION"));
-    let top = two_workspaces("a", ("b", "login.yaml"), |rules| {
-        let ours = rules.join("../../../a/objects/rules/copy.yaml");
-        std::fs::write(&ours, &copy).unwrap();
-        git(rules, &["add", "-A", ":/"]);
-        git(rules, &["commit", "-q", "-m", "copy"]);
-        std::fs::write(&ours, copy.replace("B rule", "B rule, edited")).unwrap();
-        std::fs::remove_file(rules.join("login.yaml")).unwrap();
-    });
-    assert_eq!(
-        pruned(&top.path().join("b")),
-        [(GONE.to_owned(), Operation::Delete)]
-    );
+    for (same, sent) in [
+        (false, vec![(GONE.to_owned(), Operation::Delete)]),
+        (true, Vec::new()),
+    ] {
+        let top = two_workspaces("a", ("b", "login.yaml"), |rules| {
+            let a = rules.join("../../../a");
+            if !same {
+                let setup = a.join(".opentide/configurations/platforms/sentinel.toml");
+                let text = std::fs::read_to_string(&setup).unwrap();
+                let apart = text.replace("soc-rg", "other-rg");
+                assert_ne!(apart, text);
+                std::fs::write(&setup, apart).unwrap();
+            }
+            let ours = a.join("objects/rules/copy.yaml");
+            std::fs::write(&ours, &copy).unwrap();
+            git(rules, &["add", "-A", ":/"]);
+            git(rules, &["commit", "-q", "-m", "copy"]);
+            std::fs::write(&ours, copy.replace("B rule", "B rule, edited")).unwrap();
+            std::fs::remove_file(rules.join("login.yaml")).unwrap();
+        });
+        assert_eq!(pruned(&top.path().join("b")), sent, "same tenant: {same}");
+    }
 }
 
 /// A CI variable that names another repository's checkout makes the diff that
@@ -3663,3 +3675,6 @@ fn a_harfanglab_binding_another_change_holds_leaves_what_it_binds() {
     assert_eq!(harfanglab_plan(GONE), [] as [String; 0]);
     assert_eq!(harfanglab_plan("41"), ["lab delete"]);
 }
+
+#[path = "deploy_retire/others.rs"]
+mod others;

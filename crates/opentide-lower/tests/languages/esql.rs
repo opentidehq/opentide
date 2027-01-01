@@ -75,6 +75,16 @@ fn a_blank_index_name_is_a_box() {
     }
 }
 
+/// Elasticsearch 9.5.6 finds a `date` of that day, which no module can write a time of.
+#[test]
+fn a_match_of_a_day_past_every_time_is_a_box() {
+    for (asked, is) in [("1600-01-01", true), ("1600", false), ("4625", false)] {
+        let query = format!("FROM t | WHERE MATCH(old, \"{asked}\")");
+        let of = lower(&query, Context::default()).unwrap().module.write();
+        assert_eq!(of.contains(r#""box":"MATCH""#), is, "{asked}: {of}");
+    }
+}
+
 /// A field of `EVAL` whose name is a parameter has no column to set: the engine is asked of the
 /// whole command (`eval_boxed`: a box of `EVAL` with the text of each field), and no column is
 /// written under an empty name. Fields that all have a name are maps, not that box.
@@ -356,6 +366,43 @@ fn a_call_lowers_each_argument_once() {
             let lowered = lower(&query, Context::default());
             assert!(lowered.is_ok_and(|l| l.gave_up.is_none()), "{open}a{close}");
         }
+    }
+}
+
+/// How many rows the end of a query keeps, with the limit that a rule gives it: 1,000 and at
+/// most 10,000, and ten times and a thousand times that after the `STATS` of a `TS`.
+#[test]
+fn a_series_that_is_aggregated_keeps_more_rows() {
+    let kept = |query: &str, limit: Option<u32>| {
+        let made = lower(query, Context { limit }).expect("it parses");
+        let module: serde_json::Value = serde_json::from_str(&made.module.write()).expect("JSON");
+        let main = &module["plans"]["main"];
+        let keep = if main["node"] == "keep" {
+            main
+        } else {
+            &main["input"]
+        };
+        keep["n"]["value"].as_u64()
+    };
+    for (query, limit, rows) in [
+        ("FROM m", None, 1_000),
+        ("FROM m", Some(100_000), 10_000),
+        ("FROM m | STATS c = COUNT(*) BY h", None, 1_000),
+        ("TS m", None, 1_000),
+        ("TS m | STATS c = COUNT(*) BY h", None, 10_000),
+        ("TS m | STATS c = COUNT(*) BY h", Some(100_000), 100_000),
+        (
+            "TS m | STATS c = COUNT(*) BY h",
+            Some(20_000_000),
+            10_000_000,
+        ),
+        (
+            "TS m | LIMIT 5000000 | STATS c = COUNT(*) BY h",
+            None,
+            10_000_000,
+        ),
+    ] {
+        assert_eq!(kept(query, limit), Some(rows), "{query} {limit:?}");
     }
 }
 
