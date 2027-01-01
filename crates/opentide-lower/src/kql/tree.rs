@@ -596,8 +596,8 @@ pub(super) enum Does {
     Project(Vec<Item>),
     /// `project-away` and, where it says so, `project-keep`.
     Fewer(bool, Vec<Column>),
-    /// `project-reorder`.
-    Reorder,
+    /// `project-reorder`: the columns that come first, and the order that is written after each.
+    Reorder(Vec<Column>, Vec<Option<Ranks>>),
     /// `project-rename`: each new name with the old.
     Rename(Vec<(String, String)>),
     /// `count`, with the name of its column.
@@ -689,6 +689,16 @@ pub(super) enum Column {
     Named(String),
     /// By a pattern, whose `*` is any text.
     Like(String),
+}
+
+/// The order that `project-reorder` has the columns of a pattern in.
+#[derive(Clone, Copy)]
+#[verus_verify]
+pub(super) struct Ranks {
+    /// `desc`, and not `asc`.
+    pub(super) down: bool,
+    /// `granny-asc` and `granny-desc`: a run of digits is a number.
+    pub(super) numbers: bool,
 }
 
 /// What rows are sorted by.

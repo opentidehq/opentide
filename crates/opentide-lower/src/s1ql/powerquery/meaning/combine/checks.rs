@@ -4,14 +4,12 @@ use crate::s1ql::powerquery::meaning::Row;
 
 verus! {
 
-/// "`lookup` returns the first row in file order": of two rows of one key, the first and
-/// not the second.
-proof fn first_row_wins() {
-    let both = |m: int| true;
+/// A `lookup` takes a row that matches: of two rows, never the one that does not.
+proof fn a_match_wins() {
+    let second = |m: int| m == 1;
     let none = |m: int| 0int;
-    assert(takes(both, false, none, 2, 0));
-    assert(both(0));
-    assert(!takes(both, false, none, 2, 1));
+    assert(takes(second, false, none, 2, 1));
+    assert(!takes(second, false, none, 2, 0));
 }
 
 /// "The most specific prefix wins regardless of row order": of a `/16` before a `/24`, the

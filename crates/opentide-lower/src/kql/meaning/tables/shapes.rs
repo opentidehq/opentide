@@ -30,7 +30,7 @@ use super::rows::{boxed_table, has_column, names_of, refused, refused_table, set
 #[cfg(verus_keep_ghost)]
 use super::{
     after, columns_of, count_of, fewer, fills_rows, fitting, let_asks, on_row, range_type, renamed,
-    search_tag, workspace,
+    reordered, search_tag, workspace,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -601,7 +601,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         Does::Serialize => before,
         Does::Project(_) => shape_projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
-        Does::Reorder => before,
+        Does::Reorder(of, _) => reordered(before, of@),
         Does::Rename(pairs) => renamed(before, pairs@),
         // What an `as` before it names stays known, as in the meaning of the stage.
         Does::Count(name) => Tabled {
@@ -711,10 +711,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             },
             None => refused_table(before),
         },
-        Does::ParseKv(columns) => Tabled {
-            columns: before.columns + columns_of(columns@),
-            ..before
-        },
+        Does::ParseKv(columns) => super::keyed::keyed_shape(before, columns_of(columns@)),
         Does::Search(..) => if has_column(before.columns, "$$table"@) {
             before
         } else {
