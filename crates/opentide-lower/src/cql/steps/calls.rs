@@ -11,6 +11,7 @@ mod exists;
 mod group_counts;
 mod group_functions;
 mod groups;
+mod included;
 mod joined;
 mod latest;
 mod lists;
@@ -1015,6 +1016,7 @@ impl Lowerer<'_> {
                 if !self.define_step(call, flow, at)
                     && !self.join_step(call, flow, at)
                     && !self.matched_step(call, flow, at)
+                    && !self.included_step(call, flow, at)
                 {
                     self.join_entry(call, flow, at);
                 }

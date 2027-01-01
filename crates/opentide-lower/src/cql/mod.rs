@@ -40,6 +40,7 @@ mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
 mod holding;
+mod included;
 mod join;
 mod json;
 mod keyed_test;

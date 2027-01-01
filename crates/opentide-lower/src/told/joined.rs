@@ -1347,7 +1347,7 @@ pub open spec fn run_gives(
 }
 
 /// Where no number stops, what each gives comes one after the other.
-proof fn lemma_each_gives<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<Seq<T>>)
+pub proof fn lemma_each_gives<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<Seq<T>>)
     requires
         n <= of.len(),
         forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<T>, Stop>(of[k]),

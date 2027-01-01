@@ -872,7 +872,7 @@ proof fn lemma_picks(
 }
 
 /// A `keep` of one row of all, without an order.
-proof fn lemma_first_row(b: formal::Json, input: formal::Json, order: Order, p: means::Plan)
+pub(super) proof fn lemma_first_row(b: formal::Json, input: formal::Json, order: Order, p: means::Plan)
     requires
         says_plan(b, p),
         order.0@.len() == 0,
