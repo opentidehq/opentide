@@ -1,10 +1,10 @@
 //! What a table whose rows have the values of some aggregates beside them says of the table
-//! before it: the `window` of `eventstats`.
+//! before it: the `window` of `eventstats` and `streamstats`.
 //!
 //! What is proved: where the node's keys read the fields after `by`, its aggregates are those
 //! that are asked ([`is_window`]), and no key of the order is a column that it writes, its rows
 //! are those of every table that is allowed before it, in their order, each with what Splunk's
-//! functions give of the rows with its key, or with nothing where it lacks one ([`sits_beside`],
+//! functions give of the rows with its key among those that it reads ([`Seen`]), or with nothing where it lacks one ([`sits_beside`],
 //! [`lemma_beside_flow`]).
 //!
 //! Only ghost code: a normal build has none of it.
@@ -18,6 +18,10 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::beside_key::{lemma_has_key, lemma_same_key};
+use super::beside_seen::{
+    Seen, frame_of, is_short, lemma_frame_rows, lemma_parted, order_so, parted, seen_at, untied,
+    values_in, ways_in,
+};
 use super::cells::{cell, is_plain_row, lemma_reads_itself};
 use super::counted_flow::{
     ask_read, asks_read, is_ask, keys_read, lemma_ask_so, lemma_key_gives, reads_texts,
@@ -31,6 +35,7 @@ use super::counted_said::{
 use super::counted_sums::is_ready;
 use super::counted_table::{few_texts, lemma_fewer_texts};
 use super::counted_tests::{Source, lemma_reached_bag, row_reached, rows_reached};
+use super::firsts::lemma_reads_order;
 use super::flows::{
     as_told, asks_of, cols_of, flow_in, flowing, flows, is_row, keys_known, lemma_a_flow, may_run,
     names as plans_of, names_field, order_known, rows_in, ways,
@@ -41,9 +46,10 @@ use super::meaning::stages::rows::row_key;
 use super::meaning::stages::statistics::{Asked, gives as gives_of, held_in, of_key, read_of};
 use super::meaning::stages::{Flow, Searched};
 use super::pins::runs_by_none;
-use super::table::{Running, Table};
+use super::table::{Running, Table, runs_by};
 use crate::form::Term;
 use crate::form::Value as _;
+use crate::made::nodes::says_order;
 use crate::made::{says_plan, says_term};
 use crate::told::arranged::{arranged, lemma_order_has};
 use crate::told::besides::{
@@ -56,6 +62,7 @@ use crate::told::repeated::each_told;
 use crate::told::rows::{directions, is_sorted, stands, within};
 use crate::told::windowed::lemma_filter_once;
 use crate::told::windows::all_rows_are;
+use crate::told::worth;
 
 verus! {
 
@@ -108,12 +115,22 @@ pub(in crate::spl) open spec fn sits_beside(
     by: Seq<Text>,
     asks: Seq<Asked>,
     names: Seq<Text>,
+    seen: Seen,
     was: Seq<Record>,
     now: Seq<Record>,
 ) -> bool {
     &&& now.len() == was.len()
     &&& forall|i: int|
-        0 <= i < was.len() ==> sits(s, cols, by, asks, names, was, was[i], #[trigger] now[i])
+        0 <= i < was.len() ==> sits(
+            s,
+            cols,
+            by,
+            asks,
+            names,
+            seen_at(seen, was, i),
+            was[i],
+            #[trigger] now[i],
+        )
 }
 
 /// The same of a row.
@@ -138,13 +155,14 @@ pub(in crate::spl) open spec fn beside_of(
     by: Seq<Text>,
     asks: Seq<Asked>,
     names: Seq<Text>,
+    seen: Seen,
     after: Layout,
     may: spec_fn(Ground, Flow) -> bool,
 ) -> spec_fn(Ground, Flow) -> bool {
     |g: Ground, f: Flow|
         exists|was: Flow| #[trigger]
             may(g, was) && was.cols == cols && f.cols == after && rows_in(g, of, was)
-                && sits_beside(asks_of(g, of), cols, by, asks, names, was.rows, f.rows)
+                && sits_beside(asks_of(g, of), cols, by, asks, names, seen, was.rows, f.rows)
 }
 
 /// Whether the rows of a table are such that the aggregates beside them are proved.
@@ -153,6 +171,7 @@ pub(in crate::spl) open spec fn beside_ready(
     cols: Layout,
     by: Seq<Text>,
     asks: Seq<Asked>,
+    seen: Seen,
     rows: Seq<Record>,
 ) -> bool {
     &&& few_texts(s, cols, asks, rows)
@@ -160,7 +179,12 @@ pub(in crate::spl) open spec fn beside_ready(
     &&& forall|i: int, j: int|
         0 <= i < rows.len() && 0 <= j < asks.len() ==> #[trigger] is_ready(
             asks[j],
-            held_in(s, cols, of_key(s, cols, by, rows, #[trigger] rows[i]), asks[j].of),
+            held_in(
+                s,
+                cols,
+                of_key(s, cols, by, seen_at(seen, rows, i), #[trigger] rows[i]),
+                asks[j].of,
+            ),
         )
 }
 
@@ -172,6 +196,7 @@ pub(in crate::spl) open spec fn is_window(
     names: Seq<Text>,
     keys: Seq<Term>,
     terms: Seq<Source>,
+    seen: Seen,
     p: means::Plan,
 ) -> bool {
     p matches means::Plan::Window { input, partition, order, frame, before, after, aggs, .. } && {
@@ -181,8 +206,8 @@ pub(in crate::spl) open spec fn is_window(
             0 <= k < by.len() ==> says_term(keys[k].formal(), #[trigger] partition.terms[k])
         &&& by.len() > 0 ==> partition.missing == Some(means::Choice::Set(MissingKey::Alone))
         &&& partition.list == means::Choice::Set(ListKey::Whole)
-        &&& order matches means::Choice::Set(o) && o.len() == 0
-        &&& before is None && after is None && frame is All
+        &&& order_so(seen, from.order, order)
+        &&& before is None && after is None && frame == frame_of(seen)
         &&& aggs.len() == asks.len()
         &&& forall|j: int|
             0 <= j < asks.len() ==> is_ask(
@@ -229,9 +254,9 @@ proof fn lemma_read_filter(
     }
 }
 
-/// The part of the module that has a row is, in some order, the rows that Splunk takes for it.
+/// The rows of some that have the key of a row are, in some order, those that Splunk takes for it.
 #[verifier::spinoff_prover]
-proof fn lemma_part_rows(
+pub(in crate::spl) proof fn lemma_part_rows(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -244,12 +269,13 @@ proof fn lemma_part_rows(
     requires
         cols.elements == Map::<Text, Text>::empty(),
         forall|i: int| 0 <= i < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[i]).row),
-        is_order(found, rows.len()),
+        found.no_duplicates(),
+        forall|i: int| 0 <= i < found.len() ==> 0 <= #[trigger] found[i] < rows.len(),
         0 <= r < rows.len(),
         has_all(keys_read(asks_of(g, of), cols, by), rows, r),
         part.no_duplicates(),
         forall|j: int| #[trigger]
-            part.contains(j) <==> 0 <= j < rows.len() && has_all(
+            part.contains(j) <==> found.contains(j) && has_all(
                 keys_read(asks_of(g, of), cols, by),
                 rows,
                 j,
@@ -277,7 +303,6 @@ proof fn lemma_part_rows(
     let pass = |i: int| row_key(s, cols, by, rows[i].row) == k;
     lemma_read_filter(found, f, keep, pass);
     let ids = found.filter(pass);
-    assert(found.no_duplicates());
     lemma_filter_once(found, pass);
     assert(of_key(s, cols, by, arranged(rows, found), rows[r].row) == ids.map_values(f)) by {
         assert(arranged(rows, found) =~= found.map_values(f));
@@ -289,15 +314,13 @@ proof fn lemma_part_rows(
     }
     lemma_has_key(g, of, cols, by, rows[r].row);
     assert forall|j: int| ids.contains(j) <==> part.contains(j) by {
-        if 0 <= j < rows.len() {
-            lemma_order_has(found, rows.len(), j);
+        if found.contains(j) {
+            let i = choose|i: int| 0 <= i < found.len() && found[i] == j;
+            assert(0 <= found[i] < rows.len());
             lemma_has_key(g, of, cols, by, rows[j].row);
             if has_all(keys, rows, j) {
                 lemma_same_key(g, of, cols, by, rows[j].row, rows[r].row);
             }
-        } else if found.contains(j) {
-            let i = choose|i: int| 0 <= i < found.len() && found[i] == j;
-            assert(0 <= found[i] < rows.len());
         }
     }
     ids.lemma_multiset_has_no_duplicates();
@@ -324,7 +347,10 @@ proof fn lemma_sits(
     aggs: Seq<means::Aggregate>,
     rows: Tuples,
     found: Seq<int>,
-    r: int,
+    o: int,
+    seen: Seen,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
     part: Seq<int>,
     t: opentide_semantics::env::Tuple,
 )
@@ -332,14 +358,15 @@ proof fn lemma_sits(
         cols.elements == Map::<Text, Text>::empty(),
         forall|i: int| 0 <= i < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[i]).row),
         is_order(found, rows.len()),
-        0 <= r < rows.len(),
+        0 <= o < found.len(),
         names.len() == asks.len() && aggs.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> is_told(cols, #[trigger] asks[j]),
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == names[j],
-        beside_ready(asks_of(g, of), cols, by, asks, arranged(rows, found)),
-        has_all(keys_read(asks_of(g, of), cols, by), rows, r) ==> part.no_duplicates() && forall|
-            j: int,
-        | #[trigger]
+        beside_ready(asks_of(g, of), cols, by, asks, seen, arranged(rows, found)),
+        seen is UpTo ==> is_sorted(rows, found, ways, values) && parted(rows, ways, values),
+        is_short(seen) ==> by.len() == 0,
+        has_all(keys_read(asks_of(g, of), cols, by), rows, found[o]) ==> part.no_duplicates() && (
+        seen is UpTo ==> is_sorted(rows, part, ways, values)) && forall|j: int| #[trigger]
             part.contains(j) <==> 0 <= j < rows.len() && has_all(
                 keys_read(asks_of(g, of), cols, by),
                 rows,
@@ -347,21 +374,30 @@ proof fn lemma_sits(
             ) && key_at(keys_read(asks_of(g, of), cols, by), rows, j) == key_at(
                 keys_read(asks_of(g, of), cols, by),
                 rows,
-                r,
+                found[o],
             ),
         is_beside(
             g.env,
             rows,
             keys_read(asks_of(g, of), cols, by),
             aggs,
-            means::Frame::All,
+            frame_of(seen),
             asks_told(asks_of(g, of), cols, asks),
             part,
-            r,
+            found[o],
             t,
         ),
     ensures
-        sits(asks_of(g, of), cols, by, asks, names, arranged(rows, found), rows[r].row, t.row),
+        sits(
+            asks_of(g, of),
+            cols,
+            by,
+            asks,
+            names,
+            seen_at(seen, arranged(rows, found), o),
+            rows[found[o]].row,
+            t.row,
+        ),
 {
     hide(is_row);
     hide(row_key);
@@ -375,10 +411,12 @@ proof fn lemma_sits(
     hide(gives_of);
     hide(texts_found);
     hide(is_told);
-    let s = asks_of(g, of);
+    hide(stands);
+    let (s, r) = (asks_of(g, of), found[o]);
     let keys = keys_read(s, cols, by);
     let told = asks_told(s, cols, asks);
-    let before = arranged(rows, found);
+    let all = arranged(rows, found);
+    let before = seen_at(seen, all, o);
     let row = rows[r].row;
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
@@ -386,7 +424,7 @@ proof fn lemma_sits(
             g.env,
             rows,
             keys,
-            means::Frame::All,
+            frame_of(seen),
             told,
             part,
             r,
@@ -416,16 +454,14 @@ proof fn lemma_sits(
                     0 <= k < said.len() ==> told(
                         k,
                         rows,
-                        framed_at(g.env, means::Frame::All, rows, part, i),
+                        framed_at(g.env, frame_of(seen), rows, part, i),
                         #[trigger] said[k],
                     );
-            assert(framed_at(g.env, means::Frame::All, rows, part, i) == part);
-            assert(told(k, rows, part, said[k]));
-            let (a, b) = (rows_at(rows, part), of_key(s, cols, by, before, row));
-            lemma_part_rows(g, of, cols, by, rows, found, r, part);
-            lemma_order_has(found, rows.len(), r);
-            let at = choose|at: int| 0 <= at < found.len() && found[at] == r;
-            assert(before[at] == row);
+            let mine = framed_at(g.env, frame_of(seen), rows, part, i);
+            assert(told(k, rows, mine, said[k]));
+            let (a, b) = (rows_at(rows, mine), of_key(s, cols, by, before, row));
+            lemma_frame_rows(g, of, cols, by, seen, ways, values, rows, found, o, part, i);
+            assert(all[o] == row);
             assert(is_ready(asks[k], held_in(s, cols, b, asks[k].of)));
             lemma_ready_bag(s, cols, b, a, asks[k]);
             assert(is_told(cols, asks[k]));
@@ -433,11 +469,7 @@ proof fn lemma_sits(
                 reveal(is_told);
             }
             lemma_gives_bag(s, cols, a, b, asks[k], one(said[k]));
-            assert forall|m: int| 0 <= m < part.len() implies 0 <= #[trigger] part[m]
-                < rows.len() by {
-                assert(part.contains(part[m]));
-            }
-            lemma_fewer_texts(s, cols, asks, rows, before, part, k);
+            lemma_fewer_texts(s, cols, asks, rows, all, mine, k);
             assert(texts_found(s, cols, a, asks[k].of) == texts_found(s, cols, b, asks[k].of)) by {
                 reveal(texts_found);
                 super::counted_gives::lemma_held_bag(s, cols, a, b, asks[k].of);
@@ -459,6 +491,8 @@ proof fn lemma_window_node(
     names: Seq<Text>,
     keys: Seq<Term>,
     terms: Seq<Source>,
+    seen: Seen,
+    values: spec_fn(Ground, Record) -> Seq<Value>,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -472,7 +506,8 @@ proof fn lemma_window_node(
         forall|j: int| 0 <= j < asks.len() ==> is_told(cols_of(from), #[trigger] asks[j]),
         forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
         asks_read(me, from, asks, terms),
-        is_window(from, by, asks, names, keys, terms, p),
+        is_window(from, by, asks, names, keys, terms, seen, p),
+        seen is UpTo ==> from.order is By && order_known(plans_of(me), from.order, values),
         gives_table(w, *p->Window_input, at.part(0)) == Ok::<Tuples, Stop>(rows),
         forall|i: int|
             0 <= i < rows.len() ==> is_row(
@@ -488,10 +523,10 @@ proof fn lemma_window_node(
                 w.env,
                 rows,
                 keys_read(s, cols_of(from), by),
-                Seq::empty(),
-                |row: Record| Seq::empty(),
+                ways_in(seen, from.order),
+                values_in(seen, ground(w), values),
                 p->Window_aggs,
-                means::Frame::All,
+                frame_of(seen),
                 asks_told(s, cols_of(from), asks),
                 r.0,
                 r.1,
@@ -508,17 +543,50 @@ proof fn lemma_window_node(
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
     let good = |row: Record| is_row(g, of, cols, row) && row_reached(s, cols, asks, row);
-    let values = keys_read(s, cols, by);
+    let read = keys_read(s, cols, by);
     let told = asks_told(s, cols, asks);
-    let none = |row: Record| Seq::<Value>::empty();
+    let places = values_in(seen, g, values);
     let (partition, aggs, o) = (p->Window_partition, p->Window_aggs, p->Window_order->Set_0);
+    assert(p->Window_order is Set && directions(w.env, o) == ways_in(seen, from.order)) by {
+        if let (Seen::UpTo(..), Running::By(held)) = (seen, from.order) {
+            let j = choose|j: opentide_semantics::json::Json| #[trigger]
+                says_order(j, p->Window_order) && runs_by(j, held@);
+            lemma_reads_order(j, held@, p->Window_order);
+        }
+        assert(seen is All ==> directions(w.env, o) =~= Seq::empty());
+    }
+    assert forall|here: Scope, k: int|
+        within(here, at) && good(here.row) && 0 <= k < o.len() implies #[trigger] gives(
+        w,
+        o[k].by,
+        here,
+        places(here.row)[k],
+    ) by {
+        if let (Seen::UpTo(..), Running::By(held)) = (seen, from.order) {
+            let j = choose|j: opentide_semantics::json::Json| #[trigger]
+                says_order(j, p->Window_order) && runs_by(j, held@);
+            lemma_reads_order(j, held@, p->Window_order);
+            assert(is_plain_row(here.row)) by {
+                reveal(is_row);
+            }
+            assert(worth(w, held@[k].0, here, values(g, here.row)[k]));
+            assert(says_term(held@[k].0.formal(), o[k].by));
+        }
+    }
+    assert(forall|row: Record| #[trigger] places(row).len() == o.len()) by {
+        if let (Seen::UpTo(..), Running::By(held)) = (seen, from.order) {
+            let j = choose|j: opentide_semantics::json::Json| #[trigger]
+                says_order(j, p->Window_order) && runs_by(j, held@);
+            lemma_reads_order(j, held@, p->Window_order);
+        }
+    }
     assert forall|here: Scope, k: int|
         within(here, at) && good(here.row) && 0 <= k
             < partition.terms.len() implies #[trigger] gives(
         w,
         partition.terms[k],
         here,
-        values(here.row)[k],
+        read(here.row)[k],
     ) by {
         assert(says_term(keys[k].formal(), partition.terms[k]));
         assert(reads_texts(me, from, by[k], keys[k]));
@@ -570,9 +638,7 @@ proof fn lemma_window_node(
         assert(is_ask(cols, asks[k], names[k], terms[k], aggs[k]));
         reveal(is_ask);
     }
-    let r = lemma_besides(w, p, at, values, none, told, good, rows);
-    assert(directions(w.env, o) =~= Seq::empty());
-    r
+    lemma_besides(w, p, at, read, places, told, good, rows)
 }
 
 /// A row with values beside it has under each other name what it had.
@@ -771,6 +837,9 @@ proof fn lemma_sat(
     asks: Seq<Asked>,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
+    seen: Seen,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
     rows: Tuples,
     from: Seq<int>,
     parts: spec_fn(Seq<Key>) -> Seq<int>,
@@ -788,10 +857,10 @@ proof fn lemma_sat(
             g.env,
             rows,
             keys_read(asks_of(g, of), cols, by),
-            Seq::empty(),
-            |row: Record| Seq::empty(),
+            ways,
+            values,
             aggs,
-            means::Frame::All,
+            frame_of(seen),
             asks_told(asks_of(g, of), cols, asks),
             from,
             parts,
@@ -800,7 +869,9 @@ proof fn lemma_sat(
         is_order(found, out.len()),
         is_order(was, rows.len()),
         forall|i: int| 0 <= i < out.len() ==> #[trigger] was[i] == from[found[i]],
-        beside_ready(asks_of(g, of), cols, by, asks, arranged(rows, was)),
+        beside_ready(asks_of(g, of), cols, by, asks, seen, arranged(rows, was)),
+        seen is UpTo ==> is_sorted(rows, was, ways, values) && parted(rows, ways, values),
+        is_short(seen) ==> by.len() == 0,
     ensures
         sits_beside(
             asks_of(g, of),
@@ -808,6 +879,7 @@ proof fn lemma_sat(
             by,
             asks,
             names,
+            seen,
             arranged(rows, was),
             arranged(out, found),
         ),
@@ -819,6 +891,7 @@ proof fn lemma_sat(
     hide(is_told);
     hide(has_all);
     hide(key_at);
+    hide(stands);
     let s = asks_of(g, of);
     let (before, after) = (arranged(rows, was), arranged(out, found));
     let keys = keys_read(s, cols, by);
@@ -828,7 +901,7 @@ proof fn lemma_sat(
         by,
         asks,
         names,
-        before,
+        seen_at(seen, before, i),
         before[i],
         #[trigger] after[i],
     ) by {
@@ -837,16 +910,25 @@ proof fn lemma_sat(
         let part = parts(key_at(keys, rows, r));
         assert(out[o] == out[o]);
         if has_all(keys, rows, r) {
-            assert(is_part(
-                rows,
-                keys,
-                Seq::empty(),
-                |row: Record| Seq::empty(),
-                key_at(keys, rows, r),
-                part,
-            ));
+            assert(is_part(rows, keys, ways, values, key_at(keys, rows, r), part));
         }
-        lemma_sits(g, of, cols, by, asks, names, aggs, rows, was, r, part, out[o]);
+        lemma_sits(
+            g,
+            of,
+            cols,
+            by,
+            asks,
+            names,
+            aggs,
+            rows,
+            was,
+            i,
+            seen,
+            ways,
+            values,
+            part,
+            out[o],
+        );
     }
 }
 
@@ -881,6 +963,7 @@ proof fn lemma_beside_flowing(
     by: Seq<Text>,
     asks: Seq<Asked>,
     names: Seq<Text>,
+    seen: Seen,
     values: spec_fn(Ground, Record) -> Seq<Value>,
     may: spec_fn(Ground, Flow) -> bool,
     g: Ground,
@@ -905,6 +988,7 @@ proof fn lemma_beside_flowing(
                 cols_of(from),
                 by,
                 asks,
+                seen,
                 f.rows,
             ),
         flowing(g, me.whole(), cols_of(from), from.order, values, may, rows),
@@ -912,15 +996,17 @@ proof fn lemma_beside_flowing(
             g.env,
             rows,
             keys_read(asks_of(g, me.whole()), cols_of(from), by),
-            Seq::empty(),
-            |row: Record| Seq::empty(),
+            ways_in(seen, from.order),
+            values_in(seen, g, values),
             aggs,
-            means::Frame::All,
+            frame_of(seen),
             asks_told(asks_of(g, me.whole()), cols_of(from), asks),
             at,
             parts,
             out,
         ),
+        seen is UpTo ==> from.order is By && untied(cols_of(from), may),
+        is_short(seen) ==> by.len() == 0,
     ensures
         flowing(
             g,
@@ -928,7 +1014,7 @@ proof fn lemma_beside_flowing(
             after,
             from.order,
             values,
-            beside_of(me.whole(), cols_of(from), by, asks, names, after, may),
+            beside_of(me.whole(), cols_of(from), by, asks, names, seen, after, may),
             out,
         ),
 {
@@ -938,14 +1024,38 @@ proof fn lemma_beside_flowing(
     hide(sits_beside);
     hide(is_given_beside);
     hide(runs_by_none);
+    hide(untied);
+    hide(parted);
+    hide(stands);
     hide(order_known);
     let (of, cols, n) = (me.whole(), cols_of(from), rows.len());
     let s = asks_of(g, of);
     let keys = keys_read(s, cols, by);
-    let more = beside_of(of, cols, by, asks, names, after, may);
+    let more = beside_of(of, cols, by, asks, names, seen, after, may);
     let first = lemma_a_flow(g, of, cols, from.order, values, may, rows);
     let back = lemma_back(at, first, n);
-    lemma_sat(g, of, cols, by, asks, names, aggs, rows, at, parts, out, back, first);
+    let (order, mine) = (ways_in(seen, from.order), values_in(seen, g, values));
+    if seen is UpTo {
+        lemma_parted(g, of, cols, from.order, values, may, rows);
+    }
+    lemma_sat(
+        g,
+        of,
+        cols,
+        by,
+        asks,
+        names,
+        aggs,
+        seen,
+        order,
+        mine,
+        rows,
+        at,
+        parts,
+        out,
+        back,
+        first,
+    );
     let (was, now) = (arranged(rows, first), arranged(out, back));
     // Each row after is one, and stands where it stood.
     assert forall|i: int| 0 <= i < n implies is_row(g, of, after, (#[trigger] out[i]).row) && (
@@ -957,19 +1067,16 @@ proof fn lemma_beside_flowing(
         assert(at[back[k]] == first[k]);
         let row = rows[at[i]].row;
         assert(is_row(g, of, cols, rows[at[i]].row));
-        assert(sits(s, cols, by, asks, names, was, was[k], now[k])) by {
+        assert(sits(s, cols, by, asks, names, seen_at(seen, was, k), was[k], now[k])) by {
             reveal(sits_beside);
         }
         let said = choose|said: Seq<Value>| #[trigger]
-            is_given_beside(s, cols, by, asks, was, was[k], said) && now[k] == said_row(
-                was[k],
-                names,
-                said,
-            );
+            is_given_beside(s, cols, by, asks, seen_at(seen, was, k), was[k], said) && now[k]
+                == said_row(was[k], names, said);
         assert(is_plain_row(row)) by {
             reveal(is_row);
         }
-        lemma_given_flat(s, cols, by, asks, names, was, row, said);
+        lemma_given_flat(s, cols, by, asks, names, seen_at(seen, was, k), row, said);
         if from.order is By {
             lemma_same_place(me, from, values, g, names, row, out[i].row);
         }
@@ -1006,7 +1113,24 @@ proof fn lemma_beside_flowing(
                     assert(was.rows[i] == rows[f0[i]].row);
                 }
             }
-            lemma_sat(g, of, cols, by, asks, names, aggs, rows, at, parts, out, found, f0);
+            lemma_sat(
+                g,
+                of,
+                cols,
+                by,
+                asks,
+                names,
+                aggs,
+                seen,
+                order,
+                mine,
+                rows,
+                at,
+                parts,
+                out,
+                found,
+                f0,
+            );
         }
     } else {
         let f = flow_in(cols, rows, first);
@@ -1037,6 +1161,7 @@ pub(in crate::spl) proof fn lemma_beside_flow(
     names: Seq<Text>,
     keys: Seq<Term>,
     terms: Seq<Source>,
+    seen: Seen,
     may: spec_fn(Ground, Flow) -> bool,
 )
     requires
@@ -1056,12 +1181,28 @@ pub(in crate::spl) proof fn lemma_beside_flow(
                 cols_of(from),
                 by,
                 asks,
+                seen,
                 f.rows,
             ),
         forall|p: means::Plan| #[trigger]
-            says_plan(to.plan.formal(), p) ==> is_window(from, by, asks, names, keys, terms, p),
+            says_plan(to.plan.formal(), p) ==> is_window(
+                from,
+                by,
+                asks,
+                names,
+                keys,
+                terms,
+                seen,
+                p,
+            ),
+        seen is UpTo ==> from.order is By && untied(cols_of(from), may),
+        is_short(seen) ==> by.len() == 0,
     ensures
-        flows(me, to, beside_of(me.whole(), cols_of(from), by, asks, names, cols_of(to), may)),
+        flows(
+            me,
+            to,
+            beside_of(me.whole(), cols_of(from), by, asks, names, seen, cols_of(to), may),
+        ),
 {
     hide(is_row);
     hide(few_texts);
@@ -1073,9 +1214,10 @@ pub(in crate::spl) proof fn lemma_beside_flow(
     hide(all_fit);
     hide(runs_by_none);
     hide(besides);
+    hide(untied);
     reveal(flows);
     let (of, cols, all, after) = (me.whole(), cols_of(from), plans_of(me), cols_of(to));
-    let more = beside_of(of, cols, by, asks, names, after, may);
+    let more = beside_of(of, cols, by, asks, names, seen, after, may);
     assert(cols.elements == Map::<Text, Text>::empty()) by {
         reveal(cols_of);
     }
@@ -1093,7 +1235,7 @@ pub(in crate::spl) proof fn lemma_beside_flow(
             has_plans(w, all) && #[trigger] says_plan(to.plan.formal(), p) implies (
         #[trigger] gives_table(w, p, at) matches Ok(rows) && next(ground(w), rows)) by {
             let g = ground(w);
-            assert(is_window(from, by, asks, names, keys, terms, p));
+            assert(is_window(from, by, asks, names, keys, terms, seen, p));
             let input = *p->Window_input;
             lemma_table_of(w, from.plan.formal(), input, at.part(0), all, told);
             let rows = gives_table(w, input, at.part(0))->Ok_0;
@@ -1112,6 +1254,8 @@ pub(in crate::spl) proof fn lemma_beside_flow(
                 names,
                 keys,
                 terms,
+                seen,
+                values,
                 w,
                 p,
                 at,
@@ -1130,6 +1274,7 @@ pub(in crate::spl) proof fn lemma_beside_flow(
                 by,
                 asks,
                 names,
+                seen,
                 values,
                 may,
                 g,
