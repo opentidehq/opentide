@@ -35,6 +35,7 @@ use super::meaning::stages::groups::{Span, spans};
 use super::meaning::stages::outcomes::argument;
 use super::needs::reads_every;
 use super::row_keys::{is_of, is_of_some};
+use super::shown::name_in;
 use super::{Ctx, Lowering};
 use crate::form::{Aggregate, Value as _};
 use crate::made::nodes::says_aggregate;
@@ -488,6 +489,7 @@ proof fn lemma_kth_aim(
         ),
     ensures
         a.condition is None && !a.each && a.order is None && a.estimate is None,
+        a.name == name_in(ctx.query.outcome@[k]),
         a.of matches Some(x) && forall|here: Scope|
             #![trigger within(here, at)]
             within(here, at) && is_of_some(ctx, own)(here.row) ==> gives(
@@ -595,6 +597,8 @@ pub(super) proof fn lemma_aims_read(
                 #[trigger] aggs[k],
             ),
     ensures
+        forall|k: int|
+            0 <= k < m ==> (#[trigger] aggs[k]).name == name_in(ctx.query.outcome@[k]),
         reads_placed(w, aggs, at, r.0, r.1, r.2, is_of_some(ctx, own)),
         forall|k: int|
             0 <= k < m ==> reads_aim(
@@ -624,6 +628,7 @@ pub(super) proof fn lemma_aims_read(
     assert forall|k: int| 0 <= k < m implies {
         let a = #[trigger] aggs[k];
         &&& a.condition is None && !a.each && a.order is None && a.estimate is None
+        &&& a.name == name_in(lines[k])
         &&& a.of matches Some(x) && forall|here: Scope|
             #![trigger within(here, at)]
             within(here, at) && good(here.row) ==> gives(w, x, here, (read[k]->Some_0)(here.row))

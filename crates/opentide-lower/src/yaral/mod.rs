@@ -202,6 +202,8 @@ mod times;
 #[cfg(verus_keep_ghost)]
 mod together;
 #[cfg(verus_keep_ghost)]
+mod headed;
+#[cfg(verus_keep_ghost)]
 mod totalled;
 #[cfg(verus_keep_ghost)]
 mod totals;
