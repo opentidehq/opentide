@@ -92,7 +92,7 @@ A run reads only the rule files your commits changed, unless you pass `--all`, `
 
 | Flag | What it does |
 |------|--------------|
-| `--strategy` | Required, repeatable: `PREVIEW` or `RELEASE`. A status name such as `STAGING` is refused |
+| `--strategy` | Required, repeatable: `PREVIEW` or `RELEASE`. A status name such as `STAGING` is refused, and an empty value reads as no flag |
 | `--platform` | Deploy to one platform. Without it, every platform your workspace enables |
 | `--all` | Read every rule file, not only the changed ones |
 | `--uuid` | Read the rule with this `metadata.uuid` (repeatable, any letter case) |
@@ -236,6 +236,8 @@ The run counts the rules a status kept out, and `--json` lists them under `skipp
 | `N uncommitted object files are not in scope (…)` | Commit them, or deploy them with `--file` |
 | `rule file(s) in subfolders of objects/rules are not deployed` | Move the files up into `objects/rules/` |
 | `… needs a git checkout` | Run inside the repository, or pass `--all` |
+| `HEAD names no commit that can be read` | The clone is damaged, or its objects are elsewhere. Clone again, or pass `--all` |
+| `… uses SHA-256 object names` or `… the reftable reference format, which opentide cannot read` | Run in a SHA-1 clone with the files reference format, or pass `--all` |
 
 A new repository with no rules yet reports `skipped` with exit `0`.
 

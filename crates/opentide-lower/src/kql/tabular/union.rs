@@ -88,6 +88,24 @@ pub(super) fn fresh(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
+/// Names numbered apart, as Kusto does: the first of several that are one keeps its name, and
+/// each after it gets the first number that makes it none of them all.
+pub(super) fn apart(names: &[String]) -> Vec<String> {
+    let mut taken: BTreeSet<String> = names.iter().cloned().collect();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        if seen.insert(name) {
+            out.push(name.clone());
+            continue;
+        }
+        let one = fresh(name, |n| taken.contains(n));
+        taken.insert(one.clone());
+        out.push(one);
+    }
+    out
+}
+
 /// A column of a `union` that has one name and several types in its legs, for
 /// one of those types.
 #[verus_verify]

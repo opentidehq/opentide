@@ -18,11 +18,17 @@ use crate::kql::rows::no_constant;
 #[cfg(verus_keep_ghost)]
 use crate::kql::scanned::all_scannable;
 #[cfg(verus_keep_ghost)]
+use crate::kql::texts::first_group;
+#[cfg(verus_keep_ghost)]
+use crate::kql::texts::reads::texts;
+#[cfg(verus_keep_ghost)]
 use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::Comes;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::lazy::{Bit, Must, bit_text, body, escaped, is_sign, sign_of};
+use opentide_semantics::lazy::{Bit, Must, bit_text, body, escaped, is_sign, reaches, sign_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -37,8 +43,8 @@ use super::meaning::texts::text_of as meant;
 use super::patterned::{
     all_bits, all_plain, bit_at, bit_of, column_types, fate, first_bits, fitting, is_closed,
     is_plain, is_sought, lemma_closed_text, lemma_escaped_more, lemma_group_taken,
-    lemma_last_piece, lemma_one_more_bit, lemma_plain_bits, lemma_test_fits, must_of, named,
-    pattern_of, taken_of, takes_group, tests_fit, truth,
+    lemma_last_piece, lemma_one_more_bit, lemma_plain_bits, lemma_test_fits, lemma_test_reaches,
+    must_of, named, pattern_of, reach_fits, scan_bits, taken_of, takes_group, tests_fit, truth,
 };
 #[cfg(verus_keep_ghost)]
 use super::sure::{all_covered, is_sure};
@@ -380,7 +386,7 @@ const fn is_punctuation(c: char) -> bool {
 #[verus_spec(r =>
     ensures
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0
-            ==> tests_fit(parts, text, r),
+            ==> tests_fit(parts, text, r) && reach_fits(parts, text, r),
 )]
 pub(super) fn matches(of: &Written, text: Term) -> Predicate {
     proof_decl! { let ghost x = text; }
@@ -391,7 +397,13 @@ pub(super) fn matches(of: &Written, text: Term) -> Predicate {
     proof! {
         reveal_strlit("");
         assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0
-            implies tests_fit(parts, x, r) by {
+            implies tests_fit(parts, x, r) && reach_fits(parts, x, r) by {
+            assert forall|w: World, at: Scope, v: Value|
+                #[trigger] worth_any(w, x, at, fate(Ok(v))) && v is Str && (exists|o: Seq<Text>|
+                    #[trigger] reaches(scan_bits(parts), is_closed(parts), meant(v), 0, o)) implies may_be(
+                    w, r, at, truth(Ok(Truth::True))) by {
+                lemma_test_reaches(w, r, x, op, given, at, v, parts);
+            }
             assert forall|relaxed: bool, w: World, at: Scope, f: Fate<Value>|
                 #[trigger] worth_any(w, x, at, fate(f)) && (f matches Ok(v) ==> v is Str && is_sure(
                     parts, meant(v))) && all_covered(parts, relaxed)
@@ -410,6 +422,9 @@ pub(super) fn matches(of: &Written, text: Term) -> Predicate {
         no_constant(r.formal()),
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && n > 0
             ==> takes_group(parts, n - 1, text, r),
+        n >= 0 ==> forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, first_group(s, of.text@, of.case, n as nat)),
 )]
 pub(super) fn group(of: &Written, n: i64, text: Term) -> Term {
     proof_decl! { let ghost x = text; }
