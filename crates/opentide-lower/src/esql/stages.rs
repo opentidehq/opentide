@@ -2526,8 +2526,15 @@ pub open spec fn stats_command(
 }
 
 /// What the aggregate `k` gives a row of an `INLINE STATS` with `BY`: the
-/// values of the groups that the row is in, each value of a list, no null, also
-/// none that stands in a list (`InlineStats.java`, `RowInTableLookup`).
+/// values of the groups that the row is in, each value of a list, no null
+/// (`InlineStats.java`, `RowInTableLookup`).
+///
+/// No column of Elasticsearch holds a null in a list (measured 9.5.6: `ROW a =
+/// [1, null]` is refused, and a document's `["e", null, "e"]` is read as `e`), so
+/// leaving out one that stands in a list changes no answer. It is said since an
+/// aggregate's answer here may be any value. Also measured: keys that are lists
+/// or null, two keys, and a column under the name of an aggregate, which is null
+/// where the aggregate is. Several groups' values come in no fixed order.
 pub open spec fn of_its_groups(groups: Seq<Group>, said: Seq<Seq<Value>>, row: int, k: int) -> Seq<
     Value,
 > {
@@ -2541,8 +2548,13 @@ pub open spec fn of_its_groups(groups: Seq<Group>, said: Seq<Seq<Value>>, row: i
 }
 
 /// Whether these are the events behind a row of an `INLINE STATS`: those of the row, and of
-/// others only such as are behind a row of its groups. Elasticsearch names no events, so
-/// nothing says how many of those a row has.
+/// others only such as are behind a row of its groups.
+///
+/// Which of the others a row has is the plan's. For keys that may be lists it lays the row of
+/// the found groups, which is behind their rows' events, beside the row, so an equality with
+/// the row's own events is false of it (`lemma_inline_rows`). For keys that are no lists it
+/// is a `window`, which is behind the row's own (`lemma_window_each`). Elasticsearch names no
+/// events, so the meaning takes both.
 pub open spec fn behind_inline(
     rows: Table,
     groups: Seq<Group>,
