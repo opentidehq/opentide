@@ -17,6 +17,7 @@ use crate::esql::value::stored;
 use crate::form::{Agg, Aggregate, From, Limit, Term};
 use crate::placed;
 
+use super::super::super::Flow;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow;
 #[cfg(verus_keep_ghost)]
@@ -34,25 +35,43 @@ use super::super::super::flow::aggregates::groups::text_said;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::members::says_in;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::columns::lemma_columns_apart;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::columns::set_in;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::Said;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds::{lemma_group_folds, on_none};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_collect::{lemma_put_together, says_collected, texts_listed};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_collect::{lemma_says_texts, put_together, says_texts};
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_count::a_row_of_none;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::said_by;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{Worth, reads_as_column};
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_list::{columns_named, typed};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::set_names;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::layouts::sets_in;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::sets::lemma_as_flows;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::sort_terms::{either_json, lemma_picks_open, picks, taken_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Layout, args_of, argument, column_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::aggregates;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::aggregates::gathered;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::only;
 #[cfg(verus_keep_ghost)]
@@ -70,7 +89,14 @@ use super::super::super::stages::read::orders::all_named;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::{Asked, Events};
 use super::super::super::{Columns, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::super::chain::staged;
+use super::super::folds::grouped_columns;
+#[cfg(verus_keep_ghost)]
+use super::super::folds::lemma_group_node;
 use super::super::written::{each_once, given, names_written, text_written};
+#[cfg(verus_keep_ghost)]
+use super::collects_all::{lemma_collected_alone_flows, lemma_collected_folded, lemma_of_from_in};
 #[cfg(verus_keep_ghost)]
 use super::lists::written_as;
 use super::lists::{COLLECTED_MOST, Column, Function};
@@ -82,12 +108,16 @@ use crate::cql::lemma_plans_vendors;
 use crate::cql::read::known_number;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Choice, Keys, Plan};
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
 use crate::made::{each_pair, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names};
+use crate::words::OnEmpty;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
@@ -211,14 +241,7 @@ pub(super) proof fn lemma_collected_flows(
     let vals = |e: Env, row: Record| seq![put_together(value_at(row, column), separator)];
     let turned = |e: Env, got: Seq<Value>| got.update(c, put_together(got[c], separator));
     lemma_remade(fields, names, finals, c, scratch, field, separator, vals, turned);
-    assert forall|
-        w: World,
-        here: Scope,
-        values: Seq<Value>,
-        got: Seq<Value>,
-        read: Events,
-        i: int,
-    |
+    assert forall|w: World, here: Scope, values: Seq<Value>, got: Seq<Value>, read: Events, i: int|
         #![trigger set[i], crate::told::worth(w, set[i].1, here, vals(w.env, here.row)[i]), said_all(said, w.env, read, got), general_row(fields, values, names, got)]
         values.len() == fields.len() && got.len() == names.len() && here.row == general_row(
             fields,
@@ -343,9 +366,8 @@ proof fn lemma_remade(
             assert(names[k] == finals[k]);
         }
     }
-    assert forall|j: int| 0 <= j < names.len() implies gone.contains(
-        column_of(#[trigger] names[j]),
-    ) || finals.contains(names[j]) by {
+    assert forall|j: int| 0 <= j < names.len() implies gone.contains(column_of(#[trigger] names[j]))
+        || finals.contains(names[j]) by {
         if j != c {
             assert(finals[j] == names[j]);
         }
@@ -403,17 +425,20 @@ proof fn lemma_not_given(args: Seq<(Text, Arg)>, parameters: Seq<Text>, name: Te
 
 } // verus!
 
-/// The column of a call of `collect()` of one field, where it is one that is proved here.
+/// The field and the separator of a call of `collect()` of one field, where it is one that
+/// is proved here.
 #[verus_spec(r =>
-    requires
-        _item.is matches opentide_cql::reading::Given::Expr(x) && x.is matches opentide_cql::reading::Kind::Call(c) && c == *call,
-        !call.negated,
-        call.name@ == "collect"@,
     ensures
-        r matches Some(columns) ==> written_as(*_item, columns@),
+        r matches Some((field, separator)) ==> field@.len() > 0 && (collect_read(
+            args_of(*call),
+            call.stray,
+        ) matches Some(reading) && reads_as_column(
+            reading,
+            field@,
+            Worth::Collected(field@, COLLECTED_MOST as nat, separator@),
+        )),
 )]
-#[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
-pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
+fn collect_parts(call: &Call) -> Option<(String, String)> {
     let parameters = ["fields", "separator"];
     if call.stray || !each_once(call, &parameters) {
         return None;
@@ -445,6 +470,71 @@ pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
         }
         Some(arg) => text_written(arg)?.clone(),
     };
+    proof! {
+        reveal_strlit("limit");
+        reveal_strlit("fields");
+        reveal_strlit("separator");
+        reveal_strlit("\n");
+        assert(!seq!["fields"@, "separator"@].contains("limit"@)) by {
+            assert("fields"@.len() == 6 && "limit"@.len() == 5 && "separator"@.len() == 9);
+        }
+        assert(!seq!["fields"@, "separator"@].contains("multival"@)) by {
+            reveal_strlit("multival");
+            assert("multival"@.len() == 8);
+        }
+        lemma_not_given(args_of(*call), seq!["fields"@, "separator"@], "limit"@);
+        lemma_not_given(args_of(*call), seq!["fields"@, "separator"@], "multival"@);
+        let args = args_of(*call);
+        assert(fields_in(args, "fields"@) == Some(seq![field@])) by {
+            assert(all_named(seq![field@]));
+        }
+        assert(number_in(args, "limit"@, aggregates::collect_limit_default(), 1, None, None)
+            == Some(COLLECTED_MOST as nat));
+        assert(switch(args, "multival"@, true) == Some(true));
+        assert(only(args, call.stray, seq!["fields"@, "limit"@, "multival"@, "separator"@])) by {
+            let (few, more) = (seq!["fields"@, "separator"@], seq!["fields"@, "limit"@, "multival"@, "separator"@]);
+            assert forall|i: int| 0 <= i < args.len() implies more.contains((#[trigger] args[i]).0) by {
+                assert(few.contains(args[i].0));
+                assert(more[0] == few[0] && more[3] == few[1]);
+            }
+        }
+        let sep = match argument(args, "separator"@) {
+            None => Some(aggregates::separator_default()),
+            Some(arg) => crate::cql::stages::read::columns::spelled(arg),
+        };
+        assert(sep == Some(separator@)) by {
+            if argument(args, "separator"@) is None {
+                assert(separator@ =~= aggregates::separator_default());
+            }
+        }
+        let reading = collect_read(args, call.stray)->Some_0;
+        assert(collect_read(args, call.stray) is Some);
+        assert(reading.columns =~= seq![(field@, false)]);
+        let w = Worth::Collected(field@, COLLECTED_MOST as nat, separator@);
+        assert forall|q: Asked, before: Events, after: Events| #[trigger]
+            (reading.gives)(q, before, after) == crate::cql::flow::folds_list::gives_by(
+                w,
+                q,
+                before,
+                field@,
+                after,
+            ) by {}
+    }
+    Some((field, separator))
+}
+
+/// The column of a call of `collect()` of one field, where it is one that is proved here.
+#[verus_spec(r =>
+    requires
+        _item.is matches opentide_cql::reading::Given::Expr(x) && x.is matches opentide_cql::reading::Kind::Call(c) && c == *call,
+        !call.negated,
+        call.name@ == "collect"@,
+    ensures
+        r matches Some(columns) ==> written_as(*_item, columns@),
+)]
+pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
+    let (field, separator) = collect_parts(call)?;
+    proof_decl! { let ghost sep = separator@; }
     let name = field.clone();
     let column = Column {
         name,
@@ -475,62 +565,18 @@ pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
         assert(call.name@ != "count"@ && call.name@ != "avg"@);
         assert(call.name@ != "min"@ && call.name@ != "max"@);
         assert(one_field_of(call.name@) is None);
-        assert(!seq!["fields"@, "separator"@].contains("limit"@)) by {
-            assert("fields"@.len() == 6 && "limit"@.len() == 5 && "separator"@.len() == 9);
-        }
-        assert(!seq!["fields"@, "separator"@].contains("multival"@)) by {
-            reveal_strlit("multival");
-            assert("multival"@.len() == 8);
-        }
-        lemma_not_given(args_of(*call), seq!["fields"@, "separator"@], "limit"@);
-        lemma_not_given(args_of(*call), seq!["fields"@, "separator"@], "multival"@);
         assert forall|cols: Layout, depth: nat| depth < crate::cql::DEPTH implies (#[trigger] item_reading(
             cols,
             *_item,
             depth,
         ) matches Some(reading) && reads_as_column(reading, column.name@, Worth::Collected(
-            field@,
+            column.name@,
             COLLECTED_MOST as nat,
-            separator@,
+            sep,
         ))) by {
             reveal_with_fuel(item_reading, 2);
             reveal_with_fuel(super::super::super::stages::read::aggregates::called_reading, 2);
             assert(item_reading(cols, *_item, depth) == collect_read(args_of(*call), call.stray));
-            let args = args_of(*call);
-            assert(fields_in(args, "fields"@) == Some(seq![field@])) by {
-                assert(all_named(seq![field@]));
-            }
-            assert(number_in(args, "limit"@, aggregates::collect_limit_default(), 1, None, None)
-                == Some(COLLECTED_MOST as nat));
-            assert(switch(args, "multival"@, true) == Some(true));
-            assert(only(args, call.stray, seq!["fields"@, "limit"@, "multival"@, "separator"@])) by {
-                let (few, more) = (seq!["fields"@, "separator"@], seq!["fields"@, "limit"@, "multival"@, "separator"@]);
-                assert forall|i: int| 0 <= i < args.len() implies more.contains((#[trigger] args[i]).0) by {
-                    assert(few.contains(args[i].0));
-                    assert(more[0] == few[0] && more[3] == few[1]);
-                }
-            }
-            let sep = match argument(args, "separator"@) {
-                None => Some(aggregates::separator_default()),
-                Some(arg) => crate::cql::stages::read::columns::spelled(arg),
-            };
-            assert(sep == Some(separator@)) by {
-                if argument(args, "separator"@) is None {
-                    assert(separator@ =~= aggregates::separator_default());
-                }
-            }
-            let reading = collect_read(args, call.stray)->Some_0;
-            assert(collect_read(args, call.stray) is Some);
-            assert(reading.columns =~= seq![(column.name@, false)]);
-            let w = Worth::Collected(field@, COLLECTED_MOST as nat, separator@);
-            assert forall|q: Asked, before: Events, after: Events| #[trigger]
-                (reading.gives)(q, before, after) == crate::cql::flow::folds_list::gives_by(
-                    w,
-                    q,
-                    before,
-                    column.name@,
-                    after,
-                ) by {}
         }
     }
     proof_decl! { let ghost one = column; }
@@ -733,5 +779,188 @@ impl Lowerer<'_> {
             }
         }
         r
+    }
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `collect()` of one field as a stage: a `group` of all rows that lists the texts under a
+    /// scratch column, a `map` that puts them together and one that drops the column. Where
+    /// the call is another, or the field holds a number, the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow))
+                && (collect_read(args_of(*call), call.stray) matches Some(reading)
+                && final(flow).may() == flow::behind(old(flow).may(), alone(reading))
+                && final(flow).cols.layout() == sets_in(gathered(), reading.columns)),
+            !r ==> *final(flow) == *old(flow),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    pub(in crate::cql) fn collect_step(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        let Some((field, separator)) = collect_parts(call) else {
+            return false;
+        };
+        let column = Column {
+            name: field.clone(),
+            of: Function::Collected(field.clone(), separator.clone()),
+            at: call.at,
+        };
+        proof_decl! { let ghost one = column; }
+        let columns = vec![column];
+        proof! { assert(columns@[0] == one); }
+        if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
+            return false;
+        }
+        proof! {
+            assert(columns@[0].of matches Function::Collected(f, _) && f@ == field@);
+            assert(!known_number(flow.cols.layout(), field@));
+        }
+        let scratch = self.name("values");
+        if scratch.is_empty() || scratch.as_str() == field.as_str() {
+            return false;
+        }
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (query, plans) = (self.query@, self.plans());
+            let ghost s = was.shape(query);
+            let ghost names = seq![field@];
+            let ghost under_names = seq![scratch@];
+            let ghost w = Worth::Collected(field@, COLLECTED_MOST as nat, separator@);
+            let ghost said: Seq<Said> = seq![says_texts(field@, COLLECTED_MOST as nat)];
+        }
+        proof_with! { Ghost(s) }
+        let aggregate = self.collected_aggregate(scratch.as_str(), field.as_str(), &flow.cols, at);
+        proof_decl! {
+            let ghost counted = aggregate.formal();
+        }
+        let why = self.open_value("empty_aggregate");
+        let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
+        let aggs = vec![aggregate];
+        proof_decl! {
+            let ghost listed = aggs@.map_values(|one: Aggregate| crate::form::Value::formal(one));
+            let ghost on = empty.formal();
+        }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        proof_decl! { let ghost under = input.formal(); }
+        let group = input.group(Keys::None, aggs, empty);
+        proof_decl! { let ghost node = group.formal(); }
+        proof! {
+            assert(Keys::<(String, Term)>::None.of() =~= Seq::empty());
+            assert(crate::made::each_pair(Seq::<(String, Term)>::empty())->List_0 =~= Seq::empty());
+            assert(listed =~= seq![counted]);
+            lemma_group_node(node, under, counted, on);
+        }
+        flow.plan = placed::plan(&self.s, group, at);
+        proof_decl! { let ghost placed_g = flow.plan.formal(); }
+        let term = self.together_term(scratch.as_str(), separator.as_str(), at);
+        let made = vec![(stored(field.as_str()), term)];
+        proof_decl! { let ghost set_g = made@; }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let mapped = input.map(made);
+        proof_decl! { let ghost mapped_g = mapped.formal(); }
+        let again = placed::plan(&self.s, mapped, at);
+        proof_decl! { let ghost again_g = again.formal(); }
+        let gone = vec![stored(scratch.as_str())];
+        proof_decl! { let ghost gone_g = gone@; }
+        let dropped = again.without(gone);
+        proof_decl! { let ghost dropped_g = dropped.formal(); }
+        flow.plan = placed::plan(&self.s, dropped, at);
+        self.closes(&flow.cols);
+        let mut cols = grouped_columns();
+        cols.set(field.as_str(), false);
+        flow.cols = cols;
+        flow.aggregated = true;
+        proof! {
+            let reading = collect_read(args_of(*call), call.stray)->Some_0;
+            assert(reading.columns =~= seq![(field@, false)]);
+            assert(typed(names, seq![w]) =~= reading.columns);
+            reveal_strlit("cql:");
+            reveal_strlit("empty_aggregate");
+            reveal_strlit("cql:empty_aggregate");
+            assert("cql:"@ + "empty_aggregate"@ =~= "cql:empty_aggregate"@);
+            OnEmpty::Row.lemma_reads();
+            OnEmpty::None.lemma_reads();
+            lemma_picks_open::<OnEmpty>(why, OnEmpty::Row, OnEmpty::None);
+            assert forall|e: Env| #[trigger]
+                picks::<OnEmpty>(on, e, on_none(a_row_of_none()(e))) by {
+                assert(picks::<OnEmpty>(
+                    either_json(why, OnEmpty::Row.formal(), OnEmpty::None.formal()),
+                    e,
+                    taken_of(e, why.name(), OnEmpty::Row, OnEmpty::None),
+                ));
+            }
+            lemma_of_from_in(plans, s, counted, column_of(scratch@), said[0]);
+            let under_cols = columns_named(under_names);
+            assert(under_cols =~= seq![column_of(scratch@)]);
+            lemma_group_folds(
+                node,
+                under,
+                plans,
+                s,
+                was.said@,
+                seq![counted],
+                on,
+                a_row_of_none(),
+                under_cols,
+                said,
+            );
+            assert(under_names =~= names.update(0, scratch@));
+            assert(!names.contains(scratch@));
+            assert(column_of(scratch@) != column_of(field@)) by {
+                lemma_columns_apart(scratch@, field@);
+            }
+            assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+            lemma_collected_folded(
+                node,
+                placed_g,
+                mapped_g,
+                again_g,
+                dropped_g,
+                set_g,
+                gone_g,
+                plans,
+                s,
+                was.said@,
+                a_row_of_none(),
+                names,
+                under_names,
+                said,
+                seq![w],
+                0,
+                scratch@,
+                field@,
+                separator@,
+                COLLECTED_MOST as nat,
+            );
+            let t = flow.shape(query);
+            assert(t.cols == set_in(gathered(), field@, false));
+            assert(sets_in(gathered(), reading.columns) == t.cols) by {
+                assert(reading.columns.drop_last() =~= Seq::empty());
+                reveal_with_fuel(sets_in, 2);
+            }
+            assert(flow.cols.kept().1 =~= Seq::empty());
+            assert(flow.cols.kept().0 =~= Set::empty());
+            assert forall|g: Ground, row: Record| #[trigger] (t.also)(g, row) by {
+                assert(flow.cols.kept().0.contains(field@) == false);
+            }
+            let behind = flow::behind(was.said@, alone(reading));
+            lemma_collected_alone_flows(dropped_g, plans, s, was.said@, t, reading, field@, w);
+            lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
+            flow.said@ = behind;
+            lemma_behind_closed(was.said@, alone(reading));
+            assert(flow.told(query, plans));
+            assert(staged(*flow));
+        }
+        true
     }
 }
