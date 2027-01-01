@@ -38,8 +38,12 @@ use super::frame::{
     lemma_given_here, moment, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
+#[cfg(verus_keep_ghost)]
+use super::keyed_stage::{covers_keyed, walks_keyed};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::columns_of;
 use super::meaning::tables::expanded::{names_once, placed};
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::has_column;
@@ -768,7 +772,9 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Take(word, n) => covers_take(t, word@, n),
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Parse(p) => covers_parse(q, t, p),
-        Does::Serialize | Does::Reorder | Does::Render => true,
+        Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
+        Does::Serialize | Does::Render => true,
+        Does::Reorder(of, _) => super::narrowed::are_there(t.columns, of@),
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
@@ -1010,6 +1016,7 @@ pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, t
             Does::Extend(items) => walks_extend(k, from, after, to, items@),
             Does::Project(items) => walks_project(k, from, after, to, items@),
             Does::Parse(p) => walks_parse(k, from, after, to, p),
+            Does::ParseKv(given) => walks_keyed(k, from, after, to, given@),
             _ => false,
         },
     ensures
@@ -1026,6 +1033,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         Does::Search(_, Some(asks), called) => !(text_alone(asks) matches Some(s) && lone_word(s))
             || called is Unsaid || !is_told_row(known(from.columns@), from.open),
         Does::Fewer(_, of) => by_pattern(of@),
+        Does::Reorder(of, _) => !super::narrowed::are_there(known(from.columns@), of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
         Does::Top(_, by) => ordered || from.order@.len() > 0 || !(by matches Some(by)
@@ -1056,10 +1064,10 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             )),
         Does::Where(_)
         | Does::Serialize
-        | Does::Reorder
         | Does::Render
         | Does::Count(_)
         | Does::Parse(_)
+        | Does::ParseKv(_)
         | Does::Union(_)
         | Does::Join(_)
         | Does::Take(..)
@@ -1167,10 +1175,8 @@ pub(in crate::kql) proof fn lemma_open(
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
-        of.is is Serialize || of.is is Reorder || of.is is Render || (of.is matches Does::As(
-            _,
-            number,
-        ) && number is None) || of.is is Sort,
+        of.is is Serialize || of.is is Render || (of.is matches Does::As(_, number)
+            && number is None) || of.is is Sort,
         goes_on(k, after),
     ensures
         walks_stage(k, table, after, table, of),

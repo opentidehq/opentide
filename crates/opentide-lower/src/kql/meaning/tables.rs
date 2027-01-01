@@ -72,6 +72,8 @@ pub(in crate::kql) mod grouped;
 #[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod joined;
 #[cfg(verus_keep_ghost)]
+pub(in crate::kql) mod keyed;
+#[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod named;
 #[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod parsed;
@@ -1288,6 +1290,37 @@ pub(in crate::kql) open spec fn is_left(of: Seq<super::super::tree::Column>, kee
     |c: (Text, Type)| names_among(of, c.0) == keep
 }
 
+/// "`project-reorder`": the columns named come first, each once and in the order of their names
+/// in the stage, and the others after them as they were.
+pub(in crate::kql) open spec fn moved(
+    columns: Seq<(Text, Type)>,
+    of: Seq<super::super::tree::Column>,
+) -> Seq<(Text, Type)>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        columns
+    } else {
+        let first = seq![of[0]];
+        columns.filter(is_left(first, true)) + moved(
+            columns.filter(is_left(first, false)),
+            of.drop_first(),
+        )
+    }
+}
+
+/// A `project-reorder` changes no row. Where it writes a pattern, what it gives is not told.
+pub(in crate::kql) open spec fn reordered(
+    before: Tabled,
+    of: Seq<super::super::tree::Column>,
+) -> Tabled {
+    if by_pattern(of) {
+        refused_table(before)
+    } else {
+        Tabled { columns: moved(before.columns, of), ..before }
+    }
+}
+
 /// The names that they list, with an empty one for a pattern.
 pub(in crate::kql) open spec fn listed_names(of: Seq<super::super::tree::Column>) -> Seq<Text> {
     Seq::new(
@@ -1826,8 +1859,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Serialize => before,
         Does::Project(_) => projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
-        // The order of the columns changes no row.
-        Does::Reorder => before,
+        Does::Reorder(of, _) => reordered(before, of@),
         Does::Rename(pairs) => renamed(before, pairs@),
         Does::Count(name) => counted(before, name@),
         Does::Take(word, n) => match count_of(after(q, before), n) {
@@ -1865,11 +1897,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Parse(_) => parsed::parsed(q, before, s),
         // "`parse-kv`": what it reads of each row no page here says: a box,
         // row by row, of its columns.
-        Does::ParseKv(columns) => Tabled {
-            columns: before.columns + columns_of(columns@),
-            may: then(before.may, |rows: Seq<Record>| boxed_each(q, "parse-kv"@, rows)),
-            ..before
-        },
+        Does::ParseKv(columns) => keyed::keyed(q, before, columns_of(columns@)),
         Does::Search(..) => finds::searched(q, before, s, Some("search_arg0"@)),
         // "`invoke f()`": the rows of `f`, the rows before it its first
         // argument.
