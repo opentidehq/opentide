@@ -248,7 +248,10 @@ impl TokenSet {
   of the lint anywhere else). Never write a wrapper with
   `#[verifier::external_body]` around a std function in a crate: look in `std_specs.rs`, then in
   `vstd` (a function it specifies cannot be specified again), and add the specification there, with
-  its row in `docs/internal/proofs.md`. State what the library documents and nothing more, and no
+  its row in `docs/internal/proofs.md`. Read the function's documentation and source in the release
+  that ships (`rust-toolchain.toml`) and in the one Verus runs on (`xtask/verus.toml`), down to the
+  helper that decides. State what they say and nothing more, for each outcome (`None`, `Err`, empty),
+  with a `requires` for each input it panics on, and no
   `ensures` at all for an answer no proof reads (`char::is_alphanumeric`). Write it to the true
   behaviour: `u8::from_str_radix` accepts a leading `+`, which is exactly what made `/\x+F/` pass
   (#2592). A crate whose *behaviour* the proof models (`logos`, `rowan`, `regex`, `saphyr`, `url`,
@@ -385,7 +388,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time and the solver's work for it; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the work to its budgets, `--record tests/bench/verus.toml` to record it, `--check` for the pin alone; `-p <crate> --part N` proves part N of a crate that `[parts]` of `xtask/verus.toml` splits (`opentide-lower`, a job of CI for each part, budget and time under `<crate>:N`: `docs/internal/proofs.md`) |
-| a warning in that run | fails it (#6103): rustc's, and Verus's note "automatically chose triggers", which `-D warnings` lets through. Change the code: write the doc line of a public specification (a normal build erases it, so clippy never asks), and `#[trigger]` on the expression that the note underlines, in parentheses where more follows it (`(#[trigger] of[i]).name`), so that the proof stays as it was. Allow a warning only where it is wrong, on the smallest item, with a reason. The crates of `[warnings.left]` in `xtask/verus.toml` still have some: add none |
+| a warning in that run | fails it (#6103): rustc's, and Verus's note "automatically chose triggers", which `-D warnings` lets through. Change the code: write the doc line of a public specification (a normal build erases it, so clippy never asks), and `#[trigger]` on the expression that the note underlines, in parentheses where more follows it (`(#[trigger] of[i]).name`), so that the proof stays as it was. Allow a warning only where it is wrong, on the smallest item, with a reason. The solver's own `'if' cannot be used in patterns` counts too: it dropped a trigger ([`references/solver.md`](references/solver.md)). The crates of `[warnings.left]` in `xtask/verus.toml` still have some: add none |
 | `cargo xtask verify-scope` | the question of section 1, asked of every crate, file and function (`--base REV`: of the functions changed since; `--issues`, `--by-crate`, `--unanswered <crate>`); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left and lowers budgets |
 | `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; installed on the first run on Linux x86_64, elsewhere by the `cargo install` the command prints; `--verus-only`, `cargo fmt` owns the rest). By default every file under `crates/` with a `verus!` block, which CI's `engine-lint` holds to it: run it after every edit of a proof and before every commit. |
 | `export PATH="$(scripts/verus-install.sh):$(scripts/verusdoc-install.sh):$PATH"`, `cargo xtask verusdoc [-p <crate>]` | the verified crates' rustdoc with every `requires` and `ensures` shown, in `target/verusdoc/doc` (the nightly's `verusdoc` artifact): read a contract there rather than in a table of prose (`docs/internal/proofs.md` says what each module proves in a line). `scripts/verusdoc-install.sh` builds Verus's `verusdoc` post-processor, which the release does not ship, from the pinned commit's `source/verusdoc`, checked against a SHA-256. A const with an `ensures`, in a `verus!` block or under `#[verus_spec]`, and a `const fn` under `#[verus_spec]` need nothing extra: never hide one from the docs, the command shows its clauses and fails when a page lacks them (`xtask/verus/src/doc/consts.rs`). Three are not handled, and rustdoc refuses them (E0015): an associated const with an `ensures`, a `const fn` under `#[verus_spec]` that a macro writes (put it in the macro's `verus!` block, as `kind_plumbing!` does) and a `spec const` of `int` (write a `spec fn` with no parameters) |
@@ -396,21 +399,25 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 **A crate over its budget.** CI holds the solver's work for each crate to `factor * budget + slack`
 (`tests/bench/verus.toml`), and names the functions that cost the most when a crate is over. The work
 is Z3's own count, the same on every Linux x86_64 machine and whatever proves beside it, so `cargo
-xtask verify -p <crate>` shows locally what CI will say. Make the costly proof cheaper first (a smaller `reveal`, an
-`assert` that names the step, a lemma of its own). If the growth is wanted, record it (`--record`) and
+xtask verify -p <crate>` shows locally what CI will say. Make the costly proof cheaper first
+([`references/solver.md`](references/solver.md)). If the growth is wanted, record it (`--record`) and
 say why in the pull request. Record every crate when the Verus pin moves: a new release counts anew.
 
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
 true`, and is listed in `xtask/verus.toml`: `cargo xtask verify` refuses the three out of step.
 The first proof in a crate does all three.
 
-Verus pins its own Rust release and Z3, separate from `rust-toolchain.toml`. A Verus upgrade is a
-change of its own: a release whose `vstd` is on crates.io (the release that published it: Verus
-refuses a `vstd` of a later commit), its SHA-256 and Rust release in the pin, the root
-`Cargo.toml`'s `vstd`, `Cargo.lock`, then every proof re-run.
+Verus pins its own Rust release and Z3, separate from `rust-toolchain.toml`. An upgrade is a change of
+its own, with every proof re-run: [`docs/internal/proofs.md`](../../../docs/internal/proofs.md),
+"Upgrading Verus".
 
 CI's `verify` job runs when a verified crate, a workspace crate below one, the pin or the command
 changes, under `PR gate`, and on every push and the nightly.
+
+**A proof that is right and still fails, is slow, or passes now and then:** read
+[`references/solver.md`](references/solver.md) first: what each error asks for, where `==` compares
+sequences, triggers, the solver for each fact, and what a finished proof can lose. It also says what
+a repair may not change: give it to a subagent that writes proofs.
 
 ### What Verus refuses, and the shape that passes
 
@@ -436,16 +443,6 @@ changes, under `PR gate`, and on every push and the nightly.
 - **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks `Lint / Rust`
   (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
 - **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
-- **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
-  loop fixes it.
-- **A `Vec` used as a stack** (the open folds in `opentide-lsp`'s `blocks.rs` `fold_ends`): vstd's
-  `push` and `pop` specs are enough. The stack's own invariant is a plain `forall` over its
-  entries (`open@[k] < j`), and `pop` carries it from vstd's spec. A vector written in place with
-  `set` (`blocks.rs`'s `ends`) is different: state its invariant through a helper `spec fn`
-  (`end_ok(i, end, n)` under a `forall`) rather than an inline `match` in the trigger, and carry it
-  across the `set` with a short frame proof (`assert forall|i| ... by { if i != top { ... } }`).
-- **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
-  `ISet`.
 
 ## 4. Reviewing a verified module
 
@@ -464,6 +461,11 @@ changes, under `PR gate`, and on every push and the nightly.
 - [ ] No new `admit`, `assume`, `external_body` or `assume_specification` outside the trusted list;
       an `assume_specification` is in `opentide-spec`'s `std_specs.rs` and nowhere else.
 - [ ] A loosened `ensures` or a strengthened `requires` is called out in the PR body: it is an API change.
+      Read each changed contract beside the one before it: weaker, stronger, or now about something else?
+- [ ] A change that only adds or repairs proofs ships the same code. Where a line of it changed, the PR
+      body says why the result is the same: a contract that does not mention it still holds. For a small
+      crate, `cargo xtask verify -p <crate> --compare <base> --erased` lists the differences.
+- [ ] No lemma is left that nothing calls, unless it states a result for the reader.
 - [ ] The file is formatted by `cargo fmt` and, when it holds a `verus!` block, by `cargo xtask
       verusfmt`.
 - [ ] Lints still hold on what `verus!` expands to (`deny(unsafe_code)`, `clippy::pedantic`,
@@ -471,17 +473,9 @@ changes, under `PR gate`, and on every push and the nightly.
 
 ### Spec gaps: is the contract enough?
 
-A proof says the code meets its contract, never that the contract says enough. The nightly's
-spec-gap run mutates the proved functions (`#[verus_spec]`, `#[verus_verify]`; not inside
-`verus!`) and runs `cargo xtask verify -p <crate>` and then the package's tests on each mutant: one
-that **verifies and passes the tests** is a "proved-code gap" in the night's mutation report (label `mutants`,
-[`mutants`](../mutants/SKILL.md), section 5). Answer it by strengthening the contract (the
-result's value in `ensures`, a loop `invariant` that pins the state, a `requires` the change
-breaks) until the mutant no longer verifies, or with the test that fails on it, or show it is
-equivalent. Writing the contract, ask what mutants of the body would still verify: a result left
-unconstrained, a loop whose invariant says nothing about the output, a branch no `ensures` mentions.
-Method and cost: [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md), "The
-proved code: spec gaps".
+A proof says the code meets its contract, never that the contract says enough. Ask what mutants of
+the body would still verify; how, and how to answer a "proved-code gap" of the nightly's mutation
+report: [`references/spec-gaps.md`](references/spec-gaps.md).
 
 ## 5. A proof issue
 
