@@ -35,6 +35,7 @@ use super::alone::{asks_alone, last_pane, last_panes, lefts_of, lemma_alone_insi
 use super::apart::{UpApart, is_up_apart, joins_apart, none_linked};
 use super::by_window::{all_panes, one_pane, paned_right};
 use super::carried::above;
+use super::clauses::{lowers_window, timed_unsplit};
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::entire::{
     are_rows_of, at_window, in_window, lemma_by_window, lemma_groups_of, orders, window_by,
@@ -75,6 +76,7 @@ use super::together::all_inputs;
 use super::uncounted::{lemma_counts_gone, names_bare};
 use super::whole::{Made, Whole, is_made, is_plan_of, lemma_whole_groups, of_count, says_values};
 use super::windowed::starts_some;
+use super::zero::zeros_listed;
 use crate::form::{Aggregate, Term};
 use crate::made::says_plan;
 use crate::told::{kept, rows::within};
@@ -977,7 +979,6 @@ pub(super) open spec fn is_asked_apart<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
 ) -> bool {
@@ -1006,10 +1007,20 @@ pub(super) open spec fn is_asked_apart<'a, 's, 'p>(
     &&& forall|i: int|
         0 <= i < made.last.inputs@.len() ==> has_own((#[trigger] made.last.inputs@[i]).source)
     &&& forall|c: int, b: int| #[trigger]
-        is_matched(ctx.query, c, b) ==> finds_matched(made.last, matched_at(ctx.query, c, b))
-    &&& made.window == Some(window)
+        is_matched(ctx.query, c, b) ==> finds_matched(
+            made.last,
+            matched_at(ctx.query, c, b),
+        )
+    // A window of `match` that is tumbling or hopping, and inputs with a time and no stage.
+    &&& lowers_window(ctx.query)
+    &&& timed_unsplit(made.first)
     &&& is_new(before)
-    &&& !says_values(of.l, ctx.query)
+    &&& !says_values(
+        of.l,
+        ctx.query,
+    )
+    // Left out: an entity's type in `match` (opentide#6023).
+    &&& zeros_listed(made.last, ctx.query)
     // The world.
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
@@ -1017,7 +1028,7 @@ pub(super) open spec fn is_asked_apart<'a, 's, 'p>(
      #[trigger]
         are_apart(of, made, ctx.query, read, steps, parts, lines, up) ==> exists|g: Absent|
          #[trigger]
-            is_given(g, of, made, ctx, w, at, window, asked, steps, lines, up)
+            is_given(g, of, made, ctx, w, at, made.window->Some_0, asked, steps, lines, up)
 }
 
 /// The rows of a rule of which some events may be absent are those of its meaning: one for each
@@ -1031,13 +1042,12 @@ pub(super) proof fn lemma_absent_rows<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
     p: means::Plan,
 ) -> (r: (means::Plan, Scope, int))
     requires
-        is_asked_apart(before, of, made, j, ctx, read, asked, window, w, at),
+        is_asked_apart(before, of, made, j, ctx, read, asked, w, at),
         says_plan(of.mid, p),
     ensures
         are_behind(j, of.mid, of.steps),
@@ -1057,8 +1067,10 @@ pub(super) proof fn lemma_absent_rows<'a, 's, 'p>(
 {
     assert(super::query::is_read(before, ctx.query, made.first, read) && made.grouped
         == read.grouped && made.window == read.rest.window);
+    assert(lowers_window(ctx.query));
     lemma_groups(before, ctx.query, made.first, read);
-    assert(made.grouped);
+    assert(made.grouped && made.window is Some);
+    let window = made.window->Some_0;
     let (steps, parts, lines, up) = lemma_apart_made(before, of, made, j, ctx.query, read);
     let g = choose|g: Absent| #[trigger]
         is_given(g, of, made, ctx, w, at, window, asked, steps, lines, up);
@@ -1142,13 +1154,12 @@ pub(super) proof fn lemma_absent_gives<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
     p: means::Plan,
 ) -> (r: (means::Plan, Scope))
     requires
-        is_asked_apart(before, of, made, j, ctx, read, asked, window, w, at),
+        is_asked_apart(before, of, made, j, ctx, read, asked, w, at),
         plain_rule(ctx),
         aggregates_alone(ctx.query),
         first_is_free(ctx),
@@ -1167,7 +1178,7 @@ pub(super) proof fn lemma_absent_gives<'a, 's, 'p>(
             out,
         )),
 {
-    let r = lemma_absent_rows(before, of, made, j, ctx, read, asked, window, w, at, p);
+    let r = lemma_absent_rows(before, of, made, j, ctx, read, asked, w, at, p);
     if table(w, r.0, r.1) is Ok {
         lemma_rows_allowed(made.last, ctx, r.2, w, at, table(w, p, at)->Ok_0);
     }
@@ -1185,13 +1196,12 @@ pub(super) proof fn lemma_absent_returns<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
     p: means::Plan,
 ) -> (r: (means::Plan, Scope))
     requires
-        is_asked_apart(before, of, made, j, ctx, read, asked, window, w, at.part(0)),
+        is_asked_apart(before, of, made, j, ctx, read, asked, w, at.part(0)),
         of.counted.len() > 0,
         names_bare(made.last),
         plain_rule(ctx),
@@ -1210,7 +1220,7 @@ pub(super) proof fn lemma_absent_returns<'a, 's, 'p>(
         )),
 {
     let low = at.part(0);
-    lemma_asked_lines(before, of, made, j, ctx, read, asked, window, w, low);
+    lemma_asked_lines(before, of, made, j, ctx, read, asked, w, low);
     assert(of.tail =~= Seq::empty());
     let q = lemma_counts_gone(
         made.last,
@@ -1225,7 +1235,7 @@ pub(super) proof fn lemma_absent_returns<'a, 's, 'p>(
         at,
         p,
     );
-    lemma_absent_gives(before, of, made, j, ctx, read, asked, window, w, low, q)
+    lemma_absent_gives(before, of, made, j, ctx, read, asked, w, low, q)
 }
 
 /// What stands over the rows of such a query.
@@ -1326,12 +1336,11 @@ proof fn lemma_asked_lines<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
 )
     requires
-        is_asked_apart(before, of, made, j, ctx, read, asked, window, w, at),
+        is_asked_apart(before, of, made, j, ctx, read, asked, w, at),
     ensures
         are_behind(j, of.mid, of.steps),
         are_steps(of.then, of.steps, false, of.tail, of.counted),

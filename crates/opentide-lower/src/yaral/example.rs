@@ -37,6 +37,7 @@ use super::ruled::{is_asked, is_fed_so};
 use super::started::{is_new, joins_two, names_plain, starts_plainly};
 use super::stood::{keeps_case, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
+use super::zero::zeros_listed;
 use crate::told::second;
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
@@ -167,7 +168,7 @@ spec fn is_left_asked<'a, 's, 'p>(
         asked,
     )
     // The lowering: `Lowering::scan` finds the two events alone, no one of them may be absent, each
-    // has a time, and no test asks for a value.
+    // has a time, no test asks for a value, and no thing of `match` is an entity's type or the like.
     &&& input_of(made.first, a.of@) matches Some(n) && 0 <= n <= usize::MAX
     &&& input_of(made.first, b.of@) matches Some(n) && 0 <= n <= usize::MAX
     &&& input_of(made.first, ip) is None
@@ -176,8 +177,9 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& all_there(made.last)
     &&& btree_set_inv(&made.first.optional)
     &&& timed_unsplit(made.first)
-    &&& !says_values(
-        of.l,
+    &&& !says_values(of.l, ctx.query)
+    &&& zeros_listed(
+        made.last,
         ctx.query,
     )
     // The world: the letter case, no event twice, and the events and what the joins are given.

@@ -28,7 +28,7 @@ use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, tes
 use opentide_semantics::text::fold;
 use opentide_semantics::truth::any;
 use opentide_semantics::value::{Text, Value, lemma_one_is_settled, one, scaled, two_to};
-use opentide_yaral::reading::Sign;
+use opentide_yaral::reading::{Kind, Query, Sign};
 use vstd::prelude::*;
 
 use super::Lowering;
@@ -38,6 +38,7 @@ use super::meaning::asked::Typing;
 use super::meaning::equal;
 use super::meaning::fields::unspecified;
 use super::meaning::stages::data::is_zero;
+use super::meaning::stages::reads::match_by;
 use super::own::{zero_is, zero_value};
 use super::plans::{is_by_engine, is_filter_of, is_other_than};
 use crate::form::{Chosen as _, Value as _};
@@ -71,6 +72,18 @@ pub(super) open spec fn is_typed(v: Value, of: Typing) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Whether no placeholder that `match` lists has an enum for its type of which the first listed
+/// value is a real one, as an entity's type has. Of such a one the filter that the lowering writes
+/// is a `present` test marked `from: engine`, which the module format refuses
+/// (<https://github.com/opentidehq/opentide/issues/6023>), so the theorems of whole rules leave it out.
+pub(super) open spec fn zeros_listed(l: Lowering, query: Query) -> bool {
+    forall|i: int|
+        0 <= i < match_by(query).len() ==> ((#[trigger] match_by(
+            query,
+        )[i]).is matches Kind::Variable(y) ==> !(l.placeholders.at(y@) matches Some(found) && (
+        found.zero matches Some(zero) && zero is EnumOpen)))
 }
 
 /// A power of 2 is above 0.
