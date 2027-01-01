@@ -349,10 +349,12 @@ fn fits(of: &Json) -> bool {
 )]
 fn reads_order(names: &BTreeSet<String>) -> bool {
     names.iter().any(|name| {
-        matches!(name.as_str(), "take" | "limit" | "scan" | "prev" | "next")
-            || ["make_list", "make_set", "makelist", "makeset", "row_"]
-                .iter()
-                .any(|start| name.starts_with(start))
+        matches!(
+            name.as_str(),
+            "take" | "limit" | "scan" | "prev" | "next" | "toscalar"
+        ) || ["make_list", "make_set", "makelist", "makeset", "row_"]
+            .iter()
+            .any(|start| name.starts_with(start))
     })
 }
 
@@ -417,8 +419,8 @@ struct Ignored {
 enum Held {
     /// An argument.
     Value(Term, Type),
-    /// A table that is made already.
-    Rows(Plan, Columns, bool),
+    /// A table that is made already, and the order of its rows.
+    Rows(Plan, Columns, bool, Vec<(String, Dir, Place)>),
 }
 
 /// What a `let` of a table became.
@@ -1177,6 +1179,7 @@ mod tests {
             "next",
             "row_number",
             "make_list",
+            "toscalar",
         ] {
             assert!(reads(name), "{name}");
         }
