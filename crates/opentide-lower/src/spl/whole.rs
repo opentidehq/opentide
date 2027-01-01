@@ -20,7 +20,7 @@
 //! - that the module's tokenizers have the patterns that the lowering gives them
 //!   (`words::spelled`), which is a premise.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope, Table as Tuples, is_order};
+use opentide_semantics::env::{Fate, Scope, Stop, Table as Tuples, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
@@ -34,7 +34,7 @@ use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::begun::{begun, first_ready, searches, starts, told_first};
+use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 #[cfg(verus_keep_ghost)]
 use super::converted::writes_the_zone;
 #[cfg(verus_keep_ghost)]
@@ -55,7 +55,14 @@ use super::meaning::stages::{
     Flow, Searched, command, fails, lemma_one_more, lemma_pipeline_as_it_is, lemma_step_as_it_is,
     nothing, of_events, pipeline, run, whole_search,
 };
+#[cfg(verus_keep_ghost)]
+use super::plain::Search;
 use super::plain::{Does, Pipeline, Stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{
+    carries, lemma_carries_eased, lemma_carries_on, lemma_carries_placed, lemma_first_stops,
+    lemma_last_stops, refusals, stops, stops_on,
+};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
     given, in_reach, lemma_at, reached, runs_for, stage_said, stands, table_in_reach, told_stage,
@@ -146,7 +153,25 @@ pub(in crate::spl) open spec fn walked(
         &&& goes_on(me, was)
         &&& walk.len() == 1 ==> cols_of(table) == of_events() && table.order is By
         &&& cut_free(me, was) ==> flows(me, table, after(was.whole(), of, walk.len()))
+        &&& was.speaks_spl() && stages_stop(of, walk.len()) ==> stops(
+            me,
+            table,
+            refusals(was.whole(), first_of(of)),
+        )
     }
+}
+
+/// The search that a pipeline begins with, where it begins with one.
+pub(in crate::spl) open spec fn first_of(of: Pipeline) -> Search {
+    match of.stages@[0].does {
+        Does::Search(Some(search)) => search,
+        _ => arbitrary(),
+    }
+}
+
+/// Whether the first `n` stages are of kinds whose plan stops where the one before it does.
+pub(in crate::spl) open spec fn stages_stop(of: Pipeline, n: nat) -> bool {
+    forall|i: int| 0 < i < n ==> stops_on(#[trigger] of.stages@[i])
 }
 
 /// Whether each stage of a walk begins with what the ones before it left: a table of which
@@ -215,6 +240,18 @@ pub(in crate::spl) open spec fn search_said(m: means::Module, whole: Whole, of: 
             of,
             #[trigger] gives_table(w, m.plans["main"@], at),
         )
+}
+
+/// What is said of a module for the runs whose window Splunk refuses: the last plan stops each,
+/// as Splunk fails the search, wherever it is asked.
+pub(in crate::spl) open spec fn refusal_said(m: means::Module, whole: Whole, of: Pipeline) -> bool {
+    &&& m.plans.contains_key("main"@)
+    &&& forall|w: World, at: Scope|
+        w.module == m && w.left >= m.plans.dom().len() && admits(m, w.env) && refuses(
+            ground(w),
+            whole,
+            first_of(of),
+        ) ==> #[trigger] gives_table(w, m.plans["main"@], at) == Err::<Tuples, Stop>(Stop::Run)
 }
 
 // ---- The walk
@@ -314,6 +351,9 @@ proof fn lemma_first(was: Lowering, of: Pipeline, from: Table, me: Lowering, tab
             assert(ready(g, whole, of));
         }
         lemma_goes_on_same(me, was);
+        if was.speaks_spl() {
+            lemma_first_stops(me, whole, table, search);
+        }
         let (may, more) = (searches(whole, search), after(whole, of, 1));
         assert forall|g: Ground, f: Flow| #[trigger]
             may(g, f) && f.cols == cols_of(table) && rows_in(g, whole, f) && (whole.runs)(
@@ -354,6 +394,9 @@ proof fn lemma_next(
             cols_of(from),
             of.stages@[walk.len() as int],
         ),
+        told_stage(cols_of(from), of.stages@[walk.len() as int]) && stops_on(
+            of.stages@[walk.len() as int],
+        ) ==> carries(mid, from, me, to),
     ensures
         walked(was, of, walk.push((mid, from)), me, to),
 {
@@ -448,6 +491,9 @@ proof fn lemma_settled(
     reveal(walked);
     lemma_aside_goes_on(left, mid);
     lemma_eased(left, placed, me, to);
+    lemma_carries_on(mid, left, from);
+    lemma_carries_placed(left, from, placed);
+    lemma_carries_eased(left, placed, me, to);
     if starts(was) && sees(was, of) && told_walk(of, walk) && 0 < walk.len() {
         lemma_goes_on_after(left, mid, was);
         lemma_goes_on_after(me, left, was);
@@ -549,6 +595,7 @@ proof fn lemma_around(
         if cut_free(me, was) {
             lemma_flows_on(me, end, table, after(was.whole(), of, walk.len()));
         }
+        lemma_carries_on(end, me, table);
     }
 }
 
@@ -637,6 +684,7 @@ proof fn lemma_search_said(
         m.tokenizers == me.session.cuts(),
     ensures
         search_said(m, was.whole(), of),
+        stages_stop(of, of.stages@.len()) ==> refusal_said(m, was.whole(), of),
 {
     reveal(walked);
     assert(told_walk(of, walk));
@@ -648,6 +696,25 @@ proof fn lemma_search_said(
     }
     assert(apart(was.session.named()));
     lemma_written(named, table.plan.formal(), m);
+    if stages_stop(of, of.stages@.len()) {
+        assert forall|w: World, at: Scope|
+            w.module == m && w.left >= m.plans.dom().len() && admits(m, w.env) && refuses(
+                ground(w),
+                whole,
+                first_of(of),
+            ) implies #[trigger] gives_table(w, m.plans["main"@], at) == Err::<Tuples, Stop>(
+            Stop::Run,
+        ) by {
+            lemma_enough(named, m.plans.dom());
+            lemma_last_stops(
+                me,
+                table,
+                refusals(whole, first_of(of)),
+                w,
+                m.plans["main"@],
+            );
+        }
+    }
     let may = after(whole, of, of.stages@.len());
     assert(flows(me, table, may));
     if spelled(m.tokenizers, m.tokenizers) {
@@ -760,7 +827,8 @@ pub(super) struct Query<'q> {
     ensures
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && it.large@.len() == 0
             && it.guessed@.len() == 0 && profile.says().language == "spl"@ && told_any(*of)
-            ==> search_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of),
+            ==> search_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of)
+                && (stages_stop(*of, of.stages@.len()) ==> refusal_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of)),
 )]
 pub(super) fn lowered(
     profile: &'static Profile,
@@ -834,7 +902,8 @@ fn started<'q>(profile: &'static Profile, query: Query<'q>, of: &Pipeline) -> Lo
     ensures
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && it.large@.len() == 0
             && it.guessed@.len() == 0 && fresh(lowering, *of) && told_whole(lowering, *of)
-            ==> search_said(it.module@, lowering.whole(), *of),
+            ==> search_said(it.module@, lowering.whole(), *of)
+                && (stages_stop(*of, of.stages@.len()) ==> refusal_said(it.module@, lowering.whole(), *of)),
 )]
 #[cfg_attr(
     not(verus_keep_ghost),
@@ -985,6 +1054,8 @@ impl Lowering<'_> {
             )),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage),
+            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
+                ==> carries(*old(self), table, *final(self), r.table),
     )]
     fn one_stage(&mut self, of: &Pipeline, i: usize, stage: &Stage, table: Table) -> Made {
         match &stage.does {

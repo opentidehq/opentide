@@ -2,13 +2,15 @@
 
 use super::assigned::all_whole;
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_over, stops_on};
+#[cfg(verus_keep_ghost)]
 use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
 };
 use super::columns::Columns;
 use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
-use super::flows::cols_of;
+use super::flows::{cols_of, lemma_aside_goes_on};
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
@@ -58,6 +60,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             stage_said(*old(self), table, *final(self), r.table, *of, first),
+            told_stage(cols_of(table), *of) && stops_on(*of) && !first
+                ==> carries(*old(self), table, *final(self), r.table),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let done = match &of.does {
@@ -130,7 +134,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             match r {
-                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Ok(to) => (forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first))
+                    && carries(*old(self), table, *final(self), to),
                 Err(from) => !(of.does matches Does::Where(_) && told_stage(cols_of(table), *of)),
             },
     )]
@@ -147,6 +152,8 @@ impl Lowering<'_> {
             assert forall|first: bool| stage_said(*old(self), from, *self, to, *of, first) by {
                 lemma_where(*old(self), from, *self, to, *of, first, c, told);
             }
+            lemma_aside_goes_on(*self, *old(self));
+            lemma_carries_over(*old(self), from, *self, to);
         }
         Ok(to)
     }

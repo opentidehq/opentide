@@ -134,6 +134,8 @@ mod spread_told;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;
+#[cfg(verus_keep_ghost)]
+mod stopped;
 mod statistics;
 mod table;
 mod time;

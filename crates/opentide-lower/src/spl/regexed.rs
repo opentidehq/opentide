@@ -20,6 +20,8 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::expression::as_splunk_holds;
 use super::expression::lines::tested;
 #[cfg(verus_keep_ghost)]
@@ -263,7 +265,7 @@ fn parts(of: &Tested) -> Option<(String, bool, String)> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|of: Stage, first: bool| #![trigger stage_said(*me, table, *me, to, of, first)]
+            Ok(to) => carries(*me, table, *me, to) && forall|of: Stage, first: bool| #![trigger stage_said(*me, table, *me, to, of, first)]
                 of.does == Does::Regex(Some(*what)) ==> stage_said(*me, table, *me, to, of, first),
             Err(from) => from == table && !told_regex(*what),
         },
@@ -277,6 +279,8 @@ pub(super) fn regexed(me: &Lowering<'_>, what: &Tested, table: Table) -> Result<
     proof_decl! { let ghost (from, told) = (table, test); }
     let to = table.filtered(test);
     proof! {
+        lemma_goes_on_itself(*me);
+        super::stopped::lemma_carries_over(*me, from, *me, to);
         assert forall|of: Stage, first: bool| #![trigger stage_said(*me, from, *me, to, of, first)]
             of.does == Does::Regex(Some(*what)) implies stage_said(*me, from, *me, to, of, first) by {
             lemma_goes_on_itself(*me);

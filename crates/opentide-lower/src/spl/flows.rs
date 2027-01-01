@@ -201,6 +201,19 @@ pub(in crate::spl) closed spec fn goes_on(me: Lowering, of: Lowering) -> bool {
     &&& forall|i: int| 0 <= i < of.guesses().len() ==> me.guesses()[i] == #[trigger] of.guesses()[i]
 }
 
+/// The plans with a name stay where they are.
+pub(in crate::spl) proof fn lemma_more_named(me: Lowering, of: Lowering)
+    requires
+        goes_on(me, of),
+    ensures
+        me.session.named().len() >= of.session.named().len(),
+        forall|i: int|
+            0 <= i < of.session.named().len() ==> #[trigger] of.session.named()[i]
+                == me.session.named()[i],
+{
+    assert(names(of).plans == of.session.named() && names(me).plans == me.session.named());
+}
+
 /// The same of a condition's part, which may turn the flags, and cuts and guesses nothing.
 pub(in crate::spl) closed spec fn grown(me: Lowering, of: Lowering) -> bool {
     &&& me.whole() == of.whole()
