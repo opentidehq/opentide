@@ -908,6 +908,9 @@ pub proof fn check_repeated_key(x: Text, y: Text)
     assert(times_in(seq![v].drop_last(), seq![x].drop_last(), true) == 1);
     assert(items.filter(of_x).len() == 2 && items.filter(of_y).len() == 1);
     assert(values_of(Value::Missing).filter(of_x).len() == 0);
+    // `times_in` filters by a closure over the key's last name: it is the one above.
+    assert((|e: Value| text_of(e) == Some(seq![x].last())) =~= of_x);
+    assert((|e: Value| text_of(e) == Some(seq![y].last())) =~= of_y);
 }
 
 /// A group has no row that lacks its key: of rows with u and without, `count by u` counts
