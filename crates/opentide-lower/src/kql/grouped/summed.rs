@@ -21,11 +21,11 @@ use super::super::meaning::tables::rows::{
     Rows, any_order, in_any_order, in_order_of, reorders, then,
 };
 use super::super::meaning::{Asked, Tabled, test, type_of, value};
-use super::super::staged::{after_stage, fits_row};
+use super::super::staged::{after_stage, all_fit, fits_row};
 use super::super::tree::{Item, Stage};
 use super::super::types::Type;
 use super::asked::*;
-use super::given::{gives_of, lemma_asked_gives, lemma_gives_one_column};
+use super::given::{gives_of, lemma_asked_gives, lemma_gives_one_column, told_ps, xs_of};
 use super::rows::{as_fates, lemma_sums_up, may_say, row_values, sums_up};
 use super::*;
 use crate::esql::value::doubled;
@@ -59,62 +59,20 @@ pub(in crate::kql) open spec fn summing(s: Stage) -> Summing {
     summing_of(keys_of(s), aggregates_of(s))
 }
 
+/// What each of them asks, without its column.
+pub(in crate::kql) open spec fn asked_of(g: Summing) -> Seq<Said> {
+    g.asks.map_values(|a: Ask| a.said)
+}
+
+/// Whether each key says its name, and no two columns have one.
+pub(in crate::kql) open spec fn tells_sums(g: Summing) -> bool {
+    &&& g.keys.len() + g.asks.len() > 0
+    &&& forall|i: int| 0 <= i < g.keys.len() ==> key_name(#[trigger] g.keys[i]) is Some
+    &&& all_differ(sum_names(g))
+    &&& forall|i: int| 0 <= i < g.asks.len() ==> is_asked((#[trigger] g.asks[i]).said)
+}
+
 // ------------------------------------------------------------------ what one of them says
-/// The type of what it reads, by the columns alone.
-pub(in crate::kql) open spec fn ask_ty(q: Asked, t: Tabled, of: Said) -> Type {
-    match of.value {
-        Some(x) => type_of(on_row(q, t, Seq::empty()), x),
-        None => Type::Unknown,
-    }
-}
-
-/// Whether its test and its value may come to something at a row.
-pub(in crate::kql) open spec fn ask_own(q: Asked, t: Tabled, of: Said, row: Record) -> bool {
-    &&& of.test matches Some(p) ==> test(on_row(q, t, row), p)(
-        Ok::<Truth, Stop>(truth_at(q, t, p, row)),
-    )
-    &&& of.value matches Some(x) ==> {
-        let v = value_at(q, t, of.which, x, row);
-        gives_one(of.which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v)
-            && value(on_row(q, t, row), x)(Ok::<Value, Stop>(v))
-    }
-}
-
-/// Its outcomes at some rows.
-pub(in crate::kql) open spec fn ask_xs(q: Asked, t: Tabled, of: Said, rows: Seq<Record>) -> Seq<
-    Fate<Value>,
-> {
-    Seq::new(
-        rows.len(),
-        |i: int|
-            Ok::<Value, Stop>(
-                match of.value {
-                    Some(x) => value_at(q, t, of.which, x, rows[i]),
-                    None => Value::Missing,
-                },
-            ),
-    )
-}
-
-/// The outcomes of its test at them, where it has one.
-pub(in crate::kql) open spec fn ask_ps(q: Asked, t: Tabled, of: Said, rows: Seq<Record>) -> Option<
-    Seq<Fate<Truth>>,
-> {
-    match of.test {
-        Some(p) => Some(
-            Seq::new(rows.len(), |i: int| Ok::<Truth, Stop>(truth_at(q, t, p, rows[i]))),
-        ),
-        None => None,
-    }
-}
-
-/// The rows that it reads.
-pub(in crate::kql) open spec fn ask_kept(q: Asked, t: Tabled, of: Said, rows: Seq<Record>) -> Seq<
-    int,
-> {
-    kept_rows(rows.len(), ask_ps(q, t, of, rows))
-}
-
 /// Whether it may give this of a group of these rows.
 pub(in crate::kql) open spec fn ask_says(
     q: Asked,
@@ -123,17 +81,20 @@ pub(in crate::kql) open spec fn ask_says(
     of: Said,
     v: Value,
 ) -> bool {
-    &&& fits_type(of.which, ask_ty(q, t, of))
+    &&& fits_type(of.which, reads_ty(q, t, of))
     &&& exists|order: Seq<int>| #[trigger]
         is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
             let turned = in_order_of(rows, order);
-            &&& forall|i: int| 0 <= i < turned.len() ==> ask_own(q, t, of, #[trigger] turned[i])
+            &&& forall|i: int| 0 <= i < turned.len() ==> has_its_own(q, t, of, #[trigger] turned[i])
             &&& gives_of(
                 q,
                 of.which,
-                ask_ty(q, t, of),
-                ask_kept(q, t, of, turned).len(),
-                present_at(ask_xs(q, t, of, turned), ask_kept(q, t, of, turned)),
+                reads_ty(q, t, of),
+                kept_rows(turned.len(), told_ps(q, t, of, turned)).len(),
+                present_at(
+                    xs_of(q, t, of, turned),
+                    kept_rows(turned.len(), told_ps(q, t, of, turned)),
+                ),
                 of.most,
                 v,
             )
@@ -185,18 +146,45 @@ pub(in crate::kql) open spec fn sums_so(
         )
 }
 
-/// What the group may give of some rows; it never stops.
+/// Whether the group may give this of some rows; it never stops.
+pub(in crate::kql) open spec fn sums_give(
+    q: Asked,
+    t: Tabled,
+    g: Summing,
+    rows: Seq<Record>,
+    f: Fate<Seq<Record>>,
+) -> bool {
+    f is Ok && exists|keyed: Seq<Seq<Value>>, groups: Seq<Seq<int>>, says: Seq<Seq<Value>>|
+     #[trigger]
+        sums_so(q, t, g, rows, keyed, groups, says, f->Ok_0)
+}
+
+/// What the group may give of some rows.
 pub(in crate::kql) open spec fn sums(q: Asked, t: Tabled, g: Summing) -> spec_fn(
     Seq<Record>,
 ) -> Rows {
-    |rows: Seq<Record>|
-        |f: Fate<Seq<Record>>|
-            f matches Ok(out) && exists|
-                keyed: Seq<Seq<Value>>,
-                groups: Seq<Seq<int>>,
-                says: Seq<Seq<Value>>,
-            | #[trigger]
-                sums_so(q, t, g, rows, keyed, groups, says, out)
+    |rows: Seq<Record>| |f: Fate<Seq<Record>>| sums_give(q, t, g, rows, f)
+}
+
+/// Such rows are among what the group may give.
+pub(super) proof fn lemma_sums_so(
+    q: Asked,
+    t: Tabled,
+    g: Summing,
+    rows: Seq<Record>,
+    keyed: Seq<Seq<Value>>,
+    groups: Seq<Seq<int>>,
+    says: Seq<Seq<Value>>,
+    out: Seq<Record>,
+)
+    requires
+        sums_so(q, t, g, rows, keyed, groups, says, out),
+    ensures
+        sums(q, t, g)(rows)(Ok(out)),
+{
+    let f = Ok::<Seq<Record>, Stop>(out);
+    assert(f->Ok_0 == out);
+    assert(sums_give(q, t, g, rows, f));
 }
 
 /// The columns of the group.
@@ -211,7 +199,7 @@ pub(in crate::kql) open spec fn sum_columns(q: Asked, t: Tabled, g: Summing) -> 
                     type_of(shape, item_value(g.keys[i]))
                 } else {
                     let of = g.asks[i - g.keys.len()].said;
-                    result_type(of.which, ask_ty(q, t, of))
+                    result_type(of.which, reads_ty(q, t, of))
                 },
             ),
     )
@@ -230,13 +218,6 @@ pub(in crate::kql) open spec fn after_sums(q: Asked, t: Tabled, g: Summing) -> T
 }
 
 // ------------------------------------------------------------------ what is covered
-/// Whether the proof covers what one of them asks of a row.
-pub(in crate::kql) open spec fn covers_ask(here: Asked, shape: Asked, of: Said) -> bool {
-    &&& of.test matches Some(p) ==> holds(here, p) && exists|b: Truth| #[trigger]
-        settles_on(test(here, p), b)
-    &&& of.value matches Some(x) ==> covers_read(here, shape, of.which, x)
-}
-
 /// Whether the keys and what is asked are covered at a row.
 pub(in crate::kql) open spec fn covers_sums_row(here: Asked, shape: Asked, g: Summing) -> bool {
     &&& covers_keys(here, shape, g.keys)
@@ -247,21 +228,18 @@ pub(in crate::kql) open spec fn covers_sums_row(here: Asked, shape: Asked, g: Su
 /// Whether the proof covers such a group, of the rows of a table.
 pub(in crate::kql) open spec fn covers_sums(q: Asked, t: Tabled, g: Summing) -> bool {
     let shape = on_row(q, t, Seq::empty());
-    &&& g.keys.len() + g.asks.len() > 0
-    &&& forall|i: int| 0 <= i < g.keys.len() ==> key_name(#[trigger] g.keys[i]) is Some
-    &&& all_differ(sum_names(g))
+    &&& tells_sums(g)
     &&& forall|i: int|
         0 <= i < sum_names(g).len() ==> doubled(#[trigger] sum_names(g)[i]) == sum_names(g)[i]
     &&& forall|i: int|
         0 <= i < g.asks.len() && (#[trigger] g.asks[i]).said.value is Some ==> any_order(t)
     &&& forall|i: int|
-        0 <= i < g.asks.len() ==> {
-            let of = (#[trigger] g.asks[i]).said;
-            &&& is_mean(of.which, ask_ty(q, t, of)) ==> g.keys.len() > 0 && of.test is None
-            &&& of.which is Percentile ==> guesses_no_null(shape.env)
-        }
+        0 <= i < g.asks.len() ==> has_values(shape, g.keys, (#[trigger] g.asks[i]).said)
     &&& exists|row: Record|
         fits_row(q, t, row) && #[trigger] covers_sums_row(on_row(q, t, row), shape, g)
+    &&& forall|rows: Seq<Record>, i: int|
+        (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
+            ==> #[trigger] covers_sums_row(on_row(q, t, rows[i]), shape, g)
 }
 
 /// A `summarize` that is covered is such a group, with the columns that `group_columns` says.
@@ -276,18 +254,19 @@ pub(in crate::kql) proof fn lemma_covers_sums(q: Asked, t: Tabled, keys: Seq<Ite
     let g = summing_of(keys, aggs);
     let shape = on_row(q, t, Seq::empty());
     assert(sum_names(g) =~= all_names(keys, aggs));
+    assert forall|i: int| 0 <= i < g.asks.len() implies is_asked((#[trigger] g.asks[i]).said) by {
+        lemma_covered_said(aggs[i]);
+        lemma_said_asked(item_value(aggs[i]));
+    }
     assert forall|i: int| 0 <= i < g.asks.len() implies ({
         let of = (#[trigger] g.asks[i]).said;
         &&& of.value is Some ==> any_order(t)
-        &&& is_mean(of.which, ask_ty(q, t, of)) ==> g.keys.len() > 0 && of.test is None
-        &&& of.which is Percentile ==> guesses_no_null(shape.env)
+        &&& has_values(shape, g.keys, of)
     }) by {
-        let e = item_value(aggs[i]);
         lemma_covered_said(aggs[i]);
-        assert(g.asks[i].said == said(e)->0);
-        assert(has_values(shape, keys, e));
-        assert(read_of(e) == said(e)->0.value);
-        assert(read_type(shape, e) == ask_ty(q, t, said(e)->0));
+        lemma_said_asked(item_value(aggs[i]));
+        assert(g.asks[i].said == said(item_value(aggs[i]))->0);
+        assert(has_values(shape, keys, said(item_value(aggs[i]))->0));
     }
     let row = choose|row: Record|
         fits_row(q, t, row) && #[trigger] covers_row(on_row(q, t, row), shape, keys, aggs);
@@ -302,15 +281,51 @@ pub(in crate::kql) proof fn lemma_covers_sums(q: Asked, t: Tabled, keys: Seq<Ite
         assert(covers_call(here, shape, values_in(aggs)[k]));
     }
     assert(covers_sums_row(here, shape, g));
+    assert forall|rows: Seq<Record>, i: int|
+        (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i
+            < rows.len() implies #[trigger] covers_sums_row(on_row(q, t, rows[i]), shape, g) by {
+        let at = on_row(q, t, rows[i]);
+        assert(covers_row(at, shape, keys, aggs));
+        assert forall|k: int| 0 <= k < g.asks.len() implies covers_ask(
+            at,
+            shape,
+            (#[trigger] g.asks[k]).said,
+        ) by {
+            lemma_covered_said(aggs[k]);
+            assert(values_in(aggs)[k] == item_value(aggs[k]));
+            assert(covers_call(at, shape, values_in(aggs)[k]));
+        }
+    }
     assert forall|i: int| 0 <= i < sum_names(g).len() implies #[trigger] sum_columns(q, t, g)[i]
         == group_columns(q, t, keys, aggs)[i] by {
         if i >= keys.len() {
             let e = item_value(aggs[i - keys.len()]);
             lemma_covered_said(aggs[i - keys.len()]);
-            assert(read_type(shape, e) == ask_ty(q, t, said(e)->0));
+            assert(read_type(shape, said(e)->0) == reads_ty(q, t, said(e)->0));
         }
     }
     assert(sum_columns(q, t, g) =~= group_columns(q, t, keys, aggs));
+}
+
+// ------------------------------------------------------------------ one item of a stage
+/// What may be said of what an aggregate asks may be said of it.
+pub(in crate::kql) proof fn lemma_asked_may_say(
+    q: Asked,
+    t: Tabled,
+    it: Item,
+    rows: Seq<Record>,
+    v: Value,
+)
+    requires
+        aggregate_name(it) is Some,
+        ask_says(q, t, rows, said(item_value(it))->0, v),
+    ensures
+        may_say(q, t, it, rows, v),
+{
+    let e = item_value(it);
+    lemma_covered_said(it);
+    lemma_gives_one_column(e);
+    lemma_asked_gives(q, t, e, rows, v);
 }
 
 // ------------------------------------------------------------------ the group of a stage
