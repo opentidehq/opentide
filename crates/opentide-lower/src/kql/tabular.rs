@@ -72,17 +72,14 @@ impl Kql<'_> {
     /// A pipeline.
     #[verus_spec(r =>
         ensures
-            old(self).level < super::MOST_LEVELS ==> walks_tabular(*old(self), *final(self), r, *of),
+            walks_tabular(*old(self), *final(self), r, *of),
+        decreases *of, 5nat,
     )]
     pub(super) fn tabular(&mut self, of: &Tabular) -> Table {
         let table = self.source(&of.source);
         proof_decl! { let ghost (mid, first) = (*self, table); }
         let r = self.stages(&of.stages, table);
-        proof! {
-            if old(self).level < super::MOST_LEVELS {
-                lemma_pipeline(*old(self), mid, first, *self, r, *of);
-            }
-        }
+        proof! { lemma_pipeline(*old(self), mid, first, *self, r, *of); }
         r
     }
 
