@@ -20,6 +20,7 @@ use crate::words::{Clash, DropKeep, JoinKind, Maps, MissingKey, Truth};
 use super::elements::{ELEMENTS, field_at};
 use super::expr::Ty;
 use super::names::listed;
+use super::reshape::Written;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer, wide};
 
@@ -179,6 +180,23 @@ impl Lowerer<'_> {
 
     /// `array:filter()`, `array:eval()` and `array:append()`.
     pub(super) fn array_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if call.name == "array:append"
+            && call.only(&["array", "values"])
+            && let Some(name) = self.array(call, "array")
+            && !flow.cols.lists.contains(&name)
+        {
+            let values: Vec<Term> = call
+                .all("values")
+                .iter()
+                .map(|v| self.arg_value(v, &flow.cols).0)
+                .collect();
+            let many = u32::try_from(values.len()).unwrap_or(u32::MAX);
+            // One without a value is skipped, as a list does.
+            let list = self.at(Term::call("list", values), at);
+            let asked = self.boxed_term(call.at, "array:append", Why::Unsupported, &flow.cols);
+            let write = (asked, Written::AtGap(many));
+            return self.write_fields(flow, (&name, &name), list, write, at);
+        }
         let Some((name, list)) = self.array_value(call, &flow.cols) else {
             return self.box_call(call, flow, at);
         };
@@ -238,24 +256,77 @@ impl Lowerer<'_> {
             true => Some("@id"),
             false => (!before.changed).then_some("$id"),
         };
+        // So does the time that an event came in, which is read of the event itself only
+        // until a stage makes a row of it.
+        let came = "@ingesttimestamp";
+        let ingest = (!before.changed
+            && field != came
+            && !before.made.contains(came)
+            && self.mentions(came))
+        .then(|| self.read(came, &before, at));
+        let (ingest, number) = ingest.unzip();
         if before.lists.contains(&field) {
-            let elements = self.all_elements(&field, &before, at);
-            self.expanded(flow, at, &field, elements, empty);
-            // Its elements are the rows now.
-            let gone = vec![listed(&field)];
-            self.node(flow, at, |plan| plan.without(gone));
-            flow.cols.no_list(&field);
-            if let Some(id) = id {
-                let place = self.at(Term::field("_index", None), at);
-                let id = self.id_of_piece(id, place, at);
-                self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
-            }
+            self.split_column(flow, at, empty, (&field, id), ingest);
         } else {
-            self.split_fields(flow, at, empty, (&field, id));
+            self.split_fields(flow, at, empty, (&field, id), ingest);
+        }
+        if let Some(number) = number {
+            flow.cols.set(came, number);
         }
         if id.is_some() {
             flow.cols.set("@id", false);
         }
+    }
+
+    /// `split()` of an array that is one column. Where the list is empty, the event may be
+    /// kept, and then as it is: the expand gives such a row a place, so the place and the
+    /// elements are in columns of the module's own until the row is known to have one.
+    /// No field of an element that the event had beside the column stays.
+    fn split_column(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        empty: Choice<DropKeep>,
+        (field, id): (&str, Option<&str>),
+        ingest: Option<Term>,
+    ) {
+        let elements = self.all_elements(field, &flow.cols, at);
+        self.node(flow, at, |plan| {
+            plan.map(vec![(PIECES.to_owned(), elements)])
+        });
+        let pair = vec![(PIECES.to_owned(), PIECE.to_owned())];
+        self.node(flow, at, |plan| {
+            plan.expand(pair, DropKeep::Drop, empty, Maps::One)
+                .with("index", PLACE)
+        });
+        let of = |name: &str| self.at(Term::field(name, None), at);
+        let if_split = |made: Term, old: Term| {
+            let size = self.at(Term::call("size", vec![of(PIECES)]), at);
+            let some = self.holds(size, Op::Gt, self.whole(0, at), at);
+            self.at(Term::choose(vec![(some, made)], Some(old)), at)
+        };
+        let name = stored(field);
+        let mut set = Vec::new();
+        // The place and the identity of an element win over its value.
+        if field != "_index" && !(field == "@id" && id.is_some()) {
+            set.push((name.clone(), if_split(of(PIECE), of(&name))));
+        }
+        set.push(("_index".to_owned(), if_split(of(PLACE), of("_index"))));
+        if let Some(id) = id {
+            let made = self.id_of_piece(id, of(PLACE), at);
+            set.push(("@id".to_owned(), if_split(made, of(id))));
+        }
+        set.extend(ingest.map(|time| ("@ingesttimestamp".to_owned(), time)));
+        let gone = [PIECES, PIECE, PLACE].map(str::to_owned).into_iter();
+        let gone = gone.chain([listed(field)]).collect();
+        let like = format!("{name}[*");
+        self.node(flow, at, |plan| losing(plan.replace(set, gone), &like));
+        flow.cols.set(field, false);
+        // An event that is kept as it is has the `_index` that it had.
+        let number = flow.cols.numbers.contains("_index");
+        flow.cols.set("_index", number);
+        flow.cols.changed = true;
+        flow.cols.no_list(field);
     }
 
     /// The identity of an event of `split()`: "the @id field is split ... with the string
@@ -278,6 +349,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
         empty: Choice<DropKeep>,
         (field, id): (&str, Option<&str>),
+        ingest: Option<Term>,
     ) {
         let json = wide::parses(&flow.cols.open).then(|| json_objects(field));
         let shown = self.shows_all(self.stage_key(at));
@@ -289,7 +361,7 @@ impl Lowerer<'_> {
             let asked = self.at(Term::choose(vec![(inside, asked)], None), at);
             self.node(flow, at, |plan| plan.map(vec![(FIELDS.to_owned(), asked)]));
         }
-        self.split_counted(flow, at, empty, (field, id), json);
+        self.split_counted(flow, at, empty, (field, id), (json, ingest));
         wide::open_split(&mut flow.cols.open, self.stage_key(at), field);
     }
 
@@ -420,7 +492,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
         empty: Choice<DropKeep>,
         (field, id): (&str, Option<&str>),
-        json: Option<String>,
+        (json, ingest): (Option<String>, Option<Term>),
     ) {
         let of = |name: &str| self.at(Term::field(name, None), at);
         let count = |op, than| self.holds(of(COUNT), op, self.whole(than, at), at);
@@ -469,6 +541,7 @@ impl Lowerer<'_> {
             let made = self.id_of_piece(id, of(PLACE), at);
             set.push(("@id".to_owned(), if_split(Some(made), of(id))));
         }
+        set.extend(ingest.map(|time| ("@ingesttimestamp".to_owned(), time)));
         for k in 0..=ELEMENTS {
             let element = stored(&field_at(field, k));
             let old = of(&element);

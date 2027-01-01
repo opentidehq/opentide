@@ -29,9 +29,9 @@ use super::flows::{
     mapped_by, neat, neat_key, nth_name, put_in_order, puts_beside, rank_of, starts, ways_of,
 };
 use super::flows::{after_knows, does_so, lemma_then, made_at, orders};
-use super::meaning::rows::rank_value;
+use super::meaning::rows::{null_place, rank_value};
 use super::meaning::{
-    Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, second, seen,
+    Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, seen,
 };
 use crate::called::{
     lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
@@ -739,26 +739,16 @@ pub proof fn lemma_either(
 }
 
 // ---- An order over keys
-/// How keys are ordered where where a null stands is open (`null-order`: first, else last).
+/// How keys are ordered where where a null stands is open (`null_place`).
 pub open spec fn asked_ways(s: Hunted, keys: Seq<(Term, Dir)>) -> Seq<(Dir, Place)> {
-    Seq::new(
-        keys.len(),
-        |k: int|
-            (
-                keys[k].1,
-                if second(s, "null-order"@) {
-                    Place::Last
-                } else {
-                    Place::First
-                },
-            ),
-    )
+    Seq::new(keys.len(), |k: int| (keys[k].1, null_place(s, keys[k].1)))
 }
 
 /// An order whose null has one of two places is read as an environment takes it.
 pub proof fn lemma_open_order(
     order: Order,
-    why: Unknown,
+    up: Unknown,
+    down: Unknown,
     keys: Seq<(Term, Dir)>,
     s: Hunted,
     e: Env,
@@ -769,17 +759,24 @@ pub proof fn lemma_open_order(
         forall|k: int|
             0 <= k < keys.len() ==> (#[trigger] order.0@[k]).1.formal() == keys[k].1.formal()
                 && order.0@[k].2.formal() == open_json(
-                why,
+                if keys[k].1 is Desc {
+                    down
+                } else {
+                    up
+                },
                 formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
             ),
-        why.name() == "powerquery:null-order"@,
+        up.name() == "powerquery:null-order"@,
+        down.name() == "powerquery:null-order-descending"@,
         s.env == e,
         says_order(order.formal(), o),
     ensures
         o matches means::Choice::Set(ks) && directions(e, ks) == asked_ways(s, keys),
 {
     spelled!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
-    assert("powerquery:"@ + "null-order"@ =~= why.name());
+    spelled!("null-order-descending" "powerquery:null-order-descending");
+    assert("powerquery:"@ + "null-order"@ =~= up.name());
+    assert("powerquery:"@ + "null-order-descending"@ =~= down.name());
     lemma_order(order, o);
     let ks = o->Set_0;
     assert forall|k: int| 0 <= k < ks.len() implies #[trigger] directions(e, ks)[k] == asked_ways(
@@ -787,6 +784,11 @@ pub proof fn lemma_open_order(
         keys,
     )[k] by {
         let one = order.0@[k];
+        let why = if keys[k].1 is Desc {
+            down
+        } else {
+            up
+        };
         lemma_order_key(one, ks[k]);
         keys[k].1.lemma_reads();
         Place::First.lemma_reads();

@@ -108,8 +108,8 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         ),
         (
             term("@timestamp", r#""value":"2026-01-01""#),
-            "not (({some: $time, as: t, where: {element: t} >= 2026-01-01T00:00:00Z and \
-             {element: t} < 2026-01-02T00:00:00Z}, else false), else false)"
+            "not ((some t of $time where (t >= 2026-01-01T00:00:00Z and \
+             t < 2026-01-02T00:00:00Z), else false), else false)"
                 .to_owned(),
         ),
         (
@@ -398,7 +398,7 @@ fn a_star_of_a_term_is_left_to_a_constant_keyword_field() {
 #[test]
 fn a_caseless_pattern_of_a_constant_keyword_field_lowers_both_texts_whole() {
     let clause = like("data_stream.dataset", &caseless("Ng*"));
-    let lowered = r#"not (({some: data_stream.dataset, as: t, where: {element: t} is like "*" (wildcards: *?) and lower({element: t}) (case: full) is like "ng*" (wildcards: *?}, else false), else false)"#;
+    let lowered = r#"not ((some t of data_stream.dataset where (t is like "*" (wildcards: *?) and lower(t) (case: full) is like "ng*" (wildcards: *?)), else false), else false)"#;
     assert_eq!(taken(ECS, &clause), lowered, "{clause}");
 }
 

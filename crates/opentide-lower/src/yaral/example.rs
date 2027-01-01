@@ -38,6 +38,7 @@ use super::ruled::{is_asked, is_fed_so};
 use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, starts_plainly};
 use super::stood::{keeps_case, line_at, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
+use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use crate::told::second;
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
@@ -177,6 +178,13 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& !says_values(
         of.l,
         ctx.query,
+    )
+    // What is asked of the filters of the zero values of `match`, of the query and of the events.
+    &&& zeros_plain(ctx)
+    &&& values_plain(ctx)
+    &&& values_typed(ctx)
+    &&& zeros_typed(
+        ctx,
     )
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
