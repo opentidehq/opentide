@@ -156,6 +156,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
                 &&& final(self).s == old(self).s
+                &&& final(self).names == old(self).names
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut
                 &&& final(self).env.series == of.is_series
@@ -526,6 +527,7 @@ impl Lower<'_> {
                 &&& final(self).text@ == old(self).text@
                 &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {
                     &&& final(self).s == old(self).s
+                    &&& final(self).names == old(self).names
                     &&& final(self).carried == old(self).carried
                     &&& final(self).last_cut == old(self).last_cut
                     &&& final(self).env.series == of.is_series

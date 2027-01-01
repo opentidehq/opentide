@@ -20,7 +20,7 @@ use super::expr::{Column, Lower};
 #[cfg(verus_keep_ghost)]
 use super::expr::{Columns as Listed, open_name};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, known_of};
+use super::fits::{cols_of, extends, known_of, lemma_extends_refl, lemma_extends_trans};
 #[cfg(verus_keep_ghost)]
 use super::looked_proof::{
     Looked, covers_lookup, is_answered, is_index, is_named, lemma_gives_lookup, lemma_index_read,
@@ -116,6 +116,11 @@ pub(super) open spec fn reads_later(
         )
 }
 
+/// Whether one of these commands lists all columns that it gives.
+pub(super) open spec fn is_listed_by(rest: Seq<Step>) -> bool {
+    exists|i: int| 0 <= i < rest.len() && lists_all(#[trigger] rest[i].does)
+}
+
 /// Whether a command gives only columns that it lists: a `STATS`, or a `KEEP` without a pattern.
 pub(super) open spec fn lists_all(does: Does) -> bool {
     match does {
@@ -137,6 +142,7 @@ pub(super) open spec fn is_looked(
 ) -> bool {
     let cols = cols_of(before.env);
     &&& after == (Lower { env: after.env, named: after.named, ..before })
+    &&& after.env.series == before.env.series
     &&& cols_of(after.env) == looked_columns(cols, l)
     &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
         #![trigger gives(input, h, cols, series, turned(by, may))]
@@ -506,6 +512,7 @@ impl Lower<'_> {
                 known: cols_of(final(self).env).known,
                 ..cols_of(old(self).env)
             }),
+            final(self).env.series == old(self).env.series,
     )]
     fn forget_types(&mut self, names: &[String]) {
         let mut i = 0;
@@ -528,6 +535,7 @@ impl Lower<'_> {
                     Map::new(texts_in(names@).take(i as int).to_set(), make),
                 ),
                 cols_of(self.env) == (meaning::Columns { known: cols_of(self.env).known, ..before }),
+                self.env.series == old(self).env.series,
             decreases names@.len() - i,
         ))]
         while i < names.len() {
@@ -648,7 +656,7 @@ impl Lower<'_> {
     /// of the index is named.
     #[verus_spec(r =>
         ensures
-            r == (exists|i: int| 0 <= i < rest@.len() && lists_all(#[trigger] rest@[i].does)),
+            r == is_listed_by(rest@),
     )]
     fn is_listed(rest: &[Step]) -> bool {
         let mut i = 0;
@@ -721,8 +729,13 @@ impl Lower<'_> {
     /// lists what it gives, or the join is on a condition, the engine is asked of the whole.
     #[verus_spec(r =>
         ensures
-            join.lookup is Some && (exists|i: int|
-                0 <= i < rest@.len() && lists_all(#[trigger] rest@[i].does)) ==> exists|l: Looked|
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            final(self).env.series == old(self).env.series,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).carried == old(
+                self,
+            ).carried && final(self).last_cut == old(self).last_cut,
+            join.lookup is Some && is_listed_by(rest@) ==> exists|l: Looked|
                 is_look_of(l, old(self).text@, *join, names_of(texts_in(old(self).names@), rest@))
                     && #[trigger] is_looked(*old(self), *final(self), plan.formal(), r.formal(), l),
     )]
@@ -734,6 +747,9 @@ impl Lower<'_> {
             self.env.ecs = false;
             self.env.columns.forget();
             let args = self.given(&join.parts);
+            proof! {
+                broadcast use {lemma_extends_refl, lemma_extends_trans};
+            }
             return self.boxed_stage(at, &join.name, args, BoxRows::Any, vec![plan], None);
         };
         proof_decl! {
@@ -755,6 +771,8 @@ impl Lower<'_> {
         }
         let r = self.looked(plan, at, &index, &lookup.on, &read, &mark);
         proof! {
+            broadcast use {lemma_extends_refl, lemma_extends_trans};
+            assert(extends(before, named));
             assert(is_looked(named, *self, input, r.formal(), l));
             assert(is_looked(before, *self, input, r.formal(), l));
             assert(is_look_of(l, before.text@, *join, names_of(texts_in(before.names@), rest@)));

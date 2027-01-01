@@ -72,6 +72,8 @@ use super::fits_call::agrees_call_types;
 #[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
+use super::looked::{is_one_name, names_of};
+#[cfg(verus_keep_ghost)]
 use super::meaning::{self, Columns, column_name};
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::rename_step;
@@ -629,7 +631,7 @@ verus! {
 // No choice of `been` empties the theorem -------------------------------------------------
 /// Whether `_ignored` is a column the query knows after its first `k` commands, by the text
 /// and the commands alone.
-spec fn ignored_after(text: Seq<char>, of: Pipeline, k: nat) -> bool
+spec fn ignored_after(text: Seq<char>, names: Seq<Text>, of: Pipeline, k: nat) -> bool
     decreases k,
 {
     let (t, name) = (told_of(text), "_ignored"@);
@@ -640,7 +642,7 @@ spec fn ignored_after(text: Seq<char>, of: Pipeline, k: nat) -> bool
             _ => metadata_of(source_of(of).metadata@).contains(name),
         }
     } else {
-        let had = ignored_after(text, of, (k - 1) as nat);
+        let had = ignored_after(text, names, of, (k - 1) as nat);
         match of.steps@[k - 1].does {
             Does::Eval(fields) => had || exists|m: int|
                 0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name,
@@ -650,6 +652,10 @@ spec fn ignored_after(text: Seq<char>, of: Pipeline, k: nat) -> bool
             Does::Rename(clauses) => now_names(stages_clauses(clauses@)).contains(name)
                 || renamed_from(stages_clauses(clauses@), name) is Some && had,
             Does::Expand(e) => had || column_name(e)->0 == name,
+            Does::Join(join) => had || join.lookup is Some && names_of(
+                names,
+                of.steps@.skip(k as int),
+            ).contains(name) && !texts_in(join.lookup->0.on@).contains(name),
             Does::Other(o) => had || sets_columns(o) && texts_in(o.sets->0@).contains(name),
             Does::Stats(stats) => titled(t, stats.by@, name) || titled(t, stats.gives@, name),
             _ => had,
@@ -675,8 +681,8 @@ spec fn open_after(of: Pipeline, k: nat) -> bool
 }
 
 /// [`is_sayable`] of command `i`, as a function of the text and the commands.
-spec fn sayable_by(text: Seq<char>, of: Pipeline, i: nat) -> bool {
-    let (ignored, open) = (ignored_after(text, of, i), open_after(of, i));
+spec fn sayable_by(text: Seq<char>, names: Seq<Text>, of: Pipeline, i: nat) -> bool {
+    let (ignored, open) = (ignored_after(text, names, of, i), open_after(of, i));
     match of.steps@[i as int].does {
         Does::Where(c) => (proved(c) || tests_casing(c)) && !ignored,
         Does::Eval(_) | Does::Sort(_) => true,
@@ -694,6 +700,7 @@ spec fn sayable_by(text: Seq<char>, of: Pipeline, i: nat) -> bool {
         Does::Other(o) => sets_columns(o) || o.kind is Sample && readable(o.parts@),
         Does::Stats(stats) => !stats.is_inline && !is_serial(of, i as int) && !ignored
             && stats_named::all_named(text, stats),
+        Does::Join(join) => join.lookup is Some,
         _ => false,
     }
 }
@@ -919,6 +926,7 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
     ensures
         cols_of(been[k as int].l.env).known.contains_key("_ignored"@) == ignored_after(
             first.text@,
+            texts_in(first.names@),
             of,
             k,
         ),
@@ -929,7 +937,7 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
     decreases k,
 {
     let (name, most) = ("_ignored"@, first_most(None, of));
-    let (text, one) = (first.text@, been[k as int]);
+    let (text, names, one) = (first.text@, texts_in(first.names@), been[k as int]);
     assert(has_been(first, most, of, been, k));
     assert(all_ready(t, of.steps@, been, k));
     let cols = cols_of(one.l.env);
@@ -949,8 +957,8 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
                 lemma_set_known(t, closed(Map::empty()), fields@, flags, fields@.len(), name);
                 assert((exists|m: int|
                     0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name)
-                    == ignored_after(text, of, k)) by {
-                    if ignored_after(text, of, k) {
+                    == ignored_after(text, names, of, k)) by {
+                    if ignored_after(text, names, of, k) {
                         let m = choose|m: int|
                             0 <= m < fields@.len() && named_by(said, #[trigger] fields@[m]) == name;
                         assert(named_by(t, fields@[m]) == name);
@@ -981,6 +989,15 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
         let step = of.steps@[i as int];
         assert(cols_go(t, step, before.way, had, cols));
         match step.does {
+            Does::Join(join) => {
+                let on = texts_in(join.lookup->0.on@);
+                let later = names_of(names, of.steps@.skip(k as int));
+                assert(is_one_name(name));
+                assert(before.way.look.read.contains(name) <==> later.contains(name)
+                    && !on.contains(name));
+                assert(cols.known.contains_key(name) == (had.known.contains_key(name)
+                    || before.way.look.read.contains(name)));
+            },
             Does::Eval(fields) => {
                 lemma_set_known(t, had, fields@, before.way.flags, fields@.len(), name);
                 if exists|m: int|
@@ -1075,7 +1092,12 @@ proof fn lemma_sayable_pinned(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>
         is_for(t, first, of, been),
         all_ready(t, of.steps@, been, i),
     ensures
-        is_sayable(been[i as int].l, of.steps@[i as int].does) == sayable_by(first.text@, of, i),
+        is_sayable(been[i as int].l, of.steps@[i as int].does) == sayable_by(
+            first.text@,
+            texts_in(first.names@),
+            of,
+            i,
+        ),
 {
     lemma_columns_said(first, of, been, t, i);
     let l = been[i as int].l;
@@ -1170,7 +1192,7 @@ proof fn lemma_where_answers(
     let h = How { t, named: one.l.s.named() };
     assert(cols_of(one.l.env) == cols);
     lemma_sayable_pinned(first, of, been, t, 1);
-    assert(sayable_by(first.text@, of, 1));
+    assert(sayable_by(first.text@, texts_in(first.names@), of, 1));
     assert(begins(t, of, been) == from_may(t, source));
     assert(!is_serial(of, 1) ==> !source.is_series);
     assert(is_serial(of, 1) == source.is_series);
