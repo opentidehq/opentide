@@ -103,11 +103,12 @@ pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
 }
 
 /// What is asked of the lowering that `assemble` leaves, where the code is not proved: its inputs
-/// have a time and none is a stage's rows, and no thing of `match` is one for which the joined rows
-/// are tested.
+/// have a time and none is a stage's rows, no thing of `match` is one for which the joined rows are
+/// tested, and no number of the query was too large for the module.
 pub(super) open spec fn leaves_right(end: Lowering, query: Query) -> bool {
     &&& timed_unsplit(end)
     &&& !says_values(end, query)
+    &&& end.session.large().len() == 0
 }
 
 /// Whether one lowering reads the columns of a row as another, but for what its inputs and the
@@ -136,8 +137,7 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 /// lines. Of the aggregates it asks that their arguments can be asked of the events of each joined
 /// row, and that what stands above the `group` can be asked of each group
 /// (`ruled::groups_all_asked`): that the aggregates read what the pages read is proved, and no part
-/// of it. It asks too that no number of the query is too large for a module
-/// (`aboved::none_too_large`).
+/// of it.
 /// `ordinary::lemma_lines_ready` proves `lines_ready` for lines that compare a plain field with a
 /// literal (no `nocase`, no key), and `or` and `not` of such; for the other kinds of line it is
 /// assumed.
@@ -423,6 +423,7 @@ proof fn lemma_asked<'a, 's, 'p>(
         zeros_typed(ctx),
         values_typed(ctx),
         w.env == ctx.base.env,
+        of.then.session.large().len() == 0,
         is_fed_so(of, made, ctx, asked, w, at),
     ensures
         is_asked(before, of, made, j, ctx, read, asked, w, at),
