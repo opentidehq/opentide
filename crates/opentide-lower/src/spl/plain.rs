@@ -552,6 +552,9 @@ pub(super) struct Makemv {
     pub(super) by: Option<String>,
     /// Its last name, where it has one; none where its delimiter is not read.
     pub(super) field: Option<String>,
+    /// Whether the field may hold a list that an earlier command of the same
+    /// pipeline put together with something else than a line feed.
+    pub(super) joined: bool,
 }
 
 /// What `lookup` says.

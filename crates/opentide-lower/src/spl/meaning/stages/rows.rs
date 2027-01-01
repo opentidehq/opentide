@@ -1992,7 +1992,10 @@ pub open spec fn split_values(v: Value, by: Text) -> Value {
 
 /// `makemv`: "`split` by `delim`, without the empty values. `tokenizer`, `allowempty`
 /// and `setsv` are a box" (`commands.toml`). A field that is not there stays so; one
-/// that leaves no value is there with none (Splunk: `isnull` of it is false).
+/// that leaves no value is there with none (Splunk: `isnull` of it is false). A list of
+/// several values is read as one text with what the command that made it put between them:
+/// a line feed, but for one of `stats` and of an earlier `makemv`, which is a box
+/// (`makemv.joined`; Splunk: `stats values(x)` then `makemv x` splits by blanks).
 pub(in crate::spl) open spec fn makemv_command(
     s: Searched,
     of: plain::Stage,
@@ -2006,7 +2009,7 @@ pub(in crate::spl) open spec fn makemv_command(
         None => " "@,
     };
     match makemv.field {
-        Some(name) if options_in(of, seq!["delim"@]) && by.len() > 0 && writable(
+        Some(name) if !makemv.joined && options_in(of, seq!["delim"@]) && by.len() > 0 && writable(
             before.cols,
             name@,
         ) => {

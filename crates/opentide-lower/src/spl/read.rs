@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use opentide_core::datasets::glob_matches;
 use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
@@ -48,10 +49,116 @@ fn place(places: &Places<'_>, of: &Node) -> At {
 
 // unproved(library): it walks the parser's tree
 fn pipeline(of: &Node, places: &Places<'_>) -> Pipeline {
-    let stages = of.children().enumerate();
-    Pipeline {
-        stages: stages.map(|(i, one)| stage(&one, i == 0, places)).collect(),
+    let all = of.children().enumerate();
+    let mut stages: Vec<Stage> = Vec::new();
+    for (i, one) in all {
+        let mut one = stage(&one, i == 0, places);
+        if let Does::Makemv(makemv) = &mut one.does {
+            let field = makemv.field.as_deref();
+            makemv.joined = field.is_some_and(|name| joined_before(&stages, name));
+        }
+        stages.push(one);
     }
+    Pipeline { stages }
+}
+
+/// Whether `name` may hold, after these stages, a list that one of them put together with
+/// something else than a line feed, which is how a list of the events, of `eval`, of `rex` and of
+/// `spath` is put together: `values` and `list` join by a blank or by `delim=`, `makemv` by its
+/// delimiter. The stages are read backwards, the name as it was called before each `rename`.
+// unproved(pending #5244)
+fn joined_before(stages: &[Stage], name: &str) -> bool {
+    let mut name = name.to_owned();
+    for stage in stages.iter().rev() {
+        match &stage.does {
+            Does::Counts(counts) => {
+                if lists_into(&counts.items, &name) {
+                    return true;
+                }
+                // `stats` and `chart` keep nothing else that they do not make: a field after
+                // `by` has one value in each row.
+                if matches!(stage.name.as_str(), "stats" | "chart") {
+                    return false;
+                }
+            }
+            Does::Tstats(tstats) => return lists_into(&tstats.items, &name),
+            Does::Makemv(makemv) if makemv.field.as_deref() == Some(name.as_str()) => return true,
+            Does::Rename(Some(pairs)) => {
+                for (old, new) in pairs.iter().rev() {
+                    if new.contains('*') {
+                        // Which field is moved there is not worked out.
+                        if glob_matches(new, &name) {
+                            return true;
+                        }
+                    } else if *new == name {
+                        name.clone_from(old);
+                    } else if *old == name {
+                        return false;
+                    }
+                }
+            }
+            Does::Eval(Some(parts)) if parts.iter().any(|p| p.name == name) => return false,
+            Does::Rex(Some(pattern))
+                if pattern.contains(&format!("(?<{name}>"))
+                    || pattern.contains(&format!("(?P<{name}>")) =>
+            {
+                return false;
+            }
+            Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) if *field == name => {
+                return false;
+            }
+            Does::Append(Some(sub)) | Does::Join(Some(sub), _)
+                if joined_before(&sub.stages, &name) =>
+            {
+                return true;
+            }
+            Does::Multisearch(Some(parts))
+                if parts
+                    .iter()
+                    .flatten()
+                    .any(|sub| joined_before(&sub.stages, &name)) =>
+            {
+                return true;
+            }
+            // Of these only the words are read.
+            Does::Unread if stage.name == "transaction" => return true,
+            Does::Unread if stage.name == "mvcombine" => {
+                if stage.given.iter().any(|(_, word)| *word == name) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether `values` or `list` of these items writes `name`, or may: one of a pattern with `*`
+/// writes whatever it finds.
+// unproved(pending #5244)
+fn lists_into(items: &[Item], name: &str) -> bool {
+    let lists =
+        |function: &str| matches!(function.to_ascii_lowercase().as_str(), "values" | "list");
+    items.iter().any(|item| {
+        let Some(asks) = &item.asks else {
+            // No shape of an aggregate, such as `values(*) as *`: it may write any field.
+            return item
+                .same
+                .as_ref()
+                .is_some_and(|(function, _)| lists(function));
+        };
+        if !lists(&asks.function) {
+            return false;
+        }
+        let of = match &asks.of {
+            Some(Reads::Name(_, of)) => of.as_str(),
+            Some(Reads::Call { text, .. }) => text,
+            _ => return true,
+        };
+        let written = asks.alias.clone();
+        let written = written.unwrap_or_else(|| format!("{}({of})", asks.function));
+        of.contains('*') || written == name
+    })
 }
 
 // unproved(library): it walks the parser's tree
@@ -1022,6 +1129,8 @@ fn makemv(of: &Node) -> Makemv {
     Makemv {
         by: by.map(|n| argument_name(&text(&n))),
         field,
+        // What stands before it says (`pipeline`).
+        joined: false,
     }
 }
 
@@ -1650,5 +1759,84 @@ fn said(cond: &Cond, places: &Places<'_>, session: &mut Session<'_>, todo: &mut 
             said(b, places, session, todo);
         }
         Cond::One(node) => todo.push(node.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Does, query};
+
+    /// What the last stage, a `makemv`, is told of its field.
+    fn told(search: &str) -> Option<bool> {
+        let tree = opentide_spl::syntax_tree(search)?;
+        let last = query(&tree, None)?.stages.pop()?;
+        match last.does {
+            Does::Makemv(makemv) => Some(makemv.joined),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_list_that_a_command_joined_is_told_to_makemv() {
+        let cases = [
+            ("index=a | makemv x", false),
+            ("index=a | eval x=split(y,\",\") | makemv x", false),
+            ("index=a | stats values(x) as x by h | makemv x", true),
+            ("index=a | stats list(x) by h | makemv \"list(x)\"", true),
+            ("index=a | stats values(*) as * by h | makemv x", true),
+            ("index=a | stats first(x) as x by h | makemv x", false),
+            ("index=a | stats values(y) as y by x | makemv x", false),
+            ("index=a | eventstats values(x) as x by h | makemv x", true),
+            ("index=a | streamstats list(y) as x | makemv x", true),
+            ("index=a | eventstats max(x) as n by h | makemv x", false),
+            ("index=a | makemv delim=\",\" x | makemv x", true),
+            ("index=a | makemv delim=\",\" y | makemv x", false),
+            ("index=a | mvcombine x | makemv x", true),
+            ("index=a | transaction x | makemv x", true),
+            (
+                "index=a | makemv delim=\",\" x | rename x as y | makemv y",
+                true,
+            ),
+            (
+                "index=a | makemv delim=\",\" y | rename x as y | makemv y",
+                false,
+            ),
+            (
+                "index=a | makemv delim=\",\" x | rename x* as y* | makemv y",
+                true,
+            ),
+            (
+                "index=a | makemv delim=\",\" x | rename x as y | makemv x",
+                false,
+            ),
+            (
+                "index=a | makemv delim=\",\" x | eval x=mvdedup(x) | makemv x",
+                false,
+            ),
+            (
+                "index=a | makemv delim=\",\" x | fillnull value=0 x | table x | makemv x",
+                true,
+            ),
+            ("index=a | stats values(x) as x | nomv x | makemv x", false),
+            (
+                "index=a | stats values(x) as x | mvexpand x | makemv x",
+                false,
+            ),
+            (
+                "index=a | stats values(x) as x | rex \"(?<x>k)\" | makemv x",
+                false,
+            ),
+            (
+                "index=a | append [search index=b | stats values(x) as x] | makemv x",
+                true,
+            ),
+            (
+                "index=a | join h [search index=b | stats values(x) as x by h] | makemv x",
+                true,
+            ),
+        ];
+        for (search, joined) in cases {
+            assert_eq!(told(search), Some(joined), "{search}");
+        }
     }
 }

@@ -134,8 +134,8 @@ impl Lowering<'_> {
         });
         let empty = if counts { OnEmpty::Row } else { OnEmpty::None };
         let valued = (names.is_empty() && !counts).then(|| {
-            let some = (made.columns.iter())
-                .map(|(n, _)| Predicate::present(Term::field(&own(n), None)));
+            let some =
+                (made.columns.iter()).map(|(n, _)| Predicate::present(Term::field(&own(n), None)));
             Predicate::some_of(some.collect())
         });
         let keys = self.keys(names, &table);

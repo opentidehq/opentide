@@ -344,10 +344,12 @@ pub(in crate::spl) open spec fn split_by(makemv: Makemv) -> Text {
     }
 }
 
-/// Whether something is said of a `makemv`.
+/// Whether something is said of a `makemv`: not of a list that an earlier command joined with
+/// something else than a line feed.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_makemv(cols: Layout, of: Stage, makemv: Makemv) -> bool {
     &&& options_in(of, seq!["delim"@])
+    &&& !makemv.joined
     &&& split_by(makemv).len() > 0
     &&& makemv.field matches Some(name) && is_filled(cols, name@)
 }
@@ -423,7 +425,8 @@ pub(super) fn split_field(
         Some(by) => by.as_str(),
         None => " ",
     };
-    if super::time::characters(by).is_empty()
+    if makemv.joined
+        || super::time::characters(by).is_empty()
         || super::headed::only_option(of, "delim").is_none()
         || !is_written(name, &table)
     {
