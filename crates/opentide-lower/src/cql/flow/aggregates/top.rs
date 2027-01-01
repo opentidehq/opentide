@@ -3,15 +3,17 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::is_order;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::stood::lemma_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, key};
+use opentide_semantics::value::{Key, Text, Value, key, keys, two_to};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::aggregates::{
     all_of_kinds, by_fields, combined, complete, fits, grouping, in_a_group, key_row, more,
-    nothing, of_a_kind, ranked, same_keys, top_exact, top_rows, weight_of,
+    nothing, of_a_kind, ranked, same_keys, top_exact, top_rows, weigh_count, weight_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::{Event, Events, set};
@@ -282,6 +284,104 @@ pub proof fn lemma_top_rows(
 {
     lemma_fits_groups(present, fields, groups, top_exact());
     lemma_top_ranked(present, groups, weigh, limit, kept, shown, said, groups.len() <= top_exact());
+}
+
+/// A power of two is not nought.
+proof fn lemma_two_to(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_two_to((n - 1) as nat);
+    }
+}
+
+/// The first groups of an order that goes by their counts, the greatest first, are the
+/// greatest by what `top()` weighs a group by without `sum` and `max`.
+pub proof fn lemma_top_greatest(
+    present: Events,
+    groups: Seq<Seq<int>>,
+    limit: nat,
+    counts: Seq<int>,
+    turn: Seq<int>,
+)
+    requires
+        counts.len() == groups.len(),
+        forall|g: int| 0 <= g < groups.len() ==> #[trigger] counts[g] == groups[g].len(),
+        is_order(turn, groups.len()),
+        forall|i: int, j: int|
+            0 <= i < j < groups.len() ==> counts[#[trigger] turn[i]] >= counts[#[trigger] turn[j]],
+    ensures
+        greatest(
+            present,
+            groups,
+            weigh_count(),
+            limit,
+            turn.take(
+                if groups.len() < limit {
+                    groups.len() as int
+                } else {
+                    limit as int
+                },
+            ),
+        ),
+{
+    let n = if groups.len() < limit {
+        groups.len() as int
+    } else {
+        limit as int
+    };
+    let kept = turn.take(n);
+    assert(turn.no_duplicates());
+    assert(kept.no_duplicates()) by {
+        assert forall|i: int, j: int|
+            0 <= i < kept.len() && 0 <= j < kept.len() && i != j implies kept[i] != kept[j] by {
+            assert(kept[i] == turn[i] && kept[j] == turn[j]);
+        }
+    }
+    // An order of the groups has every one of them.
+    turn.unique_seq_to_set();
+    vstd::set_lib::lemma_int_range(0, groups.len() as int);
+    assert(turn.to_set().subset_of(vstd::set_lib::set_int_range(0, groups.len() as int))) by {
+        assert forall|g: int| turn.to_set().contains(g) implies 0 <= g < groups.len() by {
+            let i = choose|i: int| 0 <= i < turn.len() && turn[i] == g;
+            assert(0 <= turn[i] < groups.len());
+        }
+    }
+    vstd::set_lib::lemma_subset_equality(
+        turn.to_set(),
+        vstd::set_lib::set_int_range(0, groups.len() as int),
+    );
+    lemma_two_to(1074);
+    let weigh = weigh_count();
+    assert forall|g: int, i: int|
+        0 <= g < groups.len() && !kept.contains(g) && 0 <= i < kept.len() implies !more(
+        #[trigger] weight_of(present, groups, weigh, g),
+        weight_of(present, groups, weigh, #[trigger] kept[i]),
+    ) by {
+        assert(vstd::set_lib::set_int_range(0, groups.len() as int).contains(g));
+        assert(turn.to_set().contains(g));
+        let p = choose|p: int| 0 <= p < turn.len() && turn[p] == g;
+        if p < n {
+            assert(kept[p] == g);
+        }
+        assert(kept[i] == turn[i]);
+        let k = turn[i];
+        assert(0 <= turn[i] < groups.len());
+        assert(counts[turn[i]] >= counts[turn[p]]);
+        let (a, b, t) = (counts[g], counts[k], two_to(1074) as int);
+        assert(weight_of(present, groups, weigh, g) == Value::Int(a));
+        assert(weight_of(present, groups, weigh, k) == Value::Int(b));
+        assert(a * t <= b * t) by (nonlinear_arith)
+            requires
+                a <= b,
+                t > 0,
+        ;
+        assert(key(Value::Int(a)) == Key::Number(a * t));
+        assert(key(Value::Int(b)) == Key::Number(b * t));
+        reveal_with_fuel(keys, 2);
+    }
 }
 
 } // verus!
