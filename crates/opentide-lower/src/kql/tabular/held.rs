@@ -11,8 +11,8 @@ use vstd::prelude::*;
 
 use crate::form::{Json, Op, Plan, Predicate, Term, boolean, copy, int, list, object, text, under};
 use crate::kql::convert::as_text;
-use crate::kql::copies::{Copies, Wanted, named};
-use crate::kql::tree::{Does, Expand, Gives};
+use crate::kql::copies::{Copies, Wanted, element_names};
+use crate::kql::tree::{Does, Expand};
 use crate::kql::types::{Table, Type};
 use crate::words::Truth;
 use opentide_mir::Kind as Is;
@@ -37,17 +37,13 @@ pub(super) fn where_wanted(table: Table, stage: &Does, wanted: &Wanted) -> Table
 }
 
 /// An element stands in its column as it is, a list of one as a list: what a later
-/// stage makes rows of is read of that column.
+/// stage makes rows of is read of that column, also one of a table that a `join`
+/// brings.
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
 fn elements_stand(table: &mut Table, of: &Expand) {
-    for name in &of.later {
-        let is_element = of.lists.iter().any(|(item, _)| match &item.gives {
-            Gives::Named(one, _) => one == name,
-            Gives::Unnamed(of) => named(of) == Some(name.as_str()),
-            Gives::Several(..) => false,
-        });
-        if is_element && table.copies.source(name) == name {
+    for name in element_names(of) {
+        if table.find(name).is_some() && table.copies.source(name) == name {
             table.copies.says(name, true);
         }
     }

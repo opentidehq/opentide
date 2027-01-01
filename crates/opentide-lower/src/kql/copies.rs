@@ -716,7 +716,7 @@ fn copied(of: &Item) -> Option<&str> {
     named(of)
 }
 
-pub(super) fn named(mut of: &Expr) -> Option<&str> {
+fn named(mut of: &Expr) -> Option<&str> {
     loop {
         match &of.says {
             Says::Name(name) => return Some(&name.text),
@@ -746,6 +746,13 @@ pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
         if let Does::Apply(_, inner, _) = &stage.is {
             want_back(inner, &mut later);
         }
+        // And the tables that a `join` or a `union` brings make elements for the
+        // stages after it.
+        if matches!(stage.is, Does::Join(_) | Does::Union(_)) {
+            let mut found = BTreeSet::new();
+            want_back(after, &mut found);
+            carry_into(&mut stage.is, &found);
+        }
         if let Does::Expand(of) | Does::Apply(of, ..) = &mut stage.is {
             of.later = later.into_iter().collect();
             let is_copy = |item: &Item| match value_of(item) {
@@ -754,6 +761,76 @@ pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
             };
             of.copied = of.lists.iter().any(|(item, _)| is_copy(item));
         }
+    }
+}
+
+/// The names that the elements of a `mv-expand` or `mv-apply` stand under.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+pub(super) fn element_names(of: &Expand) -> Vec<&str> {
+    let names = of.lists.iter().filter_map(|(item, _)| match &item.gives {
+        Gives::Named(one, _) => Some(one.as_str()),
+        Gives::Unnamed(of) => named(of),
+        Gives::Several(..) => None,
+    });
+    names.collect()
+}
+
+/// [`carry`] into the tables of a `join` or a `union`.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn carry_into(of: &mut Does, wanted: &BTreeSet<String>) {
+    match of {
+        Does::Join(join) => {
+            // `l1` after the `join` is the right's `l`.
+            let mut wanted = wanted.clone();
+            let before: Vec<String> = wanted
+                .iter()
+                .filter_map(|name| of_right(name).map(str::to_owned))
+                .collect();
+            wanted.extend(before);
+            if let Some(right) = &mut join.right {
+                carry(right, &wanted);
+            }
+        }
+        Does::Union(union) => {
+            for leg in &mut union.legs {
+                carry(&mut leg.of, wanted);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An expansion in a table written where it is used, whose elements a stage
+/// outside it makes rows of, keeps their lists as one read of a copy does.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn carry(source: &mut Source, wanted: &BTreeSet<String>) {
+    match &mut source.is {
+        Primary::Of(of) | Primary::Once(of) => {
+            let mut found = wanted.clone();
+            for stage in of.stages.iter_mut().rev() {
+                if let Does::Expand(expand) | Does::Apply(expand, ..) = &mut stage.is {
+                    let names = element_names(expand).into_iter();
+                    let later: Vec<String> = names
+                        .filter(|name| found.contains(*name))
+                        .map(str::to_owned)
+                        .collect();
+                    expand.copied |= !later.is_empty();
+                    expand.later.extend(later);
+                }
+                carry_into(&mut stage.is, &found);
+                want_back(std::slice::from_ref(stage), &mut found);
+            }
+            carry(&mut of.source, &found);
+        }
+        Primary::Union(union) => {
+            for leg in &mut union.legs {
+                carry(&mut leg.of, wanted);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -956,6 +1033,47 @@ mod tests {
         }
         let plain = marks(&format!("T | mv-expand e | {apply}"));
         assert!(plain.iter().all(|(copied, _)| !copied), "{plain:?}");
+    }
+
+    /// An expansion in a joined or united table knows who reads its elements
+    /// outside it, also by the number that a `join` adds.
+    #[test]
+    fn a_joined_table_keeps_what_the_stages_after_it_make_rows_of() {
+        for (query, later) in [
+            (
+                "T | join (T | mv-expand d) on k | mv-apply d on (where true)",
+                "d",
+            ),
+            (
+                "T | join (T | mv-expand d) on k | mv-apply d1 on (where true)",
+                "d",
+            ),
+            (
+                "T | union (T | mv-expand d) | mv-apply d on (where true)",
+                "d",
+            ),
+            (
+                "T | join (T | mv-expand d | project e=d) on k | mv-expand e",
+                "d",
+            ),
+        ] {
+            let of = stages(query);
+            let right = match &of[0].is {
+                Does::Join(join) => join.right.as_ref(),
+                Does::Union(union) => union.legs.first().map(|leg| &leg.of),
+                _ => None,
+            };
+            let Some(Primary::Of(table)) = right.map(|of| &of.is) else {
+                panic!("{query}: no table in brackets");
+            };
+            let Does::Expand(expand) = &table.stages[0].is else {
+                panic!("{query}: no mv-expand");
+            };
+            assert_eq!(
+                (expand.copied, &expand.later[..]),
+                (true, &[text(later)][..])
+            );
+        }
     }
 
     /// Where no stage is wanted, no name is.
