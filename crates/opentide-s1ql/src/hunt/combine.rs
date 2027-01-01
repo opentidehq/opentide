@@ -38,6 +38,7 @@ pub(super) fn read_columns(stages: &[ast::Stage]) -> Vec<String> {
         for node in stage.syntax().descendants() {
             if let Some(field) = ast::Field::cast(node)
                 && let Some(name) = field_name(&field)
+                && !name.starts_with('$')
                 && seen.insert(name.clone())
             {
                 names.push(name);
@@ -78,7 +79,11 @@ pub(super) fn lookup(
         let (Some(name), Some(column)) = (tokens.first(), tokens.last()) else {
             return Err(unsupported("lookup"));
         };
-        taken.push((named(column), named(name)));
+        let name = named(name);
+        if name.starts_with('$') {
+            return Err(unsupported("lookup"));
+        }
+        taken.push((named(column), name));
     }
     let table = of
         .source_name()
@@ -274,7 +279,11 @@ pub(super) fn join(
     if !prefix(&mut queries, &on) {
         return Err(closed("join"));
     }
-    *columns = Some(all_columns(&queries));
+    let names = all_columns(&queries);
+    if names.iter().any(|name| name.starts_with('$')) {
+        return Err(unsupported("join"));
+    }
+    *columns = Some(names);
     cx.scope.new_table(agreed(&queries));
     cx.scope.nulls = true;
     cx.scope.capped = true;

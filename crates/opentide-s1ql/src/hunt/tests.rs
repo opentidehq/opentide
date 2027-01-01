@@ -969,3 +969,43 @@ fn a_top_of_no_group_is_unread() {
         })
     );
 }
+
+#[test]
+fn a_name_that_begins_with_a_dollar_is_no_column() {
+    // An escape writes it, and a module has columns of its own with such names.
+    check(
+        last,
+        &[
+            (r"| filter \$sort0 = 1", "(Eq Refused 1)"),
+            (
+                r"| group c = count() | filter \$table0 > c",
+                "(Gt Refused ~c:Number)",
+            ),
+            (r"| filter \$time = 1", "(Eq Refused 1)"),
+        ],
+    );
+    let boxed = |query: &str, n: usize| match stage_of(query, n).does {
+        Does::Unread(of) => of.name,
+        does => panic!("{query}: {does:?}"),
+    };
+    assert_eq!(boxed(r"| let \$sort0 = 1", 0), "let");
+    assert_eq!(boxed(r"| columns \$table1 = a", 0), "columns");
+    assert_eq!(
+        boxed(r"| group \$agg1 = count(), b = count() + 1 by c", 0),
+        "group"
+    );
+    assert_eq!(boxed(r"| group a = count() by \$met0 = c", 0), "group");
+    assert_eq!(boxed(r"| lookup \$lookup0 = a from t by b", 0), "lookup");
+    // Its rows are then a table of which nothing is known.
+    assert_eq!(last(r"| let \$sort0 = 1 | filter a = 1"), "(Eq ~a 1)");
+}
+
+#[test]
+fn a_group_keeps_a_column_that_it_names_without_an_aggregate() {
+    let Does::Group(group) = stage_of("| let x = 1 | group x, c = count() by y", 1).does else {
+        panic!("no group")
+    };
+    assert_eq!(group.names, ["y", "x", "c"]);
+    assert_eq!(sets(&group.after), "x=~x:Number");
+    assert_eq!(group.aggs.len(), 1);
+}

@@ -73,7 +73,8 @@ pub enum Says {
     Star,
     /// `#hash`.
     Shortcut,
-    /// A name that SentinelOne refuses: between backticks, or with an index.
+    /// A name that SentinelOne refuses, between backticks or with an index, and in a hunt one
+    /// that begins with `$`, as a module's own columns do.
     Refused,
     /// A column that a command of a hunt made, and what the commands say of it.
     Column(String, Held),

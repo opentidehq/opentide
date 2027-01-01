@@ -12,7 +12,7 @@ use super::combine::{join, lookup, named, read_columns, source_text, union};
 use super::context::{Collected, Cx, Kind};
 use super::{Does, Flag, Gives, Group, Hunt, Piece, Set, Stage, Start, Top, Unread};
 use crate::ast;
-use crate::reading::{Literal, MOST_LEVELS, Part, Says, field_name, literal, part, spanned, strip};
+use crate::reading::{Literal, MOST_LEVELS, Part, field_name, literal, part, spanned, strip};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 
 /// The pipelines inside one another that are read: a join's queries, a union's and a
@@ -262,13 +262,14 @@ fn assigned_name(of: &ast::Assignment) -> String {
     value.syntax().text().to_string()
 }
 
-/// Whether every column a command makes has a name, and each a name of its own.
+/// Whether every column a command makes has a name, and each a name of its own: none that
+/// begins with `$`, as a module's own columns do.
 // unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn named_once<'n>(names: impl IntoIterator<Item = &'n String>) -> bool {
     let mut seen = HashSet::new();
     names
         .into_iter()
-        .all(|name| !name.is_empty() && seen.insert(name.as_str()))
+        .all(|name| !name.is_empty() && !name.starts_with('$') && seen.insert(name.as_str()))
 }
 
 /// The assignments that have a value, each read, and what each holds.
@@ -385,7 +386,10 @@ fn group(
         }
         let value = part(&value, MOST_LEVELS, cx);
         kinds.push((name.clone(), cx.kind(&value)));
-        if !matches!(&value.says, Says::Column(column, _) if *column == name) {
+        // A column of its own name may also be one that a command before made.
+        let whole = cx.group.as_ref();
+        let whole = whole.is_some_and(|group| group.lists.contains_key(&name));
+        if !whole {
             after.push(Set { name, value });
         }
     }

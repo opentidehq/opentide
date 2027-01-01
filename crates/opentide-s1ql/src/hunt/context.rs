@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
+use vstd::prelude::*;
 
 use super::calls::gives_list;
 use super::{Agg, Window, Within};
@@ -19,6 +20,8 @@ use crate::reading::{
 
 /// What a column or an expression holds. A list is what no module says of a column, and
 /// decides which function a name is.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Number,
@@ -44,6 +47,8 @@ impl Kind {
 }
 
 /// Which of the values that an expression may have are lists.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lists {
     /// None is.
@@ -80,6 +85,8 @@ const fn of_what(what: What) -> Kind {
 }
 
 /// What the commands a pipeline has passed say of its names.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     /// A command made the columns: no name is a field of the event any more.
@@ -98,15 +105,51 @@ pub(super) struct Scope {
     pub kinds: HashMap<String, Kind>,
 }
 
+verus! {
+
+/// Whether one of some texts is this one.
+pub open spec fn is_among(texts: Seq<String>, text: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < texts.len() && (#[trigger] texts[i])@ == text
+}
+
+/// Whether a name is the event's own field.
+pub(super) closed spec fn is_raw(of: Scope, name: Seq<char>) -> bool {
+    !of.fresh && !is_among(of.defined@, name)
+}
+
+} // verus!
+
+/// Whether one of some texts is this one.
+#[verus_spec(r => ensures r == is_among(texts@, text@))]
+pub(super) fn has_text(texts: &[String], text: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@ != text@,
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        if texts[i].as_str() == text {
+            proof! { assert(texts@[i as int]@ == text@); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[verus_verify]
 impl Scope {
     /// Whether a name is the event's own field.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
-    pub fn raw(&self, name: &str) -> bool {
-        !self.fresh && !self.defined.iter().any(|defined| defined == name)
+    #[verus_spec(r => ensures r == is_raw(*self, name@))]
+    pub(super) fn raw(&self, name: &str) -> bool {
+        !self.fresh && !has_text(&self.defined, name)
     }
 
     /// The columns a command made are all there are.
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_verify(external)]
     pub fn new_table(&mut self, kinds: Vec<(String, Option<Kind>)>) {
         self.fresh = true;
         self.defined.clear();
@@ -120,6 +163,7 @@ impl Scope {
 
     /// A column beside the others, which is no copy.
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_verify(external)]
     pub fn defines(&mut self, name: &str, kind: Option<Kind>) {
         match kind {
             Some(kind) => {
@@ -131,13 +175,15 @@ impl Scope {
         }
         self.copied.remove(name);
         self.by_let.remove(name);
-        if !self.defined.iter().any(|defined| defined == name) {
+        if !has_text(&self.defined, name) {
             self.defined.push(name.to_owned());
         }
     }
 }
 
 /// The aggregates of the `group` whose assignments are being read.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Default)]
 pub(super) struct Collected {
     pub aggs: Vec<Agg>,
@@ -171,6 +217,8 @@ impl Collected {
 }
 
 /// What the expression being read may name.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -228,11 +276,15 @@ impl Cx {
         }
     }
 
-    /// What a name stands for where it is written.
+    /// What a name stands for where it is written. One that begins with `$` (`\$sort0`) is
+    /// refused: a module's own columns have such names.
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(crate) fn name(&self, name: String, at: ByteSpan, levels: u32) -> Says {
         if !self.hunt {
             return Says::Field(name);
+        }
+        if name.starts_with('$') {
+            return Says::Refused;
         }
         if self.params.contains(&name) {
             return Says::Element(name);
@@ -295,7 +347,8 @@ impl Cx {
             return false;
         };
         crate::reading::field_name(field).is_some_and(|name| {
-            !self.assigned.contains_key(&name)
+            !name.starts_with('$')
+                && !self.assigned.contains_key(&name)
                 && (self.scope.raw(&name) || self.scope.copied.contains(&name))
         })
     }
