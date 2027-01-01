@@ -14533,6 +14533,48 @@
   ]
  },
  {
+  "name": "kvparse-excludes-an-empty-pair-behind-a-value",
+  "query": "kvParse(excludeEmpty=true) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=1 a=\"\""
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-excludes-an-empty-pair-before-a-value",
+  "query": "kvParse(excludeEmpty=true, onDuplicate=keepFirst) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=\"\" a=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "2"
+   }
+  ]
+ },
+ {
   "name": "kvparse-takes-the-last-of-a-repeated-key",
   "query": "kvParse() | table([a])",
   "covers": [
