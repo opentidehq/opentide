@@ -465,7 +465,7 @@ proof fn lemma_laid_out(minus: bool, digits: Text, point: int) -> (r: (Text, Tex
 }
 
 /// A `real` reads back.
-proof fn lemma_real(bits: u64, rest: Text)
+pub proof fn lemma_real(bits: u64, rest: Text)
     requires
         crate::number::is_finite(bits),
         reads_back(bits),

@@ -125,6 +125,8 @@ pub mod joins_right;
 #[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
+pub mod json_plain;
+#[cfg(verus_keep_ghost)]
 pub mod json_prefixed;
 #[cfg(verus_keep_ghost)]
 pub mod json_stage;

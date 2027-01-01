@@ -441,7 +441,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Missing),
     )]
-    fn missing_value(&self, at: ByteSpan) -> Term {
+    pub(super) fn missing_value(&self, at: ByteSpan) -> Term {
         let made = Term::constant(Constant::Missing);
         proof_decl! { let ghost constant = made; }
         let r = plain_term(&self.s, made, at);

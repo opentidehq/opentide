@@ -101,7 +101,7 @@ verus! {
 type Named = spec_fn(Text) -> bool;
 
 /// What `parse_json` gives of a field's value, `missing` where it does not read.
-spec fn parsed_value(v: Value) -> Value {
+pub(in crate::cql) open spec fn parsed_value(v: Value) -> Value {
     if v is Missing {
         Value::Missing
     } else {
@@ -117,12 +117,12 @@ spec fn parsed_value(v: Value) -> Value {
 }
 
 /// Whether the text of what was read starts with `[`.
-spec fn opens(v: Value) -> bool {
+pub(in crate::cql) open spec fn opens(v: Value) -> bool {
     bracketed(parsed_value(v))
 }
 
 /// What the module's column holds of an event: a text stands for an array.
-spec fn object_value(v: Value) -> Value {
+pub(in crate::cql) open spec fn object_value(v: Value) -> Value {
     if opens(v) {
         Value::Str("array"@)
     } else {
@@ -131,7 +131,7 @@ spec fn object_value(v: Value) -> Value {
 }
 
 /// The text of an array opens with its bracket.
-proof fn lemma_opens_list(v: Value)
+pub(in crate::cql) proof fn lemma_opens_list(v: Value)
     requires
         parsed_value(v) is List,
     ensures
@@ -148,7 +148,7 @@ proof fn lemma_opens_list(v: Value)
 }
 
 /// An object or an array is in the column, and read from it.
-proof fn lemma_object_there(v: Value)
+pub(in crate::cql) proof fn lemma_object_there(v: Value)
     requires
         an_object(v),
     ensures
@@ -299,7 +299,7 @@ proof fn lemma_chosen(
 }
 
 /// What `parseJson()` is asked with.
-pub(in crate::cql) closed spec fn asked_as(
+pub(in crate::cql) open spec fn asked_as(
     call: Call,
     from: Text,
     prefix: Text,
@@ -311,12 +311,19 @@ pub(in crate::cql) closed spec fn asked_as(
 
 /// Whether `parseJson()` is asked with this field and prefix, and some `handleNull` and
 /// `excludeEmpty`.
-pub(in crate::cql) closed spec fn asked_some(call: Call, from: Text, prefix: Text) -> bool {
+pub(in crate::cql) open spec fn asked_some(call: Call, from: Text, prefix: Text) -> bool {
     exists|nulls: Nulls, exclude: bool| #[trigger] asked_as(call, from, prefix, nulls, exclude)
 }
 
 /// The stage of the names that a later stage reads, and those outside the prefix, is what `parseJson()` means.
-proof fn lemma_meant(query: Text, call: Call, from: Text, prefix: Text, nulls: Nulls, exclude: bool)
+pub(in crate::cql) proof fn lemma_meant(
+    query: Text,
+    call: Call,
+    from: Text,
+    prefix: Text,
+    nulls: Nulls,
+    exclude: bool,
+)
     requires
         json_args(call) == Some((from, prefix, nulls, exclude)),
     ensures
@@ -344,7 +351,7 @@ proof fn lemma_meant(query: Text, call: Call, from: Text, prefix: Text, nulls: N
 }
 
 /// The column of the object is worth [`object_value`] of the field.
-pub(in crate::cql) closed spec fn puts_object(
+pub(in crate::cql) open spec fn puts_object(
     names: crate::told::plans::Names,
     query: Text,
     cols: crate::cql::meaning::Layout,
@@ -375,7 +382,7 @@ impl Lowerer<'_> {
                     #[trigger] json_means(old(self).query@, *call, s) && final(flow).may() == behind(old(flow).may(), s),
     )]
     pub(in crate::cql) fn json_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let Some((from, prefix)) = json_asked(call) else {
+        let Some((from, prefix, _, _)) = json_asked(call) else {
             return false;
         };
         if !flow.cols.no_order() {
@@ -757,7 +764,7 @@ fn one_term(of: Term) -> Vec<Term> {
     ensures
         r.formal() == call_json(name@, each(seq![of])),
 )]
-fn plain_call_of_one(name: &str, of: Term) -> Term {
+pub(super) fn plain_call_of_one(name: &str, of: Term) -> Term {
     Term::call(name, one_term(of))
 }
 
@@ -816,12 +823,19 @@ fn none_under(columns: &[String], prefix: &str) -> bool {
 }
 
 /// The field and the prefix of a `parseJson()` without `exclude`, `include` and
-/// `removePrefixes`.
+/// `removePrefixes`, and whether it is written with `handleNull=discard` and with
+/// `excludeEmpty=true`.
 #[verus_spec(r =>
     ensures
-        r matches Some(asked) ==> asked.0@.len() > 0 && asked_some(*call, asked.0@, asked.1@),
+        r matches Some(asked) ==> {
+            &&& asked.0@.len() > 0
+            &&& asked_some(*call, asked.0@, asked.1@)
+            &&& forall|nulls: Nulls, exclude: bool| #[trigger]
+                asked_as(*call, asked.0@, asked.1@, nulls, exclude) ==> (asked.2 <==> nulls
+                    == Nulls::Discard) && asked.3 == exclude
+        },
 )]
-fn json_asked(call: &Call) -> Option<(String, String)> {
+pub(super) fn json_asked(call: &Call) -> Option<(String, String, bool, bool)> {
     let parameters = ["excludeEmpty", "field", "handleNull", "prefix"];
     proof! {
         reveal_strlit("keep");
@@ -843,6 +857,7 @@ fn json_asked(call: &Call) -> Option<(String, String)> {
         _ => return None,
     }
     proof_decl! { let ghost mut nulls = Nulls::Keep; }
+    let mut discards = false;
     if let Some(arg) = given(call, "handleNull") {
         let word = text_written(arg)?.as_str();
         let read = call.literal("handleNull")?;
@@ -850,6 +865,7 @@ fn json_asked(call: &Call) -> Option<(String, String)> {
             return None;
         }
         if word == "discard" {
+            discards = true;
             proof! { nulls = Nulls::Discard; }
         } else if word == "empty" {
             proof! { nulls = Nulls::Empty; }
@@ -899,29 +915,30 @@ fn json_asked(call: &Call) -> Option<(String, String)> {
         assert(json_args(*call) == Some((from@, prefix@, nulls, exclude)));
         assert(asked_as(*call, from@, prefix@, nulls, exclude));
         assert(asked_some(*call, from@, prefix@));
+        assert(discards <==> nulls == Nulls::Discard);
     }
-    Some((from, prefix))
+    Some((from, prefix, discards, exclude))
 }
 
 verus! {
 
 /// Whether the filter keeps a row.
-spec fn kept_object(e: Env, row: Record) -> bool {
+pub(in crate::cql) open spec fn kept_object(e: Env, row: Record) -> bool {
     second(e, open_name("json_invalid"@)) ==> there_is(reads_object(row))
 }
 
 /// Whether `present` holds of a value: not of an empty list.
-spec fn there_is(v: Value) -> bool {
+pub(in crate::cql) open spec fn there_is(v: Value) -> bool {
     !(v is Missing) && v != Value::List(Seq::empty())
 }
 
 /// What a read of the module's column gives of a row.
-spec fn reads_object(row: Record) -> Value {
+pub(in crate::cql) open spec fn reads_object(row: Record) -> Value {
     one(value_at(row, "$json"@))
 }
 
 /// The column is read as it stands.
-proof fn lemma_cell_of_object(row: Record)
+pub(in crate::cql) proof fn lemma_cell_of_object(row: Record)
     ensures
         column(Value::Map(row), "$json"@) == value_at(row, "$json"@),
 {
@@ -934,7 +951,7 @@ proof fn lemma_cell_of_object(row: Record)
 
 /// Whether a plan is the filter over the input whose condition holds where the module's
 /// column is there, or where what is no JSON does not drop.
-pub(in crate::cql) closed spec fn passes_object(
+pub(in crate::cql) open spec fn passes_object(
     names: crate::told::plans::Names,
     j: formal::Json,
     input: formal::Json,
@@ -1032,7 +1049,7 @@ proof fn lemma_lowered(
 
 /// The fields that every row has are columns of the query, so what is said of them does
 /// not speak of the module's own.
-proof fn lemma_query_alone(all: Set<Text>, s: flow::Shape)
+pub(in crate::cql) proof fn lemma_query_alone(all: Set<Text>, s: flow::Shape)
     requires
         forall|g: Ground, row: Record| #[trigger]
             (s.also)(g, row) == (forall|name: Text| #[trigger]

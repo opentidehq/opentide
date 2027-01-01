@@ -24,9 +24,7 @@ use crate::called::{lemma_arguments_give, lemma_call_gives, lemma_called, lemma_
 #[cfg(verus_keep_ghost)]
 use crate::form::{Op, Predicate, Term, Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::{
-    Reads, call_json, cases_say, each, lemma_any_term, open_json, says as says_predicate, says_term,
-};
+use crate::made::{Reads, call_json, cases_say, each, says as says_predicate, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::either::lemma_is_coalesce;
 #[cfg(verus_keep_ghost)]
@@ -87,21 +85,18 @@ pub proof fn lemma_made_worth(w: World, r: Term, made: Term, at: Scope, v: Value
     ensures
         worth(w, r, at, v),
 {
-    assert forall|y: means::Term| #[trigger] says_term(r.formal(), y) implies gives(w, y, at, v) by {
+    assert forall|y: means::Term| #[trigger] says_term(r.formal(), y) implies gives(
+        w,
+        y,
+        at,
+        v,
+    ) by {
         assert(says_term(made.formal(), y));
     }
 }
 
 /// `get` of a value and a key.
-pub proof fn lemma_get_term(
-    w: World,
-    made: Term,
-    of: Term,
-    key: Term,
-    at: Scope,
-    v: Value,
-    k: Text,
-)
+pub proof fn lemma_get_term(w: World, made: Term, of: Term, key: Term, at: Scope, v: Value, k: Text)
     requires
         made.formal() == call_json("get"@, each(seq![of, key])),
         worth(w, of, at, v),
@@ -125,7 +120,12 @@ pub proof fn lemma_get_term(
             reveal(crate::made::says_function);
         }
         lemma_get_named(each(args), f);
-        assert forall|i: int| 0 <= i < args.len() implies worth(w, #[trigger] args[i], at, values[i]) by {}
+        assert forall|i: int| 0 <= i < args.len() implies worth(
+            w,
+            #[trigger] args[i],
+            at,
+            values[i],
+        ) by {}
         lemma_arguments_give(w, args, xs, at, values);
         assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies call(
             w.env,
@@ -318,8 +318,8 @@ proof fn lemma_coalesce_call(
             assert(!(values[i] is List));
         }
     }
-    let keep = |v: Value| !(v is Missing) && !(taken(e, means::Choice::Set(false)) && v
-        == Value::Str(Seq::empty()));
+    let keep = |v: Value|
+        !(v is Missing) && !(taken(e, means::Choice::Set(false)) && v == Value::Str(Seq::empty()));
     lemma_filtered_first(values, keep);
 }
 
@@ -352,8 +352,11 @@ pub proof fn lemma_choose_term(
     values: Seq<Value>,
 )
     requires
-        forall|x: means::Term| #[trigger] says_term(made.formal(), x) ==> (
-            x matches means::Term::Choose(ps, other) && cases_say(cases, ps) && other is None),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Choose(ps, other) && cases_say(
+                cases,
+                ps,
+            ) && other is None),
         holds.len() == cases.len(),
         values.len() == cases.len(),
         forall|i: int| 0 <= i < cases.len() ==> true_when(w, #[trigger] cases[i].0, at, holds[i]),
@@ -369,7 +372,12 @@ pub proof fn lemma_choose_term(
         v,
     ) by {
         if let means::Term::Choose(ps, other) = x {
-            assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i].0, at, holds[i]) by {
+            assert forall|i: int| 0 <= i < ps.len() implies tells(
+                w,
+                #[trigger] ps[i].0,
+                at,
+                holds[i],
+            ) by {
                 assert(true_when(w, cases[i].0, at, holds[i]));
                 assert(says_predicate(cases[i].0.formal(), ps[i].0));
             }
@@ -413,10 +421,9 @@ proof fn lemma_chosen_place(holds: Seq<bool>, values: Seq<Value>) -> (k: int)
 /// A value nobody states is what the run has under its name.
 pub proof fn lemma_unsaid_worth(w: World, made: Term, why: Unknown, at: Scope)
     requires
-        made.formal() == open_json(why, opentide_semantics::json::Json::Str("any"@)) ==> true,
-        forall|x: means::Term| #[trigger] says_term(made.formal(), x) ==> (x matches means::Term::Open(
-            of,
-        ) && of.id == why.name() && of.candidates is None),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Open(of) && of.id == why.name()
+                && of.candidates is None),
     ensures
         worth(w, made, at, (w.env.opened)(why.name()).value),
 {
@@ -445,7 +452,8 @@ pub proof fn lemma_kind_test(
             says_predicate(r.formal(), q) ==> tests(q, kind, Op::Eq(None), names),
         worth(w, kind, at, type_said(p)),
         names.len() == texts.len(),
-        forall|i: int| 0 <= i < names.len() ==> worth(w, #[trigger] names[i], at, Value::Str(texts[i])),
+        forall|i: int|
+            0 <= i < names.len() ==> worth(w, #[trigger] names[i], at, Value::Str(texts[i])),
     ensures
         true_when(w, r, at, !(p is Missing) && texts.contains(type_name(p))),
 {
@@ -464,17 +472,19 @@ pub proof fn lemma_kind_test(
         assert(t.op is Eq);
         assert(taken(w.env, t.case) == opentide_semantics::words::Case::Exact);
         lemma_equal_texts(w.env, w.module.tokenizers, type_said(p), texts);
-        assert(one_meets(w.env, w.module.tokenizers, t.op, taken(w.env, t.case), type_said(p), values) == holds);
+        assert(one_meets(
+            w.env,
+            w.module.tokenizers,
+            t.op,
+            taken(w.env, t.case),
+            type_said(p),
+            values,
+        ) == holds);
     }
 }
 
 /// `=`, whose case matters, holds of a text and one of some texts where it is one of them.
-proof fn lemma_equal_texts(
-    e: Env,
-    own: Map<Text, Text>,
-    v: Value,
-    texts: Seq<Text>,
-)
+proof fn lemma_equal_texts(e: Env, own: Map<Text, Text>, v: Value, texts: Seq<Text>)
     requires
         v is Missing || v is Str,
     ensures
@@ -491,7 +501,8 @@ proof fn lemma_equal_texts(
     let p = crate::told::plain(means::Op::Eq, opentide_semantics::words::Case::Exact);
     assert(one(v) == v);
     assert(opentide_semantics::value::listed(v) =~= seq![v]);
-    assert forall|j: int| 0 <= j < values.len() implies #[trigger] opentide_semantics::test::compare(
+    assert forall|j: int|
+        0 <= j < values.len() implies #[trigger] opentide_semantics::test::compare(
         e,
         own,
         p,
@@ -503,7 +514,13 @@ proof fn lemma_equal_texts(
     }
     if v is Str && texts.contains(v->Str_0) {
         let j = choose|j: int| 0 <= j < texts.len() && texts[j] == v->Str_0;
-        assert(opentide_semantics::test::compare(e, own, p, opentide_semantics::value::listed(one(v))[0], values[j]) is True);
+        assert(opentide_semantics::test::compare(
+            e,
+            own,
+            p,
+            opentide_semantics::value::listed(one(v))[0],
+            values[j],
+        ) is True);
     }
 }
 
@@ -527,8 +544,11 @@ proof fn lemma_equal_text(e: Env, own: Map<Text, Text>, v: Value, t: Text)
             p.op,
             opentide_semantics::env::taken_if(e, p.convert),
         ) is None);
-        assert(opentide_semantics::test::converted(None, v, Value::Str(t)) == Some((v, Value::Str(t))));
-        assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Exact, v->Str_0) == v->Str_0);
+        assert(opentide_semantics::test::converted(None, v, Value::Str(t)) == Some(
+            (v, Value::Str(t)),
+        ));
+        assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Exact, v->Str_0)
+            == v->Str_0);
         assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Exact, t) == t);
     }
 }
