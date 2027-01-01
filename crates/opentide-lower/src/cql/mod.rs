@@ -347,6 +347,8 @@ struct Lowerer<'q> {
     whole: &'q str,
     /// The saved searches it calls, written out.
     saved: &'q saved::Saved,
+    /// The query's text and that of each saved search it calls.
+    texts: Vec<&'q str>,
     /// The calls in the text being lowered.
     calls: &'q saved::Calls,
     /// What tells a place in that text from one in another.
@@ -1399,6 +1401,9 @@ impl<'q> Lowerer<'q> {
             query,
             whole: query,
             saved,
+            texts: std::iter::once(query)
+                .chain(saved.all.iter().map(|one| one.text.as_str()))
+                .collect(),
             calls: &saved.query,
             base: 0,
             profile,

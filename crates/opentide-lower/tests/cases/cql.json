@@ -28918,5 +28918,92 @@
     "u": "ann"
    }
   ]
+ },
+ {
+  "name": "a split string of rows already split splits into events with their places",
+  "query": "split(b) | a := splitString(x, by=\",\") | split(a) | select([a, _index])",
+  "covers": [
+   "function::splitString",
+   "function::split"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "b[0]": "one",
+     "x": "p,q"
+    }
+   },
+   {
+    "fields": {
+     "b[0]": "one",
+     "x": "r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "p",
+    "_index": 0
+   },
+   {
+    "a": "q",
+    "_index": 1
+   },
+   {
+    "a": "r",
+    "_index": 0
+   }
+  ]
+ },
+ {
+  "name": "parseJson under a prefix that nothing reads keeps the events",
+  "query": "parseJson(field=x, prefix=\"p.\") | count()",
+  "covers": [
+   "function::parseJson",
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "x": "{\"a\":\"new\"}"
+    }
+   },
+   {
+    "fields": {
+     "x": "{\"b\":1}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "parseJson under a prefix leaves a field outside it",
+  "query": "parseJson(field=x, prefix=\"p.\") | select([a])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "x": "{\"a\":\"new\"}",
+     "a": "kept"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "kept"
+   }
+  ]
  }
 ]

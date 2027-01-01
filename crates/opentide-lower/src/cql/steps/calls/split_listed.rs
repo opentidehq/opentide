@@ -374,7 +374,6 @@ proof fn lemma_none_inside(query: Text, field: Text)
 )]
 fn plain_array(query: &str, field: &str) -> bool {
     let n = field.unicode_len();
-    let m = query.unicode_len();
     if n == 0 {
         return false;
     }
@@ -396,8 +395,20 @@ fn plain_array(query: &str, field: &str) -> bool {
         }
         k += 1;
     }
+    !goes_on(query, field)
+}
+
+/// Whether a text goes on from the name of an array as from a field inside it: `a.`,
+/// `a[`, or either behind the backtick that closes the name.
+#[verus_spec(r =>
+    ensures
+        !r ==> !goes_on_in(query@, field@),
+)]
+fn goes_on(query: &str, field: &str) -> bool {
+    let n = field.unicode_len();
+    let m = query.unicode_len();
     if m <= n {
-        return true;
+        return false;
     }
     let mut at = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -413,7 +424,10 @@ fn plain_array(query: &str, field: &str) -> bool {
     ))]
     while at < m - n {
         let after = query.get_char(at + n);
-        if after == '[' || after == '.' {
+        // A name in backticks closes before it goes on.
+        let closed =
+            after == '`' && m - n - at > 1 && matches!(query.get_char(at + n + 1), '[' | '.');
+        if after == '[' || after == '.' || closed {
             let mut same = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
@@ -435,7 +449,7 @@ fn plain_array(query: &str, field: &str) -> bool {
                 same += 1;
             }
             if same == n {
-                return false;
+                return true;
             }
             proof! {
                 assert(query@.subrange(at as int, at + n)[same as int] == query@[at + same]);
@@ -443,7 +457,7 @@ fn plain_array(query: &str, field: &str) -> bool {
         }
         at += 1;
     }
-    true
+    false
 }
 
 /// The array of a `split()` that the proof takes.
@@ -512,6 +526,20 @@ impl Lowerer<'_> {
             || !plain_array(self.query, field)
         {
             return false;
+        }
+        // Elements that the query, or a saved search it calls, reads the fields of are
+        // objects, which this does not split.
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.texts@.len(),
+            decreases self.texts@.len() - i,
+        ))]
+        while i < self.texts.len() {
+            if goes_on(self.texts[i], field) {
+                return false;
+            }
+            i += 1;
         }
         proof! {
             reveal_strlit("@id");
