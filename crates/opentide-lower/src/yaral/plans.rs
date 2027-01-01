@@ -99,6 +99,8 @@ use super::sorting::{lemma_times, times};
 use super::steps::{is_over, is_step, same_keys, set_members};
 #[cfg(verus_keep_ghost)]
 use super::stood::is_joined;
+#[cfg(verus_keep_ghost)]
+use super::tail::named_apart;
 use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
 use super::tail::{lemma_option_written, option_said};
@@ -957,10 +959,31 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a `select` has a column twice.
-    // unproved(pending #5246): it claims nothing; it keeps a closure over `selects_twice`.
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            r ==> parts.select@.len() > 0,
+            !r ==> forall|k: int| 0 <= k < parts.select@.len() ==> named_apart(
+                *old(self),
+                (#[trigger] parts.select@[k]).of@,
+            ),
+    )]
     fn shows_twice(&mut self, parts: &Query, grouped: bool) -> bool {
-        (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.select@.len(),
+                *self == *old(self),
+                forall|k: int| 0 <= k < i ==> named_apart(*old(self), (#[trigger] parts.select@[k]).of@),
+            decreases parts.select@.len() - i,
+        ))]
+        while i < parts.select.len() {
+            if self.selects_twice(&parts.select[i].of, grouped) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The same of the events and the sections after them.
