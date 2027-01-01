@@ -86,7 +86,7 @@ pub(super) open spec fn ranks(c: Call) -> bool {
 
 /// Whether an aggregate is a `WEIGHTED_AVG` by a constant, which leaves the mean.
 pub(super) open spec fn weighed(c: Call) -> bool {
-    c.name@ == "weighted_avg"@ && c.args@.len() == 2 && super::stages::written_constant(c.args@[1])
+    c.name@ == "weighted_avg"@ && c.args@.len() == 2 && super::stages::is_folded(c.args@[1])
 }
 
 /// Whether an aggregate is the mean: `AVG`, or such a `WEIGHTED_AVG`.
@@ -1103,9 +1103,9 @@ proof fn lemma_typed_reads_none(of: Expr)
 }
 
 /// No aggregate is in a constant weight.
-proof fn lemma_written_parts(a: Expr, of: Expr)
+proof fn lemma_folded_parts(a: Expr, of: Expr)
     requires
-        super::stages::written_constant(of),
+        row_free(of),
         part_of(a, of),
     ensures
         !is_aggregate_call(a),
@@ -1113,14 +1113,50 @@ proof fn lemma_written_parts(a: Expr, of: Expr)
 {
     if a != of {
         match of.says {
-            Says::Minus(x) => lemma_written_parts(a, *x),
-            Says::Cast(x, _) => lemma_written_parts(a, *x),
-            Says::Chain(first, rest) => {
-                if !part_of(a, *first) {
-                    let i = choose|i: int|
-                        0 <= i < rest@.len() && part_of(a, (#[trigger] rest@[i]).1);
-                    assert(rest@[i].1.says is Number);
-                }
+            Says::Minus(x) => lemma_folded_parts(a, *x),
+            Says::Cast(x, _) => lemma_folded_parts(a, *x),
+            Says::Not(x) => lemma_folded_parts(a, *x),
+            Says::IsNull(x, _) => lemma_folded_parts(a, *x),
+            Says::List(items) => {
+                let i = choose|i: int|
+                    0 <= i < items@.len() && part_of(a, (#[trigger] items@[i]).1);
+                lemma_folded_parts(a, items@[i].1);
+            },
+            Says::Chain(first, rest) => if part_of(a, *first) {
+                lemma_folded_parts(a, *first);
+            } else {
+                let i = choose|i: int| 0 <= i < rest@.len() && part_of(a, (#[trigger] rest@[i]).1);
+                lemma_folded_parts(a, rest@[i].1);
+            },
+            Says::Call(c) => {
+                let i = choose|i: int| 0 <= i < c.args@.len() && part_of(a, #[trigger] c.args@[i]);
+                lemma_folded_parts(a, c.args@[i]);
+            },
+            Says::All(parts) => {
+                let i = choose|i: int| 0 <= i < parts@.len() && part_of(a, #[trigger] parts@[i]);
+                lemma_folded_parts(a, parts@[i]);
+            },
+            Says::Any(parts) => {
+                let i = choose|i: int| 0 <= i < parts@.len() && part_of(a, #[trigger] parts@[i]);
+                lemma_folded_parts(a, parts@[i]);
+            },
+            Says::In(x, _, values) => if part_of(a, *x) {
+                lemma_folded_parts(a, *x);
+            } else {
+                let i = choose|i: int| 0 <= i < values@.len() && part_of(a, #[trigger] values@[i]);
+                lemma_folded_parts(a, values@[i]);
+            },
+            Says::Like(like) => if part_of(a, *like.of) {
+                lemma_folded_parts(a, *like.of);
+            } else {
+                let i = choose|i: int|
+                    0 <= i < like.patterns@.len() && part_of(a, #[trigger] like.patterns@[i]);
+                lemma_folded_parts(a, like.patterns@[i]);
+            },
+            Says::Compare(_, left, right) => if part_of(a, *left) {
+                lemma_folded_parts(a, *left);
+            } else {
+                lemma_folded_parts(a, *right);
             },
             _ => {},
         }
@@ -1143,7 +1179,7 @@ proof fn lemma_parts_of(a: Expr, e: Expr)
         if counts_rows(c) {
             assert(a == c.args@[i]);
         } else if weighed(c) && part_of(a, c.args@[1]) {
-            lemma_written_parts(a, c.args@[1]);
+            lemma_folded_parts(a, c.args@[1]);
         } else {
             assert(!has_aggregate(c.args@[0]));
         }

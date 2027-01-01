@@ -94,9 +94,17 @@ source = "Asked over a table: `todecimal` of \"nan\" is null, where `toreal` rea
 of = "conversion"
 names = ["dynamic::reparsed"]
 absent = "missing"
-term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(\\s*null\\s*)?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}]], "else": {"arg": 0}}'
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(\\s*null\\s*)?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"choose": [[{"present": {"call": "parse_json", "args": [{"arg": 0}]}}, {"const": null}], [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "\"[ \\t\\r\\n]*:(?s:.)*\"[ \\t\\r\\n]*:|[0-9]{200}|[0-9][eE][+]?[0-9]{3}"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(?:[\\[\\]{}:, \\t\\r\\n]|\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*\"|-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}]}, {"box": "parse_json", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"arg": 0}}]}}]], "else": {"arg": 0}}'
 status = "measured"
 source = "Asked: `parse_json(tostring(x))` is x, but for a text, which is parsed"
+
+[[row]]
+of = "conversion"
+names = ["string::json"]
+absent = "missing"
+term = '{"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"choose": [[{"present": {"call": "parse_json", "args": [{"arg": 0}]}}, {"const": null}], [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "\"[ \\t\\r\\n]*:(?s:.)*\"[ \\t\\r\\n]*:|[0-9]{200}|[0-9][eE][+]?[0-9]{3}"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(?:[\\[\\]{}:, \\t\\r\\n]|\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*\"|-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}]}, {"box": "parse_json", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}]}'
+status = "measured"
+source = "Asked: what `extract_json` reads its path in: of a text that is no JSON nothing, and of one that names a key twice what `parse_json` has"
 
 [[row]]
 of = "conversion"
@@ -465,9 +473,9 @@ names = ["parse_json", "todynamic", "parsejson"]
 takes = ["string"]
 gives = "dynamic"
 absent = "missing"
-term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(\\s*null\\s*)?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}'
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(\\s*null\\s*)?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"choose": [[{"present": {"call": "parse_json", "args": [{"arg": 0}]}}, {"const": null}], [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "\"[ \\t\\r\\n]*:(?s:.)*\"[ \\t\\r\\n]*:|[0-9]{200}|[0-9][eE][+]?[0-9]{3}"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(?:[\\[\\]{}:, \\t\\r\\n]|\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*\"|-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}]}, {"box": "parse_json", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"arg": 0}}]}}'
 status = "measured"
-source = "Asked: what is no JSON is the text itself, also one of spaces; \"\" and `null`, with or without spaces around it, are null"
+source = "Asked: what is no JSON is the text itself, also one of spaces; \"\" and `null`, with or without spaces around it, are null. An object that names a key twice has the last value, and a number beyond a double is infinite (2027-01-01): what may be such a text is asked of the engine, as the module's `parse_json` reads none"
 
 [[row]]
 of = "function"

@@ -137,12 +137,14 @@ pub(super) open spec fn named_before(first: Lower<'_>, runs: Seq<Run<'_>>, i: in
     }
 }
 
-/// What is asked of an engine, so that the parts give what they say.
+/// What is asked of an engine, so that the parts give what they say. The claim is of subqueries
+/// that end in no `SORT`, whose order the rows keep behind the union (`branched`).
 pub(super) open spec fn all_runs_ready(t: Told, ecs: bool, of: Source, runs: Seq<Run<'_>>) -> bool {
     &&& events_ok(t)
     &&& of.indices@.len() > 0 ==> reads_well(t, of, ecs)
     &&& forall|i: int|
         0 <= i < of.subqueries@.len() ==> run_ready(t, #[trigger] runs[i], of.subqueries@[i])
+            && runs[i].pipe.turns().len() == 0
 }
 
 /// What the lowering of a `FROM` of several parts says: where the parts know the columns

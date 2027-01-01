@@ -22,7 +22,7 @@ use super::sorted_proof::{Turns, turned};
 use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, single_keys};
-use super::stats_made::{is_computed, is_name_or_constant};
+use super::stats_made::{is_computed, is_folded, is_name_or_constant};
 use super::stats_whole::keyed;
 #[cfg(verus_keep_ghost)]
 use super::steps::is_steady;
@@ -365,6 +365,10 @@ impl Lower<'_> {
                     one: of.one,
                 }
             }
+            // One weight for every row leaves the mean.
+            "weighted_avg" if args.len() == 2 && args.iter().skip(1).all(is_folded) => {
+                Val::one(self.made(Agg::Avg(term), each), Ty::Double)
+            }
             "weighted_avg" => {
                 let Some(weight) = args.get(1) else {
                     return self.collected(function, args, stands);
@@ -402,7 +406,7 @@ impl Lower<'_> {
                 Val::one(Term::call("multiply", vec![rows, of.term.again()]), ty)
             }
             "min" | "max" => of.again(),
-            "avg" | "median" | "percentile" => Val::one(reals(), Ty::Double),
+            "avg" | "median" | "percentile" | "weighted_avg" => Val::one(reals(), Ty::Double),
             _ => return None,
         })
     }
@@ -504,7 +508,7 @@ impl Lower<'_> {
         let aggs = self.aggs.take();
         let env = std::mem::take(&mut self.env);
         let carried = std::mem::take(&mut self.carried);
-        let plan = self.subquery(sub);
+        let (plan, _) = self.subquery(sub);
         let inner = std::mem::replace(&mut self.env, env);
         self.carried = carried;
         self.aggs = aggs;

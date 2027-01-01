@@ -80,9 +80,13 @@ mod frame;
 mod grouped;
 #[cfg(verus_keep_ghost)]
 mod hidden;
+mod json_path;
+#[cfg(verus_keep_ghost)]
+mod keyed_stage;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod limited;
+mod list_slice;
 #[cfg(verus_keep_ghost)]
 mod listed;
 mod literal;
@@ -108,6 +112,8 @@ mod parted;
 mod patterned;
 #[cfg(verus_keep_ghost)]
 mod picked;
+#[cfg(verus_keep_ghost)]
+mod placed;
 #[cfg(verus_keep_ghost)]
 mod printed;
 #[cfg(verus_keep_ghost)]
@@ -180,6 +186,8 @@ use copies::Copies;
 use frame::reads_alike;
 #[cfg(verus_keep_ghost)]
 use frame::{declares_tables, last_held};
+#[cfg(verus_keep_ghost)]
+use keyed_stage::{all_harmless, all_texts, is_text, lemma_named_harmless};
 use kinds::Kinds;
 #[cfg(verus_keep_ghost)]
 use sorted::order_is_read;
@@ -241,8 +249,9 @@ pub fn lower_for(source: &str, dialect: Dialect, reads: &[&str]) -> Result<Lower
     let mut session = Session::new(profile, source);
     let query = read::query(&mut session, source, dialect, &catalog)?;
     let mut names = query.names.clone();
-    names.extend(reads.iter().map(|name| (*name).to_owned()));
-    match Kql::new(session, source, catalog, names).lower(&query) {
+    names.extend(reads.iter().map(|name| crate::esql::value::stored(name)));
+    let told = names.difference(&query.made).cloned().collect();
+    match Kql::new(session, source, catalog, names, told).lower(&query) {
         Some(lowered) => lowered,
         None => one_box(profile, source, dialect),
     }
@@ -362,6 +371,9 @@ struct Kql<'q> {
     catalog: CatalogRef,
     /// Every name the query writes: which columns of a table it can read.
     names: BTreeSet<String>,
+    /// Those of them that say that a table which the catalogue does not know in full has such a
+    /// column: all but [`tree::Query::made`].
+    told: BTreeSet<String>,
     /// The names its `let`s bind.
     bound: BTreeSet<String>,
     /// Whether something may read the order of the rows.
@@ -427,18 +439,26 @@ impl<'q> Kql<'q> {
             r.s == s,
             r.catalog == catalog,
             r.names == names,
+            r.told == told,
             r.ordered == order_is_read(names_of_query(names)),
             r.level == 0,
             r.work == 0,
             r.made@.len() == 0,
     )]
-    fn new(s: Session<'q>, source: &'q str, catalog: CatalogRef, names: BTreeSet<String>) -> Self {
+    fn new(
+        s: Session<'q>,
+        source: &'q str,
+        catalog: CatalogRef,
+        names: BTreeSet<String>,
+        told: BTreeSet<String>,
+    ) -> Self {
         Self {
             s,
             source,
             catalog,
             ordered: reads_order(&names),
             names,
+            told,
             bound: BTreeSet::new(),
             calls: 0,
             work: 0,
@@ -519,6 +539,7 @@ impl<'q> Kql<'q> {
             final(self).level == old(self).level,
             final(self).catalog == old(self).catalog,
             final(self).names == old(self).names,
+            final(self).told == old(self).told,
             final(self).ordered == old(self).ordered,
             old(self).made@.len() == 0 || !declares_tables(lets@) ==> final(self).made
                 == old(self).made,
@@ -858,15 +879,18 @@ impl Kql<'_> {
     /// The arguments of a box for a part that is not lowered: its text, the
     /// `let`s it reads, of which its text has the names alone, and in the body of
     /// a function the calls, which say what its parameters are.
-    #[verus_spec(
+    #[verus_spec(r =>
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
             reads_alike(*old(self), *final(self)),
+            all_harmless(r@),
     )]
     fn whole_text(&mut self, at: ByteSpan) -> Vec<BoxArgument> {
         let text = text_in(self.source, at);
-        let mut of = vec![BoxArgument::Of(Term::text(text))];
+        let whole = Term::text(text);
+        proof! { assert(is_text(whole)); }
+        let mut of = vec![BoxArgument::Of(whole)];
         let mut definitions = self.definitions(text, at.start);
         of.append(&mut definitions);
         let mut calls = self.calls_around();
@@ -875,40 +899,64 @@ impl Kql<'_> {
     }
 
     /// The calls that a part of a function's body is in, each with its text.
-    // unproved(no-promise): what a box says of itself is for a person
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            all_harmless(r@),
+    )]
     fn calls_around(&self) -> Vec<BoxArgument> {
         let mut of = Vec::new();
-        for call in self.s.via() {
-            let Some(at) = call.at else { continue };
-            let text = self.called(at);
-            if !text.is_empty() {
-                let call = Term::boxed(Boxed::new("call", Why::Unsupported, text));
-                of.push(BoxArgument::Of(call.at(at, &[])));
+        let around = self.s.via();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= around@.len(),
+                all_harmless(of@),
+            decreases around@.len() - i,
+        ))]
+        while i < around.len() {
+            if let Some(at) = around[i].at {
+                let text = self.called(at);
+                if !text.is_empty() {
+                    let of_call = Boxed::new("call", Why::Unsupported, text);
+                    proof_decl! { let ghost said = of_call; }
+                    let bare = Term::boxed(of_call);
+                    proof_decl! { let ghost call = bare; }
+                    let placed = bare.at(at, &[]);
+                    proof! { lemma_named_harmless(said, call, placed); }
+                    of.push(BoxArgument::Of(placed));
+                }
             }
+            i += 1;
         }
         of
     }
 
     /// The text of a call, for a box that has the function's name alone. A name
     /// that is no call says no more.
-    // unproved(no-promise): what a box says of itself is for a person
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            all_texts(r@),
+    )]
     fn called(&self, at: ByteSpan) -> Vec<BoxArgument> {
         let text = text_in(self.source, at);
-        let call = text
-            .ends_with(')')
-            .then(|| BoxArgument::Of(Term::text(text)));
-        call.into_iter().collect()
+        let length = text.unicode_len();
+        if length > 0 && text.get_char(length - 1) == ')' {
+            let whole = Term::text(text);
+            proof! { assert(is_text(whole)); }
+            vec![BoxArgument::Of(whole)]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The `let`s that a text reads, of those that end before a place, and the
     /// ones that these read: each a box with its text.
-    #[verus_spec(
+    #[verus_spec(r =>
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
             reads_alike(*old(self), *final(self)),
+            all_harmless(r@),
     )]
     fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
         if self.is_too_much() {
@@ -956,15 +1004,33 @@ impl Kql<'_> {
     }
 
     /// A box of each of some `let`s, with its text.
-    // unproved(no-promise): what a box says of itself is for a person
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            all_harmless(r@),
+    )]
     fn boxes_of_lets(&self, found: Vec<ByteSpan>) -> Vec<BoxArgument> {
-        let of = found.into_iter().map(|at| {
-            let text = vec![BoxArgument::Of(Term::text(text_in(self.source, at)))];
-            let of = Term::boxed(Boxed::new("let", Why::Unsupported, text));
-            BoxArgument::Of(of.at(self.s.place(at), self.s.via()))
-        });
-        of.collect()
+        let mut of = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= found@.len(),
+                all_harmless(of@),
+            decreases found@.len() - i,
+        ))]
+        while i < found.len() {
+            let at = found[i];
+            let whole = Term::text(text_in(self.source, at));
+            proof! { assert(is_text(whole)); }
+            let of_let = Boxed::new("let", Why::Unsupported, vec![BoxArgument::Of(whole)]);
+            proof_decl! { let ghost said = of_let; }
+            let bare = Term::boxed(of_let);
+            proof_decl! { let ghost definition = bare; }
+            let placed = bare.at(self.s.place(at), self.s.via());
+            proof! { lemma_named_harmless(said, definition, placed); }
+            of.push(BoxArgument::Of(placed));
+            i += 1;
+        }
+        of
     }
 }
 
@@ -1148,7 +1214,13 @@ mod tests {
         let mut session = Session::new(profile().unwrap(), query);
         let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
         let tree = read::query(&mut session, query, Dialect::Sentinel, &catalog).unwrap();
-        let mut kql = Kql::new(session, query, catalog, tree.names.clone());
+        let mut kql = Kql::new(
+            session,
+            query,
+            catalog,
+            tree.names.clone(),
+            tree.names.clone(),
+        );
         kql.declare(&tree.own, 0);
         kql.tabular(&tree.body);
         kql.work
@@ -1165,7 +1237,7 @@ mod tests {
             session.plan(name, one_row(), false);
         }
         let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
-        let mut kql = Kql::new(session, query, catalog, BTreeSet::new());
+        let mut kql = Kql::new(session, query, catalog, BTreeSet::new(), BTreeSet::new());
         let at = ByteSpan::new(0, 1);
         let mut free = |name: &str| kql.free_name(name.to_owned(), at);
         assert_eq!(free("let::c"), "let::c");

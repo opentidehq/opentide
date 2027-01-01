@@ -3,7 +3,7 @@
 //! Verus: pending #5242
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Does, Expr, Key, Query, Says, Step};
+use opentide_esql::reading::{Does, Expr, Key, Pipeline, Query, Says, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -53,8 +53,9 @@ use super::sorted_proof::{
 use super::sorting_proof::{covers_sort, keys_static};
 #[cfg(verus_keep_ghost)]
 use super::sorts_proof::{
-    key_terms, lemma_gives_mixed, lemma_more_names, lemma_more_terms, lemma_names_carry,
-    lemma_no_terms, lemma_sort_made, mixed_step, names_stand, sort_left, terms_give, ways_stand,
+    branch_reads, key_terms, lemma_gives_mixed, lemma_more_names, lemma_more_terms,
+    lemma_names_carry, lemma_no_terms, lemma_sort_made, mixed_step, names_stand, some_reach_end,
+    sort_left, terms_give, times, ways_stand,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then};
@@ -246,19 +247,83 @@ pub(super) fn end(of: Val, greatest: bool) -> Term {
     r
 }
 
+/// Whether a branch of a `FORK` reads the order of its rows: [`branch_reads`].
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == branch_reads(steps@),
+)]
+fn reads_order(steps: &[Step]) -> Option<bool> {
+    let mut i = 0;
+    proof! { assert(steps@.skip(0) =~= steps@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            branch_reads(steps@) == branch_reads(steps@.skip(i as int)),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        proof! { assert(steps@.skip(i as int).skip(1) =~= steps@.skip(i + 1)); }
+        match &steps[i].does {
+            Does::Limit(..) | Does::Expand(_) | Does::Fork(_) => return Some(true),
+            Does::Sort(_) | Does::Join(_) => return Some(false),
+            Does::Stats(of) if !of.is_inline => return Some(false),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the rows of some branch keep the order before the `FORK`, or `None` where a branch
+/// reads it.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r is None <==> exists|i: int| 0 <= i < of@.len() && branch_reads((#[trigger] of@[i]).steps@) == Some(true),
+        r matches Some(some) ==> some == some_reach_end(of@),
+)]
+fn ends_in_order(of: &[Pipeline]) -> Option<bool> {
+    let mut some = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            some == exists|k: int| 0 <= k < i && branch_reads((#[trigger] of@[k]).steps@) is None,
+            forall|k: int| 0 <= k < i ==> branch_reads((#[trigger] of@[k]).steps@) != Some(true),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        match reads_order(&of[i].steps) {
+            Some(true) => {
+                proof! { assert(branch_reads(of@[i as int].steps@) == Some(true)); }
+                return None;
+            }
+            Some(false) => {}
+            None => {
+                proof! { assert(branch_reads(of@[i as int].steps@) is None); }
+                some = true;
+            }
+        }
+        i += 1;
+    }
+    Some(some)
+}
+
 /// Why nothing reads the order of a `SORT`, where nothing does: [`sort_left`].
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         r is Some <==> sort_left(rest@, most, last_cut),
 )]
-fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Option<&'static str> {
+pub(super) fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Option<&'static str> {
+    let mut now = most;
     let mut i = 0;
     proof! { assert(rest@.skip(0) =~= rest@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= rest@.len(),
-            sort_left(rest@, most, last_cut) == sort_left(rest@.skip(i as int), most, last_cut),
+            sort_left(rest@, most, last_cut) == sort_left(rest@.skip(i as int), now, last_cut),
         decreases rest@.len() - i,
     ))]
     while i < rest.len() {
@@ -269,17 +334,84 @@ fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Option<&'static 
                 return Some("Another SORT follows before anything reads the order.");
             }
             Does::Stats(of) if !of.is_inline => return Some("An aggregation reads no order."),
-            Does::Fork(_) | Does::Join(_) => {
+            Does::Join(_) => {
                 return Some("Nobody says that the next command keeps the order.");
             }
+            Does::Fork(branches) => match ends_in_order(branches) {
+                None => return None,
+                Some(false) => return Some("No branch of the FORK reads the order or keeps it."),
+                Some(true) => now = most_times(now, branches.len()),
+            },
             _ => {}
         }
         i += 1;
     }
-    match most {
+    match now {
         Some(most) if most <= last_cut => Some("It orders the rows a result shows, and cuts none."),
         _ => None,
     }
+}
+
+/// The most rows that `n` branches give, each of which has at most `most`.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == times(most, n as nat),
+)]
+fn most_times(most: Option<u32>, n: usize) -> Option<u32> {
+    let most = u64::from(most?);
+    let n = u64::try_from(n).ok()?;
+    let most = most.checked_mul(n)?;
+    u32::try_from(most).ok()
+}
+
+/// The number that a `LIMIT` writes.
+#[verus_verify]
+#[verus_spec]
+fn said(count: &Expr) -> Option<u32> {
+    #[expect(clippy::manual_let_else, reason = "the form the proof reads")]
+    let written = match &count.says {
+        Says::Number(written) => written,
+        _ => return None,
+    };
+    match read(written) {
+        Some((Constant::Int(n), _)) => u32::try_from(n).ok(),
+        _ => None,
+    }
+}
+
+/// The most rows there can be behind some commands, where there are at most `most` before, as
+/// far as the query's text says it.
+#[verus_verify]
+#[verus_spec]
+pub(super) fn most_behind(steps: &[Step], most: Option<u32>) -> Option<u32> {
+    let mut pipe = Pipe {
+        order: Vec::new(),
+        most,
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        match &steps[i].does {
+            Does::Limit(count, keys) if keys.is_empty() => {
+                if let Some(n) = said(count) {
+                    pipe.at_most(n);
+                }
+            }
+            Does::Row(_) => pipe.most = Some(1),
+            Does::Stats(of) if !of.is_inline => {
+                pipe.most = if of.by.is_empty() { Some(1) } else { None };
+            }
+            Does::Expand(_) | Does::Join(_) | Does::Fork(_) | Does::From(_) => pipe.most = None,
+            _ => {}
+        }
+        i += 1;
+    }
+    pipe.most
 }
 
 #[verus_verify]
@@ -389,7 +521,7 @@ impl Lower<'_> {
             !texts_in(used@).contains(r.0@),
             !texts_in(used@).contains(r.1@),
     )]
-    fn sort_names(&mut self, used: &[String]) -> (String, String) {
+    pub(super) fn sort_names(&mut self, used: &[String]) -> (String, String) {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 *self == (Lower { named: self.named, ..*old(self) }),

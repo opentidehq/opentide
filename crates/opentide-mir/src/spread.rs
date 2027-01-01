@@ -95,11 +95,11 @@ pub open(crate) spec fn spread_row(
 /// How many rows a row gives.
 pub open(crate) spec fn how_many(
     lists: Seq<Seq<Means>>,
-    all_missing: bool,
+    some_missing: bool,
     missing: DropKeep,
     empty: DropKeep,
 ) -> nat {
-    if longest(lists) == 0 && (if all_missing {
+    if longest(lists) == 0 && (if some_missing {
         missing is Keep
     } else {
         empty is Keep
@@ -128,7 +128,7 @@ proof fn lemma_expanded(
         expanded(t, columns, index, missing, empty, maps) == Seq::new(
             how_many(
                 lists,
-                forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Missing,
+                exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing,
                 missing,
                 empty,
             ),
@@ -152,7 +152,7 @@ proof fn lemma_expanded(
     let ours = Seq::new(
         how_many(
             lists,
-            forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Missing,
+            exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing,
             missing,
             empty,
         ),
@@ -276,7 +276,7 @@ pub(crate) fn expand_row(
     maps: Maps,
 ) -> Result<Vec<Line>, Ended> {
     let mut lists: Vec<Vec<Value>> = Vec::with_capacity(columns.len());
-    let mut all_missing = true;
+    let mut some_missing = false;
     let mut c: usize = 0;
     proof_decl! {
         let ghost t = line_of(*of);
@@ -294,7 +294,7 @@ pub(crate) fn expand_row(
             values == names.map_values(|c: (Text, Text)| column(Means::Map(t.row), c.0)),
             wanted == values.map_values(|v: Means| spread_of(v, maps)),
             forall|k: int| 0 <= k < c ==> values_of(#[trigger] lists@[k]) == wanted[k],
-            all_missing == forall|k: int| 0 <= k < c ==> (#[trigger] values[k]) is Missing,
+            some_missing == exists|k: int| 0 <= k < c && (#[trigger] values[k]) is Missing,
         decreases columns@.len() - c,
     ))]
     while c < columns.len() {
@@ -303,8 +303,8 @@ pub(crate) fn expand_row(
             assert(names[c as int] == (columns@[c as int].0@, columns@[c as int].1@));
             assert(values[c as int] == value_of(v));
         }
-        if !matches!(v, Value::Missing) {
-            all_missing = false;
+        if matches!(v, Value::Missing) {
+            some_missing = true;
         }
         lists.push(spread(&v, maps));
         c += 1;
@@ -314,7 +314,7 @@ pub(crate) fn expand_row(
         lemma_expanded(t, names, tag, missing, empty, maps, values, wanted);
     }
     let mut many = length(&lists);
-    let stays = if all_missing { missing } else { empty };
+    let stays = if some_missing { missing } else { empty };
     if many == 0 && matches!(stays, DropKeep::Keep) {
         many = 1;
     }

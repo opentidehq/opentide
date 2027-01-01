@@ -121,6 +121,8 @@ use opentide_semantics::words::{Case, ListKey, Method, MissingKey, OfOne, Over, 
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::esql::fits::everywhere;
+#[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
     Asked, Column, Columns, argument_ids, as_truth, as_value, call_type, called, cast_type,
     cast_value, column_name, comparison, ecs_type, holds, joined_type, kept, mapped, mapping_id,
@@ -467,7 +469,8 @@ pub open spec fn nulled_columns(cols: Columns, names: Set<Text>) -> Columns {
 }
 
 /// The union of a `FROM`: the rows of each part in any order, with null in each column that
-/// the parts give two types.
+/// the parts give two types. The engine keeps the order of each part (measured); its page does
+/// not say so, and neither does this.
 pub open spec fn from_union(parts: Seq<Flow>, after: Flow) -> bool {
     let cols = parts.map_values(|p: Flow| p.cols);
     exists|names: Set<Text>|
@@ -1617,20 +1620,17 @@ pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
     )
 }
 
-/// Whether a weight is a constant that calls nothing, as `2`, `-2`, `1 + 1` and
-/// `2::long`: the engine folds it before it plans the `STATS`, also over a list.
-pub open spec fn written_constant(of: Expr) -> bool
-    decreases of,
-{
-    match of.says {
-        Says::Number(_) | Says::Text(_) => true,
-        Says::Minus(x) => written_constant(*x),
-        Says::Cast(x, _) => written_constant(*x),
-        // One operation over numbers as they are written, or several of one strength.
-        Says::Chain(first, rest) => first.says is Number && forall|i: int|
-            0 <= i < rest@.len() ==> (#[trigger] rest@[i]).1.says is Number,
-        _ => false,
-    }
+/// Whether the engine folds an expression before it plans the `STATS`: it reads nothing
+/// of the row, and calls none of the functions that the engine puts another in the place
+/// of only later (measured: `WEIGHTED_AVG(v, 2)`, `(v, "2"::long)` and `(v, ABS(2))` are
+/// the mean, while `(v, TO_LONG(2))` adds the weight of a row without `v` too).
+pub open spec fn is_folded(of: Expr) -> bool {
+    row_free(of) && everywhere(
+        of,
+        |e: Expr|
+            !(e.says matches Says::Call(c) && (c.name@ == "to_integer"@ || c.name@ == "to_long"@
+                || c.name@ == "to_ip"@ || c.name@ == "clamp"@)),
+    )
 }
 
 /// The value of what reads no row.
@@ -1885,19 +1885,13 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
             let by = |r: Record| value_at(r, stored(cols, "@timestamp"@));
             is_first(ordered_pairs(t, cols, x, by, name == "latest"@, rows), name == "latest"@, v)
         } else if name == "weighted_avg"@ && n == 2 {
-            let weighted = weighted_of(
-                rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
-            );
-            if written_constant(c.args@[1]) {
-                // A constant weight leaves the mean.
+            if is_folded(c.args@[1]) {
+                // One weight for every row leaves the mean.
                 v == mean_of(values)
-            } else if row_free(c.args@[1]) {
-                // A weight that is a call: most the engine folds first and gives the mean
-                // (`ABS(2)`), some it computes row by row (`TO_LONG("2")`). Which is the
-                // engine's, so either is allowed.
-                v == mean_of(values) || v == weighted
             } else {
-                v == weighted
+                v == weighted_of(
+                    rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
+                )
             }
         } else {
             asked_of_rows(t, cols, c, rows, v)

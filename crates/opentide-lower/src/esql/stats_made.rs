@@ -19,7 +19,7 @@ use super::stages::on;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Stats};
-use opentide_esql::reading::{Expr, Field, Says, Title};
+use opentide_esql::reading::{Expr, Field, Kind, Says, Title};
 use opentide_mir::{Kind as Is, Value as Read, read_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
@@ -2534,7 +2534,7 @@ impl Lower<'_> {
         let least = function == "min";
         let ranked = (least || function == "max") && matches!(self.rank(&of), Rank::Own);
         let sums = function == "sum";
-        let weighed = function == "weighted_avg" && args.len() == 2 && is_written(&args[1]);
+        let weighed = function == "weighted_avg" && args.len() == 2 && is_folded(&args[1]);
         let means = function == "avg" || weighed;
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
         let deviates = function == "std_dev";
@@ -2761,40 +2761,99 @@ fn takes(function: &str) -> usize {
     }
 }
 
-/// Whether an expression is a constant that calls nothing ([`written_constant`]).
-///
-/// [`written_constant`]: super::stages::written_constant
+/// Whether a weight is a constant that the engine folds before it plans the `STATS`
+/// ([`is_folded`](super::stages::is_folded)).
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r == super::stages::written_constant(*of),
-    decreases *of,
+        r == super::stages::is_folded(*of),
 )]
-pub(super) fn is_written(of: &Expr) -> bool {
+pub(super) fn is_folded(of: &Expr) -> bool {
     match &of.says {
-        Says::Number(_) | Says::Text(_) => true,
-        Says::Minus(x) | Says::Cast(x, _) => is_written(x),
+        Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(_) | Says::Interval(..) => true,
+        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => is_folded(x),
+        Says::Compare(_, left, right) => is_folded(left) && is_folded(right),
+        Says::All(parts) | Says::Any(parts) => all_folded(parts),
+        Says::In(x, _, values) => is_folded(x) && all_folded(values),
+        Says::Like(like) => is_folded(&like.of) && all_folded(&like.patterns),
+        Says::Call(c) => {
+            let name = c.name.as_str();
+            let waits =
+                name == "to_integer" || name == "to_long" || name == "to_ip" || name == "clamp";
+            let searches =
+                name == "match" || name == "match_phrase" || name == "kql" || name == "qstr";
+            !waits && !searches && !matches!(c.kind, Kind::Aggregate) && all_folded(&c.args)
+        }
+        Says::List(items) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    of.says == Says::List(*items),
+                    0 <= i <= items@.len(),
+                    forall|j: int|
+                        0 <= j < i ==> super::stages::is_folded((#[trigger] items@[j]).1),
+                decreases items@.len() - i,
+            ))]
+            while i < items.len() {
+                if !is_folded(&items[i].1) {
+                    proof! { assert(!super::stages::is_folded(items@[i as int].1)); }
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
         Says::Chain(first, rest) => {
+            if !is_folded(first) {
+                return false;
+            }
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     of.says == Says::Chain(*first, *rest),
                     0 <= i <= rest@.len(),
                     forall|j: int|
-                        0 <= j < i ==> (#[trigger] rest@[j]).1.says is Number,
+                        0 <= j < i ==> super::stages::is_folded((#[trigger] rest@[j]).1),
                 decreases rest@.len() - i,
             ))]
             while i < rest.len() {
-                if !matches!(rest[i].1.says, Says::Number(_)) {
-                    proof! { assert(!(rest@[i as int].1.says is Number)); }
+                if !is_folded(&rest[i].1) {
+                    proof! { assert(!super::stages::is_folded(rest@[i as int].1)); }
                     return false;
                 }
                 i += 1;
             }
-            matches!(first.says, Says::Number(_))
+            true
         }
         _ => false,
     }
+}
+
+/// Whether each of these is such a constant.
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r <==> forall|i: int|
+            0 <= i < of@.len() ==> super::stages::is_folded(#[trigger] of@[i]),
+)]
+fn all_folded(of: &[Expr]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= of@.len(),
+            forall|j: int| 0 <= j < i ==> super::stages::is_folded(#[trigger] of@[j]),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if !is_folded(&of[i]) {
+            proof! { assert(!super::stages::is_folded(of@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Whether a key is anything but a column under its own name.

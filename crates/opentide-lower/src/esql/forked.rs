@@ -6,15 +6,15 @@
 //! which the plan before it is evaluated once for (`named_proof`). What the union of the
 //! branches gives is proved against `stages::fork_union` in `forked_proof`. The claim
 //! ([`is_forked`]) is of rows that no `SORT` before is to order, of no time series, and of
-//! branches that end in no `SORT`: Elasticsearch keeps the order of that one, and the lowering
-//! does not (opentide#6092). Each branch reads the rows before the `FORK` in some order: the
-//! lowering loses that of a `SORT` there too, which Elasticsearch keeps (opentide#6126). The
-//! claim is of runs that read the plan by its name (`staged::has_plans`): that the name is
+//! branches that end in no `SORT`. Where there is one, the rows keep its order behind the
+//! `FORK` (`branched`), which tests against Elasticsearch hold and no proof does. The claim
+//! is of runs that read the plan by its name (`staged::has_plans`): that the name is
 //! new is not proved, and of one that stood for another plan the claim would say nothing.
 //! `steps` reads this contract of a query with one `FORK`
 //! (`steps::leads_forked`).
 
-use opentide_esql::reading::Pipeline;
+use opentide_core::ByteSpan;
+use opentide_esql::reading::{Pipeline, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Table, is_order};
 #[cfg(verus_keep_ghost)]
@@ -47,7 +47,7 @@ use super::meaning;
 use super::named_proof::{lemma_gives_once, only_table};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
-use super::sorted_proof::{in_turn, lemma_gives_weaker, turned};
+use super::sorted_proof::{Turns, in_turn, lemma_gives_weaker, turned};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
     How, gives, gives_so, is_read, is_table, lemma_read_deeper, lemma_read_less, once_of,
@@ -143,6 +143,8 @@ pub(super) ghost struct Before<'q> {
     pub name: Text,
     /// That plan.
     pub input: Json,
+    /// The columns of the `SORT` before the `FORK`, in whose order each branch reads the rows.
+    pub turns: Turns,
 }
 
 /// The table that the branches read: the one that the name stands for.
@@ -162,7 +164,7 @@ pub(super) open spec fn reorders(a: Flow) -> spec_fn(Flow) -> bool {
 }
 
 /// What a branch asks of the engine: the table that it reads, and what each branch before it
-/// asks.
+/// asks. The claim is of rows that no `SORT` before the `FORK` orders.
 pub(super) open spec fn branch_asks(
     b: Before<'_>,
     of: Seq<Pipeline>,
@@ -170,6 +172,7 @@ pub(super) open spec fn branch_asks(
     t: Told,
 ) -> bool {
     let h = How { t, named: b.first.s.named() };
+    &&& b.turns.len() == 0
     &&& t.text == b.first.text@
     &&& b.first.aggs is None
     &&& once_of(t, b.name) is Some
@@ -270,7 +273,8 @@ pub(super) open spec fn fork_ready(
 }
 
 /// Where the branches before branch `i` are ready, its walk started from the lowering before
-/// the `FORK`: its text, its names and the plans that it had.
+/// the `FORK`: its text, its names and the plans that it had. Where the order behind the
+/// `FORK` is read, the walk knows of no cut at the end.
 pub(super) open spec fn started_so(
     b: Before<'_>,
     of: Seq<Pipeline>,
@@ -278,7 +282,8 @@ pub(super) open spec fn started_so(
     i: int,
     t: Told,
 ) -> bool {
-    branch_asks(b, of, runs.take(i), t) ==> kept_so(b, runs[i].before)
+    branch_asks(b, of, runs.take(i), t) ==> kept_so(b, runs[i].before) && (runs[i].before.last_cut
+        == 0 || runs[i].before.last_cut == b.first.last_cut)
 }
 
 /// What the lowering keeps of itself across a `FORK`, where it is ready.
@@ -335,13 +340,24 @@ pub(super) open spec fn is_forked(
     &&& claims_union(b, of, runs, now, r)
 }
 
+/// Where the claim of a `FORK` holds, no order is known of the rows behind it.
+pub(super) open spec fn is_unordered(
+    b: Before<'_>,
+    of: Seq<Pipeline>,
+    runs: Seq<Branch<'_>>,
+    now: Lower<'_>,
+    pipe: Pipe,
+) -> bool {
+    forall|t: Told| #[trigger]
+        fork_ready(b, of, runs, t) ==> pipe.turns().len() == 0 && now.carried@.len() == 0
+}
+
 /// What holds of the lowering behind the branches `runs`, where they are ready: its text, its
 /// names and the plans that it had.
 pub(super) open spec fn kept_so(b: Before<'_>, now: Lower<'_>) -> bool {
     &&& now.aggs is None
     &&& now.text@ == b.first.text@
     &&& now.names == b.first.names
-    &&& now.last_cut == b.first.last_cut
     &&& b.first.s.named().push((b.name, b.input)).is_prefix_of(now.s.named())
 }
 
@@ -356,8 +372,7 @@ proof fn lemma_branch_given(
 )
     requires
         refers(shared, b.name),
-        l.carried@.len() == 0,
-        pipe.turns().len() == 0,
+        b.turns.len() == 0 ==> l.carried@.len() == 0 && pipe.turns().len() == 0,
         pipe.most is None,
         l.env.series == b.first.env.series,
         cols_of(l.env) == cols_of(b.first.env),
@@ -693,36 +708,56 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
-            final(pipe).turns() =~= Seq::empty(),
             final(pipe).most is None,
-            final(self).carried@.len() == 0,
             of@.len() > 0 ==> exists|name: Text, runs: Seq<Branch<'_>>|
                 #[trigger] is_forked(
-                    Before { first: *old(self), name, input: plan.formal() },
+                    Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
                     of@,
                     runs,
                     *final(self),
                     r.formal(),
+                ) && is_unordered(
+                    Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
+                    of@,
+                    runs,
+                    *final(self),
+                    *final(pipe),
                 ),
     )]
-    pub(super) fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
+    pub(super) fn fork(
+        &mut self,
+        plan: Plan,
+        at: ByteSpan,
+        of: &[Pipeline],
+        rest: &[Step],
+        pipe: &mut Pipe,
+    ) -> Plan {
         proof_decl! {
             let ghost first = *self;
             let ghost input = plan.formal();
+            let ghost turns = pipe.turns();
         }
-        self.carried.clear();
+        // Every branch has the rows in the order that they have before it.
+        if pipe.order.is_empty() {
+            self.carried.clear();
+        }
+        let carried = self.carried.clone();
+        let order = pipe.order.clone();
+        let last_cut = self.last_cut;
+        let is_read = self.reads_branches(of, pipe.most, rest);
         pipe.order.clear();
         pipe.most = None;
         self.named = self.named.wrapping_add(1);
         let name = fork_name(self.named);
         let shared = self.s.plan(&name, plan, true);
         proof_decl! {
-            let ghost b = Before { first, name: name@, input };
+            let ghost b = Before { first, name: name@, input, turns };
             let ghost is_mine = true;
             let ghost mut runs: Seq<Branch<'_>> = Seq::empty();
         }
         let env = env_again(&self.env);
         let mut branches: Vec<(Plan, Env)> = Vec::new();
+        let mut pipes: Vec<Pipe> = Vec::new();
         let mut n = 0;
         proof! {
             assert(self.s.named().subrange(0, self.s.named().len() as int) =~= self.s.named());
@@ -731,7 +766,13 @@ impl Lower<'_> {
             invariant
                 n <= of@.len(),
                 is_mine,
-                b == (Before { first, name: name@, input }),
+                b == (Before { first, name: name@, input, turns }),
+                turns.len() == 0 ==> carried@.len() == 0 && order@.len() == 0,
+                pipe.turns().len() == 0,
+                pipe.most is None,
+                last_cut == first.last_cut,
+                pipes@.len() == n,
+                forall|i: int| 0 <= i < n ==> (#[trigger] pipes@[i]) == runs[i].pipe,
                 env == first.env,
                 refers(shared.formal(), name@),
                 runs.len() == n,
@@ -754,7 +795,16 @@ impl Lower<'_> {
         while n < of.len() {
             proof_decl! { let ghost head = *self; }
             self.env = env_again(&env);
-            self.carried.clear();
+            #[expect(
+                clippy::assigning_clones,
+                reason = "Verus has no specification of `clone_from`"
+            )]
+            {
+                self.carried = carried.clone();
+            }
+            // Where its order is read behind the `FORK`, no `SORT` of a branch is left out
+            // because a result shows all of its rows.
+            self.last_cut = if is_read { 0 } else { last_cut };
             proof_decl! {
                 let ghost before = *self;
                 let ghost had = runs;
@@ -762,13 +812,13 @@ impl Lower<'_> {
             let again = shared.again();
             proof_decl! { let ghost read = again.formal(); }
             let mut own = Pipe {
-                order: Vec::new(),
+                order: order.clone(),
                 most: None,
             };
             proof_decl! { let ghost fresh = own; }
             proof! {
                 if is_mine {
-                    assert(own.turns() =~= Seq::empty());
+                    assert(own.turns().len() == order@.len());
                     assert forall|t: Told| #[trigger] branch_asks(b, of@, had, t) implies kept_so(b, before) by {
                         assert(kept_so(b, head));
                     }
@@ -851,6 +901,7 @@ impl Lower<'_> {
             proof_decl! { let ghost given = branches@; }
             proof_decl! { let ghost kept = *self; }
             branches.push((made, self.env_taken()));
+            pipes.push(own);
             proof! {
                 if is_mine {
                     assert forall|i: int, t: Told| 0 <= i <= n implies #[trigger] branch_kept(b, of@, runs, i, *self, t) by {
@@ -876,6 +927,12 @@ impl Lower<'_> {
         }
         proof_decl! { let ghost exit = *self; }
         self.carried.clear();
+        self.last_cut = last_cut;
+        let branches = if is_read {
+            self.in_order(branches, &pipes, "fork", at, pipe)
+        } else {
+            branches
+        };
         proof_decl! {
             let ghost all = branches@;
             let ghost mid = *self;

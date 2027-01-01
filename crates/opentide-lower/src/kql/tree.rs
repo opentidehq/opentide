@@ -4,7 +4,9 @@
 //! It holds no answer about KQL: what is here is what the text says, with the
 //! parentheses gone, the chains of one connective in one list, and each name with
 //! the definition that `read` found for it. A name may still be a column: only the
-//! rows it is read in say so, and a column comes first.
+//! rows it is read in say so, and a column comes first. So each that may be one is written as a
+//! module has a column of it: one that begins with `$` has a second one before it. The name of
+//! a function, a member, a table of the workspace or an `as` is as the query writes it.
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -27,6 +29,9 @@ pub(super) struct Query {
     /// Every name the query writes, and `take`, `limit` and `scan` where it
     /// has those words.
     pub(super) names: BTreeSet<String>,
+    /// Those that an `mv-expand` or an `mv-apply` makes and that nothing reads before: they say
+    /// of no table that it has such a column.
+    pub(super) made: BTreeSet<String>,
     /// The queries before the last.
     pub(super) before: Vec<ByteSpan>,
     /// Every `let` and query parameter, those in functions too, each after the

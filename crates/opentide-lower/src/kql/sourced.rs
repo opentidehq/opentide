@@ -103,7 +103,7 @@ pub(in crate::kql) uninterp spec fn hunts(of: CatalogRef) -> bool;
 /// The names that a query, or who reads its rows, writes.
 pub(in crate::kql) uninterp spec fn names_of_query(of: BTreeSet<String>) -> Set<Text>;
 
-/// The same, one after the other.
+/// The names of such a set, one after the other.
 pub(in crate::kql) uninterp spec fn spelled_of(of: BTreeSet<String>) -> Seq<Text>;
 
 /// The names that KQL has for the module's own columns.
@@ -154,7 +154,7 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& q.fields == own_fields(hunts(k.catalog))
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
     &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
-    &&& q.spelled == spelled_of(k.names)
+    &&& q.spelled == spelled_of(k.told)
     &&& given_everywhere(k.given@, q.given, q)
 }
 
@@ -1938,6 +1938,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Fewer(..) => lemma_same_fewer(q, was, before, stage),
         Does::Rename(_) => lemma_same_rename(q, was, before, stage),
         Does::Parse(_) => lemma_same_parse(q, was, before, stage),
+        Does::ParseKv(_) => lemma_same_keyed(q, was, before, stage),
         Does::Count(_) => lemma_same_count(q, was, before, stage),
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
@@ -2075,6 +2076,23 @@ proof fn lemma_same_parse(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         stage.is is Parse,
         covers_stage(q, before, stage),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `parse-kv`.
+proof fn lemma_same_keyed(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is ParseKv,
         was.columns == before.columns,
         was.open == before.open,
         was.stored == before.stored,
@@ -2727,6 +2745,7 @@ pub(in crate::kql) proof fn lemma_answers(
         k.made@.len() == 0 ==> begun.made@.len() == 0,
         begun.catalog == k.catalog,
         begun.names == k.names,
+        begun.told == k.told,
         begun.ordered == k.ordered,
         begun.given@ == k.given@,
         begun.s.named() == k.s.named(),
