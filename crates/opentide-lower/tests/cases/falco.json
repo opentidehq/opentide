@@ -4771,6 +4771,102 @@
   ]
  },
  {
+  "name": "iglob with a class of one case is the host's",
+  "query": "proc.name iglob \"[[:upper:]]\"",
+  "covers": [
+   "operator::iglob"
+  ],
+  "says": "hand",
+  "source": "fnmatch of the GNU C library with FNM_CASEFOLD: the ends of a range and the byte are read in lower case, and a class is asked of the byte as it is; RE2 under (?i) does both another way, so the host is asked",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "A"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "iglob": {
+     "cases": [
+      {
+       "args": [
+        "a",
+        "proc.name iglob \"[[:upper:]]\""
+       ],
+       "gives": false
+      },
+      {
+       "args": [
+        "A",
+        "proc.name iglob \"[[:upper:]]\""
+       ],
+       "gives": true
+      }
+     ]
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "iglob with a range over both cases is the host's",
+  "query": "proc.name iglob \"[A-z]\"",
+  "covers": [
+   "operator::iglob"
+  ],
+  "says": "hand",
+  "source": "fnmatch of the GNU C library with FNM_CASEFOLD: the ends of a range and the byte are read in lower case, and a class is asked of the byte as it is; RE2 under (?i) does both another way, so the host is asked",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "_"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "1"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "iglob": {
+     "cases": [
+      {
+       "args": [
+        "_",
+        "proc.name iglob \"[A-z]\""
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        "1",
+        "proc.name iglob \"[A-z]\""
+       ],
+       "gives": false
+      }
+     ]
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "pmatch ? is a byte",
   "query": "fd.name pmatch (\"/e/?\")",
   "covers": [
