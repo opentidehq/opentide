@@ -26,7 +26,7 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::beside::hidden_name;
-use super::beside::{window, with_columns};
+use super::beside::{Rows, window, with_columns};
 #[cfg(verus_keep_ghost)]
 use super::beside_flow::{
     beside_of, beside_ready, is_given_beside, is_one_beside, lemma_beside_flow, said_row, sits,
@@ -34,6 +34,8 @@ use super::beside_flow::{
 };
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::{beside_cols, beside_column, is_always, told_beside};
+#[cfg(verus_keep_ghost)]
+use super::beside_seen::Seen;
 #[cfg(verus_keep_ghost)]
 use super::beside_table::{is_beside_node, is_plain_write, lemma_direct_fit};
 #[cfg(verus_keep_ghost)]
@@ -295,6 +297,7 @@ proof fn lemma_number_flow(
             ask_columns(all_asks(of)),
             keys,
             terms,
+            Seen::All,
         ),
         to.plan == mid.plan && to.order == mid.order,
         cols_of(to) == beside_cols(cols_of(from), Seq::empty(), all_asks(of), 1),
@@ -308,6 +311,7 @@ proof fn lemma_number_flow(
                 Seq::empty(),
                 all_asks(of),
                 ask_columns(all_asks(of)),
+                Seen::All,
                 cols_of(to),
                 may,
             ),
@@ -333,12 +337,13 @@ proof fn lemma_number_flow(
         cols,
         by,
         asks,
+        Seen::All,
         f.rows,
     ) by {
         lemma_reads_none(asks_of(g, me.whole()), cols, f.rows);
     }
     assert(asks.len() == 1nat);
-    lemma_beside_flow(me, from, to, by, asks, at, keys, terms, may);
+    lemma_beside_flow(me, from, to, by, asks, at, keys, terms, Seen::All, may);
 }
 
 /// What is known of the columns after.
@@ -587,6 +592,7 @@ proof fn lemma_number_rows(
             Seq::empty(),
             all_asks(of),
             ask_columns(all_asks(of)),
+            Seen::All,
             was.rows,
             beside.rows,
         ),
@@ -726,6 +732,34 @@ proof fn lemma_part_groups(to: Layout, of: Ranked)
     assert(is_told(to, asks[1]));
 }
 
+/// No field of them is a time.
+#[verifier::spinoff_prover]
+proof fn lemma_part_no_clock(cols: Layout, of: Ranked)
+    requires
+        is_part(cols, of),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        !super::counted_said::has_clock(
+            beside_cols(cols, Seq::empty(), all_asks(of), 1),
+            of.fields,
+        ),
+{
+    hide(known_of);
+    hide(beside_cols);
+    hide(all_asks);
+    hide(keys_said);
+    hide(is_plain_name);
+    hide(place_of);
+    lemma_number_cols(cols, of);
+    let to = beside_cols(cols, Seq::empty(), all_asks(of), 1);
+    assert forall|i: int| 0 <= i < of.fields.len() implies !(known_of(
+        to,
+        #[trigger] of.fields[i],
+    ).kind is Time) by {
+        assert(of.fields.contains(of.fields[i]));
+    }
+}
+
 /// What the groups are asked of is proved.
 #[verifier::spinoff_prover]
 proof fn lemma_part_told(cols: Layout, of: Ranked, stats: Stage, counts: Counts)
@@ -743,7 +777,7 @@ proof fn lemma_part_told(cols: Layout, of: Ranked, stats: Stage, counts: Counts)
     hide(all_asks);
     hide(all_asked);
     hide(part_asks);
-    hide(told_groups);
+    hide(super::counted_said::keyed_groups);
     hide(is_plain_item);
     hide(said_again);
     hide(keys_said);
@@ -984,6 +1018,7 @@ pub(in crate::spl) open spec fn numbered_of(
         Seq::empty(),
         all_asks(of),
         ask_columns(all_asks(of)),
+        Seen::All,
         beside_cols(cols, Seq::empty(), all_asks(of), 1),
         there_of(whole, cols, of.fields, may),
     )
@@ -1021,6 +1056,7 @@ proof fn lemma_numbered(
             Seq::empty(),
             all_asks(of),
             ask_columns(all_asks(of)),
+            Seen::All,
             was.rows,
             f.rows,
         );
@@ -1579,6 +1615,7 @@ pub(in crate::spl) open spec fn is_numbered(
         ask_columns(all_asks(of)),
         by.keys,
         by.terms,
+        Seen::All,
     )
     &&& to.plan == by.window.plan && to.order == by.window.order
     &&& cols_of(to) == beside_cols(cols, none, all_asks(of), 1)
@@ -1615,6 +1652,7 @@ pub(in crate::spl) proof fn lemma_share_layout(
 )
     requires
         is_made_so(was, from, me, to, of, rare, by),
+        is_part(cols_of(from), of),
         cut_free(me, was),
         was.elements() == Map::<Text, Text>::empty(),
     ensures
@@ -1627,7 +1665,11 @@ pub(in crate::spl) proof fn lemma_share_layout(
     hide(all_asks);
     hide(is_beside_node);
     reveal(is_made_so);
-    super::laid::lemma_stats_layout(cols_of(by.beside), of.fields, part_asks(of), cols_of(to));
+    assert(cols_of(from).elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
+    lemma_part_no_clock(cols_of(from), of);
+    super::laid::lemma_grouped_layout(cols_of(by.beside), of.fields, part_asks(of), cols_of(to));
 }
 
 /// It stops where the rows before it do, if the groups do.
@@ -1754,6 +1796,7 @@ proof fn lemma_kept_flow(
     assert(super::counted_turns::turns_known(by.beside.order, part_asks(of))) by {
         reveal(part_asks);
     }
+    lemma_part_no_clock(cols, of);
     assert(flows(me, by.groups, more) && grouped_cols(
         to_cols,
         of.fields,
@@ -1945,12 +1988,13 @@ fn numbered(me: &Lowering, asks: &Asks, table: Table) -> Table {
         all.as_slice(),
         at.as_slice(),
         tests.as_slice(),
+        Rows::All,
         open,
     );
     proof_decl! {
         let ghost under = mid;
         let ghost (keys, terms) = choose|keys: Seq<Term>, terms: Seq<super::counted_tests::Source>|
-            #[trigger] is_beside_node(*me, loose, mid, texts_of(none@), asked_all(all@), texts_of(at@), keys, terms);
+            #[trigger] is_beside_node(*me, loose, mid, texts_of(none@), asked_all(all@), texts_of(at@), keys, terms, Seen::All);
     }
     let r = with_columns(mid, all.as_slice(), none.as_slice());
     proof! {
