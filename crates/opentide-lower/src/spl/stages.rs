@@ -412,11 +412,11 @@ impl Lowering<'_> {
             "head" | "tail" => self.head(name == "head", of, table)?,
             "mvexpand" => {
                 let limit = option("limit");
-                let most = limit.map_or(Ok(0), str::parse::<i64>);
-                let (Does::Mvexpand(Some(field)), Ok(most @ 0..)) = (&of.does, most) else {
+                let most = limit.map_or(Some(0), super::headed::count_of);
+                let (Does::Mvexpand(Some(field)), Some(most)) = (&of.does, most) else {
                     return Err(table);
                 };
-                self.mvexpand(field, most, &of.at, table)
+                self.mvexpand(field, i64::from(most), &of.at, table)
             }
             "append" | "join" => self.with_subsearch(of, table)?,
             // Splunk refuses it after some stages, such as `head`, and adds its
@@ -1093,7 +1093,9 @@ fn leading_number(of: super::expression::Val) -> Term {
 
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or
 /// else the text. What starts with no number stands before or after the digits, and what is an
-/// address, `10.2.0.1`, goes by its four numbers, after the other numbers.
+/// address, `10.2.0.1`, goes among the numbers by the first of its four, and among addresses by all.
+/// Splunk compares an address with a number by `10.2`, which puts some of them in a circle: no key
+/// says that, and the whole numbers stand right here.
 // unproved(pending #5244)
 pub(super) fn natural(of: &Term) -> [Term; 4] {
     let number = number(numbered(of.again(), 1));
@@ -1110,10 +1112,12 @@ pub(super) fn natural(of: &Term) -> [Term; 4] {
         Some(whole(2)),
     );
     let four = super::expression::matches(of.again(), r"^\d+\.\d+\.\d+\.\d+$");
-    let number = Term::choose(
-        vec![(four, Term::constant(Constant::Missing))],
-        Some(number),
-    );
+    let first = Term::call("capture", vec![of.again()])
+        .with("pattern", r"^(\d+)\.\d+\.\d+\.\d+$")
+        .with("dialect", Dialect::Pcre)
+        .with("case", Case::Exact)
+        .with("group", 1);
+    let number = Term::choose(vec![(four, self::number(first))], Some(number));
     let address = Term::call("cast", vec![of.again()]).with("to", "ip");
     [place, number, address, of.again()]
 }

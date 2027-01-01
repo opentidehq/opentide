@@ -9407,6 +9407,24 @@
     ]
   },
   {
+    "name": "sort: an address among numbers, up",
+    "query": "| makeresults | eval a=split(\"500,192.168.1.1,7,192.168.1.1:443\",\",\") | mvexpand a | sort 0 a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `text_order` of the meaning says",
+    "events": [],
+    "rows": [{"a": "7"}, {"a": "192.168.1.1"}, {"a": "192.168.1.1:443"}, {"a": "500"}]
+  },
+  {
+    "name": "sort: an address among numbers, down",
+    "query": "| makeresults | eval a=split(\"7,192.168.1.1,500,192.168.1.1:443\",\",\") | mvexpand a | sort 0 - a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `text_order` of the meaning says",
+    "events": [],
+    "rows": [{"a": "500"}, {"a": "192.168.1.1:443"}, {"a": "192.168.1.1"}, {"a": "7"}]
+  },
+  {
     "name": "nomv: of one number",
     "query": "| makeresults | eval a=5 | nomv a | table a",
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::nomv", "command::table"],
