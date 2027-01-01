@@ -181,9 +181,8 @@ pub(in crate::kql) open spec fn adds_apart(t: Tabled, x: Expand, adds: Seq<Stage
 /// `mv-expand` of the lists asks, that the stages are covered, and that what is set can be
 /// dropped.
 pub(in crate::kql) open spec fn covers_applied_projected(q: Asked, t: Tabled, s: Stage) -> bool {
-    s.is matches Does::Apply(x, stages, _) && stages@.len() > 0 && (stages@.last().is matches Does::Project(
-        of,
-    ) && {
+    s.is matches Does::Apply(x, stages, _) && stages@.len() > 0 && (
+    stages@.last().is matches Does::Project(of) && {
         let adds = adds_of(stages@);
         let e = Stage { is: Does::Extend(of), at: stages@.last().at };
         let u = expanded(q, t, s);
@@ -859,7 +858,8 @@ proof fn lemma_over_set(
     let after = set_column(columns, name, ty);
     if has_column(columns, name) {
         assert forall|i: int| 0 <= i < t.columns.len() implies (#[trigger] after[i]).0
-            == t.columns[i].0 && (!is_listed(t, x, t.columns[i].0) ==> after[i] == t.columns[i]) by {
+            == t.columns[i].0 && (!is_listed(t, x, t.columns[i].0) ==> after[i]
+            == t.columns[i]) by {
             assert(columns[i].0 == t.columns[i].0);
             if columns[i].0 == name {
                 assert(has_column(t.columns, name));
@@ -878,7 +878,8 @@ proof fn lemma_over_set(
                 assert(columns[i].0 == name);
             }
         }
-        assert forall|i: int| 0 <= i < t.columns.len() implies (#[trigger] after[i]) == columns[i] by {}
+        assert forall|i: int| 0 <= i < t.columns.len() implies (#[trigger] after[i])
+            == columns[i] by {}
         assert forall|i: int| t.columns.len() <= i < after.len() implies set(
             (#[trigger] after[i]).0,
         ) && !has_column(t.columns, after[i].0) by {
@@ -938,14 +939,7 @@ proof fn lemma_over_sets(
 }
 
 /// The columns after the stages are so.
-proof fn lemma_over_adds(
-    q: Asked,
-    t: Tabled,
-    x: Expand,
-    adds: Seq<Stage>,
-    u: Tabled,
-    n: nat,
-)
+proof fn lemma_over_adds(q: Asked, t: Tabled, x: Expand, adds: Seq<Stage>, u: Tabled, n: nat)
     requires
         adds_new(adds),
         adds_apart(t, x, adds),
@@ -1046,11 +1040,12 @@ proof fn lemma_filter_set(
         set_column(columns, name, ty).filter(keep) == set_column(columns.filter(keep), name, ty),
 {
     let after = set_column(columns, name, ty);
-    let put = |c: (Text, Type)| if c.0 == name {
-        (name, ty)
-    } else {
-        c
-    };
+    let put = |c: (Text, Type)|
+        if c.0 == name {
+            (name, ty)
+        } else {
+            c
+        };
     lemma_filter_has(columns, name, keep);
     if has_column(columns, name) {
         assert(after =~= columns.map_values(put));
@@ -1129,8 +1124,8 @@ proof fn lemma_sets_over(
         n <= more.len(),
         a.len() == b.len(),
         forall|i: int|
-            0 <= i < a.len() ==> (#[trigger] a[i]).0 == b[i].0 && (!has_column(more, a[i].0) ==> a[i]
-                == b[i]),
+            0 <= i < a.len() ==> (#[trigger] a[i]).0 == b[i].0 && (!has_column(more, a[i].0)
+                ==> a[i] == b[i]),
     ensures
         set_columns(a, more, n).len() == set_columns(b, more, n).len(),
         forall|i: int|
@@ -1161,7 +1156,8 @@ proof fn lemma_sets_over(
         assert(set_columns(b, more, n) == d);
         assert forall|i: int| 0 <= i < c.len() implies (#[trigger] c[i]).0 == d[i].0 && ((forall|
             j: int,
-        | n <= j < more.len() ==> (#[trigger] more[j]).0 != c[i].0) ==> c[i] == d[i]) by {
+        |
+            n <= j < more.len() ==> (#[trigger] more[j]).0 != c[i].0) ==> c[i] == d[i]) by {
             if i < c0.len() {
                 assert(c0[i].0 == d0[i].0);
                 if c0[i].0 != name && (forall|j: int|
@@ -1596,6 +1592,155 @@ pub(in crate::kql) proof fn lemma_projected_allows(
     }
 }
 
+// ------------------------------------------------------------------ the two tables' columns
+/// The table of the stages and the items beside them.
+pub(in crate::kql) open spec fn beside_of(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    adds: Seq<Stage>,
+    e: Stage,
+) -> Tabled {
+    after_stages(q, expanded(q, t, s), adds.push(e), adds.len() + 1)
+}
+
+/// The columns that the items set beside, typed by the table that the stages make.
+spec fn set_by(q: Asked, t: Tabled, s: Stage, adds: Seq<Stage>, items: Seq<Item>, e: Stage) -> Seq<
+    (Text, Type),
+> {
+    columns_typed(
+        names_of(items),
+        item_types(q, after_stages(q, expanded(q, t, s), adds, adds.len()), e, items.len()),
+    )
+}
+
+/// The columns of the table that the stages make are the table's and after them what is set,
+/// and the items beside set theirs in it.
+#[verifier::spinoff_prover]
+proof fn lemma_columns_beside(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    x: Expand,
+    adds: Seq<Stage>,
+    items: Seq<Item>,
+    p: Stage,
+    e: Stage,
+)
+    requires
+        projects(q, t, s, x, adds, items, p, e),
+        adds_apart(t, x, adds),
+    ensures
+        over_table(
+            t,
+            x,
+            |name: Text| touched(t, x, adds, name),
+            after_stages(q, expanded(q, t, s), adds, adds.len()).columns,
+        ),
+        beside_of(q, t, s, adds, e).columns == set_columns(
+            after_stages(q, expanded(q, t, s), adds, adds.len()).columns,
+            set_by(q, t, s, adds, items, e),
+            set_by(q, t, s, adds, items, e).len(),
+        ),
+{
+    let k = adds.len();
+    let may = expanded(q, t, s).may;
+    let u = expanded(q, t, s);
+    lemma_parts(q, t, s, x, adds.push(e));
+    assert(u == said_of(sub_table(t, x, Seq::empty()), may));
+    let a = after_stages(q, u, adds, k);
+    lemma_same_start(q, u, adds.push(e), adds, k);
+    assert(adds.push(e)[k as int] == e);
+    assert(beside_of(q, t, s, adds, e) == after_stage(q, a, e));
+    lemma_names(a.columns, e, items);
+    let set = |name: Text| touched(t, x, adds, name);
+    lemma_over_listed(t, x, set, x.lists@.len());
+    if let Some(index) = x.index {
+        assert(set(index@));
+        lemma_over_set(t, x, set, listed_columns(t, x, x.lists@.len()), index@, Type::Long);
+    }
+    assert(over_table(t, x, set, u.columns));
+    lemma_over_adds(q, t, x, adds, u, k);
+}
+
+/// The columns of `mv-apply` are the table's without the lists that the items do not give, and
+/// the items' set in them.
+#[verifier::spinoff_prover]
+proof fn lemma_columns_applied(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    x: Expand,
+    adds: Seq<Stage>,
+    items: Seq<Item>,
+    p: Stage,
+    e: Stage,
+)
+    requires
+        projects(q, t, s, x, adds, items, p, e),
+    ensures
+        applied(q, t, s).columns == set_columns(
+            t.columns.filter(
+                |c: (Text, Type)|
+                    !is_listed(t, x, c.0) || has_column(set_by(q, t, s, adds, items, e), c.0),
+            ),
+            set_by(q, t, s, adds, items, e),
+            set_by(q, t, s, adds, items, e).len(),
+        ),
+        applied(q, t, s).stored == t.stored,
+        applied(q, t, s).given == t.given,
+{
+    let k = adds.len();
+    let n = k + 1;
+    let may = expanded(q, t, s).may;
+    let u = expanded(q, t, s);
+    let stages = adds.push(p);
+    lemma_parts(q, t, s, x, adds.push(e));
+    let start = sub_table(t, x, Seq::empty());
+    assert(u == said_of(start, may));
+    assert forall|j: int| 0 <= j < stages.len() implies !((#[trigger] stages[j]).is is Sort) by {
+        if j < k {
+            assert(stages[j] == adds[j]);
+        }
+    }
+    lemma_applied_stages(q, start, s, n);
+    assert(stages_of(s) == n);
+    let shape = applied_stages(q, start, s, stages_of(s));
+    let b = after_stages(q, start, adds, k);
+    lemma_same_start(q, start, stages, adds, k);
+    assert(stages[k as int] == p);
+    assert(shape == after_stage(q, b, p));
+    assert(adds_only(adds)) by {
+        assert forall|j: int| 0 <= j < adds.len() implies is_added(#[trigger] adds[j]) by {}
+    }
+    lemma_same_shape_after(q, start, u, adds, k);
+    let a = after_stages(q, u, adds, k);
+    lemma_names(b.columns, p, items);
+    lemma_types(q, b, a, p, items.len());
+    lemma_same_types(q, a, e, p, items, items.len());
+    assert(shape.columns =~= set_by(q, t, s, adds, items, e));
+}
+
+/// The names of the columns that the items set are theirs.
+proof fn lemma_set_names(items: Seq<Item>, more: Seq<(Text, Type)>)
+    requires
+        more.len() == items.len(),
+        forall|i: int| 0 <= i < items.len() ==> (#[trigger] more[i]).0 == item_name(items[i]),
+    ensures
+        forall|name: Text| #[trigger] has_column(more, name) == given(items, name),
+{
+    assert forall|name: Text| #[trigger] has_column(more, name) == given(items, name) by {
+        if given(items, name) {
+            let i = choose|i: int| 0 <= i < items.len() && item_name(#[trigger] items[i]) == name;
+            assert(more[i].0 == name);
+        }
+        if has_column(more, name) {
+            let i = choose|i: int| 0 <= i < more.len() && (#[trigger] more[i]).0 == name;
+            assert(item_name(items[i]) == name);
+        }
+    }
+}
+
 /// The columns of what is covered are those of the stages and the items beside, without what
 /// goes, in their order.
 #[verifier::spinoff_prover]
@@ -1606,96 +1751,83 @@ pub(in crate::kql) proof fn lemma_projected_columns(q: Asked, t: Tabled, s: Stag
         s.is matches Does::Apply(x, stages, _) && (stages@.last().is matches Does::Project(of) && ({
             let adds = adds_of(stages@);
             let e = Stage { is: Does::Extend(of), at: stages@.last().at };
-            let beside = after_stages(q, expanded(q, t, s), adds.push(e), adds.len() + 1);
             let gone = dropped(t, x, adds, of@);
-            &&& applied(q, t, s).columns == beside.columns.filter(|c: (Text, Type)| !gone(c.0))
+            &&& applied(q, t, s).columns == beside_of(q, t, s, adds, e).columns.filter(
+                |c: (Text, Type)| !gone(c.0),
+            )
             &&& applied(q, t, s).stored == t.stored
             &&& applied(q, t, s).given == t.given
         })),
 {
+    hide(covers_pipeline);
+    hide(covers_expand);
+    hide(covers_computed);
+    hide(covers_adds);
+    hide(covers_extend);
     lemma_projected_premises(q, t, s);
     if let Does::Apply(x, stages, _) = s.is {
         let p = stages@.last();
         let adds = adds_of(stages@);
-        assert(stages@ =~= adds.push(p));
         if let Does::Project(of) = p.is {
             let items = of@;
             let e = Stage { is: Does::Extend(of), at: p.at };
-            let k = adds.len();
-            let n = k + 1;
-            let may = expanded(q, t, s).may;
-            let u = expanded(q, t, s);
-            lemma_parts(q, t, s, x, adds.push(e));
-            let start = sub_table(t, x, Seq::empty());
-            assert(u == said_of(start, may));
-            assert forall|j: int| 0 <= j < stages@.len() implies !((#[trigger] stages@[j]).is is Sort) by {
-                if j < k {
-                    assert(stages@[j] == adds[j]);
-                    assert(adds_new(adds));
-                }
-            }
-            lemma_applied_stages(q, start, s, n);
-            assert(stages_of(s) == n);
-            let shape = applied_stages(q, start, s, stages_of(s));
-            let b = after_stages(q, start, adds, k);
-            lemma_same_start(q, start, stages@, adds, k);
-            assert(shape == after_stage(q, b, p));
-            assert(adds_only(adds)) by {
-                assert forall|j: int| 0 <= j < adds.len() implies is_added(#[trigger] adds[j]) by {}
-            }
-            lemma_same_shape_after(q, start, u, adds, k);
-            let a = after_stages(q, u, adds, k);
-            lemma_same_start(q, u, adds.push(e), adds, k);
-            let beside = after_stages(q, u, adds.push(e), n);
-            assert(adds.push(e)[k as int] == e);
-            assert(beside == after_stage(q, a, e));
-            lemma_names(a.columns, e, items);
-            lemma_names(b.columns, p, items);
-            lemma_types(q, b, a, p, items.len());
-            lemma_same_types(q, a, e, p, items, items.len());
-            let more = columns_typed(names_of(items), item_types(q, a, e, items.len()));
-            assert(beside.columns == set_columns(a.columns, more, more.len()));
-            assert(shape.columns =~= more);
-
-
-            let gone = dropped(t, x, adds, items);
-            let stays = |c: (Text, Type)| !gone(c.0);
-            let set = |name: Text| touched(t, x, adds, name);
-            assert forall|name: Text| #[trigger] has_column(more, name) == given(items, name) by {
-                if given(items, name) {
-                    let i = choose|i: int|
-                        0 <= i < items.len() && item_name(#[trigger] items[i]) == name;
-                    assert(more[i].0 == name);
-                }
-                if has_column(more, name) {
-                    let i = choose|i: int| 0 <= i < more.len() && (#[trigger] more[i]).0 == name;
-                    assert(item_name(items[i]) == name);
-                }
-            }
-            lemma_over_listed(t, x, set, x.lists@.len());
-            if let Some(index) = x.index {
-                assert(set(index@));
-                lemma_over_set(t, x, set, listed_columns(t, x, x.lists@.len()), index@, Type::Long);
-            }
-            assert(over_table(t, x, set, u.columns));
-            lemma_over_adds(q, t, x, adds, u, k);
-            assert forall|name: Text| #[trigger] has_column(t.columns, name) implies set(name)
-                == is_listed(t, x, name) by {
-                assert(!added(adds, name));
-            }
-            assert forall|name: Text|
-                set(name) && #[trigger] has_column(more, name) implies has_column(t.columns, name) by {
-                assert(given(items, name));
-                assert(touched(t, x, adds, name));
-            }
-            lemma_same_columns(t, x, set, a.columns, more);
-            let left = |c: (Text, Type)| !(set(c.0) && !has_column(more, c.0));
-            assert forall|c: (Text, Type)| #[trigger] stays(c) == left(c) by {
-                assert(has_column(more, c.0) == given(items, c.0));
-            }
-            assert(stays =~= left);
+            lemma_columns_beside(q, t, s, x, adds, items, p, e);
+            lemma_columns_applied(q, t, s, x, adds, items, p, e);
+            let a = after_stages(q, expanded(q, t, s), adds, adds.len());
+            let more = set_by(q, t, s, adds, items, e);
+            lemma_set_names(items, more);
+            lemma_filtered(t, x, adds, items, a.columns, more);
         }
     }
+}
+
+/// Leaving out what goes of the items set beside is what `mv-apply` does.
+#[verifier::spinoff_prover]
+proof fn lemma_filtered(
+    t: Tabled,
+    x: Expand,
+    adds: Seq<Stage>,
+    items: Seq<Item>,
+    columns: Seq<(Text, Type)>,
+    more: Seq<(Text, Type)>,
+)
+    requires
+        over_table(t, x, |name: Text| touched(t, x, adds, name), columns),
+        adds_apart(t, x, adds),
+        given_in_place(t, x, adds, items),
+        forall|name: Text| #[trigger] has_column(more, name) == given(items, name),
+    ensures
+        set_columns(columns, more, more.len()).filter(
+            |c: (Text, Type)| !dropped(t, x, adds, items)(c.0),
+        ) == set_columns(
+            t.columns.filter(|c: (Text, Type)| !is_listed(t, x, c.0) || has_column(more, c.0)),
+            more,
+            more.len(),
+        ),
+{
+    let set = |name: Text| touched(t, x, adds, name);
+    let gone = dropped(t, x, adds, items);
+    let stays = |c: (Text, Type)| !gone(c.0);
+    assert forall|name: Text| #[trigger] has_column(t.columns, name) implies set(name) == is_listed(
+        t,
+        x,
+        name,
+    ) by {
+        assert(!added(adds, name));
+    }
+    assert forall|name: Text| set(name) && #[trigger] has_column(more, name) implies has_column(
+        t.columns,
+        name,
+    ) by {
+        assert(given(items, name));
+        assert(touched(t, x, adds, name));
+    }
+    lemma_same_columns(t, x, set, columns, more);
+    let left = |c: (Text, Type)| !(set(c.0) && !has_column(more, c.0));
+    assert forall|c: (Text, Type)| #[trigger] stays(c) == left(c) by {
+        assert(has_column(more, c.0) == given(items, c.0));
+    }
+    assert(stays =~= left);
 }
 
 } // verus!
