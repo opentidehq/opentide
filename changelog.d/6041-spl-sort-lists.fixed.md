@@ -1,0 +1,1 @@
+- **`opentide explain query` sorts several values as SPL's `sort` does** ([#6041](https://github.com/opentidehq/opentide/issues/6041)). A field of several values sorts as one text, a line feed between them. `tail` and `reverse` after a `sort` by more than four fields are right.

@@ -10586,5 +10586,55 @@
       {"v": "b", "count": 1},
       {"v": "a", "count": 1}
     ]
+  },
+  {
+    "name": "sort: a field of several values is one text",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=\"1\",split(\"b,z\",\",\"),i=\"2\",split(\"b,c\",\",\"),i=\"3\",\"b a\",i=\"4\",\"b\",i=\"5\",split(\"b,a\",\",\")) | sort 0 a | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "4", "a": "b"},
+      {"i": "5", "a": ["b", "a"]},
+      {"i": "2", "a": ["b", "c"]}
+    ]
+  },
+  {
+    "name": "sort: several values as one text by str, down",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=\"1\",split(\"b,z\",\",\"),i=\"2\",split(\"b,c\",\",\"),i=\"3\",\"b a\",i=\"4\",\"b\",i=\"5\",split(\"b,a\",\",\")) | sort 0 -str(a) | head 2 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "3", "a": "b a"},
+      {"i": "1", "a": ["b", "z"]}
+    ]
+  },
+  {
+    "name": "sort: several values by the number the text starts with",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=\"1\",split(\"9,99\",\",\"),i=\"2\",\"10\",i=\"3\",split(\"10,2\",\",\"),i=\"4\",\"8\") | sort 0 a | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "4", "a": "8"},
+      {"i": "1", "a": ["9", "99"]},
+      {"i": "2", "a": "10"}
+    ]
+  },
+  {
+    "name": "sort: many keys turned round have the rows without one first",
+    "query": "| makeresults | eval id=split(\"1,2,3,4\",\",\") | mvexpand id | eval y=case(id=\"1\",\"b\",id=\"3\",\"a\",id=\"4\",\"c\"), h=case(id=\"1\",\"b\",id=\"2\",\"z\",id=\"3\",\"a\",id=\"4\",\"z\"), x=case(id=\"3\",\"a\",true(),\"b\"), ip=x | sort 0 y h x ip id | reverse | head 2 | table id y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table", "command::reverse"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"id": "2"},
+      {"id": "4", "y": "c"}
+    ]
   }
 ]

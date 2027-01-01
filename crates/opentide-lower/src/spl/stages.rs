@@ -897,7 +897,8 @@ fn leading_number(of: super::expression::Val) -> Term {
 /// else the text. What starts with no number stands before or after the digits, and what is an
 /// address, `10.2.0.1`, goes among the numbers by the first of its four, and among addresses by all.
 /// Splunk compares an address with a number by `10.2`, which puts some of them in a circle: no key
-/// says that, and the whole numbers stand right here.
+/// says that, and the whole numbers stand right here. So does an address beside a fraction: Splunk
+/// has `10.1` before `10.2.0.1`, and these keys the other way round.
 // unproved(pending #5244)
 pub(super) fn natural(of: &Term) -> [Term; 4] {
     let number = number(numbered(of.again(), 1));

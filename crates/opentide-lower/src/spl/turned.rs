@@ -77,13 +77,13 @@ use crate::told::{alike, gives, worth};
 
 /// The most keys of an order that is turned round. Each time doubles them.
 #[verus_verify]
-const MOST_KEYS: usize = 16;
+const MOST_KEYS: usize = 64;
 
 verus! {
 
 /// Whether an order is one that `tail` and `reverse` turn round.
 pub(in crate::spl) open spec fn turns(order: Running) -> bool {
-    order matches Running::By(keys) && keys@.len() <= 16
+    order matches Running::By(keys) && keys@.len() <= 64
 }
 
 /// The keys of an order that has some.

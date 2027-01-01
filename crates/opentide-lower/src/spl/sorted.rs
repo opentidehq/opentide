@@ -60,6 +60,7 @@ use super::plain::Does;
 use super::plain::{Sort, SortKey, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+use super::expression::lines::in_lines;
 use super::stages::natural;
 #[cfg(verus_keep_ghost)]
 use super::table::reads;
@@ -531,13 +532,19 @@ fn other_keys(item: &SortKey, table: &Table) -> Option<Vec<Term>> {
     if matches!(kind, Kind::Time) {
         return Some(vec![read]);
     }
+    // Several values are one text, a line feed between them.
+    let text = || {
+        let list = table.column(&item.name).list;
+        let field = read.again();
+        if list { in_lines(field) } else { field }
+    };
     let cast = |to: &str| Term::call("cast", vec![read.again()]).with("to", to);
     Some(match how {
         "num" if matches!(kind, Kind::Num) => vec![read],
         "num" => vec![cast("real")],
-        "str" => vec![read],
+        "str" => vec![text()],
         "ip" => vec![cast("ip")],
-        "auto" => natural(&read).into(),
+        "auto" => natural(&text()).into(),
         _ => return None,
     })
 }
