@@ -6,8 +6,10 @@
 //! all of it that is not of the aggregates. That the keys are those of `match` is of the code
 //! (`started::keys_told`, [`lemma_keys_first`]), where no two things of `match` may have one name
 //! (`started::names_apart`). What stays a premise is of a joined row alone ([`reads_member`]): it
-//! fits what the pages ask of its events, which have a value of each thing of `match`, and the
-//! start of the window is under the column that the keys read it from.
+//! fits what the pages ask of its events, the parts of `match` are [`ready`] to be read of them,
+//! they have a value of each thing of `match`, and the start of the window is under the column
+//! that the keys read it from; so is the end of a hop window, and the end of a tumbling one is one
+//! that a time can say.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Table, Tuple};

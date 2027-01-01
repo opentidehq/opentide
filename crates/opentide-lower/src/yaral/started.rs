@@ -560,6 +560,8 @@ pub(super) open spec fn may_name(part: Part, v: Text) -> bool {
 
 /// Whether the one `match` of a query lists variables and fields alone, no two of which may have
 /// one name, as `$h` and `$e.principal.ip`. Of two things of one name the lowering keeps the first.
+/// A field may be named by its path alone here, so this also refuses
+/// `match: $h, $e1.principal.ip, $e2.principal.ip`, whose fields the lowering names apart.
 pub(super) open spec fn names_apart(query: Query) -> bool {
     &&& query.matched@.len() == 1
     &&& forall|i: int|

@@ -30,12 +30,14 @@
 //! ([`lemma_events_made`]), as for a rule of two events that share an address
 //! ([`lemma_login_rule`]).
 //!
-//! Also a line that compares a field of one event with a regular expression, and `or` and `not`
-//! of such comparisons ([`super::lone`]); of those, [`lemma_lines_ready`] does not give that the
-//! lowering reads them.
+//! Also the other lines about one event alone ([`super::lone`]): a comparison with a regular
+//! expression, `in` a list or a column, a call of a function that the profile defines by a row, and
+//! `and`, `or` and `not` of such; of those, [`lemma_lines_ready`] does not give that the lowering
+//! reads them.
 //!
 //! Left out: a line that compares the fields of two events, or orders them; one that names a
-//! placeholder and is no definition; and functions.
+//! placeholder and is no definition; and one that calls a function of no row, `group` or one of
+//! `arrays.`.
 //!
 //! Ghost only.
 
@@ -115,8 +117,8 @@ verus! {
 
 // ---- The lines of an ordinary query
 /// The field of the one event that a line asks about, where it compares a field of it with a
-/// literal or a regular expression by `=` or `!=`, or is `or` or `not` of such
-/// ([`super::lone`]).
+/// literal or a regular expression by `=` or `!=`, is `in` or a call of a function of a row, or is
+/// `and`, `or` or `not` of such ([`super::lone`]).
 pub(super) open spec fn compared(part: Part) -> Option<Path> {
     super::lone::field_of(part)
 }

@@ -89,7 +89,11 @@ use super::sorting::{lemma_times, times};
 use super::steps::{is_over, is_step, same_keys, set_members};
 #[cfg(verus_keep_ghost)]
 use super::stood::is_joined;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::groups::allows_zero;
 use super::tail::{After, has_column, is_true};
+#[cfg(verus_keep_ghost)]
+use super::tail::{lemma_option_written, option_said};
 use super::variables::column_named;
 #[cfg(verus_keep_ghost)]
 use super::whole::{
@@ -111,11 +115,18 @@ use crate::told::{gives, worth};
 use crate::words::{BoxRows, MissingKey, OnEmpty, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{text::fold, words::Case};
 
 verus! {
 
-/// Whether `options` keeps what has a zero value.
-pub(super) uninterp spec fn zeros_kept(l: Lowering, query: Query) -> bool;
+/// Whether `options` keeps what has a zero value: the last value that it gives
+/// `allow_zero_values` is `true`, in any case of its letters. The meaning's `allows_zero` holds
+/// then; it takes any `true`, and no page says what two settings do (opentide#6025).
+pub(super) open spec fn zeros_kept(query: Query) -> bool {
+    option_said(query.options@, "allow_zero_values"@) matches Some(v) && fold(Case::Ascii, v.1@)
+        == "true"@
+}
 
 /// Whether a placeholder of `match` has a zero value that its filter compares with, or
 /// one that is a value at all.
@@ -218,7 +229,7 @@ pub(super) open spec fn zero_filters_of(
 ) -> bool {
     &&& forall|name: Seq<char>| #[trigger]
         l.keys.has(name) == exists|k: int| 0 <= k < keys.len() && (#[trigger] keys[k])@ == name
-    &&& if l.search || zeros_kept(l, query) || query.matched@.len() == 0 {
+    &&& if l.search || zeros_kept(query) || query.matched@.len() == 0 {
         tests.len() == 0 && by.len() == 0
     } else {
         filtered_to(l, keys, by, tests, keys.len() as int)
@@ -666,14 +677,26 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a query keeps what has a zero value.
-    // unproved(pending #5246): only the name of its answer is claimed
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r == zeros_kept(*self, *parts),
+            r == zeros_kept(*parts),
+            r ==> allows_zero(*parts),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::manual_is_variant_and, reason = "Verus reads no function as a value")
     )]
     fn keeps_zeros(&self, parts: &Query) -> bool {
-        self.option(parts, "allow_zero_values").is_some_and(is_true)
+        let kept = match self.option(parts, "allow_zero_values") {
+            Some(value) => is_true(value),
+            None => false,
+        };
+        proof! {
+            if kept {
+                lemma_option_written(parts.options@, "allow_zero_values"@);
+            }
+        }
+        kept
     }
 }
 
