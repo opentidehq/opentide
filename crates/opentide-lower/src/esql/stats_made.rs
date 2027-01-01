@@ -1680,6 +1680,7 @@ impl Lower<'_> {
             final(self).text == old(self).text,
             final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             own(r@),
             old(self).aggs matches Some(a) ==> forall|k: int| 0 <= k < a.made@.len()
                 ==> name_in((#[trigger] a.made@[k]).formal()) != Some(r@),
@@ -1692,6 +1693,7 @@ impl Lower<'_> {
                 self.text == start.text,
                 self.aggs == start.aggs,
                 self.s == start.s,
+                self.names == start.names,
         ))]
         loop {
             self.named = self.named.wrapping_add(1);

@@ -1393,28 +1393,13 @@ pub(super) fn starred(
         let column = (Term::field(name, side), ty);
         on_text(profile, op, written, column, again(&values), Quantor::Any)
     };
-    let mut parts = Vec::new();
     if open {
-        // What is under a `dynamic` value, a test of the whole row does not see.
-        parts.push(on_text(
-            profile,
-            op,
-            written,
-            row,
-            again(&values),
-            Quantor::Any,
-        ));
-        for (name, ty) in columns {
-            if *ty == Type::Dyn {
-                parts.push(by_name(name, *ty));
-            }
-        }
-    } else {
-        parts = of_typed(profile, op, written, columns, side, again(&values));
-        for (name, ty) in columns {
-            if ty.is_loose() {
-                parts.push(by_name(name, *ty));
-            }
+        return of_untyped(profile, op, written, again(&values));
+    }
+    let mut parts = of_typed(profile, op, written, columns, side, again(&values));
+    for (name, ty) in columns {
+        if ty.is_loose() {
+            parts.push(by_name(name, *ty));
         }
     }
     if parts.len() > 1 {
@@ -1427,6 +1412,62 @@ pub(super) fn starred(
         parts
             .pop()
             .unwrap_or_else(|| Predicate::literal(Truth::False))
+    }
+}
+
+/// [`starred`] of a row whose columns nobody gives: what each of them is, its
+/// value has to say. A text, a list and a bag are asked as a column of no known
+/// type, a number as a number column, and nothing else is found. A `guid` is a
+/// text here, and so is what Kusto keeps as a time.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn of_untyped(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    const COLUMN: &str = "column";
+    let plain = written
+        .strip_prefix('!')
+        .or_else(|| written.strip_prefix("not"))
+        .map_or(written, str::trim_start);
+    let of_type = |names: &[&str]| {
+        let kind = Term::call("type_of", vec![Term::element(COLUMN)]);
+        let names = names.iter().map(|name| Term::text(name)).collect();
+        Predicate::test(kind, Op::Eq(None), names, Truth::False)
+    };
+    let texts = as_texts(
+        profile,
+        values.iter().map(|(v, ty)| (v.again(), *ty)).collect(),
+        false,
+    );
+    let searched = on_text(
+        profile,
+        op,
+        plain,
+        (Term::element(COLUMN), Type::Unknown),
+        values,
+        Quantor::Any,
+    );
+    // The cases in order, so that no number asks what a search reads in a text.
+    let mut cases = vec![(of_type(&["string", "list", "map"]), Term::bool(searched))];
+    let equal =
+        |numbers| Predicate::test(Term::element(COLUMN), Op::Eq(None), numbers, Truth::False);
+    let number = match numbers_in(&texts) {
+        // A text that the query computes: nobody knows yet if it reads as a number.
+        None => Some(equal(texts).converted(As::Str)),
+        Some(numbers) => (!numbers.is_empty()).then(|| equal(numbers)),
+    };
+    cases.extend(number.map(|test| (of_type(&["int", "real"]), Term::bool(test))));
+    let found = Predicate::truth(Term::choose(
+        cases,
+        Some(Term::constant(Constant::Bool(false))),
+    ));
+    let any = Predicate::some(Term::columns(), COLUMN, found);
+    if negates(written) {
+        Predicate::not(any)
+    } else {
+        any
     }
 }
 

@@ -983,6 +983,22 @@ proof fn lemma_two_fit(q: Asked, b: Expr, x: Expr, y: Expr)
     assert(types[0] == s && types[1] == t);
 }
 
+/// What two types of a `long` come to, and those of `case(bool, long, bool, long, long)`.
+proof fn lemma_case_types()
+    ensures
+        any_type(seq![Type::Long, Type::Long, Type::Long]) == Type::Long,
+        case_type(seq![Type::Bool, Type::Long, Type::Bool, Type::Long, Type::Long]) == Type::Long,
+{
+    reveal_with_fuel(any_type, 4);
+    reveal_with_fuel(case_type, 3);
+    let three = seq![Type::Long, Type::Long, Type::Long];
+    assert(three.drop_last() =~= seq![Type::Long, Type::Long]);
+    assert(three.drop_last().drop_last() =~= seq![Type::Long]);
+    let all = seq![Type::Bool, Type::Long, Type::Bool, Type::Long, Type::Long];
+    assert(all.skip(2) =~= seq![Type::Bool, Type::Long, Type::Long]);
+    assert(all.skip(2).skip(2) =~= seq![Type::Long]);
+}
+
 /// `case(b, n, b, n, n)` of a `long`.
 proof fn check_case(q: Asked, e: Expr, b: Expr, n: Expr)
     requires
@@ -994,18 +1010,13 @@ proof fn check_case(q: Asked, e: Expr, b: Expr, n: Expr)
         covered(q, e),
 {
     let of = seq![b, n, b, n, n];
-    let types = types_said(q, picked(of));
     letters!["case" "iff" "iif"];
-    reveal_with_fuel(any_type, 4);
-    reveal_with_fuel(case_type, 3);
+    lemma_case_types();
     assert(picked(of) =~= seq![n, n, n]);
-    assert(types =~= seq![Type::Long, Type::Long, Type::Long]);
-    assert(types.drop_last() =~= seq![Type::Long, Type::Long]);
-    assert(types.drop_last().drop_last() =~= seq![Type::Long]);
+    assert(types_said(q, picked(of)) =~= seq![Type::Long, Type::Long, Type::Long]);
+    assert(types_said(q, of) =~= seq![Type::Bool, Type::Long, Type::Bool, Type::Long, Type::Long]);
     assert(asked_first(of) =~= seq![b, b]);
-    let all = types_said(q, of);
-    assert(all.skip(2) =~= seq![Type::Bool, Type::Long, Type::Long]);
-    assert(all.skip(2).skip(2) =~= seq![Type::Long]);
+    assert(fits_case(q, of));
     lemma_is_covered(q, e, "case"@, of);
 }
 
