@@ -898,6 +898,36 @@ impl Columns {
         }
     }
 
+    /// Whether the rows are ordered by this column.
+    #[verus_spec(r =>
+        ensures
+            !r ==> !flow::ways::columns(self.kept().1).contains(column@),
+    )]
+    fn sorts_by(&self, column: &str) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.sorted@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.sorted@[k]).column@ != column@,
+            decreases self.sorted@.len() - i,
+        ))]
+        while i < self.sorted.len() {
+            if self.sorted[i].column.as_str() == column {
+                return true;
+            }
+            i += 1;
+        }
+        proof! {
+            let ways = self.kept().1;
+            assert(ways.len() == self.sorted@.len());
+            if flow::ways::columns(ways).contains(column@) {
+                let k = choose|k: int| 0 <= k < ways.len() && flow::ways::columns(ways)[k] == column@;
+                assert(ways[k] == self.sorted@[k].says());
+            }
+        }
+        false
+    }
+
     /// An array that is one column from here on, whatever elements it had.
     #[verus_spec(
         ensures

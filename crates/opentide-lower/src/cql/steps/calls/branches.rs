@@ -39,6 +39,8 @@ use super::super::super::compared::lemma_written;
 use super::super::super::flow::columns::can_set;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::{lemma_fields_set, lemma_sets_in, of_the_event, sets};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::columns::name_in;
 
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan};
@@ -107,6 +109,7 @@ use super::super::super::stages::read::filters::{filtered, genuine};
 use super::super::super::stages::rows;
 use super::super::is_there;
 
+mod chosen;
 mod copies;
 mod matches;
 #[cfg(verus_keep_ghost)]
@@ -299,6 +302,22 @@ spec fn gives_for(
             &&& test(q) ==> may(g, seq![made(q, e)])
             &&& !test(q) ==> may(g, Seq::<Event>::empty())
         }
+}
+
+/// Whether a test is what a stage that only filters says: the term is true where `says`
+/// is, and the stage keeps the events that `says` holds of.
+spec fn filter_read(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    step: Step,
+    test: Predicate,
+    says: Test,
+) -> bool {
+    &&& true_there(names, query, cols, test, says)
+    &&& means_at(step_means(query, depth), cols, step, passing(query, cols, says), cols)
+    &&& per_event(step)
 }
 
 /// The event as it was.
@@ -1578,7 +1597,7 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        if !self.case_usual(branches, flow, at) {
+        if !self.case_usual(branches, flow, at) && !self.case_chain(branches, flow, at) {
             self.case_rest(branches, flow, at);
         }
     }
@@ -1766,6 +1785,7 @@ impl Lowerer<'_> {
             r matches Some((name, value, number)) ==> {
                 let says = |q: Asked| meaning::value(q, *assignment.value, old(self).depth as nat);
                 &&& assign_stage(*assignment, old(self).depth as nat) == Some(each_by(assigns(name@, says)))
+                &&& name_in(*assignment.field) == Some(name@)
                 &&& name@.len() > 0
                 &&& can_set(cols.layout(), name@)
                 &&& worth_there(old(self).plans(), old(self).query@, cols.layout(), value, says)
@@ -1803,6 +1823,126 @@ impl Lowerer<'_> {
             }
         }
         Some((name, value, number))
+    }
+
+    /// One stage of a branch that only filters, as the test that picks its events;
+    /// `None` for any other.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            r matches Some(test) ==> exists|one: Test| #[trigger] filter_read(
+                old(self).plans(), old(self).query@, cols.layout(), old(self).depth as nat, *step, test, one),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn usual_filter(
+        &mut self,
+        step: &opentide_cql::reading::Step,
+        cols: &Columns,
+    ) -> Option<Predicate> {
+        proof_decl! {
+            let ghost (plans, query, depth) = (self.plans(), self.query@, self.depth as nat);
+            let ghost layout = cols.layout();
+            let ghost means = step_means(query, depth);
+            let ghost mut found: Test = arbitrary();
+        }
+        let test = match &step.is {
+            Written::Filter(filter) => {
+                let cond = self.matching(filter, cols);
+                if !cond.extracts.is_empty() {
+                    return None;
+                }
+                proof_decl! { let ghost one: Test = |q: Asked| holds(q, *filter, depth); }
+                proof! {
+                    let of = named_groups(*filter, depth);
+                    assert(of.len() == 0);
+                    let stage = passing(query, layout, one);
+                    assert(filtered(query, layout, *filter, depth) == stage);
+                    assert(means_at(means, layout, *step, stage, layout));
+                    assert(filter_read(plans, query, layout, depth, *step, cond.test, one));
+                    found = one;
+                }
+                Some(cond.test)
+            }
+            Written::Call(call) => {
+                let test = self.usual_call(call, cols)?;
+                proof_decl! { let ghost one = says_call(*call, false, depth); }
+                proof! {
+                    let stage = passing(query, layout, one);
+                    assert(test_means(query, layout, *call, false, depth, stage, layout));
+                    assert(run_says(0, query, layout, *call, depth, stage, layout));
+                    lemma_run_means(0, query, layout, *call, depth, stage, layout);
+                    assert(bound_as(query, *call, None, *call));
+                    assert(call_means(query, layout, *call, None, depth, stage, layout));
+                    assert(means_at(means, layout, *step, stage, layout));
+                    assert(filter_read(plans, query, layout, depth, *step, test, one));
+                    found = one;
+                }
+                Some(test)
+            }
+            Written::Into(field, Called::Plain(call)) => {
+                if !matches!(family_of(call), Family::Other) {
+                    return None;
+                }
+                let mut bound = cloned_call(call);
+                bind_field(&mut bound, cloned_arg(field), self.query);
+                let test = self.usual_call(&bound, cols)?;
+                proof_decl! { let ghost one = says_call(bound, false, depth); }
+                proof! {
+                    let stage = passing(query, layout, one);
+                    assert(test_means(query, layout, bound, false, depth, stage, layout));
+                    assert(run_says(0, query, layout, bound, depth, stage, layout));
+                    lemma_run_means(0, query, layout, bound, depth, stage, layout);
+                    assert(bound_as(query, *call, Some(*field), bound));
+                    assert(call_means(query, layout, *call, Some(*field), depth, stage, layout));
+                    assert(means_at(means, layout, *step, stage, layout));
+                }
+                // `field =~` is part of the step, so the step's place is not the call's.
+                proof_with! { Ghost(layout), Ghost(one) }
+                let test = self.standing(test, step.at);
+                proof! {
+                    assert(filter_read(plans, query, layout, depth, *step, test, one));
+                    found = one;
+                }
+                Some(test)
+            }
+            Written::Not(call) => {
+                // "No page says what `!` makes of" a `regex()` that keeps every event.
+                if call.name.as_str() == "regex" {
+                    return None;
+                }
+                let inner = self.usual_call(call, cols)?;
+                proof! { lemma_turned(*call, depth); }
+                let test = self.not_at(inner, call.at, step.at);
+                proof_decl! { let ghost one = says_call(*call, true, depth); }
+                proof! {
+                    assert forall|w: World, here: Scope|
+                        has_plans(w, plans) && #[trigger] sound(ground(w), query, layout, here.row)
+                        implies #[trigger] true_when(w, test, here, one(asked(ground(w), query, layout, here.row))) by {
+                        let q = asked(ground(w), query, layout, here.row);
+                        assert(true_when(w, inner, here, says_call(*call, false, depth)(q)));
+                        assert(one(q) == !says_call(*call, false, depth)(q));
+                    }
+                    let stage = passing(query, layout, one);
+                    assert(test_means(query, layout, *call, true, depth, stage, layout));
+                    assert(bound_as(query, *call, None, *call));
+                    assert(negated_means(query, layout, *call, None, depth, stage, layout));
+                    assert(means_at(means, layout, *step, stage, layout));
+                    assert(filter_read(plans, query, layout, depth, *step, test, one));
+                    found = one;
+                }
+                Some(test)
+            }
+            _ => None,
+        };
+        proof! {
+            assert(test matches Some(one) ==> filter_read(plans, query, layout, depth, *step, one, found));
+        }
+        test
     }
 
     /// One branch of the usual form; `None` for any other.
@@ -1895,88 +2035,16 @@ impl Lowerer<'_> {
             }
             // The test that the step adds, for a step that is a filter.
             let test = match &step.is {
-                Written::Filter(filter) => {
-                    let cond = self.matching(filter, cols);
-                    if !cond.extracts.is_empty() {
-                        return None;
+                Written::Filter(_)
+                | Written::Call(_)
+                | Written::Into(_, Called::Plain(_))
+                | Written::Not(_) => {
+                    let test = self.usual_filter(step, cols)?;
+                    proof_decl! {
+                        let ghost one: Test = choose|one: Test| filter_read(plans, query, layout, depth, *step, test, one);
                     }
-                    proof_decl! { let ghost one: Test = |q: Asked| holds(q, *filter, depth); }
-                    proof! {
-                        let of = named_groups(*filter, depth);
-                        assert(of.len() == 0);
-                        let stage = passing(query, layout, one);
-                        assert(filtered(query, layout, *filter, depth) == stage);
-                        assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
-                        says = before.push(one);
-                        stages = had.push(stage);
-                    }
-                    Some(cond.test)
-                }
-                Written::Call(call) => {
-                    let test = self.usual_call(call, cols)?;
-                    proof_decl! { let ghost one = says_call(*call, false, depth); }
                     proof! {
                         let stage = passing(query, layout, one);
-                        assert(test_means(query, layout, *call, false, depth, stage, layout));
-                        assert(run_says(0, query, layout, *call, depth, stage, layout));
-                        lemma_run_means(0, query, layout, *call, depth, stage, layout);
-                        assert(bound_as(query, *call, None, *call));
-                        assert(call_means(query, layout, *call, None, depth, stage, layout));
-                        assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
-                        says = before.push(one);
-                        stages = had.push(stage);
-                    }
-                    Some(test)
-                }
-                Written::Into(field, Called::Plain(call)) => {
-                    if !matches!(family_of(call), Family::Other) {
-                        return None;
-                    }
-                    let mut bound = cloned_call(call);
-                    bind_field(&mut bound, cloned_arg(field), self.query);
-                    let test = self.usual_call(&bound, cols)?;
-                    proof_decl! { let ghost one = says_call(bound, false, depth); }
-                    proof! {
-                        let stage = passing(query, layout, one);
-                        assert(test_means(query, layout, bound, false, depth, stage, layout));
-                        assert(run_says(0, query, layout, bound, depth, stage, layout));
-                        lemma_run_means(0, query, layout, bound, depth, stage, layout);
-                        assert(bound_as(query, *call, Some(*field), bound));
-                        assert(call_means(query, layout, *call, Some(*field), depth, stage, layout));
-                        assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
-                        says = before.push(one);
-                        stages = had.push(stage);
-                    }
-                    // `field =~` is part of the step, so the step's place is not the call's.
-                    proof_with! { Ghost(layout), Ghost(one) }
-                    let test = self.standing(test, step.at);
-                    Some(test)
-                }
-                Written::Not(call) => {
-                    // "No page says what `!` makes of" a `regex()` that keeps every event.
-                    if call.name.as_str() == "regex" {
-                        return None;
-                    }
-                    let inner = self.usual_call(call, cols)?;
-                    proof! { lemma_turned(*call, depth); }
-                    let test = self.not_at(inner, call.at, step.at);
-                    proof_decl! { let ghost one = says_call(*call, true, depth); }
-                    proof! {
-                        assert forall|w: World, here: Scope|
-                            has_plans(w, plans) && #[trigger] sound(ground(w), query, layout, here.row)
-                            implies #[trigger] true_when(w, test, here, one(asked(ground(w), query, layout, here.row))) by {
-                            let q = asked(ground(w), query, layout, here.row);
-                            assert(true_when(w, inner, here, says_call(*call, false, depth)(q)));
-                            assert(one(q) == !says_call(*call, false, depth)(q));
-                        }
-                        let stage = passing(query, layout, one);
-                        assert(test_means(query, layout, *call, true, depth, stage, layout));
-                        assert(bound_as(query, *call, None, *call));
-                        assert(negated_means(query, layout, *call, None, depth, stage, layout));
-                        assert(means_at(means, layout, *step, stage, layout));
                         lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
                         says = before.push(one);
                         stages = had.push(stage);
