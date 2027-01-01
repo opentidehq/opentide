@@ -192,6 +192,12 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
                 all.push("`tstats` with a span".to_owned());
             }
         }
+        Does::Makeresults(false)
+            if of.stages[0].name == "makeresults" && of.stages[0].options.is_empty() =>
+        {
+            kind = 0;
+        }
+        Does::Inputlookup(Some(_)) => kind = 0,
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
     let between = of.stages.len().saturating_sub(1).max(1);
@@ -277,7 +283,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(368, &all);
+    at_least(404, &all);
 }
 
 #[test]
@@ -291,7 +297,7 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(46, &all);
+    at_least(47, &all);
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
