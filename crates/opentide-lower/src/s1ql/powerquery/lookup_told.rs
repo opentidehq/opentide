@@ -7,10 +7,11 @@
 //! - [`lemma_prefix_worth`]: the key of the order by the longest prefix.
 //!
 //! Only ghost code: a normal build has none of it.
+
 use opentide_s1ql::hunt::How;
 use opentide_semantics::address::{ip_text, place, read_network, short_number};
-use opentide_semantics::canonical::member;
-use opentide_semantics::env::{Env, Fate, Scope, Stop};
+use opentide_semantics::canonical::{get, member};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 use opentide_semantics::form;
 use opentide_semantics::function::{call, function, in_base};
 use opentide_semantics::json as formal;
@@ -26,12 +27,34 @@ use opentide_semantics::words::{Case, Wildcards};
 use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
 
-use super::super::calls::casting;
-use super::meaning::combine::{has_pattern, key_matches, like, prefix_length, printed, read_as_texts};
+use super::super::calls::{casting, comes, lemma_cast_made, lemma_core};
+use super::super::meaning::case_of;
+use super::flows::{Hunting, carries, hunted};
+use super::lookup_read_told::*;
+use super::meaning::combine::{
+    has_pattern, key_matches, like, prefix_length, printed, read_as_texts,
+};
 use super::meaning::{Hunted, second};
-use crate::made::{says, says_term};
-use crate::told::{alike, gives, lemma_each, plain, tells, worth};
-use crate::words::As;
+use super::meaning::{cell, on};
+use crate::called::{lemma_arguments_give, lemma_call_gives};
+use crate::form::{Op, Predicate, Term, Unknown, Value as _};
+use crate::made::{
+    Reads as _, call_json, case_says, compares, dressed, lemma_absent, lemma_dressed,
+    lemma_dressed_term, lemma_test, lemma_usual, op_says, open_json, opens, put_in, says,
+    says_function, says_term, terms_say,
+};
+use crate::told::fields::{lemma_open_option, lemma_param_gives};
+use crate::told::plans::{Ground, Names, ground};
+use crate::told::{
+    alike, gives, lemma_each, lemma_open_tells, lemma_test_holds, meets, plain, tells, true_when,
+    usual, worth,
+};
+use crate::words::{As, Elements};
+
+/// The names of functions and members, letter by letter.
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
 
 verus! {
 
@@ -176,7 +199,7 @@ pub proof fn lemma_printed(s: Hunted, v: Value)
 }
 
 /// What the cast to a text gives.
-proof fn lemma_cast_text(e: Env, v: Value)
+pub(super) proof fn lemma_cast_text(e: Env, v: Value)
     ensures
         super::super::meaning::core(e, casting(opentide_semantics::words::Kind::Str), seq![v])
             == match opentide_semantics::json::as_text(one(v)) {
@@ -270,7 +293,7 @@ pub proof fn lemma_like_glob(pattern: Text, text: Text, case: Case)
 }
 
 /// `compare` of two values for equality, where neither is read as something else.
-proof fn lemma_equals(e: Env, own: Map<Text, Text>, case: Case, x: Value, y: Value)
+pub(super) proof fn lemma_equals(e: Env, own: Map<Text, Text>, case: Case, x: Value, y: Value)
     ensures
         ({
             let (a, b) = (one(x), one(y));
@@ -285,7 +308,7 @@ proof fn lemma_equals(e: Env, own: Map<Text, Text>, case: Case, x: Value, y: Val
 }
 
 /// What has the key of nothing, or of the empty list, is that.
-proof fn lemma_keys_apart(case: Case, a: Value, b: Value)
+pub(super) proof fn lemma_keys_apart(case: Case, a: Value, b: Value)
     requires
         a == one(a),
         b == one(b),
@@ -319,7 +342,7 @@ proof fn lemma_keys_apart(case: Case, a: Value, b: Value)
 }
 
 /// A value is never read as a list of one.
-proof fn lemma_not_single(v: Value)
+pub(super) proof fn lemma_not_single(v: Value)
     ensures
         one(v) matches Value::List(items) ==> items.len() != 1,
     decreases v,
@@ -332,6 +355,7 @@ proof fn lemma_not_single(v: Value)
 }
 
 /// The code's test is the meaning's, wherever [`differs`] does not hold.
+#[verifier::spinoff_prover]
 pub proof fn lemma_code_key(
     s: Hunted,
     how: How,
@@ -598,7 +622,7 @@ pub open spec fn is_range(v: Value) -> bool {
 }
 
 /// A text without a character has its place at its end.
-proof fn lemma_place(s: Text, c: char)
+pub(super) proof fn lemma_place(s: Text, c: char)
     ensures
         place(s, c) <= s.len(),
         forall|i: int| 0 <= i < place(s, c) ==> #[trigger] s[i] != c,
@@ -616,7 +640,7 @@ proof fn lemma_place(s: Text, c: char)
 }
 
 /// Where a text of one character is found.
-proof fn lemma_find(s: Text, c: char, from: nat, at: nat)
+pub(super) proof fn lemma_find(s: Text, c: char, from: nat, at: nat)
     requires
         from <= at <= s.len(),
         forall|i: int| from <= i < at ==> #[trigger] s[i] != c,
@@ -642,7 +666,7 @@ proof fn lemma_find(s: Text, c: char, from: nat, at: nat)
 }
 
 /// A network's text parts at its `/` into the address and the prefix; one without it is one part.
-proof fn lemma_split(s: Text)
+pub(super) proof fn lemma_split(s: Text)
     ensures
         ({
             let at = place(s, '/');
@@ -669,7 +693,7 @@ proof fn lemma_split(s: Text)
 }
 
 /// Digits that a short number is are read as that number.
-proof fn lemma_short(s: Text)
+pub(super) proof fn lemma_short(s: Text)
     requires
         short_number(s, 3) == Some(s.len() as nat),
         digits_value(s) <= 128,
@@ -688,12 +712,12 @@ proof fn lemma_short(s: Text)
     }
 }
 
-spec fn unsigned_is(s: Text) -> bool {
+pub(super) closed spec fn unsigned_is(s: Text) -> bool {
     opentide_semantics::text::unsigned(s) == s
 }
 
 /// As many characters as lead a text are digits.
-proof fn lemma_leading_digits(s: Text)
+pub(super) proof fn lemma_leading_digits(s: Text)
     ensures
         forall|i: int| 0 <= i < leading(s) && i < s.len() ==> '0' <= #[trigger] s[i] <= '9',
         leading(s) <= s.len(),
@@ -711,11 +735,11 @@ proof fn lemma_leading_digits(s: Text)
 }
 
 /// Whether a text has no `/`.
-spec fn unslashed(s: Text) -> bool {
+pub(super) closed spec fn unslashed(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != '/'
 }
 
-proof fn lemma_joined_unslashed(parts: Seq<Text>, by: Text)
+pub(super) proof fn lemma_joined_unslashed(parts: Seq<Text>, by: Text)
     requires
         unslashed(by),
         forall|i: int| 0 <= i < parts.len() ==> unslashed(#[trigger] parts[i]),
@@ -746,7 +770,7 @@ proof fn lemma_joined_unslashed(parts: Seq<Text>, by: Text)
     }
 }
 
-proof fn lemma_base_unslashed(n: nat, base: nat)
+pub(super) proof fn lemma_base_unslashed(n: nat, base: nat)
     requires
         2 <= base <= 16,
     ensures
@@ -763,7 +787,7 @@ proof fn lemma_base_unslashed(n: nat, base: nat)
 }
 
 /// An address is written without a `/`.
-proof fn lemma_ip_unslashed(six: bool, n: nat)
+pub(super) proof fn lemma_ip_unslashed(six: bool, n: nat)
     ensures
         place(ip_text(six, n), '/') >= ip_text(six, n).len(),
 {
@@ -833,7 +857,7 @@ pub open spec fn number_of(range: Value) -> Value {
 }
 
 /// The second part of a text that parts into one only is nothing, and so is its number.
-proof fn lemma_one_part(range: Value, text: Text)
+pub(super) proof fn lemma_one_part(range: Value, text: Text)
     requires
         opentide_semantics::json::as_text(range) == Some(text),
         split(text, seq!['/']) == seq![text],
@@ -847,7 +871,7 @@ proof fn lemma_one_part(range: Value, text: Text)
 }
 
 /// `get` of the place 1 of a list.
-proof fn lemma_second(parts: Value)
+pub(super) proof fn lemma_second(parts: Value)
     requires
         parts is List,
     ensures
@@ -892,7 +916,7 @@ pub proof fn lemma_prefix_steps(range: Value)
 }
 
 /// The same of a network that writes its prefix.
-proof fn lemma_prefix_written(text: Text)
+pub(super) proof fn lemma_prefix_written(text: Text)
     requires
         read_network(text) is Some,
         place(text, '/') < text.len(),
@@ -915,7 +939,7 @@ proof fn lemma_prefix_written(text: Text)
 }
 
 /// A text that reads as a small whole number is cast to it.
-proof fn lemma_int_of(n: int, v: Value)
+pub(super) proof fn lemma_int_of(n: int, v: Value)
     requires
         0 <= n <= 128,
         v matches Value::Str(s) && opentide_semantics::text::read_number(s) == Some(Value::Int(n)),

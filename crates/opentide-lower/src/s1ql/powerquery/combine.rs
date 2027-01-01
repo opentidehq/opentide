@@ -3,73 +3,85 @@
 
 use opentide_core::ByteSpan;
 use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::hunt::{Does, Start};
 use opentide_s1ql::reading::Part;
-
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{function, json as formal, module as means};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{self, Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Kind as Type;
+use vstd::prelude::*;
 use crate::form::{
     Agg, Aggregate, Choice, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term, Why, under,
 };
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    self, Reads as _, each, each_pair, lemma_dressed_term, says_plan, says_term, terms_say,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::session::{is_named, refers};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_text_worth, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::ground;
 use crate::words::{
     As, Case, Dir, Elements, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
 };
-
-use super::super::kind::{Kind, kind_of};
-use super::order::{carried_keys, has, numbered};
-use super::rows::named_once;
 use super::{Keys, Known, Making, Refused};
+use super::flows::{carries, hunted, lemma_asked, plain};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    after_knows, commands, flows, goes_on, hunting, knows, makes, names_of, neat, new_table,
+    after_knows, commands, flows, goes_on, has_all, hunting, knows, lemma_placed_flows, makes,
+    names_of, neat, new_table,
 };
 #[cfg(verus_keep_ghost)]
 use super::found_told::{
     found_one, lemma_dataset, lemma_finds, lemma_found_more, lemma_one_found, taken_read,
 };
 #[cfg(verus_keep_ghost)]
-use super::flows::{has_all, hunted};
-#[cfg(verus_keep_ghost)]
-use super::meaning::cell;
-#[cfg(verus_keep_ghost)]
-use super::order_told::lemma_field_read;
-#[cfg(verus_keep_ghost)]
-use super::whole::read_hunt;
-#[cfg(verus_keep_ghost)]
-use crate::made::each_pair;
-#[cfg(verus_keep_ghost)]
-use crate::made::nodes::is_node;
-#[cfg(verus_keep_ghost)]
-use crate::made::{lemma_dressed_term, says_plan, says_term};
-#[cfg(verus_keep_ghost)]
-use crate::session::{is_named, refers};
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::ground;
-#[cfg(verus_keep_ghost)]
-use crate::told::worth;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, one};
-#[cfg(verus_keep_ghost)]
-use super::flows::lemma_placed_flows;
-#[cfg(verus_keep_ghost)]
-use super::meaning::{Flow, is_box};
-#[cfg(verus_keep_ghost)]
-use crate::made::each;
-#[cfg(verus_keep_ghost)]
-use super::whole::{
-    finds, from_box, from_events, from_start, grows, lemma_less, read_branches, read_stage,
-    read_within,
+use super::lookup_arms_told::{
+    lemma_key_anycase, lemma_key_cidr, lemma_key_either, lemma_key_glob, lemma_key_text,
 };
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
+use super::lookup_read_told::{
+    choose_first, lemma_called_worth, lemma_cidr_predicate, lemma_coalesce_comes,
+    lemma_dressed_worth, lemma_exact_reads, lemma_get_comes, lemma_glob_reads, lemma_int_comes,
+    lemma_made_whole, lemma_open_text, lemma_passed_read, lemma_plain_functions, lemma_range_one,
+    lemma_some_one, lemma_split_comes, lemma_text_cast, lemma_truth_one, lemma_whole_predicate,
+    loose_run, op_reads, text_asked,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_s1ql::hunt::{Does, Start};
-use vstd::prelude::*;
+use super::lookup_told::{
+    code_key, is_range, lemma_prefix_steps, lemma_printed, number_of, parts_of, truth,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Flow, cell, is_box, on, second};
+#[cfg(verus_keep_ghost)]
+use super::meaning::combine::{prefix_length, printed, read_as_texts};
+use super::order::{carried_keys, has, numbered};
+#[cfg(verus_keep_ghost)]
+use super::order_told::lemma_field_read;
+use super::rows::named_once;
+#[cfg(verus_keep_ghost)]
+use super::super::calls::{casting, lemma_cast_made};
+use super::super::kind::{Kind, kind_of};
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::case_of;
+#[cfg(verus_keep_ghost)]
+use super::whole::{
+    finds, from_box, from_events, from_start, grows, lemma_less, read_branches, read_hunt,
+    read_stage, read_within,
+};
 
 /// The different values a subquery gives before SentinelOne tests them with a
 /// Bloom filter.
@@ -666,8 +678,16 @@ impl Making<'_, '_> {
 
     /// Whether a row of the table is one for the value, which may be known to be
     /// a text.
-    // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value|
+                #![trigger carries(w, names_of(*self)), here.params.contains_pair(param@, v)]
+                carries(w, names_of(*self)) && plain(here) && here.params.contains_pair(param@, v)
+                    ==> true_when(w, r, here, code_key(hunted(ground(w), hunting(*self)), how,
+                        is_string, case_of(on(hunted(ground(w), hunting(*self)), here.row,
+                        Seq::empty()), false), v, cell(here.row, column@))),
+    )]
     fn key_test(
         &self,
         column: &str,
@@ -676,86 +696,365 @@ impl Making<'_, '_> {
         is_string: bool,
         at: ByteSpan,
     ) -> Predicate {
-        let held = self.term_at(Term::field(column, None), at);
-        let value = self.term_at(Term::param(param), at);
+        let field = Term::field(column, None);
+        proof_decl! { let ghost bare_held = field.formal(); }
+        let held = self.term_at(field, at);
+        let passed = Term::param(param);
+        proof_decl! { let ghost bare_value = passed.formal(); }
+        let value = self.term_at(passed, at);
+        proof_decl! {
+            let ghost (h, v_term, names) = (held, value, names_of(*self));
+            let ghost of = hunting(*self);
+        }
+        proof! {
+            lemma_field_read(h, bare_held, column@);
+            lemma_passed_read(v_term, bare_value, param@);
+        }
         match how {
             How::Exact if is_string => {
-                let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False)
-                    .elements(Elements::Whole);
+                let values = vec![value];
+                proof_decl! { let ghost listed = values@; }
+                let test = Predicate::test(held, Op::Eq(None), values, Truth::False);
+                proof_decl! { let ghost first = test.formal(); }
+                proof! {
+                    assert(made::each(listed)->List_0 =~= seq![v_term.formal()]);
+                }
+                let test = test.elements(Elements::Whole);
                 // Measured and documented: null matches null.
-                self.pred_at(test.both_missing(Truth::True), at)
+                proof_decl! { let ghost whole = test.formal(); }
+                let both = test.both_missing(Truth::True);
+                proof_decl! { let ghost made = both.formal(); }
+                let r = self.pred_at(both, at);
+                proof! {
+                    lemma_key_text(r, first, whole, made, h, v_term, names, of, param@, column@);
+                }
+                r
             }
             How::Exact => {
                 // A table of a CSV file holds texts.
                 let why = self.session.unknown("lookup-key-type");
-                let held_text = Term::call("cast", vec![held.again()]).with("to", "string");
-                let held_text = self.term_at(held_text, at);
-                let value_text = Term::call("cast", vec![value.again()]).with("to", "string");
-                let value_text = self.term_at(value_text, at);
+                let of_held = vec![held.again()];
+                proof_decl! { let ghost held_args = of_held@; }
+                let call = Term::call("cast", of_held);
+                proof_decl! { let ghost call_held = call.formal(); }
+                let made_held = call.with("to", "string");
+                proof_decl! { let ghost bare_held_text = made_held; }
+                proof_decl! { let ghost made_held_json = made_held.formal(); }
+                let held_text = self.term_at(made_held, at);
+                let of_value = vec![value.again()];
+                proof_decl! { let ghost value_args = of_value@; }
+                let call = Term::call("cast", of_value);
+                proof_decl! { let ghost call_value = call.formal(); }
+                let made_value = call.with("to", "string");
+                proof_decl! { let ghost made_value_json = made_value.formal(); }
+                proof_decl! { let ghost bare_value_text = made_value; }
+                let value_text = self.term_at(made_value, at);
+                proof_decl! { let ghost (ht, vt) = (held_text, value_text); }
                 let strict = self.both_or_equal(held, value, at);
                 let loose = self.both_or_equal(held_text, value_text, at);
-                self.pred_at(Predicate::open(&why, strict, loose), at)
+                proof_decl! { let ghost (a, b) = (strict, loose); }
+                let open = Predicate::open(&why, strict, loose);
+                proof_decl! { let ghost made = open.formal(); }
+                let r = self.pred_at(open, at);
+                proof! {
+                    assert forall|w: World| #[trigger] carries(w, names) implies why.name()
+                        == "powerquery"@ + seq![':'] + "lookup-key-type"@ by {
+                        assert((names.given)(ground(w)));
+                    }
+                    lemma_key_either(r, made, why, a, b, h, v_term, ht, vt, bare_held_text,
+                        call_held, held_args, bare_value_text, call_value, value_args, names, of,
+                        param@, column@);
+                }
+                r
             }
             How::Anycase => {
-                let case = self.lower(&[]).folding(false);
-                let test = Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False)
-                    .elements(Elements::Whole);
-                self.number_as_text(test, is_string, at)
+                let lower = self.lower(&[]);
+                let case = lower.folding(false);
+                proof_decl! { let ghost cased = case; }
+                let op = Op::Eq(Some(case));
+                proof_decl! { let ghost o = op; }
+                let values = vec![value];
+                proof_decl! { let ghost listed = values@; }
+                let test = Predicate::test(held, op, values, Truth::False);
+                proof_decl! { let ghost first = test.formal(); }
+                proof! {
+                    assert(made::each(listed)->List_0 =~= seq![v_term.formal()]);
+                }
+                let test = test.elements(Elements::Whole);
+                proof! { lemma_made_whole(test.formal(), h.formal(), o, v_term.formal()); }
+                proof_decl! { let ghost made = test.formal(); }
+                let r = self.number_as_text(test, is_string, at);
+                proof! {
+                    assert forall|w: World, here: Scope, c: means::Choice<Case>|
+                        #![trigger carries(w, names), taken(w.env, c), here.row]
+                        carries(w, names) && plain(here)
+                            && opentide_semantics::form::option::<Case>(cased.formal()) == Some(c)
+                            implies taken(w.env, c)
+                            == case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false)
+                    by {
+                        lemma_asked(lower, of, w, here, Seq::empty());
+                        assert(lower.fits(on(hunted(ground(w), of), here.row, Seq::empty()), w,
+                            here));
+                    }
+                    lemma_key_anycase(r, cased.formal(), o, made, h, v_term, names, of, is_string,
+                        param@, column@);
+                }
+                r
             }
             How::Wildcard => {
                 // The pattern is the table's: `%` and `_`.
                 let why = self.session.unknown("wildcard-key-case");
                 let case = Choice::open(&why, Case::Exact, Case::Ascii);
                 let op = Op::Glob(case, Wildcards::Sql);
-                let test = Predicate::test(value, op, vec![held], Truth::False)
-                    .elements(Elements::Whole);
-                self.number_as_text(test, is_string, at)
+                proof_decl! { let ghost o = op; }
+                let values = vec![held];
+                proof_decl! { let ghost listed = values@; }
+                let test = Predicate::test(value, op, values, Truth::False);
+                proof_decl! { let ghost first = test.formal(); }
+                proof! {
+                    assert(made::each(listed)->List_0 =~= seq![h.formal()]);
+                }
+                let test = test.elements(Elements::Whole);
+                proof! { lemma_made_whole(test.formal(), v_term.formal(), o, h.formal()); }
+                proof_decl! { let ghost made = test.formal(); }
+                let r = self.number_as_text(test, is_string, at);
+                proof! {
+                    assert forall|w: World| #[trigger] carries(w, names) implies why.name()
+                        == "powerquery"@ + seq![':'] + "wildcard-key-case"@ by {
+                        assert((names.given)(ground(w)));
+                    }
+                    lemma_key_glob(r, why, o, made, h, v_term, names, of, is_string, param@,
+                        column@);
+                }
+                r
             }
             How::Cidr => {
-                let test = Predicate::test(value, Op::Cidr, vec![held], Truth::False);
-                self.pred_at(test, at)
+                let values = vec![held];
+                proof_decl! { let ghost listed = values@; }
+                let test = Predicate::test(value, Op::Cidr, values, Truth::False);
+                proof_decl! { let ghost made = test.formal(); }
+                proof! {
+                    assert(made::each(listed)->List_0 =~= seq![h.formal()]);
+                }
+                let r = self.pred_at(test, at);
+                proof! {
+                    lemma_key_cidr(r, made, h, v_term, names, of, is_string, param@, column@);
+                }
+                r
             }
         }
     }
 
-    // unproved(no-decision): it writes the one test of a pair of keys
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, x: Value, y: Value|
+                #![trigger worth(w, held, at, x), worth(w, value, at, y)]
+                worth(w, held, at, x) && worth(w, value, at, y) ==> true_when(w, r, at,
+                    truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, y)),
+    )]
     fn both_or_equal(&self, held: Term, value: Term, at: ByteSpan) -> Predicate {
-        let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False)
-            .elements(Elements::Whole);
-        self.pred_at(test.both_missing(Truth::True), at)
+        proof_decl! { let ghost (h, v) = (held, value); }
+        let values = vec![value];
+        proof_decl! { let ghost listed = values@; }
+        let test = Predicate::test(held, Op::Eq(None), values, Truth::False);
+        proof_decl! { let ghost first = test.formal(); }
+        proof! {
+            assert(made::each(listed)->List_0 =~= seq![v.formal()]);
+        }
+        let test = test.elements(Elements::Whole);
+        proof_decl! { let ghost whole = test.formal(); }
+        let both = test.both_missing(Truth::True);
+        proof_decl! { let ghost made = both.formal(); }
+        let r = self.pred_at(both, at);
+        proof! {
+            assert forall|w: World, at: Scope, x: Value, y: Value|
+                #![trigger worth(w, h, at, x), worth(w, v, at, y)]
+                worth(w, h, at, x) && worth(w, v, at, y) implies true_when(w, r, at,
+                    truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, y))
+            by {
+                lemma_exact_reads(w);
+                lemma_whole_predicate(w, r, first, whole, made, made, h, Op::Eq(None), v, at, x,
+                    y, means::Op::Eq, Case::Exact, false);
+            }
+        }
+        r
     }
 
     /// A test of a key's text, where the event may have a number: whether that
     /// is matched by its digits, or by nothing, no page says. Null matches null.
-    // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value, y: Value,
+                m: means::Op, c: Case|
+                #[trigger] text_asked(w, names_of(*self), test.formal(), of, op, value, at, x, y,
+                    m, c) ==> true_when(w, r, at, truth(w.env, w.module.tokenizers, m, c,
+                    loose_run(w.env, is_string), x, y)),
+    )]
     fn number_as_text(&self, test: Predicate, is_string: bool, at: ByteSpan) -> Predicate {
+        proof_decl! {
+            let ghost whole = test.formal();
+            let ghost names = names_of(*self);
+        }
         let strict = test.both_missing(Truth::True);
+        proof_decl! { let ghost made = strict.formal(); }
         if is_string {
-            return self.pred_at(strict, at);
+            let r = self.pred_at(strict, at);
+            proof! {
+                assert forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value,
+                    y: Value, m: means::Op, c: Case|
+                    #[trigger] text_asked(w, names, whole, of, op, value, at, x, y, m, c)
+                        implies true_when(w, r, at, truth(w.env, w.module.tokenizers, m, c,
+                        loose_run(w.env, is_string), x, y)) by {
+                    let first = choose_first(whole, of.formal(), op, value.formal());
+                    lemma_whole_predicate(w, r, first, whole, made, made, of, op, value, at, x, y,
+                        m, c, false);
+                }
+            }
+            return r;
         }
         let why = self.session.unknown("lookup-key-type");
-        let loose = self.pred_at(strict.again().converted(As::Str), at);
+        let converted = strict.again().converted(As::Str);
+        proof_decl! { let ghost made_loose = converted.formal(); }
+        let loose = self.pred_at(converted, at);
         let strict = self.pred_at(strict, at);
-        self.pred_at(Predicate::open(&why, strict, loose), at)
+        proof_decl! { let ghost (a, b) = (strict, loose); }
+        let open = Predicate::open(&why, strict, loose);
+        proof_decl! { let ghost opened = open.formal(); }
+        let r = self.pred_at(open, at);
+        proof! {
+            assert forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value,
+                y: Value, m: means::Op, c: Case|
+                #[trigger] text_asked(w, names, whole, of, op, value, at, x, y, m, c)
+                    implies true_when(w, r, at, truth(w.env, w.module.tokenizers, m, c,
+                    loose_run(w.env, is_string), x, y)) by {
+                assert((names.given)(ground(w)));
+                let first = choose_first(whole, of.formal(), op, value.formal());
+                lemma_whole_predicate(w, a, first, whole, made, made, of, op, value, at, x, y, m,
+                    c, false);
+                lemma_whole_predicate(w, b, first, whole, made, made_loose, of, op, value, at, x,
+                    y, m, c, true);
+                lemma_open_text(w, r, opened, why, a.formal(), b.formal(), a, b, at,
+                    truth(w.env, w.module.tokenizers, m, c, false, x, y),
+                    truth(w.env, w.module.tokenizers, m, c, true, x, y));
+            }
+        }
+        r
     }
 
     /// The range with the longest prefix comes first. An address without one is a range of
     /// itself alone, which none is narrower than.
-    // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        ensures
+            r.0@.len() == 1,
+            r.0@[0].1.formal() == Dir::Desc.formal(),
+            r.0@[0].2.formal() == Place::Last.formal(),
+            forall|w: World, here: Scope|
+                is_range(value::one(cell(here.row, column@)))
+                    ==> #[trigger] worth(w, r.0@[0].0, here,
+                        Value::Int(prefix_length(cell(here.row, column@)))),
+    )]
     fn longest_prefix(&self, column: &str, at: ByteSpan) -> Order {
-        let range = self.term_at(Term::field(column, None), at);
-        let slash = self.term_at(Term::text("/"), at);
-        let parts = self.term_at(Term::call("split", vec![range, slash]), at);
-        let one = self.term_at(Term::constant(crate::form::Constant::Int(1)), at);
-        let bits = self.term_at(Term::call("get", vec![parts, one]), at);
-        let bits = Term::call("cast", vec![bits]).with("to", "int");
+        let field = Term::field(column, None);
+        proof_decl! { let ghost bare_range = field.formal(); }
+        let range = self.term_at(field, at);
+        let text = Term::text("/");
+        proof_decl! { let ghost bare_slash = text; }
+        let slash = self.term_at(text, at);
+        proof_decl! { let ghost (range_term, slash_term) = (range, slash); }
+        let of = vec![range, slash];
+        proof_decl! { let ghost split_args = of@; }
+        let call = Term::call("split", of);
+        proof_decl! { let ghost split_made = call; }
+        let parts = self.term_at(call, at);
+        let number = Term::constant(crate::form::Constant::Int(1));
+        proof_decl! { let ghost bare_one = number; }
+        let one = self.term_at(number, at);
+        proof_decl! { let ghost (parts_term, one_term) = (parts, one); }
+        let of = vec![parts, one];
+        proof_decl! { let ghost get_args = of@; }
+        let call = Term::call("get", of);
+        proof_decl! { let ghost get_made = call; }
+        let bits = self.term_at(call, at);
+        proof_decl! { let ghost bits_term = bits; }
+        let of = vec![bits];
+        proof_decl! { let ghost int_args = of@; }
+        let call = Term::call("cast", of);
+        proof_decl! { let ghost int_call = call.formal(); }
+        let bits = call.with("to", "int");
+        proof_decl! { let ghost int_made = bits; }
         let bits = self.term_at(bits, at);
-        let all = self.term_at(Term::constant(crate::form::Constant::Int(128)), at);
-        let bits = self.term_at(Term::call("coalesce", vec![bits, all]), at);
-        Order(vec![(bits, Choice::of(Dir::Desc), Choice::of(Place::Last))])
+        let number = Term::constant(crate::form::Constant::Int(128));
+        proof_decl! { let ghost bare_all = number; }
+        let all = self.term_at(number, at);
+        proof_decl! { let ghost (number_term, all_term) = (bits, all); }
+        let of = vec![bits, all];
+        proof_decl! { let ghost last_args = of@; }
+        let call = Term::call("coalesce", of);
+        proof_decl! { let ghost last_made = call; }
+        let bits = self.term_at(call, at);
+        proof_decl! { let ghost last = bits; }
+        let r = Order(vec![(bits, Choice::of(Dir::Desc), Choice::of(Place::Last))]);
+        proof! {
+            lemma_field_read(range_term, bare_range, column@);
+            reveal_strlit("int");
+            assert forall|w: World, here: Scope|
+                is_range(value::one(cell(here.row, column@)))
+                    implies #[trigger] worth(w, last, here,
+                        Value::Int(prefix_length(cell(here.row, column@)))) by {
+                let range = value::one(cell(here.row, column@));
+                lemma_range_one(cell(here.row, column@));
+                assert(worth(w, range_term, here, range));
+                lemma_text_worth(w, bare_slash, here, "/"@);
+                lemma_dressed_worth(w, slash_term, bare_slash, here, Value::Str("/"@));
+                let parts = parts_of(range);
+                assert forall|x: means::Term| #[trigger] says_term(split_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(split_args), xs) && g == means::Function::Split) by {
+                    lemma_plain_functions(made::each(split_args), x->Call_0);
+                }
+                lemma_split_comes(w.env, range);
+                lemma_called_worth(w, parts_term, split_made, split_args, means::Function::Split,
+                    here, seq![range, Value::Str("/"@)], parts);
+                lemma_constant_worth(w, crate::form::Constant::Int(1), bare_one, here);
+                lemma_dressed_worth(w, one_term, bare_one, here, Value::Int(1));
+                assert forall|x: means::Term| #[trigger] says_term(get_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(get_args), xs) && g == means::Function::Get) by {
+                    lemma_plain_functions(made::each(get_args), x->Call_0);
+                }
+                let second_part = function::get(parts, Value::Int(1));
+                lemma_get_comes(w.env, parts);
+                lemma_called_worth(w, bits_term, get_made, get_args, means::Function::Get, here,
+                    seq![parts, Value::Int(1)], second_part);
+                let cast_int = casting(Type::Int);
+                assert forall|x: means::Term| #[trigger] says_term(int_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(int_args), xs) && g == cast_int) by {
+                    Type::Int.lemma_reads();
+                    lemma_cast_made(int_call, int_made.formal(), made::each(int_args), Type::Int,
+                        x);
+                }
+                lemma_int_comes(w.env, second_part);
+                lemma_called_worth(w, number_term, int_made, int_args, cast_int, here,
+                    seq![second_part], number_of(range));
+                lemma_constant_worth(w, crate::form::Constant::Int(128), bare_all, here);
+                lemma_dressed_worth(w, all_term, bare_all, here, Value::Int(128));
+                let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+                assert forall|x: means::Term| #[trigger] says_term(last_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(last_args), xs) && g == coalesce) by {
+                    lemma_plain_functions(made::each(last_args), x->Call_0);
+                }
+                lemma_coalesce_comes(w.env, number_of(range));
+                lemma_prefix_steps(range);
+                lemma_called_worth(w, last, last_made, last_args, coalesce, here,
+                    seq![number_of(range), Value::Int(128)],
+                    Value::Int(prefix_length(cell(here.row, column@))));
+            }
+        }
+        r
     }
 }
 
