@@ -8,7 +8,9 @@
 //! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); `scan` makes one input of each
 //! variable that the query reads and `named_first` changes only the names beside it
 //! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. Whether a `$e`, an `#e` or a
-//! count beside a literal asks for an event is what the meaning says (`lemma_leaf_forces`). The rest of the file is pending #5246.
+//! count beside a literal asks for an event is what the meaning says (`lemma_leaf_forces`). What
+//! `match` lists (`field_paths`) and what the sections behind `condition` name (`variables_shown`)
+//! are said too.
 
 #[cfg(verus_keep_ghost)]
 use super::apart::stands_up;
