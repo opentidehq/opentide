@@ -27,7 +27,8 @@ use super::named::{fresh, gives_many, items_of, made_names, name_by};
 use super::rows::{boxed_table, has_column, names_of, refused, refused_table, set_column};
 #[cfg(verus_keep_ghost)]
 use super::{
-    after, columns_of, count_of, fewer, fitting, on_row, range_type, renamed, search_tag, workspace,
+    after, columns_of, count_of, fewer, fills_rows, fitting, on_row, range_type, renamed,
+    search_tag, workspace,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -386,8 +387,7 @@ pub(in crate::kql) open spec fn shape_source(q: Asked, s: Source) -> Tabled
                 None => None,
             },
         ),
-        Primary::Written(columns, values) => if columns@.len() == 0 || values@.len()
-            % columns@.len() != 0 {
+        Primary::Written(columns, values) => if !fills_rows(columns@, values@.len()) {
             refused_table(shape_of(q, columns_of(columns@), false, Map::empty()))
         } else {
             shape_of(q, columns_of(columns@), false, Map::empty())

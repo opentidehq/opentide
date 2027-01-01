@@ -12,7 +12,7 @@ use super::cut::{any_order, covers_take, keeps_so_many};
 use super::meaning::tables::rows::{
     Rows, events_of, exactly, in_any_order, in_order_of, picks, then,
 };
-use super::meaning::tables::{all_kept, as_kql_has, where_rows, workspace};
+use super::meaning::tables::{all_kept, as_kql_has, where_rows, workspace, workspace_columns};
 use super::meaning::{Asked, Tabled};
 use super::sorted::{
     Each, all_given, alone, by_each, commutes, lemma_in_order, lemma_of_some_order,
@@ -77,7 +77,7 @@ pub(in crate::kql) proof fn lemma_table_mixes(q: Asked, name: Text)
     ensures
         any_order(workspace(q, name)),
 {
-    match (q.catalog)(name) {
+    match workspace_columns(q, name) {
         Some(columns) => {
             let rows = events_of(q.events, name).map_values(
                 |row: Record| as_kql_has(all_kept(q, columns), row),

@@ -156,6 +156,25 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
 
+/// A `datatable` is the rows that it writes, as Kusto takes them: whole rows of columns that each
+/// have a name of their own, or nothing at all. It refuses any other, so that is a box.
+#[test]
+fn a_datatable_is_whole_rows_of_columns_with_a_name_each() {
+    let made = module(r#"datatable(a: string, b: real)["x", 1, "", 2]"#);
+    assert!(made.contains(r#""columns":["a","b"]"#), "{made}");
+    assert!(!made.contains("\"box\""), "{made}");
+    assert!(!module("datatable()[]").contains("\"box\""));
+    assert!(!module("datatable(a: long)[]").contains("\"box\""));
+    for refused in [
+        r#"datatable(a: string, b: long)["x", 1, "y"]"#,
+        r#"datatable(a: string, a: long)["x", 1]"#,
+        "datatable()[1]",
+    ] {
+        let made = module(refused);
+        assert!(made.contains("\"box\":\"datatable\""), "{refused}: {made}");
+    }
+}
+
 /// A `union` is the rows of each of its tables, each text that the query names being "" where
 /// a table has none.
 #[test]
