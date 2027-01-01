@@ -913,9 +913,9 @@ proof fn lemma_next(
             cols_of(from),
             of.stages@[n as int],
         ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int),
-        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int])
-            && !(of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int))
-            && has_no_element(mid) && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
+        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int]) && !(
+        of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int)) && has_no_element(mid)
+            && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
     ensures
         walked(was, of, n + 1, me, to),
 {

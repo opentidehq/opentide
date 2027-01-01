@@ -26,6 +26,10 @@ use opentide_semantics::value::{
 use opentide_semantics::words::Method;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::small_numbers;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::counted_flow::is_ask;
 use super::counted_gives::{lemma_present_bag, lemma_same_items};
 use super::counted_sums::{
@@ -61,7 +65,7 @@ pub(in crate::spl) open spec fn is_shared(cols: Layout, a: Asked) -> bool {
 
 /// Whether there are as few values as a percentile is exact of.
 pub(in crate::spl) open spec fn few_enough(items: Seq<Value>) -> bool {
-    items.len() <= exact_until()
+    items.len() <= exact_until() && small_numbers(items)
 }
 
 /// Whether what an engine estimates of a number is a number, and of nothing nothing.
@@ -88,7 +92,7 @@ pub(in crate::spl) open spec fn as_share(f: Function, a: means::Aggregate) -> bo
 
 /// What a percentile may give of some values, of which there are few enough.
 pub(in crate::spl) open spec fn share_given(f: Function, held: Seq<Value>, v: Value) -> bool {
-    let numbers = numbers_in(held, false);
+    let numbers = numbers_in(held.filter(unblanked()), false);
     if numbers.len() == 0 {
         v is Missing
     } else {
@@ -288,7 +292,11 @@ proof fn lemma_exact_share(
             let v = aggregated(e, a, every, present(every));
             &&& v is Missing || v is Real
             &&& are_bare(present(every)) && numbers_in(present(every), false).to_multiset()
-                == numbers_in(held, false).to_multiset() ==> share_given(f, held, v)
+                == numbers_in(held.filter(unblanked()), false).to_multiset() ==> share_given(
+                f,
+                held,
+                v,
+            )
         }),
 {
     hide(percentile_at);
@@ -318,7 +326,7 @@ proof fn lemma_exact_share(
         reveal(real_value);
         assert(sort_of(out) is Ints || sort_of(out) is Reals);
     }
-    let numbers = numbers_in(held, false);
+    let numbers = numbers_in(held.filter(unblanked()), false);
     if are_bare(read) && numbers_in(read, false).to_multiset() == numbers.to_multiset() {
         lemma_summed_numbers(read);
         lemma_same_items(sums, numbers);
@@ -357,8 +365,11 @@ pub(in crate::spl) proof fn lemma_share(
             let read = present(read_by(table, members, a.each, value));
             &&& are_bare(read)
             &&& are_unclocked(read)
-            &&& numbers_in(read, false) == numbers_in(held, false)
-            &&& read.len() == held.len()
+            &&& few_enough(held) ==> numbers_in(read, false) == numbers_in(
+                held.filter(unblanked()),
+                false,
+            )
+            &&& read.len() <= held.len()
         }),
     ensures
         aggregate(w.env, meant_agg(w, a), table, members, turn, here) matches Ok(v) && {

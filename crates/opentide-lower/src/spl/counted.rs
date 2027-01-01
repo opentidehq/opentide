@@ -63,7 +63,9 @@ use super::beside_seen::is_beside_stage;
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
-use super::counted_amounts::amounts;
+use super::counted_amounts::{amounts, numbers_of};
+#[cfg(verus_keep_ghost)]
+use super::counted_flow::reads_numbered;
 #[cfg(verus_keep_ghost)]
 use super::counted_ends::{
     as_ended, by_time, first_of, has_time, lemma_first_of, lemma_words_ended,
@@ -1144,6 +1146,8 @@ pub(in crate::spl) open spec fn is_made(
     &&& ask.of matches Of::Field(name) ==> t matches Source::Of(t)
         && if super::counted_said::is_raw(ask.function) {
         reads_field(me, from, name, t)
+    } else if ask.function is Percentile {
+        reads_numbered(me, from, name, t)
     } else if super::counted_said::adds(ask.function) {
         reads_numbers(me, from, name, t)
     } else if by_time(ask.function) {
@@ -1446,8 +1450,8 @@ fn aggregate(
             spread(me, ask, name, term, table)
         }
         Word::Share(n) => {
-            let term = amounts(field.term, field.kind);
-            proof! { assert(reads_numbers(*me, *table, of@, term)); }
+            let term = numbers_of(field.term, field.kind);
+            proof! { assert(reads_numbered(*me, *table, of@, term)); }
             share(me, ask, name, term, table, n)
         }
         Word::Earliest | Word::Latest => at_a_time(me, ask, name, field, table),
@@ -1604,7 +1608,7 @@ fn spread(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Ag
     requires
         is_fit(*ask),
         ask.word == Word::Share(n),
-        ask.of matches What::Field(_, of) && reads_numbers(*me, *table, of@, term),
+        ask.of matches What::Field(_, of) && reads_numbered(*me, *table, of@, term),
     ensures
         exists|t: Source| #[trigger] is_made(*me, *table, ask.asked(), name@, t, r),
 )]

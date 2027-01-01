@@ -30,6 +30,10 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
 };
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::small_numbers;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::counted_shares::is_shared;
 use super::counted_spreads::{as_spread, is_spread, lemma_spread};
 use super::counted_sums::{
@@ -408,8 +412,31 @@ pub(in crate::spl) open spec fn reads_amounts(
         }
 }
 
+/// The same of a percentile, which leaves out what has a blank beside it.
+pub(in crate::spl) open spec fn reads_shares(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+) -> bool {
+    forall|row: Record| #[trigger]
+        good(row) ==> {
+            let read = opentide_semantics::function::present(pieces(each, value(row)));
+            let items = values_of(read_of(s, cols, row, ask.of));
+            &&& are_bare(read)
+            &&& are_unclocked(read)
+            &&& read.len() <= items.len()
+            &&& small_numbers(items) ==> numbers_in(read, false) == numbers_in(
+                items.filter(unblanked()),
+                false,
+            )
+        }
+}
+
 /// What is there of two lists.
-proof fn lemma_present_add(a: Seq<Value>, b: Seq<Value>)
+pub(in crate::spl) proof fn lemma_present_add(a: Seq<Value>, b: Seq<Value>)
     ensures
         opentide_semantics::function::present(a + b) == opentide_semantics::function::present(a)
             + opentide_semantics::function::present(b),

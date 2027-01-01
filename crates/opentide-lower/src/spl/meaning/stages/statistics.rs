@@ -458,6 +458,15 @@ pub open spec fn numbers_in(items: Seq<Value>, all: bool) -> Seq<Value> {
     }
 }
 
+/// Whether a value is no text with a blank before or after it, which a percentile and the
+/// median leave out, though `avg` counts it (#6137). Measured, Splunk 10.6.1,
+/// tests/cases/spl.json: "stats: percentiles leave out a number with a blank beside it" (of
+/// `1`, `4`, `x`, ` 9` and `8 `, `perc50` and `median` are of 1 and 4) and "stats: a
+/// percentile is exact of few numbers among many texts".
+pub open spec fn unblanked() -> spec_fn(Value) -> bool {
+    |x: Value| x matches Value::Str(t) ==> tidy(t) == t
+}
+
 /// The texts of some values.
 pub open spec fn texts_in(items: Seq<Value>) -> Seq<Text> {
     items.filter(|x: Value| text_of(x) is Some).map_values(|x: Value| text_of(x)->0)
@@ -825,35 +834,45 @@ pub(in crate::spl) open spec fn gives(
             same_number(v, variance(numbers, over, OfOne::Zero))
         },
         // "`percentile`, linear".
-        Function::Percentile(p) => if numbers.len() == 0 {
-            v is Missing
-        } else if numbers.len() > exact_until() {
-            v is Int || v is Real
-        } else {
-            exists|sorted: Seq<Value>| #[trigger]
-                in_size(numbers, sorted) && same_number(
-                    v,
-                    percentile_at(sorted, fraction(p), Method::Linear),
-                )
+        Function::Percentile(p) => {
+            let numbers = numbers_in(items.filter(unblanked()), all);
+            if numbers.len() == 0 {
+                v is Missing
+            } else if numbers.len() > exact_until() {
+                v is Int || v is Real
+            } else {
+                exists|sorted: Seq<Value>| #[trigger]
+                    in_size(numbers, sorted) && same_number(
+                        v,
+                        percentile_at(sorted, fraction(p), Method::Linear),
+                    )
+            }
         },
         // "the value at the place floor(n·p), from 0, of the sorted ones"; Splunk: of
         // 3000 values it still is.
-        Function::Exact(p) => if numbers.len() == 0 {
-            v is Missing
-        } else {
-            exists|sorted: Seq<Value>| #[trigger]
-                in_size(numbers, sorted) && same_number(
-                    v,
-                    sorted[down(fraction(p).0 * numbers.len(), 100 * fraction(p).1)],
-                )
+        Function::Exact(p) => {
+            let numbers = numbers_in(items.filter(unblanked()), all);
+            if numbers.len() == 0 {
+                v is Missing
+            } else {
+                exists|sorted: Seq<Value>| #[trigger]
+                    in_size(numbers, sorted) && same_number(
+                        v,
+                        sorted[down(fraction(p).0 * numbers.len(), 100 * fraction(p).1)],
+                    )
+            }
         },
-        Function::Median => if numbers.len() == 0 {
-            v is Missing
-        } else if numbers.len() > exact_until() {
-            v is Int || v is Real
-        } else {
-            exists|sorted: Seq<Value>| #[trigger]
-                in_size(numbers, sorted) && middle(items, all, sorted, v)
+        Function::Median => {
+            let read = items.filter(unblanked());
+            let numbers = numbers_in(read, all);
+            if numbers.len() == 0 {
+                v is Missing
+            } else if numbers.len() > exact_until() {
+                v is Int || v is Real
+            } else {
+                exists|sorted: Seq<Value>| #[trigger]
+                    in_size(numbers, sorted) && middle(read, all, sorted, v)
+            }
         },
         Function::Values => is_set(items, v),
         Function::List => is_list(items, v),
