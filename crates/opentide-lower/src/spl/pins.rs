@@ -691,7 +691,12 @@ pub(in crate::spl) proof fn lemma_pinned_flow(
             assert(new(g, made(g, row)) =~= values(g, row));
         }
         assert(keys_known(all, held@, new)) by {
-            lemma_held_keys(all, held@, new);
+            let at = Seq::new(held@.len(), |k: int| order_name(k));
+            assert forall|g: Ground, row: Record| #[trigger]
+                new(g, row) == Seq::new(held@.len(), |k: int| one(cell(row, at[k]))) by {
+                assert(new(g, row) =~= Seq::new(held@.len(), |k: int| one(cell(row, at[k]))));
+            }
+            lemma_held_keys(all, held@, at, new);
         }
         assert(ways(held@) =~= ways(keys@));
         lemma_maps_made(me, from, to, may, terms, set, None, no_names(), values, made);
@@ -723,18 +728,20 @@ pub(in crate::spl) proof fn lemma_pinned_flow(
     }
 }
 
-/// The keys that are kept are known of each row.
-proof fn lemma_held_keys(
+/// Keys that are columns are known of each row.
+pub(in crate::spl) proof fn lemma_held_keys(
     all: crate::told::plans::Names,
     held: Seq<(Term, bool)>,
+    at: Seq<Text>,
     new: spec_fn(Ground, Record) -> Seq<Value>,
 )
     requires
+        at.len() == held.len(),
         forall|k: int|
-            0 <= k < held.len() ==> reads((#[trigger] held[k]).0, order_name(k))
-                && held[k].0.formal() == field_json(order_name(k)),
+            0 <= k < held.len() ==> reads((#[trigger] held[k]).0, at[k]) && held[k].0.formal()
+                == field_json(at[k]),
         forall|g: Ground, row: Record| #[trigger]
-            new(g, row) == Seq::new(held.len(), |k: int| one(cell(row, order_name(k)))),
+            new(g, row) == Seq::new(held.len(), |k: int| one(cell(row, at[k]))),
     ensures
         keys_known(all, held, new),
 {
@@ -745,27 +752,27 @@ proof fn lemma_held_keys(
         here,
         new(ground(w), here.row)[k],
     ) by {
-        lemma_reads_itself(here.row, order_name(k));
-        assert(reads(held[k].0, order_name(k)));
-        assert(worth(w, held[k].0, here, one(column_at(Value::Map(here.row), order_name(k)))));
+        lemma_reads_itself(here.row, at[k]);
+        assert(reads(held[k].0, at[k]));
+        assert(worth(w, held[k].0, here, one(column_at(Value::Map(here.row), at[k]))));
     }
     assert forall|g: Ground, row: Record, k: int|
         is_plain_row(row) && 0 <= k < held.len() implies is_flat(#[trigger] new(g, row)[k]) && one(
         new(g, row)[k],
     ) == new(g, row)[k] by {
-        lemma_reads_itself(row, order_name(k));
-        super::cells::lemma_one_twice(cell(row, order_name(k)));
+        lemma_reads_itself(row, at[k]);
+        super::cells::lemma_one_twice(cell(row, at[k]));
     }
     assert forall|g: Ground, a: Record, b: Record, k: int|
         #![trigger new(g, a)[k], new(g, b)[k]]
         is_plain_row(a) && is_plain_row(b) && 0 <= k < held.len() && (forall|name: Text|
             names_field(held[k].0.formal(), name) ==> #[trigger] column_at(Value::Map(a), name)
                 == column_at(Value::Map(b), name)) implies new(g, a)[k] == new(g, b)[k] by {
-        lemma_reads_itself(a, order_name(k));
-        lemma_reads_itself(b, order_name(k));
-        assert(held[k].0.formal() == field_json(order_name(k)));
-        lemma_field_json(order_name(k));
-        assert(column_at(Value::Map(a), order_name(k)) == column_at(Value::Map(b), order_name(k)));
+        lemma_reads_itself(a, at[k]);
+        lemma_reads_itself(b, at[k]);
+        assert(held[k].0.formal() == field_json(at[k]));
+        lemma_field_json(at[k]);
+        assert(column_at(Value::Map(a), at[k]) == column_at(Value::Map(b), at[k]));
     }
 }
 
@@ -838,7 +845,7 @@ pub(in crate::spl) proof fn lemma_set_row(
     requires
         is_row(g, of, cols, row),
         cols.elements == Map::<Text, Text>::empty(),
-        is_held(column, v),
+        is_held(column, one(v)),
     ensures
         is_row(g, of, set_layout(cols, name, column), with(row, column_of(name), v)),
         row_alike(with(row, column_of(name), v), lines::put(row, column_of(name), v)),
@@ -853,7 +860,7 @@ pub(in crate::spl) proof fn lemma_set_row(
     let (x, y) = (on_row(asks_of(g, of), cols, row), on_row(asks_of(g, of), new, r));
     assert forall|n: Text| #[trigger]
         meaning::read(y, n) == (if n == at {
-            v
+            one(v)
         } else {
             meaning::read(x, n)
         }) && is_flat(meaning::read(y, n)) by {
@@ -908,7 +915,7 @@ pub(in crate::spl) proof fn lemma_set_row(
 }
 
 /// A table with one column written has the rows of the table before, each with what the term is
-/// worth of it.
+/// worth of it. A list of one value stands for the value.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_put_flow(
     me: Lowering,
@@ -934,7 +941,10 @@ pub(in crate::spl) proof fn lemma_put_flow(
                 value(ground(w), here.row),
             ),
         forall|g: Ground, row: Record|
-            is_given(me, from, loosely(may), g, row) ==> is_held(column, #[trigger] value(g, row)),
+            is_given(me, from, loosely(may), g, row) ==> is_held(
+                column,
+                one(#[trigger] value(g, row)),
+            ),
     ensures
         flows(me, to, written(loosely(may), name, column, value)),
 {
