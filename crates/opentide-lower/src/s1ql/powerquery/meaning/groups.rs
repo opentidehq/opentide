@@ -263,9 +263,10 @@ pub open spec fn estimated_at(s: Hunted, site: Site, exact: Value, v: Value) -> 
     v == (s.env.estimates)(site, exact)
 }
 
-/// Whether a value is an estimate of another: what the engine gives at some site.
+/// Whether a value is an estimate of another: what the engine gives at some site, or the value
+/// itself.
 pub open spec fn is_estimate(s: Hunted, exact: Value, v: Value) -> bool {
-    exists|site: Site| #[trigger] estimated_at(s, site, exact, v)
+    v == exact || exists|site: Site| #[trigger] estimated_at(s, site, exact, v)
 }
 
 /// Whether a value is one more than another where a null is counted, and else the other.
@@ -769,11 +770,12 @@ pub open spec fn null_place(s: Hunted) -> Place {
     }
 }
 
-/// What a row of a `group` stands by: "its rows in the order of its by fields".
+/// What a row of a `group` stands by: "its rows in the order of its by fields", each as a read of
+/// its column gives it.
 pub open spec fn group_rank(s: Hunted, by: Seq<Set>, row: Record) -> Seq<Value> {
     Seq::new(
         by.len(),
-        |b: int| super::rows::rank_value(s, kind_of(by[b].value), one(value_at(row, by[b].name@))),
+        |b: int| super::rows::rank_value(s, kind_of(by[b].value), one(cell(row, by[b].name@))),
     )
 }
 

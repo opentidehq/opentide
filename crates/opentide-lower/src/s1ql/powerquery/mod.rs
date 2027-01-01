@@ -3,12 +3,16 @@
 //! expressions are lowered as a rule body's are.
 
 #[cfg(verus_keep_ghost)]
+mod agg_told;
+#[cfg(verus_keep_ghost)]
 mod capture_told;
 mod combine;
 #[cfg(verus_keep_ghost)]
 mod flows;
 #[cfg(verus_keep_ghost)]
 mod found_told;
+#[cfg(verus_keep_ghost)]
+mod group_told;
 mod groups;
 #[cfg(verus_keep_ghost)]
 mod groups_told;

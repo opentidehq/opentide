@@ -25,6 +25,7 @@ use super::flows::{
     given_of, has_all, hunted, lemma_filtered, lemma_flows_at, lemma_made, makes, names_of,
     one_run, plain, put_in_order, puts_beside, rank_of, reads_written, ways_of, windows_read,
 };
+use super::group_told::{group_read, top_read};
 use super::meaning::{
     Flow, Hunted, a_table, all_found, boxed, command, first_rows, is_box, is_nested, of_events, on,
     pipeline, says_how_many, some_values, start,
@@ -68,6 +69,8 @@ pub open spec fn read_stage(of: Stage) -> bool
     &&& match of.does {
         Does::Sort(keys) => forall|i: int|
             0 <= i < keys@.len() ==> reads_written((#[trigger] keys@[i]).0),
+        Does::Group(group) => group_read(group),
+        Does::Top(top) => top_read(top),
         _ => true,
     }
 }
@@ -175,7 +178,8 @@ pub proof fn lemma_stage(
     let does = commands(of, stage, k, l);
     let more = then_stage(may, stage);
     assert forall|w: World| #[trigger] carries(w, names) implies exists|values: Seq<Value>|
-        #[trigger] found_at(w, terms, values) && found(hunted(ground(w), of), values) by {
+     #[trigger]
+        found_at(w, terms, values) && found(hunted(ground(w), of), values) by {
         let values = choose|values: Seq<Value>| #[trigger]
             found_at(w, terms, values) && all_found(hunted(ground(w), of), stage.within@, values);
         assert(found(hunted(ground(w), of), values));
@@ -309,8 +313,9 @@ pub proof fn lemma_events(j: formal::Json, names: Names, of: Hunting, known: Kno
         let f = flow_of(s, known, rows);
         assert(f.ways =~= Seq::empty());
         assert(f.rows =~= of_events(s).rows) by {
-            assert forall|i: int| 0 <= i < f.rows.len() implies #[trigger] f.rows[i]
-                == of_events(s).rows[i] by {
+            assert forall|i: int| 0 <= i < f.rows.len() implies #[trigger] f.rows[i] == of_events(
+                s,
+            ).rows[i] by {
                 assert(f.rows[i].rank =~= Seq::empty());
             }
         }
@@ -349,8 +354,10 @@ pub proof fn lemma_first_filter(
         flows(from, names, of, known, from_events()),
         dressed(to, bare),
         forall|p: means::Plan| #[trigger]
-            says_plan(bare, p) ==> (p matches means::Plan::Filter { input, condition }
-                && says_plan(from, *input) && says(test.formal(), condition)),
+            says_plan(bare, p) ==> (p matches means::Plan::Filter { input, condition } && says_plan(
+                from,
+                *input,
+            ) && says(test.formal(), condition)),
     ensures
         flows(to, names, of, known, from_start(at)),
 {
@@ -358,7 +365,8 @@ pub proof fn lemma_first_filter(
     let found = |s: Hunted, values: Seq<Value>| all_found(s, within, values);
     lemma_filtered(to, bare, from, names, terms, of, test, part, known);
     assert forall|w: World| #[trigger] carries(w, names) implies exists|values: Seq<Value>|
-        #[trigger] found_at(w, terms, values) && found(hunted(ground(w), of), values) by {
+     #[trigger]
+        found_at(w, terms, values) && found(hunted(ground(w), of), values) by {
         let values = choose|values: Seq<Value>| #[trigger]
             found_at(w, terms, values) && all_found(hunted(ground(w), of), within, values);
         assert(found(hunted(ground(w), of), values));
@@ -434,7 +442,8 @@ pub proof fn lemma_first_thousand(
     let may = from_run(hunt, hunt.stages@.len());
     lemma_limit(to, wide, from, names, Seq::empty(), of, k, l, Some(1_000u32), 1_000);
     assert forall|w: World| #[trigger] carries(w, names) implies exists|values: Seq<Value>|
-        #[trigger] found_at(w, Seq::empty(), values) && any(hunted(ground(w), of), values) by {
+     #[trigger]
+        found_at(w, Seq::empty(), values) && any(hunted(ground(w), of), values) by {
         assert(found_at(w, Seq::empty(), Seq::empty()));
         assert(any(hunted(ground(w), of), Seq::empty()));
     }
@@ -460,19 +469,7 @@ pub proof fn lemma_first_thousand(
         assert(first_rows(all, 1_000, after));
         assert(a_table(all));
     }
-    lemma_made(
-        to,
-        from,
-        names,
-        of,
-        Seq::empty(),
-        does,
-        k,
-        l,
-        may,
-        from_query(hunt, false),
-        any,
-    );
+    lemma_made(to, from, names, of, Seq::empty(), does, k, l, may, from_query(hunt, false), any);
 }
 
 /// A query that says how many rows it gives, or of which all are asked, gives all of them.
@@ -570,11 +567,7 @@ pub open spec fn runs(w: World) -> bool {
 
 /// A module of the plans of a session and the one it ends with has each of them, and a run of
 /// it may follow as many references.
-proof fn lemma_has_each(
-    m: means::Module,
-    named: Seq<(Text, formal::Json)>,
-    main: formal::Json,
-)
+proof fn lemma_has_each(m: means::Module, named: Seq<(Text, formal::Json)>, main: formal::Json)
     requires
         sole(named),
         module_says(m, named.push(("main"@, main))),
@@ -617,9 +610,8 @@ proof fn lemma_has_each(
     }
     names.unique_seq_to_set();
     assert(names.to_set().subset_of(m.plans.dom())) by {
-        assert forall|name: Text| #[trigger] names.to_set().contains(name) implies m.plans.dom().contains(
-            name,
-        ) by {
+        assert forall|name: Text| #[trigger]
+            names.to_set().contains(name) implies m.plans.dom().contains(name) by {
             let i = choose|i: int| 0 <= i < names.len() && names[i] == name;
             assert(m.plans.contains_key(named[i].0));
         }
