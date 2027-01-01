@@ -57,7 +57,6 @@ use super::entire::{all_alone, are_groups_of};
 use super::exists::denies_none;
 use super::fits::{input_grows, result_column, widens};
 use super::group_row::{in_turn, lemma_before_on, lemma_steps_before};
-use super::headed::names_stand_apart;
 use super::joins::events_at;
 use super::kept_once::are_kept_ids;
 use super::lines::are_lines;
@@ -72,7 +71,7 @@ use super::query::{Read, assembled, assembled_by, is_read, read_by};
 use super::read_vars::lists_plain;
 use super::ruled::{
     is_asked, is_asked_all, is_fed_all_so, is_fed_so, lemma_asked_groups, lemma_rule_events,
-    lemma_rule_gives, plan_asked, query_asked,
+    lemma_rule_gives,
 };
 use super::started::{
     asks_each, is_new, joins_some, lemma_groups, lemma_names_read, lemma_starts, names_apart,
@@ -82,8 +81,7 @@ use super::steps::{is_over, is_step, map_members, texts_of};
 use super::stood::{plain_lines, plain_query};
 use super::tail::After;
 use super::tied::lemma_query_made;
-use super::totalled::totals_alone;
-use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values, taken_by};
+use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
 use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use super::{Ctx, Lowering};
 use crate::made::says_plan;
@@ -97,9 +95,28 @@ verus! {
 /// by `are_lines`.
 pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
     &&& plain_rule(ctx)
+    &&& plain_query(ctx)
     &&& first_is_free(ctx)
     &&& aggregates_alone(ctx.query)
-    &&& query_asked(ctx, asked)
+    &&& may_lack(ctx.query) == Set::<Text>::empty()
+    &&& asks_each(ctx.query)
+    &&& groups_read(ctx.query).len() == 0
+    &&& ordinary_lines(ctx.query)
+    &&& starts_plainly(ctx.query)
+    &&& joins_some(ctx.query)
+    &&& names_plain(ctx.query)
+    &&& lists_plain(ctx.query)
+    &&& names_apart(ctx.query)
+    &&& zeros_plain(ctx)
+    &&& values_plain(ctx)
+    &&& lines_covered(ctx.query.condition@)
+    &&& window_of(ctx.query) == Some(asked)
+    &&& asked.kind is Tumbling || asked.kind is Hop
+    &&& asked.seconds matches Some(n) && n > 0
+    &&& asked.kind is Tumbling ==> denies_none(ctx.query)
+    &&& match_by(ctx.query).len() > 0
+    &&& match_by(ctx.query)[0].is is Variable
+    &&& spans_of(ctx, asked).len() > 0
 }
 
 /// What is asked of the lowering that `assemble` leaves, where the code is not proved: its inputs
@@ -131,16 +148,10 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 ///
 /// Not all of it is of the source: it asks `fits::comes_from` (in `fed::source_stored`), that the
 /// lowering took the source that the meaning gives a variable, `aboved::own_columns`, that no column
-/// of an input has a name that the lowering gives one of its own, and
-/// `ordinary::lines_ready` (in `ruled::inputs_stored`), which is of what the lowering reads of the
-/// lines. Of the aggregates it asks that their arguments can be asked of the events of each joined
-/// row, and that what stands above the `group` can be asked of each group
-/// (`ruled::groups_all_asked`): that the aggregates read what the pages read is proved, and no part
-/// of it. It asks too that no number of the query is too large for a module
-/// (`aboved::none_too_large`).
-/// `ordinary::lemma_lines_ready` proves `lines_ready` for lines that compare a plain field with a
-/// literal (no `nocase`, no key), and `or` and `not` of such; for the other kinds of line it is
-/// assumed.
+/// of an input has a name that the lowering gives one of its own, and `ordinary::lines_ready` (in
+/// `ruled::inputs_stored`), which is of what the lowering reads of the lines. `ordinary::lemma_lines_ready` proves that for
+/// lines that compare a plain field with a literal (no `nocase`, no key), and `or` and `not` of
+/// such; for the other kinds of line it is assumed.
 pub(super) open spec fn source_feeds<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     end: Lowering<'a, 's>,
@@ -237,8 +248,6 @@ proof fn lemma_left<'a, 's, 'p>(
         !says_values(of.l, ctx.query),
         reads_as(made.last, end),
         names_read(end, ctx.query),
-        made.grouped,
-        of.tail.len() == 0,
 {
     let query = ctx.query;
     let n = query.outcome@.len() as int;
@@ -289,14 +298,7 @@ proof fn lemma_left<'a, 's, 'p>(
 /// A plan that takes no column away at its end is of a `condition` that counts nothing.
 proof fn lemma_counts_none(of: Whole, made: Made, j: formal::Json)
     requires
-        is_whole(
-            of,
-            j,
-            taken_by(made.grouped, made.keys),
-            made.window,
-            made.outcomes,
-            made.filters,
-        ),
+        is_whole(of, j, Some(made.keys), made.window, made.outcomes, made.filters),
         of.tail.len() == 0,
         !drops_last(j),
     ensures
@@ -343,98 +345,6 @@ pub(super) open spec fn fails_below<'a, 's, 'p>(
         assembled_by(before, end, of, made, j, query, read) && below_fails(of, w, at, q, s)
 }
 
-/// What `assembled_by` and `source_feeds` say of what the plan was made of.
-#[verifier::spinoff_prover]
-proof fn lemma_plan_made<'a, 's, 'p>(
-    before: Lowering<'a, 's>,
-    end: Lowering<'a, 's>,
-    of: Whole<'a, 's>,
-    made: Made<'a, 's>,
-    j: formal::Json,
-    ctx: Pages,
-    asked: Matched,
-    read: Read<'p>,
-    w: World,
-    at: Scope,
-)
-    requires
-        assembled_by(before, end, of, made, j, ctx.query, read),
-        source_feeds(before, end, j, ctx, asked, w, at),
-        made.grouped,
-        of.tail.len() == 0,
-        !drops_last(j),
-    ensures
-        super::whole::is_plan_of(of, made, j, ctx.query),
-        super::query::has_joins(before, of, made, ctx.query, read),
-        of.counted.len() == 0,
-        is_fed_so(of, made, ctx, asked, w, at),
-{
-    hide(is_fed_so);
-    hide(super::query::has_joins);
-    assert(of.counted.len() == 0) by {
-        lemma_counts_none(of, made, j);
-    }
-}
-
-/// What is asked of a plan, of its parts.
-#[verifier::spinoff_prover]
-proof fn lemma_plan_asked<'a, 's, 'p>(
-    before: Lowering<'a, 's>,
-    of: Whole<'a, 's>,
-    made: Made<'a, 's>,
-    j: formal::Json,
-    query: Query,
-    read: Read<'p>,
-)
-    requires
-        super::whole::is_plan_of(of, made, j, query),
-        super::query::has_joins(before, of, made, query, read),
-        of.counted.len() == 0,
-        are_lines(made.first, query.outcome@, true),
-        timed_unsplit(made.first),
-        !says_values(of.l, query),
-    ensures
-        plan_asked(before, of, made, j, query, read),
-{
-    hide(super::whole::is_plan_of);
-    hide(super::query::has_joins);
-    hide(are_lines);
-    hide(timed_unsplit);
-    hide(says_values);
-}
-
-/// Such a rule is one that `ruled::is_asked` is of.
-#[verifier::spinoff_prover]
-proof fn lemma_asked<'a, 's, 'p>(
-    before: Lowering<'a, 's>,
-    of: Whole<'a, 's>,
-    made: Made<'a, 's>,
-    j: formal::Json,
-    ctx: Pages,
-    read: Read<'p>,
-    asked: Matched,
-    w: World,
-    at: Scope,
-)
-    requires
-        plan_asked(before, of, made, j, ctx.query, read),
-        query_asked(ctx, asked),
-        is_new(before),
-        zeros_typed(ctx),
-        values_typed(ctx),
-        w.env == ctx.base.env,
-        is_fed_so(of, made, ctx, asked, w, at),
-    ensures
-        is_asked(before, of, made, j, ctx, read, asked, w, at),
-{
-    hide(plan_asked);
-    hide(query_asked);
-    hide(is_new);
-    hide(zeros_typed);
-    hide(values_typed);
-    hide(is_fed_so);
-}
-
 /// The plan that `assemble` returns for an ordinary rule with a window, where it is no box, gives
 /// rows that the meaning allows (`allowed::rows_allowed`), if it has a table.
 #[verifier::spinoff_prover]
@@ -473,19 +383,13 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
         // The plan fails only where the rows that it reads do.
         table(w, p, at) is Err ==> fails_below(before, end, j, ctx.query, w, at),
 {
-    hide(is_asked);
-    hide(names_stand_apart);
-    hide(totals_alone);
-    hide(source_feeds);
-    hide(zeros_plain);
-    hide(values_plain);
     let (of, made, read) = choose|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
         assembled_by(before, end, of, made, j, ctx.query, read);
     lemma_left(before, end, of, made, j, ctx, asked, read);
-    lemma_plan_made(before, end, of, made, j, ctx, asked, read, w, at);
-    lemma_plan_asked(before, of, made, j, ctx.query, read);
-    lemma_asked(before, of, made, j, ctx, read, asked, w, at);
+    assert(is_fed_so(of, made, ctx, asked, w, at));
+    assert(is_asked(before, of, made, j, ctx, read, asked, w, at));
     lemma_asked_groups(before, of, made, j, ctx, read, asked, w, at);
+    lemma_counts_none(of, made, j);
     let (q, s) = lemma_rule_gives(before, of, made, j, ctx, read, asked, w, at, p);
     if let Ok(out) = table(w, p, at) {
         assert(table(w, q, s) is Ok);

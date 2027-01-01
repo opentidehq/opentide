@@ -134,11 +134,6 @@ pub(super) open spec fn names_field(query: Query, v: Text) -> bool {
         )
 }
 
-/// Whether the names that a lowering has for `outcome` are those that its lines assign.
-pub(super) open spec fn outcomes_said(l: Lowering, query: Query) -> bool {
-    forall|v: Text| #[trigger] l.outcomes.has(v) ==> lines_assign(query.outcome@, v)
-}
-
 /// What the lowering groups by is what `match` lists: each placeholder of it, and what else under
 /// the name of one of its fields.
 pub(super) open spec fn keys_said(l: Lowering, query: Query) -> bool {
@@ -693,7 +688,6 @@ pub(super) open spec fn groups_first(
     grouped: bool,
 ) -> bool {
     &&& names.len() > 0 && query.matched@.len() > 0 ==> grouped
-    &&& after.rows == !grouped
     &&& rest.window matches Some(w) ==> query.matched@.len() > 0 && (
     query.matched@[0].window matches Some(asked) && asked.seconds == Some(w.seconds) && w.seconds
         > 0 && same_kind(w.kind, asked.kind))
@@ -975,7 +969,6 @@ pub(super) proof fn lemma_names_read(
     ensures
         names_read(after, query),
         keys_said(after, query),
-        outcomes_said(after, query),
 {
     hide(are_sorted);
     hide(covered);

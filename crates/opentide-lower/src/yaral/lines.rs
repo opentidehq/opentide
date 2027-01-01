@@ -35,7 +35,7 @@ use super::meaning::value_in as meant;
 #[cfg(verus_keep_ghost)]
 use super::needs::reads_every;
 #[cfg(verus_keep_ghost)]
-use super::parts::{preorder, values_of};
+use super::parts::values_of;
 #[cfg(verus_keep_ghost)]
 use super::query::Outcomes;
 #[cfg(verus_keep_ghost)]
@@ -73,11 +73,6 @@ pub(super) open spec fn assigned(line: Line) -> Option<(Text, Part)> {
 /// Whether an expression is one call of an aggregate.
 pub(super) open spec fn is_bare(of: Part) -> bool {
     of.is matches Kind::Call(call) && is_aggregate(call.name@)
-}
-
-/// Whether an aggregate is called anywhere in an expression.
-pub(super) open spec fn totals_somewhere(of: Part) -> bool {
-    exists|k: int| 0 <= k < preorder(of).len() && is_bare(#[trigger] preorder(of)[k])
 }
 
 /// Whether the expression of a line is one that is proved: an aggregate of one argument alone,
@@ -153,7 +148,6 @@ pub(super) open spec fn adds(
         &&& now.rows == had.rows
         &&& had.aggregates.len() <= now.aggregates.len()
         &&& now.aggregates.take(had.aggregates.len() as int) == had.aggregates
-        &&& !totals_somewhere(of) ==> now.aggregates == had.aggregates
         &&& adds_value(was, mid, had.after, now.after, name, of, Ctx::Grouped)
     } else {
         true

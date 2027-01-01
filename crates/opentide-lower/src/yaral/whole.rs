@@ -263,8 +263,6 @@ pub(super) open spec fn is_joined_up(
     &&& zeros_put(l, query, events, join.last)
     &&& grows(l, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
-    &&& of.counts.len() == join.l.counts@.len()
-    &&& grouped ==> of.counted.len() == of.counts.len()
     &&& of.tail.len() == 0
     &&& join.chain.len() == l.inputs@.len()
     &&& forall|a: int|
