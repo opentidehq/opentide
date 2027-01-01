@@ -89,6 +89,9 @@ pub struct Case {
     /// digits away. A case that has it and does not need it fails.
     #[serde(default)]
     pub last_digits: bool,
+    /// The issue that lists this case as a known difference: the vendor gives the `rows`,
+    /// and the module something else. A case that has it and does not need it fails.
+    known_difference: Option<String>,
     /// Whether its module is left out of the snapshot: where cases are many, a few
     /// show what the modules are like, and the rows hold the others.
     #[serde(default)]
@@ -112,6 +115,17 @@ fn read_cases(language: &str) -> Vec<Case> {
         assert!(
             !case.source.is_empty() && (page || !matches!(case.says, Says::Documented)),
             "{}: what is documented has its page, and every case a source",
+            case.name
+        );
+        assert!(
+            (case.known_difference.as_ref())
+                .is_none_or(|issue| issue.starts_with("https://github.com/opentidehq/")),
+            "{}: a known difference names its issue",
+            case.name
+        );
+        assert!(
+            case.known_difference.is_none() || case.rows.is_some(),
+            "{}: a known difference has the rows that the vendor gives",
             case.name
         );
         let ends = [case.ids.is_some(), case.rows.is_some(), case.stops];
@@ -223,6 +237,7 @@ fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<Strin
                 "any_order": case.any_order,
                 "last_digits": case.last_digits,
                 "stops": case.stops,
+                "known_difference": case.known_difference.is_some(),
             })
         })
         .collect();

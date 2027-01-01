@@ -8,6 +8,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use opentide_semantics::env::{Fate, Scope, Stop, as_map};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table, term};
@@ -720,7 +721,7 @@ pub(in crate::kql) open spec fn is_renamed(from: Table, to: Table, of: Pairs) ->
     &&& to.open == from.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
-    &&& from.split@.len() == 0 ==> to.split@.len() == 0
+    &&& typed_split(from.split@) ==> typed_split(to.split@)
     &&& exists|set: Seq<(String, Term)>, drop: Seq<String>|
         #![trigger sets_names(set, of), goes(drop, of)]
         sets_names(set, of) && goes(drop, of) && is_node(

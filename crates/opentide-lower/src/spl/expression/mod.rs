@@ -4,7 +4,7 @@
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
 
-mod addresses;
+pub(in crate::spl) mod addresses;
 mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;

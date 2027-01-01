@@ -21,16 +21,23 @@ mod assigned;
 mod cells;
 mod columns;
 mod compared;
+mod converted;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
+#[cfg(verus_keep_ghost)]
+mod covers_order;
 mod cuts;
+mod deduped;
 mod expression;
 mod extracted;
 #[cfg(verus_keep_ghost)]
 mod extracted_said;
 mod filled;
 #[cfg(verus_keep_ghost)]
+mod firsts;
+#[cfg(verus_keep_ghost)]
 mod flows;
+mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod kept;
@@ -49,10 +56,12 @@ mod refusals;
 mod refused;
 mod regexed;
 mod renamed;
+mod revalued;
 mod search;
 mod searched;
 #[cfg(verus_keep_ghost)]
 mod sets;
+mod sorted;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;
@@ -61,6 +70,7 @@ mod table;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
+mod turned;
 mod window;
 #[cfg(verus_keep_ghost)]
 mod windowed;
