@@ -28,8 +28,8 @@ use super::super::super::flow::folds_list::{
     said_by, shown, shown_all, stands, typed,
 };
 use super::super::super::flow::folds_noughts::{
-    lemma_folded_dressed, lemma_folded_mapped, lemma_grouped_columns, lemma_shown_of_none, no_sum,
-    of_grouped,
+    lemma_folded_dressed, lemma_folded_mapped, lemma_grouped_columns, lemma_shown_of_none,
+    noughted, of_grouped,
 };
 use super::super::super::flow::layouts::{lemma_last, sets_in};
 use super::super::super::flow::maps::{
@@ -472,13 +472,12 @@ proof fn lemma_joined_said(
     limit: nat,
 )
     requires
-        no_sum(worths),
         0 <= c < names.len(),
         names[c] == field,
         under == names.update(c, scratch),
         worths.len() == names.len(),
         worths[c] == Worth::Collected(field, limit, separator),
-        forall|i: int| 0 <= i < names.len() && i != c ==> !((#[trigger] worths[i]) is Count),
+        forall|i: int| 0 <= i < names.len() && i != c ==> !noughted(#[trigger] worths[i]),
         said.len() == names.len(),
         said[c] == says_texts(field, limit),
         forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
@@ -491,7 +490,6 @@ proof fn lemma_joined_said(
                 row,
             ) ==> listed_said(names, worths)(g, read, row),
 {
-    reveal(no_sum);
     assert(under.update(c, field) =~= names);
     assert forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
         #![trigger said_hold(said, g.env, read, values), listed_said(names, worths)(g, read, row)]
@@ -557,7 +555,6 @@ pub(super) proof fn lemma_joined_for_alone(
                 row,
             ) ==> listed_said(names, seq![w])(g, read, row),
 {
-    reveal(no_sum);
     assert(under =~= names.update(0, scratch));
     lemma_joined_said(
         names,
@@ -592,7 +589,6 @@ pub(super) proof fn lemma_joined_for_counted(
     limit: nat,
 )
     requires
-        no_sum(worths),
         0 <= c < names.len(),
         names[c] == field,
         under == names.update(c, scratch).push(rows),
@@ -684,7 +680,6 @@ pub(super) proof fn lemma_collected_list_flows(
     limit: nat,
 )
     requires
-        no_sum(worths),
         folded(node, plans, s, may, |e: Env| true, grouped_row(columns_named(under), said)),
         forall|p: means::Plan| #[trigger] says_plan(placed, p) ==> says_plan(node, p),
         is_node(mapped, "map"@, seq![("input"@, placed), ("set"@, each_pair(set))]),
@@ -706,7 +701,7 @@ pub(super) proof fn lemma_collected_list_flows(
         !names.contains(scratch),
         worths.len() == names.len(),
         worths[c] == Worth::Collected(field, limit, separator),
-        forall|i: int| 0 <= i < names.len() && i != c ==> !((#[trigger] worths[i]) is Count),
+        forall|i: int| 0 <= i < names.len() && i != c ==> !noughted(#[trigger] worths[i]),
         said.len() == names.len(),
         said[c] == says_texts(field, limit),
         forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
