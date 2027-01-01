@@ -21517,6 +21517,41 @@
   }
  },
  {
+  "name": "selectLast of several fields beside a count takes each field from the latest event that has it",
+  "query": "groupBy(u, function=[count(), selectLast([n, h])])",
+  "covers": [
+   "function::count",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "u": "a",
+     "h": "new"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "u": "a",
+     "n": "old",
+     "h": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2,
+    "n": "old",
+    "h": "new"
+   }
+  ]
+ },
+ {
   "name": "selectLast goes by the time the query set",
   "query": "@timestamp := n | selectLast([h])",
   "covers": [
