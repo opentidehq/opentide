@@ -1350,6 +1350,14 @@ proof fn lemma_begins_let(
     }
 }
 
+/// The `let` that a name stands for.
+spec fn let_of(n: Name) -> Let {
+    match n.stands {
+        Stands::Let(one) => *one,
+        _ => arbitrary(),
+    }
+}
+
 /// A pipeline that begins with a table of a `let`, or with a pipeline in parentheses.
 pub(in crate::kql) proof fn lemma_begins(k: Kql, after: Kql, r: Table, of: Source)
     requires
@@ -1368,7 +1376,7 @@ pub(in crate::kql) proof fn lemma_begins(k: Kql, after: Kql, r: Table, of: Sourc
         Primary::Named(n) => {
             if let Stands::Let(one) = n.stands {
                 if let Of::Table(value) = one.of {
-                    lemma_begins_let(k, after, r, of, n, *one, value);
+                    lemma_begins_let(k, after, r, of, n, let_of(n), value);
                 }
             }
         },

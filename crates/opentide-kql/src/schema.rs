@@ -499,32 +499,44 @@ impl Schema {
     /// first of `Name1`, `Name2`, ... that neither side has and none got before.
     /// The right side's own `Name1` counts also where it comes later or is left out.
     fn push_right(&mut self, right: &Self, left_out: &HashSet<String>) {
-        let names = |of: &Self| of.columns.iter().map(|c| c.name.clone()).collect();
-        let left: HashSet<String> = names(self);
-        let mut taken: HashSet<String> = names(right);
-        taken.extend(left.iter().cloned());
-        let mut next: HashMap<String, usize> = HashMap::new();
+        fn names(of: &Schema) -> HashSet<&str> {
+            of.columns.iter().map(|c| c.name.as_str()).collect()
+        }
+        let left = names(self);
+        // Most joins repeat few names: the right side's are read at the first one.
+        let mut of_right: Option<HashSet<&str>> = None;
+        let mut made: HashSet<String> = HashSet::default();
+        let mut next: HashMap<&str, usize> = HashMap::default();
+        let mut added = Vec::with_capacity(right.columns.len());
         for column in right.columns.iter() {
             if left_out.contains(&column.name) {
                 continue;
             }
-            let mut column = Arc::clone(column);
+            let mut column_added = Arc::clone(column);
             #[cfg(test)]
             tests::count_name_compared();
-            if left.contains(&column.name) {
-                let column = Arc::make_mut(&mut column);
-                let base = std::mem::take(&mut column.name);
-                let n = next.entry(base.clone()).or_insert(1);
-                while taken.contains(&format!("{base}{n}")) {
+            if left.contains(column.name.as_str()) {
+                let of_right = of_right.get_or_insert_with(|| names(right));
+                let n = next.entry(&column.name).or_insert(1);
+                let mut name = format!("{}{n}", column.name);
+                while left.contains(name.as_str())
+                    || of_right.contains(name.as_str())
+                    || made.contains(&name)
+                {
                     #[cfg(test)]
                     tests::count_name_compared();
                     *n += 1;
+                    name = format!("{}{n}", column.name);
                 }
-                column.name = format!("{base}{n}");
-                taken.insert(column.name.clone());
+                made.insert(name.clone());
+                Arc::make_mut(&mut column_added).name = name;
             }
+            added.push(column_added);
+        }
+        let columns = Arc::make_mut(&mut self.columns);
+        for column in added {
             self.removed.remove(&column.name);
-            Arc::make_mut(&mut self.columns).push(column);
+            columns.push(column);
         }
     }
 
