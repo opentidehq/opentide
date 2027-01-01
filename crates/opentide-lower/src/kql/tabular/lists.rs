@@ -330,8 +330,8 @@ fn planned(
     plan
 }
 
-/// Whether the number of an element is under a limit. What no list was in is one row, with no
-/// number, and stays.
+/// Whether the number of an element is under a limit. A row that no list gave an element has the
+/// number 0, so it stays unless the limit is 0.
 #[verus_spec(r =>
     ensures
         asks_before(r, index@, most as i64),

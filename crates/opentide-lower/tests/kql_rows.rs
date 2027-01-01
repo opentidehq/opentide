@@ -506,9 +506,14 @@ fn an_expand_reads_every_list_before_it_types_one() {
     let made = module(
         "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\")",
     );
-    let (_, before) = made.split_once("[[\"list::2\",").expect("the second list");
-    let (list, _) = before.split_once("]]").expect("the end of the list");
-    assert!(list.contains("\"box\":\"tostring\""), "{made}");
+    let applied = module(
+        "SigninLogs | mv-apply ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\") on (project b)",
+    );
+    for made in [made, applied] {
+        let (_, before) = made.split_once("\"list::2\",").expect("the second list");
+        let (list, _) = before.split_once("]]").expect("the end of the list");
+        assert!(list.contains("\"box\":\"tostring\""), "{made}");
+    }
 }
 
 /// A list that the query computes has a column of its own until its elements are out. One that

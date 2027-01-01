@@ -67,7 +67,15 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
                     _ => true,
                 }
         },
-        Says::Dynamic(_) => false,
+        Says::Dynamic(_)
+        | Says::Literal(_)
+        | Says::All(_)
+        | Says::Any(_)
+        | Says::Not(_)
+        | Says::Compare(..)
+        | Says::Between(..)
+        | Says::Chain(..)
+        | Says::Minus(_) => false,
         _ => true,
     }
 }
@@ -1408,7 +1416,9 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 
 // ------------------------------------------------------------------ that it covers something
 /// A `dynamic([…])` with a name is covered, over any table that has no `string` column of which
-/// the query asks and no column of the lowering's own.
+/// the query asks and no column of the lowering's own. No proof says so yet of what is asked
+/// where there are several lists, a type or a limit: that a `split` of a text is never a stop,
+/// and that the conversion of an element may always come to a value.
 proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     requires
         !x.copied && !x.as_arrays && x.limit is None && x.index is None,

@@ -115,7 +115,7 @@ impl Kql<'_> {
                     Term::field(name, None),
                     crate::form::Op::Lt,
                     vec![Term::constant(Constant::Int(most))],
-                    // What no list was in is one row.
+                    // What no list gave an element is one row, with the number 0.
                     crate::words::Truth::True,
                 )),
                 _ => plan,
