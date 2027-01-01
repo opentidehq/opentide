@@ -20,7 +20,7 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Stats};
 use opentide_esql::reading::{Expr, Field, Says, Title};
-use opentide_mir::Kind as Is;
+use opentide_mir::{Kind as Is, Value as Read, read_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
@@ -45,7 +45,7 @@ use super::expr::{Lower, Rank, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     cols_of, column_in, const_of, extends, fits_64, gives_expr, int_of, keeps, mapping_of, proved,
-    said_single, truth_of, typed,
+    said_single, truth_of, typed, whole_literal,
 };
 #[cfg(verus_keep_ghost)]
 use super::keyed_proof::own_key;
@@ -65,8 +65,9 @@ use super::stats_proof::ends::{
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, flags, gathers, given_type,
-    is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name, ranks,
-    reads_one, shown, stats_ready, stats_row_ok, type_added, type_ranked, value_of, varies,
+    is_percent, is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name,
+    p_of, ranks, reads_one, shown, splits, stats_ready, stats_row_ok, type_added, type_ranked,
+    value_of, varies,
 };
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_two_to;
@@ -103,7 +104,7 @@ use crate::told::{
     lemma_constant_worth, lemma_each, lemma_plain_gives, lemma_tests_tell, one_meets,
     plain as plain_test, tests, usual,
 };
-use crate::words::{Dir, OfOne, Over, Place};
+use crate::words::{Dir, Method, OfOne, Over, Place};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
@@ -151,7 +152,7 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
         &&& typed(cols, x)
         &&& !(type_of(cols, x) is Vector || type_of(cols, x) is Summary)
         &&& ranks(c) ==> type_ranked(type_of(cols, x))
-        &&& adds(c) || varies(c) ==> type_added(type_of(cols, x))
+        &&& adds(c) || varies(c) || splits(c) ==> type_added(type_of(cols, x))
         &&& named(c) ==> typed(cols, c.args@[1])
     }
 }
@@ -419,6 +420,8 @@ pub(super) open spec fn word_of(c: Call) -> Text {
         "avg"@
     } else if c.name@ == "std_dev"@ {
         "stdev"@
+    } else if c.name@ == "median"@ {
+        "percentile"@
     } else {
         c.name@
     }
@@ -441,7 +444,14 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
         Some(Written::Str("missing"@))
     } else {
         None
-    }) && get(of, "max"@) is None && (word != "distinct"@ ==> get(of, "estimate"@) is None)
+    }) && get(of, "max"@) is None && (word != "distinct"@ && word != "percentile"@ ==> get(
+        of,
+        "estimate"@,
+    ) is None)
+    &&& word == "percentile"@ ==> {
+        &&& get(of, "method"@) == Some(Method::Linear.formal())
+        &&& get(of, "estimate"@) == Some(Written::Object(Seq::empty()))
+    }
     &&& word == "variance"@ || word == "stdev"@ ==> {
         &&& get(of, "over"@) == Some(Over::Population.formal())
         &&& get(of, "one"@) == Some(OfOne::Zero.formal())
@@ -452,7 +462,8 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
 proof fn lemma_written(name: Text, of: Agg)
     requires
         of is Rows || of is Count || of is Min || of is Max || of is Sum || of is Avg
-            || of is Distinct || of is Set || of is List || of is Variance || of is Stdev,
+            || of is Distinct || of is Set || of is List || of is Variance || of is Stdev
+            || of is Percentile,
     ensures
         ({
             let j = aggregate_json(name, of);
@@ -466,7 +477,8 @@ proof fn lemma_written(name: Text, of: Agg)
                 | Agg::Set(x)
                 | Agg::List(x)
                 | Agg::Variance(x, _, _)
-                | Agg::Stdev(x, _, _) => Some(x.formal()),
+                | Agg::Stdev(x, _, _)
+                | Agg::Percentile(x, _, _) => Some(x.formal()),
                 _ => None,
             };
             &&& j is Object
@@ -494,6 +506,8 @@ proof fn lemma_written(name: Text, of: Agg)
                                 "variance"@
                             } else if of is Stdev {
                                 "stdev"@
+                            } else if of is Percentile {
+                                "percentile"@
                             } else {
                                 "count"@
                             },
@@ -501,6 +515,20 @@ proof fn lemma_written(name: Text, of: Agg)
                     )
                 } else if k == "of"@ {
                     x
+                } else if of is Percentile && k == "p"@ {
+                    Some(
+                        match of {
+                            Agg::Percentile(_, p, _) => opentide_mir::json(p),
+                            _ => arbitrary(),
+                        },
+                    )
+                } else if of is Percentile && k == "method"@ {
+                    Some(
+                        match of {
+                            Agg::Percentile(_, _, method) => method.formal(),
+                            _ => arbitrary(),
+                        },
+                    )
                 } else if of is Stdev && k == "over"@ {
                     Some(
                         match of {
@@ -534,7 +562,8 @@ proof fn lemma_written(name: Text, of: Agg)
                 }
         }),
 {
-    letters!["name" "agg" "of" "over" "one" "stdev" "variance"];
+    letters!["name" "agg" "of" "over" "one" "stdev" "variance" "p" "method" "percentile"];
+    assert("p"@.len() == 1 && "method"@.len() == 6 && "p"@[0] == 'p');
     assert("stdev"@.len() == 5 && "variance"@.len() == 8 && "stdev"@[0] == 's');
     assert("over"@.len() == 4 && "over"@[0] == 'o' && "one"@.len() == 3 && "name"@[0] == 'n');
     assert("name"@.len() == 4 && "agg"@.len() == 3 && "of"@.len() == 2);
@@ -547,8 +576,10 @@ proof fn lemma_written(name: Text, of: Agg)
     assert(two.drop_last().drop_last() =~= Seq::<(Text, Written)>::empty());
     if of is Rows {
         assert(all =~= two);
-    } else if of is Variance || of is Stdev {
-        assert(all.len() == 5 && all[2].0 == "of"@ && all[3].0 == "over"@ && all[4].0 == "one"@);
+    } else if of is Variance || of is Stdev || of is Percentile {
+        assert(all.len() == 5 && all[2].0 == "of"@);
+        assert(of is Percentile ==> all[3].0 == "p"@ && all[4].0 == "method"@);
+        assert(!(of is Percentile) ==> all[3].0 == "over"@ && all[4].0 == "one"@);
         assert(all.drop_last() =~= seq![all[0], all[1], all[2], all[3]]);
         assert(all.drop_last().drop_last() =~= seq![all[0], all[1], all[2]]);
         assert(all.drop_last().drop_last().drop_last() =~= two);
@@ -619,6 +650,7 @@ pub(super) open spec fn written_call(
         None => None,
     }
     &&& ends(c) ==> written_end(l, of, c, stands)
+    &&& splits(c) ==> get(of, "p"@) == Some(Written::Int(p_of(c)))
     &&& if counts_rows(c) {
         is_plain(of, name, word_of(c), None)
     } else {
@@ -671,7 +703,8 @@ pub(super) proof fn lemma_written_renamed(
     ensures
         written_call(l, r, other, only, c, stands),
 {
-    letters!["name" "agg" "of" "elements" "where" "skip_missing" "empty" "order" "max" "estimate"];
+    letters!["name" "agg" "of" "elements" "where" "skip_missing" "empty" "order" "max" "estimate" "p" "method"];
+    assert("p"@.len() == 1 && "name"@.len() == 4 && "method"@.len() == 6 && "method"@[0] == 'm');
     if !counts_rows(c) {
         let (rows, v) = choose|rows: Lower<'_>, v: Val|
             of_rows(l, rows) && #[trigger] is_plain(of, name, word_of(c), Some(v.term.formal()))
@@ -783,6 +816,7 @@ proof fn lemma_plain_reads(
         v is None <==> counts_rows(c),
         v matches Some(v) ==> of_rows(before, rows) && gives_expr(rows, v, c.args@[0], stands),
         ends(c) ==> written_end(before, of, c, stands),
+        splits(c) ==> get(of, "p"@) == Some(Written::Int(p_of(c))),
         get(of, "where"@) == match only {
             Some(p) => Some(p.formal()),
             None => None,
@@ -793,6 +827,10 @@ proof fn lemma_plain_reads(
     lemma_ends_apart(c);
     Over::Population.lemma_reads();
     OfOne::Zero.lemma_reads();
+    Method::Linear.lemma_reads();
+    letters!["p" "method" "median" "percentile"];
+    assert("median"@.len() == 6 && "median"@[0] == 'm' && "median"@[1] == 'e' && "percentile"@.len()
+        == 10 && "percentile"@[0] == 'p' && "p"@.len() == 1);
     letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct" "values" "set" "missing"
         "first" "last" "variance" "stdev" "std_dev" "over" "one"];
     assert("stdev"@.len() == 5 && "stdev"@[0] == 's' && "std_dev"@.len() == 7 && "stdev"@[1] == 't'
@@ -1666,6 +1704,23 @@ fn written_whole(of: &Val) -> Option<i64> {
     }
 }
 
+/// The `p` of a `PERCENTILE`; none where the query writes no whole number from 0 to 100.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        is_percent(*of) ==> r is Some && r->0 == whole_literal(*of)->Some_0,
+)]
+fn percent_of(of: &Expr) -> Option<i64> {
+    let number = match &of.says {
+        Says::Number(s) => read_number(s),
+        _ => None,
+    };
+    match number {
+        Some(Read::Int(n @ 0..=100)) => Some(n),
+        _ => None,
+    }
+}
+
 /// The name of an aggregate, by `format!`: it is one of the module's own.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -2423,7 +2478,8 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("each");
             letters!["count" "min" "max" "sum" "avg" "distinct" "count_distinct" "first" "last" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing"
-                "empty" "order" "estimate" "values" "set" "missing" "max" "variance" "present" "absent" "std_dev" "stdev"];
+                "empty" "order" "estimate" "values" "set" "missing" "max" "variance" "present" "absent" "std_dev" "stdev" "median" "percentile" "p" "method"];
+            assert("median"@.len() == 6 && "percentile"@.len() == 10 && "median"@[0] == 'm' && "median"@[1] == 'e' && "percentile"@[0] == 'p' && "p"@.len() == 1 && "method"@.len() == 6 && "method"@[0] == 'm');
             assert("std_dev"@.len() == 7 && "std_dev"@[0] == 's' && "stdev"@.len() == 5 && "sum"@[0] == 's');
             assert("present"@.len() == 7 && "absent"@.len() == 6 && "present"@[0] == 'p' && "absent"@[0] == 'a');
             assert("variance"@.len() == 8 && "variance"@[0] == 'v' && "variance"@[2] == 'r' && "values"@[2] == 'l');
@@ -2488,8 +2544,16 @@ impl Lower<'_> {
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
         let deviates = function == "std_dev";
         let spreads = function == "variance" || deviates;
-        let added =
-            (sums || means || spreads) && (whole || matches!(of.ty, Ty::Double | Ty::Unknown));
+        let percent = if function == "median" {
+            Some(50)
+        } else if function == "percentile" && args.len() == 2 {
+            percent_of(&args[1])
+        } else {
+            None
+        };
+        let halves = percent.is_some();
+        let added = (sums || means || spreads || halves)
+            && (whole || matches!(of.ty, Ty::Double | Ty::Unknown));
         let limit = if function == "count_distinct" {
             self.precision_of(args, stands)
         } else {
@@ -2551,13 +2615,15 @@ impl Lower<'_> {
             Ty::Bool
         } else if counts || differ || sums && whole {
             Ty::Long
-        } else if means || spreads {
+        } else if means || spreads || halves {
             Ty::Double
         } else {
             of.ty
         };
         let term = of.term.again();
-        let agg = if counts || flag {
+        let agg = if let Some(p) = percent {
+            Agg::Percentile(term, int(p), Choice::of(Method::Linear))
+        } else if counts || flag {
             Agg::Count(term)
         } else if differ {
             Agg::Distinct(term)
@@ -2586,6 +2652,8 @@ impl Lower<'_> {
                 Some(n) => Some(("close_up_to", int(n))),
                 None => None,
             })
+        } else if halves {
+            of.estimate(None)
         } else if set {
             of.with("empty", "missing")
         } else {
@@ -2662,14 +2730,15 @@ impl Lower<'_> {
     ensures
         function@ == "count"@ || function@ == "min"@ || function@ == "max"@
             || function@ == "sum"@  || function@ == "avg"@
-            || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ || function@ == "std_dev"@ ==> r >= 1,
+            || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ || function@ == "std_dev"@ || function@ == "median"@ ==> r >= 1,
+        function@ == "percentile"@ ==> r == 2,
         function@ == "count_distinct"@ || function@ == "weighted_avg"@ ==> r == 2,
         function@ == "first"@ || function@ == "last"@ ==> r == 2,
         function@ == "earliest"@ || function@ == "latest"@ ==> r >= 1,
         function@ == "present"@ || function@ == "absent"@ ==> r >= 1,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest" "present" "absent" "std_dev"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest" "present" "absent" "std_dev" "median"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"

@@ -61,7 +61,7 @@ use crate::told::groups::{counted, is_grouped, keys_by, keys_in, rises};
 use crate::told::rows::within;
 use opentide_semantics::env::as_map;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{OfOne, Over};
+use opentide_semantics::words::{Method, OfOne, Over};
 
 macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
@@ -134,6 +134,105 @@ pub(super) open spec fn shown(c: Call, v: Value) -> Value {
     }
 }
 
+/// Whether an aggregate is `MEDIAN` or `PERCENTILE`: a value between ranks.
+pub(super) open spec fn splits(c: Call) -> bool {
+    c.name@ == "median"@ || c.name@ == "percentile"@
+}
+
+/// Whether an expression is a whole number from 0 to 100 that the query writes.
+pub(super) open spec fn is_percent(of: Expr) -> bool {
+    &&& is_precision(of)
+    &&& 0 <= super::fits::whole_literal(of)->Some_0 <= 100
+}
+
+/// The `p` of a `MEDIAN` or a `PERCENTILE`.
+pub(super) open spec fn p_of(c: Call) -> int {
+    if c.name@ == "median"@ {
+        50
+    } else {
+        super::fits::whole_literal(c.args@[1])->Some_0
+    }
+}
+
+/// What the module's aggregate gives of the values it takes, in whichever order: the value
+/// between the ranks around `p`.
+pub(super) open spec fn between(taken: Seq<Value>, p: int) -> Value {
+    let sums = opentide_semantics::aggregate::summed(taken);
+    if sums.len() == 0 {
+        Value::Missing
+    } else {
+        opentide_semantics::aggregate::percentile(
+            opentide_semantics::function::sorted(
+                sums,
+                |x: Value, y: Value|
+                    opentide_semantics::value::keys(
+                        opentide_semantics::value::key(x),
+                        opentide_semantics::value::key(y),
+                    ),
+            ),
+            Value::Int(p),
+            Method::Linear,
+        )
+    }
+}
+
+/// Whether the engine's answer for these values and this `p`, which the meaning asks for,
+/// is what the module gives of them taken in this order, and its estimate of that is it.
+pub(super) open spec fn answers_between(
+    t: Told,
+    values: Seq<Value>,
+    p: int,
+    taken: Seq<Value>,
+) -> bool {
+    let v = super::stages::percentile_of(t, values, Value::Int(p));
+    &&& between(taken, p) == v
+    &&& is_plain(v)
+    &&& forall|site: Site| #[trigger] (t.env.estimates)(site, v) == v
+}
+
+/// The values that the aggregate of a field reads of some rows.
+pub(super) open spec fn values_at(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    i: int,
+    read: Seq<int>,
+) -> Seq<Value> {
+    present(read_of(true, rows, read, value_of(t, cols, call_in(of.gives@[i].value))->0))
+}
+
+/// What the proof asks of the engine where a `STATS` has a `MEDIAN` or a `PERCENTILE`: of
+/// any of the rows, its answer is the value between ranks of the module's `Method::Linear`.
+/// Elasticsearch's t-digest gives this for many sets of few values (the cases of
+/// `esql.json` hold it), and may differ: for many values, and for few in the last bits,
+/// as it interpolates in doubles (`PERCENTILE(d, 90)` of -2.25 and 7.0 is
+/// 6.075000000000001 there, 6.075 here). Of such rows the proof says nothing.
+#[verifier::opaque]
+pub(super) open spec fn percentiles_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
+    forall|i: int, read: Seq<int>, taken: Seq<Value>|
+        0 <= i < of.gives@.len() && splits(call_in(of.gives@[i].value)) && reads_one(
+            call_in(of.gives@[i].value),
+        ) && (forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len())
+            && taken.to_multiset() == values_at(t, cols, of, rows, i, read).to_multiset()
+            ==> #[trigger] answers_between(
+            t,
+            values_at(t, cols, of, rows, i, read),
+            p_of(call_in(of.gives@[i].value)),
+            taken,
+        )
+}
+
+/// Such a number is the one it writes.
+proof fn lemma_percent_constant(t: Told, of: Expr)
+    requires
+        is_percent(of),
+    ensures
+        super::stages::constant(t, of) == Value::Int(super::fits::whole_literal(of)->Some_0),
+{
+    reveal_with_fuel(opentide_semantics::value::one, 2);
+}
+
 /// Whether an aggregate is `VARIANCE` or `STD_DEV`.
 pub(super) open spec fn varies(c: Call) -> bool {
     c.name@ == "variance"@ || c.name@ == "std_dev"@
@@ -145,7 +244,7 @@ pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
         Ty::Bool
     } else if c.name@ == "count"@ || differs(c) {
         Ty::Long
-    } else if means(c) || varies(c) {
+    } else if means(c) || varies(c) || splits(c) {
         Ty::Double
     } else if c.name@ == "sum"@ && whole_type(type_of(cols, c.args@[0])) {
         Ty::Long
@@ -196,15 +295,15 @@ pub(super) open spec fn precision_in(t: Told, c: Call) -> int {
 
 /// Whether an aggregate reads one expression, and is one of those that are proved.
 pub(super) open spec fn reads_one(c: Call) -> bool {
-    &&& c.args@.len() == 1 || weighed(c) || c.args@.len() == 2 && differs(c) && is_precision(
-        c.args@[1],
-    ) || named(c) && arg_proved(c.args@[1])
+    &&& c.name@ == "percentile"@ ==> c.args@.len() == 2 && is_percent(c.args@[1])
+    &&& c.args@.len() == 1 || c.name@ == "percentile"@ || weighed(c) || c.args@.len() == 2
+        && differs(c) && is_precision(c.args@[1]) || named(c) && arg_proved(c.args@[1])
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
-        || gathers(c) || varies(c) || flags(c) || ends(c))
+        || gathers(c) || varies(c) || splits(c) || flags(c) || ends(c))
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`,
+/// no whole number, `TOP`, `PERCENTILE` but by a whole number from 0 to 100,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
 /// and with no condition of the field, `WEIGHTED_AVG` but by a constant, those that only the engine computes,
 /// and each of an expression that waits or that names no column.
@@ -309,7 +408,8 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
         &&& ranks(call_in(f.value)) ==> type_orders(ty)
-        &&& adds(call_in(f.value)) || varies(call_in(f.value)) ==> type_added(
+        &&& adds(call_in(f.value)) || varies(call_in(f.value)) || splits(call_in(f.value))
+            ==> type_added(
             ty,
         )
         // Nor does a column of a `FIRST` become one that holds no list.
@@ -423,6 +523,7 @@ pub(super) open spec fn only_ok(
 /// of its mapping what [`orders_ok`] does.
 pub(super) open spec fn estimates_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
     &&& orders_ok(t, cols, of)
+    &&& percentiles_ok(t, cols, of, rows)
     &&& forall|i: int, read: Seq<int>, site: Site|
         #![trigger (t.env.estimates)(site, found_in(t, cols, of, rows, i, read))]
         0 <= i < of.gives@.len() && differs(call_in(of.gives@[i].value)) && reads_one(
@@ -1221,7 +1322,11 @@ pub(super) open spec fn only_of(t: Told, cols: Columns, f: Field) -> Option<
 
 /// Whether an aggregate of the module is the one that a call stands for.
 pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
-    &&& !differs(c) ==> a.estimate is None
+    &&& !differs(c) && !splits(c) ==> a.estimate is None
+    &&& splits(c) ==> a.agg == means::Agg::Percentile(
+        Value::Int(p_of(c)),
+        means::Choice::Set(Method::Linear),
+    )
     &&& differs(c) ==> a.agg is Distinct
     &&& a.empty == Some(Value::Missing)
     &&& c.name@ == "count"@ ==> a.agg is Count
@@ -1498,6 +1603,73 @@ proof fn lemma_agg_differs(
     }
 }
 
+/// A `MEDIAN` or a `PERCENTILE` gives what the meaning asks the engine for.
+#[verifier::spinoff_prover]
+proof fn lemma_agg_splits(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    e: Env,
+    a: means::Aggregate,
+    i: int,
+    read: Seq<int>,
+    each: Seq<Value>,
+    v: Value,
+)
+    requires
+        t.env == e,
+        percentiles_ok(t, cols, of, rows),
+        0 <= i < of.gives@.len(),
+        splits(call_in(of.gives@[i].value)),
+        reads_one(call_in(of.gives@[i].value)),
+        !counts_rows(call_in(of.gives@[i].value)),
+        agg_is(call_in(of.gives@[i].value), a),
+        a.each,
+        forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len(),
+        values_at(t, cols, of, rows, i, read) == read_values(each),
+        is_told(e, a, rows, read, value_of(t, cols, call_in(of.gives@[i].value)), v),
+    ensures
+        v == super::stages::percentile_of(
+            t,
+            read_values(each),
+            Value::Int(p_of(call_in(of.gives@[i].value))),
+        ),
+        is_plain(v),
+        is_flat(v),
+{
+    let c = call_in(of.gives@[i].value);
+    lemma_ends_apart(c);
+    letters!["median" "percentile" "first" "last" "earliest" "latest"];
+    assert("median"@[0] == 'm' && "percentile"@[0] == 'p' && "first"@[0] == 'f' && "last"@[0] == 'l'
+        && "earliest"@[0] == 'e' && "latest"@[0] == 'l' && "latest"@.len() == 6 && "median"@.len()
+        == 6 && "last"@.len() == 4);
+    assert(!ends(c));
+    assert(!is_ranked(a)) by {
+        reveal(is_ranked);
+    }
+    let value = value_of(t, cols, c)->0;
+    let all = read_of(true, rows, read, value);
+    let values = read_values(each);
+    let p = p_of(c);
+    reveal(percentiles_ok);
+    let any = choose|any: Value| #[trigger]
+        is_exactly(e, a, rows, read, Some(value), any) && (v == any || (a.estimate is Some
+            && exists|site: Site| v == #[trigger] (e.estimates)(site, any)));
+    let order = choose|order: Seq<int>| #[trigger]
+        opentide_semantics::env::is_order(order, read_of(a.each, rows, read, value).len()) && {
+            let every = order.map_values(|i: int| read_of(a.each, rows, read, value)[i]);
+            any == opentide_semantics::aggregate::aggregated(e, a, every, present(every))
+        };
+    let every = order.map_values(|i: int| all[i]);
+    let there = present(every);
+    assert(every =~= order.map_values(|i: int| read_of(a.each, rows, read, value)[i]));
+    lemma_present_taken(all, order);
+    assert(there.to_multiset() == values.to_multiset());
+    assert(answers_between(t, values_at(t, cols, of, rows, i, read), p, there));
+    assert(any == between(there, p));
+}
+
 /// Of the values that a `VALUES` reads, those that are equal are written alike.
 proof fn lemma_agg_gathers(
     t: Told,
@@ -1658,6 +1830,7 @@ proof fn lemma_agg_folds(
         field_ready(t, cols, of, of.gives@[i]),
         !counts_rows(call_in(of.gives@[i].value)),
         !differs(call_in(of.gives@[i].value)) && !gathers(call_in(of.gives@[i].value)),
+        !splits(call_in(of.gives@[i].value)),
         !ends(call_in(of.gives@[i].value)),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
@@ -1980,6 +2153,18 @@ proof fn lemma_agg_call(
             lemma_read_rows(rows, read, value, each);
             lemma_agg_differs(t, cols, of, rows, e, a, i, read, v);
             assert(!row_free(x));
+            return;
+        }
+        if splits(c) {
+            assert(percentiles_ok(t, cols, of, rows)) by {
+                reveal(estimates_ok);
+            }
+            assert(a.each);
+            lemma_agg_splits(t, cols, of, rows, e, a, i, read, each, v);
+            assert(!row_free(x));
+            if c.name@ == "percentile"@ {
+                lemma_percent_constant(t, c.args@[1]);
+            }
             return;
         }
         if gathers(c) {
