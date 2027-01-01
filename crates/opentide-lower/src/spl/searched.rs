@@ -41,6 +41,8 @@ use super::plain::Search;
 use super::plain::{Does, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::Table;
 use crate::form::Predicate;
 #[cfg(verus_keep_ghost)]
@@ -90,6 +92,7 @@ pub(in crate::spl) open spec fn search_in_reach(
     ensures
         forall|of: Stage| #![trigger stage_said(*old(me), table, *final(me), r, of, false)]
             of.does == Does::Search(Some(*search)) ==> stage_said(*old(me), table, *final(me), r, of, false),
+        told_search(*search) ==> carries(*old(me), table, *final(me), r),
 )]
 pub(super) fn searched(me: &mut Lowering<'_>, search: &Search, table: Table) -> Table {
     proof_decl! { let ghost (was, from) = (*me, table); }
@@ -125,6 +128,15 @@ pub(super) fn searched(me: &mut Lowering<'_>, search: &Search, table: Table) -> 
                 }
                 lemma_searched(was, from, *me, to, flagged, of, *search, told);
             }
+        }
+        if told_search(*search) {
+            me.lemma_flags(read);
+            lemma_grown_flags(*me, read);
+            lemma_grown_flags(flagged, flagged);
+            lemma_grown_on(read, flagged, was);
+            lemma_grown_on(*me, read, was);
+            lemma_grown_goes_on(*me, was);
+            super::stopped::lemma_carries_over(was, from, *me, to);
         }
     }
     to

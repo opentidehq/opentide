@@ -64,6 +64,8 @@ use super::ranked_said::{counts_all, is_counted, lemma_ranking, picks};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said};
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
+#[cfg(verus_keep_ghost)]
 use super::table::reads;
 use super::table::{Running, Table, own, read_column};
 use super::time::{characters, lowered};
@@ -798,6 +800,9 @@ proof fn lemma_few(
         all_few(whole, cols, by, seq![counts_all(asks, text)], may),
 {
     let all = seq![counts_all(asks, text)];
+    assert(super::counted_lists::lists_settled(whole, cols, all, may)) by {
+        reveal(counts_all);
+    }
     assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies few_texts(
         asks_of(g, whole),
         cols,
@@ -1027,6 +1032,7 @@ proof fn lemma_groups_of(
         groups_said(was, from, me, mid, counts),
         texts_of(counts.by->0@) == by,
         all_asked(counts.items@) == all,
+        super::counted_turns::turns_known(from.order, all),
         cut_free(me, was),
         flows(was, from, may),
         all_few(was.whole(), cols_of(from), by, all, may),
@@ -1097,6 +1103,9 @@ proof fn lemma_top_may(
     lemma_groups_go_on(was, me, from, mid, counts);
     lemma_few(whole, cols, asks.by + asks.fields, asks, text, may);
     let all = seq![counts_all(asks, text)];
+    assert(super::counted_turns::turns_known(from.order, all)) by {
+        reveal(counts_all);
+    }
     lemma_groups_of(was, me, from, mid, counts, asks.by + asks.fields, all, may);
     lemma_top_flow(me, cols, mid, to, of, first, words, text, keys, may);
 }
@@ -1136,6 +1145,20 @@ proof fn lemma_top(
     hide(super::staged::told_stage);
     hide(super::staged::stands);
     lemma_groups_go_on(was, me, from, mid, counts);
+    assert(cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> super::laid::laid(
+        from,
+        to,
+        of,
+    )) by {
+        reveal(groups_said);
+        reveal(is_cut_of);
+        reveal(super::staged::told_stage);
+        if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
+            let asks = ranked(of, words@)->0;
+            lemma_counting(counts, asks, text);
+            super::laid::lemma_top_layout(cols_of(from), asks, text, cols_of(mid));
+        }
+    }
     if cut_free(me, was) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) implies flows(me, to, given(was.whole(), of, first, may)) by {
@@ -1307,7 +1330,9 @@ fn counting(asks: &Asks, at: &At) -> Counts {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first),
+            Ok(to) => (forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first))
+                && (of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@) && has_no_element(*old(me))
+                    && cut_free(*final(me), *old(me)) ==> carries(*old(me), table, *final(me), to)),
             Err(from) => from == table && !(of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@)) && *final(me) == *old(me),
         },
 )]
@@ -1392,6 +1417,15 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     };
     proof! {
         letters!["top" "rare"];
+        if told_top(cols_of(from), *of, words@) && has_no_element(was) && cut_free(*me, was) {
+            lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);
+            super::flows::lemma_goes_on_itself(*me);
+            if to.plan == groups.plan {
+                super::stopped::lemma_carries_placed(*me, groups, to);
+            } else {
+                super::stopped::lemma_carries_over(*me, groups, *me, to);
+            }
+        }
         assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
             if told_top(cols_of(from), *of, words@) {
                 lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);

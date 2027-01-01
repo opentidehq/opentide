@@ -112,6 +112,8 @@ pub mod joined;
 #[cfg(verus_keep_ghost)]
 pub mod keyed;
 #[cfg(verus_keep_ghost)]
+pub mod lists;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;

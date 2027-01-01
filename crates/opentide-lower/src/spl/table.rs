@@ -187,7 +187,7 @@ impl Table {
         ensures
             r.plan == plan && r.columns.known() == Map::<Text, Column>::empty(),
             !r.closed && r.clock is Own && r.arrival,
-            r.order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && reads(keys@[0].0, "$time"@),
+            r.order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && reads(keys@[0].0, "$time"@) && keys@[0].0.formal() == super::pins::field_json("$time"@),
     )]
     pub(super) fn events(plan: Plan) -> Self {
         Self {
