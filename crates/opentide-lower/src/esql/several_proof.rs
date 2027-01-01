@@ -21,7 +21,7 @@ use super::sorted_proof::turned;
 use super::sources_proof::{events_ok, from_columns, from_may, metadata_of, reads_well};
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{Flow, Told, all_rows, asked, of_subquery};
-use super::steps::{Been, all_ready, is_for, leads_by, led_by, source_of, starts};
+use super::steps::{Been, all_ready, is_for, leads_by, led_by, source_of, source_start, starts};
 use super::united::{cols_each, plans_each};
 use super::united_proof::{
     Part, alike, cols_in, lemma_gives_alike, lemma_gives_union, lemma_tidy_alike, of_one_shape,
@@ -55,16 +55,24 @@ pub(super) open spec fn is_led(of: Pipeline) -> bool {
 
 /// Whether this is how a subquery was lowered.
 pub(super) open spec fn ran(run: Run<'_>, of: Pipeline) -> bool {
-    leads_by(run.first, None, of, run.been, of.steps@.len(), run.now, run.pipe, run.r)
+    leads_by(
+        run.first,
+        source_start(run.first, None, of),
+        of.steps@,
+        run.been,
+        of.steps@.len(),
+        run.now,
+        run.pipe,
+        run.r,
+    )
 }
 
 /// Whether what the proof of each command of a subquery asks holds.
 pub(super) open spec fn run_ready(t: Told, run: Run<'_>, of: Pipeline) -> bool {
-    all_ready(of_subquery(t, of), of.steps@, run.been, of.steps@.len()) && is_for(
+    all_ready(of_subquery(t, of), 1, of.steps@, run.been, of.steps@.len()) && is_for(
         of_subquery(t, of),
         run.first,
-        of,
-        run.been,
+        source_start(run.first, None, of),
     )
 }
 
@@ -76,7 +84,7 @@ pub(super) open spec fn part_of(t: Told, run: Run<'_>, of: Pipeline) -> Part {
         series: run.now.env.series,
         may: turned(
             run.pipe.turns(),
-            led_by(from_may(own, source_of(of)), own, of.steps@, run.been, of.steps@.len()),
+            led_by(from_may(own, source_of(of)), 1, own, of.steps@, run.been, of.steps@.len()),
         ),
     }
 }
@@ -205,7 +213,11 @@ proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
     let own = of_subquery(t, of);
     let part = part_of(t, run, of);
     let n = of.steps@.len();
-    assert(all_ready(own, of.steps@, run.been, n) && is_for(own, run.first, of, run.been));
+    assert(all_ready(own, 1, of.steps@, run.been, n) && is_for(
+        own,
+        run.first,
+        source_start(run.first, None, of),
+    ));
     let h = How { t: own, named: run.now.s.named() };
     let wide = How { t: own, named: more.named };
     assert(gives(run.r, h, part.cols, part.series, part.may));

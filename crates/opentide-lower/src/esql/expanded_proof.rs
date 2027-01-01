@@ -19,8 +19,8 @@ use vstd::prelude::*;
 use super::chained_proof::{lemma_order_all, lemma_some_order};
 use super::columns_proof::{
     apart, cols_stand, flat, known_to, lemma_doubled_one, lemma_flat_reads, lemma_one_one,
-    lemma_stored_kinds, lemma_unsorted_at, lemma_with_flat, row_stands, seen, standing, stands_for,
-    tidy, tidy_row,
+    lemma_stored_kinds, lemma_unmarked_names, lemma_unsorted_at, lemma_with_flat,
+    lemma_with_unmarked, row_stands, seen, standing, stands_for, tidy, tidy_row,
 };
 use super::evaluated_proof::lemma_over_one;
 use super::fits::{said_single, singles_hold};
@@ -304,6 +304,8 @@ proof fn lemma_row_expands(t: Told, cols: Columns, name: Text, r: Tuple, i: int)
     let out = with(r.row, d, w);
     assert(row_at(r, opening(cols, name), i).row == out);
     lemma_with_flat(r.row, d, w);
+    lemma_unmarked_names();
+    lemma_with_unmarked(r.row, d, w);
     assert forall|x: Text| #[trigger]
         value_at(out, x) == if x == d {
             w
