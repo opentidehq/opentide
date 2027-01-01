@@ -10,6 +10,8 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+mod above;
 mod absent;
 #[cfg(verus_keep_ghost)]
 mod absent_all;
