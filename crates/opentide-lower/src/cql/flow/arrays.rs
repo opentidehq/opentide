@@ -7,6 +7,8 @@ pub mod appended;
 #[cfg(verus_keep_ghost)]
 pub mod appended_nodes;
 #[cfg(verus_keep_ghost)]
+pub mod appended_stage;
+#[cfg(verus_keep_ghost)]
 pub mod expands;
 #[cfg(verus_keep_ghost)]
 pub mod mapped;
