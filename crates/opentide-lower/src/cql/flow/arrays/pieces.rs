@@ -86,7 +86,11 @@ proof fn lemma_one_end(e: Event, array: Text, n: nat, m: nat)
 }
 
 /// Runs that agree one by one agree as one run.
-proof fn lemma_runs_agree(a: Seq<Events>, b: Seq<Events>, named: spec_fn(Text) -> bool)
+pub(in crate::cql) proof fn lemma_runs_agree(
+    a: Seq<Events>,
+    b: Seq<Events>,
+    named: spec_fn(Text) -> bool,
+)
     requires
         a.len() == b.len(),
         forall|i: int| 0 <= i < a.len() ==> agree_on(#[trigger] a[i], b[i], named),
