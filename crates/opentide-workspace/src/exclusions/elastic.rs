@@ -4,7 +4,8 @@
 //! items compare a keyword with case, so none is written.
 //!
 //! A string is `term` or `wildcard` with `case_insensitive`, a number, a
-//! boolean or a network a plain `term`. On analysed `text` the compared value
+//! boolean or a network a plain `term`, and so is an `is` string with no cased
+//! character on a field ECS does not define. On analysed `text` the compared value
 //! is one token of the field, so a field ECS types as text is refused.
 //!
 //! Elasticsearch takes `case_insensitive` and `wildcard` only on the keyword
@@ -12,7 +13,8 @@
 //! or boolean field ECS defines, `is` is a plain `term` of a value of that type
 //! and the string operators are refused. A network is searched only on a field
 //! ECS types as `ip`: on any other it is literal text, which excludes nothing.
-//! A field ECS does not define is compared as a keyword.
+//! A field ECS does not define is compared as a keyword, and a plain `term`
+//! also finds the value where the index maps it as `ip`, number or date.
 //!
 //! Verus: out of scope (rule 3): builds one JSON clause per condition, held by the spec's goldens
 
@@ -101,6 +103,7 @@ pub(super) fn clause(condition: &Condition) -> Result<Json, Refusal> {
         body.push_str(after);
         vec![leaf("wildcard", Json::str(&body), true)]
     };
+    let defined = opentide_ecs::field(field).is_some();
     let mut clauses = match &condition.operator {
         Operator::Is(values) if typed.is_some() => values
             .iter()
@@ -109,7 +112,9 @@ pub(super) fn clause(condition: &Condition) -> Result<Json, Refusal> {
         Operator::Is(values) => values
             .iter()
             .map(|value| match value {
-                Literal::Str(text) => leaf("term", Json::str(text), true),
+                // With no case to ignore, the plain `term` also runs where the
+                // index does not map the field as a keyword (#5725).
+                Literal::Str(text) => leaf("term", Json::str(text), defined || has_case(text)),
                 Literal::Bool(flag) => leaf("term", Json::Bool(*flag), false),
                 Literal::Int(integer) => leaf("term", Json::Int(*integer), false),
                 Literal::Float(float) => leaf("term", Json::from(*float), false),
@@ -131,6 +136,12 @@ pub(super) fn clause(condition: &Condition) -> Result<Json, Refusal> {
         }
         None => any(clauses),
     })
+}
+
+/// Whether a character of `text` has another case.
+fn has_case(text: &str) -> bool {
+    text.chars()
+        .any(|c| !c.to_lowercase().eq([c]) || !c.to_uppercase().eq([c]))
 }
 
 /// The type ECS gives `field`, when it is not of the keyword family: `None`
@@ -277,6 +288,46 @@ mod tests {
                 r#"{"term":{"process.name":{"value":2}}}],"minimum_should_match":1}}"#
             )
             .into())
+        );
+    }
+
+    #[test]
+    fn a_string_without_case_is_a_plain_term_only_where_ecs_defines_no_field() {
+        for value in ["10.0.0.7", "443", "2024-03-06", "::1", "", "a*?-"] {
+            let cased = value.contains('a');
+            assert_eq!(
+                written("custom.value", is(value)),
+                Ok(format!(
+                    r#"{{"term":{{"custom.value":{{"value":"{value}"{}}}}}}}"#,
+                    if cased {
+                        r#","case_insensitive":true"#
+                    } else {
+                        ""
+                    }
+                )),
+                "{value}"
+            );
+        }
+        // One of each: a capital, a small letter, a letter beyond ASCII, and
+        // the Kelvin sign, which has a small letter and no capital of its own.
+        for value in ["1A", "1a", "1é", "\u{212a}", "2024-03-06T00:00:00Z"] {
+            assert_eq!(
+                written("custom.value", is(value)),
+                Ok(format!(
+                    r#"{{"term":{{"custom.value":{{"value":"{value}","case_insensitive":true}}}}}}"#
+                )),
+                "{value}"
+            );
+        }
+        // A keyword of ECS keeps its body.
+        assert_eq!(
+            written("host.name", is("10.0.0.7")),
+            Ok(r#"{"term":{"host.name":{"value":"10.0.0.7","case_insensitive":true}}}"#.into())
+        );
+        // Only `is`: a pattern still ignores case.
+        assert_eq!(
+            written("custom.value", Operator::Contains("44".into())),
+            Ok(r#"{"wildcard":{"custom.value":{"value":"*44*","case_insensitive":true}}}"#.into())
         );
     }
 

@@ -1,4 +1,4 @@
-//! `match()` by one field over a lookup file with `include=[]`: the events that a row of
+//! `match()` by one field or several over a lookup file with `include=[]`: the events that a row of
 //! the file has in the column.
 //!
 //! `include`: "If no argument is given, include all columns"; `column` "defaults to the
@@ -20,8 +20,10 @@ use super::super::super::steps::written::{
     each_once, given, names_written, switched, text_written,
 };
 use super::super::super::{Flow, Lowerer};
-use crate::form::{Plan, Term};
-use crate::placed;
+use super::included::all_named;
+use crate::form::Plan;
+#[cfg(verus_keep_ghost)]
+use crate::form::Term;
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::bridge::{lemma_fit_sees, lemma_worth_there};
@@ -33,7 +35,9 @@ use super::super::super::flow::{
     text_files, worth_there,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{cell_of, keys_alike};
+use super::super::super::keyed_all::{keys_all, param};
+#[cfg(verus_keep_ghost)]
+use super::super::super::keyed_test::cell_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::lemma_plans_files;
 #[cfg(verus_keep_ghost)]
@@ -59,19 +63,17 @@ use super::super::super::stages::read::joins::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::unmatched::{has_meeting, picks};
 #[cfg(verus_keep_ghost)]
-use super::super::super::unmatched_said::{lemma_cell, lemma_matched_stage, unmatched};
+use super::super::super::unmatched_said::{had, lemma_cell, lemma_matched_stage, unmatched};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
-use super::unmatched::{
-    field_of, gives_filtered, kind_of, lemma_applies, lemma_as_stage, row_found,
-};
+use super::included::{all_worth, keyed, keys_in, params_of};
+#[cfg(verus_keep_ghost)]
+use super::unmatched::{field_of, gives_filtered, lemma_as_stage, row_found};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::is_node;
-#[cfg(verus_keep_ghost)]
-use crate::made::{each_pair, says_plan, says_term};
+use crate::made::{says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::lookup::rows_of;
 #[cfg(verus_keep_ghost)]
@@ -103,34 +105,31 @@ pub open spec fn looks_in(
     w: World,
     cond: crate::form::Predicate,
     file: Text,
-    key: Term,
-    name: Text,
+    keys: Seq<Term>,
 ) -> bool {
     p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
         &&& says_plan(input, *read)
         &&& !left
         &&& max is None
-        &&& params.len() == 1
-        &&& params[0].0 == name
-        &&& says_term(key.formal(), params[0].1)
+        &&& params_of(params, keys)
         &&& picks(w, *plan, cond, file, Seq::<(Text, Value)>::empty())
     }
 }
 
 /// Whether some row of the file meets the field of an event.
-pub open spec fn met_in(file: Text, column: Text, field_: Text) -> spec_fn(
+pub open spec fn met_in(file: Text, columns: Seq<Text>, fields: Seq<Text>) -> spec_fn(
     Ground,
     super::super::super::stages::Event,
 ) -> bool {
     |g: Ground, e: super::super::super::stages::Event|
-        !unmatched((g.env.references)(file), column, field_, e)
+        !unmatched((g.env.references)(file), columns, fields, e)
 }
 
 /// The lookup that adds nothing.
-pub open spec fn filtering(field_: Text, column: Text, none: Seq<Text>) -> Lookup {
+pub open spec fn filtering(fields: Seq<Text>, columns: Seq<Text>, none: Seq<Text>) -> Lookup {
     Lookup {
-        fields: seq![field_],
-        columns: seq![column],
+        fields: fields,
+        columns: columns,
         mode: Mode::Exact,
         ignore_case: false,
         include: Include::Only(none),
@@ -150,10 +149,9 @@ proof fn lemma_matched_flows(
     stage: Stage,
     cond: crate::form::Predicate,
     file: Text,
-    column: Text,
-    field_: Text,
-    key: Term,
-    name: Text,
+    columns: Seq<Text>,
+    fields: Seq<Text>,
+    keys: Seq<Term>,
 )
     requires
         flows(input, names, s, may),
@@ -167,19 +165,17 @@ proof fn lemma_matched_flows(
                 w,
                 cond,
                 file,
-                key,
-                name,
+                keys,
             ),
-        keys_alike(cond, name, column),
-        column.len() > 0,
-        field_.len() > 0,
-        worth_there(names, s.query, s.cols, key, field_of(field_)),
+        keys_all(cond, columns),
+        keyed(fields, columns),
+        all_worth(names, s.query, s.cols, keys, fields),
         forall|g: Ground, before: super::super::super::stages::Events|
             (names.given)(g) ==> #[trigger] gives_filtered(
                 stage,
                 g,
                 before,
-                met_in(file, column, field_),
+                met_in(file, columns, fields),
             ),
     ensures
         flows(j, names, s, behind(may, stage)),
@@ -194,37 +190,49 @@ proof fn lemma_matched_flows(
     ) matches Ok(rows) && last(ground(w), rows)) by {
         let g = ground(w);
         assert((names.given)(g));
-        assert(looks_in(p, input, w, cond, file, key, name));
+        assert(looks_in(p, input, w, cond, file, keys));
         let read = *p->Apply_input;
         let params = p->Apply_params;
         lemma_table_of(w, input, read, at.part(0), names, first);
         let rows = table(w, read, at.part(0))->Ok_0;
-        let of = |row: Record| field(asked(g, s.query, s.cols, row), field_);
+        let of = |row: Record| keys_in(g, s.query, s.cols, fields, row);
         let good = |row: Record| fit(g, s, row);
-        assert forall|row: Record| #[trigger] good(row) implies one_string(of(row)) by {
+        assert forall|row: Record| #[trigger] good(row) implies of(row).len() == columns.len() && (
+        forall|k: int| 0 <= k < columns.len() ==> one_string(#[trigger] of(row)[k])) by {
             let here = Scope { row, ..at };
             lemma_fit_sees(w, names, s, row, here);
-            lemma_field_seen(
-                super::super::super::seen::Place { query: s.query, cols: s.cols },
-                asked(g, s.query, s.cols, row),
-                w,
-                here,
-                field_,
-            );
+            assert forall|k: int| 0 <= k < columns.len() implies one_string(
+                #[trigger] of(row)[k],
+            ) by {
+                assert(fields[k].len() > 0);
+                lemma_field_seen(
+                    super::super::super::seen::Place { query: s.query, cols: s.cols },
+                    asked(g, s.query, s.cols, row),
+                    w,
+                    here,
+                    fields[k],
+                );
+            }
         }
-        assert forall|here: Scope| within(here, at) && good(here.row) implies #[trigger] gives(
-            w,
-            params[0].1,
-            here,
-            of(here.row),
-        ) by {
+        assert forall|here: Scope| within(here, at) && good(here.row) implies forall|i: int|
+            0 <= i < params.len() ==> #[trigger] gives(w, params[i].1, here, of(here.row)[i]) by {
             assert(super::super::super::flow::sound(g, s.query, s.cols, here.row));
-            let says = field_of(field_);
-            assert(worth(w, key, here, says(asked(g, s.query, s.cols, here.row))));
+            assert forall|i: int| 0 <= i < params.len() implies #[trigger] gives(
+                w,
+                params[i].1,
+                here,
+                of(here.row)[i],
+            ) by {
+                assert(worth_there(names, s.query, s.cols, keys[i], field_of(fields[i])));
+                let says = field_of(fields[i]);
+                assert(worth(w, keys[i], here, says(asked(g, s.query, s.cols, here.row))));
+                assert(says_term(keys[i].formal(), params[i].1));
+            }
         }
         let file_of = rows_of(w, file);
-        assert forall|i: int| 0 <= i < file_of.len() implies one_string(
-            cell_of(#[trigger] file_of[i], column),
+        assert forall|i: int, k: int|
+            0 <= i < file_of.len() && 0 <= k < columns.len() implies one_string(
+            cell_of(#[trigger] file_of[i], #[trigger] columns[k]),
         ) by {
             let held = (g.env.references)(file)[i];
             assert(file_of[i] == stored(held));
@@ -232,22 +240,22 @@ proof fn lemma_matched_flows(
                 reveal(super::super::super::flow::text_files);
                 assert(super::super::super::flow::a_text(value_at(stored(held), n)));
             }
-            lemma_cell(held, column);
+            lemma_cell(held, columns[k]);
         }
         assert forall|i: int| 0 <= i < rows.len() implies good((#[trigger] rows[i]).row) by {
             assert(fit(g, s, rows[i].row));
         }
-        lemma_matched(w, p, at, cond, column, file, of, good);
-        let holds = met_in(file, column, field_);
+        lemma_matched(w, p, at, cond, columns, file, of, good);
+        let holds = met_in(file, columns, fields);
         assert forall|before: super::super::super::stages::Events| #[trigger]
             gives_filtered(stage, g, before, holds) by {
-            assert(gives_filtered(stage, g, before, met_in(file, column, field_)));
+            assert(gives_filtered(stage, g, before, met_in(file, columns, fields)));
         }
         let passes = |row: Record| holds(g, event_of(g, s.query, s.cols, row));
-        let other = |row: Record| has_meeting(file_of, column, of(row));
+        let other = |row: Record| has_meeting(file_of, columns, of(row));
         assert(file_of =~= (g.env.references)(file).map_values(|row: Record| stored(row)));
         assert forall|row: Record| #[trigger] passes(row) == other(row) by {
-            assert(event_of(g, s.query, s.cols, row)(field_) == of(row));
+            assert(had(fields, event_of(g, s.query, s.cols, row)) =~= of(row));
         }
         assert(passes =~= other);
         lemma_kept_sits(g, s, may, rows, holds);
@@ -265,7 +273,7 @@ proof fn lemma_look_in(
     names: Names,
     cond: crate::form::Predicate,
     file: Text,
-    key: Term,
+    keys: Seq<Term>,
 )
     requires
         forall|p: means::Plan| #[trigger]
@@ -280,9 +288,7 @@ proof fn lemma_look_in(
                 &&& says_plan(input, *read)
                 &&& !left
                 &&& max is None
-                &&& params.len() == 1
-                &&& params[0].0 == "key0"@
-                &&& says_term(key.formal(), params[0].1)
+                &&& params_of(params, keys)
                 &&& says_plan(taken, *plan)
             }),
         forall|w: World, p: means::Plan| #[trigger]
@@ -295,8 +301,7 @@ proof fn lemma_look_in(
                 w,
                 cond,
                 file,
-                key,
-                "key0"@,
+                keys,
             ),
 {
     assert forall|w: World, p: means::Plan| #[trigger]
@@ -306,12 +311,78 @@ proof fn lemma_look_in(
         w,
         cond,
         file,
-        key,
-        "key0"@,
+        keys,
     ) by {
         let plan = *p->Apply_plan;
         assert(says_plan(taken, plan));
         assert(picks(w, plan, cond, file, row_found(false)));
+    }
+}
+
+/// What `kept_keys` says of the `apply`, said of the keys.
+proof fn lemma_keys_said(
+    last: formal::Json,
+    input: formal::Json,
+    taken: formal::Json,
+    keys: Seq<Term>,
+    params: Seq<(String, Term)>,
+)
+    requires
+        keys.len() == params.len(),
+        forall|i: int|
+            0 <= i < keys.len() ==> (#[trigger] params[i]).0@ == param(i) && params[i].1 == keys[i],
+        forall|p: means::Plan| #[trigger]
+            says_plan(last, p) ==> (p matches means::Plan::Apply {
+                input: read,
+                params: said,
+                plan,
+                left,
+                max,
+                ..
+            } && {
+                &&& says_plan(input, *read)
+                &&& !left
+                &&& max is None
+                &&& said.len() == params.len()
+                &&& forall|i: int|
+                    0 <= i < said.len() ==> (#[trigger] said[i]).0 == params[i].0@ && says_term(
+                        params[i].1.formal(),
+                        said[i].1,
+                    )
+                &&& says_plan(taken, *plan)
+            }),
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(last, p) ==> (p matches means::Plan::Apply {
+                input: read,
+                params: said,
+                plan,
+                left,
+                max,
+                ..
+            } && {
+                &&& says_plan(input, *read)
+                &&& !left
+                &&& max is None
+                &&& params_of(said, keys)
+                &&& says_plan(taken, *plan)
+            }),
+{
+    assert forall|p: means::Plan| #[trigger] says_plan(last, p) implies (
+    p matches means::Plan::Apply { input: read, params: said, plan, left, max, .. } && {
+        &&& says_plan(input, *read)
+        &&& !left
+        &&& max is None
+        &&& params_of(said, keys)
+        &&& says_plan(taken, *plan)
+    }) by {
+        if let means::Plan::Apply { params: said, .. } = p {
+            assert forall|i: int| 0 <= i < keys.len() implies (#[trigger] said[i]).0 == param(i)
+                && says_term(keys[i].formal(), said[i].1) by {
+                assert(said[i].0 == params[i].0@);
+                assert(params[i].1 == keys[i]);
+            }
+        }
     }
 }
 
@@ -325,11 +396,10 @@ proof fn lemma_lookup(
     may: May,
     cond: crate::form::Predicate,
     file: Text,
-    column: Text,
-    field_: Text,
+    columns: Seq<Text>,
+    fields: Seq<Text>,
     none: Seq<Text>,
-    key: Term,
-    name: Text,
+    keys: Seq<Term>,
 )
     requires
         flows(input, names, s, may),
@@ -343,14 +413,12 @@ proof fn lemma_lookup(
                 w,
                 cond,
                 file,
-                key,
-                name,
+                keys,
             ),
-        keys_alike(cond, name, column),
-        column.len() > 0,
-        field_.len() > 0,
+        keys_all(cond, columns),
+        keyed(fields, columns),
         none.len() == 0,
-        worth_there(names, s.query, s.cols, key, field_of(field_)),
+        all_worth(names, s.query, s.cols, keys, fields),
     ensures
         flows(
             last,
@@ -358,11 +426,11 @@ proof fn lemma_lookup(
             s,
             behind(
                 may,
-                looked_up(file_rows(file), filtering(field_, column, none), false, "_now"@, false),
+                looked_up(file_rows(file), filtering(fields, columns, none), false, "_now"@, false),
             ),
         ),
 {
-    let t = filtering(field_, column, none);
+    let t = filtering(fields, columns, none);
     let stage = looked_up(file_rows(file), t, false, "_now"@, false);
     assert(an_order(s.by)) by {
         assert forall|g: Ground, a: Record, b: Record| #[trigger] (s.by)(g, a, b) by {}
@@ -372,7 +440,7 @@ proof fn lemma_lookup(
         stage,
         g,
         events,
-        met_in(file, column, field_),
+        met_in(file, columns, fields),
     ) by {
         assert(text_files(g));
         assert forall|i: int, n: Text| 0 <= i < (g.env.references)(file).len() implies one_string(
@@ -383,13 +451,13 @@ proof fn lemma_lookup(
                 value_at(stored((g.env.references)(file)[i]), n),
             ));
         }
-        lemma_matched_stage(g, events, file, t, field_, column, "_now"@);
-        let one = |e: super::super::super::stages::Event| met_in(file, column, field_)(g, e);
+        lemma_matched_stage(g, events, file, t, fields, columns, "_now"@);
+        let one = |e: super::super::super::stages::Event| met_in(file, columns, fields)(g, e);
         let two = |e: super::super::super::stages::Event|
-            !unmatched((g.env.references)(file), column, field_, e);
+            !unmatched((g.env.references)(file), columns, fields, e);
         assert(one =~= two);
     }
-    lemma_matched_flows(last, input, names, s, may, stage, cond, file, column, field_, key, name);
+    lemma_matched_flows(last, input, names, s, may, stage, cond, file, columns, fields, keys);
 }
 
 /// The parameters of the calls of this form.
@@ -418,6 +486,38 @@ proof fn lemma_not_written(args: Seq<(Text, Arg)>, name: Text)
     }
 }
 
+/// That a call is of the form of this module: `match()` of a file with `include=[]`, by
+/// these fields and columns, each other argument as it is unless told.
+#[verifier::opaque]
+spec fn is_matched(
+    query: Text,
+    call: Call,
+    file: Text,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
+    none: Seq<Text>,
+) -> bool {
+    &&& call.name@ == "match"@
+    &&& !call.stray
+    &&& of_parameters(args_of(call), matched_parameters())
+    &&& once_each(args_of(call))
+    &&& (argument(args_of(call), "file"@) matches Some(a) && spelled(a) == Some(file))
+    &&& names_given(args_of(call), "field"@) == Some(fields)
+    &&& if argument(args_of(call), "column"@) is Some {
+        names_given(args_of(call), "column"@) == Some(columns)
+    } else {
+        columns == fields
+    }
+    &&& argument(args_of(call), "include"@) is Some
+    &&& names_given(args_of(call), "include"@) == Some(none)
+    &&& none.len() == 0
+    &&& keyed(fields, columns)
+    &&& file.len() > 0
+    &&& defined_table(query, file) is None
+    &&& super::usual_words::usual_words(args_of(call))
+    &&& switch(args_of(call), "strict"@, true) == Some(true)
+}
+
 /// What the pages say of a `match()` of this form.
 #[verifier::spinoff_prover]
 proof fn lemma_says_matched(
@@ -426,40 +526,24 @@ proof fn lemma_says_matched(
     call: Call,
     depth: nat,
     file: Text,
-    field_: Text,
-    column: Text,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
     none: Seq<Text>,
     after: Layout,
 )
     requires
-        call.name@ == "match"@,
-        !call.stray,
-        of_parameters(args_of(call), matched_parameters()),
-        once_each(args_of(call)),
-        argument(args_of(call), "file"@) matches Some(a) && spelled(a) == Some(file),
-        names_given(args_of(call), "field"@) == Some(seq![field_]),
-        if argument(args_of(call), "column"@) is Some {
-            names_given(args_of(call), "column"@) == Some(seq![column])
-        } else {
-            column == field_
-        },
-        argument(args_of(call), "include"@) is Some,
-        names_given(args_of(call), "include"@) == Some(none),
-        none.len() == 0,
-        file.len() > 0,
-        defined_table(query, file) is None,
-        super::usual_words::usual_words(args_of(call)),
-        switch(args_of(call), "strict"@, true) == Some(true),
+        is_matched(query, call, file, fields, columns, none),
     ensures
         join_means(
             query,
             before,
             call,
             depth,
-            looked_up(file_rows(file), filtering(field_, column, none), false, "_now"@, false),
+            looked_up(file_rows(file), filtering(fields, columns, none), false, "_now"@, false),
             after,
         ),
 {
+    reveal(is_matched);
     reveal(super::usual_words::usual_words);
     let args = args_of(call);
     let four = matched_parameters();
@@ -537,52 +621,75 @@ proof fn lemma_says_matched(
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// The input's rows that the lookup gives a row for.
+    /// The file, the fields and the columns of a `match()` of the form of this module.
     #[verus_spec(r =>
         ensures
-            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> (
-                p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
-                    &&& says_plan(main.formal(), *read)
-                    &&& left == !strict
-                    &&& max is None
-                    &&& params.len() == 1
-                    &&& params[0].0 == "key0"@
-                    &&& says_term(key.formal(), params[0].1)
-                    &&& says_plan(inner.formal(), *plan)
-                }),
+            r matches Some((file, fields, columns)) ==> fields@.len() == columns@.len() > 0
+                && cols.kept().1 =~= Seq::empty()
+                && keyed(texts_of(fields@), texts_of(columns@))
+                && is_matched(self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    pub(super) fn kept_matched(
+    fn matched_asked<'a>(
         &self,
-        main: Plan,
-        key: Term,
-        inner: Plan,
-        strict: bool,
-        at: ByteSpan,
-    ) -> Plan {
-        proof_decl! { let ghost (from, taken, key_term) = (main.formal(), inner.formal(), key); }
-        let params: Vec<(String, Term)> = vec![("key0".to_owned(), key)];
-        proof_decl! { let ghost params_said = params@; }
-        let applied = main.apply(params, inner, !strict);
-        proof_decl! { let ghost b_apply = applied.formal(); }
-        let applied = placed::plan(&self.s, applied, at);
+        call: &'a Call,
+        cols: &super::super::super::Columns,
+    ) -> Option<(&'a String, Vec<String>, Vec<String>)> {
+        let parameters = [
+            "file",
+            "field",
+            "column",
+            "include",
+            "mode",
+            "ignoreCase",
+            "strict",
+        ];
+        if call.name.as_str() != "match"
+            || call.stray
+            || !each_once(call, &parameters)
+            || !super::usual_words::usual_words_written(call)
+            || !cols.sorted.is_empty()
+        {
+            return None;
+        }
+        if !switched(call, "strict", true)? {
+            return None;
+        }
+        let file_arg = given(call, "file")?;
+        let file = text_written(file_arg)?;
+        if given(call, "field").is_none() || given(call, "include").is_none() {
+            return None;
+        }
+        let fields = names_written(call, "field")?;
+        let columns = if given(call, "column").is_some() {
+            names_written(call, "column")
+        } else {
+            names_written(call, "field")
+        };
+        let columns = columns?;
+        let include = names_written(call, "include")?;
+        if fields.is_empty() || columns.len() != fields.len() || !include.is_empty() {
+            return None;
+        }
+        if file.as_str().unicode_len() == 0
+            || !all_named(&fields)
+            || !all_named(&columns)
+            || self.tables.contains_key(file)
+            || self.defines_table(file.as_str())
+        {
+            return None;
+        }
         proof! {
-            assert(params_said.len() == 1 && params_said[0].0@ == "key0"@ && params_said[0].1 == key_term);
-            assert forall|p: means::Plan| #[trigger] says_plan(applied.formal(), p) implies (
-            p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
-                &&& says_plan(from, *read)
-                &&& left == !strict
-                &&& max is None
-                &&& params.len() == 1
-                &&& params[0].0 == "key0"@
-                &&& says_term(key_term.formal(), params[0].1)
-                &&& says_plan(taken, *plan)
-            }) by {
-                assert(says_plan(b_apply, p));
-                lemma_applies(b_apply, from, params_said, taken, !strict, p);
+            reveal(is_matched);
+            reveal_strlit("match");
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "mode"@, "ignoreCase"@, "strict"@]);
+            assert(texts_of(include@) =~= Seq::<Text>::empty());
+            if argument(args_of(*call), "column"@) is None {
+                assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
+                assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
             }
         }
-        applied
+        Some((file, fields, columns))
     }
 
     /// `match()` of the form of this module. Whether the call is of it; where it is not, the
@@ -608,76 +715,28 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let parameters = [
-            "file",
-            "field",
-            "column",
-            "include",
-            "mode",
-            "ignoreCase",
-            "strict",
-        ];
-        if call.name.as_str() != "match"
-            || call.stray
-            || !each_once(call, &parameters)
-            || !super::usual_words::usual_words_written(call)
-            || !flow.cols.sorted.is_empty()
-        {
-            return false;
-        }
-        let Some(true) = switched(call, "strict", true) else {
+        let Some((file, fields, columns)) = self.matched_asked(call, &flow.cols) else {
             return false;
         };
-        let Some(file_arg) = given(call, "file") else {
-            return false;
-        };
-        let Some(file) = text_written(file_arg) else {
-            return false;
-        };
-        if given(call, "field").is_none() || given(call, "include").is_none() {
-            return false;
-        }
-        let Some(fields) = names_written(call, "field") else {
-            return false;
-        };
-        let columns = if given(call, "column").is_some() {
-            names_written(call, "column")
-        } else {
-            names_written(call, "field")
-        };
-        let Some(columns) = columns else {
-            return false;
-        };
-        let Some(include) = names_written(call, "include") else {
-            return false;
-        };
-        if fields.len() != 1 || columns.len() != 1 || !include.is_empty() {
-            return false;
-        }
-        let (field_name, column_name) = (fields[0].as_str(), columns[0].as_str());
-        if file.as_str().unicode_len() == 0
-            || field_name.unicode_len() == 0
-            || column_name.unicode_len() == 0
-            || self.tables.contains_key(file)
-            || self.defines_table(file.as_str())
-        {
-            return false;
-        }
 
         proof_decl! { let ghost input = flow.plan.formal(); }
         let main = std::mem::replace(&mut flow.plan, Plan::named(""));
 
-        let (key, _) = self.read(field_name, &flow.cols, at);
-        proof_decl! { let ghost key_term = key; }
-        let test = self.exact_key("key0", column_name, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, at);
+        proof_decl! {
+            let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
+            let ghost params_said = params@;
+        }
+        proof_with! { Ghost(texts_of(columns@)) }
+        let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
-        let inner = self.one_row_of(file, column_name, test, false, at);
+        let inner = self.one_row_of(file, &columns, test, false, at);
         proof_decl! { let ghost taken = inner.formal(); }
-        flow.plan = self.kept_matched(main, key, inner, true, at);
+        flow.plan = self.kept_keys(main, params, inner, true, at);
 
         proof! {
-            let (file_, field_, column) = (file@, fields@[0]@, columns@[0]@);
-            let none = texts_of(include@);
+            let (file_, field_, column) = (file@, texts_of(fields@), texts_of(columns@));
+            let none = Seq::<Text>::empty();
             let shape = start.shape(query);
             let stage = looked_up(file_rows(file_), filtering(field_, column, none), false, "_now"@, false);
             let last = flow.plan.formal();
@@ -689,22 +748,24 @@ impl Lowerer<'_> {
             assert(start.cols.kept().1 =~= Seq::empty());
             assert(shape.by == super::super::super::flow::ways::by_keys(Seq::empty(), false));
             assert(flows(input, plans, shape, was));
-            lemma_worth_there(plans, query, shape.cols, key_term, field_of(field_));
-            lemma_look_in(last, input, taken, plans, cond, file_, key_term);
-            lemma_lookup(last, input, plans, shape, was, cond, file_, column, field_, none, key_term, "key0"@);
+            assert forall|i: int| 0 <= i < keys.len() implies worth_there(
+                plans,
+                query,
+                shape.cols,
+                #[trigger] keys[i],
+                field_of(field_[i]),
+            ) by {
+                assert(params_said[i].1 == keys[i]);
+                assert(field_[i] == fields@[i]@);
+                lemma_worth_there(plans, query, shape.cols, keys[i], field_of(field_[i]));
+            }
+            lemma_keys_said(last, input, taken, keys, params_said);
+            lemma_look_in(last, input, taken, plans, cond, file_, keys);
+            lemma_lookup(last, input, plans, shape, was, cond, file_, column, field_, none, keys);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
 
             // The stage is what the pages say of the call.
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "mode"@, "ignoreCase"@, "strict"@]);
-            assert(texts_of(fields@) =~= seq![field_]);
-            assert(texts_of(columns@) =~= seq![column]);
-            if argument(args_of(*call), "column"@) is None {
-                assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
-                assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
-                assert(seq![column][0] == seq![field_][0]);
-            }
-            reveal_strlit("match");
             lemma_says_matched(query, before, *call, depth, file_, field_, column, none, flow.cols.layout());
         }
         true

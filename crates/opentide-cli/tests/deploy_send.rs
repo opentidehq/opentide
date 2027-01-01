@@ -458,6 +458,50 @@ fn carbon_black_updates_the_report_with_the_documented_requests() {
     assert_eq!(sent.result.status, Status::Completed);
 }
 
+/// A block with no query compiles to no report, so nothing is sent and its row
+/// says so, whether the status deploys or retires it (#5349).
+#[test]
+fn carbon_black_reports_a_rule_with_no_query_as_skipped() {
+    for block in [
+        "    status: STAGING\n    tags: [a]\n",
+        "    status: STAGING\n    query: \"\"\n",
+        "    status: REMOVED\n    tags: [a]\n",
+    ] {
+        let ws = workspace(
+            "carbon_black_cloud",
+            "lab",
+            CBC_SETUP,
+            &[(
+                "empty.yaml",
+                rule(
+                    "Rule with no query",
+                    CBC_SHARED_UUID,
+                    "A rule.",
+                    &format!("  carbon_black_cloud:\n{block}"),
+                ),
+            )],
+        );
+        let env = Env::from_pairs([("CBC_TOKEN".to_owned(), "token".to_owned())]);
+        let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+        let (sent, stderr) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+        assert!(seen.seen.lock().unwrap().is_empty(), "{block}");
+        assert_eq!(
+            rows(&sent),
+            [("skipped".to_owned(), None)],
+            "{block}: {stderr}"
+        );
+        let Json::Array(results) = value(&sent, "results") else {
+            panic!("no results")
+        };
+        assert_eq!(
+            results[0].get("reason"),
+            Some(&Json::str("no carbon_black_cloud query")),
+            "{block}"
+        );
+        assert_eq!(sent.result.status, Status::Completed, "{block}: {stderr}");
+    }
+}
+
 const CBC_SHARED_UUID: &str = "00000000-0000-4000-8003-000000000006";
 
 /// A Carbon Black Cloud workspace of the tenants `lab` ([`CBC_SETUP`]) and
