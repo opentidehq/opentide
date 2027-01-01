@@ -4,6 +4,10 @@
 //! merging"): deletes the staging copies of changes that closed without
 //! merging, and every `displaced` and `duplicates` id, on the staging
 //! tenants, then writes each inflight id record as the deletes leave it.
+//! An id that another workspace of the repository binds, or derives and may
+//! deploy, on the same backend is bound elsewhere too (#6097), and so is a
+//! name-keyed object its state file names there (#6106).
+//!
 //! What to retire is [`retire::plan`]'s; this reads the facts it asks for,
 //! sends the deletes in its order and writes what [`retire::settle`] leaves.
 //!
@@ -45,6 +49,7 @@ use opentide_workspace::state::shard::{Shard, canonical, state_dir};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::deploy_retire::others::{self, Other};
 use super::result::{ExitCode, Status};
 mod named;
 
@@ -599,6 +604,13 @@ impl Owners {
     }
 }
 
+/// Another workspace of the repository, with the ids its deployment state and
+/// inflight id records bind.
+struct Neighbour {
+    other: Other,
+    owners: Owners,
+}
+
 /// The folders the run reads its facts from, relative to the workspace: a
 /// change there that is not committed would stand in for the tip.
 const STATES: &str = ".opentide/states";
@@ -715,7 +727,10 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
             jiff::Timestamp::MIN
         },
         derived: OnceCell::new(),
+        neighbours: OnceCell::new(),
+        workspace: &workspace,
         env: cx.env,
+        cwd: cx.cwd,
     };
     let mut tenants = Tenants {
         cx,
@@ -827,8 +842,13 @@ struct Retiring<'r> {
     stale_before: jiff::Timestamp,
     /// What the tip derives on each tenant, read once, when first asked.
     derived: OnceCell<Result<super::deploy_send::Deployed, String>>,
+    /// The run's workspace, whose repository may hold others.
+    workspace: &'r Workspace,
+    /// [`Retiring::neighbours`].
+    neighbours: OnceCell<Result<Vec<Neighbour>, String>>,
     /// The run's variables, which resolve a tenant's setup.
     env: &'r Env,
+    cwd: &'r Path,
 }
 
 impl Retiring<'_> {
@@ -1078,7 +1098,8 @@ impl Retiring<'_> {
                     return Ok(true);
                 }
             }
-            Ok(self.held_beside(record, (platform, tenant, id), &is_closed))
+            Ok(self.held_beside(record, (platform, tenant, id), &is_closed)
+                || (self.kept_by_another(uuid, (platform, tenant, id))?).is_some())
         };
         let facts = Facts {
             closed: &is_closed,
@@ -1285,6 +1306,11 @@ impl Retiring<'_> {
     ) -> String {
         let reason = left_reason(left);
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+        if matches!(left, Left::OwnedElsewhere)
+            && let Ok(Some(why)) = self.kept_by_another(uuid, (platform, tenant, &retirement.id))
+        {
+            return format!("{reason}: {why}");
+        }
         let deploys = |name: &str| {
             (!deploys_another(shard, platform, name)
                 && self
@@ -1313,6 +1339,104 @@ impl Retiring<'_> {
                 )
             },
         )
+    }
+
+    /// The workspaces of the repository other than the run's, read once, when
+    /// an id is first asked about.
+    fn neighbours(&self) -> Result<&[Neighbour], String> {
+        let read = self.neighbours.get_or_init(|| {
+            let others = others::discover(self.workspace, self.env, self.cwd)?;
+            let read = |other: Other| {
+                let root = &other.found.folder;
+                let paths = record_paths(root);
+                let (mut owners, _, _) = read_all(root, paths.as_deref().unwrap_or_default());
+                if let Err(why) = paths {
+                    owners.unread.get_or_insert(why);
+                }
+                Neighbour { other, owners }
+            };
+            Ok(others.into_iter().map(read).collect())
+        });
+        read.as_deref().map_err(Clone::clone)
+    }
+
+    /// Why another workspace of the repository keeps *id*, a copy of the rule
+    /// *uuid*, on *tenant* of *platform* (#6097): on a tenant that is, or may
+    /// be, of the same backend, its deployment state or an inflight id record
+    /// of it binds the id, or, where the id is an address its own run derives
+    /// from the rule, it holds the rule and selects that tenant. `None` when
+    /// none does.
+    ///
+    /// # Errors
+    ///
+    /// None is known to, and one cannot be read: nobody is said to have the
+    /// id.
+    fn kept_by_another(
+        &self,
+        uuid: &str,
+        (platform, tenant, id): (&str, &str, &str),
+    ) -> Result<Option<String>, String> {
+        // A HarfangLab Sigma rule's address is its uuid, which no state holds.
+        let derived = !opentide_workspace::state::stores_ids(platform)
+            || platform == opentide_compile::harfanglab::PLATFORM && id == uuid;
+        let mut unknown = None;
+        for Neighbour { other, owners } in self.neighbours()? {
+            let name = &other.name;
+            let held = match &other.held {
+                Ok(held) => held,
+                Err(why) => {
+                    unknown.get_or_insert_with(|| format!("{name} {why}"));
+                    continue;
+                }
+            };
+            let peers = held.peers(self.compile.config, platform, tenant, self.env);
+            for across in &peers {
+                let backend = if across.peer.certain {
+                    "the same backend"
+                } else {
+                    "what may be the same backend"
+                };
+                match owners.elsewhere("", platform, &across.peer.tenant, id) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        return Ok(Some(format!(
+                            "the deployment state of {name} binds it on {backend} (its tenant {:?})",
+                            across.peer.tenant
+                        )));
+                    }
+                    Err(why) => {
+                        unknown.get_or_insert_with(|| {
+                            format!("the deployment state of {name} cannot be read: {why}")
+                        });
+                    }
+                }
+            }
+            if !derived {
+                continue;
+            }
+            match held.rules.get(uuid) {
+                Some(blocks) => {
+                    if let Some(across) = held.selecting(&peers, platform, blocks) {
+                        let reaching = if across.peer.certain {
+                            "deploys to"
+                        } else {
+                            "may deploy to"
+                        };
+                        return Ok(Some(format!(
+                            "{name} holds the rule and {reaching} the same backend (its tenant {:?})",
+                            across.peer.tenant
+                        )));
+                    }
+                }
+                None if held.unread && !peers.is_empty() => {
+                    unknown.get_or_insert_with(|| {
+                        format!("{name} has a file that cannot be read, so may hold the rule")
+                    });
+                }
+                None => {}
+            }
+        }
+        unknown.map_or(Ok(None), Err)
     }
 
     /// Whether the tip derives *address* on *tenant* of *platform*.

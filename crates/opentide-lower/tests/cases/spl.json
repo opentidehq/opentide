@@ -10371,6 +10371,990 @@
     ]
   },
   {
+    "name": "inputlookup: NOT over an order drops a row without the column",
+    "query": "| inputlookup f38.csv where NOT v<3 | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": [
+      {"k": "b", "v": "3"},
+      {"k": "c", "v": "5"},
+      {"k": "e", "v": "x"}
+    ]
+  },
+  {
+    "name": "inputlookup: NOT over an order or an equality",
+    "query": "| inputlookup f38.csv where NOT (k=a OR v<3) | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": [
+      {"k": "b", "v": "3"},
+      {"k": "c", "v": "5"},
+      {"k": "e", "v": "x"}
+    ]
+  },
+  {
+    "name": "inputlookup: NOT over an order and an equality",
+    "query": "| inputlookup f38.csv where NOT (k=a v<3) | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": [
+      {"k": "b", "v": "3"},
+      {"k": "c", "v": "5"},
+      {"k": "e", "v": "x"},
+      {"k": "f"},
+      {"k": "g"}
+    ]
+  },
+  {
+    "name": "inputlookup: NOT over an order of no column",
+    "query": "| inputlookup f38.csv where NOT zz<3 | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "stats: without by, no aggregate with a value gives no row",
+    "query": "| makeresults | stats sum(zz) as s",
+    "covers": ["command::makeresults", "command::stats", "aggregate::sum"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "stats: without by, two aggregates without a value give no row",
+    "query": "| makeresults | stats values(zz) as s, max(yy) as m",
+    "covers": ["command::makeresults", "command::stats", "aggregate::values", "aggregate::max"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "stats: a count keeps the row of an aggregate without a value",
+    "query": "| makeresults | stats sum(zz) as s, count as c",
+    "covers": ["command::makeresults", "command::stats", "aggregate::sum", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"c": 1}
+    ]
+  },
+  {
+    "name": "stats: an empty text is a value that keeps the row",
+    "query": "| makeresults | eval zz=\"\" | stats max(zz) as s",
+    "covers": ["command::makeresults", "command::stats", "command::eval", "option::eval:assignment", "aggregate::max"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"s": ""}
+    ]
+  },
+  {
+    "name": "chart: without a field, no aggregate with a value gives no row",
+    "query": "| makeresults | chart sum(zz) as s",
+    "covers": ["command::makeresults", "command::chart", "aggregate::sum"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "top: a list after by counts a row once for each of its values",
+    "query": "| makeresults count=3 | streamstats count as i | eval c=if(i=1,\"x\",\"y\"), h=case(i=1,split(\"3,3\",\",\"),i=2,split(\"3,4\",\",\"),i=3,\"4\") | top h by c | table c h count percent",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::split", "eval::case", "eval::if", "command::top", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"c": "x", "h": "3", "count": 2, "percent": 200.0},
+      {"c": "y", "h": "4", "count": 2, "percent": 100.0},
+      {"c": "y", "h": "3", "count": 1, "percent": 50.0}
+    ]
+  },
+  {
+    "name": "top: the total of a list after by",
+    "query": "| makeresults count=3 | streamstats count as i | eval h=if(i=1,\"x\",\"y\"), c=case(i=1,split(\"3,3\",\",\"),i=2,split(\"3,4\",\",\"),i=3,\"4\") | top h by c | table c h count percent",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::split", "eval::case", "eval::if", "command::top", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "six_digits": ["percent"],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"c": "3", "h": "x", "count": 2, "percent": 66.666667},
+      {"c": "3", "h": "y", "count": 1, "percent": 33.333333},
+      {"c": "4", "h": "y", "count": 2, "percent": 100.0}
+    ]
+  },
+  {
+    "name": "top: two lists after by",
+    "query": "| makeresults count=2 | streamstats count as i | eval h=\"x\", c=if(i=1,split(\"p,q\",\",\"),\"p\"), d=if(i=1,split(\"1,1,2\",\",\"),\"1\") | top h by c d | table c d h count percent",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::split", "eval::case", "eval::if", "command::top", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"c": "p", "d": "1", "h": "x", "count": 3, "percent": 100.0},
+      {"c": "p", "d": "2", "h": "x", "count": 1, "percent": 100.0},
+      {"c": "q", "d": "1", "h": "x", "count": 2, "percent": 100.0},
+      {"c": "q", "d": "2", "h": "x", "count": 1, "percent": 100.0}
+    ]
+  },
+  {
+    "name": "eventstats: a time keeps the old time of a row without the key",
+    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\") | eventstats max(_time) as _time by u | eval x=_time | table n u x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::mvexpand", "eval::relative_time", "command::table", "command::eventstats", "aggregate::max"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"n": "1", "u": "a", "x": "1970-01-01T02:00:00Z"},
+      {"n": "2", "u": "a", "x": "1970-01-01T02:00:00Z"},
+      {"n": "3", "x": "1970-01-01T03:00:00Z"},
+      {"n": "4", "x": "1970-01-01T04:00:00Z"}
+    ]
+  },
+  {
+    "name": "eventstats: a column of times keeps the old one",
+    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, w=relative_time(t,\"@h\") | eventstats min(w) as w by u | table n u w",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::mvexpand", "eval::relative_time", "command::table", "command::eventstats", "aggregate::min"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"n": "1", "u": "a", "w": "1970-01-01T01:00:00Z"},
+      {"n": "2", "u": "a", "w": "1970-01-01T01:00:00Z"},
+      {"n": "3", "w": "1970-01-01T03:00:00Z"},
+      {"n": "4", "w": "1970-01-01T04:00:00Z"}
+    ]
+  },
+  {
+    "name": "streamstats: a time keeps the old time where there is none before it",
+    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\") | streamstats current=f max(_time) as _time by u | eval x=_time | table n u x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::mvexpand", "eval::relative_time", "command::table", "command::streamstats", "aggregate::max"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"n": "1", "u": "a", "x": "1970-01-01T01:00:00Z"},
+      {"n": "2", "u": "a", "x": "1970-01-01T01:00:00Z"},
+      {"n": "3", "x": "1970-01-01T03:00:00Z"},
+      {"n": "4", "x": "1970-01-01T04:00:00Z"}
+    ]
+  },
+  {
+    "name": "chart: its first rows by the number a key starts with",
+    "query": "| makeresults | eval v=split(\"3,30,200\",\",\") | chart count by v | head 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "3", "count": 1},
+      {"v": "30", "count": 1}
+    ]
+  },
+  {
+    "name": "chart: its rows turned round",
+    "query": "| makeresults | eval v=split(\"b,a,9,!\",\",\") | chart count by v | reverse | head 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head", "command::reverse"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "b", "count": 1},
+      {"v": "a", "count": 1}
+    ]
+  },
+  {
+    "name": "chart: a text before the digits is first",
+    "query": "| makeresults | eval v=split(\"b,10,9,a,!\",\",\") | mvexpand v | chart count by v | head 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head", "command::mvexpand"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "!", "count": 1},
+      {"v": "9", "count": 1}
+    ]
+  },
+  {
+    "name": "chart: its last rows, over the field",
+    "query": "| makeresults | eval v=split(\"b,10,9,a,!\",\",\") | mvexpand v | chart count over v | tail 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head", "command::mvexpand", "command::tail"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "b", "count": 1},
+      {"v": "a", "count": 1}
+    ]
+  },
+  {
+    "name": "sort: a field of several values is one text",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=\"1\",split(\"b,z\",\",\"),i=\"2\",split(\"b,c\",\",\"),i=\"3\",\"b a\",i=\"4\",\"b\",i=\"5\",split(\"b,a\",\",\")) | sort 0 a | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "4", "a": "b"},
+      {"i": "5", "a": ["b", "a"]},
+      {"i": "2", "a": ["b", "c"]}
+    ]
+  },
+  {
+    "name": "sort: several values as one text by str, down",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=\"1\",split(\"b,z\",\",\"),i=\"2\",split(\"b,c\",\",\"),i=\"3\",\"b a\",i=\"4\",\"b\",i=\"5\",split(\"b,a\",\",\")) | sort 0 -str(a) | head 2 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "3", "a": "b a"},
+      {"i": "1", "a": ["b", "z"]}
+    ]
+  },
+  {
+    "name": "sort: several values by the number the text starts with",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=\"1\",split(\"9,99\",\",\"),i=\"2\",\"10\",i=\"3\",split(\"10,2\",\",\"),i=\"4\",\"8\") | sort 0 a | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "4", "a": "8"},
+      {"i": "1", "a": ["9", "99"]},
+      {"i": "2", "a": "10"}
+    ]
+  },
+  {
+    "name": "sort: many keys turned round have the rows without one first",
+    "query": "| makeresults | eval id=split(\"1,2,3,4\",\",\") | mvexpand id | eval y=case(id=\"1\",\"b\",id=\"3\",\"a\",id=\"4\",\"c\"), h=case(id=\"1\",\"b\",id=\"2\",\"z\",id=\"3\",\"a\",id=\"4\",\"z\"), x=case(id=\"3\",\"a\",true(),\"b\"), ip=x | sort 0 y h x ip id | reverse | head 2 | table id y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::table", "command::reverse"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"id": "2"},
+      {"id": "4", "y": "c"}
+    ]
+  },
+  {
+    "name": "mvexpand: a column of times has an empty text in a row without it",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval t=if(i=\"3\",null(),_time) | mvexpand t | where t=\"\" | table i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "command::table", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "3"}
+    ]
+  },
+  {
+    "name": "mvexpand: the length of a time, and of the empty text",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval t=if(i=\"3\",null(),_time) | mvexpand t | eval l=len(t), e=if(t=\"\",1,0) | table i l e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "command::table", "eval::len"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "l": 10, "e": 0},
+      {"i": "2", "l": 10, "e": 0},
+      {"i": "3", "l": 0, "e": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: _time gets no empty text",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval _time=if(i=\"3\",null(),_time) | mvexpand _time | eval l=len(_time), n=if(isnull(_time),1,0), e=if(_time=\"\",1,0) | table i l n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "command::table", "eval::len", "eval::isnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "l": 10, "n": 0, "e": 0},
+      {"i": "2", "l": 10, "n": 0, "e": 0},
+      {"i": "3", "n": 1, "e": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a row without _time has no value of it to count",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval _time=if(i=\"3\",null(),_time) | mvexpand _time | stats count(_time) as c, dc(_time) as d, count",
+    "covers": ["command::makeresults", "command::mvexpand", "command::stats", "aggregate::count", "aggregate::distinct_count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"c": 2, "d": 1, "count": 3}
+    ]
+  },
+  {
+    "name": "join: a field of several values comes out of the subsearch as one text",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | eval n=mvcount('x{}') | table id x{} n",
+    "covers": ["command::search", "command::fields", "command::join", "command::eval", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"id": "1", "x{}": "a b\nc", "n": 1},
+      {"id": "2", "x{}": "a,b\nc", "n": 1},
+      {"id": "3", "x{}": "3\n3", "n": 1},
+      {"id": "4", "x{}": "3\n10", "n": 1},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "join: a value of the subsearch's list is not the field's",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | where 'x{}'=\"c\" | table id",
+    "covers": ["command::search", "command::fields", "command::join", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "join: stats groups by the one text",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | stats count by x{}",
+    "covers": ["command::search", "command::fields", "command::join", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"x{}": "a b\nc", "count": 1},
+      {"x{}": "a,b\nc", "count": 1},
+      {"x{}": "3\n3", "count": 1},
+      {"x{}": "3\n10", "count": 1}
+    ]
+  },
+  {
+    "name": "join: a list of the subsearch beside type=left",
+    "query": "index=main source=j2 | fields id | join type=left id [search index=main source=j2 id=1 OR id=3] | eval n=mvcount('x{}') | table id x{} n",
+    "covers": ["command::search", "command::fields", "command::join", "command::eval", "eval::mvcount", "command::table", "option::join:type"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"id": "1", "x{}": "a b\nc", "n": 1},
+      {"id": "3", "x{}": "3\n3", "n": 1},
+      {"id": "2"},
+      {"id": "4"},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "join: a list of the subsearch in the eval of a count",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | stats count(eval('x{}'=\"c\")) as n",
+    "covers": ["command::search", "command::fields", "command::join", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"n": 0}
+    ]
+  },
+  {
+    "name": "join: a list named only after the append that the join is in",
+    "query": "| makeresults | eval z=1 | append [search index=main source=j2 | fields id | join id [search index=main source=j2]] | where 'x{}'=\"c\" | table id",
+    "covers": ["command::makeresults", "command::eval", "command::append", "command::search", "command::fields", "command::join", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "sort: texts that are the same number tie",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,\"10.0\",i=2,\"010\",i=3,\"10\",i=4,\"1e1\") | sort 0 a -i | head 2 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "4", "a": "1e1"},
+      {"i": "3", "a": "10"}
+    ]
+  },
+  {
+    "name": "sort: num() of several values, by the number that the one text starts with",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,split(\"10,2\",\",\"),i=2,\"9\",i=3,\"11\",i=4,split(\"9,99\",\",\")) | sort 0 num(a) i | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "2", "a": "9"},
+      {"i": "4", "a": ["9", "99"]},
+      {"i": "1", "a": ["10", "2"]}
+    ]
+  },
+  {
+    "name": "sort: num() of what starts with no number is last, down too",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"10 a\",i=2,\"9\",i=3,\"11\",i=4,\"a\",i=5,\"b\") | sort 0 -num(a) -i | head 4 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "3", "a": "11"},
+      {"i": "1", "a": "10 a"},
+      {"i": "2", "a": "9"},
+      {"i": "5", "a": "b"}
+    ]
+  },
+  {
+    "name": "sort: ip() of several values is no address",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,split(\"10.0.0.1,10.0.0.2\",\",\"),i=2,\"10.0.0.0\",i=3,\"11.0.0.1\",i=4,\"x\") | sort 0 ip(a) i | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "2", "a": "10.0.0.0"},
+      {"i": "3", "a": "11.0.0.1"},
+      {"i": "1", "a": ["10.0.0.1", "10.0.0.2"]}
+    ]
+  },
+  {
+    "name": "tstats: fillnull_value fills the key and not what is counted",
+    "query": "| tstats fillnull_value=none count(u) as c dc(u) as d values(u) as v count where index=main source=t108 by u",
+    "covers": ["command::tstats", "aggregate::count", "option::tstats:fillnull_value", "option::tstats:by", "option::tstats:where", "aggregate::dc", "aggregate::values"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "y", "n": "2"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "h": "x"}},
+      {"fields": {"index": "main", "source": "t108", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "source": "t108", "h": "y"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "n": "6"}}
+    ],
+    "rows": [
+      {"u": "a", "c": 2, "d": 1, "v": "a", "count": 2},
+      {"u": "b", "c": 2, "d": 1, "v": "b", "count": 2},
+      {"u": "none", "c": 0, "d": 0, "count": 2}
+    ]
+  },
+  {
+    "name": "tstats: fillnull_value of two keys",
+    "query": "| tstats fillnull_value=none count(u) as c count where index=main source=t108 by u h",
+    "covers": ["command::tstats", "aggregate::count", "option::tstats:fillnull_value", "option::tstats:by", "option::tstats:where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "y", "n": "2"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "h": "x"}},
+      {"fields": {"index": "main", "source": "t108", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "source": "t108", "h": "y"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "n": "6"}}
+    ],
+    "rows": [
+      {"u": "a", "h": "x", "c": 1, "count": 1},
+      {"u": "a", "h": "y", "c": 1, "count": 1},
+      {"u": "b", "h": "none", "c": 1, "count": 1},
+      {"u": "b", "h": "x", "c": 1, "count": 1},
+      {"u": "none", "h": "x", "c": 0, "count": 1},
+      {"u": "none", "h": "y", "c": 0, "count": 1}
+    ]
+  },
+  {
+    "name": "tstats: fillnull_value is no number of the sum",
+    "query": "| tstats fillnull_value=0 count(n) as c sum(n) as s min(n) as m where index=main source=t108 by n",
+    "covers": ["command::tstats", "aggregate::count", "option::tstats:fillnull_value", "option::tstats:by", "option::tstats:where", "aggregate::sum", "aggregate::min"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "y", "n": "2"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "h": "x"}},
+      {"fields": {"index": "main", "source": "t108", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "source": "t108", "h": "y"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "n": "6"}}
+    ],
+    "rows": [
+      {"n": "0", "c": 0},
+      {"n": "1", "c": 1, "s": 1, "m": 1.0},
+      {"n": "2", "c": 1, "s": 2, "m": 2.0},
+      {"n": "4", "c": 1, "s": 4, "m": 4.0},
+      {"n": "6", "c": 1, "s": 6, "m": 6.0}
+    ]
+  },
+  {
+    "name": "stats: a percentile is exact of few numbers among many texts",
+    "query": "| makeresults count=150 | streamstats count as i | eval x=if(i<=10,i*i,\"t\".i) | stats perc50(x) as p perc90(x) as q count(x) as c",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::perc"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"p": 30.5, "q": 82.9, "c": 150}
+    ]
+  },
+  {
+    "name": "sort: hexadecimal numbers among others",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7,8\",\",\") | mvexpand i | eval a=case(i=1,\"0x1A\",i=2,\"25\",i=3,\"27\",i=4,\"0xff\",i=5,\"-0x10\",i=6,\"-3\",i=7,\"0xC000006D\",i=8,\"0x1a\") | sort 0 a -i | head 7 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "5", "a": "-0x10"},
+      {"z": 2, "i": "6", "a": "-3"},
+      {"z": 3, "i": "2", "a": "25"},
+      {"z": 4, "i": "8", "a": "0x1a"},
+      {"z": 5, "i": "1", "a": "0x1A"},
+      {"z": 6, "i": "3", "a": "27"},
+      {"z": 7, "i": "4", "a": "0xff"}
+    ]
+  },
+  {
+    "name": "sort: a whole number before the addresses that start with it",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"10.10.0.1\",i=2,\"10.2.0.1\",i=3,\"10\",i=4,\"11\",i=5,\"9\",i=6,\"10.2.0.10\") | sort 0 a | head 5 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "5", "a": "9"},
+      {"z": 2, "i": "3", "a": "10"},
+      {"z": 3, "i": "2", "a": "10.2.0.1"},
+      {"z": 4, "i": "6", "a": "10.2.0.10"},
+      {"z": 5, "i": "1", "a": "10.10.0.1"}
+    ]
+  },
+  {
+    "name": "sort: a number before the texts that start with it",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"10 b\",i=2,\"10 a\",i=3,\"10\",i=4,\"9 z\",i=5,\"11\") | sort 0 a -i | head 4 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4", "a": "9 z"},
+      {"z": 2, "i": "3", "a": "10"},
+      {"z": 3, "i": "2", "a": "10 a"},
+      {"z": 4, "i": "1", "a": "10 b"}
+    ]
+  },
+  {
+    "name": "sort: num() of hexadecimal numbers",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"0x10\",i=2,\"15\",i=3,\"17\",i=4,\"0x2\",i=5,\"z\") | sort 0 num(a) i | head 4 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4", "a": "0x2"},
+      {"z": 2, "i": "2", "a": "15"},
+      {"z": 3, "i": "1", "a": "0x10"},
+      {"z": 4, "i": "3", "a": "17"}
+    ]
+  },
+  {
+    "name": "sort: networks among addresses, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7\",\",\") | mvexpand i | eval a=case(i=1,\"10.0.0.5\",i=2,\"10.0.0.0/8\",i=3,\"192.168.1.0/24\",i=4,\"192.168.1.20\",i=5,\"192.168.10.5\",i=6,\"10.2.0.1\",i=7,\"-\") | sort 0 a | head 5 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["-"], "gives": 0}, {"args": ["10.0.0.0/8"], "gives": 1}, {"args": ["10.0.0.5"], "gives": 2}, {"args": ["10.2.0.1"], "gives": 3}, {"args": ["192.168.1.0/24"], "gives": 4}, {"args": ["192.168.1.20"], "gives": 5}, {"args": ["192.168.10.5"], "gives": 6}]}}},
+    "rows": [
+      {"z": 1, "i": "7", "a": "-"},
+      {"z": 2, "i": "2", "a": "10.0.0.0/8"},
+      {"z": 3, "i": "1", "a": "10.0.0.5"},
+      {"z": 4, "i": "6", "a": "10.2.0.1"},
+      {"z": 5, "i": "3", "a": "192.168.1.0/24"}
+    ]
+  },
+  {
+    "name": "sort: 10.0 beside 10 a, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7\",\",\") | mvexpand i | eval a=case(i=1,\"10.0\",i=2,\"10 a\",i=3,\"10\",i=4,\"10 b\",i=5,\"9\",i=6,\"9.5\",i=7,\"11 x\") | sort 0 a | head 6 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["9"], "gives": 0}, {"args": ["9.5"], "gives": 1}, {"args": ["10"], "gives": 2}, {"args": ["10 a"], "gives": 3}, {"args": ["10 b"], "gives": 4}, {"args": ["10.0"], "gives": 5}, {"args": ["11 x"], "gives": 6}]}}},
+    "rows": [
+      {"z": 1, "i": "5", "a": "9"},
+      {"z": 2, "i": "6", "a": "9.5"},
+      {"z": 3, "i": "3", "a": "10"},
+      {"z": 4, "i": "2", "a": "10 a"},
+      {"z": 5, "i": "4", "a": "10 b"},
+      {"z": 6, "i": "1", "a": "10.0"}
+    ]
+  },
+  {
+    "name": "sort: a text that starts with a minus or a slash is between the numbers below 0 and the others",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7\",\",\") | mvexpand i | eval a=case(i=1,\"/usr\",i=2,\"3\",i=3,\"-3\",i=4,\"-\",i=5,\"-abc\",i=6,\"(none)\",i=7,\"-4\") | sort 0 a | head 6 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "6", "a": "(none)"},
+      {"z": 2, "i": "4", "a": "-"},
+      {"z": 3, "i": "7", "a": "-4"},
+      {"z": 4, "i": "3", "a": "-3"},
+      {"z": 5, "i": "5", "a": "-abc"},
+      {"z": 6, "i": "1", "a": "/usr"}
+    ]
+  },
+  {
+    "name": "sort: the order stays when its field is left out",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"/usr\",i=2,\"3\",i=3,\"-3\",i=4,\"-\",i=5,\"-abc\",i=6,\"-4\") | sort 0 a | fields i | head 4 | streamstats count as z | table z i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::fields", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4"},
+      {"z": 2, "i": "6"},
+      {"z": 3, "i": "3"},
+      {"z": 4, "i": "5"}
+    ]
+  },
+  {
+    "name": "sort: dates and times of day among whole numbers",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"9\",i=2,\"09:30\",i=3,\"10:15\",i=4,\"9:15\",i=5,\"01/02/2026\",i=6,\"1\") | sort a | head 5 | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "5", "a": "01/02/2026"},
+      {"z": 2, "i": "6", "a": "1"},
+      {"z": 3, "i": "2", "a": "09:30"},
+      {"z": 4, "i": "1", "a": "9"},
+      {"z": 5, "i": "4", "a": "9:15"}
+    ]
+  },
+  {
+    "name": "dedup: sortby a field with 10.0 beside 10 a, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"10.0\",i=2,\"10 a\",i=3,\"9.5\",i=4,\"11 x\",i=5,\"9\"), g=if(i=4,\"y\",\"x\") | dedup 3 g sortby a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::dedup", "eval::if", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["9"], "gives": 0}, {"args": ["9.5"], "gives": 1}, {"args": ["10 a"], "gives": 2}, {"args": ["10.0"], "gives": 3}, {"args": ["11 x"], "gives": 4}]}}},
+    "rows": [
+      {"z": 1, "i": "5", "a": "9"},
+      {"z": 2, "i": "3", "a": "9.5"},
+      {"z": 3, "i": "2", "a": "10 a"},
+      {"z": 4, "i": "4", "a": "11 x"}
+    ]
+  },
+  {
+    "name": "sort: by two fields that may be texts",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i<3,\"0x0A\",i<5,\"b 2\",i=5,\"#\"), b=case(i=1,\"5 z\",i=2,\"5\",i=3,\"-\",i=4,\"12:00\",i=5,\"q\") | sort a -b | head 4 | streamstats count as z | table z i a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::head", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "5", "a": "#", "b": "q"},
+      {"z": 2, "i": "1", "a": "0x0A", "b": "5 z"},
+      {"z": 3, "i": "2", "a": "0x0A", "b": "5"},
+      {"z": 4, "i": "4", "a": "b 2", "b": "12:00"}
+    ]
+  },
+  {
+    "name": "sort: versions of four numbers",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"10.0.19041.1\",i=2,\"10.0.9200.1\",i=3,\"10.0.17763.1\",i=4,\"10.0.19041.02\",i=5,\"9.5.1.1\") | sort 0 - a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4", "a": "10.0.19041.02"},
+      {"z": 2, "i": "1", "a": "10.0.19041.1"},
+      {"z": 3, "i": "3", "a": "10.0.17763.1"},
+      {"z": 4, "i": "2", "a": "10.0.9200.1"},
+      {"z": 5, "i": "5", "a": "9.5.1.1"}
+    ]
+  },
+  {
+    "name": "sort: hashes, some of which are numbers too large",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"7e8901ab\",i=2,\"9999999999999999999999a\",i=3,\"a1\",i=4,\"12\",i=5,\"7e8901aa\") | sort 0 a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4", "a": "12"},
+      {"z": 2, "i": "2", "a": "9999999999999999999999a"},
+      {"z": 3, "i": "5", "a": "7e8901aa"},
+      {"z": 4, "i": "1", "a": "7e8901ab"},
+      {"z": 5, "i": "3", "a": "a1"}
+    ]
+  },
+  {
+    "name": "sort: a text that starts with -inf beside numbers, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,\"-info\",i=2,\"-5\",i=3,\"-3\",i=4,\"2\") | sort 0 a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["-info"], "gives": 0}, {"args": ["-5"], "gives": 1}, {"args": ["-3"], "gives": 2}, {"args": ["2"], "gives": 3}]}}},
+    "rows": [
+      {"z": 1, "i": "1", "a": "-info"},
+      {"z": 2, "i": "2", "a": "-5"},
+      {"z": 3, "i": "3", "a": "-3"},
+      {"z": 4, "i": "4", "a": "2"}
+    ]
+  },
+  {
+    "name": "sort: num() of texts that start with inf, which are infinite",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7\",\",\") | mvexpand i | eval a=case(i=1,\"z\",i=2,\"5\",i=3,\"info\",i=4,\"a\",i=5,\"1e400x\",i=6,\"nan\",i=7,\"INF\") | sort 0 num(a), i | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "2", "a": "5"},
+      {"z": 2, "i": "3", "a": "info"},
+      {"z": 3, "i": "5", "a": "1e400x"},
+      {"z": 4, "i": "7", "a": "INF"},
+      {"z": 5, "i": "4", "a": "a"},
+      {"z": 6, "i": "6", "a": "nan"},
+      {"z": 7, "i": "1", "a": "z"}
+    ]
+  },
+  {
+    "name": "sort: inf beside 1e400, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval a=case(i=1,\"inf\",i=2,\"1e400\",i=3,\"5\") | sort 0 a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["5"], "gives": 0}, {"args": ["inf"], "gives": 1}, {"args": ["1e400"], "gives": 2}]}}},
+    "rows": [
+      {"z": 1, "i": "3", "a": "5"},
+      {"z": 2, "i": "1", "a": "inf"},
+      {"z": 3, "i": "2", "a": "1e400"}
+    ]
+  },
+  {
+    "name": "sort: versions that start with a zero",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"0.1.0\",i=2,\"0.0.1\",i=3,\"1\",i=4,\"0\",i=5,\"0.0.0-beta\") | sort 0 a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4", "a": "0"},
+      {"z": 2, "i": "5", "a": "0.0.0-beta"},
+      {"z": 3, "i": "2", "a": "0.0.1"},
+      {"z": 4, "i": "1", "a": "0.1.0"},
+      {"z": 5, "i": "3", "a": "1"}
+    ]
+  },
+  {
+    "name": "sort: INF among the levels of a log",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,\"WRN\",i=2,\"INF\",i=3,\"ERR\",i=4,\"DBG\") | sort 0 a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "4", "a": "DBG"},
+      {"z": 2, "i": "3", "a": "ERR"},
+      {"z": 3, "i": "2", "a": "INF"},
+      {"z": 4, "i": "1", "a": "WRN"}
+    ]
+  },
+  {
+    "name": "sort: 010.0.0.1 beside 10 and another address, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,\"10.2.0.1\",i=2,\"10\",i=3,\"010.0.0.1\",i=4,\"9\") | sort 0 a | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["9"], "gives": 0}, {"args": ["010.0.0.1"], "gives": 1}, {"args": ["10"], "gives": 2}, {"args": ["10.2.0.1"], "gives": 3}]}}},
+    "rows": [
+      {"z": 1, "i": "4", "a": "9"},
+      {"z": 2, "i": "3", "a": "010.0.0.1"},
+      {"z": 3, "i": "2", "a": "10"},
+      {"z": 4, "i": "1", "a": "10.2.0.1"}
+    ]
+  },
+  {
+    "name": "sort: ip() of addresses and others",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7,8\",\",\") | mvexpand i | eval a=case(i=1,\"10.0.0.2\",i=2,\"zz\",i=3,\"10.0.0.10\",i=4,\"aa\",i=5,\"9.1.1.1\",i=6,\"300.1.1.1\",i=7,\"7\",i=8,\"10.0.0.2:80\") | sort 0 ip(a) | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "5", "a": "9.1.1.1"},
+      {"z": 2, "i": "1", "a": "10.0.0.2"},
+      {"z": 3, "i": "3", "a": "10.0.0.10"},
+      {"z": 4, "i": "6", "a": "300.1.1.1"},
+      {"z": 5, "i": "8", "a": "10.0.0.2:80"},
+      {"z": 6, "i": "7", "a": "7"},
+      {"z": 7, "i": "4", "a": "aa"},
+      {"z": 8, "i": "2", "a": "zz"}
+    ]
+  },
+  {
+    "name": "sort: num() of a number too large and of texts",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"z\",i=2,\"5\",i=3,\"1e400\",i=4,\"a\",i=5,\"-4\",i=6,\"0x10\") | sort 0 num(a) | streamstats count as z | table z i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "5", "a": "-4"},
+      {"z": 2, "i": "2", "a": "5"},
+      {"z": 3, "i": "6", "a": "0x10"},
+      {"z": 4, "i": "3", "a": "1e400"},
+      {"z": 5, "i": "4", "a": "a"},
+      {"z": 6, "i": "1", "a": "z"}
+    ]
+  },
+  {
+    "name": "chart: the rows by addresses and whole numbers",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"10.10.0.1\",i=2,\"10.2.0.1\",i=3,\"10\",i=4,\"9\",i=5,\"11\",i=6,\"b\") | chart count by a | streamstats count as z | table z a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::chart", "option::chart:by", "aggregate::count", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "a": "9"},
+      {"z": 2, "a": "10"},
+      {"z": 3, "a": "10.2.0.1"},
+      {"z": 4, "a": "10.10.0.1"},
+      {"z": 5, "a": "11"},
+      {"z": 6, "a": "b"}
+    ]
+  },
+  {
+    "name": "chart: the rows by hexadecimal numbers",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"0x1F\",i=2,\"30\",i=3,\"0x0A\",i=4,\"9\",i=5,\"32\",i=6,\"b\") | chart count by a | streamstats count as z | table z a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::chart", "option::chart:by", "aggregate::count", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "a": "9"},
+      {"z": 2, "a": "0x0A"},
+      {"z": 3, "a": "30"},
+      {"z": 4, "a": "0x1F"},
+      {"z": 5, "a": "32"},
+      {"z": 6, "a": "b"}
+    ]
+  },
+  {
+    "name": "chart: 10.0 beside 10 a, whose order a box gives",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"10.0\",i=2,\"10 a\",i=3,\"10\",i=4,\"10 b\",i=5,\"9\",i=6,\"11 x\") | chart count by a | streamstats count as z | table z a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::chart", "option::chart:by", "aggregate::count", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["9"], "gives": 0}, {"args": ["10"], "gives": 1}, {"args": ["10 a"], "gives": 2}, {"args": ["10 b"], "gives": 3}, {"args": ["10.0"], "gives": 4}, {"args": ["11 x"], "gives": 5}]}}},
+    "rows": [
+      {"z": 1, "a": "9"},
+      {"z": 2, "a": "10"},
+      {"z": 3, "a": "10 a"},
+      {"z": 4, "a": "10 b"},
+      {"z": 5, "a": "10.0"},
+      {"z": 6, "a": "11 x"}
+    ]
+  },
+  {
+    "name": "sort: several values of which the first is empty",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,split(\",5\",\",\"),i=2,\"5\",i=3,\"4\",i=4,\"7\") | sort 0 a | streamstats count as z | table z i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "3"},
+      {"z": 2, "i": "1"},
+      {"z": 3, "i": "2"},
+      {"z": 4, "i": "4"}
+    ]
+  },
+  {
+    "name": "sort: several values of which the last is empty",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,split(\"7,\",\",\"),i=2,\"7\",i=3,\"3\",i=4,\"8\") | sort 0 a | streamstats count as z | table z i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "3"},
+      {"z": 2, "i": "2"},
+      {"z": 3, "i": "1"},
+      {"z": 4, "i": "4"}
+    ]
+  },
+  {
+    "name": "stats: percentiles leave out a number with a blank beside it",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"1\",i=2,\"4\",i=3,\"x\",i=4,\" 9\",i=5,\"8 \") | stats perc50(a) as p median(a) as m avg(a) as v count as c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::stats", "aggregate::perc", "aggregate::median", "aggregate::avg", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"p": 2.5, "m": 3, "v": 5.5, "c": 5}
+    ]
+  },
+  {
     "name": "stats: percentiles of each",
     "query": "index=main | stats perc90(n) as a, p50(n) as b by h",
     "covers": ["command::search", "command::stats", "aggregate::perc", "aggregate::p", "option::stats:by"],
@@ -10387,7 +11371,7 @@
       {"fields": {"index": "main", "h": "z", "n": "a"}}
     ],
     "rows": [
-      {"h": "x", "a": 4.6, "b": 3.0},
+      {"h": "x", "a": 3.7, "b": 2.5},
       {"h": "y", "a": 7.0, "b": 7.0},
       {"h": "z"}
     ]

@@ -18,6 +18,9 @@ use opentide_semantics::value::{Order, Text, Value, key, keys, one, scaled, text
 use opentide_semantics::words::Half;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::small_numbers;
+
 use super::counted_gives::{lemma_present_bag, lemma_same_items};
 use super::counted_rows::{flat, lemma_flat_bag};
 use super::meaning::stages::statistics::{
@@ -354,6 +357,51 @@ pub(in crate::spl) proof fn lemma_numbers_in(items: Seq<Value>)
     }
 }
 
+/// A value alone where it is kept, else nothing.
+spec fn its_kept(keep: spec_fn(Value) -> bool) -> spec_fn(Value) -> Seq<Value> {
+    |x: Value|
+        if keep(x) {
+            seq![x]
+        } else {
+            Seq::empty()
+        }
+}
+
+/// A filter is the values that are kept, each alone.
+proof fn lemma_kept_flat(items: Seq<Value>, keep: spec_fn(Value) -> bool)
+    ensures
+        items.filter(keep) == flat(items, its_kept(keep)),
+    decreases items.len(),
+{
+    reveal(Seq::filter);
+    if items.len() > 0 {
+        let (front, x) = (items.drop_last(), items.last());
+        lemma_kept_flat(front, keep);
+        let before = front.filter(keep);
+        if keep(x) {
+            assert(before + seq![x] =~= before.push(x));
+        } else {
+            assert(before + Seq::<Value>::empty() =~= before);
+        }
+    }
+}
+
+/// What is kept of the values of another order is the same.
+pub(in crate::spl) proof fn lemma_filter_bag(
+    a: Seq<Value>,
+    b: Seq<Value>,
+    keep: spec_fn(Value) -> bool,
+)
+    requires
+        a.to_multiset() == b.to_multiset(),
+    ensures
+        a.filter(keep).to_multiset() == b.filter(keep).to_multiset(),
+{
+    lemma_kept_flat(a, keep);
+    lemma_kept_flat(b, keep);
+    lemma_flat_bag(a, b, its_kept(keep));
+}
+
 /// The number that a value is, alone.
 spec fn its_number() -> spec_fn(Value) -> Seq<Value> {
     |x: Value|
@@ -520,6 +568,29 @@ pub(in crate::spl) proof fn lemma_ready_items(ask: Asked, a: Seq<Value>, b: Seq<
     lemma_same_total(numbers_in(a, false), numbers_in(b, false));
     lemma_same_items(a, b);
     super::counted_range::lemma_range_bag(numbers_in(a, false), numbers_in(b, false));
+    if ask.function is Percentile {
+        lemma_small_bag(a, b);
+    }
+}
+
+/// So are whole numbers that are small.
+proof fn lemma_small_bag(a: Seq<Value>, b: Seq<Value>)
+    requires
+        a.to_multiset() == b.to_multiset(),
+        small_numbers(a),
+    ensures
+        small_numbers(b),
+{
+    hide(amount);
+    let so = |x: Value|
+        amount(x) matches Some(Value::Int(n)) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000;
+    assert forall|i: int| 0 <= i < a.len() implies so(#[trigger] a[i]) by {}
+    lemma_still(a, b, so);
+    assert forall|i: int| 0 <= i < b.len() implies (#[trigger] amount(b[i]) matches Some(
+        Value::Int(n),
+    ) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+        assert(so(b[i]));
+    }
 }
 
 /// Whether none of some values is a time or a duration.

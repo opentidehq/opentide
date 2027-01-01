@@ -60,6 +60,7 @@ impl Sender<'_, '_> {
             let Some(want) = &item.want else { continue };
             let deploy = MacroDeploy::new(want.clone())
                 .with_recorded(item.recorded.clone())
+                .with_holder(item.holder.clone())
                 .with_create_refusal(self.macro_create_refusal(tenant))
                 .with_staging(named.is_some());
             let connector = Splunk::new();

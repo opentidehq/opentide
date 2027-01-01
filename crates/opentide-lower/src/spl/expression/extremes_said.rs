@@ -67,12 +67,6 @@ use opentide_semantics::text::fits;
 use opentide_semantics::value::{Text, Value, key, listed, numbers, one, scaled, two_to};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The calls of `min` and `max`.

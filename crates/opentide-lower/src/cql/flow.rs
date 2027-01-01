@@ -121,13 +121,21 @@ pub mod kv_classes;
 #[cfg(verus_keep_ghost)]
 pub mod kv_found;
 #[cfg(verus_keep_ghost)]
+pub mod kv_holds;
+#[cfg(verus_keep_ghost)]
+pub mod kv_lean;
+#[cfg(verus_keep_ghost)]
 pub mod kv_named;
 #[cfg(verus_keep_ghost)]
 pub mod kv_part;
 #[cfg(verus_keep_ghost)]
+pub mod kv_reads;
+#[cfg(verus_keep_ghost)]
 pub mod kv_regex;
 #[cfg(verus_keep_ghost)]
 pub mod kv_repeat;
+#[cfg(verus_keep_ghost)]
+pub mod kv_text;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
@@ -441,8 +449,9 @@ pub open spec fn vendors(g: Ground) -> bool {
 pub proof fn lemma_some_flow_is_met(m: Module)
     ensures
         exists|w: World|
-            w.module == m && admits(m, w.env) && vendors(ground(w)) && logged_fields(ground(w))
-                && text_files(ground(w)),
+            w.module == m && admits(m, w.env) && vendors(#[trigger] ground(w)) && logged_fields(
+                ground(w),
+            ) && text_files(ground(w)),
 {
     super::seen::lemma_answering(m);
     let e = super::seen::answering(m);

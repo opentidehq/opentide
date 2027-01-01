@@ -99,6 +99,9 @@ use super::meaning::stages::{
     nothing, of_events, pipeline, run, whole_search,
 };
 #[cfg(verus_keep_ghost)]
+use super::charted::order_read;
+use super::charted::is_order_read;
+#[cfg(verus_keep_ghost)]
 use super::plain::{Counts, Inputlookup, Item, Search, Tstats};
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
@@ -153,6 +156,7 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
         &&& told_stage(cols_at(of, i as nat), stage)
         &&& runs_at(order_at(of, i as nat), stage)
         &&& stands(stage, false)
+        &&& stage.name@ == "chart"@ ==> !order_read(of, i)
     }
 }
 
@@ -1206,9 +1210,10 @@ proof fn lemma_next(
         clean(me) ==> stage_said(mid, from, me, to, of.stages@[n as int], false) || !told_stage(
             cols_of(from),
             of.stages@[n as int],
-        ),
-        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int])
-            && has_no_element(mid) && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
+        ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int),
+        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int]) && !(
+        of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int)) && has_no_element(mid)
+            && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
     ensures
         walked(was, of, n + 1, me, to),
 {
@@ -1221,6 +1226,7 @@ proof fn lemma_next(
     hide(table_in_reach);
     hide(ready);
     hide(run);
+    hide(order_read);
     reveal(walked);
     let whole = was.whole();
     let stage = of.stages@[n as int];
@@ -1814,8 +1820,10 @@ impl Lowering<'_> {
             i == 0 ==> (is_boxed(*stage) ==> boxed_so(*old(self), *final(self), r.table, *stage)),
             i == 0 ==> (stage.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *stage, asks)),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
-                || !told_stage(cols_of(table), *stage),
-            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage) && has_no_element(*old(self))
+                || !told_stage(cols_of(table), *stage)
+                || stage.name@ == "chart"@ && order_read(*of, i as int),
+            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
+                && !(stage.name@ == "chart"@ && order_read(*of, i as int)) && has_no_element(*old(self))
                 && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
     )]
@@ -1830,10 +1838,13 @@ impl Lowering<'_> {
                 if streams_both(of, i, stage) {
                     self.woven_rows(more, table)
                 } else {
-                    self.stage(stage, table, i == 0)
+                    self.stage(stage, table, i == 0, false)
                 }
             }
-            _ => self.stage(stage, table, i == 0),
+            _ => {
+                let read = stage.name.as_str() == "chart" && is_order_read(of, i);
+                self.stage(stage, table, i == 0, read)
+            }
         }
     }
 

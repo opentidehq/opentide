@@ -15,9 +15,11 @@ use super::called::lemma_own_call;
 use super::convert::{self, custom, member, on_row, unset};
 use super::element::at_index;
 #[cfg(verus_keep_ghost)]
+use super::frame::{asks_type, bare_typeof, lemma_a_typed_extract, literal_of};
+#[cfg(verus_keep_ghost)]
 use super::frame::{
-    goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing, is_part,
-    is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
+    covered, goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing,
+    is_part, is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
     lemma_a_let, lemma_a_member, lemma_a_parameter, lemma_a_timed_call, lemma_a_word,
     lemma_an_element, lemma_as_term, lemma_as_test, lemma_chain, lemma_dynamic, lemma_every,
     lemma_first_term, lemma_in_a_list, lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level,
@@ -28,21 +30,27 @@ use super::frame::{
     tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
-use super::frame::{lemma_star_placed, lemma_starred, star_read, tells_starred};
+use super::frame::{lemma_star_apart, lemma_star_placed, lemma_starred, star_read, tells_starred};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{found, own_function};
+use super::meaning::{Asked, found, own_function};
 #[cfg(verus_keep_ghost)]
 use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
 use super::reparsed::{lemma_read, lemma_read_again, walks_json};
 #[cfg(verus_keep_ghost)]
-use super::searched::text_says;
+use super::rows::no_constant;
 use super::searched::{self, TextOp};
+#[cfg(verus_keep_ghost)]
+use super::searched::{lemma_pattern_unsaid, text_says};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type, type_in};
+#[cfg(verus_keep_ghost)]
+use super::worded::walks_word;
+#[cfg(verus_keep_ghost)]
+use super::wording::Wording;
 use super::{
     Held, Kql, arithmetic, calls, choosing, compared, reparsed, told_calls, told_times, wording,
 };
@@ -285,8 +293,14 @@ fn alone_in_search(of: &Expr, search: Option<bool>) -> Option<(&str, bool)> {
 /// A text looked for in the whole row.
 // unproved(pending #5243)
 #[verus_verify(external_body)]
-fn found_anywhere(s: &Session<'_>, text: &str, exact: bool, at: ByteSpan) -> Predicate {
-    searched::anywhere(s.profile, text, exact).at(at, s.via())
+fn found_anywhere(
+    s: &Session<'_>,
+    row: &Row<'_>,
+    text: &str,
+    exact: bool,
+    at: ByteSpan,
+) -> Predicate {
+    searched::anywhere(s.profile, text, exact, row.columns, row.open, row.side).at(at, s.via())
 }
 
 /// Whether a query may have a `decimal`.
@@ -627,7 +641,7 @@ impl Kql<'_> {
     pub(super) fn test(&mut self, of: &Expr, row: &mut Row<'_>) -> Predicate {
         let at = self.s.place(of.at);
         if let Some((text, exact)) = alone_in_search(of, row.search) {
-            return found_anywhere(&self.s, text, exact, at);
+            return found_anywhere(&self.s, row, text, exact, at);
         }
         let made = self.expr(of, row);
         proof_decl! { let ghost was = made; }
@@ -724,6 +738,13 @@ impl Kql<'_> {
                 }
                 None => Expressed::Test(Predicate::literal(Truth::Unknown)),
             },
+            // A row that the test of a whole row does not see as Kusto does.
+            Says::Compare(_, lhs, _)
+                if matches!(lhs.says, Says::Star) && !searched::is_told(row.columns, row.open) =>
+            {
+                proof! { lemma_star_apart(k, row0, *of); }
+                as_part(self.elsewhere(of, row))
+            }
             Says::Compare(..) => self.two_compared(of, row),
             Says::Between(..) => self.ranged(of, row),
             Says::Chain(..) => self.chain(of, row),
@@ -909,6 +930,23 @@ impl Kql<'_> {
         if let Some(word) = word {
             let r = self.word(word, name, &call.args, row);
             proof! { lemma_a_word(k, row0, *self, *row, *of, *call, word, r); }
+            return r;
+        }
+        let typed = if plain { type_asked(call) } else { None };
+        if let Some(to) = typed {
+            let r = self.extracted_as(name, &call.args, to, row);
+            proof! {
+                let (inner, term) = choose|inner: Expressed, term: Term| {
+                    &&& r == Expressed::Value(term, to)
+                    &&& walks_word(k, row0, *self, *row, Wording::Extract,
+                        values_of(call.args@).take(3), inner)
+                    &&& inner matches Expressed::Value(t, _) ==> {
+                        &&& no_constant(t.formal()) ==> no_constant(term.formal())
+                        &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
+                    }
+                };
+                lemma_a_typed_extract(k, row0, *self, *row, *of, *call, to, inner, term);
+            }
             return r;
         }
         #[expect(
@@ -1370,7 +1408,12 @@ impl Kql<'_> {
             searched::on_text(profile, op, written, left, values, Quantor::Any)
         };
         proof! {
-            assert(text_says(profile.says().rows, op, written@, was, value, test));
+            if written@ != "matches regex"@ {
+                assert(text_says(profile.says().rows, op, written@, was, value, test));
+            }
+            if get(was.0.formal(), "row"@) is Some {
+                lemma_pattern_unsaid(profile.says().rows, was, value.0, test);
+            }
             lemma_searched(*old(self), *self, op, written@, was, value, test);
             lemma_starred(*old(self), op, written@, was, value, test);
         }
@@ -1546,6 +1589,77 @@ impl Kql<'_> {
     }
 }
 
+/// The type that a call of `extract` asks for, where the walk reads it: a literal pattern
+/// and number, and `typeof` of a name, none of `typeof` and the name in parentheses.
+#[verus_spec(r =>
+    ensures
+        r is Some == asks_type(*call),
+        r matches Some(to) ==> bare_typeof(call.args@[3]) == Some(to),
+)]
+fn type_asked(call: &Call) -> Option<Type> {
+    if call.name.as_str() != "extract" || call.args.len() != 4 {
+        return None;
+    }
+    let Argument::Of(pattern) = &call.args[0] else {
+        return None;
+    };
+    let Argument::Of(number) = &call.args[1] else {
+        return None;
+    };
+    let Argument::Of(asked) = &call.args[3] else {
+        return None;
+    };
+    if !is_literal_of(pattern, false) || !is_literal_of(number, true) {
+        return None;
+    }
+    if asked.at.start != asked.outer.start || asked.at.end != asked.outer.end {
+        return None;
+    }
+    let Says::Call(inner) = &asked.says else {
+        return None;
+    };
+    if inner.name.as_str() != "typeof" || inner.args.len() != 1 {
+        return None;
+    }
+    let Argument::Of(named) = &inner.args[0] else {
+        return None;
+    };
+    if named.at.start != named.outer.start || named.at.end != named.outer.end {
+        return None;
+    }
+    let Says::Name(name) = &named.says else {
+        return None;
+    };
+    let to = Type::named(name.text.as_str());
+    if matches!(to, Type::Dyn | Type::Unknown) {
+        return None;
+    }
+    Some(to)
+}
+
+/// Whether an expression is a literal: of a whole number, or else of a `string`.
+#[verus_spec(r =>
+    ensures
+        r == if whole {
+            literal_of(Argument::Of(*of), Type::Long) || literal_of(Argument::Of(*of), Type::Int)
+        } else {
+            literal_of(Argument::Of(*of), Type::Str)
+        },
+)]
+fn is_literal_of(of: &Expr, whole: bool) -> bool {
+    let Says::Literal(literal) = &of.says else {
+        return false;
+    };
+    let Some((_, ty)) = &literal.value else {
+        return false;
+    };
+    if whole {
+        matches!(ty, Type::Long | Type::Int)
+    } else {
+        matches!(ty, Type::Str)
+    }
+}
+
 impl Kql<'_> {
     /// An expression as a term of a type.
     pub(super) fn typed(&mut self, of: &Expr, to: Type, row: &mut Row<'_>) -> Term {
@@ -1565,13 +1679,14 @@ impl Kql<'_> {
             Says::Call(call) => self.call(call, row),
             Says::Scalar(body) => self.toscalar(of.at, body, row),
             Says::Star => Expressed::Value(Term::row(), Type::Dyn),
+            // `read` sends the comparisons of `*` here.
+            Says::Compare(written, lhs, rhs) => self.starred(of.at, written, lhs, rhs, row),
             Says::Unread(name) => self.lost(of.at, name),
             Says::Literal(_) => self.lost(of.at, "a literal"),
             // `read` reads these.
             Says::All(_)
             | Says::Any(_)
             | Says::Not(_)
-            | Says::Compare(..)
             | Says::Between(..)
             | Says::Chain(..)
             | Says::Plus(_)
@@ -1580,6 +1695,36 @@ impl Kql<'_> {
             | Says::Index(..)
             | Says::Dynamic(_)
             | Says::Name(_) => self.lost(of.at, "an expression"),
+        }
+    }
+
+    /// `* has b` and its like: a test of the columns of the row. A relation
+    /// that Kusto refuses of `*` is lowered as of any other term.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn starred(
+        &mut self,
+        at: ByteSpan,
+        written: &str,
+        lhs: &Expr,
+        rhs: &Expr,
+        row: &mut Row<'_>,
+    ) -> Expressed {
+        let left = self.term(lhs, row);
+        let right = self.term(rhs, row);
+        match searched::written_op(written) {
+            Some(op) if compared::relation(written, true).is_none() => {
+                let values = vec![right];
+                let profile = self.s.followed();
+                Expressed::Test(searched::starred(
+                    profile,
+                    op,
+                    written,
+                    left,
+                    (row.columns, row.open, row.side),
+                    values,
+                ))
+            }
+            _ => self.comparison(at, written, left, right),
         }
     }
 

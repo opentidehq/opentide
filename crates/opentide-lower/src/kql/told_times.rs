@@ -78,6 +78,7 @@ use crate::told::value_in;
 
 /// Shows what some names are, letter by letter.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }

@@ -26,7 +26,9 @@ verus! {
 
 /// A class of characters as a tree has it: its parts, and whether it is negated.
 pub ghost struct Class {
+    /// The characters, ranges and named sets that the class lists.
     pub parts: Seq<Part>,
+    /// Whether it is `[^…]`, which takes what no part does.
     pub negated: bool,
 }
 
@@ -50,6 +52,7 @@ pub ghost struct Classes {
     pub ends: Class,
 }
 
+/// Whether the class takes the character.
 pub open spec fn taken(k: Class, c: char) -> bool {
     takes(k.parts, k.negated, c)
 }
@@ -60,8 +63,7 @@ pub open spec fn fits(k: Classes) -> bool {
     &&& forall|c: char| #[trigger] taken(k.single, c) == (c == '\'')
     &&& forall|c: char| #[trigger] taken(k.not_double, c) == (c != '"')
     &&& forall|c: char| #[trigger] taken(k.not_single, c) == (c != '\'')
-    &&& forall|c: char|
-        kv_bare(c, '=') && !other_space(c) && c != '<' && c != '>' ==> #[trigger] taken(k.plain, c)
+    &&& forall|c: char| kv_bare(c, '=') && !other_space(c) ==> #[trigger] taken(k.plain, c)
     &&& !taken(k.plain, ' ') && !taken(k.plain, ',') && !taken(k.plain, '=')
     &&& !taken(k.plain, '"') && !taken(k.plain, '\'')
     &&& forall|c: char| #[trigger] taken(k.equals, c) == (c == '=')
@@ -73,14 +75,17 @@ pub open spec fn fits(k: Classes) -> bool {
     &&& taken(k.ends, ' ') && taken(k.ends, ',')
 }
 
+/// The tree that takes one character of the class.
 pub open spec fn one(k: Class) -> Tree {
     Tree::One(k.parts, k.negated)
 }
 
+/// The class `least` or more times, greedy; `once` is the flag of [`Tree::Repeat`].
 pub open spec fn many(k: Class, least: nat, once: bool) -> Tree {
     Tree::Repeat(Box::new(one(k)), least, None, How::Greedy, once)
 }
 
+/// The tree of `a` and then `b`.
 pub open spec fn row(a: Tree, b: Tree) -> Tree {
     Tree::Row(Box::new(a), Box::new(b))
 }
@@ -133,13 +138,6 @@ pub open spec fn value(k: Classes, last: Place, once: bool) -> Tree {
     )
 }
 
-/// Whether a text has no `<` and no `>`. The meaning reads them in a value without
-/// quotes, and the lowering's class of such a value leaves them out, so that the module
-/// asks LogScale there.
-pub open spec fn angle_free(s: Text) -> bool {
-    forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != '<' && s[i] != '>'
-}
-
 /// Where the longest run that a class takes ends.
 pub open spec fn run_end(s: Text, at: nat, k: Class) -> nat
     decreases s.len() - at,
@@ -162,6 +160,7 @@ pub open spec fn down(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat) -> S
     }
 }
 
+/// [`down`] has one state for each place, the one at `end` first.
 pub proof fn lemma_down_first(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat)
     requires
         from <= end,
@@ -259,6 +258,7 @@ pub proof fn lemma_greedy(k: Class, s: Text, once: bool, later: bool, st: State)
     }
 }
 
+/// The class takes all from `at` to [`run_end`], and not the character there.
 pub proof fn lemma_run_end(s: Text, at: nat, k: Class)
     requires
         at <= s.len(),
@@ -602,7 +602,6 @@ pub proof fn lemma_value(
     requires
         fits(k),
         kv_plain(s),
-        angle_free(s),
         st.at <= s.len(),
         st.groups.len() == 3,
         is_place(last, s, s.len() as int),
@@ -693,7 +692,6 @@ pub proof fn lemma_value(
             assert(s[i] == rest[i - p]);
             assert(bare(rest[i - p]));
             assert(!other_space(s[i]));
-            assert(s[i] != '<' && s[i] != '>');
         }
         if end < s.len() {
             assert(s[end as int] == rest[n as int]);

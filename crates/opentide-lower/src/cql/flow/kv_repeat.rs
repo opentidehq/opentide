@@ -19,6 +19,7 @@ use super::kv_regex::{Class, down, lemma_run_end, lemma_some, many, row, run_end
 
 verus! {
 
+/// The first of some outcomes, which is the one a match takes; none where there is no outcome.
 pub open spec fn first(of: Seq<State>) -> Option<State> {
     if of.len() == 0 {
         None
@@ -27,6 +28,7 @@ pub open spec fn first(of: Seq<State>) -> Option<State> {
     }
 }
 
+/// The state at the place `at` that holds the groups of `st`.
 pub open spec fn place(at: nat, st: State) -> State {
     State { at, groups: st.groups }
 }
@@ -78,6 +80,8 @@ pub open spec fn dead(part: Tree, sep: Class, rest: Tree, s: Text, st: State) ->
         ).len() == 0 && outcomes(rest, s, place(q, st)).len() == 0
 }
 
+/// What follows each of two runs of outcomes, joined, is what follows the first run and then
+/// what follows the second.
 pub proof fn lemma_each_joined(a: Seq<State>, b: Seq<State>, then: spec_fn(State) -> Seq<State>)
     ensures
         each(a + b, then) == each(a, then) + each(b, then),

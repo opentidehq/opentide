@@ -580,6 +580,91 @@ fn a_picked_row_has_its_keys_and_its_value_first() {
     }
 }
 
+/// Of a table whose columns are not all known, `*` gives what nobody names as it is. A column that
+/// is given under another name goes, and so does a key's: `*` leaves it out.
+#[test]
+fn a_star_over_unknown_columns_lets_go_what_has_another_name() {
+    for (query, set, drop) in [
+        (
+            "T | summarize arg_max(b, y=c, *) by z=a",
+            &["z", "y"][..],
+            r#""drop":["a","c"]"#,
+        ),
+        (
+            "T | summarize arg_min(y=b, *) by a",
+            &["y"],
+            r#""drop":["b"]"#,
+        ),
+        (
+            "T | summarize n=count(), take_any(*) by z=a",
+            &["z", "n"],
+            r#""drop":["agg::1","a"]"#,
+        ),
+    ] {
+        let made = module(query);
+        assert!(!made.contains("\"box\""), "{query}: {made}");
+        assert!(made.contains(drop), "{query}: {made}");
+        for name in set {
+            assert!(made.contains(&format!("[\"{name}\",{{")), "{query}: {made}");
+        }
+    }
+    // A column that is named again after `*` is among those of the table: nothing is set or goes.
+    for again in [
+        "arg_max(b, *, y=c)",
+        "arg_max(b, *, c, *)",
+        "take_any(*, y=c)",
+    ] {
+        let made = module(&format!("T | summarize {again} by a"));
+        assert!(
+            !made.contains("\"set\"") && !made.contains("\"drop\"") && !made.contains("\"box\""),
+            "{again}: {made}"
+        );
+    }
+    // Beside `*` a column is given once, under the first of its names.
+    let once = module("T | summarize arg_max(b, y=b, *) by a");
+    assert!(
+        !once.contains("\"y\"") && !once.contains("\"drop\""),
+        "{once}"
+    );
+}
+
+/// What Kusto refuses, and what of a table of unknown columns nobody can tell, is a box.
+#[test]
+fn a_picked_row_that_cannot_be_told_is_a_box() {
+    for query in [
+        "T | summarize a=arg_max(b, *) by a",
+        "T | summarize (m, m)=arg_max(b, *) by a",
+        "T | summarize arg_max(*, b) by a",
+        "T | summarize arg_max(b, *), arg_min(b, *) by a",
+        "T | summarize arg_max(b, *)",
+        "datatable(a:string,b:long)['x',1] | summarize (m, n)=arg_max(b, *) by a",
+        // Which column a name goes to, and the place that a name is made of, are not known.
+        "T | extend z=1 | summarize m=take_any(*) by a",
+        "T | extend z=1 | summarize (m, n)=arg_max(b, *) by a",
+        "T | summarize (m, n)=arg_max(b, *, y=c*2) by a",
+        "T | summarize arg_max(b, *, c*2) by a",
+    ] {
+        let made = module(query);
+        assert!(made.contains("\"box\":\"summarize\""), "{query}: {made}");
+    }
+}
+
+/// Kusto orders no `guid`: it refuses one as what an aggregate compares, and gives one beside it.
+#[test]
+fn no_aggregate_compares_a_guid() {
+    let boxed = |call: &str, name: &str| {
+        let table = "datatable(k:long,x:guid)[]";
+        module(&format!("{table} | summarize {call} by k")).contains(&format!("\"box\":\"{name}\""))
+    };
+    assert!(boxed("max(x)", "max"));
+    assert!(boxed("min(x)", "min"));
+    assert!(boxed("maxif(x, k > 0)", "max"));
+    assert!(boxed("arg_max(x, k)", "arg_max"));
+    assert!(boxed("arg_min(x, *)", "summarize"));
+    assert!(!boxed("arg_max(tostring(x), x)", "arg_max"));
+    assert!(!boxed("take_any(x)", "take_any"));
+}
+
 /// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
 /// so the text of a list is not that of a text.
 #[test]
@@ -608,31 +693,35 @@ fn a_computed_list_of_an_expand_leaves_no_column_behind() {
     assert!(!own.contains("list::"), "{own}");
 }
 
-/// `mv-apply` of one column that no longer tells a list of one from its element, as of a join,
-/// sets the list in a column named for it until its elements are out: what `applied_column`
-/// makes, whose proof is of it. A column as the source has it is expanded where it is.
+/// `mv-apply` of one column that no longer tells a list of one from its element, as of an
+/// `mv-expand`, sets the list in a column named for it until its elements are out: what
+/// `applied_column` makes, whose proof is of it. A column as the source has it is expanded where
+/// it is, also after a join (#6078).
 #[test]
 fn an_apply_over_one_column_names_its_hidden_list_for_the_column() {
     let stages =
         "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
+    let expanded = module(&format!(
+        "SigninLogs | mv-expand ConditionalAccessPolicies | {stages}"
+    ));
+    let hidden = r#""drop":["list::ConditionalAccessPolicies"]"#;
+    assert!(expanded.contains(hidden), "{expanded}");
+    let source = module(&format!("SigninLogs | {stages}"));
+    assert!(!source.contains("list::"), "{source}");
     let joined = module(&format!(
         "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId | {stages}"
     ));
-    let hidden = r#""drop":["list::ConditionalAccessPolicies"]"#;
-    assert!(joined.contains(hidden), "{joined}");
-    let source = module(&format!("SigninLogs | {stages}"));
-    assert!(!source.contains("list::"), "{source}");
+    assert!(!joined.contains("list::"), "{joined}");
 }
 
 /// The hidden list of `mv-apply` reads its column at the place where the query writes it, and
 /// takes no name that the table has.
 #[test]
 fn a_hidden_list_keeps_the_place_and_takes_no_column() {
-    let joined =
-        "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId";
+    let expanded = "SigninLogs | mv-expand ConditionalAccessPolicies";
     let stages =
         "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
-    let placed = module(&format!("{joined} | {stages}"));
+    let placed = module(&format!("{expanded} | {stages}"));
     let (_, list) = placed
         .split_once("[\"list::ConditionalAccessPolicies\",")
         .expect("the hidden list");
@@ -643,7 +732,7 @@ fn a_hidden_list_keeps_the_place_and_takes_no_column() {
     );
 
     let taken = module(&format!(
-        "{joined} | extend ['list::ConditionalAccessPolicies']=1 | {stages}"
+        "{expanded} | extend ['list::ConditionalAccessPolicies']=1 | {stages}"
     ));
     let hidden = r#""drop":["list::list::ConditionalAccessPolicies"]"#;
     assert!(taken.contains(hidden), "{taken}");
@@ -663,6 +752,18 @@ fn an_apply_over_a_copy_reads_what_it_copies() {
     ));
     let reads = r#""columns":[["ConditionalAccessPolicies","c"]]"#;
     assert!(copy.contains(reads), "{copy}");
+}
+
+/// A computed list is set in `list::` and its name for a while, and a column of the table that
+/// has that name already keeps its value.
+#[test]
+fn a_computed_list_leaves_a_column_of_that_name_alone() {
+    let expand = "mv-expand x = TargetResources[0].modifiedProperties";
+    let free = module(&format!("AuditLogs | {expand}"));
+    assert!(free.contains(r#""drop":["list::x"]"#), "{free}");
+    let taken = module(&format!("AuditLogs | extend ['list::x'] = 1 | {expand}"));
+    assert!(taken.contains(r#"[["list::x","#), "{taken}");
+    assert!(!taken.contains(r#""drop":["list::x"]"#), "{taken}");
 }
 
 /// Where only a limit asks for the number of each element, it is taken away again, and where the

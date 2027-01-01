@@ -1233,7 +1233,8 @@ proof fn lemma_events_give(
             assert(of[i] == event_row(mine[i]));
             q.events.lemma_filter_contains_rev(own, mine[i]);
             assert(mine.contains(mine[i]));
-            q.events.filter_lemma(own);
+            broadcast use vstd::seq_lib::group_filter_ensures;
+
             let at = choose|at: int| 0 <= at < q.events.len() && q.events[at] == mine[i];
             assert(q.events[at].source == name);
             lemma_row_fits(q, k, name, columns, mine[i]);
@@ -1952,6 +1953,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         Does::Search(..) => lemma_same_searched(q, was, before, stage),
+        Does::Apply(..) => super::applied_plan::lemma_apply_same(q, was, before, stage),
         _ => lemma_same_others(q, was, before, stage),
     }
 }
@@ -1976,7 +1978,13 @@ proof fn lemma_same_searched(q: Asked, was: Tabled, before: Tabled, stage: Stage
 }
 
 /// Such a `search` does not say which table its rows are of.
-proof fn lemma_untagged(q: Asked, before: Tabled, stage: Stage, one: Text, other: Text)
+proof fn lemma_untagged(
+    q: Asked,
+    before: Tabled,
+    stage: Stage,
+    one: Option<Text>,
+    other: Option<Text>,
+)
     requires
         stage.is is Search,
         !tags(q),
@@ -2476,7 +2484,7 @@ proof fn lemma_may_next(q: Asked, of: Tabular, n: nat)
             may_at(q, of, (n - 1) as nat),
             stage,
             searched_name(of, (n - 1) as nat),
-            "search_arg0"@,
+            Some("search_arg0"@),
         );
     }
 }
@@ -2678,11 +2686,10 @@ proof fn lemma_plans_there(
     }
 }
 
-/// As many plans as have names are among those of a module that is finite.
+/// As many plans as have names are among those of a module.
 proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
     requires
         all_apart(named),
-        m.plans.dom().finite(),
         forall|i: int| 0 <= i < named.len() ==> m.plans.dom().contains((#[trigger] named[i]).0),
     ensures
         m.plans.dom().len() >= named.len(),
@@ -2696,7 +2703,9 @@ proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
     }
     names.unique_seq_to_set();
     assert(names.to_set().subset_of(m.plans.dom())) by {
-        assert forall|n: Text| names.to_set().contains(n) implies m.plans.dom().contains(n) by {
+        assert forall|n: Text| #[trigger] names.to_set().contains(n) implies m.plans.dom().contains(
+            n,
+        ) by {
             let i = choose|i: int| 0 <= i < names.len() && names[i] == n;
             assert(named[i].0 == n);
         }

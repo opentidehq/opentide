@@ -302,15 +302,31 @@ pub struct StrategyError {
     pub message: String,
 }
 
+/// Whether `--strategy` values name no strategy: there are none, or they are
+/// blanks and commas, as an unset variable of a CI job leaves them.
+pub fn names_none<S: AsRef<str>>(values: &[S]) -> bool {
+    values
+        .iter()
+        .all(|value| value.as_ref().split(',').all(|part| part.trim().is_empty()))
+}
+
 /// Reads `--strategy` values (`parse_strategies`): `PREVIEW` and `RELEASE`, in
 /// any case, comma-separated or repeated; anything else is refused with what to
-/// pass, a configured status name answered with the strategy it maps to.
+/// pass, a configured status name answered with the strategy it maps to, and so
+/// are values that name none (no value at all reads as no strategy).
 /// `source` names the option in the message (`--strategy`).
 pub fn parse_strategies<S: AsRef<str>>(
     values: &[S],
     statuses: &Statuses,
     source: &str,
 ) -> Result<RunStrategies, StrategyError> {
+    let allowed = || DEPLOYABLE.map(StatusStrategy::name).join(" or ");
+    if !values.is_empty() && names_none(values) {
+        let typed: Vec<&str> = values.iter().map(|value| value.as_ref().trim()).collect();
+        let value = typed.join(",");
+        let message = format!("{source} {value:?} names no strategy. Use {}", allowed());
+        return Err(StrategyError { value, message });
+    }
     let mut chosen = Vec::new();
     for raw in values {
         for part in raw.as_ref().split(',') {
@@ -325,10 +341,9 @@ pub fn parse_strategies<S: AsRef<str>>(
                 chosen.push(member);
                 continue;
             }
-            let allowed: Vec<&str> = DEPLOYABLE.iter().map(|s| s.name()).collect();
             let mut hints = vec![format!(
                 "{source} {trimmed:?} is not a deployable strategy. Use {}",
-                allowed.join(" or ")
+                allowed()
             )];
             if name == "STAGING" || name == "PRODUCTION" {
                 hints.push(format!(
@@ -432,6 +447,26 @@ mod tests {
     fn strategies_parse_in_deployable_order() {
         let parsed = parse_strategies(&["release", "PREVIEW,"], &statuses(), "--strategy");
         assert_eq!(parsed, Ok(vec![Preview, Release]));
+    }
+
+    #[test]
+    fn values_that_name_no_strategy_are_refused_and_no_value_is_not() {
+        let read = |values: &[&str]| parse_strategies(values, &statuses(), "--strategy");
+        assert_eq!(read(&[]), Ok(vec![]));
+        assert_eq!(read(&["", "RELEASE"]), Ok(vec![Release]));
+        for values in [&[""][..], &[","], &[" ", ", "]] {
+            let error = read(values).unwrap_err();
+            assert!(
+                error
+                    .message
+                    .ends_with("names no strategy. Use PREVIEW or RELEASE"),
+                "{error}"
+            );
+        }
+        assert_eq!(
+            read(&["", " , "]).unwrap_err().to_string(),
+            "--strategy \",,\" names no strategy. Use PREVIEW or RELEASE"
+        );
     }
 
     #[test]

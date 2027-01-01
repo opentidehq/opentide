@@ -2995,21 +2995,8 @@ async fn elastic_rule(
     }
     warnings.extend(codes);
     let index: Vec<String> = setup.index.clone().unwrap_or_default();
-    match connector.live_checks(context, &block, &index).await {
-        Ok(found) => {
-            for warning in found {
-                tracing::warn!(
-                    rule = rule.name.as_str(),
-                    warning = warning.as_str(),
-                    "elasticsearch_check_warning"
-                );
-                warnings.push(warning);
-            }
-        }
-        Err(ElasticError::Rule(message)) => return Err(RuleFailure::Rule(message)),
-        Err(ElasticError::Tenant(message)) => return Err(RuleFailure::Tenant(message)),
-        Err(ElasticError::Connector(error)) => return Err(RuleFailure::Connector(error)),
-    }
+    let checks = connector.live_checks(context, &block, &payload, &index);
+    elastic_checks(rule, checks.await, warnings)?;
     let preview = match connector.preview_rule(context, &payload, now).await {
         Ok(preview) => preview,
         Err(ConnectorError::Authentication { message, .. }) => {
@@ -3051,6 +3038,31 @@ async fn elastic_rule(
         )));
     }
     Ok(())
+}
+
+/// Logs and keeps the warnings of a rule's Elasticsearch checks, or says
+/// what they failed.
+fn elastic_checks(
+    rule: &opentide_compile::Rule,
+    checks: Result<Vec<String>, ElasticError>,
+    warnings: &mut Vec<String>,
+) -> Result<(), RuleFailure> {
+    match checks {
+        Ok(found) => {
+            for warning in found {
+                tracing::warn!(
+                    rule = rule.name.as_str(),
+                    warning = warning.as_str(),
+                    "elasticsearch_check_warning"
+                );
+                warnings.push(warning);
+            }
+            Ok(())
+        }
+        Err(ElasticError::Rule(message)) => Err(RuleFailure::Rule(message)),
+        Err(ElasticError::Tenant(message)) => Err(RuleFailure::Tenant(message)),
+        Err(ElasticError::Connector(error)) => Err(RuleFailure::Connector(error)),
+    }
 }
 
 /// What one Elastic rule's check came to: an answer, a refusal of the

@@ -47,12 +47,6 @@ use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Fraction, OnFail};
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A function of one value that is asked of each value of a list.

@@ -193,41 +193,10 @@ pub(in crate::spl) open spec fn filed_so(
     }
 }
 
-/// Whether an order (`<`, `<=`, `>` or `>=`) is among some terms.
-pub(in crate::spl) open spec fn has_order(of: Asked) -> bool
-    decreases of,
-{
-    match of.asks {
-        Asks::All(items) => exists|i: int| 0 <= i < items@.len() && has_order(#[trigger] items@[i]),
-        Asks::Any(items) => exists|i: int| 0 <= i < items@.len() && has_order(#[trigger] items@[i]),
-        Asks::Not(inner) => has_order(*inner),
-        Asks::Compare(c) => c.sign matches Some(sign) && !(sign is Eq || sign is Ne),
-        _ => false,
-    }
-}
-
-/// Whether the terms after `where` are comparisons and lists of values, put together, with no `NOT`
-/// over an order, of which a row without the field is not known (Splunk keeps it): what the
-/// meaning says of them (`terms_said`, [`lemma_terms_said`]).
-pub(in crate::spl) open spec fn are_said(of: Asked) -> bool
-    decreases of,
-{
-    match of.asks {
-        Asks::All(items) => forall|i: int| 0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
-        Asks::Any(items) => forall|i: int| 0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
-        Asks::Not(inner) => are_said(*inner) && !has_order(*inner),
-        Asks::Compare(c) => !c.is_time && c.field is Some && c.sign is Some && c.value matches Some(
-            Given::Written(_),
-        ),
-        Asks::Among(a) => a.field is Some && a.values is Some,
-        _ => false,
-    }
-}
-
-/// The same of the `where` as a whole, where there is one.
+/// The same of the `where` as a whole, where there is one: no time, and terms that are said.
 pub(in crate::spl) open spec fn is_said(of: Option<Search>) -> bool {
     of matches Some(search) ==> search.times@.len() == 0 && (search.terms matches Some(terms)
-        && are_said(terms))
+        && terms_said(terms))
 }
 
 /// Whether something is said of an `inputlookup`.
@@ -311,45 +280,10 @@ pub(in crate::spl) open spec fn fills(
 } // verus!
 
 // ---- The code
-/// Whether an order is among some terms.
-#[verus_spec(r =>
-    ensures
-        r == has_order(*of),
-    decreases *of,
-)]
-fn asks_order(of: &Asked) -> bool {
-    match &of.asks {
-        Asks::All(items) | Asks::Any(items) => {
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    i <= items@.len(),
-                    of.asks == Asks::All(*items) || of.asks == Asks::Any(*items),
-                    forall|k: int| 0 <= k < i ==> !has_order(#[trigger] items@[k]),
-                decreases items@.len() - i,
-            ))]
-            while i < items.len() {
-                proof! { super::asked::lemma_smaller(*of, i as int); }
-                if asks_order(&items[i]) {
-                    return true;
-                }
-                i += 1;
-            }
-            false
-        }
-        Asks::Not(inner) => asks_order(inner),
-        Asks::Compare(c) => match &c.sign {
-            Some(sign) => !matches!(sign, super::plain::Sign::Eq | super::plain::Sign::Ne),
-            None => false,
-        },
-        _ => false,
-    }
-}
-
 /// Whether the terms after `where` are comparisons and lists of values, put together.
 #[verus_spec(r =>
     ensures
-        r == are_said(*of),
+        r == terms_said(*of),
     decreases *of,
 )]
 fn are_tests(of: &Asked) -> bool {
@@ -360,20 +294,20 @@ fn are_tests(of: &Asked) -> bool {
                 invariant
                     i <= items@.len(),
                     of.asks == Asks::All(*items) || of.asks == Asks::Any(*items),
-                    forall|k: int| 0 <= k < i ==> are_said(#[trigger] items@[k]),
+                    forall|k: int| 0 <= k < i ==> terms_said(#[trigger] items@[k]),
                 decreases items@.len() - i,
             ))]
             while i < items.len() {
                 proof! { super::asked::lemma_smaller(*of, i as int); }
                 if !are_tests(&items[i]) {
-                    proof! { assert(!are_said(items@[i as int])); }
+                    proof! { assert(!terms_said(items@[i as int])); }
                     return false;
                 }
                 i += 1;
             }
             true
         }
-        Asks::Not(inner) => are_tests(inner) && !asks_order(inner),
+        Asks::Not(inner) => are_tests(inner),
         Asks::Compare(c) => {
             !c.is_time
                 && c.field.is_some()
@@ -738,26 +672,23 @@ proof fn lemma_filled_already(all: Seq<Text>, i: int, set: Seq<(String, Term)>)
 }
 
 // ---- The terms after `where`
-/// They are what the meaning says, and hold no subsearch.
+/// Terms that are said hold no subsearch.
 proof fn lemma_terms_said(of: Asked)
     requires
-        are_said(of),
-    ensures
         terms_said(of),
+    ensures
         no_rows(of),
     decreases of,
 {
     match of.asks {
         Asks::All(items) => {
-            assert forall|i: int| 0 <= i < items@.len() implies terms_said(#[trigger] items@[i])
-                && no_rows(items@[i]) by {
+            assert forall|i: int| 0 <= i < items@.len() implies no_rows(#[trigger] items@[i]) by {
                 super::asked::lemma_smaller(of, i);
                 lemma_terms_said(items@[i]);
             }
         },
         Asks::Any(items) => {
-            assert forall|i: int| 0 <= i < items@.len() implies terms_said(#[trigger] items@[i])
-                && no_rows(items@[i]) by {
+            assert forall|i: int| 0 <= i < items@.len() implies no_rows(#[trigger] items@[i]) by {
                 super::asked::lemma_smaller(of, i);
                 lemma_terms_said(items@[i]);
             }
@@ -1096,7 +1027,7 @@ pub open spec fn holds_same(a: Record, b: Record) -> bool {
 proof fn lemma_same_terms(s: Searched, a: Record, b: Record, of: Asked)
     requires
         holds_same(a, b),
-        are_said(of),
+        terms_said(of),
     ensures
         truth_of(on_row(s, file_cols(), a), of, false) == truth_of(
             on_row(s, file_cols(), b),

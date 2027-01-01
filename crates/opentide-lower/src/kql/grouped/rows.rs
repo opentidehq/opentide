@@ -324,9 +324,9 @@ pub(super) proof fn lemma_same_keys(a: Seq<Value>, b: Seq<Value>)
         assert(as_keys(a) =~= as_keys(b));
     }
     if as_keys(a) == as_keys(b) {
-        assert forall|j: int| 0 <= j < x.len() implies key(#[trigger] x[j]->Ok_0) == key(
-            y[j]->Ok_0,
-        ) by {
+        assert forall|j: int| #![trigger x[j]] #![trigger y[j]] 0 <= j < x.len() implies key(
+            x[j]->Ok_0,
+        ) == key(y[j]->Ok_0) by {
             assert(as_keys(a)[j] == as_keys(b)[j]);
         }
     }

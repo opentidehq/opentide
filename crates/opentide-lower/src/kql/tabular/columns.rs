@@ -5,13 +5,14 @@
 
 use vstd::prelude::*;
 
+use super::alone::note;
 use super::grouped::percent_title;
-use super::union::fresh;
+use super::union::{apart, fresh};
 use super::{Item, TABLE, reads};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
-    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Plan, Term, Why,
+    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Plan, Predicate, Term, Why,
 };
 use crate::kql::convert::{custom, text_of};
 use crate::kql::copies::Gets;
@@ -22,7 +23,7 @@ use crate::kql::scalar::Row;
 use crate::kql::staged::{lemma_filtered, walks_where};
 #[cfg(verus_keep_ghost)]
 use crate::kql::topped::{has_no_order, names_order};
-use crate::kql::tree::{Argument, Call, Column, Expr, Gives, Name, Says, Sort, Stands};
+use crate::kql::tree::{Argument, Call, Called, Column, Expr, Gives, Name, Says, Sort, Stands};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
 use crate::words::{BoxRows, Dir, MissingKey, OnEmpty, Place};
@@ -85,6 +86,12 @@ pub(super) fn unnamed(row: &Row<'_>, count: &mut usize) -> String {
             return name;
         }
     }
+}
+
+/// The items with the names their columns get, each name once.
+fn numbered(items: Vec<Item>) -> impl Iterator<Item = (Item, String)> {
+    let names: Vec<String> = items.iter().map(|item| item.name.clone()).collect();
+    items.into_iter().zip(apart(&names))
 }
 
 /// Whether a name is of a pattern, whose `*` is any text.
@@ -330,8 +337,17 @@ impl Kql<'_> {
         of: impl IntoIterator<Item = &'i tree::Item>,
         row: &mut Row<'_>,
     ) -> Vec<Item> {
+        self.items_from(of, row, &mut 0)
+    }
+
+    /// The same, where `count` columns without a name come before them.
+    pub(super) fn items_from<'i>(
+        &mut self,
+        of: impl IntoIterator<Item = &'i tree::Item>,
+        row: &mut Row<'_>,
+        count: &mut usize,
+    ) -> Vec<Item> {
         let mut out: Vec<Item> = Vec::new();
-        let mut count = 0_usize;
         for item in of {
             match &item.gives {
                 Gives::Named(name, value) => {
@@ -339,7 +355,7 @@ impl Kql<'_> {
                 }
                 Gives::Unnamed(of) => {
                     let name = self.title(of, row);
-                    let name = name.unwrap_or_else(|| unnamed(row, &mut count));
+                    let name = name.unwrap_or_else(|| unnamed(row, count));
                     let (term, ty) = self.term(of, row);
                     // `tostring(a)` of a string is the column itself.
                     let plain = reads(&term, &name)
@@ -352,7 +368,7 @@ impl Kql<'_> {
                     });
                 }
                 Gives::Several(..) => {
-                    let name = unnamed(row, &mut count);
+                    let name = unnamed(row, count);
                     let made = self.whole_item(item.at, &name);
                     out.push(made);
                 }
@@ -424,10 +440,14 @@ impl Kql<'_> {
         use opentide_kql::ColumnName;
         let name = of.name.as_str();
         let first = match of.args.first() {
-            Some(Argument::Of(first)) => Some(first),
+            Some(Argument::Of(first) | Argument::Named(_, Some(first), _)) => Some(first),
             _ => None,
         };
-        let argument = || first.and_then(|a| self.title(a, row));
+        let argument = || match of.args.first() {
+            // `sum(y=c)` is `sum_y`.
+            Some(Argument::Named(said, Some(_), _)) => Some(said.clone()),
+            _ => first.and_then(|a| self.title(a, row)),
+        };
         if row.aggregates.is_some() && self.s.profile.row("aggregate", name).is_some() {
             let first = argument();
             if name == "percentile" {
@@ -459,8 +479,7 @@ impl Kql<'_> {
         let mut keep: Vec<String> = table.order.iter().map(|(n, ..)| n.clone()).collect();
         let mut set = Vec::new();
         let mut columns: Columns = Vec::new();
-        for item in items {
-            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+        for (item, name) in numbered(items) {
             columns.push((name.clone(), item.ty));
             // Set to itself, a column would lose a list of one.
             if name == item.name && reads(&item.term, &name) {
@@ -596,8 +615,7 @@ impl Kql<'_> {
         let items = self.items(of, &mut Row::of(&table));
         let mut columns: Columns = Vec::new();
         let mut keys = Vec::new();
-        for item in items {
-            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+        for (item, name) in numbered(items) {
             columns.push((name.clone(), item.ty));
             keys.push((name, item.term));
         }
@@ -803,22 +821,27 @@ impl Kql<'_> {
         self.never_missing(table)
     }
 
-    /// The tables a `search` or a `find` reads: those it names, or all.
+    /// The tables a `search` or a `find` reads, those it names, or all, each
+    /// row with its table's name; with `asks`, the rows that it is true of. It
+    /// is asked of the columns without `$table`: Kusto never looks in the one
+    /// that a `search` adds itself. Nor does a test of the whole row, which
+    /// leaves out every column whose name begins with `$`.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
     pub(super) fn searched_tables(
         &mut self,
         names: &[(String, Name)],
-        (operator, tagged): (&str, bool),
+        operator: &str,
+        asks: Option<(&Expr, bool)>,
         at: ByteSpan,
     ) -> Table {
-        let tag = |table: Table, name: Term| {
-            if tagged {
-                table.with_column(TABLE, name, Type::Str)
-            } else {
-                table
-            }
-        };
         if names.is_empty() {
-            return tag(self.events("*", "*"), Term::field("$source", None));
+            let events = self.events("*", "*");
+            let test = asks.map(|(of, exact)| self.asked(&events.columns, events.open, of, exact));
+            let table = Self::table_named_first(events, Term::field("$source", None));
+            return match test {
+                Some(test) => table.with(|plan| plan.filter(test)),
+                None => table,
+            };
         }
         let mut columns: Columns = Vec::new();
         let mut plans = Vec::new();
@@ -837,7 +860,7 @@ impl Kql<'_> {
             } else {
                 self.events(name, &table.text)
             };
-            let table = tag(Self::unordered(table), of);
+            let table = Self::table_named_first(Self::unordered(table), of);
             self.takes_looked_up(table.columns.len(), columns.len());
             if self.is_too_much() {
                 return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
@@ -850,19 +873,78 @@ impl Kql<'_> {
             open |= table.open;
             plans.push(table.plan);
         }
-        if plans.len() == 1
-            && let Some(one) = plans.pop()
-        {
-            return Table::new(one, columns, open);
+        let test = asks.map(|(of, exact)| {
+            let mut asked = columns.clone();
+            asked.retain(|(name, _)| name != TABLE);
+            self.asked(&asked, open, of, exact)
+        });
+        let table = match plans.pop() {
+            Some(one) if plans.is_empty() => Table::new(one, columns, open),
+            last => {
+                plans.extend(last);
+                self.never_missing(Table::new(Plan::union(plans), columns, open))
+            }
+        };
+        match test {
+            Some(test) => table.with(|plan| plan.filter(test)),
+            None => table,
         }
-        self.never_missing(Table::new(Plan::union(plans), columns, open))
+    }
+
+    /// The rows with `$table`, their first column.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn table_named_first(table: Table, called: Term) -> Table {
+        let mut table = table.with_column(TABLE, called, Type::Str);
+        table.columns.retain(|(name, _)| name != TABLE);
+        table.columns.insert(0, (TABLE.to_owned(), Type::Str));
+        table
+    }
+
+    /// A `search` that is a stage: the rows it finds, with `$table` where they
+    /// have none.
+    // unproved(pending #5243): a word alone is proved, in `tabular::alone`.
+    pub(super) fn any_search_stage(
+        &mut self,
+        table: Table,
+        of: Option<&Expr>,
+        exact: bool,
+        called: &Called,
+        at: ByteSpan,
+    ) -> Table {
+        let found = match of {
+            Some(of) => self.searched(table, of, exact),
+            None => table,
+        };
+        if found.find(TABLE).is_some() {
+            return found;
+        }
+        let called = note(called).unwrap_or_else(|| {
+            let of = Boxed::new(TABLE, Why::Unsupported, Vec::new());
+            Term::boxed(of).at(self.s.place(at), self.s.via())
+        });
+        Self::table_named_first(found, called)
+    }
+
+    /// What a `search` asks of a row of these columns.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn asked(
+        &mut self,
+        columns: &[(String, Type)],
+        open: bool,
+        of: &Expr,
+        exact: bool,
+    ) -> Predicate {
+        let mut row = Row::nothing();
+        row.columns = columns;
+        row.open = open;
+        row.search = Some(exact);
+        self.test(of, &mut row)
     }
 
     /// The rows a `search` finds: a text alone is looked for in every column.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
     pub(super) fn searched(&mut self, table: Table, of: &Expr, exact: bool) -> Table {
-        let mut row = Row::of(&table);
-        row.search = Some(exact);
-        let test = self.test(of, &mut row);
+        let test = self.asked(&table.columns, table.open, of, exact);
         table.with(|plan| plan.filter(test))
     }
 }

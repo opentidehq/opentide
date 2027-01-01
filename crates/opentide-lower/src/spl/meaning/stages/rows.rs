@@ -32,9 +32,10 @@
 //!
 //! # What this leaves out
 //!
-//! - `sort` reads `0x1A` as 0, Splunk as 26 (#5632); and where its order of three
-//!   values goes round (`+5`, `,`, `-3`; two addresses and a text such as `10.15:80`), any
-//!   order is allowed.
+//! - Where the order of `sort` of three values goes round (`+5`, `,`, `-3`; `10`, `10 a`, `10.0`;
+//!   two addresses and a text such as `10.15:80`), any order is allowed. It reads no fraction or
+//!   power of a hexadecimal number (`0x1p3` is 8 to Splunk), `1e400` as 1e40, and `inf`, which is
+//!   infinite to Splunk, as a text.
 //! - Splunk keeps the digits of a number that is written (`eval x=2.50` is `2.50`),
 //!   and a module has a double (2.5): `regex`, `rex` and `strcat` read its text.
 //! - `convert num` reads `0x1A` as 0 where Splunk keeps it, and `ctime` gives nothing
@@ -75,7 +76,7 @@ use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, Match, digits_value, find, joined, leading, no_match_of, read_number, regex_matches,
-    split,
+    split, unsigned,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
@@ -236,7 +237,8 @@ pub(in crate::spl) open spec fn options_in(of: plain::Stage, names: Seq<Text>) -
             &&& !o.joins
             &&& names.contains(o.name@)
             &&& forall|j: int|
-                0 <= j < of.options@.len() && j != i ==> of.options@[j].name@ != o.name@
+                0 <= j < of.options@.len() && j != i ==> (#[trigger] of.options@[j]).name@
+                    != o.name@
         }
 }
 
@@ -1413,6 +1415,17 @@ pub open spec fn known_names(cols: Layout) -> Seq<Text> {
     cols.known.dom().to_seq()
 }
 
+/// Whether `fillnull` can fill each of these names: it is no pattern and not `_time`, and it can
+/// be written. It is a function of its own: where `names` is bound by an `if`, the trigger would
+/// hold that `if`, and Z3 drops such a trigger.
+pub(in crate::spl) open spec fn all_fillable(cols: Layout, names: Seq<Text>) -> bool {
+    forall|i: int|
+        0 <= i < names.len() ==> !starred(#[trigger] names[i]) && names[i] != "_time"@ && writable(
+            cols,
+            names[i],
+        )
+}
+
 /// `fillnull`: "`coalesce` of the fields named, or of all where the search says which
 /// there are" (`commands.toml`). A pattern among the names, a column of times, `_time`
 /// (Splunk: `eval _time=null() | fillnull _time` shows no `_time`), or `_indextime`
@@ -1434,9 +1447,7 @@ pub(in crate::spl) open spec fn fillnull_command(
             } else {
                 known_names(before.cols).filter(|name: Text| fills(s, name))
             };
-            if (names@.len() > 0 || before.cols.closed) && forall|i: int|
-                0 <= i < listed.len() ==> !starred(#[trigger] listed[i]) && listed[i] != "_time"@
-                    && writable(before.cols, listed[i]) {
+            if (names@.len() > 0 || before.cols.closed) && all_fillable(before.cols, listed) {
                 &&& after.cols == texts_written(before.cols, listed, false)
                 &&& each_row(before, after, |row: Record| filled_all(before.cols, row, listed, v))
             } else {
@@ -1570,11 +1581,16 @@ pub(in crate::spl) open spec fn shown_command(
 }
 
 // ---- sort
+/// Whether a character is white space to C: a blank, a tab, the ends of lines and pages.
+pub open spec fn is_blank(c: char) -> bool {
+    c == ' ' || '\t' <= c && c <= '\r'
+}
+
 /// How many characters of a text are blanks at its start.
 pub open spec fn blanks(t: Text) -> nat
     decreases t.len(),
 {
-    if t.len() > 0 && (t[0] == ' ' || t[0] == '\t') {
+    if t.len() > 0 && is_blank(t[0]) {
         1 + blanks(t.skip(1))
     } else {
         0
@@ -1632,19 +1648,96 @@ pub open spec fn sizes_order(a: Seq<nat>, b: Seq<nat>) -> Order
     }
 }
 
+/// What a hexadecimal digit counts.
+pub open spec fn hex_digit(c: char) -> Option<nat> {
+    if '0' <= c && c <= '9' {
+        Some((c as nat - 48) as nat)
+    } else if 'a' <= c && c <= 'f' {
+        Some((c as nat - 87) as nat)
+    } else if 'A' <= c && c <= 'F' {
+        Some((c as nat - 55) as nat)
+    } else {
+        None
+    }
+}
+
+/// How many hexadecimal digits a text starts with.
+pub open spec fn hex_length(t: Text) -> nat
+    decreases t.len(),
+{
+    if t.len() > 0 && hex_digit(t[0]) is Some {
+        1 + hex_length(t.skip(1))
+    } else {
+        0
+    }
+}
+
+/// The number that hexadecimal digits write.
+pub open spec fn hex_value(t: Text) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        16 * hex_value(t.drop_last()) + hex_digit(t.last()).unwrap_or(0)
+    }
+}
+
+/// Whether a text is `0x` and a hexadecimal digit, and what it goes on with.
+pub open spec fn is_hex(t: Text) -> bool {
+    t.len() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X') && hex_length(t.skip(2)) > 0
+}
+
+/// The number that `sort` reads at the start of a text, after the blanks there, and whether the
+/// text is that number and nothing else. Splunk: `sort 0 v` has `0x1A` between 25 and 27, `-0x10`
+/// before -3, and `0xg` is 0 with a text after it.
+pub open spec fn sort_number(t: Text) -> Option<(Value, bool)> {
+    let rest = t.skip(blanks(t) as int);
+    let body = unsigned(rest);
+    if is_hex(body) {
+        let n = hex_length(body.skip(2));
+        let size = hex_value(body.skip(2).take(n as int)) as int;
+        Some(
+            (
+                Value::Int(
+                    if rest[0] == '-' {
+                        -size
+                    } else {
+                        size
+                    },
+                ),
+                n + 2 == body.len(),
+            ),
+        )
+    } else {
+        match number_start(t) {
+            Some(x) => Some((read_number(x)->0, x.len() == rest.len())),
+            None => None,
+        }
+    }
+}
+
 /// How two texts stand in `sort`: two addresses by their four numbers (Splunk: 10.0.0.9,
 /// 10.0.0.10, 10.2.0.1, 10.10.0.1; 10.0.0.010 is tied with 10.0.0.10). Else "A text goes by the number it starts with, or else as
 /// a text" (`commands.toml`), where both start with one; else "Lexicographical order
 /// sorts items based on the values used to encode the items in computer memory"
-/// (page "sort"). Texts that start with the same number are tied: Splunk: `sort 0 v`
-/// of 10, 010, 10.0, 1e1, `10 a`, `10 b` and 10 gives 10, 010, `10 a`, `10 b`, 10.0,
-/// 1e1, 10, in no order of theirs.
+/// (page "sort"). Two texts of the same number are tied where both are a number and nothing
+/// else, and stand as texts where one is not. Splunk, `sort 0 v` of each two of 40 texts: 10, 010,
+/// 10.0, 1e1 and 0xA are tied; `10 a` is after 10 and before 10.0 and `10 b`; 10.1 is before
+/// 10.2.0.1, and that before 10.3.
 pub open spec fn text_order(a: Text, b: Text) -> Order {
     if octets(a) is Some && octets(b) is Some {
         sizes_order(octets(a)->0, octets(b)->0)
     } else {
-        match (number_start(a), number_start(b)) {
-            (Some(x), Some(y)) => keys(key(read_number(x)->0), key(read_number(y)->0)),
+        match (sort_number(a), sort_number(b)) {
+            (Some(x), Some(y)) => then(
+                keys(key(x.0), key(y.0)),
+                if x.1 && y.1 {
+                    Order::Tied
+                } else {
+                    texts(a, b)
+                },
+            ),
             _ => texts(a, b),
         }
     }
@@ -1992,7 +2085,10 @@ pub open spec fn split_values(v: Value, by: Text) -> Value {
 
 /// `makemv`: "`split` by `delim`, without the empty values. `tokenizer`, `allowempty`
 /// and `setsv` are a box" (`commands.toml`). A field that is not there stays so; one
-/// that leaves no value is there with none (Splunk: `isnull` of it is false).
+/// that leaves no value is there with none (Splunk: `isnull` of it is false). A list of
+/// several values is read as one text with what the command that made it put between them:
+/// a line feed, but for one of `stats` and of an earlier `makemv`, which is a box
+/// (`makemv.joined`; Splunk: `stats values(x)` then `makemv x` splits by blanks).
 pub(in crate::spl) open spec fn makemv_command(
     s: Searched,
     of: plain::Stage,
@@ -2006,7 +2102,7 @@ pub(in crate::spl) open spec fn makemv_command(
         None => " "@,
     };
     match makemv.field {
-        Some(name) if options_in(of, seq!["delim"@]) && by.len() > 0 && writable(
+        Some(name) if !makemv.joined && options_in(of, seq!["delim"@]) && by.len() > 0 && writable(
             before.cols,
             name@,
         ) => {
@@ -2103,9 +2199,10 @@ pub(in crate::spl) open spec fn nomv_command(
 /// What a row without the field holds there after `mvexpand`: "no value … or an empty
 /// text where another row of the results has the field" (profile, `[[open]]
 /// mvexpand`), which the environment says: its second candidate is the empty text
-/// (case "mvexpand: a field in quotes").
-pub open spec fn expanded_missing(s: Searched) -> Value {
-    if (s.env.opened)(open_name("mvexpand"@)).nth == 1 {
+/// (case "mvexpand: a field in quotes"). `_time` never holds an empty text: Splunk: a row
+/// without it still has no value after.
+pub open spec fn expanded_missing(s: Searched, place: Text) -> Value {
+    if place != "_time"@ && (s.env.opened)(open_name("mvexpand"@)).nth == 1 {
         Value::Str(Seq::empty())
     } else {
         Value::Missing
@@ -2118,7 +2215,7 @@ pub open spec fn expanded_missing(s: Searched) -> Value {
 pub open spec fn expanded(s: Searched, place: Text, most: nat, row: Record) -> Seq<Record> {
     let v = at(row, place);
     if v is Missing {
-        seq![put(row, place, expanded_missing(s))]
+        seq![put(row, place, expanded_missing(s, place))]
     } else {
         let items = listed(v);
         let items = if most == 0 || items.len() <= most {
@@ -2169,8 +2266,11 @@ pub(in crate::spl) open spec fn mvexpand_command(
 // ---- convert
 /// One function of `convert`: what it is, the field it reads, and the field it writes.
 pub ghost struct Converted {
+    /// Whether the function is `ctime`; else it is `num`.
     pub ctime: bool,
+    /// The field that the function reads.
     pub from: Text,
+    /// The field that it writes: the one behind `as`, else the one it reads.
     pub to: Text,
 }
 

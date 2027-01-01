@@ -596,7 +596,7 @@ proof fn lemma_window_rows(
                 of,
                 false,
             ) ==> window_is(w, on, of, false, source_in(p)->Source_window),
-        has_index(of) ==> p is Filter && forall|on: On, here: Scope|
+        has_index(of) ==> p is Filter && forall|on: On, here: Scope| #[trigger]
             was.fits(base, on, w, here) && window_asked(was, on, w, of) && index_bounds(on, of)
                 ==> tells(w, p->Filter_condition, here, terms::indexed_within(on, of.times@)),
         !has_index(of) ==> p is Source,
@@ -912,7 +912,7 @@ proof fn lemma_begun(
         has_index(of) ==> forall|p: means::Plan| #[trigger]
             says_plan(read.plan.formal(), p) ==> {
                 &&& p is Filter
-                &&& forall|on: On, w: World, at: Scope|
+                &&& forall|on: On, w: World, at: Scope| #[trigger]
                     mid.fits(base, on, w, at) && window_asked(mid, on, w, of) && index_bounds(
                         on,
                         of,

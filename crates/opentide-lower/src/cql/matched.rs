@@ -18,11 +18,13 @@ use opentide_semantics::nodes::merged;
 use opentide_semantics::value::{Record, Text, Value, over};
 
 #[cfg(verus_keep_ghost)]
-use super::keyed_test::{cell_of, keys_alike};
+use super::keyed_all::{keys_all, lemma_all_passed, param};
+#[cfg(verus_keep_ghost)]
+use super::keyed_test::cell_of;
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
-use super::unmatched::{has_meeting, lemma_marked, lemma_one_passed, marked, picks};
+use super::unmatched::{has_meeting, lemma_marked, marked, picks};
 #[cfg(verus_keep_ghost)]
 use crate::form::Predicate;
 #[cfg(verus_keep_ghost)]
@@ -35,6 +37,8 @@ use crate::told::lookup::rows_of;
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, kept};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::as_map;
 
 verus! {
 
@@ -146,32 +150,36 @@ pub proof fn lemma_matched(
     p: means::Plan,
     at: Scope,
     cond: Predicate,
-    column: Text,
+    columns: Seq<Text>,
     file: Text,
-    key: spec_fn(Record) -> Value,
+    key: spec_fn(Record) -> Seq<Value>,
     good: spec_fn(Record) -> bool,
 )
     requires
-        forall|row: Record| #[trigger] good(row) ==> one_string(key(row)),
+        forall|row: Record| #[trigger]
+            good(row) ==> key(row).len() == columns.len() && (forall|k: int|
+                0 <= k < columns.len() ==> one_string(#[trigger] key(row)[k])),
         p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
             &&& !left
             &&& max is None
-            &&& params.len() == 1
-            &&& keys_alike(cond, params[0].0, column)
+            &&& params.len() == columns.len()
+            &&& forall|i: int| 0 <= i < params.len() ==> (#[trigger] params[i]).0 == param(i)
+            &&& keys_all(cond, columns)
             &&& picks(w, *plan, cond, file, Seq::<(Text, Value)>::empty())
-            &&& forall|here: Scope|
-                within(here, at) && good(here.row) ==> #[trigger] gives(
-                    w,
-                    params[0].1,
-                    here,
-                    key(here.row),
-                )
+            &&& forall|here: Scope| #[trigger]
+                within(here, at) && good(here.row) ==> forall|i: int|
+                    0 <= i < params.len() ==> #[trigger] gives(
+                        w,
+                        params[i].1,
+                        here,
+                        key(here.row)[i],
+                    )
             &&& table(w, *read, at.part(0)) matches Ok(rows) ==> forall|i: int|
                 0 <= i < rows.len() ==> good((#[trigger] rows[i]).row)
         },
-        forall|i: int|
-            0 <= i < rows_of(w, file).len() ==> one_string(
-                cell_of(#[trigger] rows_of(w, file)[i], column),
+        forall|i: int, k: int|
+            0 <= i < rows_of(w, file).len() && 0 <= k < columns.len() ==> one_string(
+                cell_of(#[trigger] rows_of(w, file)[i], #[trigger] columns[k]),
             ),
     ensures
         p matches means::Plan::Apply { input: read, .. } && table(w, p, at) == match table(
@@ -181,17 +189,17 @@ pub proof fn lemma_matched(
         ) {
             Err(stop) => Err(stop),
             Ok(rows) => Ok::<Table, Stop>(
-                kept(rows, |row: Record| has_meeting(rows_of(w, file), column, key(row))),
+                kept(rows, |row: Record| has_meeting(rows_of(w, file), columns, key(row))),
             ),
         },
 {
     let read = *p->Apply_input;
     let params = p->Apply_params;
     let plan = *p->Apply_plan;
-    let name = params[0].0;
     let none = Seq::<(Text, Value)>::empty();
-    let values = |row: Record| seq![key(row)];
-    let inner = |given: Record| marked(w, file, column, given[0].1, none);
+    let values = |row: Record| Seq::new(params.len(), |k: int| key(row)[k]);
+    let inner = |given: Record|
+        marked(w, file, columns, Seq::new(columns.len(), |k: int| as_map(given)[param(k)]), none);
     assert forall|here: Scope, k: int|
         within(here, at) && good(here.row) && 0 <= k < params.len() implies #[trigger] gives(
         w,
@@ -199,7 +207,7 @@ pub proof fn lemma_matched(
         here,
         values(here.row)[k],
     ) by {
-        assert(gives(w, params[0].1, here, key(here.row)));
+        assert(gives(w, params[k].1, here, key(here.row)[k]));
     }
     assert forall|here: Scope, row: Record|
         good(row) && #[trigger] is_run_of(here, at, passed_in(params, values(row))) implies table(
@@ -207,12 +215,21 @@ pub proof fn lemma_matched(
         plan,
         here,
     ) == Ok::<Table, Stop>(inner(passed_in(params, values(row)))) by {
-        let v = key(row);
-        lemma_one_passed(params, v);
-        lemma_marked(w, plan, here, cond, name, column, file, v, none);
+        let v = values(row);
+        assert(v =~= key(row));
+        lemma_all_passed(params, v);
+        let given = passed_in(params, v);
+        assert(Seq::new(columns.len(), |k: int| as_map(given)[param(k)]) =~= v);
+        assert forall|k: int| 0 <= k < columns.len() implies here.params.contains_pair(
+            param(k),
+            #[trigger] v[k],
+        ) && one_string(v[k]) by {
+            assert(as_map(given).contains_pair(param(k), v[k]));
+        }
+        lemma_marked(w, plan, here, cond, columns, file, v, none);
     }
     lemma_apply_known(w, p, at, values, good, inner);
-    let found = |row: Record| has_meeting(rows_of(w, file), column, key(row));
+    let found = |row: Record| has_meeting(rows_of(w, file), columns, key(row));
     if let Ok(rows) = table(w, read, at.part(0)) {
         let want = Seq::new(
             rows.len(),
@@ -232,7 +249,11 @@ pub proof fn lemma_matched(
             |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), false),
         );
         assert forall|i: int| 0 <= i < rows.len() implies got[i] == #[trigger] want[i] by {
-            lemma_one_passed(params, key(rows[i].row));
+            let v = values(rows[i].row);
+            assert(v =~= key(rows[i].row));
+            lemma_all_passed(params, v);
+            let given = passed_in(params, v);
+            assert(Seq::new(columns.len(), |k: int| as_map(given)[param(k)]) =~= v);
         }
         assert(got =~= want);
         lemma_all_met(rows, found);

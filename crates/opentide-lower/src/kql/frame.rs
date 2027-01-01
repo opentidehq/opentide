@@ -42,8 +42,8 @@ use super::listed::{
     among_texts, are_texts, are_worth, come_as, is_list, list_of, texts_come, texts_written,
     written_as,
 };
-use super::meaning::calls::{all_values, typed_by};
-use super::meaning::texts::{among, listed_members, on_text, text_operator};
+use super::meaning::calls::{all_values, typed_by, typeof_of};
+use super::meaning::texts::{among, listed_members, matches_regex, on_text, text_operator};
 use super::meaning::values::{
     anything_said, as_written, asks, compared_sides, converted, either_revived, equality, negated,
     read_constant, reading, revived, revived_items, written,
@@ -61,10 +61,11 @@ use super::reparsed::{
 use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
 use super::searched::{
-    TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
+    TextOp, lemma_pattern_says, lemma_text_says, looks, needle, negated_as, pattern_says,
+    said_of_pattern, said_of_text, text_says, texts_only,
 };
-use super::searched::{lemma_row_says, needle, row_says};
-use super::starred::{has_texts, is_row, is_word, of_plain};
+use super::searched::{lemma_row_says, row_says};
+use super::starred::{is_row, is_told_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
     consts_in, is_the_call, is_told_so, is_way, lemma_no_way, lemma_told, lemma_told_name, told,
@@ -105,11 +106,6 @@ use crate::told::outcomes::{
 };
 use crate::told::{lemma_constant_is, value_in};
 use crate::words::Quantor;
-
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
 
 verus! {
 
@@ -330,12 +326,30 @@ pub(in crate::kql) open spec fn searches(q: Asked, op: Text, left: Expr, right: 
     &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
 }
 
-/// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts
-/// ([`has_texts`]) and a row that has no field but its columns' ([`of_plain`]).
+/// Whether `matches regex` is said of these two sides: a pattern that the query writes, looked
+/// for in a `string` that is always a text.
+pub(in crate::kql) open spec fn matches_pattern(
+    q: Asked,
+    op: Text,
+    left: Expr,
+    right: Expr,
+) -> bool {
+    &&& op == "matches regex"@
+    &&& !(left.says is Star) && !(right.says is Star)
+    &&& type_of(q, right) == Type::Str
+    &&& constant(q, right) matches Some(Value::Str(s)) && meaning::value(q, right) == just(
+        Value::Str(s),
+    )
+    &&& type_of(q, left) == Type::Str
+    &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
+}
+
+/// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts and
+/// none that the module's row leaves out ([`is_told_row`]), and a row that has no field but its columns' ([`of_plain`]).
 #[verifier::opaque]
 pub(in crate::kql) open spec fn searches_row(q: Asked, op: Text, right: Expr) -> bool {
     &&& of_plain(q)
-    &&& has_texts(q.columns)
+    &&& is_told_row(q.columns, q.open)
     &&& type_of(q, right) == Type::Str
     &&& constant(q, right) matches Some(Value::Str(s)) && is_word(op, s) && meaning::value(q, right)
         == just(Value::Str(s))
@@ -390,6 +404,46 @@ pub(in crate::kql) open spec fn entered(q: Asked, e: Expr) -> Asked {
     }
 }
 
+/// The type of `typeof(…)` with no parentheses around it or around the name: the only
+/// one that the walk reads.
+pub(in crate::kql) open spec fn bare_typeof(a: Argument) -> Option<Type> {
+    match a {
+        Argument::Of(e) => if e.at != e.outer {
+            None
+        } else {
+            match e.says {
+                Says::Call(c) => match c.args@[0] {
+                    Argument::Of(of) => if of.at != of.outer {
+                        None
+                    } else {
+                        typeof_of(a)
+                    },
+                    _ => None,
+                },
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Whether an argument is a literal of this type.
+pub(in crate::kql) open spec fn literal_of(a: Argument, ty: Type) -> bool {
+    a matches Argument::Of(e) && e.says matches Says::Literal(l) && l.value matches Some((_, t))
+        && t == ty
+}
+
+/// Whether a call is `extract` with a literal pattern and number, and a type to give.
+/// Not `dynamic`, for which Kusto reads the text as JSON, nor a name that is not read here:
+/// Kusto takes `LONG` too (#6145).
+pub(in crate::kql) open spec fn asks_type(c: Call) -> bool {
+    &&& c.name@ == "extract"@
+    &&& c.args@.len() == 4
+    &&& bare_typeof(c.args@[3]) matches Some(to) && to != Type::Dyn && to != Type::Unknown
+    &&& literal_of(c.args@[0], Type::Str)
+    &&& literal_of(c.args@[1], Type::Long) || literal_of(c.args@[1], Type::Int)
+}
+
 /// The expressions of which a walk's answer is proved: literals, the columns of the row,
 /// a `let` of one of these that is no test and reads no row, a parameter of a function,
 /// calls of a function of the query's whose body is such a value, with arguments of the types
@@ -426,7 +480,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                 op@,
                 *left,
                 *right,
-            )
+            ) || matches_pattern(q, op@, *left, *right)
         },
         Says::Between(op, of, low, high) => {
             &&& op@ == "between"@ || op@ == "!between"@
@@ -488,8 +542,8 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
         Says::Call(c) => {
             &&& q.group is None
             &&& forall|i: int|
-                0 <= i < c.args@.len() ==> (#[trigger] c.args@[i] matches Argument::Of(a)
-                    && covered(q, a))
+                0 <= i < c.args@.len() && !(i == 3 && asks_type(c)) ==> (
+                #[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a))
             &&& ({
                 ||| is_known(
                     q.rows,
@@ -508,6 +562,13 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                     constants_said(q, values_of(c.args@)),
                 )
                 ||| is_reading(q, c)
+                ||| asks_type(c) && fits_word(
+                    q,
+                    Wording::Extract,
+                    values_said(q, values_of(c.args@).take(3)),
+                    types_said(q, values_of(c.args@).take(3)),
+                    constants_said(q, values_of(c.args@).take(3)),
+                )
             })
         },
         // What the query writes may be a list of one bag, which has no members, and a module
@@ -815,6 +876,17 @@ pub(in crate::kql) proof fn lemma_starred(
     assert(test_in(Expressed::Test(r)) == r);
 }
 
+/// Nothing is claimed of a search of a row that the lowering asks column by column.
+pub(in crate::kql) proof fn lemma_star_apart(k: Kql, row: Row, of: Expr)
+    requires
+        of.says matches Says::Compare(_, left, _) && left.says is Star,
+        !is_told_row(known(row.columns@), row.open),
+    ensures
+        forall|q: Asked| #[trigger] asked(k, row, q) ==> !covered(q, of),
+{
+    reveal(searches_row);
+}
+
 /// `* has "x"`: the walk of both sides and of the comparison is the search of the row.
 proof fn lemma_sides_starred(
     k3: Kql,
@@ -1085,7 +1157,13 @@ pub(in crate::kql) open spec fn tells_searched(
     right: (Term, Type),
     r: Expressed,
 ) -> bool {
-    text_operator(op) matches Some((looked, cs, negated)) ==> {
+    &&& op == "matches regex"@ ==> r is Test && (right.1 == Type::Str ==> pattern_says(
+        before.s.follows().says().rows,
+        left,
+        right.0,
+        test_in(r),
+    ))
+    &&& text_operator(op) matches Some((looked, cs, negated)) ==> {
         &&& r is Test
         &&& negated == negated_as(op)
         &&& exists|how: TextOp|
@@ -1917,6 +1995,7 @@ pub(in crate::kql) proof fn lemma_no_text_operator(op: Text)
 pub(in crate::kql) proof fn lemma_no_relation(op: Text)
     ensures
         text_operator(op) is Some ==> relation_of(op) is None && op != "matches regex"@,
+        op == "matches regex"@ ==> relation_of(op) is None,
 {
     if relation_of(op) is Some {
         lemma_no_text_operator(op);
@@ -2137,10 +2216,67 @@ pub(in crate::kql) proof fn lemma_searched(
         text_says(before.s.follows().says().rows, how, op, left, right, r),
         text_operator(op) matches Some((looked, cs, negated)) ==> looks(how, looked, cs) && negated
             == negated_as(op),
+        op == "matches regex"@ && right.1 == Type::Str ==> pattern_says(
+            before.s.follows().says().rows,
+            left,
+            right.0,
+            r,
+        ),
     ensures
         tells_searched(before, after, op, left, right, Expressed::Test(r)),
 {
     assert(test_in(Expressed::Test(r)) == r);
+}
+
+/// The same of `matches regex`.
+proof fn lemma_sides_matched(
+    k3: Kql,
+    k2: Kql,
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Expressed,
+)
+    requires
+        covered(q, of),
+        asks(q, w, at),
+        q.rows == k3.s.follows().says().rows,
+        of.says matches Says::Compare(op, l, h) && matches_pattern(q, op@, *l, *h) && means(
+            Expressed::Value(left.0, left.1),
+            q,
+            w,
+            at,
+            *l,
+        ) && means(Expressed::Value(right.0, right.1), q, w, at, *h) && tells_searched(
+            k3,
+            k2,
+            op@,
+            left,
+            right,
+            r,
+        ),
+    ensures
+        means(r, q, w, at, of),
+{
+    let (op, l, h) = match of.says {
+        Says::Compare(op, l, h) => (op, l, h),
+        _ => arbitrary(),
+    };
+    let s = match constant(q, *h) {
+        Some(Value::Str(s)) => s,
+        _ => arbitrary(),
+    };
+    lemma_plain_side(q, *l);
+    lemma_plain_side(q, *h);
+    let a = meaning::value(q, *l);
+    assert(needle(w, right.0, at, s));
+    assert(said_of_pattern(q, a, left, right, s));
+    lemma_pattern_says(q, w, at, left, right, test_in(r), a, s);
+    assert(meaning::test(q, of) == meaning::shaped(q, of));
+    assert(meaning::test(q, of) == matches_regex(q, a, type_of(q, *l), constant(q, *h)));
 }
 
 /// The same of an operator of texts.
@@ -2271,6 +2407,8 @@ pub(in crate::kql) proof fn lemma_two_compared(
                 lemma_sides_starred(k3, k2, q, w, at, of, left, right, r);
             } else if searches(q, op@, *l, *h) {
                 lemma_sides_searched(k3, k2, q, w, at, of, left, right, r);
+            } else if matches_pattern(q, op@, *l, *h) {
+                lemma_sides_matched(k3, k2, q, w, at, of, left, right, r);
             } else {
                 lemma_sides_compared(k3, k2, q, w, at, of, left, right, r);
             }
@@ -3258,7 +3396,7 @@ pub(in crate::kql) proof fn lemma_untold_call(
             c.name@,
             c.args@.len(),
         ) && choice_named(c.name@, c.args@.len()) is None && timed_by(c.name@, c.args@) is None
-            && word_named(c.name@, c.args@.len()) is None && !reads_one(c)),
+            && word_named(c.name@, c.args@.len()) is None && !reads_one(c) && !asks_type(c)),
     ensures
         walks(k, row0, after, row1, of, r),
 {
@@ -3284,6 +3422,336 @@ pub(in crate::kql) proof fn lemma_untold_call(
     }
 }
 
+/// `extract` of a type is the group, made that type.
+pub(in crate::kql) proof fn lemma_a_typed_extract(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    c: Call,
+    to: Type,
+    inner: Expressed,
+    term: Term,
+)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+        all_values(c.args@),
+        asks_type(c),
+        bare_typeof(c.args@[3]) == Some(to),
+        walks_word(k, row0, after, row1, Wording::Extract, values_of(c.args@).take(3), inner),
+        inner matches Expressed::Value(t, _) ==> {
+            &&& no_constant(t.formal()) ==> no_constant(term.formal())
+            &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
+        },
+    ensures
+        walks(k, row0, after, row1, of, Expressed::Value(term, to)),
+{
+    let parts = values_of(c.args@);
+    let three = parts.take(3);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (ready(q, k, after) ==> means(Expressed::Value(term, to), q, w, at, of)) by {
+        lemma_typed_covered(q, of, c, to);
+        assert forall|i: int| 0 <= i < three.len() implies covered(q, #[trigger] three[i]) by {
+            assert(c.args@[i] is Of);
+        }
+        if ready(q, k, after) {
+            let (vs, ts, cs) = (
+                values_said(q, three),
+                types_said(q, three),
+                constants_said(q, three),
+            );
+            let found = word_value(q, Wording::Extract, vs, ts, cs);
+            if let Expressed::Value(t, _) = inner {
+                lemma_wider_worth_any(
+                    w,
+                    term,
+                    at,
+                    meaning::values::converted(q, found, Type::Str, to),
+                    meaning::value(q, of),
+                );
+            }
+        }
+    }
+}
+
+/// A name that KQL has a lowering of, with four arguments, is no other kind of call.
+#[verifier::spinoff_prover]
+proof fn lemma_extract_alone(
+    q: Asked,
+    name: Text,
+    given: Seq<Argument>,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+)
+    requires
+        name == "extract"@,
+        given.len() == 4,
+        types.len() == 4,
+    ensures
+        !is_known(q.rows, name, given, args, types, consts),
+        choice_named(name, 4) is None,
+        word_named(name, 4) is None,
+        !meaning::calls::is_window(name),
+        !meaning::calls::is_parse_json(name),
+        !super::told_calls::is_a_row(name),
+{
+    reveal_strlit("extract");
+    reveal_strlit("strcat");
+    reveal_strlit("strcat_delim");
+    reveal_strlit("row_number");
+    reveal_strlit("row_cumsum");
+    reveal_strlit("parse_json");
+    reveal_strlit("todynamic");
+    reveal_strlit("parsejson");
+    reveal_strlit("prev");
+    reveal_strlit("next");
+    assert("strcat"@.len() != "extract"@.len() && "strcat_delim"@.len() != "extract"@.len());
+    // A name that KQL has a lowering of is no row's.
+    assert(crate::kql::calls::is_named(crate::kql::calls::Known::Extract, "extract"@));
+    lemma_told_name(q.rows, name, types);
+}
+
+/// The ways in which a call with a type behind its arguments is covered.
+spec fn extract_ways(q: Asked, of: Expr, c: Call) -> bool {
+    ||| is_known(
+        q.rows,
+        c.name@,
+        c.args@,
+        meaning::arguments(q, of),
+        meaning::argument_types(q, of),
+        meaning::constants(q, c),
+    )
+    ||| is_chosen(q, c.name@, values_of(c.args@))
+    ||| typed_by(c.args@) is None
+    ||| is_reading(q, c)
+    ||| fits_word(
+        q,
+        Wording::Extract,
+        values_said(q, values_of(c.args@).take(3)),
+        types_said(q, values_of(c.args@).take(3)),
+        constants_said(q, values_of(c.args@).take(3)),
+    )
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_extract_ways(q: Asked, of: Expr, c: Call)
+    requires
+        covered(q, of),
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+        asks_type(c),
+    ensures
+        q.group is None,
+        forall|i: int|
+            0 <= i < 3 ==> (#[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a)),
+        extract_ways(q, of, c),
+{
+}
+
+/// Of these it is the last.
+#[verifier::spinoff_prover]
+proof fn lemma_extract_way(q: Asked, of: Expr, c: Call)
+    requires
+        extract_ways(q, of, c),
+        asks_type(c),
+        typed_by(c.args@) is Some,
+        meaning::argument_types(q, of).len() == 4,
+    ensures
+        fits_word(
+            q,
+            Wording::Extract,
+            values_said(q, values_of(c.args@).take(3)),
+            types_said(q, values_of(c.args@).take(3)),
+            constants_said(q, values_of(c.args@).take(3)),
+        ),
+{
+    lemma_extract_alone(
+        q,
+        c.name@,
+        c.args@,
+        meaning::arguments(q, of),
+        meaning::argument_types(q, of),
+        meaning::constants(q, c),
+    );
+    if is_chosen(q, c.name@, values_of(c.args@)) {
+        lemma_chosen_apart(q, c.name@, values_of(c.args@));
+    }
+}
+
+/// What it is for such a call to be covered.
+#[verifier::spinoff_prover]
+proof fn lemma_extract_apart(q: Asked, of: Expr, c: Call)
+    requires
+        covered(q, of),
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+        all_values(c.args@),
+        asks_type(c),
+    ensures
+        q.group is None,
+        forall|i: int| 0 <= i < 3 ==> covered(q, #[trigger] values_of(c.args@)[i]),
+        fits_word(
+            q,
+            Wording::Extract,
+            values_said(q, values_of(c.args@).take(3)),
+            types_said(q, values_of(c.args@).take(3)),
+            constants_said(q, values_of(c.args@).take(3)),
+        ),
+{
+    lemma_extract_ways(q, of, c);
+    lemma_type_behind(c);
+    assert(meaning::argument_types(q, of).len() == c.args@.len());
+    lemma_extract_way(q, of, c);
+    assert forall|i: int| 0 <= i < 3 implies covered(q, #[trigger] values_of(c.args@)[i]) by {
+        assert(c.args@[i] is Of);
+    }
+}
+
+proof fn lemma_type_behind(c: Call)
+    requires
+        asks_type(c),
+    ensures
+        typed_by(c.args@) == bare_typeof(c.args@[3]),
+{
+}
+
+/// What KQL means by the call, of what each argument is said to be.
+#[verifier::spinoff_prover]
+proof fn lemma_typed_covered(q: Asked, of: Expr, c: Call, to: Type)
+    requires
+        covered(q, of),
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+        all_values(c.args@),
+        asks_type(c),
+        bare_typeof(c.args@[3]) == Some(to),
+    ensures
+        forall|i: int| 0 <= i < 3 ==> covered(q, #[trigger] values_of(c.args@)[i]),
+        fits_word(
+            q,
+            Wording::Extract,
+            values_said(q, values_of(c.args@).take(3)),
+            types_said(q, values_of(c.args@).take(3)),
+            constants_said(q, values_of(c.args@).take(3)),
+        ),
+        type_of(q, of) == to,
+        constant(q, of) is None,
+        forall|f: Fate<Value>| #[trigger]
+            meaning::values::converted(
+                q,
+                word_value(
+                    q,
+                    Wording::Extract,
+                    values_said(q, values_of(c.args@).take(3)),
+                    types_said(q, values_of(c.args@).take(3)),
+                    constants_said(q, values_of(c.args@).take(3)),
+                ),
+                Type::Str,
+                to,
+            )(f) ==> meaning::value(q, of)(f),
+{
+    lemma_extract_apart(q, of, c);
+    lemma_typed_means(q, of, c, to);
+}
+
+/// The second half of it, which asks nothing of what is covered.
+#[verifier::spinoff_prover]
+proof fn lemma_typed_means(q: Asked, of: Expr, c: Call, to: Type)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        meaning::own_function(c) is None,
+        all_values(c.args@),
+        asks_type(c),
+        bare_typeof(c.args@[3]) == Some(to),
+        q.group is None,
+        fits_word(
+            q,
+            Wording::Extract,
+            values_said(q, values_of(c.args@).take(3)),
+            types_said(q, values_of(c.args@).take(3)),
+            constants_said(q, values_of(c.args@).take(3)),
+        ),
+    ensures
+        type_of(q, of) == to,
+        constant(q, of) is None,
+        forall|f: Fate<Value>| #[trigger]
+            meaning::values::converted(
+                q,
+                word_value(
+                    q,
+                    Wording::Extract,
+                    values_said(q, values_of(c.args@).take(3)),
+                    types_said(q, values_of(c.args@).take(3)),
+                    constants_said(q, values_of(c.args@).take(3)),
+                ),
+                Type::Str,
+                to,
+            )(f) ==> meaning::value(q, of)(f),
+{
+    let three = values_of(c.args@).take(3);
+    let types = meaning::argument_types(q, of);
+    assert(types.len() == c.args@.len());
+    lemma_extract_alone(
+        q,
+        c.name@,
+        c.args@,
+        meaning::arguments(q, of),
+        types,
+        meaning::constants(q, c),
+    );
+    lemma_arguments(q, of, c);
+    let consts = meaning::constants(q, c);
+    assert(meaning::arguments(q, of).take(3) =~= values_said(q, three));
+    assert(meaning::argument_types(q, of).take(3) =~= types_said(q, three));
+    assert(consts.take(3) =~= constants_said(q, three));
+    assert(typed_by(c.args@) == Some(to));
+    lemma_extract_of_a_type(
+        q,
+        meaning::arguments(q, of),
+        meaning::argument_types(q, of),
+        consts,
+        meaning::writtens(q, c),
+        to,
+    );
+    lemma_builtin_type(q, of, c);
+    assert(consts[0] == meaning::constant_argument(q, c, 0));
+    lemma_builtin(q, of, c);
+}
+
+/// What KQL means by such a call.
+proof fn lemma_extract_of_a_type(
+    q: Asked,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    to: Type,
+)
+    requires
+        args.len() == 4,
+        types.len() == 4,
+        consts.len() == 4,
+        fits_word(q, Wording::Extract, args.take(3), types.take(3), consts.take(3)),
+    ensures
+        meaning::calls::builtin_type(q.rows, "extract"@, types, consts[0], Some(to), q.columns)
+            == to,
+        forall|f: Fate<Value>| #[trigger]
+            meaning::values::converted(
+                q,
+                word_value(q, Wording::Extract, args.take(3), types.take(3), consts.take(3)),
+                Type::Str,
+                to,
+            )(f) ==> meaning::calls::builtin(q, "extract"@, args, types, consts, written, Some(to))(
+                f,
+            ),
+{
+}
+
 /// What it is for a call to be covered.
 proof fn lemma_call_covered(q: Asked, of: Expr, c: Call)
     requires
@@ -3293,6 +3761,7 @@ proof fn lemma_call_covered(q: Asked, of: Expr, c: Call)
         meaning::own_function(c) is None,
         word_named(c.name@, c.args@.len()) is None,
         !reads_one(c),
+        !asks_type(c),
     ensures
         forall|i: int| 0 <= i < c.args@.len() ==> covered(q, #[trigger] values_of(c.args@)[i]),
         is_known(
@@ -3475,6 +3944,7 @@ pub(in crate::kql) proof fn lemma_a_call(
         timed_by(c.name@, c.args@) is None,
         is_the_call(k.s.follows().says().rows, c.name@, made, r),
         meaning::own_function(c) is None,
+        !asks_type(c),
     ensures
         walks_term(k, row0, after, row1, of, r),
 {
@@ -3527,6 +3997,7 @@ pub(in crate::kql) proof fn lemma_a_timed_call(
         timed_by(c.name@, c.args@) == Some(timed),
         is_the_time(k.s.follows().says().rows, timed, made, r),
         meaning::own_function(c) is None,
+        !asks_type(c),
     ensures
         walks_term(k, row0, after, row1, of, r),
 {
@@ -4136,10 +4607,8 @@ pub(in crate::kql) proof fn lemma_long_sum(
         == row0 && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
         lemma_parts_covered(q, of);
         if ready(q, k, after) {
-            assert forall|i: int| 0 <= i < made.len() implies types_in(made)[i] == types_of(
-                q,
-                of,
-            )[i] by {
+            assert forall|i: int| 0 <= i < made.len() implies #[trigger] types_in(made)[i]
+                == types_of(q, of)[i] by {
                 assert(means_term(made[i], q, w, at, parts_of(of)[i]));
             }
             assert(types_in(made) =~= types_of(q, of));

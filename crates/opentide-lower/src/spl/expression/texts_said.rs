@@ -68,12 +68,6 @@ use opentide_semantics::value::{Text, Value, key, keys, listed, one, two_to};
 use opentide_semantics::words::{Algorithm, TextUnit};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What is written

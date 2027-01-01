@@ -221,7 +221,7 @@ impl Reach {
                         reveal_with_fuel(found_but, 2);
                         assert(!same || over.ensures((&one.stands,), true));
                         assert forall|r: Stands| found_but(one.before, name@, over, r)
-                            implies found_but(*self, name@, over, r) by {
+                            implies #[trigger] found_but(*self, name@, over, r) by {
                             assert(found_but(*at, name@, over, r));
                         }
                     }
@@ -465,6 +465,24 @@ pub(super) struct Tabular {
     pub(super) source: Box<Source>,
     /// What it makes of that, in order.
     pub(super) stages: Vec<Stage>,
+    /// What a `search` after its last stage calls its rows.
+    pub(super) called: Called,
+}
+
+/// What a `search` stage calls the rows before it in its column `$table`, as
+/// measured.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Clone)]
+pub(super) enum Called {
+    /// A table of the workspace, by its name.
+    Table(String),
+    /// `Q` of an `as Q`, and "`search_arg0`" of rows that are no table.
+    Named(String),
+    /// Tables of the workspace one after the other: each row by its event's.
+    OfEvent,
+    /// What nothing here says.
+    Unsaid,
 }
 
 /// The beginning of a pipeline.
@@ -545,8 +563,6 @@ pub(super) struct Search {
     pub(super) exact: bool,
     /// The column that says which table a row is of, where the query names one.
     pub(super) tag: Option<String>,
-    /// Whether something may read which table a row is of.
-    pub(super) tagged: bool,
     /// What it looks for.
     pub(super) asks: Option<Expr>,
     /// The columns it gives, with the type each is given: none for all.
@@ -609,8 +625,9 @@ pub(super) enum Does {
     Parse(Parse),
     /// `parse-kv`: the columns it gives.
     ParseKv(Vec<(String, Type)>),
-    /// `search`: whether by exact case, and what for.
-    Search(bool, Option<Expr>),
+    /// `search`: whether by exact case, what for, and what it calls the rows
+    /// before it.
+    Search(bool, Option<Expr>, Called),
     /// `invoke`.
     Invoke(Call),
     /// One that no module says: its name, and which rows of its input it keeps.
@@ -782,14 +799,14 @@ pub(super) open spec fn found_but<F: Fn(&Stands) -> bool>(
 /// Passing over none is not passing over.
 proof fn lemma_found_by_no_one(at: &Reach, name: Seq<char>)
     ensures
-        forall|r: Stands| found_but(*at, name, no_one, r) ==> found(*at, name, r),
+        forall|r: Stands| found_but(*at, name, no_one, r) ==> #[trigger] found(*at, name, r),
     decreases *at,
 {
     match &at.0 {
         Some(one) => {
             lemma_found_by_no_one(&one.before, name);
             assert(forall|b: bool| no_one.ensures((&one.stands,), b) ==> b == false);
-            assert forall|r: Stands| found_but(*at, name, no_one, r) implies found(
+            assert forall|r: Stands| found_but(*at, name, no_one, r) implies #[trigger] found(
                 *at,
                 name,
                 r,

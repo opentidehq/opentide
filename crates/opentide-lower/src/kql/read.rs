@@ -17,7 +17,7 @@ use rowan::{NodeOrToken, WalkEvent};
 
 use super::copies::mark_copied;
 use super::kinds::Kinds;
-use super::tree::{self, Body, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
+use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
 use super::{literal, outline};
 use crate::form::Constant;
@@ -751,10 +751,12 @@ impl Reader<'_> {
         };
         let mut stages = self.stages(of.tabular_operators());
         mark_copied(&source, &mut stages);
+        let called = called_by(&source, &mut stages);
         tree::Tabular {
             at,
             source: Box::new(source),
             stages,
+            called,
         }
     }
 
@@ -926,7 +928,6 @@ impl Reader<'_> {
             tables,
             exact,
             tag: option(of.operator_options(), "withsource"),
-            tagged: finds || self.source.contains(super::tabular::TABLE),
             asks,
             gives,
         }
@@ -1062,7 +1063,10 @@ impl Reader<'_> {
             O::SearchOperator(of) => {
                 let kind = option(of.operator_options(), "kind");
                 let asks = of.predicate().map(|p| self.expr(&p));
-                Does::Search(kind.as_deref() == Some("case_sensitive"), asks)
+                // A stage of a pipeline is given what it calls the rows before
+                // it, by `called_by`; one of `mv-apply` is of no table.
+                let called = no_table_called();
+                Does::Search(kind.as_deref() == Some("case_sensitive"), asks, called)
             }
             O::KeywordOperator(of) => self.keyword(of),
             O::EvaluateOperator(of) => {
@@ -1316,6 +1320,112 @@ fn piece(of: &ast::ParsePart) -> tree::Piece {
     }
 }
 
+/// What `search` calls rows that are no table of the workspace.
+fn no_table_called() -> Called {
+    Called::Named("search_arg0".to_owned())
+}
+
+/// Gives each `search` stage what it calls the rows before it, and says what
+/// one after the last stage would. A `search` before it changes nothing.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn called_by(source: &tree::Source, stages: &mut [tree::Stage]) -> Called {
+    let mut called = source_called(source);
+    for stage in stages {
+        match &mut stage.is {
+            Does::Search(_, _, of) => *of = called.clone(),
+            Does::As(name, _) => called = Called::Named(name.clone()),
+            Does::Union(union) => called = union_called(Some(&called), union),
+            _ => called = no_table_called(),
+        }
+    }
+    called
+}
+
+/// What `search` calls the rows that a pipeline begins with. A pipeline that
+/// stands in it, or in a `let` of it, has said its own.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn source_called(of: &tree::Source) -> Called {
+    match &of.is {
+        Primary::Named(name) => name_called(&name.text, &name.stands),
+        Primary::Of(of) => of.called.clone(),
+        Primary::Union(union) => union_called(None, union),
+        Primary::Value(value) => match &value.says {
+            Says::Name(name) => name_called(&name.text, &name.stands),
+            _ => no_table_called(),
+        },
+        Primary::Call(of) => match of.call() {
+            Some(call) if call.name == "table" && matches!(call.stands, Stands::Nothing) => {
+                match call.args.as_slice() {
+                    [tree::Argument::Of(name)] => match name
+                        .literal()
+                        .and_then(|l| l.value.as_ref())
+                    {
+                        Some((Constant::Text(name), _)) => name_called(name, call.reach.find(name)),
+                        _ => Called::Unsaid,
+                    },
+                    _ => Called::Unsaid,
+                }
+            }
+            Some(call) => match call.stands.function() {
+                Some((_, function)) => body_called(&function.body),
+                None => no_table_called(),
+            },
+            None => no_table_called(),
+        },
+        // `union T*` reads tables of the workspace; of a table of another place
+        // nothing here says.
+        Primary::Elsewhere(written, name) if written == name && name.contains('*') => {
+            Called::OfEvent
+        }
+        Primary::Elsewhere(..) | Primary::Unread(_) => Called::Unsaid,
+        _ => no_table_called(),
+    }
+}
+
+/// The same of a name.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn name_called(name: &str, stands: &Stands) -> Called {
+    match stands {
+        Stands::Nothing => Called::Table(name.to_owned()),
+        Stands::Let(one) => match &one.of {
+            Of::Table(of) => of.called.clone(),
+            Of::Function(function) => body_called(&function.body),
+            _ => no_table_called(),
+        },
+        // Kusto knows the table that was handed in, or the name of an `as`.
+        Stands::Given(_) => Called::Unsaid,
+    }
+}
+
+/// The same of a function that the query defines: that of its body.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn body_called(of: &Body) -> Called {
+    match of {
+        Body::Table(of) => of.called.clone(),
+        _ => no_table_called(),
+    }
+}
+
+/// The same of a `union`, after the rows before it where it is a stage: each
+/// row by its own leg.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn union_called(before: Option<&Called>, of: &tree::Union) -> Called {
+    if of.tag.is_some() || of.inner {
+        return no_table_called();
+    }
+    let of_a_table = |called: &Called| matches!(called, Called::Table(_) | Called::OfEvent);
+    if before.is_none_or(of_a_table)
+        && of
+            .legs
+            .iter()
+            .all(|leg| of_a_table(&source_called(&leg.of)))
+    {
+        Called::OfEvent
+    } else {
+        Called::Unsaid
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
@@ -1323,7 +1433,7 @@ mod tests {
     use opentide_core::ByteSpan;
 
     use super::{deeper, query};
-    use crate::kql::tree::{Expr, Let, Lets, Of, Reach, Says, Stands};
+    use crate::kql::tree::{Does, Expr, Let, Lets, Of, Reach, Says, Stands};
     use crate::kql::{Catalog, Dialect, profile};
     use crate::session::Session;
     #[test]
@@ -1353,6 +1463,27 @@ mod tests {
         let tables = read.own.iter().filter(|one| matches!(one.of, Of::Table(_)));
         let tables: Vec<&str> = tables.map(|one| one.name.as_str()).collect();
         assert_eq!(tables, ["a", "b", "e"]);
+    }
+
+    /// A member or an element of a column is no copy of it, also where the column is one.
+    #[test]
+    fn a_member_of_a_copy_is_no_copy() {
+        let is_copied = |list: &str| {
+            let text = format!("AuditLogs | extend d = TargetResources | mv-expand x = {list}");
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, &text);
+            let mut session = Session::new(profile().unwrap(), &text);
+            let read = query(&mut session, &text, Dialect::Sentinel, &catalog).unwrap();
+            let last = read.body.stages.last().unwrap();
+            let Does::Expand(of) = &last.is else {
+                panic!("an mv-expand");
+            };
+            of.copied
+        };
+        assert!(is_copied("d"));
+        assert!(!is_copied("TargetResources"));
+        assert!(!is_copied("d.a"));
+        assert!(!is_copied("d[0]"));
+        assert!(!is_copied("d[0].a"));
     }
 
     /// Each `let` holds the one before it: dropped by recursion, they would

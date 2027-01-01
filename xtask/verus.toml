@@ -298,6 +298,7 @@ unverified = [
 # expressions `spl` took 19 minutes again: its meaning and its statistics are a third part (#5244).
 # `esql`'s `STATS`, its sources and the theorem of a whole query are a third part too (#5242).
 # `kql` took 17 minutes with more to come: its stages have a part of their own (#5243).
+# `falco` and `s1ql` grew until the rest took 19 minutes, and have a part of their own (#5249, #5247).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -423,6 +424,10 @@ opentide-lower = [
     "kql::topped",
     "kql::united",
   ],
+  [
+    "falco",
+    "s1ql",
+  ],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
@@ -447,6 +452,20 @@ opentide-kql = 13
 opentide-lower = 95
 opentide-mir = 7
 opentide-spl = 2
+
+# The warnings of a proof run (#6103). A crate has none, and one fails `cargo
+# xtask verify`: rustc's, and Verus's note on a trigger it chose itself. Write
+# the trigger, the doc line or the use that is missing; allow a warning only
+# where it is wrong, on the smallest item, with a reason.
+[warnings]
+# Whether a crate below fails at another number. `false`: its number is
+# printed, so that no proof of 1.6.0 waits for a doc line.
+enforce = false
+
+# How many places of these crates still have one, on 1 January 2027. A number
+# only goes down; a crate at none loses its line.
+[warnings.left]
+opentide-lower = 34
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):

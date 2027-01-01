@@ -1,11 +1,11 @@
 //! `kvParse()`'s expression for a key finds the value that the meaning reads
 //! ([`lemma_found`]): with the defaults, on a text that
-//! [`super::super::stages::parsed::kv_read`] reads and that has no `<` or `>`, the first
+//! [`super::super::stages::parsed::kv_read`] reads, the first
 //! outcome of the whole tree holds the value of the key's last pair, and there is none where the key has no pair.
 //!
-//! The tree is this file's and its neighbours'. That `opentide_semantics::perl::read_perl`
-//! reads the text that the lowering builds (`strings.rs`, `kv_value`) into a tree with
-//! these outcomes is not proved, so neither is `kvParse()`.
+//! The tree is this file's and its neighbours'. [`super::kv_text::lemma_reads`] says that
+//! `opentide_semantics::perl::read_perl` reads the text of `kvParse()`'s expression into a
+//! tree with these outcomes. The rest of `kvParse()` is not proved.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -27,8 +27,8 @@ use super::kv_part::{
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_regex::{
-    Class, Classes, angle_free, down, lemma_down_first, lemma_greedy, lemma_one, lemma_run,
-    lemma_run_end, lemma_some, lemma_value, many, one, row, run_end, taken, value,
+    Class, Classes, down, lemma_down_first, lemma_greedy, lemma_one, lemma_run, lemma_run_end,
+    lemma_some, lemma_value, many, one, row, run_end, taken, value,
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_repeat::{body, dead, first, from, lemma_last, picked_at, place, tokens_of};
@@ -37,10 +37,13 @@ verus! {
 
 /// A word or a pair of a text.
 pub ghost struct Token {
+    /// Where the word or the pair begins in the text.
     pub start: nat,
+    /// The place behind the word, or behind the pair's value.
     pub end: nat,
     /// Where the key ends, of a pair.
     pub key_end: nat,
+    /// Whether it is a pair, a key with `=` and a value; else it is a word.
     pub pair: bool,
 }
 
@@ -452,7 +455,7 @@ proof fn lemma_word_step(k: Classes, m: More, s: Text, a: nat, pairs: Seq<(Text,
 }
 
 /// What the tokens of a text are that the meaning reads.
-proof fn lemma_tokens(k: Classes, m: More, s: Text, a: nat, pairs: Seq<(Text, Text)>)
+pub(super) proof fn lemma_tokens(k: Classes, m: More, s: Text, a: nat, pairs: Seq<(Text, Text)>)
     requires
         fits_more(k, m),
         kv_plain(s),
@@ -816,7 +819,6 @@ proof fn lemma_mine(
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         good(s, t),
         st.at == t.start,
@@ -940,6 +942,7 @@ proof fn lemma_dead_at(k: Classes, m: More, name: Text, last: Place, once: bool,
 }
 
 // ---- The whole
+/// Where each token begins and ends.
 pub open spec fn places(t: Seq<Token>) -> Seq<(nat, nat)> {
     t.map_values(|x: Token| (x.start, x.end))
 }
@@ -976,7 +979,6 @@ proof fn lemma_picked(
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         st.groups.len() == 3,
         is_place(last, s, s.len() as int),
@@ -1100,7 +1102,6 @@ proof fn lemma_tokens_of(k: Classes, m: More, once: bool, s: Text, st: State, t:
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         forall|i: int| 0 <= i < t.len() ==> good(s, #[trigger] t[i]),
         chain(s, k.ends, t),
     ensures
@@ -1216,7 +1217,6 @@ pub proof fn lemma_found(
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         st.at == 0,
         st.groups.len() == 3,

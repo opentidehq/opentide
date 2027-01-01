@@ -20,6 +20,7 @@ use std::path::Path;
 
 use opentide_compile::Owned;
 use opentide_schema::configuration::backtest::BacktestConfig;
+use opentide_schema::configuration::codes::SCHEMA_VALIDATION;
 use opentide_schema::vocab::Vocabularies;
 
 use super::result::ExitCode;
@@ -610,11 +611,7 @@ fn load(
     from_base: bool,
     cx: &Context<'_>,
 ) -> Result<(Owned, BacktestConfig), Box<Report>> {
-    let owned = Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    )
-    .map_err(|error| {
+    let refused = |failure_code: &str, error: String| {
         // The user may have corrected the file here already.
         let message = if from_base {
             format!(
@@ -622,14 +619,24 @@ fn load(
                  Merge its correction first"
             )
         } else {
-            error.to_string()
+            error
         };
         Box::new(Report::failed(
             COMMAND,
             ExitCode::Usage,
-            Failure::new(error.code(), message),
+            Failure::new(failure_code, message),
         ))
-    })?;
+    };
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| refused(error.code(), error.to_string()))?;
+    // An invalid `deployment.toml` maps no status, so every block would be
+    // unrouted and the run would pass having measured nothing.
+    if let Some(invalid) = &owned.statuses.1 {
+        return Err(refused(SCHEMA_VALIDATION, invalid.clone()));
+    }
     // One date for the run: the plan's queries and the compiled rule leave out
     // the same expired exclusions.
     let owned = owned.with_today(opentide_compile::exclusions::day(cx.now));

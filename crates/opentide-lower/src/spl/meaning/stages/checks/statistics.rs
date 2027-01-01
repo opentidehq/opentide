@@ -583,7 +583,7 @@ pub(in crate::spl) proof fn check_percentiles(
     v: Value,
 )
     requires
-        numbers_in(held_in(s, cols, seq![a, b, c], of), false) == seq![
+        numbers_in(held_in(s, cols, seq![a, b, c], of).filter(unblanked()), false) == seq![
             Value::Int(2),
             Value::Int(1),
         ],
@@ -598,6 +598,8 @@ pub(in crate::spl) proof fn check_percentiles(
         ),
 {
     hide(held_in);
+    hide(numbers_in);
+    hide(unblanked);
     hide(percentile_at);
     hide(fraction);
     lemma_two_sorted(1, 2);
@@ -1346,6 +1348,7 @@ pub(in crate::spl) proof fn check_cuts(t: Text, items: Seq<Value>, five: Text)
 
 /// `bin n span=5 as b` where no row has a number: b is taken away, and a b that is left is
 /// not allowed (Splunk).
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_bin_takes_away(
     s: Searched,
     of: plain::Stage,

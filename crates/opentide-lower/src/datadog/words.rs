@@ -61,12 +61,6 @@ use crate::told::{
 use crate::words::Case;
 use crate::words::WordPart;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// What a search of words reads.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]

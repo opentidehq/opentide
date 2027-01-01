@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 use super::aggregates::Aggregates;
 use super::columns::Columns;
+use super::mixed::charted;
 use super::pins::put;
 use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
@@ -15,7 +16,7 @@ use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
     Term, Why, int,
 };
-use crate::words::{ListKey, MissingKey, OnEmpty, Repeats};
+use crate::words::{DropKeep, ListKey, Maps, MissingKey, OnEmpty, Repeats};
 
 /// The names after `by`, each once, `None` where one is no name.
 // unproved(pending #5244)
@@ -90,16 +91,23 @@ fn finished(plan: Plan, made: Aggregates) -> Plan {
 
 impl Lowering<'_> {
     /// The keys of a group: each value of a field that has several is one, and a
-    /// row counts once more for each time a value is repeated.
-    // unproved(pending #5244): only `grouped` and the old `top` call it
-    fn keys(&self, names: &[String], table: &Table) -> Keys<(String, Term)> {
+    /// row counts once more for each time a value is repeated. A row without one
+    /// but `_time` has `fill`, where there is one.
+    // unproved(pending #5244)
+    fn keys(&self, names: &[String], fill: Option<&str>, table: &Table) -> Keys<(String, Term)> {
         let mut lists = false;
         let all: Vec<(String, Term)> = names
             .iter()
             .map(|name| {
                 let of = self.field(name, table);
                 lists |= of.list;
-                (own(name), key(&of))
+                let key = match fill {
+                    Some(fill) if name != "_time" => {
+                        Term::call("coalesce", vec![key(&of), Term::text(fill)])
+                    }
+                    _ => key(&of),
+                };
+                (own(name), key)
             })
             .collect();
         if all.is_empty() {
@@ -112,9 +120,16 @@ impl Lowering<'_> {
         )
     }
 
-    // unproved(pending #5244): only the old `stats` and `tstats` call it, for what `counted`,
-    // `charted`, `beside` and `tallied` give back
-    fn grouped(&mut self, names: &[String], made: Aggregates, table: Table) -> Table {
+    /// The rows in groups by these names. `fill` is the key of a row without one; the
+    /// aggregates read the row as it is.
+    // unproved(pending #5244)
+    fn grouped(
+        &mut self,
+        names: &[String],
+        fill: Option<&str>,
+        made: Aggregates,
+        table: Table,
+    ) -> Table {
         let mut columns = Columns::new();
         for name in names {
             let of = table.column(name);
@@ -124,7 +139,8 @@ impl Lowering<'_> {
             columns.insert(name, *column);
         }
         // With nothing to read, a count still has a row, and another function
-        // has not.
+        // has not: without `by` and a count, there is a row only where an
+        // aggregate has a value.
         let counts = made.all.iter().any(|a| {
             matches!(
                 crate::form::under(a.draft(), "agg").map(|j| &j.kind),
@@ -132,11 +148,19 @@ impl Lowering<'_> {
             )
         });
         let empty = if counts { OnEmpty::Row } else { OnEmpty::None };
-        let keys = self.keys(names, &table);
+        let valued = (names.is_empty() && !counts).then(|| {
+            let some =
+                (made.columns.iter()).map(|(n, _)| Predicate::present(Term::field(&own(n), None)));
+            Predicate::some_of(some.collect())
+        });
+        let keys = self.keys(names, fill, &table);
         let mut made = made;
         let aggs = std::mem::take(&mut made.all);
         let aggs = aggs.into_iter().map(named).collect();
-        let plan = finished(table.plan.group(keys, aggs, empty), made);
+        let mut plan = finished(table.plan.group(keys, aggs, empty), made);
+        if let Some(valued) = valued {
+            plan = plan.filter(valued);
+        }
         let order = sorted(names);
         Table::of(plan, columns, order)
     }
@@ -170,9 +194,15 @@ impl Lowering<'_> {
         let Some(made) = self.aggregates(&counts.items, &table, false) else {
             return Err(table);
         };
-        let mut after = self.grouped(&names, made, table);
+        let mut after = self.grouped(&names, None, made, table);
         if name == "chart" {
-            after.order = Running::Unknown;
+            after = match names.as_slice() {
+                [one] => charted(one, after),
+                _ => Table {
+                    order: Running::Unknown,
+                    ..after
+                },
+            };
         }
         Ok(after)
     }
@@ -221,13 +251,14 @@ impl Lowering<'_> {
             if !table.may_have(name) || names.is_empty() && made.always(name) {
                 continue;
             }
-            // A time beside what an event may have in that field stays a time: of the two
-            // together nothing could be counted.
-            let timed = made
-                .columns
-                .iter()
-                .any(|(n, column)| n == name && column.kind == Kind::Time);
-            if was.kind == Kind::Time || timed && !table.columns.contains_key(name) {
+            // A time keeps its old time. Beside anything else that an event may have in
+            // that field it stays a time too, but nothing could be counted of the two.
+            let times = || made.columns.iter().filter(|(n, _)| n == name);
+            let some_time = times().any(|(_, column)| column.kind == Kind::Time);
+            if was.kind == Kind::Time && times().all(|(_, column)| column.kind == Kind::Time) {
+                let old = table.read(name);
+                made.keep_old(name, old, was);
+            } else if was.kind == Kind::Time || some_time && !table.columns.contains_key(name) {
                 self.guess(at);
             } else {
                 made.keep_old(name, Term::field(&own(name), None), was);
@@ -297,7 +328,7 @@ impl Lowering<'_> {
         clippy::too_many_lines,
         reason = "the options, the counts and their columns"
     )]
-    // unproved(pending #5244): what `ranked` leaves: beside a `by` the share is of a window whose key is a whole list, where Splunk has each of its values
+    // unproved(pending #5244): what `ranked` leaves: the share beside a `by`, and a field of times
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
@@ -353,6 +384,22 @@ impl Lowering<'_> {
             columns.insert(name, key_column(of));
         }
         let keys: Vec<String> = per.iter().chain(&names).cloned().collect();
+        // A row counts once for each value of each field after `by`, repeated
+        // ones too: such a list is opened into rows before anything is counted.
+        let mut table = table;
+        for name in &per {
+            if self.field(name, &table).list {
+                let one = Column {
+                    list: false,
+                    ..table.column(name)
+                };
+                table = table.with(|plan| {
+                    let column = vec![(own(name), own(name))];
+                    plan.expand(column, DropKeep::Drop, DropKeep::Drop, Maps::One)
+                });
+                table.set(name, one);
+            }
+        }
         let read = |name: &String| Term::field(&own(name), None);
         let hits = || Term::field("$count", None);
         // What a percentage is of are the rows that have every field, however many
@@ -362,7 +409,7 @@ impl Lowering<'_> {
             .map(|n| Predicate::present(self.field(n, &table).plain()));
         let there = there.collect();
         let whole_of = per.iter().map(|n| key(&self.field(n, &table))).collect();
-        let keys = self.keys(&keys, &table);
+        let keys = self.keys(&keys, None, &table);
         let plan = table.plan.window(
             Keys::by(whole_of, MissingKey::Alone),
             super::search::any_order(),
@@ -432,7 +479,10 @@ impl Lowering<'_> {
         for option in &of.options {
             match (option.name.as_str(), flag(&option.value)) {
                 ("summariesonly", Some(says)) => summaries = says,
-                ("fillnull_value", _) => fill = Some(option.value.as_str()),
+                // "It must be a non-empty string."
+                ("fillnull_value", _) if !option.value.is_empty() => {
+                    fill = Some(option.value.as_str());
+                }
                 ("span", _) => span = Some(option.value.as_str()),
                 ("prestats" | "append", Some(false))
                 | ("allow_old_summaries" | "local" | "include_reduced_buckets", Some(_))
@@ -466,15 +516,6 @@ impl Lowering<'_> {
         if let Some(test) = test {
             events = events.with(|plan| plan.filter(test));
         }
-        if let Some(fill) = fill {
-            for name in &names {
-                if name != "_time" {
-                    let of = self.field(name, &events).plain();
-                    let of = Term::call("coalesce", vec![of, Term::text(fill)]);
-                    events = put(events, name, of, Column::TEXT);
-                }
-            }
-        }
         // An aggregate of `_time` reads the time itself, not the span it is in.
         let Some(made) = self.aggregates(&tstats.items, &events, false) else {
             return Err(table);
@@ -488,7 +529,7 @@ impl Lowering<'_> {
         } else if span.is_some() {
             return Err(table);
         }
-        Ok(self.grouped(&names, made, events))
+        Ok(self.grouped(&names, fill, made, events))
     }
 
     /// `bin` of a number, and of a time that is not `_time`: [`binned`](super::binned) has the

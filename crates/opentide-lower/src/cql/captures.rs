@@ -94,12 +94,6 @@ use super::{Columns, Event, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::{lemma_columns_of, lemma_event_kept};
 
-/// The names of keys and words, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What is said of the columns
@@ -195,7 +189,7 @@ pub(super) proof fn lemma_more_groups(
 
 // ---- A call of `capture`
 /// Whether a call asks for a group of the first match of an expression.
-spec fn asks_group(
+pub(super) open(super) spec fn asks_group(
     j: formal::Json,
     pattern: Text,
     case: Choice<Case>,
@@ -217,7 +211,7 @@ spec fn asks_group(
 }
 
 /// The options that are written one after another are those of such a call.
-proof fn lemma_asked(
+pub(super) proof fn lemma_asked(
     parts: Seq<formal::Json>,
     args: formal::Json,
     pattern: Text,
@@ -254,7 +248,7 @@ proof fn lemma_asked(
 }
 
 /// The function that such a call is.
-spec fn group_function(
+pub(super) open(super) spec fn group_function(
     pattern: Text,
     case: means::Choice<Case>,
     flags: Text,
@@ -273,7 +267,7 @@ spec fn group_function(
 }
 
 /// It is read as that.
-proof fn lemma_group_read(
+pub(super) proof fn lemma_group_read(
     j: formal::Json,
     args: formal::Json,
     pattern: Text,
@@ -303,7 +297,13 @@ proof fn lemma_group_read(
 }
 
 /// What it gives for one value.
-proof fn lemma_group_comes(e: Env, f: means::Function, group: nat, v: Value, given: Value)
+pub(super) proof fn lemma_group_comes(
+    e: Env,
+    f: means::Function,
+    group: nat,
+    v: Value,
+    given: Value,
+)
     requires
         f is Capture,
         f == group_function(f->pattern, f->Capture_case, f->Capture_flags, group),

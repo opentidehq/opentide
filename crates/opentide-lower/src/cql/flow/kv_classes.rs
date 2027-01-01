@@ -3,7 +3,7 @@
 //! classes that [`super::kv_part::fits_more`] takes, so
 //! [`super::kv_found::lemma_found`] is said of something.
 //!
-//! That `read_perl` reads the lowering's text into these is not proved.
+//! [`super::kv_text::lemma_reads`] says that `read_perl` reads the expression's text into these.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -19,11 +19,12 @@ use super::kv_regex::{Class, Classes, taken};
 
 verus! {
 
-/// One character of a class, or `\s`.
+/// One character of a class.
 pub open spec fn item(c: char) -> Part {
     Part { of: Chars::Range(c, c), negated: false, case: Case::Exact }
 }
 
+/// `\s` as a part of a class: Perl's white space.
 pub open spec fn blank() -> Part {
     Part { of: Chars::Of(Named::SpacePerl), negated: false, case: Case::Exact }
 }
@@ -33,7 +34,7 @@ pub open spec fn class(chars: Seq<char>, spaced: bool, negated: bool) -> Class {
     let items = chars.map_values(|c: char| item(c));
     Class {
         parts: if spaced {
-            items.push(blank())
+            seq![blank()] + items
         } else {
             items
         },
@@ -66,24 +67,32 @@ proof fn lemma_class(chars: Seq<char>, spaced: bool, negated: bool, c: char)
     if has {
         if chars.contains(c) {
             let i = choose|i: int| 0 <= i < chars.len() && chars[i] == c;
-            assert(parts[i] == item(c));
+            assert(parts[if spaced {
+                i + 1
+            } else {
+                i
+            }] == item(c));
             lemma_in(item(c), c);
         } else {
-            let i = chars.len() as int;
-            assert(parts[i] == blank());
+            assert(parts[0] == blank());
             lemma_in(blank(), c);
         }
         assert(some);
     }
     if some {
         let i = choose|i: int| 0 <= i < parts.len() && in_part(#[trigger] parts[i], c);
-        if i < chars.len() {
-            assert(parts[i] == item(chars[i]));
-            lemma_in(item(chars[i]), c);
-            assert(chars[i] == c);
-        } else {
+        if spaced && i == 0 {
             assert(parts[i] == blank());
             lemma_in(blank(), c);
+        } else {
+            let j = if spaced {
+                i - 1
+            } else {
+                i
+            };
+            assert(parts[i] == item(chars[j]));
+            lemma_in(item(chars[j]), c);
+            assert(chars[j] == c);
         }
     }
 }
@@ -111,18 +120,22 @@ proof fn lemma_space()
     assert(' ' as u32 == 32);
 }
 
+/// What, beside `\s`, ends a word of `part`: `,`, `=`, the quotes and `\`.
 pub open spec fn word_ends() -> Seq<char> {
     seq![',', '=', '"', '\'', '\\']
 }
 
+/// What, beside `\s`, a value without quotes does not take: `word_ends`, brackets, `;` and `&`.
 pub open spec fn plain_ends() -> Seq<char> {
     seq![',', '=', '"', '\'', '\\', '(', ')', '[', ']', '{', '}', '<', '>', ';', '&']
 }
 
+/// What, beside `\s`, a key without quotes does not take: `plain_ends` and `|`.
 pub open spec fn key_ends() -> Seq<char> {
-    seq![',', '=', '"', '\'', '\\', '(', ')', '[', ']', '{', '}', '<', '>', ';', '&', '|']
+    seq![',', '=', '"', '\'', '\\', '(', ')', '[', ']', '{', '}', '<', '>', ';', '|', '&']
 }
 
+/// The classes of the expression's value, and of what may stand behind it.
 pub open spec fn value_classes() -> Classes {
     Classes {
         double: class(seq!['"'], false, false),
@@ -136,6 +149,7 @@ pub open spec fn value_classes() -> Classes {
     }
 }
 
+/// The classes of `part` and of the key, beside those of the value.
 pub open spec fn more_classes() -> More {
     More {
         word: class(word_ends(), true, true),
@@ -214,8 +228,10 @@ proof fn lemma_plain()
             let k = value_classes();
             &&& forall|c: char|
                 super::super::stages::parsed::kv_bare(c, '=')
-                    && !super::super::stages::parsed::other_space(c) && c != '<' && c != '>'
-                    ==> #[trigger] taken(k.plain, c)
+                    && !super::super::stages::parsed::other_space(c) ==> #[trigger] taken(
+                    k.plain,
+                    c,
+                )
             &&& !taken(k.plain, ' ') && !taken(k.plain, ',') && !taken(k.plain, '=')
             &&& !taken(k.plain, '"') && !taken(k.plain, '\'')
         }),
@@ -226,7 +242,7 @@ proof fn lemma_plain()
     assert forall|c: char|
         super::super::stages::parsed::kv_bare(c, '=') && !super::super::stages::parsed::other_space(
             c,
-        ) && c != '<' && c != '>' implies #[trigger] taken(k.plain, c) by {
+        ) implies #[trigger] taken(k.plain, c) by {
         lemma_class(all, true, true, c);
         assert(!all.contains(c));
         lemma_blank(c);

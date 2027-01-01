@@ -32,6 +32,8 @@ use super::super::flow::{Stage, is_row};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Layout, args_of, argument};
 #[cfg(verus_keep_ghost)]
+use super::named::{on_named, query_name};
+#[cfg(verus_keep_ghost)]
 use super::read::boxes::but_for;
 #[cfg(verus_keep_ghost)]
 use super::read::columns::{name_in, names_given, of_parameters, once_each, spelled, switch};
@@ -347,11 +349,12 @@ pub open spec fn alnum(c: char) -> bool {
 }
 
 /// Whether a character may be in a value without quotes here: not a mark that
-/// `kv_form` names ("a bracket, a semicolon or `&` in a pair, a bar"), nor a `,`, which
-/// ends one ("id=123, name=..." gives `id=123`, functions-kvparse).
+/// `kv_form` names ("a bracket, a semicolon or `&` in a pair, a bar"; `<` and `>` are
+/// brackets too), nor a `,`, which ends one ("id=123, name=..." gives `id=123`,
+/// functions-kvparse).
 pub open spec fn kv_bare(c: char, separator: char) -> bool {
     kv_word(c, separator) && c != ',' && c != ';' && c != '&' && c != '|' && c != '[' && c != ']'
-        && c != '(' && c != ')' && c != '{' && c != '}'
+        && c != '(' && c != ')' && c != '{' && c != '}' && c != '<' && c != '>'
 }
 
 /// How much of a text after a value ends it: the end, a space, or a `,` before either.
@@ -557,11 +560,13 @@ pub open spec fn kv_gives(
 }
 
 /// `kvParse()`: "Parse events encoded with key/value pairs into individual fields and
-/// values" (functions-kvparse).
-pub open spec fn kv_means(call: Call, stage: Stage) -> bool {
+/// values" (functions-kvparse). It is said as far as the names that the query writes go
+/// ([`on_named`]): which other fields a text's keys make is not said.
+pub open spec fn kv_means(query: Text, call: Call, stage: Stage) -> bool {
     kv_args(call) matches Some((prefix, field, replace, first, exclude_empty, separator, padded))
-        && stage == each_zero_or_one(
-        kv_gives(prefix, field, replace, first, exclude_empty, separator, padded),
+        && stage == on_named(
+        each_zero_or_one(kv_gives(prefix, field, replace, first, exclude_empty, separator, padded)),
+        |name: Text| query_name(query, name),
     )
 }
 
@@ -841,7 +846,7 @@ pub open spec fn parse_means(
     if call.name@ == "parseCsv"@ {
         csv_means(call, stage)
     } else if call.name@ == "kvParse"@ {
-        kv_means(call, stage)
+        kv_means(query, call, stage)
     } else if call.name@ == "parseJson"@ {
         json_means(call, stage)
     } else {
@@ -885,6 +890,15 @@ pub open spec fn param_means(call: Call, stage: Stage) -> bool {
 }
 
 // ---- bitfield:extractFlagsAsArray()
+/// Whether no two flags have one index. It is a function of its own: in `flags_array_args` the
+/// flags stand beside values bound by a `match`, which put an `if` in the trigger, and Z3 drops
+/// such a trigger.
+pub open spec fn flags_apart(flags: Seq<(nat, Text)>) -> bool {
+    forall|i: int, j: int|
+        #![trigger flags[i], flags[j]]
+        0 <= i < flags.len() && 0 <= j < flags.len() && flags[i].0 == flags[j].0 ==> i == j
+}
+
 /// The field, the flags and the array of `bitfield:extractFlagsAsArray([asArray], field,
 /// flagNames)`: "asArray ... _flags[] The name of the output array. Must follow valid
 /// Array Syntax"; "the indices have to be non-negative numbers below 64. The indices and
@@ -903,9 +917,7 @@ pub open spec fn flags_array_args(call: Call) -> Option<(Text, Seq<(nat, Text)>,
         (Some(field), Some(flags), Some(to)) => if !call.stray && of_parameters(
             args,
             seq!["asArray"@, "field"@, "flagNames"@],
-        ) && once_each(args) && field.len() > 0 && (forall|i: int, j: int|
-            #![trigger flags[i], flags[j]]
-            0 <= i < flags.len() && 0 <= j < flags.len() && flags[i].0 == flags[j].0 ==> i == j) {
+        ) && once_each(args) && field.len() > 0 && flags_apart(flags) {
             Some((field, flags, to))
         } else {
             None

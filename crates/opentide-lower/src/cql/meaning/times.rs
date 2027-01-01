@@ -492,7 +492,7 @@ pub open spec fn written_literal(args: Seq<(Text, Arg)>, name: Text) -> Option<T
 /// The whole milliseconds that a value is: a number with no fraction, whose time
 /// in nanoseconds fits 64 bits. A value that is no number, or has a fraction, or
 /// is out of range, gives none: no page says what the vendor does then. A boolean
-/// is 1 or 0 here, as in a comparison (`counted`).
+/// is no number here, as in a comparison (`counted`).
 pub open spec fn time_millis(v: Value) -> Option<int> {
     match counted(v) {
         Some(x) => {
@@ -569,8 +569,8 @@ pub open spec fn special_unit(format: Text) -> int {
 /// means 2023-07-27 19:54:04 and 589 milliseconds". "Seconds" may have a
 /// fraction, "for the special formats that specify seconds", and nanoseconds are
 /// cut to milliseconds. None for a number of milliseconds with a fraction, for
-/// one whose time does not fit the 64 bits of nanoseconds, and for a boolean: no
-/// page says what the vendor does with them.
+/// one whose time does not fit the 64 bits of nanoseconds: no page says what the
+/// vendor does with them.
 pub open spec fn special_time(format: Text, v: Value) -> Option<Value> {
     if double(v) is Missing {
         Some(Value::Missing)

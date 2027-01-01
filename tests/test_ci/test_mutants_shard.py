@@ -420,7 +420,7 @@ def test_only_a_proof_that_does_not_hold_catches_a_mutant(
     if recorded:
         assert "-p opentide-core could not run" in errors.read_text(encoding="utf-8")
     calls = seen.read_text(encoding="utf-8").splitlines()
-    assert calls[0].endswith("--package xtask-verus -- -p opentide-core")
+    assert calls[0].endswith("--package xtask-verus -- --allow-warnings -p opentide-core")
     # The tests run only after a proof that holds.
     assert len(calls) == (2 if proof == 0 else 1)
 

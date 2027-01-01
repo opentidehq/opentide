@@ -8,7 +8,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop, both, each};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::lazy::{Bit, bit_text, body, shapes};
+use opentide_semantics::lazy::{Bit, bit_text, body, shapes, shapes_plain};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -52,6 +52,8 @@ use crate::kql::own::constant_in;
 use crate::kql::parse::names_texts;
 use crate::kql::parse::{Written, group, group_at, piece};
 #[cfg(verus_keep_ghost)]
+use crate::kql::patterned::reach_fits;
+#[cfg(verus_keep_ghost)]
 use crate::kql::patterned::{
     all_plain, bits_from, column_types, covered_type, fate, fitting, has_blank, has_gap, is_closed,
     is_plain, is_sought, kind_of, lemma_again, lemma_closed_text, lemma_last_piece, lemma_one_text,
@@ -66,9 +68,15 @@ use crate::kql::scanned::{
     plain_whole, token_blind, token_char,
 };
 #[cfg(verus_keep_ghost)]
+use crate::kql::scanned::{token_of, type_of_piece};
+#[cfg(verus_keep_ghost)]
 use crate::kql::sure::{
     all_covered, given, is_sure, lemma_name_there, lemma_sure_tests, lemma_taken_scans,
     none_lettered, takes_typed, tells_given,
+};
+#[cfg(verus_keep_ghost)]
+use crate::kql::sure::{
+    boxes_column, boxes_test, guesses_nothing, is_box, is_guessed, lemma_token_of_first, no_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::texts::reads::{lemma_single, lemma_text_worth};
@@ -102,6 +110,8 @@ use crate::told::outcomes::{
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{as_truth, comes, lemma_gives_comes};
 use crate::words::{Case, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::lazy::{is_first, reaches};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 
@@ -299,6 +309,8 @@ pub(super) proof fn lemma_typed_not_texts(parts: Seq<Piece>, columns: Seq<(Strin
     assert(columns[k].1 != Type::Str);
 }
 
+} // verus!
+
 // ------------------------------------------------------------------ what is taken
 /// The texts from a piece on, as one.
 #[verus_spec(r =>
@@ -321,7 +333,7 @@ fn texts_at(parts: &[Piece], from: usize) -> Vec<char> {
             Piece::Text(next) => characters(next),
             _ => {
                 break;
-            },
+            }
         };
         let mut j = 0;
         proof_decl! { let ghost had = all@; }
@@ -361,7 +373,8 @@ fn is_behind(b: &[char]) -> bool {
     }
     let first = b[0];
     if matches!(first, 'a'..='z' | 'A'..='Z' | '0'..='9' | '+' | '-' | '.' | '{' | '}' | '_')
-        || first as u32 >= 128 && !is_space(first) {
+        || first as u32 >= 128 && !is_space(first)
+    {
         return false;
     }
     let mut i = 0;
@@ -436,13 +449,13 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
     while i < parts.len() {
         proof_decl! { let ghost was = typed; }
         match &parts[i] {
-            Piece::Skip => {},
+            Piece::Skip => {}
             Piece::Text(of) => {
                 if characters(of).is_empty() {
                     proof! { assert(parts@[i as int] matches Piece::Text(t) && t@.len() == 0); }
                     return false;
                 }
-            },
+            }
             Piece::Column(_, read, declared) => {
                 let (read, declared) = (*read, *declared);
                 if !read.is(declared) {
@@ -450,7 +463,10 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
                     return false;
                 }
                 if !read.is(Type::Str) {
-                    if !matches!(read, Type::Int | Type::Long | Type::Bool | Type::Guid | Type::Real) {
+                    if !matches!(
+                        read,
+                        Type::Int | Type::Long | Type::Bool | Type::Guid | Type::Real
+                    ) {
                         proof! { assert(parts@[i as int] is Column); }
                         return false;
                     }
@@ -458,16 +474,16 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
                     let mut from = i + 1;
                     if i + 1 < parts.len() {
                         match &parts[i + 1] {
-                            Piece::Text(_) => {},
+                            Piece::Text(_) => {}
                             Piece::Skip => {
                                 from = i + 2;
                                 if i + 2 < parts.len() && !matches!(parts[i + 2], Piece::Text(_)) {
                                     return false;
                                 }
-                            },
+                            }
                             _ => {
                                 return false;
-                            },
+                            }
                         }
                     }
                     let b = texts_at(parts, from);
@@ -479,10 +495,10 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
                     }
                     typed = true;
                 }
-            },
+            }
             Piece::Unread => {
                 return false;
-            },
+            }
         }
         proof! {
             let (now, next) = (parts@.take(i as int), parts@.take(i + 1));
@@ -501,6 +517,8 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
     proof! { assert(parts@.take(i as int) =~= parts@); }
     typed
 }
+
+verus! {
 
 // ------------------------------------------------------------------ the pattern
 /// Bits are written one after another.
@@ -528,6 +546,8 @@ proof fn lemma_body_one(bit: Bit)
     assert(seq![bit].skip(1) =~= Seq::<Bit>::empty());
     assert(body(seq![bit], false) =~= bit_text(bit));
 }
+
+} // verus!
 
 /// The group of a typed column, with what stands before it and behind it.
 #[verus_spec(
@@ -583,13 +603,7 @@ fn write_typed(parts: &[Piece], n: usize, ty: Type, text: &mut String) {
             assert(r"[^\S ]*?"@ =~= bit_text(Bit::Gap(true)));
             assert(r"\s*?"@ =~= bit_text(Bit::Gap(false)));
         }
-        text.push_str(
-            if space {
-                r"[^\S ]*?"
-            } else {
-                r"\s*?"
-            },
-        );
+        text.push_str(if space { r"[^\S ]*?" } else { r"\s*?" });
         proof! {
             let bit = Bit::Gap(space);
             lemma_body_add(done, seq![bit]);
@@ -644,8 +658,7 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
     while n < parts.len() {
         proof_decl! { let ghost (had, before) = (text@, bits); }
         let part = &parts[n];
-        stops =
-        match part {
+        stops = match part {
             Piece::Skip => true,
             Piece::Text(_) => stops,
             _ => false,
@@ -664,7 +677,7 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
         match typed {
             Some(ty) => {
                 write_typed(parts, n, ty, &mut text);
-            },
+            }
             None => {
                 let spaced = group_at(parts, n);
                 let _written = piece(part, spaced, &mut text);
@@ -676,7 +689,7 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
                     assert(text@ == had + bit_text(one[0]));
                     lemma_body_one(one[0]);
                 }
-            },
+            }
         }
         if let Piece::Column(name, ty, _) = part {
             columns.push((name.clone(), *ty));
@@ -705,8 +718,14 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
         text.push('$');
     }
     proof! { assert(text@ =~= pattern_of(parts@)); }
-    Written { text, case: Case::Exact, columns }
+    Written {
+        text,
+        case: Case::Exact,
+        columns,
+    }
 }
+
+verus! {
 
 // ------------------------------------------------------------------ what sure comes to
 /// What a test of a text by a shape comes to.
@@ -1644,6 +1663,558 @@ proof fn lemma_typed_tells(
     }
 }
 
+// ------------------------------------------------------------------ what is not sure boxes
+/// A run of digits to `opentide-semantics` is one here.
+proof fn lemma_digits_back(t: Text)
+    requires
+        shapes::digit_run(t),
+    ensures
+        digit_run(t),
+{
+    assert forall|k: int| 0 <= k < t.len() implies is_decimal_digit(#[trigger] t[k]) by {
+        assert(shapes::is_decimal_digit(t[k]));
+    }
+}
+
+/// The same of a whole number.
+proof fn lemma_whole_back(t: Text, most: int)
+    requires
+        shapes::plain_whole(t, most),
+    ensures
+        plain_whole(t, most),
+{
+    assert(shapes::without_sign(t) =~= without_sign(t));
+    lemma_digits_back(without_sign(t));
+}
+
+/// The same of what stands before an exponent.
+proof fn lemma_mantissa_back(t: Text)
+    requires
+        shapes::plain_mantissa(t),
+    ensures
+        plain_mantissa(t),
+{
+    if shapes::digit_run(t) && t.len() <= 15 {
+        lemma_digits_back(t);
+    } else {
+        let d = choose|d: int|
+            0 <= d <= 15 && d < t.len() && #[trigger] t[d] == '.' && (forall|k: int|
+                0 <= k < d ==> shapes::is_decimal_digit(#[trigger] t[k])) && shapes::digit_run(
+                t.skip(d + 1),
+            ) && t.len() - d - 1 <= 15;
+        lemma_digits_back(t.skip(d + 1));
+        assert forall|k: int| 0 <= k < d implies is_decimal_digit(#[trigger] t[k]) by {
+            assert(shapes::is_decimal_digit(t[k]));
+        }
+    }
+}
+
+/// The same of a real.
+proof fn lemma_real_back(t: Text)
+    requires
+        shapes::plain_real(t),
+    ensures
+        plain_real(t),
+{
+    let u = without_sign(t);
+    assert(shapes::without_sign(t) =~= u);
+    if shapes::plain_mantissa(u) {
+        lemma_mantissa_back(u);
+    } else {
+        let at = choose|at: int|
+            0 <= at <= u.len() && shapes::plain_mantissa(#[trigger] u.take(at))
+                && shapes::plain_exponent(u.skip(at));
+        let e = u.skip(at);
+        lemma_mantissa_back(u.take(at));
+        if e[1] == '+' || e[1] == '-' {
+            lemma_digits_back(e.skip(2));
+        } else {
+            lemma_digits_back(e.skip(1));
+        }
+        assert(plain_exponent(e));
+    }
+}
+
+/// What has the shape of a type is plain.
+proof fn lemma_shape_plain(ty: Type, t: Text)
+    requires
+        covered_type(ty),
+        said_of(shape_of(ty), t) is True,
+    ensures
+        plain(ty, t),
+{
+    if ty == Type::Long || ty == Type::Int {
+        let most: nat = if ty == Type::Long {
+            18
+        } else {
+            9
+        };
+        assert(shape_of(ty) == if most == 18 {
+            shapes::long_shape()
+        } else {
+            shapes::int_shape()
+        });
+        shapes_plain::lemma_whole_plain(most, Asks::Part, t);
+        lemma_whole_back(t, most as int);
+    } else if ty == Type::Guid {
+        assert(shape_of(ty) == shapes::guid_shape());
+        shapes_plain::lemma_guid_plain(Asks::Part, t);
+        assert(guid_bare(t)) by {
+            assert(shapes::guid_bare(t));
+        }
+    } else if ty == Type::Bool {
+        assert(shape_of(ty) == shapes::bool_shape());
+        shapes_plain::lemma_bool_plain(Asks::Part, t);
+        if shapes::plain_whole(t, 18) {
+            lemma_whole_back(t, 18);
+        }
+    } else {
+        assert(shape_of(ty) == shapes::real_shape());
+        shapes_plain::lemma_real_plain(Asks::Part, t);
+        lemma_real_back(t);
+    }
+}
+
+/// False and nothing else.
+spec fn untrue() -> May {
+    |t: Fate<Said>| t == Ok::<Said, Stop>(Said::False)
+}
+
+/// Whether a condition is the shape test of the column at `c`.
+spec fn guards(parts: Seq<Piece>, text: Term, c: int, p: Predicate) -> bool {
+    forall|w: World, at: Scope, v: Value| #[trigger]
+        worth_any(w, text, at, fate(Ok(v))) && v is Str ==> may_be(
+            w,
+            p,
+            at,
+            of_shape(
+                shape_of(type_of_piece(parts, c)),
+                Ok(Value::Str(taken(parts, named(parts.take(c)).len() as int, meant(v)))),
+            ),
+        )
+}
+
+/// Each of some conditions is the shape test of the column that `cols` says.
+spec fn all_guarded(parts: Seq<Piece>, text: Term, shapes: Seq<Predicate>, cols: Seq<int>) -> bool {
+    &&& cols.len() == shapes.len()
+    &&& forall|j: int|
+        0 <= j < shapes.len() ==> is_typed(parts, #[trigger] cols[j]) && guards(
+            parts,
+            text,
+            cols[j],
+            shapes[j],
+        )
+}
+
+/// Whether a condition is false of every text whose first match has a value that is not
+/// plain.
+spec fn false_where_guessed(parts: Seq<Piece>, text: Term, p: Predicate) -> bool {
+    forall|w: World, at: Scope, v: Value| #[trigger]
+        worth_any(w, text, at, fate(Ok(v))) && v is Str && is_guessed(parts, meant(v)) ==> may_be(
+            w,
+            p,
+            at,
+            untrue(),
+        )
+}
+
+/// The column at `i`, of this type, and a condition that is false where it must be.
+spec fn is_boxed(parts: Seq<Piece>, i: int, ty: Type, text: Term, sure: Predicate) -> bool {
+    &&& 0 <= i < parts.len()
+    &&& parts[i] matches Piece::Column(_, t, _) && t == ty
+    &&& false_where_guessed(parts, text, sure)
+}
+
+/// With a shape test for each typed column, what is certain is false where a value is not
+/// plain, whatever the other tests say.
+proof fn lemma_none_sure(
+    w: World,
+    parts: Seq<Piece>,
+    text: Term,
+    shapes: Seq<Predicate>,
+    cols: Seq<int>,
+    sure: Predicate,
+    at: Scope,
+    v: Value,
+)
+    requires
+        parts.len() > 0,
+        !all_plain(parts),
+        all_covered(parts, false),
+        forall|p: means::Predicate| #[trigger]
+            says(sure.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                shapes,
+                ps,
+            )),
+        all_guarded(parts, text, shapes, cols),
+        forall|c: int| #[trigger] is_typed(parts, c) ==> cols.contains(c),
+        worth_any(w, text, at, fate(Ok(v))),
+        v is Str,
+        is_guessed(parts, meant(v)),
+    ensures
+        may_be(w, sure, at, untrue()),
+{
+    let text_of_row = meant(v);
+    let (o, i) = choose|o: Seq<Text>, i: int|
+        #![trigger is_first(scan_bits(parts), is_closed(parts), text_of_row, 0, o), token_of(parts, o, i)]
+        is_first(scan_bits(parts), is_closed(parts), text_of_row, 0, o) && is_typed(parts, i)
+            && !plain(type_of_piece(parts, i), token_of(parts, o, i));
+    lemma_token_of_first(parts, text_of_row, o, i);
+    assert(cols.contains(i));
+    let j = choose|j: int| 0 <= j < cols.len() && cols[j] == i;
+    let may = Seq::new(
+        shapes.len(),
+        |k: int|
+            of_shape(
+                shape_of(type_of_piece(parts, cols[k])),
+                Ok(Value::Str(taken(parts, named(parts.take(cols[k])).len() as int, text_of_row))),
+            ),
+    );
+    let out = all_of(may);
+    assert forall|k: int| 0 <= k < shapes.len() implies may_be(
+        w,
+        #[trigger] shapes[k],
+        at,
+        may[k],
+    ) by {
+        assert(guards(parts, text, cols[k], shapes[k]));
+    }
+    assert forall|p: means::Predicate| #[trigger] says(sure.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        out,
+    ) by {
+        let ps = p->All_0;
+        assert forall|k: int| 0 <= k < ps.len() implies comes_to(
+            w,
+            #[trigger] ps[k],
+            at,
+            may[k],
+        ) by {
+            assert(says(shapes[k].formal(), ps[k]));
+            assert(may_be(w, shapes[k], at, may[k]));
+        }
+        lemma_all_comes(w, ps, at, may);
+    }
+    assert forall|t: Fate<Said>| #[trigger] out(t) implies untrue()(t) by {
+        let fates = choose|fates: Seq<Fate<Said>>| #[trigger]
+            drawn_truths(may, fates) && t == joined_all(fates);
+        let n = fates.len();
+        let each_one = |k: int| fates[k];
+        assert forall|k: int| 0 <= k < n implies (#[trigger] each_one(k)) is Ok by {
+            assert(may[k](fates[k]));
+        }
+        lemma_each_ok(n, each_one);
+        let said = Seq::new(n, |k: int| each_one(k)->Ok_0);
+        assert(may[j](fates[j]));
+        let tok = taken(parts, named(parts.take(i)).len() as int, text_of_row);
+        let ty = type_of_piece(parts, i);
+        if said_of(shape_of(ty), tok) is True {
+            lemma_shape_plain(ty, tok);
+        }
+        assert(said[j] == Said::False);
+        assert(said.contains(Said::False));
+    }
+    lemma_wider_may_be(w, sure, at, out, untrue());
+}
+
+/// The test of a row whose first match has a value that is not plain is the box's.
+proof fn lemma_boxed_test(
+    w: World,
+    at: Scope,
+    may: Comes,
+    matched: Predicate,
+    sure: Predicate,
+    yes: Predicate,
+    boxed: Term,
+    sound: Term,
+    lit_true: Predicate,
+    unsound: Term,
+    lit_false: Predicate,
+    picked: Term,
+    r: Predicate,
+)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(yes.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![matched, sure],
+                ps,
+            )),
+        forall|y: means::Term| #[trigger]
+            says_term(sound.formal(), y) ==> (y matches means::Term::Bool(q) && says(
+                lit_true.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(lit_true.formal(), p) ==> p == means::Predicate::Lit(Said::True),
+        forall|y: means::Term| #[trigger]
+            says_term(unsound.formal(), y) ==> (y matches means::Term::Bool(q) && says(
+                lit_false.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(lit_false.formal(), p) ==> p == means::Predicate::Lit(Said::False),
+        forall|x: means::Term| #[trigger]
+            says_term(picked.formal(), x) ==> (x matches means::Term::Choose(ps, o) && cases_say(
+                seq![(yes, sound), (matched, boxed)],
+                ps,
+            ) && (o matches Some(y) && says_term(unsound.formal(), *y))),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Truth(t) && says_term(
+                picked.formal(),
+                t,
+            )),
+        may_be(w, matched, at, truth(Ok(Truth::True))),
+        may_be(w, sure, at, untrue()),
+        worth_any(w, boxed, at, may),
+    ensures
+        may_be(w, r, at, told_truth(may)),
+{
+    let x = truth(Ok(Truth::True));
+    let y = untrue();
+    let both = all_of(seq![x, y]);
+    let yes_value = told_value(only(Said::True));
+    let no_value = told_value(only(Said::False));
+    lemma_both(w, matched, sure, yes, at, x, y);
+    lemma_said(w, sound, lit_true, Said::True, at);
+    lemma_said(w, unsound, lit_false, Said::False, at);
+    let mays = seq![(both, yes_value), (x, may)];
+    let cases = seq![(yes, sound), (matched, boxed)];
+    assert forall|i: int| 0 <= i < cases.len() implies may_be(
+        w,
+        (#[trigger] cases[i]).0,
+        at,
+        mays[i].0,
+    ) && worth_any(w, cases[i].1, at, mays[i].1) by {}
+    lemma_choose_worth_any(w, picked, cases, Some(unsound), at, mays, Some(no_value));
+    let out = chosen(mays, Some(no_value));
+    lemma_truth_may_be(w, r, picked, at, out);
+    assert forall|t: Fate<Said>| #[trigger] told_truth(out)(t) implies told_truth(may)(t) by {
+        let g = choose|g: Fate<Value>| #[trigger] out(g) && t == as_truth(g);
+        reveal_with_fuel(chooses, 3);
+        let rest = mays.drop_first();
+        assert(rest[0] == mays[1]);
+        assert(rest.drop_first().len() == 0);
+        assert forall|a: Fate<Said>| #[trigger] both(a) implies a == Ok::<Said, Stop>(
+            Said::False,
+        ) by {
+            let (m, h) = lemma_two(x, y, a);
+            lemma_all_values(m->Ok_0, h->Ok_0);
+        }
+        assert(may(g));
+    }
+    lemma_wider_may_be(w, r, at, told_truth(out), told_truth(may));
+}
+
+/// A column's term where what is certain is false: the box where the row's mark is true, and
+/// what stands where there is none.
+#[verifier::spinoff_prover]
+proof fn lemma_boxed_column(
+    parts: Seq<Piece>,
+    i: int,
+    ty: Type,
+    text: Term,
+    value: Term,
+    mark: Predicate,
+    sure: Predicate,
+    not: Predicate,
+    yes: Predicate,
+    no: Predicate,
+    boxed: Term,
+    none: Option<Term>,
+    r: Term,
+)
+    requires
+        is_boxed(parts, i, ty, text, sure),
+        is_box(boxed),
+        ty == Type::Str ==> (none matches Some(n) && forall|y: means::Term| #[trigger]
+            says_term(n.formal(), y) ==> y == means::Term::Const(Value::Str(Seq::empty()))),
+        ty != Type::Str ==> none is None,
+        forall|p: means::Predicate| #[trigger]
+            says(mark.formal(), p) ==> p == means::Predicate::Truth(
+                means::Term::Field(hidden(), None),
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(not.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                sure.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(yes.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![mark, sure],
+                ps,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(no.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![mark, not],
+                ps,
+            )),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, o) && cases_say(
+                seq![(yes, value), (no, boxed)],
+                ps,
+            ) && match (none, o) {
+                (Some(t), Some(y)) => says_term(t.formal(), *y),
+                (None, None) => true,
+                _ => false,
+            }),
+    ensures
+        boxes_column(parts, i, text, r),
+{
+    assert forall|w: World, at: Scope, v: Value, may: Comes|
+        #![trigger worth_any(w, text, at, fate(Ok(v))), worth_any(w, boxed, at, may)]
+        worth_any(w, text, at, fate(Ok(v))) && v is Str && is_guessed(parts, meant(v)) && has_mark(
+            at,
+            true,
+        ) && worth_any(w, boxed, at, may) implies worth_any(w, r, at, may) by {
+        assert(may_be(w, sure, at, untrue()));
+        lemma_boxed_chosen(w, at, true, mark, sure, not, yes, no, value, boxed, none, r, may);
+    }
+    assert forall|w: World, at: Scope, v: Value| #[trigger]
+        worth_any(w, text, at, fate(Ok(v))) && v is Str && is_guessed(parts, meant(v)) && has_mark(
+            at,
+            false,
+        ) implies worth_any(w, r, at, just(no_value(type_of_piece(parts, i)))) by {
+        assert(may_be(w, sure, at, untrue()));
+        let any: Comes = |g: Fate<Value>| true;
+        assert(worth_any(w, boxed, at, any)) by {
+            reveal(comes);
+        }
+        lemma_boxed_chosen(w, at, false, mark, sure, not, yes, no, value, boxed, none, r, any);
+        assert(type_of_piece(parts, i) == ty);
+        if let Some(n) = none {
+            lemma_text_worth(w, n, at, Seq::empty());
+        }
+    }
+}
+
+/// What the two cases of a column choose, where what is certain is false.
+proof fn lemma_boxed_chosen(
+    w: World,
+    at: Scope,
+    fits: bool,
+    mark: Predicate,
+    sure: Predicate,
+    not: Predicate,
+    yes: Predicate,
+    no: Predicate,
+    value: Term,
+    boxed: Term,
+    none: Option<Term>,
+    r: Term,
+    may: Comes,
+)
+    requires
+        has_mark(at, fits),
+        may_be(w, sure, at, untrue()),
+        worth_any(w, boxed, at, may),
+        none matches Some(n) ==> forall|y: means::Term| #[trigger]
+            says_term(n.formal(), y) ==> y == means::Term::Const(Value::Str(Seq::empty())),
+        forall|p: means::Predicate| #[trigger]
+            says(mark.formal(), p) ==> p == means::Predicate::Truth(
+                means::Term::Field(hidden(), None),
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(not.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                sure.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(yes.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![mark, sure],
+                ps,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(no.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![mark, not],
+                ps,
+            )),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, o) && cases_say(
+                seq![(yes, value), (no, boxed)],
+                ps,
+            ) && match (none, o) {
+                (Some(t), Some(y)) => says_term(t.formal(), *y),
+                (None, None) => true,
+                _ => false,
+            }),
+    ensures
+        fits ==> worth_any(w, r, at, may),
+        !fits && none is Some ==> worth_any(w, r, at, just(Value::Str(Seq::empty()))),
+        !fits && none is None ==> worth_any(w, r, at, just(Value::Missing)),
+{
+    lemma_conditions(w, mark, sure, not, yes, no, at, fits, untrue());
+    let m = truth(
+        Ok(
+            if fits {
+                Truth::True
+            } else {
+                Truth::False
+            },
+        ),
+    );
+    let (first, second) = (all_of(seq![m, untrue()]), all_of(seq![m, not_of(untrue())]));
+    let any: Comes = |g: Fate<Value>| true;
+    assert(worth_any(w, value, at, any)) by {
+        reveal(comes);
+    }
+    let other: Option<Comes> = match none {
+        Some(_) => Some(just(Value::Str(Seq::empty()))),
+        None => None,
+    };
+    if let Some(n) = none {
+        lemma_text_worth(w, n, at, Seq::empty());
+        assert forall|x: means::Term| #[trigger] says_term(n.formal(), x) implies comes(
+            w,
+            x,
+            at,
+            just(Value::Str(Seq::empty())),
+        ) by {
+            lemma_gives_comes(w, x, at, Value::Str(Seq::empty()));
+        }
+    }
+    let mays = seq![(first, any), (second, may)];
+    let cases = seq![(yes, value), (no, boxed)];
+    assert forall|j: int| 0 <= j < cases.len() implies may_be(
+        w,
+        (#[trigger] cases[j]).0,
+        at,
+        mays[j].0,
+    ) && worth_any(w, cases[j].1, at, mays[j].1) by {}
+    lemma_choose_worth_any(w, r, cases, none, at, mays, other);
+    let out = chosen(mays, other);
+    assert forall|a: Fate<Said>| #[trigger] first(a) implies a == Ok::<Said, Stop>(Said::False) by {
+        let (b, c) = lemma_two(m, untrue(), a);
+        lemma_all_values(b->Ok_0, c->Ok_0);
+    }
+    assert forall|a: Fate<Said>| #[trigger] second(a) implies a == Ok::<Said, Stop>(
+        if fits {
+            Said::True
+        } else {
+            Said::False
+        },
+    ) by {
+        let (b, c) = lemma_two(m, not_of(untrue()), a);
+        let h = choose|h: Fate<Said>| #[trigger] untrue()(h) && c == turned(h);
+        lemma_all_values(b->Ok_0, c->Ok_0);
+    }
+    let goal: Comes = if fits {
+        may
+    } else if none is Some {
+        just(Value::Str(Seq::empty()))
+    } else {
+        just(Value::Missing)
+    };
+    assert forall|g: Fate<Value>| #[trigger] out(g) implies goal(g) by {
+        reveal_with_fuel(chooses, 3);
+        let rest = mays.drop_first();
+        assert(rest[0] == mays[1]);
+        assert(rest.drop_first().len() == 0);
+    }
+    lemma_wider_worth_any(w, r, at, out, goal);
+}
+
 } // verus!
 
 #[verus_verify]
@@ -1659,6 +2230,8 @@ impl Kql<'_> {
             forall|parts: Seq<Piece>, i: int|
                 #[trigger] is_column(parts, i, ty, *text, got, *sure) ==> tells_given(
                     self.s.follows().says().rows, parts, i, *text, r),
+            forall|parts: Seq<Piece>, i: int|
+                #[trigger] is_boxed(parts, i, ty, *text, *sure) ==> boxes_column(parts, i, *text, r),
     )]
     fn column_taken(
         &self,
@@ -1711,6 +2284,10 @@ impl Kql<'_> {
                 lemma_typed_tells(self.s.follows().says().rows, parts, i, *text, taken_here, v0, k0,
                     *sure, n0, y0, w0, o0, e0, r);
             }
+            assert forall|parts: Seq<Piece>, i: int|
+                #[trigger] is_boxed(parts, i, ty, *text, *sure) implies boxes_column(parts, i, *text, r) by {
+                lemma_boxed_column(parts, i, ty, *text, v0, k0, *sure, n0, y0, w0, o0, e0, r);
+            }
         }
         r
     }
@@ -1731,7 +2308,8 @@ impl Kql<'_> {
             takes_typed(stage.parts@, stage.relaxed),
         ensures
             token_blind() && 0 < stage.parts@.len() < i64::MAX ==> tests_fit(stage.parts@, *text, r.0)
-                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text),
+                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text)
+                && guesses_nothing(stage.parts@, *text, (r.0, r.1@)),
     )]
     pub(super) fn typed_taken(
         &self,
@@ -1751,6 +2329,7 @@ impl Kql<'_> {
         proof_decl! {
             let ghost good = token_blind() && 0 < parts@.len() < i64::MAX;
             let ghost whole = all_covered(parts@, false);
+            let ghost mut cols = Seq::<int>::empty();
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -1767,12 +2346,15 @@ impl Kql<'_> {
                     && no_constant(captures@[k].formal()),
                 good ==> forall|k: int| 0 <= k < captures@.len() ==> takes_group(parts@, k, *text, #[trigger] captures@[k]),
                 good ==> forall|j: int| 0 <= j < shapes@.len() ==> shape_fits(parts@, *text, #[trigger] shapes@[j]),
+                good ==> all_guarded(parts@, *text, shapes@, cols),
+                good ==> forall|c: int| 0 <= c < i && #[trigger] is_typed(parts@, c) ==> cols.contains(c),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
             proof! { lemma_last_piece(parts@, i as int); }
             if let Piece::Column(_, ty, _) = &parts[i] {
                 let ty = *ty;
+                proof_decl! { let ghost cols_before = cols; }
                 if n < i64::MAX {
                     n += 1;
                 }
@@ -1802,7 +2384,42 @@ impl Kql<'_> {
                             lemma_shape_fits(parts@, i as int, *text, got, part);
                         }
                     }
+                    proof_decl! { let ghost (had, old_cols) = (shapes@, cols); }
                     shapes.push(part);
+                    proof! {
+                        cols = cols.push(i as int);
+                        if good {
+                            assert(guards(parts@, *text, i as int, part)) by {
+                                assert forall|w: World, at: Scope, v: Value|
+                                    #[trigger] worth_any(w, *text, at, fate(Ok(v))) && v is Str implies may_be(
+                                    w, part, at, of_shape(shape_of(ty), Ok(Value::Str(taken(
+                                        parts@, named(parts@.take(i as int)).len() as int, meant(v)))))) by {
+                                    let g = taken_of(parts@, captures@.len() as int, Ok(v));
+                                    assert(worth_any(w, got, at, fate(g)));
+                                    assert(worth_any(w, twin, at, fate(g)));
+                                }
+                            }
+                            assert forall|j: int| 0 <= j < shapes@.len() implies is_typed(parts@, #[trigger] cols[j])
+                                && guards(parts@, *text, cols[j], shapes@[j]) by {
+                                if j < had.len() {
+                                    assert(cols[j] == old_cols[j] && shapes@[j] == had[j]);
+                                }
+                            }
+                        }
+                    }
+                }
+                proof! {
+                    if good {
+                        assert forall|c: int| 0 <= c < i + 1 && #[trigger] is_typed(parts@, c) implies cols.contains(c) by {
+                            if c == i {
+                                assert(cols[cols.len() - 1] == c);
+                            } else {
+                                assert(cols_before.contains(c));
+                                let j = choose|j: int| 0 <= j < cols_before.len() && cols_before[j] == c;
+                                assert(cols[j] == c);
+                            }
+                        }
+                    }
                 }
                 captures.push(got);
             }
@@ -1811,10 +2428,20 @@ impl Kql<'_> {
         proof! { assert(parts@.take(i as int) =~= parts@); }
         let once = text.again();
         proof! { lemma_again(once, *text); }
+        proof_decl! { let ghost sent = once; }
         let matched = crate::kql::parse::matches(&scanned, once);
         proof! {
             assert(scanned.is_of(parts@));
             assert(tests_fit(parts@, *text, matched));
+            assert(reach_fits(parts@, sent, matched));
+            assert(reach_fits(parts@, *text, matched)) by {
+                assert forall|w: World, at: Scope, v: Value|
+                    #[trigger] worth_any(w, *text, at, fate(Ok(v))) && v is Str && (exists|o: Seq<Text>|
+                        #[trigger] reaches(scan_bits(parts@), is_closed(parts@), meant(v), 0, o))
+                        implies may_be(w, matched, at, truth(Ok(crate::words::Truth::True))) by {
+                    assert(worth_any(w, sent, at, fate(Ok(v))));
+                }
+            }
         }
         proof_decl! { let ghost parted = shapes@; }
         let sure = Predicate::all(shapes);
@@ -1845,6 +2472,28 @@ impl Kql<'_> {
                 }
             }
         }
+        proof! {
+            if good {
+                assert(!all_plain(parts@));
+                assert forall|c: int| #[trigger] is_typed(parts@, c) implies cols.contains(c) by {}
+                assert forall|w: World, at: Scope, v: Value|
+                    #[trigger] worth_any(w, *text, at, fate(Ok(v))) && v is Str && is_guessed(parts@, meant(v))
+                        implies may_be(w, sure, at, untrue()) by {
+                    lemma_none_sure(w, parts@, *text, parted, cols, sure, at, v);
+                }
+                assert(is_box(o0));
+                assert forall|w: World, at: Scope, v: Value, may: Comes|
+                    #![trigger worth_any(w, *text, at, fate(Ok(v))), worth_any(w, o0, at, may)]
+                    worth_any(w, *text, at, fate(Ok(v))) && v is Str && is_guessed(parts@, meant(v))
+                        && worth_any(w, o0, at, may) implies may_be(w, fits, at, told_truth(may)) by {
+                    assert(reach_fits(parts@, *text, m0));
+                    assert(may_be(w, sure, at, untrue()));
+                    assert(may_be(w, m0, at, truth(Ok(Truth::True))));
+                    lemma_boxed_test(w, at, may, m0, sure, y0, o0, s0, lt, u0, lf, p0, fits);
+                }
+                assert(boxes_test(parts@, *text, fits));
+            }
+        }
         let mut set: Vec<(String, Term)> = Vec::new();
         let mut i = 0;
         let mut k = 0;
@@ -1870,6 +2519,9 @@ impl Kql<'_> {
                 forall|j: int| 0 <= j < set@.len() ==> (#[trigger] set@[j]).0@ == named(parts@)[j],
                 good ==> forall|j: int| 0 <= j < i && #[trigger] parts@[j] is Column ==> tells_given(
                     rows, parts@, j, *text, set@[named(parts@.take(j)).len() as int].1),
+                good ==> false_where_guessed(parts@, *text, sure),
+                good ==> forall|j: int| 0 <= j < i && #[trigger] parts@[j] is Column ==> boxes_column(
+                    parts@, j, *text, set@[named(parts@.take(j)).len() as int].1),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
@@ -1907,6 +2559,7 @@ impl Kql<'_> {
                             }
                         }
                         assert(is_column(parts@, i as int, ty, *text, twin, sure));
+                        assert(is_boxed(parts@, i as int, ty, *text, sure));
                     }
                 }
                 set.push((name.clone(), term));
@@ -1921,6 +2574,12 @@ impl Kql<'_> {
                 if good {
                     assert forall|j: int| 0 <= j < i + 1 && #[trigger] parts@[j] is Column implies tells_given(
                         rows, parts@, j, *text, set@[named(parts@.take(j)).len() as int].1) by {
+                        if j < i {
+                            assert(set@[named(parts@.take(j)).len() as int] == before[named(parts@.take(j)).len() as int]);
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < i + 1 && #[trigger] parts@[j] is Column implies boxes_column(
+                        parts@, j, *text, set@[named(parts@.take(j)).len() as int].1) by {
                         if j < i {
                             assert(set@[named(parts@.take(j)).len() as int] == before[named(parts@.take(j)).len() as int]);
                         }

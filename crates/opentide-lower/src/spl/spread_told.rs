@@ -3,6 +3,7 @@
 //! Left out, by name ([`told_spread`], [`spread_in_reach`]):
 //! - a `limit=` that is no whole number of 32 bits;
 //! - `_time` where it is no column, and `_indextime`;
+//! - a column of times but `_time`, whose values the lowering makes texts before it;
 //! - a field that the table cannot have, as it lists its columns and this is none of them;
 //! - a row whose field holds a list within a list;
 //! - a row without the field, where the search makes it known that the table has the column, in a
@@ -74,6 +75,7 @@ pub(in crate::spl) open spec fn told_spread(cols: Layout, of: Stage, name: Text)
     &&& options_in(of, seq!["limit"@])
     &&& most_of(of) matches Some(most) && most <= u32::MAX
     &&& (name == "_time"@ ==> cols.clock is Column)
+    &&& (name != "_time"@ ==> !(known_of(cols, name).kind is Time))
     &&& name != "_indextime"@
     &&& may_have(cols, name)
 }
@@ -92,16 +94,18 @@ pub(in crate::spl) open spec fn spread_in_reach(
     row: Record,
 ) -> bool {
     &&& opens(row, column_of(name))
-    &&& cols.known.contains_key(name) && at(row, column_of(name)) is Missing ==> gives_empty(s.env)
-        && is_of(cols.known[name].kind, Value::Str(Seq::empty()))
+    &&& column_of(name) != "_time"@ && cols.known.contains_key(name) && at(
+        row,
+        column_of(name),
+    ) is Missing ==> gives_empty(s.env) && is_of(cols.known[name].kind, Value::Str(Seq::empty()))
 }
 
 // ---- The value of a row without the field
-/// What the lowering gives it: an empty text where the column is known, and else what the run
-/// says.
-pub(in crate::spl) open spec fn left_with(known: bool) -> spec_fn(Ground) -> Value {
+/// What the lowering gives it: nothing where it is `_time`, an empty text where the column is
+/// known, and else what the run says.
+pub(in crate::spl) open spec fn left_with(place: Text, known: bool) -> spec_fn(Ground) -> Value {
     |g: Ground|
-        if known || gives_empty(g.env) {
+        if place != "_time"@ && (known || gives_empty(g.env)) {
             Value::Str(Seq::empty())
         } else {
             Value::Missing
@@ -307,25 +311,35 @@ proof fn lemma_gives(
         known ==> cols.known.contains_key(name),
         spread_in_reach(asks_of(g, of), cols, name, row),
     ensures
-        given_by(row, column_of(name), most, left_with(known)(g)) == expanded(
+        given_by(row, column_of(name), most, left_with(column_of(name), known)(g)) == expanded(
             asks_of(g, of),
             column_of(name),
             most,
             row,
         ),
         forall|i: int|
-            0 <= i < given_by(row, column_of(name), most, left_with(known)(g)).len() ==> is_like(
+            0 <= i < given_by(
+                row,
+                column_of(name),
+                most,
+                left_with(column_of(name), known)(g),
+            ).len() ==> is_like(
                 g,
                 of,
                 spread_cols(cols, name),
-                #[trigger] given_by(row, column_of(name), most, left_with(known)(g))[i],
+                #[trigger] given_by(
+                    row,
+                    column_of(name),
+                    most,
+                    left_with(column_of(name), known)(g),
+                )[i],
             ),
 {
     reveal(spread_in_reach);
-    let (c, other) = (column_of(name), left_with(known)(g));
+    let (c, other) = (column_of(name), left_with(column_of(name), known)(g));
     let said = given_by(row, c, most, other);
     if at(row, c) is Missing {
-        assert(other == expanded_missing(asks_of(g, of)));
+        assert(other == expanded_missing(asks_of(g, of), c));
         assert(is_held(Column { list: false, ..known_of(cols, name) }, other)) by {
             assert(listed(other) =~= seq![other]);
             assert(one(other) == other);
@@ -444,7 +458,14 @@ proof fn lemma_allowed(
         known ==> cols.known.contains_key(name),
         reached(me.whole(), cols, of, may),
         by_its_place(order),
-        spread_from(me.whole(), cols, column_of(name), most, left_with(known), may)(g, rows),
+        spread_from(
+            me.whole(),
+            cols,
+            column_of(name),
+            most,
+            left_with(column_of(name), known),
+            may,
+        )(g, rows),
     ensures
         flowing(
             g,
@@ -464,12 +485,12 @@ proof fn lemma_allowed(
     let (whole, c, other, to) = (
         me.whole(),
         column_of(name),
-        left_with(known)(g),
+        left_with(column_of(name), known)(g),
         spread_cols(cols, name),
     );
     let s = asks_of(g, whole);
     let out = rows.map_values(|t: Tuple| t.row);
-    let f = |row: Record| given_by(row, c, most, left_with(known)(g));
+    let f = |row: Record| given_by(row, c, most, left_with(column_of(name), known)(g));
     let was = choose|was: Flow| #[trigger]
         may(g, was) && was.cols == cols && rows_in(g, whole, was) && in_line(out, 1) && are_alike(
             out,
@@ -587,7 +608,10 @@ pub(in crate::spl) proof fn lemma_spread(
                 w,
                 value,
                 here,
-                or_else(at(here.row, column_of(name)), left_with(known)(ground(w))),
+                or_else(
+                    at(here.row, column_of(name)),
+                    left_with(column_of(name), known)(ground(w)),
+                ),
             ),
         cols_of(to) == spread_cols(cols_of(from), name),
         by_its_place(to.order),
@@ -596,7 +620,7 @@ pub(in crate::spl) proof fn lemma_spread(
 {
     lemma_goes_on_itself(me);
     let (whole, cols, all, c) = (me.whole(), cols_of(from), names(me), column_of(name));
-    let other = left_with(known);
+    let other = left_with(c, known);
     lemma_places_read(cols);
     assert(is_read(c));
     assert forall|g: Ground| is_flat(one(#[trigger] other(g))) by {

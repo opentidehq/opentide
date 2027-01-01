@@ -15,8 +15,8 @@ use vstd::prelude::*;
 use super::super::stages::parsed::{kv_bare, kv_end, kv_key, kv_plain, kv_value, other_space, run};
 #[cfg(verus_keep_ghost)]
 use super::kv_regex::{
-    Class, Classes, angle_free, down, fits, forms, lemma_down_first, lemma_one, lemma_run,
-    lemma_run_end, lemma_run_to, lemma_some, many, one, row, run_end, taken, value,
+    Class, Classes, down, fits, forms, lemma_down_first, lemma_one, lemma_run, lemma_run_end,
+    lemma_run_to, lemma_some, many, one, row, run_end, taken, value,
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_repeat::{first, place, reaches, stops};
@@ -29,11 +29,13 @@ pub ghost struct More {
     pub word: Class,
     /// `[^\s,="'\\()\[\]{}<>;|&]`.
     pub key: Class,
-    /// `[^"\\=]` and `[^'\\=]`.
+    /// `[^"\\=]`, of a key in double quotes.
     pub key_double: Class,
+    /// `[^'\\=]`, of a key in single quotes.
     pub key_single: Class,
-    /// `[^"\\]` and `[^'\\]`.
+    /// `[^"\\]`, of a value in double quotes.
     pub in_double: Class,
+    /// `[^'\\]`, of a value in single quotes.
     pub in_single: Class,
     /// A space.
     pub space: Class,
@@ -41,6 +43,7 @@ pub ghost struct More {
     pub exact: spec_fn(char) -> Class,
 }
 
+/// A character between words and pairs: a space or `,`.
 pub open spec fn is_sep(c: char) -> bool {
     c == ' ' || c == ','
 }
@@ -50,6 +53,8 @@ pub open spec fn in_word(c: char) -> bool {
     c != ' ' && c != ',' && c != '=' && c != '"' && c != '\'' && c != '\\'
 }
 
+/// What the classes of `part`, of the key and of the value must take and leave.
+/// Nothing is asked of `key_double` and `key_single`.
 pub open spec fn fits_more(k: Classes, m: More) -> bool {
     &&& fits(k)
     &&& forall|c: char| !other_space(c) ==> #[trigger] taken(k.ends, c) == is_sep(c)
@@ -65,6 +70,7 @@ pub open spec fn fits_more(k: Classes, m: More) -> bool {
     &&& forall|c: char, d: char| #[trigger] taken((m.exact)(c), d) == (d == c)
 }
 
+/// The tree of `a|b`.
 pub open spec fn either(a: Tree, b: Tree) -> Tree {
     Tree::Either(Box::new(a), Box::new(b))
 }
@@ -128,6 +134,7 @@ pub open spec fn literal(m: More, t: Text) -> Tree
     }
 }
 
+/// `t` with the quote `q` before and behind it.
 pub open spec fn quoted_text(q: char, t: Text) -> Text {
     seq![q] + t + seq![q]
 }
@@ -618,7 +625,6 @@ proof fn lemma_given(k: Classes, m: More, once: bool, s: Text, st: State)
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         st.at < s.len(),
         kv_value(s.skip(st.at as int), '=') is Some,
     ensures
@@ -699,7 +705,6 @@ proof fn lemma_given(k: Classes, m: More, once: bool, s: Text, st: State)
             assert(s[i] == after[i - p]);
             assert(bare(after[i - p]));
             assert(!other_space(s[i]));
-            assert(s[i] != '<' && s[i] != '>');
         }
         if end < s.len() {
             assert(s[end as int] == after[n as int]);
@@ -729,7 +734,6 @@ pub proof fn lemma_pair(k: Classes, m: More, once: bool, s: Text, st: State, w: 
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         pair_at(s, st.at, w, end),
     ensures
         stops(part(k, m, once), k.ends, s, st, end),

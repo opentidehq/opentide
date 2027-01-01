@@ -1015,7 +1015,7 @@ impl Kql<'_> {
                 assert(known(table.columns@)[i as int] == (column.0@, column.1));
                 if set@ != before {
                     assert(set@.drop_last() =~= before);
-                    assert forall|k: int| 0 <= k < before.len() implies set@[k] == before[k] by {
+                    assert forall|k: int| 0 <= k < before.len() implies set@[k] == #[trigger] before[k] by {
                         assert(set@.drop_last()[k] == before[k]);
                     }
                 }
@@ -1159,11 +1159,8 @@ impl Kql<'_> {
     /// `search` and `find` at the beginning of a pipeline.
     pub(super) fn search(&mut self, of: &Search, at: ByteSpan) -> Table {
         let operator = if of.finds { "find" } else { "search" };
-        let table = self.searched_tables(&of.tables, (operator, of.tagged), at);
-        let found = match &of.asks {
-            Some(predicate) => self.searched(table, predicate, of.exact),
-            None => table,
-        };
+        let asks = of.asks.as_ref().map(|asks| (asks, of.exact));
+        let found = self.searched_tables(&of.tables, operator, asks, at);
         let tag = || of.tag.clone().unwrap_or_else(|| "source_".to_owned());
         let found = if of.finds {
             found.with_column(&tag(), Term::field(TABLE, None), Type::Str)

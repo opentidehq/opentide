@@ -8,7 +8,9 @@
 //! - two keys, whose second makes the columns;
 //! - every option (`limit`, `useother`, `dedup_splitvals`, …), and a `where`;
 //! - a key that is a time;
-//! - `chart` at the start of a search, and what a later stage takes for the first rows;
+//! - `chart` at the start of a search;
+//! - a `chart` whose order of rows a later stage goes by ([`order_read`]), which is lowered as
+//!   before, with the order in it (`mixed::charted`);
 //! - a table where an aggregate of numbers reads a value that is none
 //!   ([`chart_spoils`](super::meaning::stages::statistics::chart_spoils));
 //! - and what [`told_stats`](super::counted::told_stats) leaves out of the aggregates.
@@ -82,9 +84,10 @@ use super::meaning::stages::{Flow, Searched, command};
 use super::meaning::values::typing::refused;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{can_hold, known_of, place_of};
-#[cfg(verus_keep_ghost)]
 use super::plain::Does;
-use super::plain::{Counts, Stage};
+use super::plain::{Counts, Item, Pipeline, Stage};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::shown_only;
 #[cfg(verus_keep_ghost)]
 use super::staged::stage_said;
 #[cfg(verus_keep_ghost)]
@@ -1072,4 +1075,182 @@ pub(super) fn charted(
         }
     }
     Ok(to)
+}
+
+verus! {
+
+// ---- Whether a later stage goes by the order of the rows
+/// Whether a function is one that is known not to go by the order of the rows.
+pub(in crate::spl) open spec fn orderless(word: Text) -> bool {
+    ||| word == "count"@
+    ||| word == "c"@
+    ||| word == "dc"@
+    ||| word == "distinct_count"@
+    ||| word == "values"@
+    ||| word == "sum"@
+    ||| word == "avg"@
+    ||| word == "mean"@
+    ||| word == "min"@
+    ||| word == "max"@
+    ||| word == "stdev"@
+    ||| word == "stdevp"@
+    ||| word == "var"@
+    ||| word == "varp"@
+    ||| word == "earliest"@
+    ||| word == "latest"@
+}
+
+/// Whether every aggregate that is asked for is such a one.
+pub(in crate::spl) open spec fn all_orderless(items: Seq<Item>) -> bool {
+    forall|k: int|
+        0 <= k < items.len() ==> ((#[trigger] items[k]).asks matches Some(a) && orderless(
+            a.function@,
+        ))
+}
+
+/// Whether a stage may go by the order of the rows before it: a `sort` gives its own, and what is
+/// not known to go by none may.
+pub(in crate::spl) open spec fn reads_order(of: Stage) -> bool {
+    match of.does {
+        Does::Search(_) | Does::Where(_) | Does::Eval(_) | Does::Columns(_) => false,
+        Does::Rename(_) | Does::Regex(_) | Does::Rex(_) | Does::Fill(_) => false,
+        Does::Sort(_) | Does::Top(_) | Does::Bin(_) | Does::Convert(_) => false,
+        Does::Makemv(_) | Does::Nomv(_) | Does::Lookup(_) => false,
+        Does::Unread => !shown_only(of.name@),
+        Does::Dedup(dedup) => dedup.keys@.len() == 0,
+        Does::Counts(counts) => of.name@ == "streamstats"@ || !all_orderless(counts.items@),
+        _ => true,
+    }
+}
+
+/// Whether the rows after a stage are in an order that does not go by the one before.
+pub(in crate::spl) open spec fn gives_order(of: Stage) -> bool {
+    ||| of.does is Sort
+    ||| of.does is Top
+    ||| of.does is Counts && (of.name@ == "stats"@ || of.name@ == "chart"@)
+}
+
+/// Whether a stage after the one at a place goes by the order of its rows.
+pub(in crate::spl) open spec fn order_read(of: Pipeline, i: int) -> bool {
+    exists|j: int|
+        i < j < of.stages@.len() && reads_order(#[trigger] of.stages@[j]) && forall|k: int|
+            i < k < j ==> !gives_order(#[trigger] of.stages@[k])
+}
+
+} // verus!
+
+#[verus_spec(r => ensures r == orderless(word@))]
+fn is_orderless(word: &str) -> bool {
+    word == "count"
+        || word == "c"
+        || word == "dc"
+        || word == "distinct_count"
+        || word == "values"
+        || word == "sum"
+        || word == "avg"
+        || word == "mean"
+        || word == "min"
+        || word == "max"
+        || word == "stdev"
+        || word == "stdevp"
+        || word == "var"
+        || word == "varp"
+        || word == "earliest"
+        || word == "latest"
+}
+
+#[verus_spec(r => ensures r == all_orderless(items@))]
+fn are_orderless(items: &[Item]) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= items@.len(),
+            forall|m: int| 0 <= m < k ==> ((#[trigger] items@[m]).asks matches Some(a) && orderless(a.function@)),
+        decreases items@.len() - k,
+    ))]
+    while k < items.len() {
+        let some = match &items[k].asks {
+            Some(asks) => is_orderless(asks.function.as_str()),
+            None => false,
+        };
+        if !some {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[verus_spec(r => ensures r == shown_only(name@))]
+fn is_shown(name: &str) -> bool {
+    name == "fieldformat"
+        || name == "highlight"
+        || name == "hilite"
+        || name == "iconify"
+        || name == "localop"
+        || name == "noop"
+        || name == "redistribute"
+        || name == "require"
+        || name == "rtorder"
+}
+
+#[verus_spec(r => ensures r == reads_order(*of))]
+fn reads(of: &Stage) -> bool {
+    match &of.does {
+        Does::Search(_) | Does::Where(_) | Does::Eval(_) | Does::Columns(_) => false,
+        Does::Rename(_) | Does::Regex(_) | Does::Rex(_) | Does::Fill(_) => false,
+        Does::Sort(_) | Does::Top(_) | Does::Bin(_) | Does::Convert(_) => false,
+        Does::Makemv(_) | Does::Nomv(_) | Does::Lookup(_) => false,
+        Does::Unread => !is_shown(of.name.as_str()),
+        Does::Dedup(dedup) => dedup.keys.is_empty(),
+        Does::Counts(counts) => {
+            of.name.as_str() == "streamstats" || !are_orderless(counts.items.as_slice())
+        }
+        _ => true,
+    }
+}
+
+#[verus_spec(r => ensures r == gives_order(*of))]
+fn gives(of: &Stage) -> bool {
+    match &of.does {
+        Does::Sort(_) | Does::Top(_) => true,
+        Does::Counts(_) => of.name.as_str() == "stats" || of.name.as_str() == "chart",
+        _ => false,
+    }
+}
+
+/// Whether a stage after the one at a place goes by the order of its rows.
+#[verus_spec(r =>
+    requires
+        i < of.stages@.len(),
+    ensures
+        r == order_read(*of, i as int),
+)]
+pub(super) fn is_order_read(of: &Pipeline, i: usize) -> bool {
+    if i >= of.stages.len() {
+        return false;
+    }
+    let mut j = i + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i < j <= of.stages@.len(),
+            forall|k: int| i < k < j ==> !reads_order(#[trigger] of.stages@[k]) && !gives_order(of.stages@[k]),
+        decreases of.stages@.len() - j,
+    ))]
+    while j < of.stages.len() {
+        if reads(&of.stages[j]) {
+            return true;
+        }
+        if gives(&of.stages[j]) {
+            proof! {
+                assert forall|m: int| i < m < of.stages@.len() && reads_order(#[trigger] of.stages@[m])
+                    implies exists|k: int| i < k < m && gives_order(#[trigger] of.stages@[k]) by {
+                    assert(gives_order(of.stages@[j as int]));
+                }
+            }
+            return false;
+        }
+        j += 1;
+    }
+    false
 }

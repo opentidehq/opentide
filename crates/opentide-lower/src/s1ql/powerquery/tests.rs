@@ -530,7 +530,8 @@ fn an_aggregate_that_is_not_read_is_a_box_under_its_name() {
 }
 
 /// A value too large to be written twice is a column of its own before the command: no
-/// box, and the value once.
+/// box, and the value once. The key of a `sort` is a column already, and what it reads
+/// stays in place: a list of one text is not ordered as that text.
 #[test]
 fn a_large_value_is_a_column_that_a_command_reads() {
     let large = "a + b + c";
@@ -538,7 +539,7 @@ fn a_large_value_is_a_column_that_a_command_reads() {
         (format!("| group n = average({large}) by y"), 1),
         (format!("| group n = sum({large}), m = max({large})"), 2),
         (format!("| top 3 max({large}) by y"), 1),
-        (format!("| sort {large}"), 1),
+        (format!("| sort {large}"), 0),
         (format!("| let n = overall_mean({large})"), 0),
         ("| group n = sum(a), m = max(b) by y".to_owned(), 0),
         ("| sort a, -b".to_owned(), 0),
@@ -559,6 +560,54 @@ fn a_large_value_is_a_column_that_a_command_reads() {
         assert!(!made.contains("\"box\":\"sort\""), "{query}: {made}");
         assert!(!made.contains("\"box\":\"average\""), "{query}: {made}");
     }
+}
+
+/// A name that begins with `$` is the module's own: a command that gives one to a column
+/// is a box, which writes over no column of the order.
+#[test]
+fn a_name_of_the_modules_own_is_a_box() {
+    assert_eq!(boxes("| sort a | let \"$sort0\" = b | limit 5"), ["let"]);
+}
+
+/// An order by `a.b` is kept also where a command sets `a`, under which `a.b` is read.
+#[test]
+fn an_order_is_kept_where_a_command_sets_what_it_is_read_under() {
+    let made = lowered("| group n = count() by a.b = x | let a = 1 | limit 5");
+    assert!(made.contains("\"order\":[{\"by\":{\"field\":\"$"), "{made}");
+}
+
+/// So is a `top` whose columns are not told apart, also from the `rank` that it gives.
+#[test]
+fn a_top_with_two_columns_of_one_name_is_a_box() {
+    for query in [
+        "| top 3 count() by rank = a",
+        "| top 3 count() by k = a, k = b",
+        "| top 3 count() by \"$k\" = a",
+    ] {
+        assert_eq!(boxes(query), ["top"], "{query}");
+    }
+    assert!(boxes("| top 3 count() by k = a").is_empty());
+}
+
+/// So is a `lookup` that gives two columns one name, or one of no name.
+#[test]
+fn a_lookup_with_two_columns_of_one_name_is_a_box() {
+    for query in [
+        "| lookup a = x, a = y from t by k",
+        "| lookup \"$a\" = x from t by k",
+    ] {
+        assert_eq!(boxes(query), ["lookup"], "{query}");
+    }
+    assert!(boxes("| lookup a = x, b = y from t by k").is_empty());
+}
+
+/// Of a `top`, only the score is an estimate: whether there is a text among its values
+/// is counted exactly.
+#[test]
+fn only_the_score_of_a_top_is_an_estimate() {
+    let made = lowered("| top 3 sum(x) by y");
+    assert!(made.contains("\"call\":\"type_of\""), "{made}");
+    assert_eq!(made.matches("\"estimate\"").count(), 1, "{made}");
 }
 
 /// `nolimit` raises the default limits also from inside a command that is a box.

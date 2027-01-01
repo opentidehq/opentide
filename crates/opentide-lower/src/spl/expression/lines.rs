@@ -105,7 +105,7 @@ pub(in crate::spl) fn as_one_text(of: &Val) -> Term {
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, lines(v)),
 )]
-fn in_lines(of: Term) -> Term {
+pub(in crate::spl) fn in_lines(of: Term) -> Term {
     let feed = Term::text("\n");
     proof_decl! { let ghost terms = seq![of, feed]; }
     let args = vec![of, feed];

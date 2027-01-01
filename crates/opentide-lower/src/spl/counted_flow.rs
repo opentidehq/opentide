@@ -18,6 +18,16 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::{lemma_numbers, numbers_of_kind, small_numbers};
+#[cfg(verus_keep_ghost)]
+use super::counted_said::{lemma_present_add, reads_shares};
+#[cfg(verus_keep_ghost)]
+use super::counted_sums::lemma_numbers_add;
+#[cfg(verus_keep_ghost)]
+use crate::told::repeated::{all_in, read_of as read_by};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::counted_amounts::{amounts_of, lemma_amounts};
 use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_lists::{
@@ -148,6 +158,23 @@ pub(in crate::spl) open spec fn reads_doubles(
             t,
             at,
             doubles(known.kind, meaning::field(on, name)),
+        )
+}
+
+/// Whether it reads the numbers that a percentile reads of the field.
+pub(in crate::spl) open spec fn reads_numbered(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    let known = known_of(cols_of(from), name);
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known, meaning::field(on, name)) ==> worth(
+            w,
+            t,
+            at,
+            numbers_of_kind(known.kind, meaning::field(on, name)),
         )
 }
 
@@ -353,6 +380,8 @@ pub(in crate::spl) proof fn lemma_all_kept<T>(items: Seq<T>, keep: spec_fn(T) ->
 pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Value {
     if is_raw(a.function) {
         v
+    } else if a.function is Percentile {
+        numbers_of_kind(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     } else if adds(a.function) {
         amounts_of(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     } else if by_time(a.function) {
@@ -430,6 +459,8 @@ pub(in crate::spl) open spec fn asks_read(
         0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Field(name)
             ==> terms[j] matches Source::Of(t) && if is_raw(asks[j].function) {
             reads_field(me, from, name, t)
+        } else if asks[j].function is Percentile {
+            reads_numbered(me, from, name, t)
         } else if adds(asks[j].function) {
             reads_numbers(me, from, name, t)
         } else if by_time(asks[j].function) {
@@ -1167,7 +1198,7 @@ proof fn lemma_share_gives(
     requires
         has_plans(w, names(me)),
         me.elements() == Map::<Text, Text>::empty(),
-        reads_numbers(me, from, name, t),
+        reads_numbered(me, from, name, t),
         says_term(t.formal(), x),
         is_row(ground(w), me.whole(), cols_of(from), there.row),
     ensures
@@ -1175,21 +1206,26 @@ proof fn lemma_share_gives(
             w,
             x,
             there,
-            amounts_of(
+            numbers_of_kind(
                 known_of(cols_of(from), name).kind,
                 field_of(asks_of(ground(w), me.whole()), cols_of(from), there.row, name),
             ),
         ),
 {
     hide(is_row);
-    hide(amounts_of);
+    hide(numbers_of_kind);
     hide(is_held);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let on = on_row(asks_of(g, of), cols, there.row);
     lemma_asked(me, from, w, there);
     assert(me.fits(from, on, w, there));
     lemma_field_held(g, of, cols, there.row, name);
-    assert(worth(w, t, there, amounts_of(known_of(cols, name).kind, meaning::field(on, name))));
+    assert(worth(
+        w,
+        t,
+        there,
+        numbers_of_kind(known_of(cols, name).kind, meaning::field(on, name)),
+    ));
 }
 
 /// The numbers that an aggregate reads of a row are Splunk's.
@@ -1237,6 +1273,159 @@ proof fn lemma_numbers_read(
     }
 }
 
+/// The numbers that a percentile reads of a row are those that Splunk's reads.
+#[verifier::spinoff_prover]
+proof fn lemma_shares_row(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    ask: Asked,
+    name: Text,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        ask.of == Of::Field(name),
+        !(known_of(cols, name).kind is Time),
+        cols.elements == Map::<Text, Text>::empty(),
+        forall|row: Record| #[trigger] good(row) ==> is_row(g, of, cols, row),
+        forall|row: Record| #[trigger]
+            value(row) == numbers_of_kind(
+                known_of(cols, name).kind,
+                field_of(asks_of(g, of), cols, row, name),
+            ),
+    ensures
+        reads_shares(asks_of(g, of), cols, ask, true, good, value),
+{
+    hide(is_row);
+    hide(numbers_of_kind);
+    hide(numbers_in);
+    hide(are_bare);
+    hide(are_unclocked);
+    hide(is_held);
+    hide(pieces);
+    hide(small_numbers);
+    let s = asks_of(g, of);
+    assert forall|row: Record| #[trigger] good(row) implies {
+        let read = opentide_semantics::function::present(pieces(true, value(row)));
+        let items = values_of(read_of(s, cols, row, ask.of));
+        &&& are_bare(read)
+        &&& are_unclocked(read)
+        &&& read.len() <= items.len()
+        &&& small_numbers(items) ==> numbers_in(read, false) == numbers_in(
+            items.filter(unblanked()),
+            false,
+        )
+    } by {
+        lemma_field_held(g, of, cols, row, name);
+        assert(read_of(s, cols, row, ask.of) == field_of(s, cols, row, name));
+        lemma_numbers(known_of(cols, name), field_of(s, cols, row, name));
+    }
+}
+
+/// The numbers of the rows of a percentile, one row after another.
+#[verifier::spinoff_prover]
+proof fn lemma_read_shares(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    table: Tuples,
+    members: Seq<int>,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        all_in(table, members, good),
+        reads_shares(s, cols, ask, each, good, value),
+    ensures
+        ({
+            let read = opentide_semantics::function::present(read_by(table, members, each, value));
+            let held = held_in(s, cols, rows_at(table, members), ask.of);
+            &&& are_bare(read)
+            &&& are_unclocked(read)
+            &&& read.len() <= held.len()
+            &&& small_numbers(held) ==> numbers_in(read, false) == numbers_in(
+                held.filter(unblanked()),
+                false,
+            )
+        }),
+    decreases members.len(),
+{
+    hide(super::counted_sums::is_bare);
+    hide(opentide_semantics::number::clocked);
+    hide(meaning::stages::statistics::amount);
+    hide(numbers_in);
+    hide(unblanked);
+    if members.len() == 0 {
+        assert(read_by(table, members, each, value) =~= Seq::empty()) by {
+            reveal(read_by);
+        }
+        reveal(Seq::filter);
+        assert(rows_at(table, members) =~= Seq::empty());
+        let held = held_in(s, cols, rows_at(table, members), ask.of);
+        assert(held =~= Seq::empty());
+        assert(held.filter(unblanked()) =~= Seq::empty());
+        assert(opentide_semantics::function::present(read_by(table, members, each, value))
+            =~= Seq::empty());
+    } else {
+        let front = members.drop_last();
+        assert(all_in(table, front, good)) by {
+            assert forall|k: int| 0 <= k < front.len() implies 0 <= #[trigger] front[k]
+                < table.len() by {
+                assert(front[k] == members[k]);
+            }
+        }
+        lemma_read_shares(s, cols, ask, each, table, front, good, value);
+        let rows = rows_at(table, members);
+        assert(rows.drop_last() =~= rows_at(table, front));
+        let row = table[members.last()].row;
+        assert(rows.last() == row);
+        assert(0 <= members[members.len() - 1] < table.len());
+        assert(good(row));
+        lemma_present_add(read_by(table, front, each, value), pieces(each, value(row)));
+        let (a, b) = (
+            opentide_semantics::function::present(read_by(table, front, each, value)),
+            opentide_semantics::function::present(pieces(each, value(row))),
+        );
+        assert forall|i: int| 0 <= i < (a + b).len() implies super::counted_sums::is_bare(
+            #[trigger] (a + b)[i],
+        ) && !opentide_semantics::number::clocked(one((a + b)[i])) by {
+            if i < a.len() {
+                assert((a + b)[i] == a[i]);
+            } else {
+                assert((a + b)[i] == b[i - a.len()]);
+            }
+        }
+        let before = held_in(s, cols, rows_at(table, front), ask.of);
+        let mine = values_of(read_of(s, cols, row, ask.of));
+        let held = held_in(s, cols, rows, ask.of);
+        assert(held =~= before + mine);
+        assert(read_by(table, members, each, value) =~= read_by(table, front, each, value) + pieces(
+            each,
+            value(row),
+        ));
+        if small_numbers(held) {
+            assert(small_numbers(before) && small_numbers(mine)) by {
+                assert forall|i: int| 0 <= i < before.len() implies (
+                #[trigger] meaning::stages::statistics::amount(before[i]) matches Some(
+                    Value::Int(n),
+                ) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+                    assert(held[i] == before[i]);
+                }
+                assert forall|i: int| 0 <= i < mine.len() implies (
+                #[trigger] meaning::stages::statistics::amount(mine[i]) matches Some(Value::Int(n))
+                    ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+                    assert(held[before.len() + i] == mine[i]);
+                }
+            }
+            Seq::filter_distributes_over_add(before, mine, unblanked());
+            lemma_numbers_add(a, b);
+            lemma_numbers_add(before.filter(unblanked()), mine.filter(unblanked()));
+        }
+    }
+}
+
 /// What is said of a percentile, from its value.
 #[verifier::spinoff_prover]
 proof fn lemma_share_told(
@@ -1265,9 +1454,11 @@ proof fn lemma_share_told(
     let held = held_in(s, cols, rows_at(table, members), ask.of);
     assert(opentide_semantics::value::one(v) == v);
     if few_enough(held) {
-        assert(numbers_in(held, false).len() <= held.len()) by {
+        let kept = held.filter(unblanked());
+        assert(numbers_in(kept, false).len() <= held.len()) by {
             reveal(numbers_in);
-            lemma_fewer(held, |x: Value| meaning::stages::statistics::amount(x) is Some);
+            lemma_fewer(held, unblanked());
+            lemma_fewer(kept, |x: Value| meaning::stages::statistics::amount(x) is Some);
         }
     }
 }
@@ -1332,14 +1523,15 @@ proof fn lemma_share_so(
     hide(is_row);
     hide(as_share);
     hide(numbers_in);
-    hide(amounts_of);
-    hide(reads_numbers);
+    hide(numbers_of_kind);
+    hide(reads_numbered);
+    hide(small_numbers);
     hide(super::counted_sums::is_bare);
     hide(opentide_semantics::number::clocked);
     hide(share_given);
     hide(turned_told);
     hide(held_in);
-    hide(reads_amounts);
+    hide(reads_shares);
     hide(opentide_semantics::aggregate::aggregate);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
@@ -1348,15 +1540,15 @@ proof fn lemma_share_so(
     let t = terms[j]->Of_0;
     let x = a.of->0;
     let known = known_of(cols, name);
-    let value = |row: Record| amounts_of(known.kind, read_of(s, cols, row, ask.of));
-    assert(reads_numbers(me, from, name, t));
-    lemma_numbers_read(g, of, cols, ask, name, good, value);
+    let value = |row: Record| numbers_of_kind(known.kind, read_of(s, cols, row, ask.of));
+    assert(reads_numbered(me, from, name, t));
+    lemma_shares_row(g, of, cols, ask, name, good, value);
     assert forall|there: Scope|
         #![trigger within(there, here)]
         within(there, here) && good(there.row) implies gives(w, x, there, value(there.row)) by {
         lemma_share_gives(me, from, w, there, name, t, x);
     }
-    lemma_read_amounts(s, cols, ask, a.each, table, members, good, value);
+    lemma_read_shares(s, cols, ask, a.each, table, members, good, value);
     let rows = rows_at(table, members);
     let held = held_in(s, cols, rows, ask.of);
     lemma_estimates(me, w);

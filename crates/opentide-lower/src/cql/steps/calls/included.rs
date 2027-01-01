@@ -454,7 +454,7 @@ proof fn lemma_none_row(
     lemma_cleared_values(w, names, s, present, span, fields, inc, r0);
     let to = fields_to(inc);
     assert(columns_of(to) =~= inc) by {
-        assert forall|i: int| 0 <= i < inc.len() implies column_of(inc[i]) == inc[i] by {
+        assert forall|i: int| 0 <= i < inc.len() implies column_of(#[trigger] inc[i]) == inc[i] by {
             assert(plain_name(inc[i]));
             lemma_own_column(inc[i]);
         }
@@ -663,7 +663,7 @@ proof fn lemma_one_row(
     lemma_values(w, names, s, present, span, refs, j, n, t, fields, columns, inc, r0, ra);
     let to = fields_to(inc);
     assert(columns_of(to) =~= inc) by {
-        assert forall|i: int| 0 <= i < inc.len() implies column_of(inc[i]) == inc[i] by {
+        assert forall|i: int| 0 <= i < inc.len() implies column_of(#[trigger] inc[i]) == inc[i] by {
             assert(plain_name(inc[i]));
             lemma_own_column(inc[i]);
         }
@@ -3287,8 +3287,9 @@ proof fn lemma_nodes(
     lemma_drops(b_drop, b_set, gone, p);
     let names_gone = gone.map_values(|n: String| n@);
     assert(names_gone =~= seq!["$matches"@] + helds(inc.len())) by {
-        assert forall|i: int| 0 <= i < names_gone.len() implies names_gone[i] == (seq!["$matches"@]
-            + helds(inc.len()))[i] by {
+        assert forall|i: int| 0 <= i < names_gone.len() implies #[trigger] names_gone[i] == (seq![
+            "$matches"@,
+        ] + helds(inc.len()))[i] by {
             if i > 0 {
                 assert(gone[(i - 1) + 1]@ == held(i - 1));
             }
@@ -3303,8 +3304,9 @@ proof fn lemma_nodes(
     assert(says_plan(b_clear, clear));
     lemma_drops(b_clear, input, cleared_, clear);
     assert(cleared_.map_values(|n: String| n@) =~= seq!["$matches"@] + helds(inc.len())) by {
-        assert forall|i: int| 0 <= i < cleared_.len() implies cleared_[i]@ == (seq!["$matches"@]
-            + helds(inc.len()))[i] by {
+        assert forall|i: int| 0 <= i < cleared_.len() implies cleared_[i]@ == #[trigger] (seq![
+            "$matches"@,
+        ] + helds(inc.len()))[i] by {
             if i > 0 {
                 assert(cleared_[(i - 1) + 1]@ == held(i - 1));
             }
@@ -3396,7 +3398,7 @@ fn held_name(i: usize) -> String {
     ensures
         r ==> forall|k: int| 0 <= k < of@.len() ==> (#[trigger] of@[k])@.len() > 0,
 )]
-fn all_named(of: &[String]) -> bool {
+pub(super) fn all_named(of: &[String]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -3736,7 +3738,7 @@ impl Lowerer<'_> {
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn keys_of(
+    pub(super) fn keys_of(
         &mut self,
         fields: &[String],
         columns: &[String],
@@ -3797,7 +3799,7 @@ impl Lowerer<'_> {
                 }),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn kept_keys(
+    pub(super) fn kept_keys(
         &self,
         main: Plan,
         params: Vec<(String, Term)>,
@@ -3828,6 +3830,42 @@ impl Lowerer<'_> {
             }
         }
         applied
+    }
+
+    /// The test that every key's column holds what was passed in for it.
+    #[verus_spec(r =>
+        with Ghost(columns): Ghost<Seq<Text>>,
+        requires
+            tests@.len() == columns.len() > 0,
+            forall|i: int|
+                0 <= i < tests@.len() ==> keys_alike(#[trigger] tests@[i], param(i), columns[i]),
+        ensures
+            keys_all(r, columns),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn all_keys(&self, tests: Vec<Predicate>, at: ByteSpan) -> Predicate {
+        let mut tests = tests;
+        proof_decl! { let ghost all = tests@; }
+        if tests.len() == 1 {
+            let one_ = tests.remove(0);
+            proof! {
+                assert(one_ == all[0]);
+                lemma_one_key(one_, columns);
+            }
+            one_
+        } else {
+            let made = Predicate::all(tests);
+            proof_decl! { let ghost made_said = made; }
+            let test = placed::put(&self.s, made, at);
+            proof! {
+                assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies (
+                p matches means::Predicate::All(ps) && crate::made::each_says(all, ps)) by {
+                    assert(says(made_said.formal(), p));
+                }
+                lemma_every_key(test, all, columns);
+            }
+            test
+        }
     }
 
     /// The nodes of the step, behind a plan.
@@ -3899,33 +3937,15 @@ impl Lowerer<'_> {
         let main = placed::plan(&self.s, main, at);
         proof_decl! { let ghost j_clear = main.formal(); }
 
-        let (params, mut tests) = self.keys_of(of.field, of.column, &flow.cols, at);
+        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, at);
         proof_decl! {
             let ghost (fields, columns) = (texts_of(of.field@), texts_of(of.column@));
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
             let ghost all = tests@;
         }
-        let test = if tests.len() == 1 {
-            let one_ = tests.remove(0);
-            proof! {
-                assert(one_ == all[0]);
-                lemma_one_key(one_, columns);
-            }
-            one_
-        } else {
-            let made = Predicate::all(tests);
-            proof_decl! { let ghost made_said = made; }
-            let test = placed::put(&self.s, made, at);
-            proof! {
-                assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies (
-                p matches means::Predicate::All(ps) && crate::made::each_says(all, ps)) by {
-                    assert(says(made_said.formal(), p));
-                }
-                lemma_every_key(test, all, columns);
-            }
-            test
-        };
+        proof_with! { Ghost(columns) }
+        let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
         let inner = self.one_counted_of(of.file, of.column, of.include, test, at, of.stated);
         proof_decl! { let ghost taken_ = inner.formal(); }
