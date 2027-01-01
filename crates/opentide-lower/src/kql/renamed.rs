@@ -385,6 +385,7 @@ proof fn lemma_made_row(row: Record, of: Pairs)
 }
 
 /// The columns that the meaning sets over others.
+#[verifier::spinoff_prover]
 proof fn lemma_put_renamed(row: Record, into: Record, of: Pairs, n: nat)
     requires
         n <= of.len(),
@@ -423,6 +424,7 @@ proof fn lemma_put_renamed(row: Record, into: Record, of: Pairs, n: nat)
             if i < m {
                 assert(of[i].0@ != of[m as int].0@);
                 assert(as_map(before).contains_key(of[i].0@));
+                assert(as_map(before)[of[i].0@] == column(Value::Map(row), of[i].1@));
             }
         }
         assert forall|c: Text| (forall|i: int| 0 <= i < n ==> (#[trigger] of[i]).0@ != c) implies (
@@ -430,7 +432,9 @@ proof fn lemma_put_renamed(row: Record, into: Record, of: Pairs, n: nat)
             after,
         )[c] == as_map(into)[c] by {
             assert(of[m as int].0@ != c);
+            assert(forall|i: int| 0 <= i < m ==> (#[trigger] of[i]).0@ != c);
             assert(as_map(before).contains_key(c) == as_map(into).contains_key(c));
+            assert(as_map(before)[c] == as_map(into)[c]);
         }
     }
 }
@@ -600,7 +604,7 @@ proof fn lemma_mapped_row(
 }
 
 /// Values that are all there are what they come to.
-proof fn lemma_all_there(vs: Seq<Fate<Value>>, values: Seq<Value>)
+pub(in crate::kql) proof fn lemma_all_there(vs: Seq<Fate<Value>>, values: Seq<Value>)
     requires
         vs.len() == values.len(),
         forall|i: int| 0 <= i < vs.len() ==> #[trigger] vs[i] == Ok::<Value, Stop>(values[i]),
@@ -716,6 +720,7 @@ pub(in crate::kql) open spec fn is_renamed(from: Table, to: Table, of: Pairs) ->
     &&& to.open == from.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& exists|set: Seq<(String, Term)>, drop: Seq<String>|
         #![trigger sets_names(set, of), goes(drop, of)]
         sets_names(set, of) && goes(drop, of) && is_node(

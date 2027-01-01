@@ -33,9 +33,11 @@ use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{date, day_number};
+use opentide_semantics::text::{date, day_number, fold};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Text, Value, key, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Kind, Line, Part, Query, Window, WindowKind};
 use vstd::prelude::*;
@@ -406,11 +408,25 @@ pub open spec fn spans(ctx: Ctx) -> Seq<Option<Span>> {
     }
 }
 
-/// The rows of a variable that a window keeps: those that meet it, and those without a time.
+/// Whether a row is of a detection that a window is anchored to. Its window starts or ends at the
+/// time of the detection, which may be after all of the detection's own time window.
+pub open spec fn is_own_pivot(ctx: Ctx, span: Span, var: Text, row: Source) -> bool {
+    source_of(ctx, var) is Detections && match window_of(ctx.query) {
+        Some(window) => match window.kind {
+            WindowKind::After(pivot) => var == pivot@ && row.time == Some(span.start),
+            WindowKind::Before(pivot) => var == pivot@ && row.time == Some(span.end),
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// The rows of a variable that a window keeps: those that meet it, those without a time, and the
+/// detection that it is anchored to.
 pub open spec fn keeps(ctx: Ctx, span: Option<Span>) -> spec_fn(Text, Source) -> bool {
     |var: Text, row: Source|
         match (span, during(ctx, var, row)) {
-            (Some(s), Some(at)) => meets(s, at.0, at.1),
+            (Some(s), Some(at)) => meets(s, at.0, at.1) || is_own_pivot(ctx, s, var, row),
             _ => true,
         }
 }
@@ -445,11 +461,16 @@ pub open spec fn has_pivot(ctx: Ctx, g: Group) -> bool {
     }
 }
 
-/// Whether `options` has `allow_zero_values = true`.
+/// Whether `options` has `allow_zero_values = true`: "The valid values for `allow_zero_values`
+/// option are true and false (default)" (options syntax), and "Keywords are not case-sensitive"
+/// (expressions), so `TRUE` is that value too. A text in quotes is none of the two.
 pub open spec fn allows_zero(query: Query) -> bool {
     exists|i: int|
         0 <= i < query.options@.len() && (#[trigger] query.options@[i]).name@
-            == "allow_zero_values"@ && (query.options@[i].value matches Some(v) && v.1@ == "true"@)
+            == "allow_zero_values"@ && (query.options@[i].value matches Some(v) && fold(
+            Case::Ascii,
+            v.1@,
+        ) == "true"@)
 }
 
 /// Whether a placeholder is assigned what a function gives.

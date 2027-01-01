@@ -550,4 +550,106 @@ mod tests {
             r#"{"name":"a","source":"rule","owner":"soc","expires":null,"outcome":"unknown","alerts_removed":null,"at_least":false,"estimated":false,"cause":"why"}"#
         );
     }
+
+    /// A sample on one side alone is a doubt, whichever side it is.
+    #[test]
+    fn a_sample_on_one_side_alone_is_a_doubt() {
+        let whole = measured(&[1, 0, 2]);
+        let range = Range {
+            low: 0.0,
+            high: 1.0,
+        };
+        let interval = Measurement {
+            interval: Some(SampleInterval {
+                daily_mean: range,
+                daily_peak: range,
+            }),
+            ..measured(&[1, 0, 2])
+        };
+        let mut noted = measured(&[1, 0, 2]);
+        noted.notes.push(Note::Sampled);
+        for sampled in [&interval, &noted] {
+            for (with, without) in [(sampled, &whole), (&whole, sampled)] {
+                let found = of(with, without);
+                assert_eq!(
+                    found.cause.as_deref(),
+                    Some("only a sample of the runs was measured")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fewer_alerts_without_it_are_not_a_cut_read() {
+        let found = of(&measured(&[1, 1, 1]), &measured(&[1, 0, 0]));
+        assert_eq!(
+            found.cause.as_deref(),
+            Some("the rule raises more alerts with it than without it")
+        );
+    }
+
+    /// An entry is turned off by its source and its name together.
+    #[test]
+    fn only_the_named_entries_of_exclusions_toml_are_turned_off() {
+        let text = ["scanner", "backup"]
+            .map(|name| {
+                format!(
+                    "[[exclusions]]\nname = \"{name}\"\nreason = \"r\"\nowner = \"soc\"\n\
+                     expires = 2999-01-01\n[exclusions.conditions]\nflags = [\"x\"]\n\
+                     [[exclusions.match.microsoft_defender]]\nfield = \"Image\"\nis = \"a\"\n"
+                )
+            })
+            .concat();
+        let file = opentide_schema::configuration::exclusions::read_layers([("e", &*text)]);
+        assert_eq!(file.fault(), None);
+        let enabled = |entries: &[Entry]| {
+            turned_off_in_file(&file, entries)
+                .entries
+                .iter()
+                .map(|one| (one.name.clone(), one.enabled))
+                .collect::<Vec<_>>()
+        };
+        let workspace = |name: &str| Entry {
+            source: "workspace".into(),
+            ..entry(name)
+        };
+        assert_eq!(
+            enabled(&[workspace("backup")]),
+            [("scanner".to_owned(), true), ("backup".to_owned(), false)]
+        );
+        // A rule's own entry of the same name is another one.
+        assert_eq!(
+            enabled(&[entry("backup"), workspace("absent")]),
+            [("scanner".to_owned(), true), ("backup".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn the_applied_entries_are_those_compiled_into_the_rule() {
+        let document = opentide_schema::node::load(
+            "name: One\n\
+             configurations:\n  sentinel:\n    exclusions:\n\
+             \x20   - {name: live, reason: r, owner: soc, expires: 2999-01-01, match: [{field: Image, is: a1}]}\n\
+             \x20   - {name: off, reason: r, owner: soc, enabled: false, match: [{field: Image, is: a2}]}\n\
+             \x20   - {name: old, reason: r, owner: soc, expires: 2000-01-01, match: [{field: Image, is: a3}]}\n",
+        )
+        .unwrap();
+        let rule = Rule::new(document.root_node().unwrap(), None);
+        let found = applied(
+            &rule,
+            opentide_schema::platforms::PlatformId::Sentinel,
+            "main",
+            jiff::civil::date(2026, 12, 4),
+            &WorkspaceExclusions::default(),
+        );
+        assert_eq!(
+            found,
+            [Entry {
+                name: "live".into(),
+                source: "rule".into(),
+                owner: "soc".into(),
+                expires: Some("2999-01-01".into()),
+            }]
+        );
+    }
 }

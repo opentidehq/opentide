@@ -117,7 +117,7 @@ pub(super) open spec fn told_sum(of: Sum, w: World, at: Scope, m: Meant) -> bool
         w,
         at,
         number_of(m),
-    ) && told_val(text, w, at, text_of(m))
+    ) && told_val(text, w, at, text_of(m)) && !(m.v is Ip)
 }
 
 /// What is known of the parts of a sum: a number and a text, and neither of times.
@@ -1434,6 +1434,7 @@ spec fn told_split(
     &&& told_val(sum, w, at, number_of(a))
     &&& told_val(texts, w, at, text_of(a))
     &&& told_val(right, w, at, b)
+    &&& !(a.v is Ip)
 }
 
 /// Such a value is a number, a text or nothing.

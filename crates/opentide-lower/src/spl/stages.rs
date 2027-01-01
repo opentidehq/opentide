@@ -1,11 +1,20 @@
 //! The commands.
 
+use super::assigned::all_whole;
+#[cfg(verus_keep_ghost)]
+use super::assigned::{
+    evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
+};
 use super::columns::Columns;
-use super::expression::{groups, is, macro_box, matches, swapped};
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
-use super::read::{flag, quoted, unescaped};
-use super::statistics::glob;
-use super::table::{Clock, Column, Kind, Running, Table, full, number, own, whole};
+use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
+#[cfg(verus_keep_ghost)]
+use super::flows::cols_of;
+use super::pins::put;
+use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Word, WordKind};
+use super::read::{flag, unescaped};
+#[cfg(verus_keep_ghost)]
+use super::staged::{lemma_where, stage_said, told_stage};
+use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, plan};
 use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
@@ -14,6 +23,7 @@ use crate::profile::Lowers;
 use crate::words::{
     As, BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
 };
+use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
@@ -44,14 +54,166 @@ const WRITES: [&str; 7] = [
     "sendemail",
 ];
 
+#[verus_verify]
 impl Lowering<'_> {
     /// One stage over the rows before it.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            stage_said(*old(self), table, *final(self), r.table, *of, first),
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
+        let done = match &of.does {
+            Does::Search(Some(search)) if !first => {
+                Ok(super::searched::searched(self, search, table))
+            }
+            Does::Where(_) => self.where_stage(of, table),
+            Does::Eval(_) => self.eval_stage(of, table),
+            Does::Columns(_) => match super::kept::kept(of, table) {
+                Ok(made) => return made,
+                Err(table) => Err(table),
+            },
+            Does::Fill(Some(names)) => super::filled::filled(of, names.as_slice(), table),
+            Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
+            Does::Regex(Some(what)) => super::regexed::regexed(self, what, table),
+            Does::Rex(Some(inside)) => {
+                super::extracted::extracted(self, of, inside.as_str(), table)
+            }
+            _ => Err(table),
+        };
+        match done {
+            Ok(table) => Made {
+                table,
+                left_out: None,
+            },
+            Err(table) => self.other_stage(of, table, first),
+        }
+    }
+
+    /// `where`: the rows for which its condition is true. Without a condition the table is as it
+    /// was.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Err(from) => !(of.does matches Does::Where(_) && told_stage(cols_of(table), *of)),
+            },
+    )]
+    fn where_stage(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Where(Some(test)) = &of.does else {
+            return Err(table);
+        };
+        proof_decl! { let ghost from = table; }
+        proof_decl! { let ghost c = *test; }
+        let test = self.test(test, &table);
+        proof_decl! { let ghost told = test; }
+        let to = table.filtered(test);
+        proof! {
+            assert forall|first: bool| stage_said(*old(self), from, *self, to, *of, first) by {
+                lemma_where(*old(self), from, *self, to, *of, first, c, told);
+            }
+        }
+        Ok(to)
+    }
+
+    /// `eval`: each assignment writes one column, and reads what those before it wrote.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Err(from) => !(of.does matches Does::Eval(_) && told_stage(cols_of(table), *of)),
+            },
+    )]
+    fn eval_stage(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Eval(Some(all)) = &of.does else {
+            return Err(table);
+        };
+        if !all_whole(all.as_slice()) {
+            return Err(table);
+        }
+        proof_decl! { let ghost (was, from, parts) = (*self, table, all@); }
+        proof! { lemma_evaluated_none(*self, table, parts); }
+        let mut table = table;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= all@.len(),
+                all@ == parts,
+                all@.len() > 0,
+                forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).value is Some,
+                evaluated(was, from, *self, table, parts, i as nat),
+            decreases all@.len() - i,
+        ))]
+        while i < all.len() {
+            let one = &all[i];
+            let Some(of) = &one.value else {
+                return Err(table);
+            };
+            proof_decl! { let ghost (me, before) = (*self, table); }
+            let made = self.value(of, &table);
+            proof_decl! { let ghost told = made; }
+            let column = Column {
+                kind: made.kind,
+                list: made.list,
+                evaluated: true,
+            };
+            proof_decl! { let ghost column_said = column; }
+            table = put(table, &one.name, made.term, column);
+            proof! {
+                lemma_evaluated_more(
+                    was, from, me, before, *self, table, parts, i as nat, told, column_said,
+                );
+            }
+            i += 1;
+            if i < all.len() {
+                // The last map is the stage's.
+                proof_decl! { let ghost (me, bare) = (*self, table); }
+                let placed = Table {
+                    plan: table.plan.at(one.at.span, &one.at.via),
+                    columns: table.columns,
+                    closed: table.closed,
+                    clock: table.clock,
+                    arrival: table.arrival,
+                    order: table.order,
+                    listed: table.listed,
+                };
+                proof_decl! { let ghost at = placed; }
+                table = Table {
+                    plan: self.session.eased(placed.plan),
+                    columns: placed.columns,
+                    closed: placed.closed,
+                    clock: placed.clock,
+                    arrival: placed.arrival,
+                    order: placed.order,
+                    listed: placed.listed,
+                };
+                proof! {
+                    lemma_evaluated_eased(was, from, me, bare, at, *self, table, parts, i as nat);
+                }
+            }
+        }
+        proof! {
+            assert forall|first: bool| stage_said(was, from, *self, table, *of, first) by {
+                lemma_eval(was, from, *self, table, *of, first, parts);
+            }
+        }
+        Ok(table)
+    }
+
+    /// A stage of a kind of which nothing is promised.
+    // unproved(pending #5244)
+    #[verus_verify(external_body)]
+    fn other_stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let name = of.name.as_str();
         match &of.does {
             Does::Search(search) => {
-                return self.search_stage(search.as_ref(), table, first).into();
+                // Every other one that is not the first is lowered by now.
+                return match search {
+                    Some(search) => self.events(search),
+                    None if first => Table::events(plan(&["events".to_owned()]))
+                        .filtered(Predicate::literal(Truth::True)),
+                    None => table.filtered(Predicate::literal(Truth::True)),
+                }
+                .into();
             }
             Does::Macro(called) => {
                 let of = macro_box(called, Vec::new());
@@ -68,10 +230,7 @@ impl Lowering<'_> {
                     left_out: Some("it changes how the results are shown or run, and no alert"),
                 };
             }
-            // What `regex` tests is written as an option is.
-            Some(Lowers::Code(_))
-                if name == "regex" || WRITES.contains(&name) || self.options_known(name, of) =>
-            {
+            Some(Lowers::Code(_)) if WRITES.contains(&name) || self.options_known(name, of) => {
                 match self.coded_stage(name, of, table, first) {
                     Ok(made) => return made,
                     Err(table) => return self.box_stage(name, of, table, first).into(),
@@ -81,7 +240,9 @@ impl Lowering<'_> {
         }
         self.box_stage(name, of, table, first).into()
     }
+}
 
+impl Lowering<'_> {
     /// Whether the profile has every option a stage writes, as one the code
     /// reads or one that changes nothing.
     // unproved(pending #5244)
@@ -189,23 +350,12 @@ impl Lowering<'_> {
 
     /// The events, which `index=` and the other terms narrow.
     // unproved(pending #5244)
-    fn search_stage(&mut self, search: Option<&Search>, table: Table, first: bool) -> Table {
-        let table = if first {
-            Table::events(plan(&["events".to_owned()]))
-        } else {
-            table
-        };
-        let Some(search) = search else {
-            return table.with(|plan| plan.filter(Predicate::literal(Truth::True)));
-        };
-        self.loose = !first;
+    fn events(&mut self, search: &Search) -> Table {
+        let table = Table::events(plan(&["events".to_owned()]));
+        self.loose = false;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let table = if first {
-            self.window(table, search, false)
-        } else {
-            table
-        };
+        let table = self.window(table, search, false);
         self.timed.clear();
         table.with(|plan| plan.filter(test))
     }
@@ -221,14 +371,6 @@ impl Lowering<'_> {
     ) -> Result<Made, Table> {
         let option = |name: &str| option(of, name);
         let made = match name {
-            "where" => {
-                let Does::Where(Some(test)) = &of.does else {
-                    return Err(table);
-                };
-                let test = self.test(test, &table);
-                table.with(|plan| plan.filter(test))
-            }
-            "eval" => self.eval(of, table)?,
             "stats" | "chart" if first => return Err(table),
             "stats" | "chart" => self.stats(of, table)?,
             "eventstats" => self.eventstats(of, table)?,
@@ -238,9 +380,7 @@ impl Lowering<'_> {
             "tstats" if !first => return Err(table),
             "tstats" => self.tstats(of, table)?,
             "bin" | "bucket" | "discretize" => self.bin(of, table)?,
-            "table" | "fields" => return self.columns(name == "table", of, table),
             "rename" => self.rename(of, table)?,
-            "regex" => self.regex(of, table)?,
             "rex" | "erex" => self.rex(of, table)?,
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
@@ -375,158 +515,14 @@ impl Lowering<'_> {
     }
 
     // unproved(pending #5244)
-    fn eval(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Eval(Some(all)) = &of.does else {
-            return Err(table);
-        };
-        if all.is_empty()
-            || all.iter().any(|a| a.minus)
-            // `eval "a{f}"=1` sets the field that `a` and the value of `f` name.
-            || all.iter().any(|a| a.name.contains('{'))
-        {
-            return Err(table);
-        }
-        let mut table = table;
-        let last = all.len() - 1;
-        for (i, one) in all.iter().enumerate() {
-            let Some(value) = &one.value else {
-                return Err(table);
-            };
-            let made = self.value(value, &table);
-            let column = Column {
-                kind: made.kind,
-                list: made.list,
-                evaluated: true,
-            };
-            table = put(table, &one.name, made.term, column);
-            if i < last {
-                // The last map is the stage's.
-                table.plan = self.session.eased(table.plan.at(one.at.span, &one.at.via));
-            }
-        }
-        Ok(table)
-    }
-
-    // unproved(pending #5244)
-    fn columns(&mut self, only: bool, of: &Stage, table: Table) -> Result<Made, Table> {
-        let Does::Columns(columns) = &of.does else {
-            return Err(table);
-        };
-        let Some(names) = &columns.names else {
-            return Err(table);
-        };
-        let drops = !only && columns.minus;
-        let all = names.iter().any(|n| n == "*");
-        if all && !drops {
-            return Ok(Made {
-                table,
-                left_out: Some("`*` keeps every column"),
-            });
-        }
-        if names.is_empty() || names.iter().any(String::is_empty) {
-            return Err(table);
-        }
-        let mut chosen: Vec<String> = Vec::new();
-        for name in names {
-            if name.contains('*') {
-                if !table.closed {
-                    // What `_*` hides is Splunk's own, and no result has it.
-                    if drops && name == "_*" {
-                        chosen.extend(["_raw", "_time", "_indextime"].map(str::to_owned));
-                        continue;
-                    }
-                    return Err(table);
-                }
-                chosen.extend(
-                    table
-                        .columns
-                        .names()
-                        .iter()
-                        .filter(|c| glob(c, name))
-                        .cloned(),
-                );
-            } else {
-                chosen.push(name.clone());
-            }
-        }
-        let mut table = table;
-        if drops {
-            table = pinned(table, |read| chosen.iter().any(|n| own(n) == read));
-            for name in &chosen {
-                table.unset(name);
-            }
-            return Ok(table
-                .with(|plan| plan.without(chosen.iter().map(|n| own(n)).collect()))
-                .into());
-        }
-        if !only {
-            // `fields` leaves the two that every event has.
-            for name in ["_time", "_raw"] {
-                if table.may_have(name) && !chosen.iter().any(|c| c == name) {
-                    chosen.push(name.to_owned());
-                }
-            }
-        }
-        Ok(self.project(chosen, only, table).into())
-    }
-
-    /// The rows with these columns alone.
-    // unproved(pending #5244)
-    pub(super) fn project(&mut self, chosen: Vec<String>, closes: bool, table: Table) -> Table {
-        let table = pinned(table, |read| {
-            !read.starts_with('$') && !chosen.iter().any(|n| own(n) == read)
-        });
-        let mut columns = Columns::new();
-        let mut set = Vec::new();
-        let mut keep = Vec::new();
-        for name in chosen {
-            if !table.may_have(&name) || columns.contains_key(&name) {
-                continue;
-            }
-            columns.insert(&name, table.column(&name));
-            let own_time = name == "_time" && table.clock == Clock::Own;
-            if own_time && !closes {
-                columns.remove(&name);
-                continue;
-            }
-            if own_time || name == "_indextime" && !table.columns.contains_key(&name) {
-                set.push((name.clone(), table.read(&name)));
-            } else {
-                keep.push(own(&name));
-            }
-        }
-        let mut kept = keep.clone();
-        kept.extend(self.of_the_module(&table));
-        let after = table.plan.project(set, kept);
-        let mut after = Table::of(after, columns, table.order);
-        if !closes && table.clock == Clock::Own {
-            after.clock = Clock::Own;
-        }
-        after
-    }
-
-    /// The module's own columns that a projection must leave, since a later
-    /// stage goes by them.
-    // unproved(pending #5244)
-    fn of_the_module(&self, table: &Table) -> Vec<String> {
-        let mut own = Vec::new();
-        if table.clock == Clock::Own {
-            own.push("$time".to_owned());
-        }
-        if let Running::By(keys) = &table.order {
-            for (term, _) in keys {
-                fields_of(term.draft(), &mut own);
-            }
-        }
-        own.sort();
-        own.dedup();
-        own
-    }
-
-    // unproved(pending #5244)
     fn rename(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Rename(Some(pairs)) = &of.does else {
             return Err(table);
+        };
+        let table = if pairs.iter().any(|(old, _)| old.contains('*')) {
+            table.all_known()
+        } else {
+            table
         };
         let mut all: Vec<(String, String)> = Vec::new();
         for (old, new) in pairs.iter().cloned() {
@@ -560,169 +556,62 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.at(of.at.span, &of.at.via)))
     }
 
-    // unproved(pending #5244)
-    fn regex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Regex(Some(part)) = &of.does else {
-            return Err(table);
-        };
-        let (field, not, pattern) = match part {
-            Tested::Text(written) => ("_raw".to_owned(), false, written.as_str()),
-            Tested::Compared(written) => {
-                let Some((name, rest)) = written.split_once('=') else {
-                    return Err(table);
-                };
-                // Splunk splits at the first `=` even inside the name's quotes, and no row
-                // passes: not modelled.
-                if name.matches('"').count() % 2 == 1 {
-                    return Err(table);
-                }
-                let not = name.ends_with('!');
-                let name = name.trim_end_matches('!').trim();
-                let name = quoted(name).map_or(name, |(inside, _)| inside);
-                (name.to_owned(), not, rest.trim())
-            }
-        };
-        let Some((pattern, _)) = quoted(pattern) else {
-            return Err(table);
-        };
-        let of = self.field(&field, &table).plain();
-        let test = matches(of, &unescaped(pattern));
-        let test = if not {
-            // A row without the field stays.
-            test.negated().with("missing", true)
-        } else {
-            test
-        };
-        Ok(table.with(|plan| plan.filter(test)))
-    }
-
-    // unproved(pending #5244)
+    /// `rex mode=sed`.
+    // unproved(pending #5244): what `replace` gives is not proved (`expression/texts.rs`).
     fn rex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let option = |name: &str| option(of, name);
-        let field = option("field").unwrap_or("_raw").to_owned();
         let Does::Rex(Some(inside)) = &of.does else {
             return Err(table);
         };
+        if option(of, "mode") != Some("sed") || option(of, "max_match").is_some() {
+            return Err(table);
+        }
+        // Splunk reads its backslashes before `sed` does.
+        let Some((regex, new, first)) = sed(&unescaped(inside)) else {
+            return Err(table);
+        };
+        if !first && !goes_on(&regex, &new) {
+            return Err(table);
+        }
+        let field = option(of, "field").unwrap_or("_raw").to_owned();
         let read = self.field(&field, &table).plain();
-        if let Some(mode) = option("mode") {
-            if mode != "sed" || option("max_match").is_some() {
-                return Err(table);
-            }
-            // Splunk reads its backslashes before `sed` does.
-            let Some((regex, new, first)) = sed(&unescaped(inside)) else {
-                return Err(table);
-            };
-            if !first && !goes_on(&regex, &new) {
-                return Err(table);
-            }
-            let column = Column {
-                kind: Kind::Text,
-                ..table.column(&field)
-            };
-            let term = if column.list {
-                let one = swapped(Term::element("it"), &regex, &new, first);
-                full(
-                    Term::call("list_map", vec![read])
-                        .with("as", "it")
-                        .with("do", one),
-                )
-            } else {
-                swapped(read, &regex, &new, first)
-            };
-            return Ok(put(table, &field, term, column));
-        }
-        let Some(all) = option("max_match").map_or(Some(false), |v| match v {
-            "1" => Some(false),
-            "0" => Some(true),
-            _ => None,
-        }) else {
-            return Err(table);
+        let column = Column {
+            kind: Kind::Text,
+            ..table.column(&field)
         };
-        let regex = unescaped(inside);
-        let names = named_groups(&regex);
-        if names.is_empty() || names.contains(&field) {
-            return Err(table);
-        }
-        let (pattern, case) = super::expression::pattern(&regex);
-        let capture = |name: &str| {
-            Term::call("capture", vec![read.again()])
-                .with("pattern", pattern)
-                .with("dialect", Dialect::Pcre)
-                .with("case", case)
-                .with("group", name)
-                .with("lists", "each")
+        let term = if column.list {
+            let one = swapped(Term::element("it"), &regex, &new, first);
+            unless_empty(
+                Term::call("list_map", vec![read])
+                    .with("as", "it")
+                    .with("do", one),
+            )
+        } else {
+            swapped(read, &regex, &new, first)
         };
-        let table = pinned(table, |read| names.iter().any(|name| own(name) == read));
-        // An event has one `_raw`, until a stage sets it.
-        let one_raw = field == "_raw" && !table.columns.contains_key(&field);
-        let lists = table.column(&field).list && !one_raw;
-        let mut set = Vec::new();
-        for name in &names {
-            let first = capture(name);
-            let found = if all {
-                capture(name).with("all", true)
-            } else {
-                first.again()
-            };
-            if !table.may_have(name) {
-                set.push((own(name), if lists { full(found) } else { found }));
-                continue;
-            }
-            let old = self.field(name, &table).plain();
-            if !all && !lists {
-                set.push((own(name), Term::call("coalesce", vec![found, old])));
-                continue;
-            }
-            // The first match writes over what a field has already, and the matches after it add
-            // to it. Those in a field of several values all add to it (measured).
-            let mut over = vec![Predicate::present(first)];
-            if lists {
-                let several = Term::call("size", vec![read.again()]);
-                over.push(is(several, Op::Gt, whole(1)).negated());
-            }
-            let joined = Term::call("list_concat", vec![old.again(), found.again()]);
-            let some = Predicate::present(found.again());
-            let made = Term::choose(
-                vec![(Predicate::all(over), found), (some, joined)],
-                Some(old),
-            );
-            set.push((own(name), made));
-        }
-        let mut table = table.with(|plan| plan.map(set));
-        for name in &names {
-            table.set(name, Column::TEXT);
-        }
-        Ok(table)
+        Ok(put(table, &field, term, column))
     }
 
-    // unproved(pending #5244)
+    /// `fillnull` without names: every column, where the search says which there are.
+    // unproved(pending #5244): which columns it fills, and so what is known of them after it, is
+    // the environment's to say.
     fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let with = option(of, "value").unwrap_or("0").to_owned();
-        let Does::Fill(Some(names)) = &of.does else {
-            return Err(table);
-        };
-        let mut names = names.clone();
-        let every = names.is_empty() && table.closed;
-        if every {
-            names = table.columns.names().to_vec();
-        }
-        if names.is_empty() || names.iter().any(|n| n.is_empty() || n.contains('*')) {
+        if !matches!(&of.does, Does::Fill(Some(names)) if names.is_empty()) {
             return Err(table);
         }
-        // A field named twice is filled once.
-        let mut seen = std::collections::BTreeSet::new();
-        names.retain(|name| seen.insert(name.clone()));
-        let mut table = table;
+        let mut table = table.all_known();
+        let names = table.columns.names().to_vec();
+        if !table.closed || names.is_empty() || names.iter().any(|n| n.is_empty()) {
+            return Err(table);
+        }
         let mut set = Vec::new();
         for name in &names {
+            // A column that no row has a value in is none to Splunk, and is not filled.
+            let mut why = self.session.profile.unknown("fillnull");
+            why.id = format!("{}:{name}", why.id);
+            let text = Term::text(&with);
+            let filled = Term::open(&why, Term::constant(Constant::Missing), text);
             let of = self.field(name, &table).plain();
-            let mut filled = Term::text(&with);
-            if every {
-                // A column that no row has a value in is none to Splunk, and is not filled.
-                let mut why = self.session.profile.unknown("fillnull");
-                why.id = format!("{}:{name}", why.id);
-                filled = Term::open(&why, Term::constant(Constant::Missing), filled);
-            }
             set.push((own(name), Term::call("coalesce", vec![of, filled])));
         }
         for name in &names {
@@ -909,7 +798,7 @@ impl Lowering<'_> {
     fn mvexpand(&mut self, name: &str, at: &At, table: Table) -> Table {
         let field = own(name);
         let read = table.read(name);
-        let known = table.columns.contains_key(name) && table.closed;
+        let known = table.knows(name);
         let mut table = pinned(table, |read| read == field);
         if name == "_time" && table.clock == Clock::Own {
             table.plan = table.plan.map(vec![(field.clone(), read)]);
@@ -999,7 +888,7 @@ impl Lowering<'_> {
             // Every field that both have.
             return Err(table);
         }
-        let inner = self.pipeline(pipeline);
+        let (table, inner) = (table.all_known(), self.pipeline(pipeline).all_known());
         self.slow();
         let order = || inner.running(self.session.profile);
         let key = |table: &Table, name: &String| {
@@ -1062,6 +951,7 @@ impl Lowering<'_> {
             clock: table.clock,
             arrival: table.arrival,
             order: Running::Unknown,
+            listed: None,
         })
     }
 
@@ -1171,7 +1061,7 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     fn convert(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let format = option(of, "timeformat").unwrap_or("%m/%d/%Y %H:%M:%S");
-        let Some(format) = super::time::format(format) else {
+        let Some(format) = super::expression::format_of(format) else {
             return Err(table);
         };
         let Does::Convert(words) = &of.does else {
@@ -1201,7 +1091,7 @@ impl Lowering<'_> {
             let read = self.field(&field, &table);
             let made = match how.as_str() {
                 "ctime" => {
-                    let at = super::expression::timed(read);
+                    let at = timed(read);
                     let call = Term::call("format_time", vec![at]).with("format", format.as_str());
                     (self.zoned(call), Kind::Str)
                 }
@@ -1239,6 +1129,11 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 /// The rows of several tables.
 // unproved(pending #5244)
 fn union(tables: Vec<Table>) -> Table {
+    let tables: Vec<Table> = if tables.iter().all(Table::is_known) {
+        tables.into_iter().map(Table::all_known).collect()
+    } else {
+        tables
+    };
     let mut columns = Columns::new();
     let closed = tables.iter().all(|t| t.closed);
     let clocks: Vec<Clock> = tables.iter().map(|t| t.clock).collect();
@@ -1301,15 +1196,8 @@ fn union(tables: Vec<Table>) -> Table {
         clock,
         arrival,
         order: Running::Unknown,
+        listed: None,
     }
-}
-
-/// One new column.
-// unproved(pending #5244)
-pub(super) fn put(table: Table, name: &str, term: Term, column: Column) -> Table {
-    let mut table = pinned(table, |read| read == own(name));
-    table.set(name, column);
-    table.with(|plan| plan.map(vec![(own(name), term)]))
 }
 
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or
@@ -1341,32 +1229,18 @@ fn natural(of: &Term) -> [Term; 4] {
     [place, number, address, of.again()]
 }
 
-/// Rows that stay where they are when the columns that put them there change:
-/// their keys become columns of the module's own.
+/// Rows that stay where they are when the columns for which `lost` holds change: their keys
+/// become columns of the module's own.
 // unproved(pending #5244)
 fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
-    let Running::By(keys) = &table.order else {
-        return table;
-    };
     let mut reads = Vec::new();
-    for (term, _) in keys {
-        fields_of(term.draft(), &mut reads);
+    if let Running::By(keys) = &table.order {
+        for (term, _) in keys {
+            fields_of(term.draft(), &mut reads);
+        }
     }
-    if !reads.iter().any(|read| lost(read)) {
-        return table;
-    }
-    let mut set = Vec::new();
-    let mut held = Vec::new();
-    for (i, (term, down)) in keys.iter().enumerate() {
-        let name = format!("$order{i}");
-        set.push((name.clone(), term.again()));
-        held.push((Term::field(&name, None), *down));
-    }
-    let table = table.with(|plan| plan.map(set));
-    Table {
-        order: Running::By(held),
-        ..table
-    }
+    reads.retain(|read| lost(read));
+    super::pins::pinned(table, &reads)
 }
 
 // unproved(pending #5244)
@@ -1548,25 +1422,4 @@ fn nothing_last(of: &regex_syntax::hir::Hir) -> bool {
             before.iter().all(takes_some) && all.iter().all(nothing_last)
         }
     }
-}
-
-/// The names of a pattern's groups.
-// unproved(pending #5244)
-fn named_groups(of: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut rest = of;
-    while let Some(at) = rest.find("(?") {
-        let after = rest.get(at + 2..).unwrap_or_default();
-        let after = after.strip_prefix('P').unwrap_or(after);
-        if let Some(name) = after.strip_prefix('<').and_then(|a| a.split('>').next())
-            && !name.starts_with(['=', '!'])
-            && !name.is_empty()
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && !names.iter().any(|n| n == name)
-        {
-            names.push(name.to_owned());
-        }
-        rest = rest.get(at + 2..).unwrap_or_default();
-    }
-    names
 }

@@ -75,7 +75,7 @@ macro_rules! names {
 verus! {
 
 /// The text of a value that has one.
-pub(super) open spec fn text_at(x: Value) -> Text {
+pub(in crate::spl) open spec fn text_at(x: Value) -> Text {
     group_text(as_text(x))
 }
 
@@ -98,13 +98,13 @@ pub(super) open spec fn per_each(lists: bool, v: Value, f: spec_fn(Text) -> Valu
 }
 
 /// Whether a value is as those of Splunk: a list has several values, and each has a text.
-pub(super) open spec fn in_order(v: Value) -> bool {
+pub(in crate::spl) open spec fn in_order(v: Value) -> bool {
     v matches Value::List(items) ==> items.len() > 1 && forall|i: int|
         0 <= i < items.len() ==> of_a_list(#[trigger] items[i])
 }
 
 /// Whether a draft is read as this function alone.
-spec fn reads_as(j: formal::Json, f: means::Function) -> bool {
+pub(super) open spec fn reads_as(j: formal::Json, f: means::Function) -> bool {
     forall|deep: nat|
         (#[trigger] form::function_form(form::readers(deep), j)) is Some ==> form::function_form(
             form::readers(deep),
@@ -126,7 +126,7 @@ spec fn of_texts(f: means::Function, g: spec_fn(Text) -> Value, lists: bool) -> 
 }
 
 /// A call with its options, as the terms it can be read as.
-proof fn lemma_read(
+pub(super) proof fn lemma_read(
     j: formal::Json,
     name: Seq<char>,
     args: formal::Json,
@@ -448,7 +448,7 @@ proof fn lemma_side_word(side: TextSide)
 }
 
 /// Two sets of the same characters trim the same.
-proof fn lemma_start_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
+pub(super) proof fn lemma_start_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
     requires
         forall|c: char| #[trigger] a(c) == b(c),
     ensures
@@ -462,7 +462,7 @@ proof fn lemma_start_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -
 }
 
 /// The same at the end.
-proof fn lemma_end_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
+pub(super) proof fn lemma_end_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
     requires
         forall|c: char| #[trigger] a(c) == b(c),
     ensures

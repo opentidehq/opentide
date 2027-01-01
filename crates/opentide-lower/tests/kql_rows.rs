@@ -155,3 +155,412 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(made.contains(keys), "{made}");
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
+
+/// A `datatable` is the rows that it writes, as Kusto takes them: whole rows of columns that each
+/// have a name of their own, or nothing at all. It refuses any other, so that is a box.
+#[test]
+fn a_datatable_is_whole_rows_of_columns_with_a_name_each() {
+    let made = module(r#"datatable(a: string, b: real)["x", 1, "", 2]"#);
+    assert!(made.contains(r#""columns":["a","b"]"#), "{made}");
+    assert!(!made.contains("\"box\""), "{made}");
+    assert!(!module("datatable()[]").contains("\"box\""));
+    assert!(!module("datatable(a: long)[]").contains("\"box\""));
+    for refused in [
+        r#"datatable(a: string, b: long)["x", 1, "y"]"#,
+        r#"datatable(a: string, a: long)["x", 1]"#,
+        "datatable()[1]",
+    ] {
+        let made = module(refused);
+        assert!(made.contains("\"box\":\"datatable\""), "{refused}: {made}");
+    }
+}
+
+/// A `union` is the rows of each of its tables, each text that the query names being "" where
+/// a table has none.
+#[test]
+fn a_union_is_the_rows_of_its_tables_with_every_text_there() {
+    for query in [
+        "SigninLogs | project AppId | union (SigninLogs | project UserId)",
+        "union (SigninLogs | project AppId), (SigninLogs | project UserId)",
+        "let a = SigninLogs | project AppId; let b = SigninLogs | project UserId; union a, b",
+    ] {
+        let made = module(query);
+        assert_eq!(made.matches("\"node\":\"union\"").count(), 1, "{made}");
+        let texts = "\"set\":[[\"AppId\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"AppId\"},{\"const\":\"\"}]}],[\"UserId\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"UserId\"},{\"const\":\"\"}]}]]";
+        assert!(made.contains(texts), "{made}");
+    }
+    assert!(!module("union (SigninLogs | project AppId)").contains("\"node\":\"union\""));
+}
+
+/// A column of two types is two, `kind=inner` keeps what every table has, and `withsource`
+/// says which table a row is of.
+#[test]
+fn a_union_of_other_columns_names_them_as_kusto_does() {
+    let made = module("SigninLogs | project a = 1 | union (SigninLogs | project a = 'x')");
+    assert!(
+        made.contains("[\"a_long\",{\"field\":\"a\"}]")
+            && made.contains("[\"a_string\",{\"field\":\"a\"}]"),
+        "{made}"
+    );
+    let made = module(
+        "SigninLogs | project AppId, a = 1 | union kind=inner withsource=t (SigninLogs | project AppId, b = 2)",
+    );
+    assert!(made.contains("\"keep\":[\"t\",\"AppId\"]"), "{made}");
+    assert!(
+        made.contains("[\"t\",{\"const\":\"union_arg0\"}]")
+            && made.contains("[\"t\",{\"const\":\"union_arg1\"}]"),
+        "{made}"
+    );
+}
+
+/// `withsource` has the name of a table, or the number of one that has none, in a column before
+/// the others. The table before a `union` has the number 0.
+#[test]
+fn a_union_says_which_table_a_row_is_of() {
+    let named = |query: &str| {
+        let made = module(query);
+        made.split("[\"t\",{\"const\":\"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named("union withsource=t SigninLogs, (SigninLogs | take 1), AuditLogs"),
+        ["SigninLogs", "union_arg1", "AuditLogs"]
+    );
+    assert_eq!(
+        named("SigninLogs | union withsource=t AuditLogs, (SigninLogs | take 1)"),
+        ["union_arg0", "AuditLogs", "union_arg2"]
+    );
+}
+
+/// No module says a column with no name, so a `union` that asks for one is a box: over the rows
+/// before it, or alone where a query begins with it.
+#[test]
+fn a_union_that_names_its_tables_in_a_column_of_no_name_is_a_box() {
+    let made = module("SigninLogs | project AppId | union withsource='' SigninLogs");
+    assert!(made.contains("\"box\":\"union\""), "{made}");
+    assert!(!made.contains("\"node\":\"union\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+    let made = module("union withsource='' SigninLogs");
+    assert!(made.contains("\"box\":\"union\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 0, "{made}");
+}
+
+/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too.
+#[test]
+fn a_union_keeps_a_column_of_an_odd_name() {
+    let made = module(
+        "SigninLogs | project ['a.b'] = AppId | union (SigninLogs | project ['a.b'] = AppId) | where ['a.b'] == 'x'",
+    );
+    assert!(
+        made.contains("[\"a.b\",{\"field\":\"") && made.contains("{\"field\":\"a.b\"}"),
+        "{made}"
+    );
+    let made = module(
+        "SigninLogs | project ['$a'] = AppId | union (SigninLogs | project ['$a'] = AppId) | where ['$a'] == 'x'",
+    );
+    assert_eq!(
+        made.matches("\"set\":[[\"$a\",{\"field\":\"AppId\"")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert!(made.contains("\"test\":{\"field\":\"$a\""), "{made}");
+}
+
+/// A `join` that keeps the rows of one side reads the other for its keys alone. The side that is
+/// kept is the module's left one.
+#[test]
+fn a_join_keeps_the_rows_of_the_side_that_its_kind_says() {
+    let of = |kind: &str| {
+        module(&format!(
+            "SigninLogs | project a = AppId | join kind={kind} (AuditLogs | project b = OperationName) on $left.a == $right.b"
+        ))
+    };
+    for (kind, word, on) in [
+        ("leftsemi", "semi", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        ("rightsemi", "semi", "[{\"field\":\"b\"},{\"field\":\"a\"}]"),
+        ("leftanti", "anti", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        ("anti", "anti", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        (
+            "leftantisemi",
+            "anti",
+            "[{\"field\":\"a\"},{\"field\":\"b\"}]",
+        ),
+        ("rightanti", "anti", "[{\"field\":\"b\"},{\"field\":\"a\"}]"),
+        (
+            "rightantisemi",
+            "anti",
+            "[{\"field\":\"b\"},{\"field\":\"a\"}]",
+        ),
+    ] {
+        let made = of(kind);
+        assert!(
+            made.contains(&format!("\"kind\":\"{word}\"")),
+            "{kind}: {made}"
+        );
+        assert!(made.contains(&format!("\"on\":[{on}]")), "{kind}: {made}");
+    }
+}
+
+/// A `join` whose `on` compares other than by equality is a box over both sides.
+#[test]
+fn a_join_that_pairs_no_columns_is_a_box() {
+    let made = module(
+        "SigninLogs | project a = AppId | join kind=leftsemi (AuditLogs) on $left.a > $right.b",
+    );
+    assert!(made.contains("\"box\":\"join\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 2, "{made}");
+}
+
+/// The table of a `let` is made once and read by its name wherever the query names it.
+#[test]
+fn a_let_that_is_read_twice_is_one_plan() {
+    let made = module("let a = SigninLogs | project AppId; a | where AppId == 'x' | union a");
+    assert_eq!(
+        made.matches("{\"node\":\"ref\",\"plan\":\"let::a\"")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+}
+
+/// The table of a `materialize` is made once too, wherever its name is read.
+#[test]
+fn a_materialize_that_is_read_twice_is_one_plan() {
+    let made =
+        module("let a = materialize(SigninLogs | project AppId); a | where AppId == 'x' | union a");
+    let reads = |plan: &str| made.matches(&format!("\"plan\":\"{plan}\"")).count();
+    assert_eq!((reads("let::a"), reads("materialize::1")), (2, 1), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+}
+
+/// `summarize` is a group by its keys, whose rows it counts. Without a key there is one row, also
+/// of no rows.
+#[test]
+fn a_summarize_is_a_group_by_its_keys() {
+    let made = module("SigninLogs | summarize count() by AppId, who = tolower(UserId)");
+    for part in ["\"keys\":[[\"AppId\",{\"field\":\"AppId\"", "[\"who\",{"] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+    assert!(made.contains("\"missing_key\":\"same\""), "{made}");
+    assert!(made.contains("\"name\":\"count_\""), "{made}");
+    assert!(!made.contains("on_empty"), "{made}");
+    let made = module("SigninLogs | summarize n = count()");
+    assert!(made.contains("\"name\":\"n\""), "{made}");
+    assert!(made.contains("\"on_empty\":\"row\""), "{made}");
+}
+
+/// `countif` counts the rows that its test is true of, and no other aggregate has the test.
+#[test]
+fn a_countif_counts_where_its_test_is_true() {
+    let made =
+        module("SigninLogs | summarize all = count(), bad = countif(AppId == 'a') by UserId");
+    let bad = made.find("\"name\":\"bad\"").expect("a column");
+    let (all, bad) = made.split_at(bad);
+    assert!(!all.contains("\"where\""), "{all}");
+    assert!(
+        bad.contains("\"agg\":\"count\"") && bad.contains("\"where\""),
+        "{bad}"
+    );
+    // Of more than its test it is a box, as Kusto refuses it.
+    assert!(module("T | summarize n = countif(a == 1, 2)").contains("\"box\""));
+}
+
+/// Each of these aggregates is one of the module's, with its test and its limit, and who says so.
+#[test]
+fn an_aggregate_has_its_value_its_test_and_its_limit() {
+    let aggs = |asked: &str| {
+        let made = module(&format!("SigninLogs | summarize x = {asked}"));
+        let (_, aggs) = made.split_once("\"aggs\":").expect("a group");
+        aggs.to_owned()
+    };
+    for (asked, parts) in [
+        (
+            "dcount(AppId)",
+            &["\"agg\":\"distinct\"", "\"typical\":0.8"][..],
+        ),
+        ("count_distinct(AppId)", &["\"agg\":\"distinct\""]),
+        (
+            "make_set_if(AppId, UserId == 'a', 5)",
+            &[
+                "\"agg\":\"set\"",
+                "\"max\":5,",
+                "\"where\":{\"test\":{\"field\":\"UserId\"",
+            ],
+        ),
+        (
+            "make_list(AppId)",
+            &[
+                "\"agg\":\"list\"",
+                "\"max\":{\"value\":1048576,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "makelist(AppId)",
+            &[
+                "\"agg\":\"list\"",
+                "\"max\":{\"value\":128,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "makeset(AppId)",
+            &[
+                "\"agg\":\"set\"",
+                "\"max\":{\"value\":128,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "sumif(DurationMs, UserId == 'a')",
+            &[
+                "\"agg\":\"sum\"",
+                "\"empty\":0",
+                "\"where\":{\"test\":{\"field\":\"UserId\"",
+            ],
+        ),
+        (
+            "max(TimeGenerated)",
+            &["\"agg\":\"max\"", "\"field\":\"TimeGenerated\""],
+        ),
+    ] {
+        let made = aggs(asked);
+        for part in parts {
+            assert!(made.contains(part), "{asked}: {part}: {made}");
+        }
+    }
+    assert!(!aggs("count_distinct(AppId)").contains("estimate"));
+}
+
+/// Of a key, the least of no text is the empty text, and the aggregate says so itself.
+#[test]
+fn the_least_text_is_made_by_the_group_alone() {
+    let made = module("SigninLogs | summarize x = min(AppId), n = count() by UserId");
+    let least = r#"{"name":"x","agg":"min","of":{"call":"coalesce","args":[{"field":"AppId","at":[31,36]}],"empty":true},"empty":"""#;
+    assert!(made.contains(least), "{made}");
+    assert!(!made.contains("agg::"), "{made}");
+    assert!(!made.contains(r#"[["x","#), "{made}");
+}
+
+/// `mv-expand` makes a row of each element of its lists, side by side, under the names that the
+/// query gives them. A row whose list is null stays, and one whose list is empty goes.
+#[test]
+fn an_expand_reads_its_lists_by_their_columns() {
+    let made = module(
+        "SigninLogs | mv-expand with_itemindex=i p = ConditionalAccessPolicies, DeviceDetail",
+    );
+    assert!(
+        made.contains(
+            "\"columns\":[[\"ConditionalAccessPolicies\",\"p\"],[\"DeviceDetail\",\"DeviceDetail\"]],\"index\":\"i\",\"missing\":\"keep\",\"empty\":\"drop\",\"maps\":\"entries\""
+        ),
+        "{made}"
+    );
+    assert!(!made.contains("\"node\":\"map\""), "{made}");
+}
+
+/// A column that is a copy of another is spread from the one that it is a copy of.
+#[test]
+fn an_expand_of_a_copy_reads_what_it_is_a_copy_of() {
+    for copy in [
+        "extend b = ConditionalAccessPolicies",
+        "project b = ConditionalAccessPolicies, ConditionalAccessPolicies",
+    ] {
+        let made = module(&format!("SigninLogs | {copy} | mv-expand b"));
+        assert!(
+            made.contains("\"columns\":[[\"ConditionalAccessPolicies\",\"b\"]]"),
+            "{made}"
+        );
+    }
+}
+
+/// An element that is asked as a type is made that after its row is there, by the profile's row
+/// of the type, and as any type it stays what it is.
+#[test]
+fn an_expand_makes_its_elements_the_types_that_are_asked() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(long), DeviceDetail to typeof(dynamic)",
+    );
+    let (_, after) = made
+        .split_once("\"maps\":\"entries\"")
+        .expect("an `expand`");
+    assert!(
+        after.contains("\"set\":[[\"ConditionalAccessPolicies\",{"),
+        "{made}"
+    );
+    assert!(!after.contains("[\"DeviceDetail\""), "{made}");
+}
+
+/// An aggregate that no name is given has Kusto's: its own and its argument's, as measured.
+#[test]
+fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
+    let made = module(
+        "SigninLogs | summarize count(), dcount(AppId), make_set(AppId), countif(AppId == 'a'), max(TimeGenerated) by UserId",
+    );
+    for name in [
+        "count_",
+        "dcount_AppId",
+        "set_AppId",
+        "countif_",
+        "max_TimeGenerated",
+    ] {
+        assert!(
+            made.contains(&format!(r#"{{"name":"{name}","agg":"#)),
+            "{name}: {made}"
+        );
+    }
+    assert!(!made.contains("agg::"), "{made}");
+}
+
+/// The mean of no number is NaN, which no constant writes: a box says so, and never a number. A
+/// mean of times is null there, and needs none.
+#[test]
+fn the_mean_of_no_number_is_a_box_that_says_so() {
+    let made = module("SigninLogs | summarize x = avg(strlen(AppId)) by UserId");
+    let says = r#"{"field":"x"},"op":"eq","values":[{"const":"nothing"}]"#;
+    assert!(made.contains(says), "{made}");
+    assert!(made.contains(r#""box":"the mean of no value""#), "{made}");
+    let times = module("SigninLogs | summarize x = avg(TimeGenerated) by UserId");
+    assert!(!times.contains("the mean of no value"), "{times}");
+}
+
+/// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
+/// so the text of a list is not that of a text.
+#[test]
+fn an_expand_reads_every_list_before_it_types_one() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\")",
+    );
+    let applied = module(
+        "SigninLogs | mv-apply ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\") on (project b)",
+    );
+    for made in [made, applied] {
+        let (_, before) = made.split_once("\"list::2\",").expect("the second list");
+        let (list, _) = before.split_once("]]").expect("the end of the list");
+        assert!(list.contains("\"box\":\"tostring\""), "{made}");
+    }
+}
+
+/// A list that the query computes has a column of its own until its elements are out. One that
+/// may be a column itself is read where it is, so that a list of one in it stays a list.
+#[test]
+fn a_computed_list_of_an_expand_leaves_no_column_behind() {
+    let split = module(r#"T | mv-expand p = split(s, ",") to typeof(string), n = split(s, " ")"#);
+    assert!(split.contains(r#""drop":["list::p","list::n"]"#), "{split}");
+    let own = module("T | mv-expand p = a");
+    assert!(!own.contains("list::"), "{own}");
+}
+
+/// Where only a limit asks for the number of each element, it is taken away again, and where the
+/// query names it, it stays.
+#[test]
+fn a_limit_of_an_expand_leaves_no_number_behind() {
+    let hidden = module("T | mv-expand a to typeof(long) limit 2");
+    assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
+    assert!(hidden.contains("\"drop\":[\"index::1\"]"), "{hidden}");
+    let named = module("T | mv-expand with_itemindex=i a limit 2");
+    assert!(named.contains("\"index\":\"i\""), "{named}");
+    assert!(!named.contains("index::1"), "{named}");
+    let all = module("T | mv-expand a");
+    assert!(!all.contains("index::1"), "{all}");
+}

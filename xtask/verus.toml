@@ -292,7 +292,9 @@ unverified = [
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
 # minutes (#5567, #5770, #5896); the rest was one part until #5858, and `cql`, `kql`, `spl` and
 # `yaral` were one until they took 20, then two (#5927). `esql` took 23 minutes and is two: what
-# conditions and their operands come to has a part of its own, half of the work (#5242).
+# conditions and their operands come to has a part of its own, half of the work (#5242). `spl` took
+# 17 minutes and is two: its expressions have a part of their own (#5244). `yaral` took 22
+# minutes and is two: the theorem of a whole rule has a part of its own (#5246).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -325,6 +327,26 @@ opentide-lower = [
     "esql::texts_proof",
     "esql::unsorted_proof",
     "esql::value",
+  ],
+  ["spl::expression"],
+  [
+    "yaral::absent_all",
+    "yaral::allowed",
+    "yaral::alone",
+    "yaral::apart",
+    "yaral::entire",
+    "yaral::free",
+    "yaral::having",
+    "yaral::lacked",
+    "yaral::lefts",
+    "yaral::needs",
+    "yaral::ordinary",
+    "yaral::partly",
+    "yaral::rule_asked",
+    "yaral::ruled",
+    "yaral::started",
+    "yaral::tied",
+    "yaral::together",
   ],
 ]
 

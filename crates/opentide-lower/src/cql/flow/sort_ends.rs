@@ -31,7 +31,7 @@ use super::sort_page::{
     keyed, keyed_by_time, lemma_numbers, missing_first, page_order, profiled, texts_first,
 };
 #[cfg(verus_keep_ghost)]
-use super::sort_rows::sorts_said;
+use super::sort_rows::sorts_said_as;
 #[cfg(verus_keep_ghost)]
 use super::sorts::{by_sources, seen};
 #[cfg(verus_keep_ghost)]
@@ -234,13 +234,14 @@ pub(in crate::cql) proof fn lemma_said_other_way(
     ways: Seq<Way>,
     sources: Seq<Says>,
     timed: bool,
+    view: spec_fn(Event) -> Event,
 )
     requires
         ways.len() == 1,
         sources.len() == 1,
-        sorts_said(s, time_key(field, true), ways, sources, timed),
+        sorts_said_as(s, time_key(field, true), ways, sources, timed, view),
     ensures
-        sorts_said(s, time_key(field, false), other_way(ways), sources, timed),
+        sorts_said_as(s, time_key(field, false), other_way(ways), sources, timed, view),
 {
     let (up, down) = (time_key(field, true), time_key(field, false));
     let turn = other_way(ways);
@@ -248,17 +249,17 @@ pub(in crate::cql) proof fn lemma_said_other_way(
         #![trigger sources[k](asked(g, s.query, s.cols, row)), fit(g, s, row), down[k]]
         fit(g, s, row) && 0 <= k < down.len() && super::super::stages::read::orders::compared_by(
             down,
-            event_of(g, s.query, s.cols, row),
+            view(event_of(g, s.query, s.cols, row)),
         ) implies ({
         let has = sources[k](asked(g, s.query, s.cols, row));
-        let x = event_of(g, s.query, s.cols, row)(down[k].field);
+        let x = view(event_of(g, s.query, s.cols, row))(down[k].field);
         if timed && k == down.len() - 1 {
             keyed_by_time(down[k], turn[k], has, x)
         } else {
             keyed(down[k], turn[k], has, x)
         }
     }) by {
-        let e = event_of(g, s.query, s.cols, row);
+        let e = view(event_of(g, s.query, s.cols, row));
         assert forall|i: int| 0 <= i < up.len() implies super::super::stages::read::orders::plain(
             e((#[trigger] up[i]).field),
         ) by {

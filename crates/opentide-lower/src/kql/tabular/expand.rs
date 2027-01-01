@@ -4,9 +4,9 @@
 
 use super::columns::{list_of, reads_all};
 use super::field_of;
+use super::lists::element_as;
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::kql::convert::{elements_of, is_exact, whole_list, whole_of};
-use crate::kql::rows::{given, made};
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Does, Expand, Gives, Name, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
@@ -48,16 +48,20 @@ impl Kql<'_> {
         let mut names: Vec<String> = Vec::new();
         // Every list is read before any of them is replaced.
         let mut copies = std::mem::take(&mut table.copies);
-        for (n, (item, to)) in of.lists.iter().enumerate() {
-            let mut made = self.items([item], &mut Row::of(&table));
-            let Some(made) = made.pop() else { continue };
+        // And each is read of the row as it came: the type that one is given is that
+        // of its elements, not of the list that another names.
+        let mut read = Vec::new();
+        for (item, to) in &of.lists {
+            read.push((self.items([item], &mut Row::of(&table)).pop(), *to));
+        }
+        for (n, (made, to)) in read.into_iter().enumerate() {
+            let Some(made) = made else { continue };
             if stage == "mv-apply" && names.contains(&made.name) {
                 // Two lists of one name: no page says which one the name reads.
                 table.copies = copies;
                 return (self.unlowered(stage, at, table, BoxRows::Any), None);
             }
             names.push(made.name.clone());
-            let to = *to;
             // A column as the event has it: read as a value, a list of one is
             // its element, and a bag has a row for each of its keys. A copy of one
             // was read as a value, so what it copies is asked.
@@ -82,7 +86,7 @@ impl Kql<'_> {
             if let Some(to) = to
                 && !to.is_loose()
             {
-                let term = self.element_as(&made.name, to);
+                let term = element_as(self.s.followed(), &made.name, to);
                 then.push((made.name.clone(), term));
                 table.set(&made.name, to);
             }
@@ -111,7 +115,7 @@ impl Kql<'_> {
                     Term::field(name, None),
                     crate::form::Op::Lt,
                     vec![Term::constant(Constant::Int(most))],
-                    // What no list was in is one row.
+                    // What no list gave an element is one row, with the number 0.
                     crate::words::Truth::True,
                 )),
                 _ => plan,
@@ -124,17 +128,6 @@ impl Kql<'_> {
             }
         });
         (table, Some(names))
-    }
-
-    /// An element as the type that `to typeof(…)` names. It is no conversion: a text
-    /// is no number, whatever it says.
-    pub(super) fn element_as(&mut self, name: &str, to: Type) -> Term {
-        let element = Term::field(name, None);
-        if to == Type::Str {
-            return self.converted(element, Type::Dyn, to);
-        }
-        let row = format!("typeof::{}", to.name());
-        made(self.s.profile, "conversion", &row, vec![given(element)])
     }
 
     /// Whether what `mv-apply` does with each element depends on that element and
@@ -239,7 +232,7 @@ impl Kql<'_> {
         &mut self,
         table: Table,
         of: &Expand,
-        stages: &[Stage],
+        stages: &Vec<Stage>,
         written: &[Name],
         at: ByteSpan,
     ) -> Table {
@@ -298,7 +291,7 @@ impl Kql<'_> {
             if let Some(to) = to
                 && !to.is_loose()
             {
-                let term = self.element_as(name, *to);
+                let term = element_as(self.s.followed(), name, *to);
                 then.push((name.clone(), term));
                 rows.set(name, *to);
             }

@@ -137,7 +137,6 @@ pub(super) open spec fn pivot_right(l: Lowering, ctx: MeansCtx, window: Window, 
     &&& pivot_of(window.kind) is Some
     &&& 0 < window.seconds
     &&& w.env == ctx.base.env
-    &&& window.kind is After || !crate::told::second(w.env, "yaral:window_edges"@)
     &&& open_name(l, "window_edges"@) == "yaral:window_edges"@
 }
 

@@ -413,6 +413,17 @@ pub(super) proof fn lemma_row_columns(
     }
 }
 
+/// Two lists of values have one key at a place where the keys of the lists are one there.
+proof fn lemma_key_at(values: Seq<Value>, others: Seq<Value>, c: int)
+    requires
+        0 <= c < values.len(),
+        0 <= c < others.len(),
+        as_keys(values)[c] == as_keys(others)[c],
+    ensures
+        key(values[c]) == key(others[c]),
+{
+}
+
 /// The row that shows a group has what is asked of the group after the aggregates of `outcome`.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_shown_asked(
@@ -493,6 +504,7 @@ pub(super) proof fn lemma_shown_asked(
             assert(as_keys(shown)[c] == as_keys(g.values)[c]) by {
                 assert(as_keys(shown) == g.key.values + as_keys(bounds(g.key.span)));
             }
+            lemma_key_at(shown, g.values, c);
             assert(key(shown[c]) == key(g.values[c]));
             assert(is_shown_as(g.values[c]));
             assert(held(q, name) == g.values[c]);

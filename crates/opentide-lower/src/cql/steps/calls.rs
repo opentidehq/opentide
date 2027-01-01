@@ -4,18 +4,23 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod branches;
+mod distinct;
+mod either;
 mod ends;
 mod exists;
 mod group_counts;
 mod group_functions;
 mod groups;
 mod joined;
+mod latest;
 mod lists;
+mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
 mod tables;
 mod ungrouped;
+mod unmatched;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
@@ -732,7 +737,10 @@ impl Lowerer<'_> {
             bind_field(&mut bound, cloned_arg(field), self.query);
         }
         proof! { assert(bound_as(query, *call, given_field, bound)); }
-        if !beyond_the_pages(&bound) && self.negated_entry(&bound, flow, at, written) {
+        if !beyond_the_pages(&bound)
+            && (self.unmatched_step(&bound, flow, at, written)
+                || self.negated_entry(&bound, flow, at, written))
+        {
             proof! {
                 let s = choose|s: Stage|
                     (join_not_means(query, before, bound, depth, s, flow.cols.layout()) || is_box(s))
@@ -1004,7 +1012,10 @@ impl Lowerer<'_> {
                 }
             }
             Family::Join => {
-                if !self.define_step(call, flow, at) && !self.join_step(call, flow, at) {
+                if !self.define_step(call, flow, at)
+                    && !self.join_step(call, flow, at)
+                    && !self.matched_step(call, flow, at)
+                {
                     self.join_entry(call, flow, at);
                 }
                 proof! {

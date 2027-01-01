@@ -14533,6 +14533,86 @@
   ]
  },
  {
+  "name": "kvparse-excludes-an-empty-pair-behind-a-value",
+  "query": "kvParse(excludeEmpty=true) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=1 a=\"\""
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-excludes-an-empty-pair-before-a-value",
+  "query": "kvParse(excludeEmpty=true, onDuplicate=keepFirst) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=\"\" a=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-reads-an-equals-sign-in-quotes",
+  "query": "kvParse() | table([url, a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "url=\"http://h/p?x a=1\" b=2"
+    }
+   }
+  ],
+  "rows": [
+   {"url": "http://h/p?x a=1", "b": "2"}
+  ]
+ },
+ {
+  "name": "kvparse-takes-no-key-from-inside-quotes",
+  "query": "kvParse(onDuplicate=keepFirst) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "m=\"q a=1\" a=2"
+    }
+   }
+  ],
+  "rows": [
+   {"a": "2"}
+  ]
+ },
+ {
   "name": "kvparse-takes-the-last-of-a-repeated-key",
   "query": "kvParse() | table([a])",
   "covers": [
@@ -16127,6 +16207,67 @@
       "department": "IT"
      }
     ]
+   }
+  }
+ },
+ {
+  "name": "matchAsArray on a key with more rows than nrows asks what the array holds",
+  "query": "matchAsArray(\"hosts.csv\", field=hostname, include=department, nrows=2, asArray=\"h[]\") | table([n, \"h[0].department\", \"h[1].department\"])",
+  "covers": [
+   "function::matchAsArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-matchasarray.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "hostname": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "h[0].department": "late",
+    "h[1].department": "late"
+   },
+   {
+    "n": "2",
+    "h[0].department": "IT"
+   }
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "hostname": "a",
+      "department": "first"
+     },
+     {
+      "hostname": "a",
+      "department": "second"
+     },
+     {
+      "hostname": "a",
+      "department": "third"
+     },
+     {
+      "hostname": "b",
+      "department": "IT"
+     }
+    ]
+   },
+   "boxes": {
+    "match row": {
+     "else": "late"
+    }
    }
   }
  },
@@ -18259,6 +18400,46 @@
     "n": "early"
    }
   ]
+ },
+ {
+  "name": "head takes each event by the first of its two times once the query sets one",
+  "query": "drop([@timestamp]) | @timestamp := x | head(1) | select([n])",
+  "covers": [
+   "function::head"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "arrived": "2026-01-01T00:00:09Z",
+    "fields": {
+     "n": "set",
+     "x": "4102444800000"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "arrived": "2026-01-01T00:00:04Z",
+    "fields": {
+     "n": "arrived"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "arrived"
+   }
+  ]
+ },
+ {
+  "name": "split of an array that is a field for each element drops those fields",
+  "query": "split(a) | select([a, \"a[0]\", \"a[1]\", _index, k])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/data-analysis/functions-split.html",
+  "events": [{"fields": {"a[0]": "p", "a[1]": "q", "k": "v"}}],
+  "rows": [{"a": "p", "_index": 0, "k": "v"}, {"a": "q", "_index": 1, "k": "v"}]
  },
  {
   "name": "rows keep the order of a field that is then written over",
@@ -21228,6 +21409,195 @@
     "id": "a",
     "from": "x",
     "to": "x"
+   }
+  ]
+ },
+ {
+  "name": "selectLast beside a count is the value of the latest event that has the field",
+  "query": "groupBy(u, function=[count(), selectLast(n)])",
+  "covers": [
+   "function::groupBy",
+   "function::count",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "u": "a",
+     "n": "new"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "u": "a",
+     "n": "old"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 3,
+    "n": "new"
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "selectLast in a list with no key is the value of the latest event that has the field",
+  "query": "[count(), selectLast(n), selectLast(h)]",
+  "covers": [
+   "function::count",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "h": "last"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "n": "new",
+     "h": "first"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "n": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 3,
+    "n": "new",
+    "h": "last"
+   }
+  ]
+ },
+ {
+  "name": "selectLast alone is the value of the latest event that has the field, and over no events it is one empty row where such an aggregate gives a row",
+  "query": "n=absent | selectLast(h)",
+  "covers": [
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"; https://library.humio.com/crowdstrike-query-language/functions-stats.html gives the empty row of several such aggregates. Whether one alone gives a row over no events no page says, so the case takes the reading that it does",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "h": "only"
+    }
+   }
+  ],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 0
+   }
+  }
+ },
+ {
+  "name": "selectLast of several fields beside a count takes each field from the latest event that has it",
+  "query": "groupBy(u, function=[count(), selectLast([n, h])])",
+  "covers": [
+   "function::count",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "u": "a",
+     "h": "new"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "u": "a",
+     "n": "old",
+     "h": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2,
+    "n": "old",
+    "h": "new"
+   }
+  ]
+ },
+ {
+  "name": "count of the different values of a field in each group, beside the count of its events",
+  "query": "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html: \"distinct\" counts the distinct values of \"field\"",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1.0"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 4,
+    "d": 2
    }
   ]
  },

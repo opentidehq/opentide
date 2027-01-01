@@ -130,6 +130,23 @@ pub open spec fn is_said(
     }
 }
 
+/// Whether an aggregate gives this of some rows: what it says of them, or what the engine
+/// estimates of that where the aggregate is an estimate.
+pub open spec fn is_given(
+    e: Env,
+    a: means::Aggregate,
+    rows: Table,
+    members: Seq<int>,
+    value: Option<spec_fn(Record) -> Value>,
+    v: Value,
+) -> bool {
+    exists|exact: Value| #[trigger]
+        is_said(e, a, rows, members, value, exact) && (v == exact || (a.estimate is Some && exists|
+            site: Site,
+        | #[trigger]
+            (e.estimates)(site, exact) == v))
+}
+
 /// What the aggregates of a `group` read of a row: the `k`th, where it reads a term.
 pub open spec fn read_by(
     w: World,
@@ -246,6 +263,68 @@ pub open spec fn is_row_where(
         #![trigger said.len()]
         said.len() == aggs.len() && (forall|k: int|
             0 <= k < aggs.len() ==> is_said(
+                e,
+                aggs[k],
+                rows,
+                counted(rows, of.rows, only[k]),
+                values[k],
+                #[trigger] said[k],
+            )) && t.row == over(
+            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
+            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
+        )
+}
+
+// ---- The same of estimates
+/// [`is_plain`], or an estimate that is so.
+pub open spec fn is_bare(a: means::Aggregate) -> bool {
+    !a.each && a.order is None
+}
+
+/// [`read_on`] where an aggregate may be an estimate.
+pub open spec fn read_given(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    at: Scope,
+    values: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    good: spec_fn(Record) -> bool,
+) -> bool {
+    &&& values.len() == aggs.len()
+    &&& only.len() == aggs.len()
+    &&& forall|k: int| 0 <= k < aggs.len() ==> is_bare(#[trigger] aggs[k])
+    &&& forall|k: int|
+        0 <= k < aggs.len() ==> ((#[trigger] aggs[k]).of is None <==> values[k] is None)
+    &&& forall|k: int|
+        0 <= k < aggs.len() ==> ((#[trigger] aggs[k]).condition is None <==> only[k] is None)
+    &&& forall|k: int|
+        0 <= k < aggs.len() && (#[trigger] aggs[k]).of is None ==> aggs[k].agg is Count
+    &&& forall|here: Scope, k: int|
+        #![trigger within(here, at), aggs[k]]
+        within(here, at) && good(here.row) && 0 <= k < aggs.len() ==> (aggs[k].of matches Some(x)
+            ==> gives(w, x, here, (values[k]->Some_0)(here.row)))
+    &&& forall|here: Scope, k: int|
+        #![trigger within(here, at), aggs[k]]
+        within(here, at) && good(here.row) && 0 <= k < aggs.len() ==> (
+        aggs[k].condition matches Some(c) ==> tells(w, c, here, (only[k]->Some_0)(here.row)))
+}
+
+/// [`is_row_where`] where an aggregate may be an estimate.
+pub open spec fn is_row_given(
+    e: Env,
+    rows: Table,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    values: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    of: Group,
+    t: Tuple,
+) -> bool {
+    &&& t.behind == behind(those(rows, of.rows))
+    &&& exists|said: Seq<Value>|
+        #![trigger said.len()]
+        said.len() == aggs.len() && (forall|k: int|
+            0 <= k < aggs.len() ==> is_given(
                 e,
                 aggs[k],
                 rows,
@@ -1077,7 +1156,7 @@ pub open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
 }
 
 /// An order of all rows has each of them.
-pub(super) proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
+pub(crate) proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
     requires
         is_order(order, len),
         0 <= x < len,
@@ -1448,7 +1527,7 @@ proof fn lemma_aggregate(
     good: spec_fn(Record) -> bool,
 )
     requires
-        is_plain(a),
+        is_bare(a),
         a.of is None <==> value is None,
         a.condition is None <==> only is None,
         a.of is None ==> a.agg is Count,
@@ -1478,7 +1557,7 @@ proof fn lemma_aggregate(
             members,
             turn,
             here,
-        ) matches Ok(v) && is_said(w.env, a, table, counted(table, members, only), value, v),
+        ) matches Ok(v) && is_given(w.env, a, table, counted(table, members, only), value, v),
 {
     reveal(opentide_semantics::meaning::agg);
     reveal(opentide_semantics::meaning::says);
@@ -1572,6 +1651,16 @@ proof fn lemma_aggregate(
             ));
         }
     }
+    let got = opentide_semantics::aggregate::exact(w.env, made, table, members, turn, own);
+    assert(got is Ok);
+    let exact = got->Ok_0.0;
+    assert(is_said(w.env, a, table, read_rows, value, exact));
+    if a.estimate is Some {
+        let v = aggregate(w.env, made, table, members, turn, here)->Ok_0;
+        if v != exact {
+            assert((w.env.estimates)(own.site, exact) == v);
+        }
+    }
 }
 
 /// What each aggregate of a `group` says of some of its rows.
@@ -1588,7 +1677,7 @@ proof fn lemma_aggregates(
     here: Scope,
 )
     requires
-        read_on(w, aggs, at, read, only, good),
+        read_given(w, aggs, at, read, only, good),
         within(here, at),
         are_rows(members, table.len()),
         forall|i: int| 0 <= i < table.len() ==> good(#[trigger] table[i].row),
@@ -1603,7 +1692,7 @@ proof fn lemma_aggregates(
         ) matches Ok(more) && exists|said: Seq<Value>|
             #![trigger said.len()]
             said.len() == aggs.len() && (forall|k: int|
-                0 <= k < aggs.len() ==> is_said(
+                0 <= k < aggs.len() ==> is_given(
                     w.env,
                     aggs[k],
                     table,
@@ -1618,7 +1707,7 @@ proof fn lemma_aggregates(
     let n = aggs.len();
     let f = |i: int| aggregate(w.env, made[i], table, members, turn, here);
     assert(made.len() == n);
-    assert forall|k: int| 0 <= k < n implies (#[trigger] f(k)) is Ok && is_said(
+    assert forall|k: int| 0 <= k < n implies (#[trigger] f(k)) is Ok && is_given(
         w.env,
         aggs[k],
         table,
@@ -1627,7 +1716,7 @@ proof fn lemma_aggregates(
         f(k)->Ok_0,
     ) by {
         let a = aggs[k];
-        assert(is_plain(a));
+        assert(is_bare(a));
         assert(made[k] == opentide_semantics::meaning::agg(w, a));
         if a.of is Some {
             let x = a.of->Some_0;
@@ -1663,7 +1752,7 @@ proof fn lemma_aggregates(
     }
     lemma_each(n, f);
     let said = each(n, f)->Ok_0;
-    assert forall|k: int| 0 <= k < n implies is_said(
+    assert forall|k: int| 0 <= k < n implies is_given(
         w.env,
         aggs[k],
         table,
@@ -1720,7 +1809,7 @@ proof fn lemma_group_node(
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
 )
     requires
-        read_on(w, aggs, top, read, only, good),
+        read_given(w, aggs, top, read, only, good),
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
         within(at, top),
         forall|i: int|
@@ -1753,7 +1842,7 @@ proof fn lemma_group_node(
                     is_grouped(rows, keys, groups)
                 }
                 &&& forall|g: int|
-                    0 <= g < groups.len() ==> is_row_where(
+                    0 <= g < groups.len() ==> is_row_given(
                         w.env,
                         rows,
                         names,
@@ -1893,7 +1982,7 @@ proof fn lemma_group_row(
     g: Group,
 )
     requires
-        read_on(w, aggs, top, read, only, good),
+        read_given(w, aggs, top, read, only, good),
         within(here, top),
         are_rows(g.rows, rows.len()),
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
@@ -1905,7 +1994,7 @@ proof fn lemma_group_row(
             g.rows,
             turn,
             here,
-        ) matches Ok(more) && is_row_where(
+        ) matches Ok(more) && is_row_given(
             w.env,
             rows,
             names,
@@ -1941,7 +2030,7 @@ proof fn lemma_group_rows(
     groups: Seq<Group>,
 )
     requires
-        read_on(w, aggs, top, read, only, good),
+        read_given(w, aggs, top, read, only, good),
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
         within(at, top),
         forall|g: int|
@@ -1960,7 +2049,7 @@ proof fn lemma_group_rows(
                 groups,
             ),
         ) matches Ok(out) && out.len() == groups.len() && forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
+            0 <= g < groups.len() ==> is_row_given(
                 w.env,
                 rows,
                 names,
@@ -1976,7 +2065,7 @@ proof fn lemma_group_rows(
     let f = group_step(w.env, rows, names, by, made, at, groups);
     let out = Seq::new(n, |k: int| f(k)->Ok_0[0]);
     assert forall|k: int| 0 <= k < n implies #[trigger] f(k) == Ok::<Table, Stop>(seq![out[k]])
-        && is_row_where(w.env, rows, names, aggs, read, only, groups[k], out[k]) by {
+        && is_row_given(w.env, rows, names, aggs, read, only, groups[k], out[k]) by {
         let g = groups[k];
         assert(are_rows(g.rows, rows.len()) && g.values.len() == names.len());
         assert(within(at.part(3), top));
@@ -2192,6 +2281,152 @@ pub proof fn lemma_group_on(
                     }
                     &&& forall|g: int|
                         0 <= g < groups.len() ==> is_row_where(
+                            w.env,
+                            rows,
+                            names,
+                            aggs,
+                            read,
+                            only,
+                            groups[g],
+                            #[trigger] out[g],
+                        )
+                },
+        },
+{
+    lemma_group_given(w, p, at, values, read, only, good);
+    if let means::Plan::Group { input, names, keys, aggs, on_empty, .. } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let out = table(w, p, at)->Ok_0;
+            let groups = choose|groups: Seq<Group>|
+                #![trigger groups.len()]
+                {
+                    &&& out.len() == groups.len()
+                    &&& if rows.len() == 0 && names.len() == 0 && on_empty is Some && taken(
+                        w.env,
+                        on_empty->Some_0,
+                    ) is Row {
+                        groups == seq![Group { values: Seq::empty(), rows: Seq::empty() }]
+                    } else {
+                        is_grouped(rows, keys_by(w.env, keys, values), groups)
+                    }
+                    &&& forall|g: int|
+                        0 <= g < groups.len() ==> is_row_given(
+                            w.env,
+                            rows,
+                            names,
+                            aggs,
+                            read,
+                            only,
+                            groups[g],
+                            #[trigger] out[g],
+                        )
+                };
+            assert forall|g: int| 0 <= g < groups.len() implies is_row_where(
+                w.env,
+                rows,
+                names,
+                aggs,
+                read,
+                only,
+                groups[g],
+                #[trigger] out[g],
+            ) by {
+                lemma_row_exact(w.env, rows, names, aggs, read, only, groups[g], out[g]);
+            }
+            assert(groups.len() == out.len());
+        }
+    }
+}
+
+/// Aggregates that are no estimates give what they say.
+proof fn lemma_row_exact(
+    e: Env,
+    rows: Table,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    values: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    of: Group,
+    t: Tuple,
+)
+    requires
+        forall|k: int| 0 <= k < aggs.len() ==> is_plain(#[trigger] aggs[k]),
+        is_row_given(e, rows, names, aggs, values, only, of, t),
+    ensures
+        is_row_where(e, rows, names, aggs, values, only, of, t),
+{
+    let said = choose|said: Seq<Value>|
+        #![trigger said.len()]
+        said.len() == aggs.len() && (forall|k: int|
+            0 <= k < aggs.len() ==> is_given(
+                e,
+                aggs[k],
+                rows,
+                counted(rows, of.rows, only[k]),
+                values[k],
+                #[trigger] said[k],
+            )) && t.row == over(
+            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
+            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
+        );
+    assert forall|k: int| 0 <= k < aggs.len() implies is_said(
+        e,
+        aggs[k],
+        rows,
+        counted(rows, of.rows, only[k]),
+        values[k],
+        #[trigger] said[k],
+    ) by {
+        assert(is_plain(aggs[k]));
+    }
+    assert(said.len() == aggs.len());
+}
+
+/// [`lemma_group_on`] where an aggregate may be an estimate.
+pub proof fn lemma_group_given(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Group { names, keys, aggs, max_groups, past, on_empty, .. } && {
+            &&& names.len() == keys.terms.len()
+            &&& max_groups is None
+            &&& !(taken(w.env, keys.list) is Every)
+            &&& keys.missing matches Some(missing) ==> !(taken(w.env, missing) is Alone)
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < keys.terms.len()
+                    ==> #[trigger] gives(w, keys.terms[k], here, values(here.row)[k])
+            &&& forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len()
+            &&& read_given(w, aggs, at, read, only, good)
+        },
+        table(w, *p->Group_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Group { input, names, keys, aggs, on_empty, .. } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|groups: Seq<Group>|
+                #![trigger groups.len()]
+                {
+                    &&& out.len() == groups.len()
+                    &&& if rows.len() == 0 && names.len() == 0 && on_empty is Some && taken(
+                        w.env,
+                        on_empty->Some_0,
+                    ) is Row {
+                        groups == seq![Group { values: Seq::empty(), rows: Seq::empty() }]
+                    } else {
+                        is_grouped(rows, keys_by(w.env, keys, values), groups)
+                    }
+                    &&& forall|g: int|
+                        0 <= g < groups.len() ==> is_row_given(
                             w.env,
                             rows,
                             names,

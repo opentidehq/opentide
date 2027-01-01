@@ -4,7 +4,9 @@
 //! - "Bounded conditions force the associated event variable to exist": `$var`, `#var > n` where
 //!   n >= 0, `#var >= m` where m > 0. "Unbounded conditions … `!$var // equivalent to #var = 0`,
 //!   `#var >= 0`, `#var < n`, `#var <= m`" (condition syntax). `#var = n` and `#var != 0` cannot
-//!   hold with no event either, so they bound it too; `not` bounds nothing.
+//!   hold with no event either, so they bound it too. `!$var` is `#var = 0`, so `not x` bounds a
+//!   variable where `x` is sure to hold when the variable has no event: `not #var = 0` bounds it
+//!   as `#var > 0` does, and `!$var` bounds nothing.
 //! - "`$e1 or $e2` requires at least one instance of `$e1` or one instance of `$e2`" (use or in
 //!   the condition section): each may lack its event where the other has one, and `N of` asks as
 //!   many of its parts (profile, "any of [..]").
@@ -82,6 +84,37 @@ pub open spec fn count_forces(query: Query, a: Part, sign: Sign, b: Part, var: T
     }
 }
 
+/// Whether `0 <sign> k` holds.
+pub open spec fn zero_meets(sign: Sign, k: int) -> bool {
+    match sign {
+        Sign::Eq => k == 0,
+        Sign::Ne => k != 0,
+        Sign::Lt => 0 < k,
+        Sign::Le => 0 <= k,
+        Sign::Gt => 0 > k,
+        Sign::Ge => 0 >= k,
+    }
+}
+
+/// Whether a comparison of a count holds where a variable has no event, as its count is 0.
+pub open spec fn count_holds_without(
+    query: Query,
+    a: Part,
+    sign: Sign,
+    b: Part,
+    var: Text,
+) -> bool {
+    match (a.is, b.is) {
+        (Kind::Count(x), Kind::Int(k)) => zero_meets(sign, k as int) && stands_for(query, x@, var),
+        (Kind::Int(k), Kind::Count(x)) => zero_meets(turned(sign), k as int) && stands_for(
+            query,
+            x@,
+            var,
+        ),
+        _ => false,
+    }
+}
+
 /// How many of `len` expressions `N of` asks.
 pub open spec fn asked_of_many(least: Least, len: nat) -> nat {
     match least {
@@ -117,6 +150,37 @@ pub open spec fn forces(query: Query, part: Part, var: Text) -> bool
         Kind::Variable(x) => stands_for(query, x@, var),
         Kind::Count(x) => stands_for(query, x@, var),
         Kind::Compare(a, sign, b, _) => count_forces(query, *a, sign, *b, var),
+        // `not x` can hold only where `x` can fail.
+        Kind::Not(of) => holds_without(query, *of, var),
+        _ => false,
+    }
+}
+
+/// Whether a part is sure to hold where a variable has no event.
+pub open spec fn holds_without(query: Query, part: Part, var: Text) -> bool
+    decreases part,
+{
+    match part.is {
+        Kind::And(of) => of@.len() > 0 && forall|i: int|
+            0 <= i < of@.len() ==> holds_without(query, #[trigger] of@[i], var),
+        Kind::Or(of) => exists|i: int|
+            0 <= i < of@.len() && holds_without(query, #[trigger] of@[i], var),
+        Kind::Of(least, of) => {
+            // Those that are sure to hold without the variable are as many as are asked.
+            let held = Seq::new(
+                of@.len(),
+                |i: int|
+                    if 0 <= i < of@.len() {
+                        holds_without(query, of@[i], var)
+                    } else {
+                        false
+                    },
+            ).filter(|held: bool| held);
+            held.len() >= asked_of_many(least, of@.len())
+        },
+        // `not x` is sure to hold where `x` cannot.
+        Kind::Not(of) => forces(query, *of, var),
+        Kind::Compare(a, sign, b, _) => count_holds_without(query, *a, sign, *b, var),
         _ => false,
     }
 }

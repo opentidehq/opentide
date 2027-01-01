@@ -18,7 +18,11 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::meaning::tables::named::{
-    gives_many, is_made, item_row, items_at, items_of, made_at, made_rows, same_but_nulls,
+    gives_many, is_made, item_row, items_at, items_of, made_at, made_rows, refuses_items,
+    same_but_nulls,
+};
+use super::meaning::tables::parsed::{
+    parse_at, parse_rows, parses, parses_text, sets_piece, with_pieces,
 };
 use super::meaning::tables::rows::{
     Rows, exactly, in_any_order, in_order_of, names_of, only_columns, picks, refused, reorders,
@@ -29,10 +33,11 @@ use super::meaning::tables::{
     is_null, kept_alone, key_at, keyed, listed_names, on_row, renamed_row, renamed_rows, sorted,
     sorted_of, sorts_of, step, ways_of, where_at, where_rows,
 };
-use super::meaning::{Asked, Tabled, found, kept_as, test, value};
+use super::meaning::values::converted;
+use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
 
 use super::staged::{after_stage, after_stages, covers_stage};
-use super::tree::{Does, Expr, Gives, Says, Stage};
+use super::tree::{Does, Expr, Gives, Parse, Piece, Says, Stage};
 use super::types::Type;
 use crate::told::orders::{
     as_often, given, lemma_each_run, lemma_run_back, lemma_run_turned, lemma_same_has,
@@ -100,6 +105,11 @@ pub(in crate::kql) open spec fn items_each(q: Asked, t: Tabled, s: Stage) -> Eac
     |rows: Seq<Record>| made_at(q, t, s, rows)
 }
 
+/// What a `parse` says of each row.
+pub(in crate::kql) open spec fn parse_each(q: Asked, t: Tabled, p: Parse, e: Expr) -> Each {
+    |rows: Seq<Record>| parse_at(q, t, p, e, rows)
+}
+
 /// What a stage that goes row by row makes of rows.
 pub(in crate::kql) open spec fn by_each(one: Each) -> spec_fn(Seq<Record>) -> Rows {
     |rows: Seq<Record>| row_by_row(rows.len(), one(rows))
@@ -110,6 +120,7 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
     match s.is {
         Does::Where(Some(e)) => alone(where_each(q, t, e)),
         Does::Extend(_) | Does::Project(_) => !gives_many(s) && alone(items_each(q, t, s)),
+        Does::Parse(p) => p.of matches Some(e) && alone(parse_each(q, t, p, e)),
         Does::Where(None)
         | Does::Fewer(..)
         | Does::Rename(_)
@@ -665,6 +676,247 @@ proof fn lemma_made_same(
     assert(item_row(a, s, rows[i], vs) == item_row(b, s, rows[i], vs));
 }
 
+/// `where` goes along where it asks each row alone.
+proof fn lemma_where_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        commutes(q, has, s),
+        s.is matches Does::Where(e) && e is Some,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+{
+    lemma_blends_itself(refused());
+    if let Does::Where(Some(e)) = s.is {
+        let one = where_each(q, has, e);
+        lemma_rows_turn(one);
+        assert forall|rows: Seq<Record>| #[trigger]
+            where_at(q, has, e, rows) == where_at(q, may, e, rows) by {
+            assert forall|i: int| #[trigger]
+                at_row(q, has, rows, i) == at_row(q, may, rows, i) by {}
+            assert(where_at(q, has, e, rows) =~= where_at(q, may, e, rows));
+        }
+        assert(where_rows(q, has, e) =~= by_each(one));
+        assert(where_rows(q, may, e) =~= by_each(one));
+        lemma_then_along(has.may, may.may, by_each(one));
+    }
+}
+
+/// The rows that the two make. Said alone: to read all the stages there are is what costs.
+proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Extend || s.is is Project,
+        !gives_many(s),
+    ensures
+        step(q, t, s).given == t.given,
+        step(q, t, s).may == if refuses_items(t.columns, s) {
+            refused()
+        } else {
+            then(t.may, made_rows(q, t, s))
+        },
+{
+}
+
+/// `extend` and `project` go along where they ask each row alone.
+proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        commutes(q, has, s),
+        s.is is Extend || s.is is Project,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+{
+    lemma_blends_itself(refused());
+    let one = items_each(q, has, s);
+    lemma_rows_turn(one);
+    assert forall|rows: Seq<Record>| #[trigger]
+        made_at(q, has, s, rows) == made_at(q, may, s, rows) by {
+        let (x, y) = (made_at(q, has, s, rows), made_at(q, may, s, rows));
+        assert forall|i: int, g: Fate<Seq<Record>>| #[trigger] x(i, g) == y(i, g) by {
+            if x(i, g) {
+                lemma_made_same(q, has, may, s, rows, i, g);
+            }
+            if y(i, g) {
+                lemma_made_same(q, may, has, s, rows, i, g);
+            }
+        }
+        assert(x =~= y);
+    }
+    assert(made_rows(q, has, s) =~= by_each(one));
+    assert(made_rows(q, may, s) =~= by_each(one));
+    lemma_then_along(has.may, may.may, by_each(one));
+    lemma_step_makes(q, has, s);
+    lemma_step_makes(q, may, s);
+}
+
+/// What a `parse` makes of a row is asked of the columns of its table, and of no other row.
+proof fn lemma_parse_same(q: Asked, a: Tabled, b: Tabled, p: Parse, e: Expr, rows: Seq<Record>)
+    requires
+        a == (Tabled { may: a.may, ..b }),
+    ensures
+        parse_at(q, a, p, e, rows) == parse_at(q, b, p, e, rows),
+{
+    let (x, y) = (parse_at(q, a, p, e, rows), parse_at(q, b, p, e, rows));
+    assert forall|i: int, g: Fate<Seq<Record>>| #[trigger] x(i, g) == y(i, g) by {
+        lemma_parses_same(q, a, b, p, e, rows, i, g);
+        lemma_parses_same(q, b, a, p, e, rows, i, g);
+    }
+    assert(x =~= y);
+}
+
+/// What the columns of a pattern make of a row is asked of how the table keeps its names.
+proof fn lemma_pieces_same(
+    q: Asked,
+    a: Tabled,
+    b: Tabled,
+    parts: Seq<Piece>,
+    row: Record,
+    of: Option<Seq<Text>>,
+    n: nat,
+    out: Record,
+)
+    requires
+        a.stored == b.stored,
+        with_pieces(q, a, parts, row, of, n, out),
+    ensures
+        with_pieces(q, b, parts, row, of, n, out),
+    decreases n,
+{
+    if 0 < n <= parts.len() {
+        let m = (n - 1) as nat;
+        if parts[n - 1] is Column {
+            let was = choose|was: Record|
+                with_pieces(q, a, parts, row, of, m, was) && #[trigger] sets_piece(
+                    q,
+                    a,
+                    parts,
+                    of,
+                    n,
+                    was,
+                    out,
+                );
+            lemma_pieces_same(q, a, b, parts, row, of, m, was);
+            assert(sets_piece(q, b, parts, of, n, was, out));
+        } else {
+            lemma_pieces_same(q, a, b, parts, row, of, m, out);
+        }
+    }
+}
+
+proof fn lemma_parses_same(
+    q: Asked,
+    a: Tabled,
+    b: Tabled,
+    p: Parse,
+    e: Expr,
+    rows: Seq<Record>,
+    i: int,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        a == (Tabled { may: a.may, ..b }),
+    ensures
+        parse_at(q, a, p, e, rows)(i, g) ==> parse_at(q, b, p, e, rows)(i, g),
+{
+    assert(on_row(q, a, rows[i]) == on_row(q, b, rows[i]));
+    let parts = p.parts@;
+    assert forall|of: Option<Seq<Text>>, out: Record| #[trigger]
+        with_pieces(q, a, parts, rows[i], of, parts.len(), out) implies with_pieces(
+        q,
+        b,
+        parts,
+        rows[i],
+        of,
+        parts.len(),
+        out,
+    ) by {
+        lemma_pieces_same(q, a, b, parts, rows[i], of, parts.len(), out);
+    }
+    if parse_at(q, a, p, e, rows)(i, g) {
+        let one = on_row(q, a, rows[i]);
+        let v = choose|v: Fate<Value>|
+            converted(one, value(one, e), type_of(one, e), Type::Str)(v) && #[trigger] parses(
+                q,
+                a,
+                p,
+                rows[i],
+                v,
+                g,
+            );
+        if v is Ok {
+            lemma_text_same(
+                q,
+                a,
+                b,
+                p,
+                rows[i],
+                match v->Ok_0 {
+                    Value::Str(s) => s,
+                    _ => Seq::empty(),
+                },
+                g,
+            );
+        }
+        assert(parses(q, b, p, rows[i], v, g));
+    }
+}
+
+proof fn lemma_text_same(
+    q: Asked,
+    a: Tabled,
+    b: Tabled,
+    p: Parse,
+    row: Record,
+    text: Text,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        parses_text(q, a, p, row, text, g),
+        forall|of: Option<Seq<Text>>, out: Record| #[trigger]
+            with_pieces(q, a, p.parts@, row, of, p.parts@.len(), out) ==> with_pieces(
+                q,
+                b,
+                p.parts@,
+                row,
+                of,
+                p.parts@.len(),
+                out,
+            ),
+    ensures
+        parses_text(q, b, p, row, text, g),
+{
+}
+
+/// `parse` goes along where it asks each row alone.
+proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        covers_stage(q, has, s),
+        commutes(q, has, s),
+        s.is is Parse,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+{
+    if let Does::Parse(p) = s.is {
+        if let Some(e) = p.of {
+            let one = parse_each(q, has, p, e);
+            lemma_rows_turn(one);
+            assert forall|rows: Seq<Record>| #[trigger]
+                parse_at(q, has, p, e, rows) == parse_at(q, may, p, e, rows) by {
+                lemma_parse_same(q, has, may, p, e, rows);
+            }
+            assert(parse_rows(q, has, p, e) =~= by_each(one));
+            assert(parse_rows(q, may, p, e) =~= by_each(one));
+            lemma_then_along(has.may, may.may, by_each(one));
+        }
+    }
+}
+
 /// `where`, `extend` and `project` go along where they ask each row alone.
 proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
@@ -676,41 +928,10 @@ proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
 {
-    lemma_blends_itself(refused());
-    match s.is {
-        Does::Where(Some(e)) => {
-            let one = where_each(q, has, e);
-            lemma_rows_turn(one);
-            assert forall|rows: Seq<Record>| #[trigger]
-                where_at(q, has, e, rows) == where_at(q, may, e, rows) by {
-                assert forall|i: int| #[trigger]
-                    at_row(q, has, rows, i) == at_row(q, may, rows, i) by {}
-                assert(where_at(q, has, e, rows) =~= where_at(q, may, e, rows));
-            }
-            assert(where_rows(q, has, e) =~= by_each(one));
-            assert(where_rows(q, may, e) =~= by_each(one));
-            lemma_then_along(has.may, may.may, by_each(one));
-        },
-        _ => {
-            let one = items_each(q, has, s);
-            lemma_rows_turn(one);
-            assert forall|rows: Seq<Record>| #[trigger]
-                made_at(q, has, s, rows) == made_at(q, may, s, rows) by {
-                let (x, y) = (made_at(q, has, s, rows), made_at(q, may, s, rows));
-                assert forall|i: int, g: Fate<Seq<Record>>| #[trigger] x(i, g) == y(i, g) by {
-                    if x(i, g) {
-                        lemma_made_same(q, has, may, s, rows, i, g);
-                    }
-                    if y(i, g) {
-                        lemma_made_same(q, may, has, s, rows, i, g);
-                    }
-                }
-                assert(x =~= y);
-            }
-            assert(made_rows(q, has, s) =~= by_each(one));
-            assert(made_rows(q, may, s) =~= by_each(one));
-            lemma_then_along(has.may, may.may, by_each(one));
-        },
+    if s.is is Where {
+        lemma_where_along(q, has, may, s);
+    } else {
+        lemma_made_along(q, has, may, s);
     }
 }
 
@@ -811,6 +1032,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         Does::Where(Some(_)) | Does::Extend(_) | Does::Project(_) => {
             lemma_each_along(q, has, may, s);
         },
+        Does::Parse(_) => lemma_parse_along(q, has, may, s),
         Does::Where(None) => lemma_blends_itself(refused()),
         Does::Fewer(..) | Does::Rename(_) => lemma_names_along(q, has, may, s),
         Does::Count(name) => lemma_count_along(has, may, name@),

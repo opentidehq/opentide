@@ -11,25 +11,50 @@
 //! where it is undecided.
 
 mod aggregates;
+#[cfg(verus_keep_ghost)]
+mod alike;
+#[cfg(verus_keep_ghost)]
+mod alike_reach;
 mod asked;
+mod assigned;
+#[cfg(verus_keep_ghost)]
+mod cells;
 mod columns;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod covers_commands;
 mod cuts;
 mod expression;
+mod extracted;
+#[cfg(verus_keep_ghost)]
+mod extracted_said;
+mod filled;
+#[cfg(verus_keep_ghost)]
+mod flows;
 #[cfg(verus_keep_ghost)]
 mod held;
+mod kept;
 mod listed;
 #[cfg(verus_keep_ghost)]
+mod mapped;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod names;
+mod pins;
 mod place;
 mod plain;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod refusals;
 mod refused;
+mod regexed;
+mod renamed;
 mod search;
+mod searched;
 #[cfg(verus_keep_ghost)]
 mod sets;
+#[cfg(verus_keep_ghost)]
+mod staged;
 mod stages;
 mod statistics;
 mod table;
@@ -260,6 +285,8 @@ impl Lowering<'_> {
         &&& self.session.alone() == of.session.alone()
         &&& self.session.set_aside() == of.session.set_aside()
         &&& self.spoken() == of.spoken()
+        &&& self.cut_parts() == of.cut_parts()
+        &&& self.guesses() == of.guesses()
     }
 
     /// What is asked of a place is the same after it.
@@ -348,6 +375,7 @@ impl Lowering<'_> {
             self.guesses() == of.guesses(),
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 self.fits(table, on, w, at) == of.fits(table, on, w, at),
+            forall|on: meaning::On, w: World| #[trigger] self.timely(on, w) == of.timely(on, w),
     {
     }
 
@@ -388,6 +416,17 @@ impl Lowering<'_> {
             self.guesses().len() >= of.guesses().len(),
             forall|i: int|
                 0 <= i < of.guesses().len() ==> self.guesses()[i] == #[trigger] of.guesses()[i],
+    {
+    }
+
+    /// What stays has left out nothing, cut nothing and guessed nothing.
+    pub(in crate::spl) proof fn lemma_stays_aside(self, of: Self)
+        requires
+            self.stays(of),
+        ensures
+            self.stays_but_aside(of),
+            self.cut_parts() == of.cut_parts(),
+            self.guesses() == of.guesses(),
     {
     }
 
@@ -719,6 +758,7 @@ impl Lowering<'_> {
 }
 
 /// What a stage makes.
+#[verus_verify]
 struct Made {
     table: Table,
     /// Why the module does not have the stage, where it does not.

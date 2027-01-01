@@ -15,6 +15,7 @@ use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
+use super::copies::mark_copied;
 use super::kinds::Kinds;
 use super::tree::{self, Body, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
@@ -124,6 +125,22 @@ fn last_written(node: &SyntaxNode) -> Option<SyntaxToken> {
 fn token_span(token: &SyntaxToken) -> ByteSpan {
     let at = token.text_range();
     ByteSpan::new(at.start().into(), at.end().into())
+}
+
+/// What a literal is called by in the name of a column: of `real(5)` what the parentheses hold.
+/// A `decimal` has no such name, as measured.
+// unproved(pending #5243)
+fn key_of(token: &SyntaxToken) -> String {
+    if token.kind() != SyntaxKind::TYPED_LITERAL {
+        return name_of(token);
+    }
+    let Some((name, rest)) = token.text().split_once('(') else {
+        return name_of(token);
+    };
+    if name.trim() == "decimal" {
+        return String::new();
+    }
+    rest.trim_end_matches(')').trim().to_owned()
 }
 
 /// The name a token writes: `['my col']` is `my col`.
@@ -283,10 +300,11 @@ fn sign(token: &SyntaxToken) -> Sign {
     }
 }
 
+// unproved(pending #5243)
 fn literal_of(of: &ast::Literal) -> tree::Literal {
     tree::Literal {
         value: literal::constant(of),
-        key: of.value().map(|t| name_of(&t)).unwrap_or_default(),
+        key: of.value().map(|t| key_of(&t)).unwrap_or_default(),
         strings: literal::strings(of),
     }
 }
@@ -731,7 +749,8 @@ impl Reader<'_> {
                 is: no_table("a table"),
             },
         };
-        let stages = self.stages(of.tabular_operators());
+        let mut stages = self.stages(of.tabular_operators());
+        mark_copied(&source, &mut stages);
         tree::Tabular {
             at,
             source: Box::new(source),
@@ -1208,6 +1227,7 @@ impl Reader<'_> {
             index,
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
+            copied: true,
         }
     }
 
@@ -1227,6 +1247,7 @@ impl Reader<'_> {
             index,
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
+            copied: true,
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());

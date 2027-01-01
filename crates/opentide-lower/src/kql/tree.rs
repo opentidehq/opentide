@@ -349,7 +349,8 @@ pub(super) enum Says {
 pub(super) struct Literal {
     /// Its value and type; none for one whose form nobody could read.
     pub(super) value: Option<(Constant, Type)>,
-    /// The text that a column it names would have: `d["a"]` names `d_a`.
+    /// The text that a column it names would have: `d["a"]` names `d_a`. Of `real(5)` it is `5`,
+    /// and of a `decimal` there is none.
     pub(super) key: String,
     /// Its strings, run together; empty for one that is no string.
     pub(super) strings: String,
@@ -690,6 +691,8 @@ pub(super) struct Expand {
     pub(super) lists: Vec<(Item, Option<Type>)>,
     /// The most elements of a list.
     pub(super) limit: Option<Expr>,
+    /// Whether a list may be a column that is a copy of another, whose own list is then read.
+    pub(super) copied: bool,
 }
 
 /// `parse` and `parse-where`.

@@ -1,4 +1,4 @@
-//! How the five dialects of regular expressions that descend from Perl's are
+//! How the six dialects of regular expressions that descend from Perl's are
 //! read (specs/mir.md, "Regular expressions", "What is read"): their
 //! characters, classes and items. `groups.rs` reads what is made of those.
 //!
@@ -110,7 +110,10 @@ pub(crate) fn is_backtracking(d: Dialect) -> bool {
         },
 )]
 pub(crate) fn unquoted(d: Dialect, p: &[char]) -> Option<Vec<(char, bool)>> {
-    let may_quote = matches!(d, Dialect::Re2 | Dialect::Pcre | Dialect::Java);
+    let may_quote = matches!(
+        d,
+        Dialect::Re2 | Dialect::Kusto | Dialect::Pcre | Dialect::Java
+    );
     let mut out: Vec<(char, bool)> = Vec::new();
     let mut quoted = false;
     let mut i: usize = 0;
@@ -121,7 +124,7 @@ pub(crate) fn unquoted(d: Dialect, p: &[char]) -> Option<Vec<(char, bool)>> {
             p@.len() <= 0x1_0000,
             i <= p@.len(),
             out@.len() <= i,
-            may_quote == (d is Re2 || d is Pcre || d is Java),
+            may_quote == (d is Re2 || d is Kusto || d is Pcre || d is Java),
             all == formal::unquoted(d, p@, false),
             all == match formal::unquoted(d, p@.skip(i as int), quoted) {
                 Some(rest) => Some(out@ + rest),
@@ -307,9 +310,9 @@ pub(crate) fn flags(d: Dialect, p: &[(char, bool)], i: usize, f: Flags) -> Optio
             g = Flags { dot: on, ..g };
         } else if c == 'm' {
             g = Flags { lines: on, ..g };
-        } else if c == 'x' && !matches!(d, Dialect::Re2) {
+        } else if c == 'x' && !matches!(d, Dialect::Re2 | Dialect::Kusto) {
             g = Flags { spaced: on, ..g };
-        } else if c == 'U' && matches!(d, Dialect::Re2 | Dialect::Rust) {
+        } else if c == 'U' && matches!(d, Dialect::Re2 | Dialect::Kusto | Dialect::Rust) {
             g = Flags { swapped: on, ..g };
         } else {
             return None;
@@ -551,7 +554,7 @@ pub(crate) struct Sign {
                                 x.least as nat,
                                 crate::tree::count_of(x.most),
                                 x.how,
-                                d is Re2 || d is Rust,
+                                d is Re2 || d is Kusto || d is Rust,
                             ),
                             None => t,
                         },
@@ -692,7 +695,7 @@ fn property(
         r == formal::letter_set(d, c, f),
 )]
 fn letter_set(d: Dialect, c: char, f: Flags) -> Option<Named> {
-    let rust = matches!(d, Dialect::Rust);
+    let rust = matches!(d, Dialect::Rust | Dialect::Kusto);
     let re2 = matches!(d, Dialect::Re2);
     let more = matches!(d, Dialect::Pcre | Dialect::Java);
     match c {
@@ -945,7 +948,12 @@ pub(crate) fn character(
         Some(('\r', i + 1))
     } else if c == 't' {
         Some(('\t', i + 1))
-    } else if c == 'v' && matches!(d, Dialect::Re2 | Dialect::Rust | Dialect::Oniguruma) {
+    } else if c == 'v'
+        && matches!(
+            d,
+            Dialect::Re2 | Dialect::Kusto | Dialect::Rust | Dialect::Oniguruma
+        )
+    {
         Some(('\u{b}', i + 1))
     } else if c == 'e' && is_backtracking(d) {
         Some(('\u{1b}', i + 1))
@@ -1067,8 +1075,9 @@ fn posix(d: Dialect, p: &[(char, bool)], i: usize, f: Flags) -> Option<(Part, us
     let (name, end) = small_letters(p, start);
     let of = posix_named(&name)?;
     let pcre = matches!(d, Dialect::Pcre);
+    let plain = !matches!(d, Dialect::Pcre | Dialect::Kusto);
     let exact = matches!(f.case, Case::Exact);
-    if !stands(p, end, ':') || !stands(p, end + 1, ']') || (negated && (pcre || !exact)) {
+    if !stands(p, end, ':') || !stands(p, end + 1, ']') || (negated && !(plain && exact)) {
         return None;
     }
     let part = if !pcre {
@@ -1121,9 +1130,9 @@ fn member(d: Dialect, p: &[(char, bool)], i: usize, f: Flags) -> Option<(Member,
     if i >= p.len() {
         return None;
     }
-    let perl = matches!(d, Dialect::Re2 | Dialect::Pcre);
+    let perl = matches!(d, Dialect::Re2 | Dialect::Kusto | Dialect::Pcre);
     let Some(c) = at(p, i) else {
-        return if matches!(d, Dialect::Re2) {
+        return if matches!(d, Dialect::Re2 | Dialect::Kusto) {
             None
         } else {
             Some((Member::Is(p[i].0), i + 1))
@@ -1148,7 +1157,7 @@ fn member(d: Dialect, p: &[(char, bool)], i: usize, f: Flags) -> Option<(Member,
             },
         };
     }
-    if (c == '&' || c == '~') && stands(p, i + 1, c) && !perl {
+    if (c == '&' || c == '~') && stands(p, i + 1, c) && (!perl || matches!(d, Dialect::Kusto)) {
         return None;
     }
     if f.spaced
@@ -1352,7 +1361,7 @@ pub(crate) fn class(
 ) -> Option<(Vec<Part>, bool, usize)> {
     let negated = stands(p, i, '^');
     let start = if negated { i + 1 } else { i };
-    if stands(p, start, ']') && matches!(d, Dialect::Java | Dialect::Oniguruma) {
+    if stands(p, start, ']') && matches!(d, Dialect::Java | Dialect::Oniguruma | Dialect::Kusto) {
         return None;
     }
     let (parts, posix, j) = pieces(d, p, start, f)?;

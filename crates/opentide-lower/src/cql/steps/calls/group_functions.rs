@@ -40,7 +40,11 @@ use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_list::{Worth, numeric, own_names, said_by};
+use super::super::super::flow::folds_list::{
+    Worth, lemma_read_names, numeric, own_names, reads_as_column, said_by, sayable,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_list::{lemma_more_run, lemma_no_run};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
@@ -71,11 +75,14 @@ use super::super::chain::staged;
 use super::super::folds::grouped_columns;
 use super::super::written::{each_once, given, items_in, names_written};
 use super::groups::groups_written;
-use super::lists::{Column, Function, column_asked, columns_read, named_already};
+use super::latest::events_by_time;
+use super::lists::{
+    Column, Function, columns_of_item, columns_read, latest_among, named_already, take_columns,
+};
 #[cfg(verus_keep_ghost)]
 use super::lists::{
-    all_written, lemma_read_items, lemma_read_list, named, names_of, readings, worths_of,
-    written_as,
+    all_written, lemma_columns_named, lemma_latest_names, lemma_read_items, lemma_read_list, named,
+    names_of, readings, worth_of, worths_of, written_as, written_in,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
@@ -215,6 +222,12 @@ proof fn lemma_functions_answer(
     let (names, worths) = (names_of(columns), worths_of(columns));
     let of = readings(cols, items, depth);
     lemma_read_items(cols, items, depth, columns);
+    lemma_latest_names(cols, items, depth, columns);
+    assert forall|j: int| 0 <= j < names.len() implies sayable(#[trigger] worths[j], names[j]) by {
+        assert(worths[j] == worth_of(columns[j]));
+        assert(names[j] == columns[j].name@);
+        lemma_read_names(of, names, worths);
+    }
     let both = fields + names;
     assert(own_names(both)) by {
         assert(own_names(names));
@@ -278,20 +291,27 @@ proof fn lemma_functions_answer(
 
 } // verus!
 
-/// The column of the one function that stands without a list.
+/// The columns of the one function that stands without a list.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(columns) ==> all_written(seq![*item], columns@),
 )]
 fn column_alone(item: &Arg) -> Option<Vec<Column>> {
-    let column = column_asked(item)?;
-    proof_decl! { let ghost one = column; }
-    let columns = vec![column];
+    let mut more = columns_of_item(item)?;
+    let mut columns: Vec<Column> = Vec::new();
+    proof_decl! { let ghost run = more@; }
+    proof! { assert(names_of(columns@) =~= Seq::empty()); }
+    take_columns(&mut columns, &mut more)?;
     proof! {
-        assert(columns@ =~= seq![one]);
-        assert(names_of(columns@) =~= seq![one.name@]);
-        assert(written_as(seq![*item][0], columns@[0]));
+        let cuts = seq![0int, columns@.len() as int];
+        assert(columns@ =~= run);
+        assert(columns@.subrange(0, columns@.len() as int) =~= run);
+        lemma_no_run();
+        lemma_more_run(seq![0int], 0, 0, columns@.len());
+        assert(cuts =~= seq![0int].push(columns@.len() as int));
+        assert(written_as(seq![*item][0], columns@.subrange(cuts[0], cuts[1])));
+        assert(written_in(seq![*item], columns@, cuts));
     }
     Some(columns)
 }
@@ -312,7 +332,7 @@ fn count_names(columns: &[Column]) -> Vec<String> {
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Count(_) = &columns[i].of {
+        if let Function::Count(..) = &columns[i].of {
             let name = columns[i].name.clone();
             proof_decl! { let ghost was = counted@; }
             counted.push(name);
@@ -383,12 +403,15 @@ fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        cols.set(columns[i].name.as_str(), true);
+        // The value that `selectLast()` takes may be any value.
+        let number = !matches!(&columns[i].of, Function::Latest(_));
+        cols.set(columns[i].name.as_str(), number);
         proof! {
             let at = names@.len() + i;
             assert(to.take(at + 1).drop_last() =~= to.take(at));
-            assert(numeric(worths_of(columns@)[i as int]));
-            assert(to.take(at + 1).last() == (columns@[i as int].name@, true));
+            assert(worths_of(columns@)[i as int] == worth_of(columns@[i as int]));
+            assert(number == numeric(worths_of(columns@)[i as int]));
+            assert(to.take(at + 1).last() == (columns@[i as int].name@, number));
             reveal_with_fuel(sets_in, 2);
         }
         i += 1;
@@ -460,6 +483,12 @@ impl Lowerer<'_> {
         if columns.is_empty() || given(call, "field").is_none() {
             return false;
         }
+        if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
+            return false;
+        }
+        if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
+            return false;
+        }
         let Some(names) = names_written(call, "field") else {
             return false;
         };
@@ -502,10 +531,8 @@ impl Lowerer<'_> {
         }
         proof! {
             assert(all_written(items, columns@));
-            assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
-                && named(columns@[k].of) by {
-                assert(written_as(items[k], columns@[k]));
-            }
+            lemma_columns_named(items, columns@);
+            lemma_latest_names(layout, items, self.depth as nat, columns@);
         }
         let pairs = self.named_keys(&names, &flow.cols, at);
         proof_with! { Ghost(s) }

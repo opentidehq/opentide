@@ -58,6 +58,8 @@ use super::super::flow::sort_terms::{either_json, lemma_picks_open, picks, taken
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::Layout;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::args_of;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::column_of;
@@ -72,7 +74,7 @@ use super::super::stages::read::aggregates::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, count_reading, gathered,
+    Reading, alone, called_reading, count_reading, gathered, select_last_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
@@ -126,8 +128,49 @@ pub(in crate::cql) fn grouped_columns() -> Columns {
 
 verus! {
 
+/// A call of `selectLast` is read as [`select_last_read`] says, and is none of the calls that
+/// have a meaning of their own in an entry.
+proof fn lemma_select_last_called(layout: Layout, call: Call, depth: nat)
+    requires
+        call.name@ == "selectLast"@,
+    ensures
+        call.name@ != "percentile"@,
+        call.name@ != "count"@,
+        call.name@ != "collect"@,
+        call.name@ != "appendAggregation"@,
+        one_field_of(call.name@) is None,
+        called_reading(layout, call.name@, args_of(call), call.stray, depth) == select_last_read(
+            args_of(call),
+            call.stray,
+        ),
+{
+    reveal_strlit("count");
+    reveal_strlit("sum");
+    reveal_strlit("avg");
+    reveal_strlit("min");
+    reveal_strlit("max");
+    reveal_strlit("stats");
+    reveal_strlit("range");
+    reveal_strlit("stdDev");
+    reveal_strlit("percentile");
+    reveal_strlit("collect");
+    reveal_strlit("selectLast");
+    reveal_strlit("appendAggregation");
+    assert("selectLast"@.len() == 10 && "percentile"@.len() == 10);
+    assert("selectLast"@[0] == 's' && "percentile"@[0] == 'p');
+    assert(call.name@ != "percentile"@);
+    assert(call.name@ != "count"@ && call.name@ != "collect"@);
+    assert(call.name@ != "appendAggregation"@);
+    assert(one_field_of(call.name@) is None);
+    reveal_with_fuel(called_reading, 2);
+}
+
+} // verus!
+
+verus! {
+
 /// The node of a `group` of all rows with one aggregate, from the parts it was made of.
-proof fn lemma_group_node(
+pub(super) proof fn lemma_group_node(
     node: formal::Json,
     under: formal::Json,
     counted: formal::Json,
@@ -200,6 +243,33 @@ pub open spec fn counts_as_read(call: Call, name: Text, of: Option<Text>) -> boo
             > 0) && counts_as_read(*call, asked.0@, written_of(asked.1)),
 )]
 pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>)> {
+    count_written(call, false)
+}
+
+/// The same of a call that counts the events, or, where `distinct` holds, the different
+/// values of a field.
+#[verus_spec(r =>
+    ensures
+        r matches Some(asked) ==> asked.0@.len() > 0 && (asked.1 matches Some(of) ==> of@.len()
+            > 0) && (distinct ==> asked.1 is Some) && (count_reading(*call) matches Some(reading)
+            && reading.columns == seq![(asked.0@, true)] && forall|
+            q: Stated,
+            before: Events,
+            after: Events,
+        | #[trigger]
+            (reading.gives)(q, before, after) == aggregates::count(
+                q,
+                before,
+                written_of(asked.1),
+                distinct,
+                asked.0@,
+                after,
+            )),
+)]
+pub(in crate::cql) fn count_written(
+    call: &Call,
+    distinct: bool,
+) -> Option<(String, Option<String>)> {
     proof! {
         reveal_strlit("field");
         reveal_strlit("distinct");
@@ -212,7 +282,7 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
     proof! {
         assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "distinct"@, "as"@]);
     }
-    if switched(call, "distinct", false) != Some(false) {
+    if switched(call, "distinct", false) != Some(distinct) {
         return None;
     }
     let name = match given(call, "as") {
@@ -232,7 +302,7 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
         },
         None => None,
     };
-    if name.is_empty() {
+    if name.is_empty() || (distinct && of.is_none()) {
         return None;
     }
     Some((name, of))
@@ -888,7 +958,7 @@ impl Lowerer<'_> {
         }
         if call.name.as_str() == "count" {
             let before = flow.cols.clone();
-            if self.count_step(call, flow, at) {
+            if self.count_step(call, flow, at) || self.distinct_step(call, flow, at) {
                 // The rows from here on have columns of their own.
                 self.closes(&before);
                 proof! {
@@ -932,6 +1002,22 @@ impl Lowerer<'_> {
                     assert(one_field_of(call.name@) == Some((field_kind, left_out)));
                     let reading = one_field_read(field_kind, left_out, args_of(*call), call.stray)->Some_0;
                     assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == Some(reading));
+                    let s = alone(reading);
+                    assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                    assert(flow.may() == flow::behind(was, s));
+                    assert(has_all(self.plans(), self.plans()));
+                }
+                return;
+            }
+        }
+        if call.name.as_str() == "selectLast" {
+            let before = flow.cols.clone();
+            if self.latest_step(call, flow, at) {
+                // The rows from here on have columns of their own.
+                self.closes(&before);
+                proof! {
+                    lemma_select_last_called(layout, *call, depth);
+                    let reading = select_last_read(args_of(*call), call.stray)->Some_0;
                     let s = alone(reading);
                     assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
                     assert(flow.may() == flow::behind(was, s));

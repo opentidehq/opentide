@@ -66,9 +66,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
 [[answer]]
 to = "fields"
-says = "Events have the UDM schema, whose types `data/catalogs/yaral/udm.toml` holds. `metadata.id` is the event's id and `metadata.event_timestamp` its time. The entity graph (`graph.`) is a table whose rows hold for an interval. Detections read through `detection.` come from another source."
+says = "Events have the UDM schema, whose types `data/catalogs/yaral/udm.toml` holds. `metadata.id` is the event's id and `metadata.event_timestamp` its time. The entity graph (`graph.`) is a table whose rows hold for an interval, from its start and before its end, each of which bounds it only where the row has it. Detections read through `detection.` come from another source."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; https://docs.cloud.google.com/chronicle/docs/detection/composite-detections"
+source = "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; https://docs.cloud.google.com/chronicle/docs/reference/rest/Shared.Types/Interval; https://docs.cloud.google.com/chronicle/docs/detection/composite-detections"
 
 # Open values. Each is something no page read for this profile says.
 
@@ -90,7 +90,7 @@ reason = "No page says what `any` and `all` give on a repeated field with no ele
 
 [[open]]
 name = "absent_values"
-reason = "One page says that a field of an event that is not there is its zero value, and another that a count of the values of such a row is 0."
+reason = "One page says that a field of an event that is not there is its zero value, and another that a count of the values of such a row is 0. A value that reads several events is one of such a row only where none of them is there, and where its value is nothing once their fields are."
 
 [[open]]
 name = "absent_shared"
@@ -127,10 +127,6 @@ reason = "The pages show blocks of an hour and of ten minutes that start on the 
 [[open]]
 name = "window_edges"
 reason = "No page says whether an event exactly at the end of a sliding window is inside it."
-
-[[open]]
-name = "interval_edges"
-reason = "An entity applies within its interval, and no page says whether the ends are in it."
 
 [[open]]
 name = "interval_events"
@@ -326,7 +322,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["event count"]
-code = "The number of different events of the variable in the group."
+code = "The number of different events of the variable in the group, or of rows of a data table."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 
@@ -414,9 +410,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables
 [[row]]
 of = "section"
 names = ["dedup"]
-code = "One row for each value of the fields, in an order the engine picks."
+code = "One row for each value of the fields, in an order the engine picks. The pages let a search of events list no repeated field: the key of one is a box."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral"
 
 [[row]]
 of = "section"

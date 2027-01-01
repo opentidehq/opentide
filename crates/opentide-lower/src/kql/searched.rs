@@ -39,10 +39,10 @@ use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without
 #[cfg(verus_keep_ghost)]
 use super::found::{
     all_plain_texts, are_plain, finds, found_says, is_open_text, lemma_found, lemma_found_unsaid,
-    lemma_plain_written,
+    lemma_plain_told, lemma_plain_written, writes_plain,
 };
 #[cfg(verus_keep_ghost)]
-use super::listed::are_texts;
+use super::listed::{are_texts, is_list};
 use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::{
@@ -319,14 +319,18 @@ pub(super) fn on_text(
             let r = settled(profile, tested, values, !negated).written(written);
             proof! {
                 lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r);
-                lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+                if op is Listed {
+                    lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+                }
             }
             return r;
         }
         let r = in_row(tested.0, operator, values, negated).written(written);
         proof! {
             lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r);
-            lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+            if op is Listed {
+                lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+            }
         }
         return r;
     }
@@ -406,7 +410,9 @@ pub(super) fn on_text(
             let r = with_present(present, negated, test.written(written));
             proof! {
                 lemma_settled_unsaid(profile.says().rows, op, written@, (x, tl), input, texts, matching, r);
-                lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+                if op is Listed {
+                    lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+                }
             }
             return r;
         }
@@ -521,7 +527,7 @@ pub(super) fn all_found(
     ensures
         r@.len() == values@.len(),
         forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
-        forall|i: int| 0 <= i < r@.len() && values@[i].1 == Type::Str ==> #[trigger] r@[i] == values@[i].0,
+        forall|i: int| 0 <= i < r@.len() && (values@[i].1 == Type::Str || listed && loose(values@[i].1)) ==> #[trigger] r@[i] == values@[i].0,
 )]
 fn as_texts(profile: &Profile, values: Vec<(Term, Type)>, listed: bool) -> Vec<Term> {
     let mut texts: Vec<Term> = Vec::with_capacity(values.len());
@@ -532,7 +538,7 @@ fn as_texts(profile: &Profile, values: Vec<(Term, Type)>, listed: bool) -> Vec<T
             forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).0.formal()),
             texts@.len() == iter.index(),
             forall|i: int| 0 <= i < texts@.len() ==> plainly((#[trigger] texts@[i]).formal()),
-            forall|i: int| 0 <= i < texts@.len() && all[i].1 == Type::Str ==> #[trigger] texts@[i] == all[i].0,
+            forall|i: int| 0 <= i < texts@.len() && (all[i].1 == Type::Str || listed && loose(all[i].1)) ==> #[trigger] texts@[i] == all[i].0,
     ))]
     for (value, ty) in values {
         proof! { assert((value, ty) == all[iter.index() as int]); }
@@ -675,15 +681,18 @@ fn by_words(case: Choice<Case>, part: WordPart) -> Op {
 #[verus_spec(r =>
     ensures
         constant_in(*of) matches Some(Value::Str(s)) ==> r == Some(s.len() == 0),
+        writes_plain(constant_in(*of)) ==> r == Some(false),
 )]
 fn has_empty(of: &Term) -> Option<bool> {
     let texts = texts_of(of)?;
+    proof! { lemma_plain_told(constant_in(*of), texts@); }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= texts@.len(),
             constant_in(*of) matches Some(Value::Str(s)) ==> texts@.len() == 1 && texts@[0]@ == s,
             constant_in(*of) matches Some(Value::Str(s)) ==> (i > 0 ==> s.len() != 0),
+            writes_plain(constant_in(*of)) ==> texts@.len() > 0 && forall|k: int| 0 <= k < texts@.len() ==> (#[trigger] texts@[k])@.len() > 0,
         decreases texts@.len() - i,
     ))]
     while i < texts.len() {
@@ -699,17 +708,20 @@ fn has_empty(of: &Term) -> Option<bool> {
 #[verus_spec(r =>
     ensures
         constant_in(*of) matches Some(Value::Str(s)) ==> r == (s.len() == 0),
+        writes_plain(constant_in(*of)) ==> !r,
 )]
 fn only_empty(of: &Term) -> bool {
     let Some(texts) = texts_of(of) else {
         return false;
     };
+    proof! { lemma_plain_told(constant_in(*of), texts@); }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= texts@.len(),
             constant_in(*of) matches Some(Value::Str(s)) ==> texts@.len() == 1 && texts@[0]@ == s,
             forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@.len() == 0,
+            writes_plain(constant_in(*of)) ==> texts@.len() > 0 && forall|k: int| 0 <= k < texts@.len() ==> (#[trigger] texts@[k])@.len() > 0,
         decreases texts@.len() - i,
     ))]
     while i < texts.len() {
@@ -717,6 +729,11 @@ fn only_empty(of: &Term) -> bool {
             return false;
         }
         i += 1;
+    }
+    proof! {
+        if writes_plain(constant_in(*of)) {
+            assert(texts@[0]@.len() == 0);
+        }
     }
     true
 }
@@ -1125,7 +1142,7 @@ fn unflagged(of: &Term) -> Option<Term> {
     Some(Term::text(without_flag(text_of(of)?)?))
 }
 
-/// `matches regex`: RE2's grammar, anywhere in the text. A leading `(?i)` is
+/// `matches regex`: RE2's grammar as Kusto reads it, anywhere in the text. A leading `(?i)` is
 /// the letter case.
 // unproved(pending #5243): the pattern a module reads is a constant's, which
 // the contract of `without_flag` does not yet give.
@@ -1150,7 +1167,7 @@ fn pattern(
         case = Case::Simple;
         values = vec![rest];
     }
-    let op = Op::Regex(Choice::of(case), Dialect::Re2, "", Whole::Part);
+    let op = Op::Regex(Choice::of(case), Dialect::Kusto, "", Whole::Part);
     if whole_row {
         return in_row(tested.0, op, values, false).written(written);
     }
@@ -1419,11 +1436,16 @@ proof fn lemma_searched(
         op is Listed,
         texts.len() == input.len(),
         forall|i: int|
-            0 <= i < texts.len() && input[i].1 == Type::Str ==> #[trigger] texts[i] == input[i].0,
+            0 <= i < texts.len() && (input[i].1 == Type::Str || input[i].1 == Type::Dyn)
+                ==> #[trigger] texts[i] == input[i].0,
         finds(op, how, texts),
         all_plain_texts(texts) && texts.len() > 0 ==> needles == texts && open is None,
         tested.1 == Type::Str ==> here is None,
-        run_time ==> exists|i: int| 0 <= i < input.len() && loose((#[trigger] input[i]).1),
+        run_time ==> exists|i: int|
+            0 <= i < input.len() && loose((#[trigger] input[i]).1) && get(
+                input[i].0.formal(),
+                "const"@,
+            ) is None,
         forall|q: Asked, w: World, at: Scope, a: Comes|
             q.rows == rows && is_open_text(tested) && #[trigger] asks(q, w, at)
                 && #[trigger] worth_any(w, tested.0, at, a) ==> worth_any(w, read, at, a),
@@ -1448,8 +1470,12 @@ proof fn lemma_searched(
             && !run_time by {
             lemma_plain_written(input, texts, ss);
             if run_time {
-                let i = choose|i: int| 0 <= i < input.len() && loose((#[trigger] input[i]).1);
-                assert(input[i].1 == Type::Str);
+                let i = choose|i: int|
+                    0 <= i < input.len() && loose((#[trigger] input[i]).1) && get(
+                        input[i].0.formal(),
+                        "const"@,
+                    ) is None;
+                assert(input[i].1 == Type::Str || is_list(input, ss));
             }
         }
     } else {

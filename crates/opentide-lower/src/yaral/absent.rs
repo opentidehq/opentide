@@ -10,6 +10,10 @@
 //! the one or the other, whichever comes first, so they are joined once in each
 //! order, and each order keeps the rows that no other gives.
 //!
+//! Nothing is proved here. Those that are not tested against each other are joined by
+//! `yaral::apart`, which is proved. What is known of the others by hand and by cases is in the
+//! row of `yaral::absent_all` of `docs/internal/proofs.md`.
+//!
 //! Verus: pending #5246
 
 use std::collections::BTreeSet;
@@ -186,12 +190,12 @@ impl Lowering<'_, '_> {
 
 #[verus_verify]
 impl Lowering<'_, '_> {
-    /// The joins of [`Self::chains`] where an event may be absent. Where there
-    /// are several chains, each is made of the rows so far, and all their rows
+    /// The joins of events that may be absent, of which some are tested against each other. Where
+    /// there are several chains, each is made of the rows so far, and all their rows
     /// together are what the next has: see [`Self::keeps`].
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    pub(super) fn chains_apart(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Chain>> {
+    pub(super) fn chains_around(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Chain>> {
         let mut groups = if self.all_optional() {
             Vec::new()
         } else {
@@ -292,6 +296,9 @@ impl Lowering<'_, '_> {
             if let Some((entity, event)) = self.timed_pair(input, *other) {
                 let holds = self.held(events, entity, event, input);
                 wheres.push(self.unless_absent(&[BTreeSet::from([*other])], input, holds));
+            }
+            if self.may_be_one(input, *other) {
+                wheres.push(self.not_one(*other, input));
             }
         }
         wheres

@@ -347,10 +347,7 @@ impl Lowering<'_> {
                 // `latest` go by time.
                 let by_time = matches!(word, "earliest" | "latest");
                 let order = if by_time {
-                    Choice::of(super::table::ordered(std::iter::once((
-                        table.time()?,
-                        false,
-                    ))))
+                    Choice::of(super::table::ordered(vec![(table.time()?, false)]))
                 } else {
                     table.running(self.session.profile)
                 };

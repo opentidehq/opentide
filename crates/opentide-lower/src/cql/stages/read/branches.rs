@@ -36,7 +36,7 @@ use vstd::prelude::*;
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::{May, Stage, asked};
+use super::super::super::flow::{May, Stage, all_alike, asked};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     self, Asked, DEPTH, Layout, args_of, argument, name_length, parameter_text, regex_filter, room,
@@ -64,9 +64,16 @@ pub open spec fn piped(stages: Seq<Stage>) -> Stage {
         one_after_another(starts(g, before), stages)(g, after)
 }
 
-/// What may be: these events, in this run.
+/// What may be: these events, in this run, or events alike field by field.
+///
+/// A pipeline's first stage takes the events it is given as each later stage takes what
+/// is behind the ones before it ([`behind`]): by their fields alone. Rows that differ in
+/// no field are one event, which no stage of the language tells apart, so the first stage
+/// may read any row of it. Pinning it to the very row would hold a lowering to the columns
+/// of a module's own, which the language does not have: the value of a box, which is given
+/// every column, would differ between two rows of one event.
 pub open spec fn starts(g: Ground, events: Events) -> May {
-    |h: Ground, e: Events| h == g && e == events
+    |h: Ground, e: Events| h == g && all_alike(events, e)
 }
 
 /// Whether a stage is what the stages of a pipeline make of the events, each stage

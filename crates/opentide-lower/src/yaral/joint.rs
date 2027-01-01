@@ -120,7 +120,7 @@ pub(super) open spec fn row_of_pick(
 }
 
 /// A column that a row does not have is missing.
-proof fn lemma_not_there(r: Record, name: Text)
+pub(super) proof fn lemma_not_there(r: Record, name: Text)
     requires
         !holds(r, name),
     ensures

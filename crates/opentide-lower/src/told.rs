@@ -79,6 +79,8 @@ pub mod algebra;
 #[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
+pub mod arranged;
+#[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
 pub mod either;
@@ -2099,7 +2101,7 @@ pub proof fn lemma_all_stay<T>(of: Seq<T>, passes: spec_fn(T) -> bool)
 }
 
 /// Where each number below `n` gives one row, the rows are those, in order.
-proof fn lemma_each_one<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<T>)
+pub proof fn lemma_each_one<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<T>)
     requires
         n <= of.len(),
         forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<T>, Stop>(seq![of[k]]),

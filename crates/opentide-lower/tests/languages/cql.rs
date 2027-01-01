@@ -328,11 +328,6 @@ fn what_would_be_ignored_is_a_box() {
             after(r#"splitString(field=m, by=",", as=b)"#),
             "splitString",
         ),
-        // An event may go by either of two times.
-        (
-            "drop([@timestamp]) | @timestamp := x | head(1)".to_owned(),
-            "head",
-        ),
         (
             "correlate(a: {x=1}, b: {x=2 | u <=> a.u}, within=1h, \
              aggregation=[v: {x=3 | u <=> a.u | count(foo=1)}])"
@@ -1049,6 +1044,58 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
         for column in columns {
             assert!(written.contains(column), "{query}: {column} in {written}");
         }
+    }
+}
+
+/// `selectLast()` of one field, in `groupBy()` or in a list, is a `last` aggregate in the
+/// order of the times that the events came with.
+#[test]
+fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() {
+    for query in [
+        "groupBy(u, function=selectLast(n))",
+        "groupBy(u, function=[count(), selectLast([n])])",
+        "[count(), selectLast(n)]",
+        "stats([selectLast(n), selectLast(h)])",
+        "selectLast(n)",
+        "selectLast([n])",
+        "groupBy(u, function=selectLast([n, h]))",
+        "groupBy(u, function=[count(), selectLast([n, h])])",
+        "[count(), selectLast([n, h])]",
+        "stats([selectLast([n, h]), selectLast(m)])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        assert!(
+            written.contains(r#""agg":"last""#) && written.contains("$time"),
+            "{query}: {written}"
+        );
+        // Only a grouping has a limit of groups.
+        assert_eq!(
+            written.contains(r#""past":"partial""#),
+            query.starts_with("groupBy"),
+            "{query}: {written}"
+        );
+    }
+}
+
+#[test]
+fn count_of_different_values_in_a_list_is_a_distinct_aggregate_of_the_texts() {
+    for query in [
+        "groupBy(u, function=count(n, distinct=true))",
+        "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
+        "[count(), count(n, distinct=true, as=d)]",
+        "count(n, distinct=true)",
+    ] {
+        let written = module(query);
+        assert!(
+            written.contains(r#""agg":"distinct""#)
+                && written.contains(r#""estimate":{"typical":2}"#),
+            "{query}: {written}"
+        );
     }
 }
 
@@ -2336,6 +2383,7 @@ fn a_parsed_time_with_a_zone_takes_a_year_as_a_number_is_held() {
         "dd/MM/yyyy",
         "HH:mm:ss dd.MM.yyyy",
         "dd-MMM-yyyy",
+        "MMM d HH:mm:ss yyyy",
     ] {
         let lowered = module(&format!(
             "ms := parseTimestamp(\"{format}\", field=t, timezone=\"Europe/Paris\")"
@@ -2343,6 +2391,15 @@ fn a_parsed_time_with_a_zone_takes_a_year_as_a_number_is_held() {
         assert!(lowered.contains("\"type_of\""), "{format}: {lowered}");
         assert!(!lowered.contains("^-?[0-9]+$"), "{format}: {lowered}");
     }
+}
+
+#[test]
+fn a_parsed_time_without_a_zone_is_no_time_unless_the_event_names_one() {
+    // "the timestamp will not be parsed" without `timezone` and `@timezone`; only the
+    // vendor reads the zone that the field names.
+    let lowered = module("ms := parseTimestamp(\"dd/MM/yyyy\", field=t)");
+    assert!(lowered.contains("@timezone"), "{lowered}");
+    assert!(!lowered.contains("parse_time"), "{lowered}");
 }
 
 #[test]

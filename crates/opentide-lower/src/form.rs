@@ -94,6 +94,7 @@ pub fn text(of: &str) -> Json {
 #[verus_spec(r =>
     ensures
         json(r) == formal::Json::Int(of as int),
+        r.kind == Is::Int(of),
 )]
 pub const fn int(of: i64) -> Json {
     made(Is::Int(of))
@@ -126,6 +127,8 @@ pub const fn list(of: Vec<Json>) -> Json {
 #[verus_spec(r =>
     ensures
         json(r) == with_members(of@),
+        r.kind matches Is::Object(all) && all@.len() == of@.len() && forall|i: int|
+            0 <= i < all@.len() ==> (#[trigger] all@[i]).0@ == of@[i].0@ && all@[i].1 == of@[i].1,
 )]
 pub fn object(of: Vec<(&str, Json)>) -> Json {
     let mut all: Vec<(String, Json)> = Vec::with_capacity(of.len());
@@ -229,6 +232,27 @@ pub open spec fn last_under(of: Json, key: Seq<char>) -> Option<Json> {
     }
 }
 
+/// A key that is written over leaves what is under the others.
+proof fn lemma_last_kept(of: Seq<(String, Json)>, r: Seq<(String, Json)>, key: Seq<char>, i: int)
+    requires
+        0 <= i < r.len(),
+        r[i].0@ == key,
+        r.len() == of.len() && of[i].0@ == key || r.len() == of.len() + 1 && i == of.len(),
+        forall|n: int| 0 <= n < r.len() && n != i ==> #[trigger] r[n] == of[n],
+    ensures
+        forall|k: Seq<char>| k != key ==> #[trigger] last_in(r, k) == last_in(of, k),
+    decreases r.len(),
+{
+    if r.len() == of.len() + 1 {
+        assert(r.drop_last() =~= of);
+    } else if i == r.len() - 1 {
+        assert(r.drop_last() =~= of.drop_last());
+    } else {
+        lemma_last_kept(of.drop_last(), r.drop_last(), key, i);
+        assert(r.last() == of.last());
+    }
+}
+
 /// Members without the key after one leave the last with it where it is.
 proof fn lemma_last_in(of: Seq<(String, Json)>, key: Seq<char>, n: int)
     requires
@@ -290,6 +314,7 @@ pub fn under<'j>(of: &'j Json, key: &str) -> Option<&'j Json> {
 #[verus_spec(
     ensures
         put_in(json(*old(of)), key@, json(value), json(*final(of))),
+        forall|k: Seq<char>| k != key@ ==> #[trigger] last_under(*final(of), k) == last_under(*old(of), k),
 )]
 pub(crate) fn put(of: &mut Json, key: &str, value: Json) {
     proof! { lemma_json(*of); }
@@ -308,10 +333,10 @@ pub(crate) fn put(of: &mut Json, key: &str, value: Json) {
         }
         if i > 0 {
             members[i - 1].1 = value;
-            proof! { lemma_put(before, members@, key@, i - 1); }
+            proof! { lemma_put(before, members@, key@, i - 1); lemma_last_kept(before, members@, key@, i - 1); }
         } else {
             members.push((key.to_owned(), value));
-            proof! { lemma_put(before, members@, key@, before.len() as int); }
+            proof! { lemma_put(before, members@, key@, before.len() as int); lemma_last_kept(before, members@, key@, before.len() as int); }
         }
     }
     proof! { lemma_json(*of); }
@@ -861,6 +886,15 @@ macro_rules! parts {
                 fn json(self) -> Json { self.0 }
             }
 
+            verus! {
+            impl $name {
+                /// What is written under `const`.
+                pub closed spec fn const_member(self) -> Option<Json> {
+                    last_under(self.0, "const"@)
+                }
+            }
+            }
+
             #[verus_verify]
             impl $name {
                 /// What it is so far.
@@ -898,6 +932,7 @@ macro_rules! parts {
                     ensures
                         dressed(r.formal(), self.formal()),
                         !plainly(self.formal()) || plainly(r.formal()),
+                        r.const_member() == self.const_member(),
                 )]
                 pub fn at(self, at: ByteSpan, via: &[Via]) -> Self {
                     let mut of = self.0;
@@ -934,12 +969,15 @@ macro_rules! parts {
     ensures
         dressed(json(*final(of)), json(*old(of))),
         plainly(json(*old(of))) ==> plainly(json(*final(of))),
+        last_under(*final(of), "const"@) == last_under(*old(of), "const"@),
 )]
 fn dress(of: &mut Json, key: &str, value: Json) {
     proof_decl! { let ghost before = *of; }
     if under(of, key).is_none() {
         put(of, key, value);
         proof! {
+            letters!["const" "at" "via" "written"];
+            assert("at"@.len() == 2 && "via"@.len() == 3 && "written"@.len() == 7);
             lemma_dress(json(*of), json(before), key@);
             lemma_dressed_plainly(json(*of), json(before));
         }
@@ -1011,6 +1049,7 @@ pub open spec fn says(self) -> (formal::Json, Option<Seq<char>>) {
     #[verus_spec(r =>
         ensures
             r.says() == self.says(),
+            self is Int ==> r is Int,
     )]
     pub(crate) fn again(&self) -> Self {
         match self {
@@ -1031,8 +1070,9 @@ pub open spec fn says(self) -> (formal::Json, Option<Seq<char>>) {
             json(r.0) == self.says().0,
             r.1 matches Some(kind) ==> self.says().1 == Some(kind@),
             r.1 is None ==> self.says().1 is None,
+            self is Int ==> r.0.kind is Int,
     )]
-    fn json(self) -> (Json, Option<&'static str>) {
+    pub(crate) fn json(self) -> (Json, Option<&'static str>) {
         match self {
             Self::Missing => (made(Is::Null), None),
             Self::Bool(b) => (boolean(b), None),
@@ -1133,6 +1173,7 @@ impl Term {
             get(r.formal(), "bool"@) is None,
             get(r.formal(), "field"@) == Some(formal::Json::Str(name@)),
             get(r.formal(), "row"@) is None,
+            side is None ==> r.formal() == formal::Json::Object(seq![("field"@, formal::Json::Str(name@))]),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
                 name@,
                 match side {
@@ -1207,15 +1248,18 @@ impl Term {
             },
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Const(v) && constant_says(of.says(), v)),
+            of is Int ==> (r.const_member() matches Some(v) && v.kind is Int),
     )]
     pub fn constant(of: Constant) -> Self {
         proof_decl! { let ghost says = of.says(); }
         let (value, kind) = of.json();
+        proof_decl! { let ghost held = value; }
         let mut members = vec![("const", value)];
         if let Some(kind) = kind {
             members.push(("type", text(kind)));
         }
         let r = object(members);
+        proof_decl! { let ghost shape = r.kind; }
         proof! {
             lemma_plainly(json(r));
             letters!["const" "type" "field" "bool" "row"];
@@ -1237,6 +1281,10 @@ impl Term {
                     lemma_under(all, "type"@, -1);
                     lemma_under(all, "field"@, -1);
                     lemma_under(all, "bool"@, -1);
+                    if let Is::Object(members) = shape {
+                        assert(members@.last() == members@[0] && members@[0].1 == held);
+                        assert(last_under(r, "const"@) == Some(held));
+                    }
                 },
             }
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
@@ -1649,17 +1697,6 @@ impl Term {
         Self(of)
     }
 }
-
-verus! {
-
-impl Term {
-    /// What is written under `const`.
-    pub closed spec fn const_member(self) -> Option<Json> {
-        last_under(self.0, "const"@)
-    }
-}
-
-} // verus!
 
 #[verus_verify]
 impl Term {
@@ -2916,6 +2953,48 @@ impl Plan {
         let map = self.map(set);
         let r = map.with("drop", names(drop));
         proof! { assert(of + seq![("drop"@, more)] =~= seq![of[0], of[1], ("drop"@, more)]); }
+        r
+    }
+
+    /// Each row with new columns and only these of its own, by name and by pattern.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, if like@.len() == 0 {
+                seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@))]
+            } else {
+                seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@)), ("keep_like"@, each(like@))]
+            }),
+    )]
+    pub fn keeping(self, set: Vec<(String, Term)>, keep: Vec<String>, like: Vec<String>) -> Self {
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@))], each(like@)); }
+        let map = self.project(set, keep);
+        if like.is_empty() {
+            return map;
+        }
+        let r = map.with("keep_like", names(like));
+        proof! { assert(of + seq![("keep_like"@, more)] =~= seq![of[0], of[1], of[2], ("keep_like"@, more)]); }
+        r
+    }
+
+    /// Each row without some of its columns, by name and by pattern.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, if like@.len() == 0 {
+                seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@))]
+            } else {
+                seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@)), ("drop_like"@, each(like@))]
+            }),
+    )]
+    pub fn dropping(self, drop: Vec<String>, like: Vec<String>) -> Self {
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@))], each(like@)); }
+        let map = self.without(drop);
+        if like.is_empty() {
+            return map;
+        }
+        let r = map.with("drop_like", names(like));
+        proof! { assert(of + seq![("drop_like"@, more)] =~= seq![of[0], of[1], of[2], ("drop_like"@, more)]); }
         r
     }
 

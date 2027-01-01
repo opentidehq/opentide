@@ -1646,13 +1646,13 @@
       {"fields": {"index": "main", "id": "8", "u": "Bob", "n": "-4"}}
     ],
     "rows": [
-      {"a": 10.0, "b": 9.0, "id": "5", "index": "main", "n": "9", "u": "10"},
-      {"a": 10.0, "id": "6", "index": "main", "n": "x", "u": "010"},
-      {"b": -4.0, "id": "8", "index": "main", "n": "-4", "u": "Bob"},
-      {"b": 10.0, "id": "2", "index": "main", "n": "10", "u": "bob"},
-      {"b": 10.0, "id": "7", "index": "main", "n": "10", "u": "bob"},
+      {"a": 10, "b": 9, "id": "5", "index": "main", "n": "9", "u": "10"},
+      {"a": 10, "id": "6", "index": "main", "n": "x", "u": "010"},
+      {"b": -4, "id": "8", "index": "main", "n": "-4", "u": "Bob"},
+      {"b": 10, "id": "2", "index": "main", "n": "10", "u": "bob"},
+      {"b": 10, "id": "7", "index": "main", "n": "10", "u": "bob"},
       {"b": 2.5, "id": "3", "index": "main", "n": "2.5"},
-      {"b": 3.0, "id": "1", "index": "main", "n": "3", "u": "Admin"},
+      {"b": 3, "id": "1", "index": "main", "n": "3", "u": "Admin"},
       {"id": "4", "index": "main", "u": ""}
     ]
   },
@@ -1973,14 +1973,14 @@
       {"fields": {"index": "main", "id": "8", "st": "200"}}
     ],
     "rows": [
-      {"a": "ok", "b": 300.0, "id": "3", "index": "main", "st": "ok"},
-      {"a": 300.0, "b": 200.0, "id": "2", "index": "main", "st": "200"},
-      {"a": 300.0, "b": 200.0, "id": "5", "index": "main", "st": "200"},
-      {"a": 300.0, "b": 200.0, "id": "8", "index": "main", "st": "200"},
-      {"a": 404.0, "b": 300.0, "id": "1", "index": "main", "st": "404"},
-      {"a": 404.0, "b": 300.0, "id": "6", "index": "main", "st": "404"},
-      {"a": 500.0, "b": 300.0, "id": "4", "index": "main", "st": "500"},
-      {"a": 500.0, "b": 300.0, "id": "7", "index": "main", "st": "500"}
+      {"a": "ok", "b": 300, "id": "3", "index": "main", "st": "ok"},
+      {"a": 300, "b": "200", "id": "2", "index": "main", "st": "200"},
+      {"a": 300, "b": "200", "id": "5", "index": "main", "st": "200"},
+      {"a": 300, "b": "200", "id": "8", "index": "main", "st": "200"},
+      {"a": "404", "b": 300, "id": "1", "index": "main", "st": "404"},
+      {"a": "404", "b": 300, "id": "6", "index": "main", "st": "404"},
+      {"a": "500", "b": 300, "id": "4", "index": "main", "st": "500"},
+      {"a": "500", "b": 300, "id": "7", "index": "main", "st": "500"}
     ]
   },
   {
@@ -8940,5 +8940,399 @@
     "rows": [
       {"a": 0, "b": 1, "c": 1, "d": 1, "e": 0, "f": 1, "g": 1, "h": 0, "i": 0, "j": 1}
     ]
+  },
+  {
+    "name": "function: numbers read and rounded",
+    "query": "index=main | makemv delim=\",\" l | eval a=tonumber(big), b=tonumber(padded), c=tonumber(substr(v,2)), d=round(2.675,2), e=round(v2,2), f=round(-2.5), g=abs(l), h=floor(-2.5), i=ceil(neg), j=log(100), k=log(8,2), m=ln(0), o=sqrt(-1), p=pi(), q=round(tiny), r=tonumber(l), s=round(gone), t=atan2(0,1), u=acos(2), v=abs(neg) | table a b c d e f g h i j k m o p q r s t u v",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::tonumber", "eval::round", "eval::abs", "eval::floor", "eval::ceil", "eval::log", "eval::ln", "eval::sqrt", "eval::pi", "eval::atan2", "eval::acos", "eval::substr"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a text is read digit by digit, `round` counts in doubles, and a function of one number gives nothing for a list or where there is no result",
+    "events": [
+      {"fields": {"index": "main", "big": "9007199254740993", "v": "v12", "v2": "1.005", "neg": "-2.5", "l": "1,2", "tiny": "0.49999999999999994", "padded": " 5"}}
+    ],
+    "rows": [
+      {"a": 9007199254740993, "c": 12, "d": 2.68, "e": 1.0, "f": -2, "h": -3, "i": -2, "j": 2.0, "k": 3.0, "p": 3.14159265358, "q": 1, "t": 0.0, "v": 2.5}
+    ]
+  },
+  {
+    "name": "function: the least and the greatest",
+    "query": "index=main | makemv delim=\",\" l | eval a=max(x,y), b=min(x,y), c=max(x,t), d=min(l,5), e=max(l), f=min(upper(t),5), g=max(7,2.5), h=min(gone), i=min(\"10\",\"9\"), j=min(gone,x), k=max(y,10), m=min(l,x,y,t) | table a b c d e f g h i j k m",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::min", "eval::max", "eval::upper"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: every value of every argument, a number before a text, a field's text is a number where it reads as one, a made text is none, and the first of two that are equal",
+    "events": [
+      {"fields": {"index": "main", "x": "9", "y": "10", "t": "abc", "l": "20,3,x"}}
+    ],
+    "rows": [
+      {"a": "10", "b": "9", "c": "abc", "d": "3", "e": "x", "f": 5, "g": 7, "i": "10", "j": "9", "k": "10", "m": "3"}
+    ]
+  },
+  {
+    "name": "function: whole numbers",
+    "query": "index=main | makemv delim=\",\" l | eval a=if(isint(x),1,0), b=if(isint(l),1,0), c=if(isint(gone),1,0), d=if(isint(upper(x)),1,0), e=if(isint(coalesce(null(),5)),1,0), f=if(isint(max(1,2)),1,0), g=if(isint(\"5\"),1,0) | table x a b c d e f g",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::isint", "eval::if", "eval::upper", "eval::coalesce", "eval::max", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a field's text is a whole number with digits alone and a sign or none, or as Infinity, a made text is none, and a number that is whole always is",
+    "events": [
+      {"fields": {"index": "main", "x": "+05", "l": "1,2"}},
+      {"fields": {"index": "main", "x": "-12"}},
+      {"fields": {"index": "main", "x": "-"}},
+      {"fields": {"index": "main", "x": "5.0"}},
+      {"fields": {"index": "main", "x": "5\n"}},
+      {"fields": {"index": "main", "x": "x5"}},
+      {"fields": {"index": "main", "x": "-Infinity"}},
+      {"fields": {"index": "main", "x": "123456789012345678901234567890"}}
+    ],
+    "rows": [
+      {"x": "+05", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-12", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "5.0", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "5\n", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "x5", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-Infinity", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "123456789012345678901234567890", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0}
+    ]
+  },
+  {
+    "name": "function: the bits of two numbers",
+    "query": "index=main | makemv delim=\",\" l | eval a=bit_and(n,3), b=bit_or(n,0), c=bit_xor(5,1), d=bit_and(t,1), e=bit_and(u,1), f=bit_or(g,0), h=bit_and(k,1), i=bit_and(gone,1), j=bit_or(o,0), m=bit_or(l,0), p=if(isint(bit_or(n,0)),1,0) | table a b c d e f h i j m p",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::bit_and", "eval::bit_or", "eval::bit_xor", "eval::isint", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a bit function reads a field without the spaces at its ends, and gives nothing for 2.5, for -1 and for 2^53",
+    "events": [
+      {"fields": {"index": "main", "n": " 7 ", "t": "2.5", "u": "-1", "g": "9007199254740992", "k": "9007199254740991", "o": "1e1", "l": "1,2"}}
+    ],
+    "rows": [
+      {"a": 3, "b": 7, "c": 4, "h": 1, "j": 10, "p": 1}
+    ]
+  },
+  {
+    "name": "function: the values of a list by place, joined, in order and once",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvindex(l,1), b=mvindex(l,-1), c=mvindex(l,0,1), d=mvindex(l,3,9), e=mvindex(l,-3,-3), f=mvindex(l,7), g=mvjoin(l,\";\"), h=mvjoin(n,\";\")+1, i=mvsort(l), j=mvdedup(l), k=mvcount(l), m=mvcount(gone), o=mvcount(n), p=mvfind(l,\"^1\"), q=mvfind(l,\"z\"), r=mvappend(gone,n), s=mvappend(l,gone,n), t=mvindex(n,0)+1, u=mvjoin(gone,\";\"), v=mvdedup(mvappend(n,n)), w=mvindex(_time,0)-_time | table a b c d e f g h i j k m o p q r s t u v w",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvindex", "eval::mvjoin", "eval::mvsort", "eval::mvdedup", "eval::mvcount", "eval::mvfind", "eval::mvappend"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: places count from 0 and from the end, a list of one value is that value and one of none is no field, one value is joined, sorted and kept once as it is, and values are sorted and told apart as texts",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "l": "9,10,B,9"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": "10", "b": "9", "c": ["9", "10"], "d": "9", "e": "10", "g": "9;10;B;9", "h": 6, "i": ["10", "9", "9", "B"], "j": ["9", "10", "B"], "k": 4, "o": 1, "p": 1, "r": "5", "s": ["9", "10", "B", "9", "5"], "t": 6, "v": "5", "w": 0.0}
+    ]
+  },
+  {
+    "name": "function: strftime of seconds, of each of a list and of a date",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" k | eval a=strftime(_time,\"%H:%M:%S.%3N\"), b=strftime(_time,\"%Q %6N %9N\"), c=strftime(l,\"%F\"), d=strftime(k,\"%d\"), e=strftime(day,\"%F\"), f=strftime(gone,\"%F\"), g=strftime(n,\"100%% %e %-d\"), h=strftime(n+0,\"%y%j\"), i=strftime(n,\"plain\") | table a b c d e f g h i",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::strftime"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: each value of a list that is a number of seconds gives its text and another none, a date that is written is no time, and nine digits of a second are six and three zeros",
+    "events": [
+      {"fields": {"index": "main", "n": "345600", "l": "0,x,86400", "k": "x,86400", "day": "2026-01-01T00:00:00Z"}, "time": "2026-01-01T03:04:05.123456Z"}
+    ],
+    "rows": [
+      {"a": "03:04:05.123", "b": "123 123456 123456000", "c": ["1970-01-01", "1970-01-02"], "d": "02", "g": "100%  5 5", "h": "70005", "i": "plain"}
+    ]
+  },
+  {
+    "name": "function: one of a list of numbers among others",
+    "query": "index=main | eval a=min(mvindex(mvappend(n+0,\"x\"),0),7), b=max(mvindex(mvappend(n+0,\"x\"),0),7), c=tonumber(mvindex(mvappend(n+0,\"x\"),0))+1 | table a b c",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::min", "eval::max", "eval::mvindex", "eval::mvappend", "eval::tonumber"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: what a function takes out of a list is a text, also of a number, and `min` and `max` put a number before a text",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}}
+    ],
+    "rows": [
+      {"a": 7, "b": 5, "c": 6}
+    ]
+  },
+  {
+    "name": "function: relative_time of a time, of a number, of a text, and now",
+    "query": "index=main | eval a=strftime(relative_time(_time,\"-1d@d\"),\"%F %T.%3N\"), b=strftime(relative_time(_time,\"-1h\"),\"%F %T.%3N\"), c=strftime(relative_time(n,\"@d\"),\"%F\"), d=relative_time(day,\"-1h\"), e=relative_time(s,\"-1h\"), f=relative_time(gone,\"-1h\"), g=strftime(relative_time(n,\"-1h+30m@h\"),\"%T\"), h=if(relative_time(now(),\"-1h\")<now(),\"y\",\"n\"), i=if(_time<now(),\"y\",\"n\"), j=now()-now() | table a b c d e f g h i j",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::relative_time", "eval::strftime", "eval::now", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a time is moved by whole seconds, a text that is a number is seconds, a date that is written and another text are no time, and now is one time in a search",
+    "events": [
+      {"fields": {"index": "main", "n": "90000", "s": "abc", "day": "2026-01-01T00:00:00Z"}, "time": "2026-01-01T03:04:05.123456Z"}
+    ],
+    "rows": [
+      {"a": "2025-12-31 00:00:00.000", "b": "2026-01-01 02:04:05.000", "c": "1970-01-02", "g": "00:00:00", "h": "y", "i": "y", "j": 0.0}
+    ]
+  },
+  {
+    "name": "function: mvfilter and mvmap, and one within another",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvfilter(match(l,\"^[0-9]\")), b=mvfilter(l=\"a\"), c=mvfilter(l=\"z\"), d=mvfilter(n=\"5\"), e=mvmap(l,l.\"x\"), f=mvmap(l,if(l=\"a\",null(),l)), g=mvmap(n,n+1), h=mvfilter(mvcount(mvfilter(l=\"a\"))>0), i=mvmap(l,mvmap(l,l.\"y\")), j=mvfilter(_time>0)-_time, k=mvmap(gone,gone+1), m=mvfilter(isnull(gone)), o=mvmap(l,if(l=\"2\",l,null())), p=mvmap('l',mvcount(l)) | table a b c d e f g h i j k m o p",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvfilter", "eval::mvmap", "eval::match", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: inside either function the field's name is one value, what is left as one value is that value and what is left as none is no field, and one function within another has a value of its own",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "l": "1,2,a"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": ["1", "2"], "b": "a", "d": "5", "e": ["1x", "2x", "ax"], "f": ["1", "2"], "g": 6, "h": "a", "i": ["1y", "2y", "ay"], "j": 0.0, "o": "2", "p": [1, 1, 1]}
+    ]
+  },
+  {
+    "name": "function: mvzip pairs two lists as far as the shorter goes",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" m | eval a=mvzip(l,m), b=mvzip(l,m,\":\"), c=mvzip(l,gone), d=mvzip(gone,l,\"-\"), e=mvjoin(mvzip(l,l,\"=\"),\"&\"), f=mvcount(mvzip(m,l)) | table a b c d e f",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvzip", "eval::mvjoin", "eval::mvcount"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: mvzip makes a pair of each two values as far as the shorter list goes, with a comma between them where nothing else is written, and nothing where either has no value",
+    "events": [
+      {"fields": {"index": "main", "l": "1,2,a", "m": "x,y"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": ["1,x", "2,y"], "b": ["1:x", "2:y"], "e": "1=1&2=2&a=a", "f": 2}
+    ]
+  },
+  {
+    "name": "function: a list as what is between the values",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvjoin(one,l), b=mvjoin(l,one), c=mvjoin(l,gone) | table a b c",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvjoin"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: a function of texts gives nothing where one of them is a list or none",
+    "events": [
+      {"fields": {"index": "main", "one": "z", "l": "p,q"}}
+    ],
+    "rows": [
+      {"b": "pzq"}
+    ]
+  },
+  {
+    "name": "stage: eval reads what it wrote, and an assignment of nothing takes a field away",
+    "query": "index=main | eval a=n+1, b=a*2, n=null(), c=if(isnull(n),\"gone\",\"here\"), a=a.\"!\" | where b>4 | eval n=if(isnull(n),\"none\",n), b=b.\"\" | table a b c n",
+    "covers": ["command::search", "command::eval", "command::where", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the page of eval: each assignment reads the ones before it, and one of null() takes the field away",
+    "events": [
+      {"fields": {"index": "main", "n": "2"}},
+      {"fields": {"index": "main", "n": "1"}},
+      {"fields": {"index": "main", "k": "x"}}
+    ],
+    "rows": [{"a": "3!", "b": "6", "c": "gone", "n": "none"}]
+  },
+  {
+    "name": "fields: a name keeps _indextime",
+    "query": "index=main | fields h | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::fields", "command::eval", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "fields: a name keeps what eval set with _",
+    "query": "index=main | eval _x=\"1\" | fields h | eval t=if(isnull(_x),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::fields", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "stage: fields and table of patterns, over events whose fields nobody lists",
+    "query": "index=main | eval _x=\"1\" | fields a* bob | fields - *d | table *b* a1 _x",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::fields", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the pages of fields and table: a * is any run of characters, and fields leaves what begins with _",
+    "events": [
+      {"fields": {"index": "main", "a1": "1", "aid": "2", "bob": "3", "c": "4"}},
+      {"fields": {"index": "main", "ab": "5", "bobs": "6"}}
+    ],
+    "rows": [
+      {"a1": "1", "bob": "3", "_x": "1"},
+      {"ab": "5", "_x": "1"}
+    ]
+  },
+  {
+    "name": "stage: sorted rows stay in order when the field they go by is dropped",
+    "query": "index=main | eval k=n+0 | sort 0 k | fields - k | fields h | head 1 | table h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::sort", "command::fields", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand: dropping a field moves no row",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "3"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}},
+      {"fields": {"index": "main", "h": "c", "n": "2"}}
+    ],
+    "rows": [
+      {"h": "b"}
+    ]
+  },
+  {
+    "name": "stage: table moves _indextime to a column, and what comes after reads it",
+    "query": "index=main | table h _indextime | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::table", "command::eval", "option::eval:assignment", "eval::if", "eval::isnull"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: _indextime is a field of the event that table lists",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"}
+    ]
+  },
+  {
+    "name": "rename: of two new names for a field, its own comes last",
+    "query": "index=main | eval k=n+1 | rename k as j, k as k, n as n | table j k n",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of one name twice: the later pair counts",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}}
+    ],
+    "rows": [
+      {"k": 2, "n": "1"}
+    ]
+  },
+  {
+    "name": "rename: the time an event has, and rows that stay in the order of a field that moves",
+    "query": "index=main | eval k=n+0 | sort 0 k | rename _time as t, k as j, h as m | head 1 | eval s=if(isnull(_time),\"gone\",\"there\"), d=if(isnull(t),\"gone\",\"there\") | table m j s d",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::sort", "command::rename", "command::head", "eval::if", "eval::isnull", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of _indextime: only the new name is left, and renaming moves no row",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "3"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}}
+    ],
+    "rows": [
+      {"m": "b", "j": 1, "s": "gone", "d": "there"}
+    ]
+  },
+  {
+    "name": "stage: search over what eval wrote, with NOT, OR and a word",
+    "query": "index=main | eval k=n+1, _raw=\"x \".h | search (k>2 OR h=a*) NOT h IN (c, d) x | table h k",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the page of search: the terms are asked of the fields as the stages before left them",
+    "events": [
+      {"fields": {"index": "main", "h": "ab", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "4"}},
+      {"fields": {"index": "main", "h": "c", "n": "4"}}
+    ],
+    "rows": [
+      {"h": "ab", "k": 2},
+      {"h": "b", "k": 5}
+    ]
+  },
+  {
+    "name": "fillnull: the field that the rows are sorted by, twice, and a list",
+    "query": "index=main | eval k=if(n=\"\",null(),n) | sort 0 h | makemv delim=\",\" l | fillnull value=none k h k l | head 2 | table h k l",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "eval::null", "command::sort", "command::makemv", "option::makemv:delim", "command::fillnull", "option::fillnull:value", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the page of fillnull: a field that a row lacks is given the value, and no row moves",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "", "l": "x,y"}},
+      {"fields": {"index": "main", "h": "a", "n": "3"}}
+    ],
+    "rows": [
+      {"h": "a", "k": "3", "l": "none"},
+      {"h": "b", "k": "none", "l": ["x", "y"]}
+    ]
+  },
+  {
+    "name": "regex: the end of a field of several values",
+    "query": "| makeresults count=3 | streamstats count as i | eval l=case(i=1,split(\"ab,cd\",\",\"),i=2,split(\"cd,ef\",\",\"),i=3,\"x\") | regex l=\"b$\" | table i",
+    "covers": ["command::makeresults", "command::streamstats", "aggregate::count", "command::eval", "option::eval:assignment", "eval::case", "eval::split", "command::regex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": []
+  },
+  {
+    "name": "rex: a group of the field's own name",
+    "query": "| makeresults | eval f=\"user=bob\" | rex field=f \"user=(?<f>\\w+)\" | table f",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"f": "bob"}
+    ]
+  },
+  {
+    "name": "rex: what looks like a group behind a backslash",
+    "query": "| makeresults | eval f=\"(<x>bob\" | rex field=f \"\\(?<x>(?<y>\\w+)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"y": "bob"}
+    ]
+  },
+  {
+    "name": "rex: a group that only a later match holds",
+    "query": "| makeresults | eval f=\"a1b2b3\" | rex field=f max_match=0 \"a(?<x>\\d)|b(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:max_match", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"x": "1", "y": ["2", "3"]}
+    ]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through a join",
+    "query": "index=main | fields h, _indextime | join h [search index=main | fields h n] | eval lag=_indextime-_time | table h lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::join"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"h": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through append",
+    "query": "index=main | fields h, _indextime | append [search index=main | fields h _indextime] | eval lag=_indextime-_time | table h lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::append"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"h": "a", "lag": 60.0}, {"h": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through rename of a pattern",
+    "query": "index=main | fields h, _indextime | rename h* as k* | eval lag=_indextime-_time | table k lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::rename"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"k": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: a removed _raw is not filled",
+    "query": "index=main | fields h n | fields - _raw | fillnull value=0 | stats count by _raw",
+    "covers": ["command::search", "command::fields", "command::fillnull", "command::stats"],
+    "says": "hand",
+    "source": "rows by hand: a field that no event has is not filled, and stats gives no row for it",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": []
   }
 ]

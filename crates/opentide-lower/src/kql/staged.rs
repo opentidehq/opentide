@@ -25,25 +25,34 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::captured::{covers_parse, walks_parse};
+use super::computed::{are_computed, covers_computed};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
 use super::extended::{all_new, all_own, covers_extend, walks_extend};
-use super::frame::{asked, goes_on, had_room, has_its_strings, holds, known, walks_test};
+use super::frame::{
+    asked, goes_on, had_room, has_its_strings, holds, known, reads_alike, walks_test,
+};
+use super::grouped::{covers_groups, tells_groups};
+use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
-use super::meaning::{Asked, Tabled, found, kept_as, test};
+use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
+use super::sourced::{knows, lemma_knows_on};
+use super::spread::{are_lists, covers_expand};
 use super::topped::covers_top;
 use super::tree::{Does, Expr, Item, Stage};
 use super::types::{Table, Type};
+use super::united::covers_union;
 use crate::form::{Plan, Predicate, Value as _};
 use crate::made::nodes::lemma_ref_says;
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
@@ -575,7 +584,9 @@ pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Table
     &&& t.stored == Map::<Text, Text>::empty()
     &&& table.copies.keeps_none()
     &&& table.order@.len() == 0
+    &&& table.split@.len() == 0
     &&& all_apart(k.s.named())
+    &&& knows(k, q)
 }
 
 /// Whether each plan with a name has one of its own, and none has that of the query's.
@@ -583,6 +594,48 @@ pub(in crate::kql) open spec fn all_apart(named: Seq<(Text, formal::Json)>) -> b
     &&& !is_named(named, "main"@)
     &&& forall|i: int, j: int|
         0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0
+}
+
+/// Whether each plan that had a name has it still, in its place: only new ones came.
+pub(in crate::kql) open spec fn extends(
+    was: Seq<(Text, formal::Json)>,
+    is: Seq<(Text, formal::Json)>,
+) -> bool {
+    &&& was.len() <= is.len()
+    &&& forall|i: int| 0 <= i < was.len() ==> #[trigger] is[i] == was[i]
+}
+
+/// A plan gives what it did when more plans have names.
+pub(in crate::kql) proof fn lemma_more_named(
+    j: formal::Json,
+    was: Seq<(Text, formal::Json)>,
+    is: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        gives(j, was, q, t),
+        extends(was, is),
+    ensures
+        gives(j, is, q, t),
+{
+    reveal(gives);
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(j, p) && runs(q, w, is) && bare(at) implies #[trigger] gives_so(
+        q,
+        t,
+        w,
+        p,
+        at,
+    ) by {
+        assert(runs(q, w, was)) by {
+            assert forall|i: int| 0 <= i < was.len() implies w.module.plans.contains_key(
+                (#[trigger] was[i]).0,
+            ) && says_plan(was[i].1, w.module.plans[was[i].0]) by {
+                assert(is[i] == was[i]);
+            }
+        }
+    }
 }
 
 /// The same while not too much was made: past that the query is one box.
@@ -595,6 +648,7 @@ pub(in crate::kql) open spec fn moves_on(before: Kql, after: Kql) -> bool {
     &&& after.s.follows() == before.s.follows()
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
+    &&& extends(before.s.named(), after.s.named())
 }
 
 /// Whether a table's plan gives what the meaning allows of it.
@@ -636,8 +690,11 @@ pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> T
 }
 
 /// Whether the proof covers a stage, of this table.
-pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool {
+pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool
+    decreases of,
+{
     match of.is {
+        Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
@@ -648,8 +705,12 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Sort(_) => !order_is_read(q.names) && can_sort(q, t, of),
         Does::Take(word, n) => covers_take(t, word@, n),
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
+        Does::Parse(p) => covers_parse(q, t, p),
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
         Does::As(_, number) => number is None,
+        Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
+        Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
+        Does::Expand(x) => covers_expand(q, t, x) || covers_computed(q, t, x),
         _ => false,
     }
 }
@@ -871,12 +932,13 @@ pub(in crate::kql) proof fn lemma_walked(
     reveal(walks_stage_by);
 }
 
-/// `extend` and `project` as stages.
+/// `extend`, `project` and `parse` as stages.
 pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, to: Table, of: Stage)
     requires
         match of.is {
             Does::Extend(items) => walks_extend(k, from, after, to, items@),
             Does::Project(items) => walks_project(k, from, after, to, items@),
+            Does::Parse(p) => walks_parse(k, from, after, to, p),
             _ => false,
         },
     ensures
@@ -902,11 +964,19 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             star,
             items@,
         ),
+        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@),
+        Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
+            known(from.columns@),
+            x,
+        ),
         Does::Where(_)
         | Does::Serialize
         | Does::Reorder
         | Does::Render
         | Does::Count(_)
+        | Does::Parse(_)
+        | Does::Union(_)
+        | Does::Join(_)
         | Does::Take(..) => false,
         _ => true,
     }
@@ -992,14 +1062,18 @@ pub(in crate::kql) proof fn lemma_eased(
     requires
         given.copies.keeps_none() ==> before.plan == given.plan && before.columns == given.columns
             && before.open == given.open && before.copies.keeps_none() && before.order
-            == given.order,
+            == given.order && before.split == given.split,
         walks_stage_by(ordered, k, before, done, bare, of),
         dressed(placed.formal(), bare.plan.formal()),
         to.columns == bare.columns,
         to.open == bare.open,
         to.copies == bare.copies,
         to.order == bare.order,
-        moves_on(done, after),
+        bare.split@.len() == 0 ==> to.split@.len() == 0,
+        done.s.follows() == after.s.follows(),
+        after.s.large().len() >= done.s.large().len(),
+        after.work >= done.work,
+        reads_alike(done, after),
         to.plan == placed && after.s.named() == done.s.named() || exists|name: Text|
             !is_named(done.s.named(), name) && name != "main"@ && after.s.named()
                 == done.s.named().push((name, placed.formal())) && #[trigger] refers(
@@ -1020,6 +1094,8 @@ pub(in crate::kql) proof fn lemma_eased(
         assert(carries(k, before, done, bare, q, t, u));
         if done.work < super::MOST_WORK && done.s.large().len() == k.s.large().len() {
             assert(at_work(done, bare, q, u));
+            assert(extends(done.s.named(), after.s.named()));
+            lemma_knows_on(done, after, q);
             if after.s.named() != done.s.named() {
                 assert(after.s.named().last().0 != "main"@);
                 assert forall|i: int| 0 <= i < after.s.named().len() implies (
@@ -1074,6 +1150,8 @@ pub(in crate::kql) proof fn lemma_marks_back(
         after.s.follows() == done.s.follows(),
         after.s.named() == done.s.named(),
         after.s.large() == k.s.large() + done.s.large(),
+        reads_alike(k, clean),
+        reads_alike(done, after),
         walks_stage_by(ordered, clean, from, done, to, of),
     ensures
         walks_stage_by(ordered, k, from, after, to, of),
@@ -1084,7 +1162,11 @@ pub(in crate::kql) proof fn lemma_marks_back(
         at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered == order_is_read(
             q.names,
         ) implies carries(k, from, after, to, q, t, after_stage(q, t, of)) by {
+        lemma_knows_on(k, clean, q);
         assert(at_work(clean, from, q, t));
+        if done.work < super::MOST_WORK && done.s.large().len() == 0 {
+            lemma_knows_on(done, after, q);
+        }
         assert(carries(clean, from, done, to, q, t, after_stage(q, t, of)));
     }
 }
@@ -1175,32 +1257,41 @@ pub(in crate::kql) proof fn lemma_past_room(
     }
 }
 
-/// Whether one of some stages makes rows of a list.
+/// Whether a stage makes rows of a list that may be a copy of another column.
+pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
+    match of {
+        Does::Expand(x) => x.copied,
+        Does::Apply(..) => true,
+        _ => false,
+    }
+}
+
+/// Whether one of some stages is such a one.
 #[verifier::opaque]
 pub(in crate::kql) open spec fn expands(of: Seq<Stage>) -> bool {
-    exists|i: int| 0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply)
+    exists|i: int| 0 <= i < of.len() && makes_lists((#[trigger] of[i]).is)
 }
 
 pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
     requires
         0 <= i < of.len(),
-        of[i].is is Expand || of[i].is is Apply,
+        makes_lists(of[i].is),
     ensures
         expands(of),
 {
     reveal(expands);
 }
 
-/// Neither of the two stages is covered.
+/// A stage that the lowering reads as one that makes rows of a list is not covered.
 proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
     requires
-        s.is is Expand || s.is is Apply,
+        makes_lists(s.is),
     ensures
         !covers_stage(q, t, s),
 {
 }
 
-/// Of such stages nothing is covered yet.
+/// Of a pipeline with such a stage nothing is covered yet.
 pub(in crate::kql) proof fn lemma_not_covered(
     ordered: bool,
     k: Kql,
@@ -1215,8 +1306,7 @@ pub(in crate::kql) proof fn lemma_not_covered(
         walks_stages(ordered, k, from, after, to, of),
 {
     reveal(expands);
-    let i = choose|i: int|
-        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
+    let i = choose|i: int| 0 <= i < of.len() && makes_lists((#[trigger] of[i]).is);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
         works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) && ordered
@@ -1298,6 +1388,8 @@ pub(in crate::kql) proof fn lemma_one_more(
         after.s.follows() == done.s.follows(),
         after.s.named() == done.s.named(),
         after.s.large() == mid.s.large() + done.s.large(),
+        reads_alike(mid, clean),
+        reads_alike(done, after),
         !lists ==> walks_stage_by(ordered, clean, between, done, to, of[n as int]),
     ensures
         so_far(ordered, k, from, after, to, of, n + 1, lists),

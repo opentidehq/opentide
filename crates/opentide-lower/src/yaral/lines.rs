@@ -17,7 +17,7 @@ use opentide_yaral::reading::{Kind, Line, Part, Says};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::aggs_read::{has_function, is_said_of, is_total_but, leaves_none, reads_one};
+use super::aggs_read::{has_function, is_said_of, is_total_but, reads_one};
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
@@ -32,6 +32,8 @@ use super::meaning::asked::Asked;
 use super::meaning::stages::outcomes::{assign_all, assignment};
 #[cfg(verus_keep_ghost)]
 use super::meaning::value_in as meant;
+#[cfg(verus_keep_ghost)]
+use super::needs::reads_every;
 #[cfg(verus_keep_ghost)]
 use super::parts::values_of;
 #[cfg(verus_keep_ghost)]
@@ -137,7 +139,7 @@ pub(super) open spec fn adds(
             name,
             values_of(call.args@)[0],
             1,
-            leaves_none(was, call.name@),
+            reads_every(was, values_of(call.args@)[0]),
         )
     } else if !aggregating {
         &&& now.aggregates == had.aggregates && now.after == had.after

@@ -3,9 +3,10 @@
 
 use super::aggregates::Aggregates;
 use super::columns::Columns;
+use super::pins::put;
 use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
-use super::stages::{put, says};
+use super::stages::says;
 use super::table::{Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, plan, time};
 use crate::form::{
@@ -332,7 +333,7 @@ impl Lowering<'_> {
         // The greatest value is first among those as frequent.
         let mut order = vec![(hits(), top)];
         order.extend(names.iter().map(|n| (read(n), true)));
-        let running = super::table::ordered(order.into_iter());
+        let running = super::table::ordered(order);
         let plan = match limit {
             Some(limit) => plan.keep(
                 limit,
@@ -514,24 +515,4 @@ fn named(of: Aggregate) -> Aggregate {
         _ => return of,
     };
     of.with("name", name.as_str())
-}
-
-/// Whether a name matches one with `*`.
-// unproved(pending #5244)
-pub(super) fn glob(name: &str, pattern: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return rest.is_empty();
-    };
-    for part in middle {
-        match rest.find(part) {
-            Some(at) => rest = rest.get(at + part.len()..).unwrap_or_default(),
-            None => return false,
-        }
-    }
-    rest.ends_with(last)
 }

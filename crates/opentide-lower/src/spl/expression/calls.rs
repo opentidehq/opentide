@@ -1,14 +1,14 @@
 //! A call of a function: the profile's row, or the code of a function that has one.
 
-use super::{DEEP, Made, Types, Val, levels, reads};
+use super::{DEEP, Made, Val, levels};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said, value_said};
 use crate::form::{Argument, Constant, Predicate, Term};
 use crate::profile::{Given, Lowers, Row};
 use crate::spl::Lowering;
+use crate::spl::plain::Expr;
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::Says;
-use crate::spl::plain::{Expr, Read};
 use crate::spl::table::{Kind, Table};
 use vstd::prelude::*;
 
@@ -86,9 +86,6 @@ impl Lowering<'_> {
             return None;
         }
         let mut given = Vec::with_capacity(args.len());
-        let mut kinds = Vec::with_capacity(args.len());
-        let mut types: Option<Types> = None;
-        let mut lists = false;
         for (i, arg) in args.iter().enumerate() {
             let takes = row.takes.get(i).or(row.takes.last()).map_or("any", |t| t);
             if takes == "test" {
@@ -98,23 +95,12 @@ impl Lowering<'_> {
                 });
                 continue;
             }
-            let value = self.value(arg, table);
-            lists |= value.list;
-            kinds.push(value.kind);
-            types = Some(types.map_or(value.types, |t| t.or(value.types)));
-            let term = match takes {
-                "time" if value.kind != Kind::Time => crate::spl::table::moment(value.term),
-                "time" => value.term,
-                _ => value.plain(),
-            };
+            let term = self.value(arg, table).plain();
             given.push(Given { term, test: None });
         }
         let filled = row.fill(&given)?;
         if matches!(row.lowers, Lowers::Test(_)) {
             return Some(Made::Test(Predicate::from_json(filled)));
-        }
-        if matches!(name, "sqrt" | "ln") {
-            self.digits();
         }
         let of = Term::from_json(filled);
         Some(
@@ -126,20 +112,6 @@ impl Lowering<'_> {
                 },
                 Some("time") => Val::made(of, Kind::Time),
                 Some("list") => Val::made(of, Kind::Text).listed(true),
-                Some("each") => Val::made(of, Kind::Str).listed(lists),
-                Some("any") => {
-                    let one = kinds.first().copied();
-                    let same = one.filter(|k| kinds.iter().all(|other| other == k));
-                    let kind = match same {
-                        Some(Kind::Num) => Kind::Num,
-                        Some(Kind::Str) => Kind::Str,
-                        _ => Kind::Text,
-                    };
-                    Val {
-                        types: types.unwrap_or(Types::of(kind)),
-                        ..Val::made(of, kind).listed(lists)
-                    }
-                }
                 _ => Val::made(of, Kind::Str),
             }
             .into(),
@@ -170,40 +142,13 @@ impl Lowering<'_> {
     )]
     fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
-            ("cidrmatch" | "match" | "like" | "isint", _) => {
-                self.coded_conditions(name, args, table)
-            }
+            ("cidrmatch" | "match" | "like", _) => self.coded_conditions(name, args, table),
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "tostring", _) => {
                 self.coded_texts(of, name, args, table)
             }
-            ("mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
-                self.coded_lists(of, name, args, table)
-            }
-            ("tonumber" | "round" | "log" | "min" | "max", _) => {
-                self.coded_numbers(of, name, args, table)
-            }
-            ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
+            ("mvindex" | "mvjoin", _) => self.coded_lists(of, name, args, table),
+            ("round", _) => self.coded_numbers(of, name, args, table),
             _ => None,
         }
-    }
-}
-
-impl Lowering<'_> {
-    /// The one field that the condition of an `mvfilter` reads.
-    // unproved(pending #5244)
-    pub(super) fn only_field(&self, of: &Expr, table: &Table) -> Option<(String, Val)> {
-        let mut name: Option<String> = None;
-        for read in reads(of) {
-            let (Read::Name(here) | Read::Field(here)) = read else {
-                continue;
-            };
-            if name.as_ref().is_some_and(|n| *n != here) {
-                return None;
-            }
-            name = Some(here);
-        }
-        let name = name?;
-        let of = self.field(&name, table);
-        Some((name, of))
     }
 }

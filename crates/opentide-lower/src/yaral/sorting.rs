@@ -9,8 +9,16 @@
 //! filters, the keys and the conditions ([`lemma_all_met`]). The terms of a key are what
 //! `linked::sides_told` asks of the keys of a join ([`lemma_sides_told`]).
 //!
-//! Not proved: which inputs a line reads and is said of (`Lowering::goes_to`), so that it is
-//! filtered on an input at all, and what `definitions` does with the others.
+//! A line that reads the fields of an input is a filter of that input alone, and a key is of the
+//! inputs whose fields its sides read ([`reads_right`]). A line that compares one field with a
+//! literal is always a filter ([`reads_one`]).
+//!
+//! A filter stands on an input that is there, also where its line reads placeholders alone
+//! ([`lands`]).
+//!
+//! Not proved: that the input of such a line has each of its placeholders, when a line that may
+//! lack an event is a filter (`needs_of`, `settles`, `may_key`), and what `definitions` does with
+//! the others.
 
 use std::collections::BTreeSet;
 
@@ -28,15 +36,25 @@ use super::expr::{
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
+use super::fits::{lemma_input_named, lemma_same_input};
+use super::given::{both, listed};
+#[cfg(verus_keep_ghost)]
+use super::given::{reads_input, some_reads};
+#[cfg(verus_keep_ghost)]
 use super::linked::{Chained, Said, input_at, shows, sides_told};
+#[cfg(verus_keep_ghost)]
+use super::marked::{all_had, each_read, has_all_of, lemma_one_has_all, names_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::events::Bound;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{holds, value_in as meant};
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::{pointed, preorder};
 use super::query::{Conjunct, Events, Pair};
-use super::{Ctx, Lowering, walk};
+use super::{Ctx, Lowering};
 use crate::form::Predicate;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as _};
@@ -50,6 +68,8 @@ use opentide_semantics::env::{Scope, Tuple};
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Record;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
 /// Where a line is said to go: what it reads, what it needs, and the inputs whose filter it is.
 #[verus_verify]
@@ -238,7 +258,201 @@ pub(super) open spec fn is_sorted(
 ) -> bool {
     exists|by: Sorting| #[trigger]
         sorts(lines, used, lines.len() as int, had, now, by) && (lines_covered(was, lines, used)
-            ==> sorted_told(was, is, lines, had, now, by))
+            ==> sorted_told(was, is, lines, had, now, by) && reads_right(was, lines, had, now, by))
+}
+
+/// Whether a part reads the fields and columns of an input and of no other, if of any.
+pub(super) open spec fn reads_only(l: Lowering, part: Part, input: usize) -> bool {
+    forall|i: usize| #[trigger] some_reads(l, preorder(part), i) ==> i == input
+}
+
+/// Whether a line that reads a field stands on one input, the one whose fields it reads.
+pub(super) open spec fn placed_on(l: Lowering, part: Part, on: Seq<usize>) -> bool {
+    forall|i: usize| #[trigger] some_reads(l, preorder(part), i) ==> on == seq![i]
+}
+
+/// Whether the lowering has an input, and each placeholder is of some of its inputs.
+pub(super) open spec fn lands_all(l: Lowering) -> bool {
+    0 < l.inputs@.len() <= usize::MAX && all_had(l.placeholders.entries(), l.inputs@.len() as int)
+}
+
+/// Whether a filter stands on an input, the first of some.
+pub(super) open spec fn lands(l: Lowering, on: Seq<usize>) -> bool {
+    lands_all(l) ==> on.len() > 0 && on[0] < l.inputs@.len()
+}
+
+/// The input that a part reads is one of the lowering's.
+proof fn lemma_reads_below(l: Lowering, parts: Seq<Part>, i: usize)
+    ensures
+        some_reads(l, parts, i) ==> i < l.inputs@.len(),
+{
+    if some_reads(l, parts, i) {
+        let k = choose|k: int| 0 <= k < parts.len() && reads_input(l, #[trigger] parts[k], i);
+        match parts[k].is {
+            Kind::Field(path) => lemma_input_named(l, path.of@),
+            Kind::Column(table, _) => lemma_input_named(l, "%"@ + table@),
+            _ => {},
+        }
+    }
+}
+
+/// Whether each side of a line reads only the input that a key has for it.
+pub(super) open spec fn sides_only(l: Lowering, pair: Pair, part: Part) -> bool {
+    part.is matches Kind::Compare(left, _, right, _) && reads_only(l, *left, pair.left)
+        && reads_only(l, *right, pair.right)
+}
+
+/// Whether each filter is on the input that its line reads, and each key of the two that the
+/// sides of its line do.
+pub(super) open spec fn reads_right(
+    l: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    by: Sorting,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < by.places.len() ==> ((#[trigger] by.places[i]) matches Place::Below(on)
+            ==> placed_on(l, *lines[i], on) && lands(l, on))
+    &&& forall|g: int|
+        0 <= g < by.pairs.len() ==> sides_only(
+            l,
+            now.pairs@[had.pairs@.len() + g],
+            *lines[#[trigger] by.pairs[g]],
+        )
+    &&& forall|i: int|
+        0 <= i < by.places.len() ==> ((#[trigger] by.places[i]) is Key || by.places[i] is Where
+            ==> !reads_one(l, *lines[i]))
+}
+
+/// Whether a part reads the fields of one input, and names no variable and no group of fields.
+/// Such a line is a filter of that input.
+pub(super) open spec fn reads_one(l: Lowering, part: Part) -> bool {
+    &&& names_in(preorder(part)).len() == 0
+    &&& forall|k: int|
+        0 <= k < preorder(part).len() ==> !((#[trigger] preorder(part)[k]).is is Word)
+    &&& exists|n: usize| #[trigger]
+        some_reads(l, preorder(part), n) && forall|i: usize| #[trigger]
+            some_reads(l, preorder(part), i) ==> i == n
+}
+
+/// The same in a lowering that has grown.
+proof fn lemma_one_still(was: Lowering, is: Lowering, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        reads_one(is, part) == reads_one(was, part),
+{
+    lemma_reads_still(was, is, preorder(part));
+    if reads_one(was, part) {
+        let n = choose|n: usize| #[trigger]
+            some_reads(was, preorder(part), n) && forall|i: usize| #[trigger]
+                some_reads(was, preorder(part), i) ==> i == n;
+        assert(some_reads(is, preorder(part), n));
+    }
+    if reads_one(is, part) {
+        let n = choose|n: usize| #[trigger]
+            some_reads(is, preorder(part), n) && forall|i: usize| #[trigger]
+                some_reads(is, preorder(part), i) ==> i == n;
+        assert(some_reads(was, preorder(part), n));
+    }
+}
+
+/// A part reads the same inputs in a lowering that has grown.
+pub(super) proof fn lemma_reads_still(was: Lowering, is: Lowering, parts: Seq<Part>)
+    requires
+        grows(was, is),
+    ensures
+        forall|i: usize|
+            #![trigger some_reads(is, parts, i)]
+            #![trigger some_reads(was, parts, i)]
+            some_reads(is, parts, i) == some_reads(was, parts, i),
+{
+    assert forall|k: int, i: usize| 0 <= k < parts.len() implies #[trigger] reads_input(
+        is,
+        parts[k],
+        i,
+    ) == reads_input(was, parts[k], i) by {
+        match parts[k].is {
+            Kind::Field(path) => lemma_same_input(was.inputs@, is.inputs@, path.of@, 0),
+            Kind::Column(table, _) => lemma_same_input(was.inputs@, is.inputs@, "%"@ + table@, 0),
+            _ => {},
+        }
+    }
+    assert forall|i: usize| #[trigger] some_reads(is, parts, i) == some_reads(was, parts, i) by {
+        if some_reads(is, parts, i) {
+            let k = choose|k: int| 0 <= k < parts.len() && reads_input(is, #[trigger] parts[k], i);
+            assert(reads_input(was, parts[k], i));
+        }
+        if some_reads(was, parts, i) {
+            let k = choose|k: int| 0 <= k < parts.len() && reads_input(was, #[trigger] parts[k], i);
+            assert(reads_input(is, parts[k], i));
+        }
+    }
+}
+
+/// One line more, whose place is right.
+proof fn lemma_reads_more(
+    was: Lowering,
+    from: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    then: Events,
+    a: Sorting,
+    b: Sorting,
+    n: int,
+)
+    requires
+        grows(was, from),
+        0 <= n < lines.len(),
+        reads_right(was, lines, had, now, a),
+        a.places.len() == n,
+        now.pairs@.len() == had.pairs@.len() + a.pairs.len(),
+        b.places == a.places.push(b.places[n]),
+        b.places[n] matches Place::Below(on) ==> placed_on(from, *lines[n], on) && lands(from, on),
+        b.places[n] is Key || b.places[n] is Where ==> !reads_one(from, *lines[n]),
+        (b.pairs == a.pairs && then.pairs == now.pairs) || (b.pairs == a.pairs.push(n)
+            && then.pairs@.len() == now.pairs@.len() + 1 && then.pairs@.drop_last() == now.pairs@
+            && sides_only(from, then.pairs@.last(), *lines[n])),
+    ensures
+        reads_right(was, lines, had, then, b),
+{
+    lemma_reads_still(was, from, preorder(*lines[n]));
+    lemma_one_still(was, from, *lines[n]);
+    assert forall|i: int|
+        0 <= i < b.places.len() && ((#[trigger] b.places[i]) is Key
+            || b.places[i] is Where) implies !reads_one(was, *lines[i]) by {
+        if i < n {
+            assert(b.places[i] == a.places[i]);
+        }
+    }
+    if let Kind::Compare(left, _, right, _) = lines[n].is {
+        lemma_reads_still(was, from, preorder(*left));
+        lemma_reads_still(was, from, preorder(*right));
+    }
+    assert forall|i: int| 0 <= i < b.places.len() implies ((
+    #[trigger] b.places[i]) matches Place::Below(on) ==> placed_on(was, *lines[i], on) && lands(
+        was,
+        on,
+    )) by {
+        if i < n {
+            assert(b.places[i] == a.places[i]);
+        }
+    }
+    assert forall|g: int| 0 <= g < b.pairs.len() implies sides_only(
+        was,
+        then.pairs@[had.pairs@.len() + g],
+        *lines[#[trigger] b.pairs[g]],
+    ) by {
+        if g < a.pairs.len() {
+            assert(b.pairs[g] == a.pairs[g]);
+            if then.pairs != now.pairs {
+                assert(then.pairs@.drop_last()[had.pairs@.len() + g] == then.pairs@[had.pairs@.len()
+                    + g]);
+            }
+        }
+    }
 }
 
 /// All lines that are no definition hold exactly where those do that the filters, the keys and
@@ -323,7 +537,7 @@ pub(super) proof fn lemma_all_met(
 
 /// A test is still one of its line when more is read, and when it was made of a state after
 /// another.
-proof fn lemma_truth_later(
+pub(super) proof fn lemma_truth_later(
     was: Lowering,
     from: Lowering,
     to: Lowering,
@@ -359,7 +573,7 @@ proof fn lemma_truth_later(
 }
 
 /// The same of a term.
-proof fn lemma_value_later(
+pub(super) proof fn lemma_value_later(
     was: Lowering,
     from: Lowering,
     to: Lowering,
@@ -454,7 +668,12 @@ proof fn lemma_told_later(
 }
 
 /// One line more, which goes to none of some numbers of lines.
-proof fn lemma_none_more(js: Seq<int>, n: int, a: spec_fn(int) -> bool, b: spec_fn(int) -> bool)
+pub(super) proof fn lemma_none_more(
+    js: Seq<int>,
+    n: int,
+    a: spec_fn(int) -> bool,
+    b: spec_fn(int) -> bool,
+)
     requires
         just_those(js, n, a),
         forall|i: int| 0 <= i < n ==> #[trigger] b(i) == a(i),
@@ -468,7 +687,7 @@ proof fn lemma_none_more(js: Seq<int>, n: int, a: spec_fn(int) -> bool, b: spec_
 }
 
 /// One line more, which goes to them, once or more.
-proof fn lemma_some_more(
+pub(super) proof fn lemma_some_more(
     js: Seq<int>,
     more: Seq<int>,
     n: int,
@@ -532,7 +751,7 @@ proof fn lemma_some_more(
         reason = "Verus reads the vector's contents, not a slice's, through `&mut`"
     )
 )]
-fn filtered_on(filters: &mut Vec<Vec<Predicate>>, on: &[usize], made: &Predicate) {
+pub(super) fn filtered_on(filters: &mut Vec<Vec<Predicate>>, on: &[usize], made: &Predicate) {
     let mut m = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -586,6 +805,10 @@ impl Lowering<'_, '_> {
         ensures
             is_sorted(*old(self), *final(self), conjuncts@, used@, *old(out), *final(out)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of it is the proof")
+    )]
     pub(super) fn sort_lines<'p>(
         &mut self,
         conjuncts: &[&'p Part],
@@ -614,6 +837,7 @@ impl Lowering<'_, '_> {
                 all == lines_covered(was, lines, used@),
                 sorts(lines, used@, i as int, had, *out, by),
                 all ==> sorted_told(was, *self, lines, had, *out, by),
+                all ==> reads_right(was, lines, had, *out, by),
             decreases conjuncts@.len() - i,
         ))]
         while i < conjuncts.len() {
@@ -625,6 +849,9 @@ impl Lowering<'_, '_> {
                     by = Sorting { places: old_by.places.push(Place::Used), ..old_by };
                     lemma_kept_filters(old_by, by, i as int);
                     lemma_kept_rest(old_by, by, i as int);
+                    if all {
+                        lemma_reads_more(was, before, lines, had, so_far, *out, old_by, by, i as int);
+                    }
                 }
                 i += 1;
                 continue;
@@ -641,6 +868,9 @@ impl Lowering<'_, '_> {
                 filtered_on(&mut out.filters, placed.on.as_slice(), &made);
                 proof! {
                     by = lemma_one_filter(was, before, *self, lines, used@, i as int, had, so_far, *out, old_by, placed.on@, made, all);
+                    if all {
+                        lemma_reads_more(was, before, lines, had, so_far, *out, old_by, by, i as int);
+                    }
                 }
                 i += 1;
                 continue;
@@ -666,6 +896,8 @@ impl Lowering<'_, '_> {
                         if all {
                             lemma_told_later(was, before, *self, lines, had, so_far, old_by);
                             lemma_pair_later(was, before, *self, pair, *expr);
+                            assert(out.pairs@.drop_last() =~= so_far.pairs@);
+                            lemma_reads_more(was, before, lines, had, so_far, *out, old_by, by, i as int);
                             lemma_told_more(was, *self, lines, had, so_far, *out, old_by, by, i as int);
                         }
                     }
@@ -682,6 +914,7 @@ impl Lowering<'_, '_> {
                         lemma_kept_rest(old_by, by, i as int);
                         if all {
                             lemma_still(before);
+                            lemma_reads_more(was, before, lines, had, so_far, *out, old_by, by, i as int);
                             lemma_told_later(was, before, *self, lines, had, so_far, old_by);
                             lemma_told_more(was, *self, lines, had, so_far, *out, old_by, by, i as int);
                         }
@@ -696,6 +929,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             r is None ==> *final(self) == *old(self),
+            r matches Some(pair) ==> sides_only(*old(self), pair, *expr),
             r matches Some(pair) ==> pair.left != pair.right && equates(*expr) && (
                 proved_in(*old(self)) && line_covered(*expr) ==> grows(*old(self), *final(self))
                     && pair_told(*old(self), *final(self), pair, *expr)),
@@ -740,33 +974,111 @@ impl Lowering<'_, '_> {
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Where a line that is no definition goes.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r.below ==> placed_on(*self, *expr, r.on@) && lands(*self, r.on@),
+            reads_one(*self, *expr) ==> r.below,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+    )]
     fn goes_to(&self, expr: &Part) -> Placed {
-        let mut fields = self.fields_of(expr);
-        // `ip` and the like stand for fields without a variable.
-        if walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some())) {
-            fields.extend(self.input_named(""));
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp, vstd::set::group_set_lemmas;
+            assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+                reveal(vstd::laws_cmp::obeys_cmp_ord);
+            }
         }
-        let mut reads = self.reads_of(expr);
-        reads.extend(&fields);
-        let mut needs = self.needs_of(expr);
-        needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
-        needs.sort();
-        needs.dedup();
-        let on = match fields.first() {
-            Some(input) => vec![*input],
-            None => self.said_of(expr),
+        let mut fields = self.fields_of(expr);
+        proof_decl! { let ghost named = fields@; }
+        // `ip` and the like stand for fields without a variable.
+        if names_group(expr) {
+            if let Some(input) = self.input_named("") {
+                fields.insert(input);
+            }
+        }
+        let own = self.reads_of(expr);
+        let reads = both(&own, &fields);
+        let needs = self.needs_with(expr, &fields);
+        let first = listed(&fields);
+        let on = if first.is_empty() {
+            self.said_of(expr)
+        } else {
+            vec![first[0]]
         };
-        let input = on.first().copied().unwrap_or(0);
-        let alone = !fields.is_empty() || needs.is_empty() || self.settles(input, expr);
+        let input = if on.is_empty() { 0 } else { on[0] };
+        let alone = !first.is_empty() || needs.is_empty() || self.settles(input, expr);
         let below = reads.len() < 2 && alone;
+        proof! {
+            assert forall|i: usize| below && #[trigger] some_reads(*self, preorder(*expr), i) implies on@
+                =~= seq![i] by {
+                assert(fields@.contains(i));
+                assert(first@.contains(i));
+                assert(first@.contains(first@[0]));
+                assert(fields@.contains(first@[0]));
+                assert(reads@.contains(i) && reads@.contains(first@[0]));
+                lemma_fewer(reads@, i, first@[0]);
+            }
+            if reads_one(*self, *expr) {
+                let n = choose|n: usize| #[trigger] some_reads(*self, preorder(*expr), n) && forall|i: usize|
+                    #[trigger] some_reads(*self, preorder(*expr), i) ==> i == n;
+                assert(named.contains(n));
+                assert(fields@ == named);
+                assert(first@.contains(n));
+                assert forall|i: usize| #[trigger] reads@.contains(i) implies i == n by {
+                    assert(own@.contains(i) || fields@.contains(i));
+                    assert(named.contains(i) || own@.contains(i));
+                    assert(some_reads(*self, preorder(*expr), i));
+                }
+                assert(reads@.contains(n));
+                assert(reads@ =~= set![n]);
+                assert(below);
+            }
+            if below && lands_all(*self) {
+                if first@.len() > 0 {
+                    assert(first@.contains(first@[0]));
+                    assert(fields@.contains(first@[0]));
+                    lemma_reads_below(*self, preorder(*expr), first@[0]);
+                } else {
+                    let names = names_in(preorder(*expr));
+                    assert forall|a: usize, b: usize| #[trigger] reads@.contains(a) && #[trigger] reads@.contains(b) implies a == b by {
+                        lemma_fewer(reads@, a, b);
+                    }
+                    assert(each_read(*self, names, names.len() as int, reads@)) by {
+                        assert forall|k: int| 0 <= k < names.len() implies (self.placeholders.at(#[trigger] names[k]) matches Some(of)
+                            ==> exists|i: usize| #[trigger] of.inputs@.contains(i) && reads@.contains(i)) by {
+                            if let Some(of) = self.placeholders.at(names[k]) {
+                                let i = choose|i: usize| #[trigger] of.inputs@.contains(i) && own@.contains(i);
+                                assert(of.inputs@.contains(i) && reads@.contains(i));
+                            }
+                        }
+                    }
+                    if on@.len() == 0 {
+                        let none = choose|none: Seq<usize>| #[trigger] has_all_of(*self, names, names.len() as int, none) && none.len() == 0;
+                        lemma_one_has_all(*self, names, none, reads@);
+                    }
+                    assert(on@.contains(on@[0]));
+                }
+            }
+        }
         Placed {
             reads,
             needs,
             on,
             below,
         }
+    }
+
+    /// The inputs that a line has to have an event of, one of each set.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn needs_with(&self, expr: &Part, fields: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
+        let mut needs = self.needs_of(expr);
+        needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
+        needs.sort();
+        needs.dedup();
+        needs
     }
 
     /// Whether a condition may be a key: a key of a join says nothing of an input that may be
@@ -779,19 +1091,90 @@ impl Lowering<'_, '_> {
     }
 
     /// The input that a side reads, where it reads one and no other.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(input) ==> reads_only(*self, *part, input),
+    )]
     fn only_read(&self, part: &Part) -> Option<usize> {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::set::group_set_lemmas;
+        }
         let reads = self.reads_of(part);
-        if reads.len() == 1 {
-            reads.first().copied()
+        let first = listed(&reads);
+        if reads.len() == 1 && !first.is_empty() {
+            proof! {
+                assert forall|i: usize| #[trigger] some_reads(*self, preorder(*part), i) implies i == first@[0] by {
+                    assert(reads@.contains(i));
+                    assert(first@.contains(first@[0]));
+                    lemma_fewer(reads@, i, first@[0]);
+                }
+            }
+            Some(first[0])
         } else {
             None
         }
     }
 }
 
+/// Whether a part names a group of fields, as `ip` does.
+#[verus_spec(r =>
+    ensures
+        (forall|k: int| 0 <= k < preorder(*expr).len() ==> !((#[trigger] preorder(*expr)[k]).is is Word))
+            ==> !r,
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+)]
+fn names_group(expr: &Part) -> bool {
+    let mut parts = Vec::new();
+    parts_of(expr, &mut parts);
+    let mut n = 0;
+    proof! { assert(pointed(parts@) =~= preorder(*expr)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            pointed(parts@) == preorder(*expr),
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
+        if let Kind::Word(name) = &parts[n].is {
+            if is_group(name) {
+                return true;
+            }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// Whether a word is the name of a group of fields.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn is_group(name: &str) -> bool {
+    grouped_fields(name).is_some()
+}
+
 verus! {
+
+/// Two members of a set of less than two are one.
+proof fn lemma_fewer(set: Set<usize>, a: usize, b: usize)
+    requires
+        set.len() < 2,
+        set.contains(a),
+        set.contains(b),
+    ensures
+        a == b,
+{
+    broadcast use vstd::set::group_set_lemmas;
+
+    if a != b {
+        assert(set.remove(a).contains(b));
+        assert(set.remove(a).remove(b).len() < set.remove(a).len());
+        assert(set.remove(a).len() < set.len());
+    }
+}
 
 /// The filters are of the same lines where one more is none.
 proof fn lemma_kept_filters(a: Sorting, b: Sorting, n: int)
@@ -980,6 +1363,8 @@ proof fn lemma_one_filter(
     ensures
         sorts(lines, used, n + 1, had, then, b),
         all ==> sorted_told(was, is, lines, had, then, b),
+        b.places == a.places.push(Place::Below(on)),
+        b.pairs == a.pairs,
 {
     let b = Sorting {
         places: a.places.push(Place::Below(on)),

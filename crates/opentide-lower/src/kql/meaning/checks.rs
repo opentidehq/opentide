@@ -697,10 +697,8 @@ proof fn lemma_spread_two(list: Seq<Member>, fates: Seq<Fate<Value>>, kinds: Seq
 }
 
 /// What `(a, b)` holds, where each is a constant that is no list: the two.
-/// Its unfolding of `value` reaches `shaped`, which grew with
-/// `compared_sides`; hence the limit.
+/// `shaped` is hidden: `value` reaches it, and it grows with each operator.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(20)]
 proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq<Member>)
     requires
         e.says matches Says::Among(op, of_x, Set::Listed(of)) && op@ == "in"@ && *of_x == x
@@ -720,6 +718,9 @@ proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: S
     ensures
         members(q, e) == (|m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list)),
 {
+    hide(constant);
+    hide(type_of);
+    hide(shaped);
     reveal_with_fuel(members, 2);
     reveal_with_fuel(super::member_values, 2);
     reveal(super::member_kinds);
@@ -727,6 +728,9 @@ proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: S
     let values = super::member_values(q, e);
     let fates = seq![Ok::<Value, Stop>(list[0].value), Ok::<Value, Stop>(list[1].value)];
     assert(kinds =~= seq![(list[0].ty, true), (list[1].ty, true)]);
+    assert(values.len() == 2);
+    assert(values[0] == value(q, a));
+    assert(values[1] == value(q, b));
     assert(values =~= seq![just(list[0].value), just(list[1].value)]);
     lemma_spread_two(list, fates, kinds);
     let said = members(q, e);
@@ -1320,6 +1324,36 @@ proof fn lemma_absent_dynamic_lacks_the_empty_word(q: Asked, e: Expr, x: Expr, y
     >(Truth::False) by {}
 }
 
+/// A `dynamic` value is made a text by the row of that conversion.
+proof fn lemma_loose_text(q: Asked, held: Value, n: Value)
+    requires
+        by_row(q, "conversion"@, "dynamic::string"@, seq![just(held)]) == just(n),
+    ensures
+        super::values::converted(q, just(held), Type::Dyn, Type::Str) == just(n),
+{
+    reveal_strlit("dynamic");
+    reveal_strlit("string");
+    reveal_strlit("::");
+    reveal_strlit("dynamic::string");
+    assert(super::values::type_name(Type::Dyn) + "::"@ + super::values::type_name(Type::Str)
+        =~= "dynamic::string"@);
+}
+
+/// A `dynamic` value is made a `long` by the row of that conversion.
+proof fn lemma_loose_whole(q: Asked, held: Value, n: Value)
+    requires
+        by_row(q, "conversion"@, "dynamic::long"@, seq![just(held)]) == just(n),
+    ensures
+        super::values::converted(q, just(held), Type::Dyn, Type::Long) == just(n),
+{
+    reveal_strlit("dynamic");
+    reveal_strlit("long");
+    reveal_strlit("::");
+    reveal_strlit("dynamic::long");
+    assert(super::values::type_name(Type::Dyn) + "::"@ + super::values::type_name(Type::Long)
+        =~= "dynamic::long"@);
+}
+
 /// `D | where d.k =~ "V"` and `D | where d.k in ("v")`: the row whose `d.k` is
 /// "V" is kept by the first and not by the second, which compares as written.
 proof fn lemma_member_in_any_case(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant, k: Value)
@@ -1344,13 +1378,7 @@ proof fn lemma_member_in_any_case(q: Asked, e: Expr, x: Expr, y: Expr, c: Consta
     let needle = constant(q, y);
     let v = seq!['v'];
     assert(ascii_text(v));
-    reveal_strlit("string");
-    reveal_strlit("dynamic");
-    reveal_strlit("dynamic::string");
-    reveal_strlit("::");
-    assert(super::values::type_name(Type::Dyn) + "::"@ + super::values::type_name(Type::Str)
-        =~= "dynamic::string"@);
-    assert(super::values::converted(q, just(k), Type::Dyn, Type::Str) == just(k));
+    lemma_loose_text(q, k, k);
     let read = super::texts::of_texts(q, Looked::Equal, false, just(k), just(Value::Str(v)));
     lemma_both(
         k,
@@ -1768,13 +1796,7 @@ proof fn lemma_loose_side_is_converted(
     assert forall|f: Fate<Value>| !#[trigger] super::long_sum(q, e)(f) by {
         lemma_no_long_sum(q, e, x, y, held, Value::Int(1), f);
     }
-    reveal_strlit("dynamic");
-    reveal_strlit("long");
-    reveal_strlit("::");
-    reveal_strlit("dynamic::long");
-    assert(super::values::type_name(Type::Dyn) + "::"@ + super::values::type_name(Type::Long)
-        =~= "dynamic::long"@);
-    assert(super::values::converted(q, just(held), Type::Dyn, Type::Long) == just(n));
+    lemma_loose_whole(q, held, n);
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
@@ -1838,6 +1860,7 @@ proof fn lemma_not_special(name: Text)
         !super::tables::grouped::is_aggregate(name),
 {
     reveal(super::tables::grouped::is_aggregate);
+    reveal(super::tables::grouped::boxed_aggregate);
     reveal_strlit("any");
     reveal_strlit("anyif");
     reveal_strlit("arg_max");

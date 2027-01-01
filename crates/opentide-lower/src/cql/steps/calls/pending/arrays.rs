@@ -54,6 +54,12 @@ impl Lowerer<'_> {
     }
 
     /// Stated and not proved yet: `split()`.
+    ///
+    /// Two things keep this contract from the code. `rows::split` has the events of one
+    /// event stand together, in the order of the events, and an `expand` node over rows
+    /// that stand in no order is a flow of that only in any order
+    /// (`flow::arrays::expands`). And a field inside an element (`a[0].b`) stays in the
+    /// rows where the query does not name one, as no term can list it.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(

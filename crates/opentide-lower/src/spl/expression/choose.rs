@@ -93,11 +93,11 @@ const fn either_kind(a: Kind, b: Kind) -> Kind {
 
 /// What is known of one of some values.
 #[verus_verify]
-struct Fixed {
-    kind: Kind,
-    list: bool,
-    types: Types,
-    check: Check,
+pub(super) struct Fixed {
+    pub(super) kind: Kind,
+    pub(super) list: bool,
+    pub(super) types: Types,
+    pub(super) check: Check,
 }
 
 /// What is known of the one of some values that is picked, from the last to the first.
@@ -108,7 +108,7 @@ struct Fixed {
         r.check.says() == one_of(types_in(of@), 0, 1),
         is_one_of(r.kind, r.list, r.types, of@),
 )]
-fn fixed(of: &[Val]) -> Fixed {
+pub(super) fn fixed(of: &[Val]) -> Fixed {
     let mut found: Option<(Kind, bool)> = None;
     let mut types = Types {
         field: false,
@@ -175,7 +175,7 @@ fn fixed(of: &[Val]) -> Fixed {
 
 /// Whether no value that has the type of `null()` can be there.
 #[verus_spec(r => ensures r ==> nulls_empty(of@))]
-fn are_nulls_empty(of: &[Val]) -> bool {
+pub(super) fn are_nulls_empty(of: &[Val]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -369,7 +369,7 @@ fn terms_as(kind: Kind, of: &[Val], emptied: bool) -> Vec<Term> {
         plainly(r.formal()),
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, list, at, v) ==> worth(w, r, at, if there(v) { v } else { Value::Missing }),
 )]
-fn unless_empty(list: Term) -> Term {
+pub(in crate::spl) fn unless_empty(list: Term) -> Term {
     let same = list.again();
     let asks = is_there(same, true);
     proof_decl! { let ghost test = asks; }
@@ -508,6 +508,31 @@ fn by_presence(terms: Vec<Term>) -> Term {
     r
 }
 
+/// A value, or another where it is none.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, a: Value, b: Value| #![trigger worth(w, one, at, a), worth(w, other, at, b)]
+            worth(w, one, at, a) && worth(w, other, at, b) ==> worth(w, r, at, if a is Missing { b } else { a }),
+)]
+pub(in crate::spl) fn or_else(one: Term, other: Term) -> Term {
+    proof_decl! { let ghost terms = seq![one, other]; }
+    let all = vec![one, other];
+    proof! { assert(all@ =~= terms); }
+    let r = by_presence(all);
+    proof! {
+        assert forall|w: World, at: Scope, a: Value, b: Value| #![trigger worth(w, one, at, a), worth(w, other, at, b)]
+            worth(w, one, at, a) && worth(w, other, at, b) implies worth(w, r, at, if a is Missing { b } else { a }) by {
+            let of = seq![a, b];
+            assert(all_worth(w, terms, at, of));
+            let so = there_in(of);
+            lemma_place(so);
+            assert(so[0] == !(a is Missing) && so[1] == !(b is Missing));
+            assert(of[0] == a && of[1] == b);
+        }
+    }
+    r
+}
+
 verus! {
 
 /// Which values are there is so of them as the column has them.
@@ -602,6 +627,28 @@ fn present_term(kind: Kind, of: &[Val], emptied: bool) -> Term {
     term
 }
 
+/// Whether each of these is a whole number, or `null()`: which numbers Splunk has as whole ones.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
+#[verus_spec]
+pub(super) fn are_whole(of: &[Val]) -> bool {
+    let mut some = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i].whole {
+            some = true;
+        } else if !matches!(of[i].check, Check::Null) {
+            return false;
+        }
+        i += 1;
+    }
+    some
+}
+
 /// The value of these that the tests pick, or the first that is there without a test.
 #[verus_spec(r =>
     requires
@@ -626,7 +673,7 @@ fn picked_from(of: &[Val], tests: Vec<Predicate>, two: bool, emptied: bool) -> V
         list: known.list,
         types: known.types,
         check: known.check,
-        whole: false,
+        whole: are_whole(of),
         whole_of: None,
     }
 }

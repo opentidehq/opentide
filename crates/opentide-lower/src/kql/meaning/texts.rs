@@ -370,8 +370,9 @@ pub(in crate::kql) open spec fn on_text(
     }
 }
 
-/// "`regex` in RE2's grammar, anywhere in the text". A pattern that is no
-/// constant, or is not read, is a box.
+/// "`regex` in RE2's grammar, anywhere in the text", as Kusto reads it: its `\w`, `\d` and
+/// `\s` are Unicode's, and its `\b` is not. A pattern that is no constant, or is not read,
+/// is a box.
 pub(in crate::kql) open spec fn matches_regex(
     q: Asked,
     left: Comes,
@@ -383,7 +384,7 @@ pub(in crate::kql) open spec fn matches_regex(
             converted(q, left, tl, Type::Str),
             |s: Value|
                 match regex_matches(
-                    Dialect::Re2,
+                    Dialect::Kusto,
                     p,
                     Seq::empty(),
                     Case::Exact,
@@ -631,6 +632,17 @@ pub(in crate::kql) open spec fn folded_member(
     }
 }
 
+/// Whether the left side `has` one member of `has_any` or `has_all`. As measured, a text in a
+/// `dynamic` list that the query writes is that text.
+pub(in crate::kql) open spec fn has_member(q: Asked, left: Comes, tl: Type, m: Member) -> May {
+    let ty = if m.written && m.value is Str {
+        Type::Str
+    } else {
+        m.ty
+    };
+    on_text(q, "has"@, left, tl, just(m.value), ty, needle_of(m))
+}
+
 /// Where a member must be converted to be compared, a module may also answer by
 /// a box of the operator's name over the left side and the members.
 pub(in crate::kql) open spec fn set_box(
@@ -662,10 +674,7 @@ pub(in crate::kql) open spec fn among(
         any_of(list.map_values(|m: Member| equals_member(q, left, tl, lc, m)));
     let folded = |list: Seq<Member>|
         any_of(list.map_values(|m: Member| folded_member(q, left, tl, lc, m)));
-    let has = |list: Seq<Member>|
-        list.map_values(
-            |m: Member| on_text(q, "has"@, left, tl, just(m.value), m.ty, needle_of(m)),
-        );
+    let has = |list: Seq<Member>| list.map_values(|m: Member| has_member(q, left, tl, m));
     let boxed = set_box(q, op, left, tl, members);
     let or_boxed = |may: May| |t: Fate<Truth>| may(t) || boxed(t);
     if op == "in"@ {

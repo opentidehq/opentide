@@ -1,19 +1,27 @@
 //! Which inputs are joined, in which order, and on what: the plan of each input, the keys and
 //! the tests of each join.
 //!
-//! What is proved, where no event may be absent ([`Lowering::joined`]): each input is given to
+//! What is proved ([`Lowering::joined`]), where no event may be absent: each input is given to
 //! `paired::join_on` once, in the order of [`Lowering::join_order`], which has every input once,
 //! so the plan is the joins of `paired::spine`. The keys of the join that adds an input are the
 //! columns of the placeholders that it shares with an input before it by conditions of their own,
 //! the two sides of each equality between it and one of those, and the start of the window where
 //! both have one; its tests are those that `Lowering::chains` gave it, that of a sliding window,
 //! and the interval of an entity ([`link_of`]). [`super::linked`] has what those say of a row.
+//!
+//! Where some events may be absent, and the joins that are asked for are one chain of the others
+//! and a join for each of those ([`stand_apart`]), the plan is a left join for each, with the
+//! zeros of its input above it, over the joins of that chain, on keys and tests of the same kind
+//! ([`joined_apart_as`]). Of a query whose events may all be absent, or of which one that may be
+//! is joined in several orders, nothing is said.
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
 
 use super::absent::Chain;
+#[cfg(verus_keep_ghost)]
+use super::absent_all::left_spine;
 use super::carried::carried;
 #[cfg(verus_keep_ghost)]
 use super::carried::carries;
@@ -31,6 +39,8 @@ use super::paired::join_on;
 use super::paired::{Link, joins, spine};
 use super::plans::places;
 #[cfg(verus_keep_ghost)]
+use super::plans::zeros_set;
+#[cfg(verus_keep_ghost)]
 use super::query::Pair;
 use super::query::{Blocks, Events, Window, WindowKind};
 use super::read_rows::over_input;
@@ -42,12 +52,14 @@ use super::windows::{hopped, tumbled};
 use super::windows::{hops_over, tumbles};
 use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_dressed_plan, says_plan};
+use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
+use crate::told::{lemma_literal_tells, second, tells, true_when, worth};
 use crate::words::{JoinKind, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -59,6 +71,8 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_open_pred;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, one};
 
@@ -306,6 +320,9 @@ impl Lowering<'_, '_> {
             return plan;
         }
         let at = self.session.place(window.at);
+        if matches!(self.inputs[input].source, Source::Detections) {
+            return super::overlapped::overlapped(plan, window, self.profile, at);
+        }
         // The rows of a stage are where its own windows start.
         let time = match self.inputs[input].source {
             Source::Stage(_) => "window_start",
@@ -355,6 +372,18 @@ impl Lowering<'_, '_> {
         false
     }
 
+    /// Whether the rows of an input without ids get a number each: where they are copied, and
+    /// those of a data table that the condition counts, `#table > 1`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn numbers(&self, input: usize) -> bool {
+        self.has_no_id(input)
+            && (self.copies()
+                || matches!(self.inputs[input].source, Source::Table(_))
+                    && (self.counts.iter())
+                        .any(|(name, _)| self.input_counted(name) == Some(input)))
+    }
+
     /// The rows of the source of an input, before anything is read of them.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
@@ -377,7 +406,7 @@ impl Lowering<'_, '_> {
         .at(at, &[]);
         // Two rows of a table may be alike, so each has a number before it is
         // copied. Whichever the engine gives it, no other row has it.
-        if self.copies() && self.has_no_id(input) {
+        if self.numbers(input) {
             let number = Aggregate::new(ROW, Agg::RowNumber).at(at, &[]);
             base.window(Keys::None, Order::default(), Frame::All, vec![number])
                 .at(at, &[])
@@ -478,7 +507,7 @@ impl Lowering<'_, '_> {
         }
         let one = &self.inputs[input];
         let marked = self.has_no_id(input);
-        let mark = if marked && self.copies() {
+        let mark = if marked && self.numbers(input) {
             Some((ROW.to_owned(), Term::field(ROW, None).at(at, &[])))
         } else if marked && self.optional.contains(&input) {
             Some((
@@ -636,7 +665,7 @@ impl Lowering<'_, '_> {
         not(verus_keep_ghost),
         expect(clippy::collapsible_if, reason = "Verus reads no let chains")
     )]
-    fn is_shared(found: &Placeholder, input: usize, taken: &[usize]) -> bool {
+    pub(super) fn is_shared(found: &Placeholder, input: usize, taken: &[usize]) -> bool {
         proof! {
             broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
         }
@@ -669,10 +698,9 @@ impl Lowering<'_, '_> {
     /// Whether every input that has a variable may be absent.
     #[verus_spec(r =>
         ensures
-            btree_set_inv(&self.optional) && self.optional@.len() == 0 && self.optional@.finite()
-                && found.inputs@.len() > 0 ==> !r,
+            btree_set_inv(&self.optional) ==> r == all_lack(*self, *found),
     )]
-    fn all_may_lack(&self, found: &Placeholder) -> bool {
+    pub(super) fn all_may_lack(&self, found: &Placeholder) -> bool {
         proof! {
             broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
         }
@@ -680,7 +708,7 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= found.inputs@.len(),
-                btree_set_inv(&self.optional) && self.optional@.len() == 0 && self.optional@.finite() ==> i == 0,
+                btree_set_inv(&self.optional) ==> forall|k: int| 0 <= k < i ==> self.optional@.contains(#[trigger] found.inputs@[k]),
             decreases found.inputs@.len() - i,
         ))]
         while i < found.inputs.len() {
@@ -701,7 +729,7 @@ impl Lowering<'_, '_> {
     /// [`Self::chains`].
     #[verus_spec(r =>
         ensures
-            well_kept(*self) && self.optional@ == Set::<usize>::empty() ==> {
+            none_alone(*self) ==> {
                 &&& forall|k: int| 0 <= k < r@.len() ==> by_placeholder(*self, input, taken@, #[trigger] r@[k])
                 &&& forall|n: int| 0 <= n < self.placeholders.entries().len()
                     && shares((#[trigger] self.placeholders.entries()[n]).1, input, taken@)
@@ -713,14 +741,14 @@ impl Lowering<'_, '_> {
         let every = self.all_optional();
         let all = self.placeholders.all();
         proof_decl! {
-            let ghost right = well_kept(*self) && self.optional@ == Set::<usize>::empty();
+            let ghost right = none_alone(*self);
         }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= all@.len(),
                 all@ == self.placeholders.entries(),
-                right == (well_kept(*self) && self.optional@ == Set::<usize>::empty()),
+                right == none_alone(*self),
                 right ==> forall|k: int| 0 <= k < keys@.len() ==> by_placeholder(*self, input, taken@, #[trigger] keys@[k]),
                 right ==> forall|n: int| 0 <= n < i && shares((#[trigger] all@[n]).1, input, taken@)
                     ==> exists|k: int| 0 <= k < keys@.len() && is_column(*self, all@[n].0@, #[trigger] keys@[k]),
@@ -729,7 +757,12 @@ impl Lowering<'_, '_> {
         while i < all.len() {
             let (name, found) = &all[i];
             proof_decl! { let ghost before = keys@; }
-            proof! { if right { assert(kept_well(self.placeholders.entries()[i as int].1)); } }
+            proof! {
+                if right {
+                    assert(kept_well(self.placeholders.entries()[i as int].1));
+                    lemma_shared_held(*self, i as int, input, taken@);
+                }
+            }
             if Self::is_shared(found, input, taken) && (every || !self.all_may_lack(found)) {
                 let key = self.placeholder_column(name.as_str(), at);
                 keys.push((key.again(), key));
@@ -865,6 +898,11 @@ impl Lowering<'_, '_> {
         }
         let after = matches!(window.kind, WindowKind::After(_));
         let why = self.profile.unknown("window_edges");
+        if other < self.inputs.len() && matches!(self.inputs[other].source, Source::Detections) {
+            let first = self.named(other, "$ws", ctx).at(at, &[]);
+            let last = self.named(other, "$we", ctx).at(at, &[]);
+            return super::overlapped::beside_pivot(&pivot_time, (&first, &last), window, &why, at);
+        }
         let r = slides(&pivot_time, &time, window.seconds, after, &why, at);
         proof! {
             assert(why.name() =~= open_name(*self, "window_edges"@));
@@ -887,18 +925,25 @@ impl Lowering<'_, '_> {
         let at = self.place_of_input(graph);
         let ctx = Ctx::Where { right };
         let time = self.named(event, "$time", ctx).at(at, &[]);
-        let start = self
-            .named(graph, "metadata.interval.start_time", ctx)
-            .at(at, &[]);
-        let end = self
-            .named(graph, "metadata.interval.end_time", ctx)
-            .at(at, &[]);
-        Predicate::open(
-            &self.profile.unknown("interval_edges"),
-            in_interval(&time, &start, &end, true, at),
-            in_interval(&time, &start, &end, false, at),
-        )
-        .at(at, &[])
+        let start = super::overlapped::instant_of(
+            self.named(graph, "metadata.interval.start_time", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.start_time.seconds", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.start_time.nanos", ctx)
+                .at(at, &[]),
+            at,
+        );
+        let end = super::overlapped::instant_of(
+            self.named(graph, "metadata.interval.end_time", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.end_time.seconds", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.end_time.nanos", ctx)
+                .at(at, &[]),
+            at,
+        );
+        in_interval(&time, &start, &end, at)
     }
 
     /// Where the query names an input.
@@ -985,18 +1030,28 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// Whether a time is between two others, the first of which it may be.
+/// Whether a time is in an interval: from its start and before its end. One that is not there
+/// bounds nothing.
 // unproved(pending #5246)
 #[verus_spec]
-fn in_interval(time: &Term, start: &Term, end: &Term, inclusive: bool, at: ByteSpan) -> Predicate {
+fn in_interval(time: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate {
     let low = Predicate::test(time.again(), Op::Ge, vec![start.again()], Truth::False)
         .converted(crate::words::As::Time)
         .at(at, &[]);
-    let op = if inclusive { Op::Le } else { Op::Lt };
-    let high = Predicate::test(time.again(), op, vec![end.again()], Truth::False)
+    let high = Predicate::test(time.again(), Op::Lt, vec![end.again()], Truth::False)
         .converted(crate::words::As::Time)
         .at(at, &[]);
+    let low = Predicate::some_of(vec![unset(start, at), low]).at(at, &[]);
+    let high = Predicate::some_of(vec![unset(end, at), high]).at(at, &[]);
     Predicate::all(vec![low, high]).at(at, &[])
+}
+
+/// Whether a value is not there.
+// unproved(pending #5246)
+#[verus_spec]
+fn unset(value: &Term, at: ByteSpan) -> Predicate {
+    let there = Predicate::present(value.again()).at(at, &[]);
+    Predicate::not(there).at(at, &[])
 }
 
 // ---- The joins
@@ -1012,6 +1067,8 @@ impl Lowering<'_, '_> {
                 ==> exists|links: Seq<Link>| #[trigger]
                     joined_as(*self, *events, window_of(window), joins@[0]@[0]@, links)
                         && spine(r.formal(), links, links.len() as int),
+            stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self) && events_sized(*self, *events)
+                ==> exists|apart: Apart| #[trigger] joined_apart_as(*self, *events, window_of(window), joins@, r.formal(), apart),
     )]
     pub(super) fn joined(
         &self,
@@ -1053,6 +1110,13 @@ impl Lowering<'_, '_> {
                 window,
             );
             proof! {
+                if all_there(*self) {
+                    lemma_there_none_alone(*self);
+                    if joins@[0]@[0]@.len() > 0
+                        && (forall|i: int| 0 <= i < joins@[0]@[0]@.len() ==> (#[trigger] joins@[0]@[0]@[i]).0 < self.inputs@.len()) {
+                        assert(all_need(*self, joins@[0]@[0]@));
+                    }
+                }
                 if all_there(*self) && events_sized(*self, *events) && joins@[0]@[0]@.len() > 0
                     && (forall|i: int| 0 <= i < joins@[0]@[0]@.len() ==> (#[trigger] joins@[0]@[0]@[i]).0 < self.inputs@.len()) {
                     let chain = joins@[0]@[0]@;
@@ -1076,8 +1140,13 @@ impl Lowering<'_, '_> {
 
     /// The same where events may be absent: in several orders, all of whose rows together are
     /// what the next joins have.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len()
+                && (forall|i: int| 0 <= i < plans@.len() ==> plan_of(
+                    *self, *events, window_of(window), i, (#[trigger] plans@[i]).formal()))
+                ==> exists|apart: Apart| #[trigger] joined_apart_as(*self, *events, window_of(window), joins@, r.formal(), apart),
+    )]
     fn joined_apart(
         &self,
         events: &Events,
@@ -1087,45 +1156,125 @@ impl Lowering<'_, '_> {
         plans: &[Plan],
         at: ByteSpan,
     ) -> Plan {
+        proof_decl! {
+            let ghost of = window_of(window);
+            let ghost right = stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self)
+                && plans@.len() == self.inputs@.len() && (forall|i: int| 0 <= i < plans@.len() ==> plan_of(
+                    *self, *events, of, i, (#[trigger] plans@[i]).formal()));
+            let ghost mut apart: Apart = Apart { first: arbitrary(), links: Seq::empty(), lasts: Seq::empty(), ones: Seq::empty() };
+        }
         let mut taken: Vec<usize> = Vec::new();
         let mut result: Option<Plan> = None;
-        for chains in joins {
-            let mut made: Vec<Plan> = Vec::new();
-            let inputs: Vec<usize> = chains.iter().flatten().map(|(input, _)| *input).collect();
-            let several = chains.len() > 1;
-            for (n, chain) in chains.iter().enumerate() {
-                let start = result.as_ref().map(Plan::again);
-                let plan = self.chained(start, chain, &taken, plans, events, window);
-                made.extend(plan.map(|plan| {
-                    if several {
-                        plan.filter(self.keeps(n, chain, at)).at(at, &[])
-                    } else {
-                        plan
-                    }
-                }));
-            }
-            taken.extend(inputs);
-            result = if made.len() > 1 {
-                Some(Plan::union(made).at(at, &[]))
+        let mut g = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                g <= joins@.len(),
+                of == window_of(window),
+                right ==> stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self)
+                    && plans@.len() == self.inputs@.len() && (forall|i: int| 0 <= i < plans@.len() ==> plan_of(
+                        *self, *events, of, i, (#[trigger] plans@[i]).formal())),
+                right ==> taken@ == taken_at(joins@, g as int),
+                right ==> (g == 0 ==> result is None) && (g > 0 ==> result is Some
+                    && apart_upto(*self, *events, of, joins@, result->0.formal(), apart, g - 1)),
+            decreases joins@.len() - g,
+        ))]
+        while g < joins.len() {
+            let chains = &joins[g];
+            proof_decl! { let ghost (start, had) = (result, apart); }
+            let made = if chains.len() == 1 {
+                self.chained(result, &chains[0], taken.as_slice(), plans, events, window)
             } else {
-                made.pop().or(result)
+                self.joined_around(result, chains, taken.as_slice(), plans, events, window, at)
             };
+            add_inputs(&mut taken, chains);
+            proof! {
+                if right {
+                    if g == 0 {
+                        let links = choose|links: Seq<Link>| #[trigger] chain_links(*self, *events, of, plans@, joins@[0]@[0]@, links)
+                            && spine(made->0.formal(), links, links.len() as int);
+                        apart = Apart { first: made->0.formal(), links: links, lasts: Seq::empty(), ones: Seq::empty() };
+                        let chain = joins@[0]@[0]@;
+                        assert(joined_as(*self, *events, of, chain, links)) by {
+                            assert forall|i: int| 0 <= i < links.len() implies link_on(*self, *events, of, chain, i, #[trigger] links[i])
+                                && plan_of(*self, *events, of, chain[i].0 as int, links[i].plan) by {
+                                assert(link_of(*self, *events, of, plans@, chain, i, links[i]));
+                            }
+                        }
+                    } else {
+                        let one = joins@[g as int]@[0]@[0];
+                        assert(is_lone(*self, joins@[g as int]));
+                        let link = choose|link: Link| #[trigger] joined_by(
+                            *self, *events, of, one.0, one.1@, taken_at(joins@, g as int),
+                            (made->0.formal(), start->0.formal(), plans@[one.0 as int].formal()), link);
+                        apart = Apart { lasts: had.lasts.push(link), ones: had.ones.push(self.inputs@[one.0 as int]), ..had };
+                        lemma_apart_more(*self, *events, of, joins@, start->0.formal(), made->0.formal(), had, link, g as int);
+                    }
+                }
+            }
+            result = made;
+            g += 1;
+        }
+        proof! {
+            if right {
+                assert(joined_apart_as(*self, *events, of, joins@, result->0.formal(), apart));
+            }
         }
         if self.all_optional() {
-            result = result.map(|joined| {
-                order
-                    .iter()
-                    .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
-            });
+            result = self.with_all_zeros(result, order, at);
         }
-        result.unwrap_or_else(|| no_rows(at))
+        match result {
+            Some(made) => made,
+            None => no_rows(at),
+        }
+    }
+
+    /// The zeros of every input, where each may be absent.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn with_all_zeros(&self, result: Option<Plan>, order: &[usize], at: ByteSpan) -> Option<Plan> {
+        result.map(|joined| {
+            order
+                .iter()
+                .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
+        })
+    }
+
+    /// The rows so far with the inputs of several chains, which go around one circle: those that
+    /// each chain keeps.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "those of `chained`, for several chains"
+    )]
+    fn joined_around(
+        &self,
+        result: Option<Plan>,
+        chains: &[Chain],
+        taken: &[usize],
+        plans: &[Plan],
+        events: &Events,
+        window: Option<&Window>,
+        at: ByteSpan,
+    ) -> Option<Plan> {
+        let mut made: Vec<Plan> = Vec::new();
+        for (n, chain) in chains.iter().enumerate() {
+            let start = result.as_ref().map(Plan::again);
+            let plan = self.chained(start, chain, taken, plans, events, window);
+            made.extend(plan.map(|plan| plan.filter(self.keeps(n, chain, at)).at(at, &[])));
+        }
+        if made.len() > 1 {
+            Some(Plan::union(made).at(at, &[]))
+        } else {
+            made.pop().or(result)
+        }
     }
 
     /// The keys of the join of an input with some others: the placeholders and the equalities that
     /// they share, and the start of the window.
     #[verus_spec(r =>
         ensures
-            all_there(*self) ==> keys_said(*self, *events, window_of(window), input, taken@, r@),
+            none_alone(*self) ==> keys_said(*self, *events, window_of(window), input, taken@, r@),
     )]
     fn keys_between(
         &self,
@@ -1150,15 +1299,83 @@ impl Lowering<'_, '_> {
                 Some(key) => seq![key],
                 None => Seq::empty(),
             });
-            if all_there(*self) {
+            if none_alone(*self) {
                 lemma_keys_said(*self, *events, window_of(window), input, taken@, shared, paired, start, keys@);
             }
         }
         keys
     }
 
-    /// The tests of the join of an input with some others: those given, that of a sliding window
-    /// and the intervals of entities.
+    /// Whether two variables of the events, or of the detections, may have one. The entity graph
+    /// is not among them: its rows have no id.
+    // unproved(no-promise): it says which joins ask that their events are two
+    #[verus_spec]
+    pub(super) fn may_be_one(&self, one: usize, other: usize) -> bool {
+        if one >= self.inputs.len() || other >= self.inputs.len() {
+            return false;
+        }
+        matches!(
+            (&self.inputs[one].source, &self.inputs[other].source),
+            (Source::Events, Source::Events) | (Source::Detections, Source::Detections)
+        )
+    }
+
+    /// That the events of two variables are two, which no page says that they have to be. An
+    /// event that is absent is not the other.
+    #[verus_spec(r =>
+        ensures
+            lets_twice(*self, r),
+    )]
+    pub(super) fn not_one(&self, one: usize, right: usize) -> Predicate {
+        let at = self.place_of_input(right);
+        let ctx = Ctx::Where { right };
+        let (first, second) = (
+            self.named(one, "$id", ctx).at(at, &[]),
+            self.named(right, "$id", ctx).at(at, &[]),
+        );
+        let same = Predicate::test(first, Op::Eq(None), vec![second], Truth::False).at(at, &[]);
+        let yes = Predicate::literal(Truth::True);
+        let no = Predicate::not(same).at(at, &[]);
+        let why = self.profile.unknown("same_event");
+        proof_decl! { let ghost (bare, other) = (yes.formal(), no.formal()); }
+        let open = Predicate::open(&why, yes, no);
+        proof_decl! { let ghost node = open.formal(); }
+        let r = open.at(at, &[]);
+        proof! {
+            assert(why.name() =~= open_name(*self, "same_event"@));
+            lemma_lets_twice(*self, r, node, why, bare, other);
+        }
+        r
+    }
+
+    /// The tests that the event of an input is that of no other before it. Two that may both be
+    /// absent are tested with their group: see [`Self::chains`].
+    #[verus_spec(r =>
+        ensures
+            forall|k: int| 0 <= k < r@.len() ==> lets_twice(*self, #[trigger] r@[k]),
+    )]
+    fn not_twice(&self, input: usize, taken: &[usize]) -> Vec<Predicate> {
+        let mut out: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= taken@.len(),
+                forall|k: int| 0 <= k < out@.len() ==> lets_twice(*self, #[trigger] out@[k]),
+            decreases taken@.len() - i,
+        ))]
+        while i < taken.len() {
+            let other = taken[i];
+            let both_absent = self.optional.contains(&input) && self.optional.contains(&other);
+            if !both_absent && self.may_be_one(input, other) {
+                out.push(self.not_one(other, input));
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The tests of the join of an input with some others: those given, that of a sliding window,
+    /// the intervals of entities and that no event is taken twice.
     #[verus_spec(r =>
         ensures
             tests_said(*self, window_of(window), input, taken@, of@, r@),
@@ -1181,25 +1398,87 @@ impl Lowering<'_, '_> {
         let mut held = self.intervals(events, input, taken);
         proof_decl! { let ghost times = held@; }
         wheres.append(&mut held);
+        let mut twice = self.not_twice(input, taken);
+        proof_decl! { let ghost apart = twice@; }
+        wheres.append(&mut twice);
         proof! {
             assert(wheres@ =~= given + match slide {
                 Some(test) => seq![test],
                 None => Seq::empty(),
-            } + times);
-            lemma_tests_said(*self, window_of(window), input, taken@, of@, given, slide, times, wheres@);
+            } + times + apart);
+            lemma_tests_said(*self, window_of(window), input, taken@, of@, given, slide, times, apart, wheres@);
         }
         wheres
+    }
+
+    /// The rows so far with one input more.
+    #[verus_spec(r =>
+        ensures
+            none_alone(*self) && !is_full(*self) && input < self.inputs@.len() ==> exists|link: Link| #[trigger] joined_by(
+                *self, *events, window_of(window), input, given@, taken@, (r.formal(), left.formal(), plan.formal()), link),
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the rows on both sides, and what joins them"
+    )]
+    fn join_one(
+        &self,
+        events: &Events,
+        window: Option<&Window>,
+        input: usize,
+        given: &[Predicate],
+        taken: &[usize],
+        left: Plan,
+        plan: Plan,
+    ) -> Plan {
+        let at = self.place_of_input(0);
+        proof_decl! { let ghost (before, own) = (left.formal(), plan.formal()); }
+        let keys = self.keys_between(events, window, input, taken, at);
+        let wheres = self.tests_between(events, window, input, taken, given);
+        let every = self.all_optional();
+        let absent = !self.is_needed(Some(input));
+        let kind = if every {
+            JoinKind::Full
+        } else if absent {
+            JoinKind::Left
+        } else {
+            JoinKind::Inner
+        };
+        proof_decl! { let ghost (all_keys, all_tests) = (keys@, wheres@); }
+        let joined = join_on(kind, left, plan, keys, wheres, at);
+        proof_decl! { let ghost bare = joined.formal(); }
+        let r = if every || absent {
+            self.beside_absent(joined, taken, input, window, at)
+        } else {
+            joined
+        };
+        proof! {
+            if none_alone(*self) && !is_full(*self) && input < self.inputs@.len() {
+                let link = Link { var: self.inputs@[input as int].var@, plan: own, keys: all_keys, tests: all_tests };
+                assert(link_to(*self, *events, window_of(window), input, given@, taken@, link));
+                if absent {
+                    assert(joins(bare, JoinKind::Left, before, link.plan, link.keys, link.tests));
+                }
+                assert(joined_by(*self, *events, window_of(window), input, given@, taken@, (r.formal(), before, own), link));
+            }
+        }
+        r
     }
 
     /// The rows so far with each input of a chain joined to them.
     #[verus_spec(r =>
         ensures
-            result is None && taken@.len() == 0 && all_there(*self) && chain@.len() > 0
-                && (forall|i: int| 0 <= i < chain@.len() ==> (#[trigger] chain@[i]).0 < self.inputs@.len())
+            result is None && taken@.len() == 0 && none_alone(*self) && !is_full(*self) && chain@.len() > 0
+                && all_need(*self, chain@)
                 && plans@.len() == self.inputs@.len()
                 ==> r is Some && exists|links: Seq<Link>| #[trigger]
                     chain_links(*self, *events, window_of(window), plans@, chain@, links)
                         && spine(r->0.formal(), links, links.len() as int),
+            result is Some && none_alone(*self) && !is_full(*self) && chain@.len() == 1
+                && chain@[0].0 < self.inputs@.len() && plans@.len() == self.inputs@.len()
+                ==> r is Some && exists|link: Link| #[trigger] joined_by(
+                    *self, *events, window_of(window), chain@[0].0, chain@[0].1@, taken@,
+                    (r->0.formal(), result->0.formal(), plans@[chain@[0].0 as int].formal()), link),
     )]
     fn chained(
         &self,
@@ -1210,11 +1489,11 @@ impl Lowering<'_, '_> {
         events: &Events,
         window: Option<&Window>,
     ) -> Option<Plan> {
-        let at = self.place_of_input(0);
         proof_decl! {
-            let ghost right = result is None && taken@.len() == 0 && all_there(*self)
-                && (forall|i: int| 0 <= i < chain@.len() ==> (#[trigger] chain@[i]).0 < self.inputs@.len())
-                && plans@.len() == self.inputs@.len();
+            let ghost sized = none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len();
+            let ghost right = sized && result is None && taken@.len() == 0 && all_need(*self, chain@);
+            let ghost alone = sized && result is Some && chain@.len() == 1 && chain@[0].0 < self.inputs@.len();
+            let ghost (start, had) = (result, taken@);
             let ghost mut links: Seq<Link> = Seq::empty();
             let ghost of = window_of(window);
         }
@@ -1225,16 +1504,22 @@ impl Lowering<'_, '_> {
             invariant
                 i <= chain@.len(),
                 of == window_of(window),
-                right ==> all_there(*self) && plans@.len() == self.inputs@.len()
-                    && forall|i: int| 0 <= i < chain@.len() ==> (#[trigger] chain@[i]).0 < self.inputs@.len(),
+                right || alone ==> none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len(),
+                right ==> all_need(*self, chain@),
                 right ==> taken@ == inputs_of(chain@, i as int),
                 right ==> links.len() == i,
                 right ==> forall|k: int| 0 <= k < i ==> link_of(*self, *events, of, plans@, chain@, k, #[trigger] links[k]),
                 right ==> (i == 0 ==> result is None) && (i > 0 ==> result is Some && spine(result->0.formal(), links, i as int)),
+                alone ==> start is Some && chain@.len() == 1 && chain@[0].0 < self.inputs@.len(),
+                alone ==> (i == 0 ==> result == start && taken@ == had) && (i == 1 ==> result is Some
+                    && exists|link: Link| #[trigger] joined_by(
+                        *self, *events, of, chain@[0].0, chain@[0].1@, had,
+                        (result->0.formal(), start->0.formal(), plans@[chain@[0].0 as int].formal()), link)),
             decreases chain@.len() - i,
         ))]
         while i < chain.len() {
             let input = chain[i].0;
+            proof! { if right { assert(chain@[i as int].0 < self.inputs@.len()); } }
             if input >= plans.len() {
                 i += 1;
                 continue;
@@ -1256,23 +1541,20 @@ impl Lowering<'_, '_> {
                 continue;
             };
             proof_decl! { let ghost (before, sofar) = (left.formal(), links); }
-            let keys = self.keys_between(events, window, input, taken.as_slice(), at);
-            let wheres = self.tests_between(events, window, input, taken.as_slice(), &chain[i].1);
-            let every = self.all_optional();
-            let absent = !self.is_needed(Some(input));
-            let kind = if every {
-                JoinKind::Full
-            } else if absent {
-                JoinKind::Left
-            } else {
-                JoinKind::Inner
-            };
-            proof_decl! { let ghost (all_keys, all_tests) = (keys@, wheres@); }
-            let joined = join_on(kind, left, plan, keys, wheres, at);
+            let joined = self.join_one(
+                events,
+                window,
+                input,
+                &chain[i].1,
+                taken.as_slice(),
+                left,
+                plan,
+            );
             proof! {
                 if right {
-                    assert(kind is Inner);
-                    let link = Link { var: self.inputs@[input as int].var@, plan: own, keys: all_keys, tests: all_tests };
+                    let link = choose|link: Link| #[trigger] joined_by(
+                        *self, *events, of, input, chain@[i as int].1@, taken@, (joined.formal(), before, own), link);
+                    assert(!self.optional@.contains(input));
                     links = links.push(link);
                     assert(link_of(*self, *events, of, plans@, chain@, i as int, link));
                     assert(inputs_of(chain@, i + 1) =~= taken@.push(input));
@@ -1287,11 +1569,6 @@ impl Lowering<'_, '_> {
                     }
                 }
             }
-            let joined = if every || absent {
-                self.beside_absent(joined, taken.as_slice(), input, window, at)
-            } else {
-                joined
-            };
             taken.push(input);
             result = Some(joined);
             i += 1;
@@ -1328,8 +1605,11 @@ impl Lowering<'_, '_> {
 
     /// The rows of a join with an event that may be absent, or that events may lack: the window
     /// of either side, or what a variable without events reads, which is its zero.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) && !is_full(*self) && input < self.inputs@.len()
+                ==> zeros_set(r.formal(), joined.formal(), self.inputs@[input as int]),
+    )]
     fn beside_absent(
         &self,
         joined: Plan,
@@ -1339,10 +1619,58 @@ impl Lowering<'_, '_> {
         at: ByteSpan,
     ) -> Plan {
         if self.all_optional() {
-            self.either_window(joined, taken[0], input, window, at)
+            self.beside_either(joined, taken, input, window, at)
         } else {
             self.zeros_above(joined, input, at)
         }
+    }
+
+    /// The window of either side, where every event may be absent.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn beside_either(
+        &self,
+        joined: Plan,
+        taken: &[usize],
+        input: usize,
+        window: Option<&Window>,
+        at: ByteSpan,
+    ) -> Plan {
+        self.either_window(joined, taken[0], input, window, at)
+    }
+}
+
+/// The inputs of some chains behind those that are there.
+#[verus_spec(
+    ensures
+        chains@.len() == 1 ==> final(taken)@ == old(taken)@ + inputs_of(chains@[0]@, chains@[0]@.len() as int),
+)]
+fn add_inputs(taken: &mut Vec<usize>, chains: &[Chain]) {
+    proof_decl! { let ghost had = taken@; }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= chains@.len(),
+            n == 0 ==> taken@ == had,
+            n == 1 ==> taken@ == had + inputs_of(chains@[0]@, chains@[0]@.len() as int),
+        decreases chains@.len() - n,
+    ))]
+    while n < chains.len() {
+        let chain = &chains[n];
+        proof_decl! { let ghost before = taken@; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= chain@.len(),
+                taken@ == before + inputs_of(chain@, i as int),
+            decreases chain@.len() - i,
+        ))]
+        while i < chain.len() {
+            taken.push(chain[i].0);
+            proof! { assert(inputs_of(chain@, i + 1) =~= inputs_of(chain@, i as int).push(chain@[i as int].0)); }
+            i += 1;
+        }
+        n += 1;
     }
 }
 
@@ -1559,9 +1887,15 @@ pub(super) open spec fn open_name(l: Lowering, name: Text) -> Text {
     l.profile.says().language + seq![':'] + name
 }
 
+/// Whether the rows of an input are detections, of whose windows nothing is said.
+pub(super) open spec fn detections_at(l: Lowering, i: int) -> bool {
+    0 <= i < l.inputs@.len() && l.inputs@[i].source is Detections
+}
+
 /// Whether a plan has the windows of `match` on the rows of another, those of an input of events:
 /// a column with the start of the block, or a row for each hop. An entity and a data table have
-/// none, and a sliding window is a test of the join.
+/// none, and a sliding window is a test of the join. Of detections it says nothing
+/// ([`super::overlapped`]).
 pub(super) open spec fn in_windows(
     l: Lowering,
     input: int,
@@ -1569,7 +1903,9 @@ pub(super) open spec fn in_windows(
     j: formal::Json,
     from: formal::Json,
 ) -> bool {
-    if events_at(l, input) {
+    if detections_at(l, input) {
+        true
+    } else if events_at(l, input) {
         match window.kind {
             WindowKind::Tumbling => tumbles(
                 j,
@@ -1694,6 +2030,65 @@ pub(super) open spec fn well_kept(l: Lowering) -> bool {
 /// Whether no event may be absent.
 pub(super) open spec fn all_there(l: Lowering) -> bool {
     well_kept(l) && l.optional@ == Set::<usize>::empty()
+}
+
+/// Whether every input that has a placeholder may be absent.
+pub(super) open spec fn all_lack(l: Lowering, found: Placeholder) -> bool {
+    forall|k: int|
+        0 <= k < found.inputs@.len() ==> l.optional@.contains(#[trigger] found.inputs@[k])
+}
+
+/// Whether each placeholder of some events is one of an event that has to be there.
+pub(super) open spec fn none_alone(l: Lowering) -> bool {
+    well_kept(l) && forall|n: int|
+        0 <= n < l.placeholders.entries().len() && (
+        #[trigger] l.placeholders.entries()[n]).1.inputs@.len() > 0 ==> !all_lack(
+            l,
+            l.placeholders.entries()[n].1,
+        )
+}
+
+/// Whether there are several inputs and each may be absent.
+pub(super) open spec fn is_full(l: Lowering) -> bool {
+    l.inputs@.len() > 1 && l.optional@.len() == l.inputs@.len()
+}
+
+/// Where no event may be absent, no placeholder is of absent ones alone.
+pub(super) proof fn lemma_there_none_alone(l: Lowering)
+    requires
+        all_there(l),
+    ensures
+        none_alone(l),
+        !is_full(l),
+{
+    assert forall|n: int|
+        0 <= n < l.placeholders.entries().len() && (
+        #[trigger] l.placeholders.entries()[n]).1.inputs@.len() > 0 implies !all_lack(
+        l,
+        l.placeholders.entries()[n].1,
+    ) by {
+        assert(!l.optional@.contains(l.placeholders.entries()[n].1.inputs@[0]));
+    }
+}
+
+/// A placeholder that an input shares is one of an event that has to be there.
+pub(super) proof fn lemma_shared_held(l: Lowering, n: int, input: usize, taken: Seq<usize>)
+    requires
+        none_alone(l),
+        0 <= n < l.placeholders.entries().len(),
+    ensures
+        shares(l.placeholders.entries()[n].1, input, taken) ==> !all_lack(
+            l,
+            l.placeholders.entries()[n].1,
+        ),
+{
+    let found = l.placeholders.entries()[n].1;
+    assert(kept_well(found));
+    if shares(found, input, taken) {
+        assert(found.by@.dom().contains(input));
+        assert(found.inputs@.to_set().contains(input));
+        assert(found.inputs@.contains(input));
+    }
 }
 
 /// Whether an input has a placeholder, and one of `taken` has it by another condition.
@@ -1924,7 +2319,7 @@ pub(super) open spec fn slides_from(
     right: usize,
     test: Predicate,
 ) -> bool {
-    exists|p: Term, t: Term| #[trigger]
+    detections_at(l, other as int) || exists|p: Term, t: Term| #[trigger]
         super::sliding::slid(
             test,
             p,
@@ -1952,7 +2347,7 @@ pub(super) open spec fn slides_to(
 }
 
 /// Whether the tests of the join that adds an input are those that it was given, that of the
-/// sliding window and those of the intervals of entities.
+/// sliding window, those of the intervals of entities, and those that no event is taken twice.
 pub(super) open spec fn tests_said(
     l: Lowering,
     window: Option<Window>,
@@ -1967,11 +2362,74 @@ pub(super) open spec fn tests_said(
             window,
             input,
             tests[k],
-        ) || exists|m: int| 0 <= m < taken.len() && entity_with(l, input, #[trigger] taken[m])
+        ) || lets_twice(l, tests[k]) || exists|m: int|
+            0 <= m < taken.len() && entity_with(l, input, #[trigger] taken[m])
     &&& forall|g: int| 0 <= g < given.len() ==> among(tests, #[trigger] given[g])
     &&& (window matches Some(w) && pivot_of(w.kind) matches Some(pivot) && input != pivot)
         && events_at(l, input as int) ==> exists|k: int|
         0 <= k < tests.len() && slides_to(l, window, input, #[trigger] tests[k])
+}
+
+/// Whether a test holds of every row where one event may be that of two variables.
+pub(super) open spec fn lets_twice(l: Lowering, test: Predicate) -> bool {
+    forall|w: World, s: Scope|
+        !second(w.env, open_name(l, "same_event"@)) ==> #[trigger] true_when(w, test, s, true)
+}
+
+/// What is open between true and something else is true where the first is taken.
+proof fn lemma_open_first(w: World, of: means::Open<means::Predicate>, s: Scope)
+    requires
+        of.candidates matches Some(ps) && ps.len() == 2 && ps[0] == means::Predicate::Lit(
+            Truth::True,
+        ),
+        !second(w.env, of.id),
+    ensures
+        tells(w, means::Predicate::Open(of), s, true),
+{
+    broadcast use lemma_open_pred;
+
+    let first = of.candidates->0[0];
+    lemma_literal_tells(w, Truth::True, s);
+    reveal(tells);
+}
+
+/// A predicate that is open between true and something else is such a test.
+proof fn lemma_lets_twice(
+    l: Lowering,
+    test: Predicate,
+    node: formal::Json,
+    why: Unknown,
+    yes: formal::Json,
+    no: formal::Json,
+)
+    requires
+        dressed(test.formal(), node),
+        why.name() == open_name(l, "same_event"@),
+        forall|p: means::Predicate| #[trigger]
+            says(yes, p) ==> p == means::Predicate::Lit(Truth::True),
+        forall|p: means::Predicate| #[trigger]
+            says(node, p) ==> (p matches means::Predicate::Open(of) && opens(of, why, yes, no)),
+    ensures
+        lets_twice(l, test),
+{
+    assert forall|w: World, s: Scope|
+        !second(w.env, open_name(l, "same_event"@)) implies #[trigger] true_when(
+        w,
+        test,
+        s,
+        true,
+    ) by {
+        assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            true,
+        ) by {
+            lemma_dressed(test.formal(), node, p);
+            let of = p->Open_0;
+            lemma_open_first(w, of, s);
+        }
+    }
 }
 
 /// Whether a test is written as one of some.
@@ -1989,6 +2447,7 @@ proof fn lemma_tests_said(
     again: Seq<Predicate>,
     slide: Option<Predicate>,
     times: Seq<Predicate>,
+    apart: Seq<Predicate>,
     tests: Seq<Predicate>,
 )
     requires
@@ -2003,19 +2462,22 @@ proof fn lemma_tests_said(
         tests == again + match slide {
             Some(test) => seq![test],
             None => Seq::empty(),
-        } + times,
+        } + times + apart,
+        forall|k: int| 0 <= k < apart.len() ==> lets_twice(l, #[trigger] apart[k]),
     ensures
         tests_said(l, window, input, taken, given, tests),
 {
     let a = again.len() as int;
     assert forall|k: int| 0 <= k < tests.len() implies among(given, #[trigger] tests[k])
-        || slides_to(l, window, input, tests[k]) || exists|m: int|
+        || slides_to(l, window, input, tests[k]) || lets_twice(l, tests[k]) || exists|m: int|
         0 <= m < taken.len() && entity_with(l, input, #[trigger] taken[m]) by {
         if k < a {
             assert(tests[k] == again[k]);
             assert(given[k].formal() == tests[k].formal());
         } else if slide is Some && k == a {
             assert(tests[k] == slide->0);
+        } else if k >= tests.len() - apart.len() {
+            assert(tests[k] == apart[k - (tests.len() - apart.len())]);
         } else {
             assert(times.len() > 0);
         }
@@ -2055,6 +2517,53 @@ pub(super) open spec fn link_on(
         chain[i].1@,
         link.tests,
     )
+}
+
+/// Whether a link adds an input to those of `taken`, with a plan of its own, on what it shares
+/// with them and where the tests that it was given hold.
+pub(super) open spec fn link_to(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    input: usize,
+    given: Seq<Predicate>,
+    taken: Seq<usize>,
+    link: Link,
+) -> bool {
+    &&& link.var == l.inputs@[input as int].var@
+    &&& keys_said(l, events, window, input, taken, link.keys)
+    &&& tests_said(l, window, input, taken, given, link.tests)
+}
+
+/// Whether some rows are the left join of others with a link's, with the zeros of its input.
+pub(super) open spec fn left_on(
+    j: formal::Json,
+    left: formal::Json,
+    link: Link,
+    one: Input,
+) -> bool {
+    exists|k: formal::Json| #[trigger]
+        joins(k, JoinKind::Left, left, link.plan, link.keys, link.tests) && zeros_set(j, k, one)
+}
+
+/// Whether the rows with one input more are those of a link.
+pub(super) open spec fn joined_by(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    input: usize,
+    given: Seq<Predicate>,
+    taken: Seq<usize>,
+    (j, left, plan): (formal::Json, formal::Json, formal::Json),
+    link: Link,
+) -> bool {
+    &&& link_to(l, events, window, input, given, taken, link)
+    &&& link.plan == plan
+    &&& if l.optional@.contains(input) {
+        left_on(j, left, link, l.inputs@[input as int])
+    } else {
+        joins(j, JoinKind::Inner, left, link.plan, link.keys, link.tests)
+    }
 }
 
 /// The same with its plan among some.
@@ -2114,6 +2623,214 @@ proof fn lemma_spine_more(j: formal::Json, links: Seq<Link>, n: int, link: Link)
         lemma_spine_more(m, links, n - 1, link);
         assert(joins(j, JoinKind::Inner, m, more[n - 1].plan, more[n - 1].keys, more[n - 1].tests)
             && spine(m, more, n - 1));
+    }
+}
+
+/// Whether each input of a chain has to be there.
+pub(super) open spec fn all_need(l: Lowering, chain: Seq<(usize, Vec<Predicate>)>) -> bool {
+    forall|i: int|
+        0 <= i < chain.len() ==> (#[trigger] chain[i]).0 < l.inputs@.len() && !l.optional@.contains(
+            chain[i].0,
+        )
+}
+
+/// Whether some chains are one, of one input that may be absent.
+pub(super) open spec fn is_lone(l: Lowering, chains: Vec<Chain>) -> bool {
+    chains@.len() == 1 && chains@[0]@.len() == 1 && chains@[0]@[0].0 < l.inputs@.len()
+        && l.optional@.contains(chains@[0]@[0].0)
+}
+
+/// Whether the joins are those of the events that have to be there, and behind them one for each
+/// that may be absent.
+pub(super) open spec fn stand_apart(l: Lowering, joins: Seq<Vec<Chain>>) -> bool {
+    &&& joins.len() > 1
+    &&& joins[0]@.len() == 1
+    &&& joins[0]@[0]@.len() > 0
+    &&& all_need(l, joins[0]@[0]@)
+    &&& forall|g: int| 1 <= g < joins.len() ==> is_lone(l, #[trigger] joins[g])
+}
+
+/// The inputs of the first `g` of some joins.
+pub(super) open spec fn taken_at(joins: Seq<Vec<Chain>>, g: int) -> Seq<usize>
+    decreases g,
+{
+    if g <= 0 {
+        Seq::empty()
+    } else {
+        taken_at(joins, g - 1) + inputs_of(joins[g - 1]@[0]@, joins[g - 1]@[0]@.len() as int)
+    }
+}
+
+/// The joins of the events that have to be there, with their rows, and behind them the links of
+/// those that may be absent, with their inputs.
+#[cfg(verus_keep_ghost)]
+pub(super) ghost struct Apart {
+    pub first: formal::Json,
+    pub links: Seq<Link>,
+    pub lasts: Seq<Link>,
+    pub ones: Seq<Input>,
+}
+
+/// Whether some rows are those of the first joins and of the first `n` links behind them.
+pub(super) open spec fn apart_upto(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    joins: Seq<Vec<Chain>>,
+    j: formal::Json,
+    apart: Apart,
+    n: int,
+) -> bool {
+    &&& joined_as(l, events, window, joins[0]@[0]@, apart.links)
+    &&& spine(apart.first, apart.links, apart.links.len() as int)
+    &&& apart.lasts.len() == n && apart.ones.len() == n
+    &&& left_spine(j, apart.first, apart.lasts, apart.ones, n)
+    &&& forall|g: int|
+        0 <= g < n ==> is_last(
+            l,
+            events,
+            window,
+            joins,
+            g,
+            #[trigger] apart.lasts[g],
+            apart.ones[g],
+        )
+}
+
+/// Whether a link is that of an event that may be absent: on what it shares with the inputs
+/// before it, where the conditions of its chain hold, and with the plan of its rows.
+pub(super) open spec fn is_last(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    joins: Seq<Vec<Chain>>,
+    g: int,
+    link: Link,
+    one: Input,
+) -> bool {
+    let (input, given) = joins[g + 1]@[0]@[0];
+    &&& one == l.inputs@[input as int]
+    &&& link_to(l, events, window, input, given@, taken_at(joins, g + 1), link)
+    &&& plan_of(l, events, window, input as int, link.plan)
+}
+
+/// Whether some rows are those of all these joins.
+pub(super) open spec fn joined_apart_as(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    joins: Seq<Vec<Chain>>,
+    j: formal::Json,
+    apart: Apart,
+) -> bool {
+    apart_upto(l, events, window, joins, j, apart, joins.len() - 1)
+}
+
+/// More links say nothing of the first left joins.
+proof fn lemma_left_more(
+    j: formal::Json,
+    m: formal::Json,
+    lasts: Seq<Link>,
+    ones: Seq<Input>,
+    n: int,
+    link: Link,
+    one: Input,
+)
+    requires
+        0 <= n <= lasts.len(),
+        ones.len() == lasts.len(),
+        left_spine(j, m, lasts, ones, n),
+    ensures
+        left_spine(j, m, lasts.push(link), ones.push(one), n),
+    decreases n,
+{
+    if n > 0 {
+        let (more, others) = (lasts.push(link), ones.push(one));
+        let last = lasts[n - 1];
+        assert(more[n - 1] == last && others[n - 1] == ones[n - 1]);
+        let (k, below) = choose|k: formal::Json, below: formal::Json|
+            #![trigger joins(k, JoinKind::Left, below, last.plan, last.keys, last.tests)]
+            zeros_set(j, k, ones[n - 1]) && joins(
+                k,
+                JoinKind::Left,
+                below,
+                last.plan,
+                last.keys,
+                last.tests,
+            ) && left_spine(below, m, lasts, ones, n - 1);
+        lemma_left_more(below, m, lasts, ones, n - 1, link, one);
+        assert(joins(
+            k,
+            JoinKind::Left,
+            below,
+            more[n - 1].plan,
+            more[n - 1].keys,
+            more[n - 1].tests,
+        ));
+    }
+}
+
+/// One link more behind the others.
+proof fn lemma_apart_more(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    all: Seq<Vec<Chain>>,
+    before: formal::Json,
+    j: formal::Json,
+    had: Apart,
+    link: Link,
+    g: int,
+)
+    requires
+        1 <= g < all.len(),
+        is_lone(l, all[g]),
+        apart_upto(l, events, window, all, before, had, g - 1),
+        link_to(l, events, window, all[g]@[0]@[0].0, all[g]@[0]@[0].1@, taken_at(all, g), link),
+        plan_of(l, events, window, all[g]@[0]@[0].0 as int, link.plan),
+        left_on(j, before, link, l.inputs@[all[g]@[0]@[0].0 as int]),
+    ensures
+        apart_upto(
+            l,
+            events,
+            window,
+            all,
+            j,
+            Apart {
+                lasts: had.lasts.push(link),
+                ones: had.ones.push(l.inputs@[all[g]@[0]@[0].0 as int]),
+                ..had
+            },
+            g,
+        ),
+{
+    let one = l.inputs@[all[g]@[0]@[0].0 as int];
+    let (lasts, ones) = (had.lasts.push(link), had.ones.push(one));
+    lemma_left_more(before, had.first, had.lasts, had.ones, g - 1, link, one);
+    let k = choose|k: formal::Json| #[trigger]
+        joins(k, JoinKind::Left, before, link.plan, link.keys, link.tests) && zeros_set(j, k, one);
+    assert(lasts[g - 1] == link && ones[g - 1] == one);
+    assert(joins(
+        k,
+        JoinKind::Left,
+        before,
+        lasts[g - 1].plan,
+        lasts[g - 1].keys,
+        lasts[g - 1].tests,
+    ));
+    assert(left_spine(j, had.first, lasts, ones, g));
+    assert forall|i: int| 0 <= i < g implies is_last(
+        l,
+        events,
+        window,
+        all,
+        i,
+        #[trigger] lasts[i],
+        ones[i],
+    ) by {
+        if i < g - 1 {
+            assert(lasts[i] == had.lasts[i] && ones[i] == had.ones[i]);
+        }
     }
 }
 

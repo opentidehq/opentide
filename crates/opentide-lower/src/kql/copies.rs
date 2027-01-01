@@ -17,7 +17,9 @@ use super::convert::is_exact;
 #[cfg(verus_keep_ghost)]
 use super::staged::{expands, lemma_expands};
 use super::tabular::field_of;
-use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage};
+use super::tree::{
+    Argument, Does, Expand, Expr, Gives, Item, Name, Of, Primary, Says, Source, Stage, Stands,
+};
 use crate::form::Term;
 
 /// What a stage gives a column.
@@ -90,6 +92,29 @@ impl Copies {
         Self {
             lists: true,
             ..Self::none()
+        }
+    }
+
+    /// The same again, for another place that reads the table.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none() == self.keeps_none(),
+    )]
+    pub(super) fn again(&self) -> Self {
+        let kept = if self.kept.is_empty() {
+            Vec::new()
+        } else {
+            self.kept.clone()
+        };
+        Self {
+            of: self.of.clone(),
+            kept,
+            wanted: match &self.wanted {
+                Some(of) => Some(Rc::clone(of)),
+                None => None,
+            },
+            lists: self.lists,
+            others: self.others.clone(),
         }
     }
 
@@ -236,6 +261,10 @@ impl Copies {
     }
 
     /// Says whether a column has its lists.
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
     pub(super) fn says(&mut self, name: &str, has_list: bool) {
         say(self.lists, &mut self.others, name, has_list);
     }
@@ -266,6 +295,8 @@ impl Copies {
 }
 
 /// Says whether a column has its lists, where the others have them or not.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
 fn say(lists: bool, others: &mut BTreeSet<String>, name: &str, has_list: bool) {
     if lists == has_list {
         others.remove(name);
@@ -378,7 +409,10 @@ pub(super) fn wanted(stages: &[Stage]) -> Wanted {
         decreases stages@.len() - i,
     ))]
     while i < stages.len() {
-        if matches!(stages[i].is, Does::Expand(_) | Does::Apply(..)) {
+        if matches!(
+            stages[i].is,
+            Does::Expand(Expand { copied: true, .. }) | Does::Apply(..)
+        ) {
             proof! { lemma_expands(stages@, i as int); }
             return Some(Rc::new(wanted_by(stages)));
         }
@@ -438,6 +472,123 @@ fn named(mut of: &Expr) -> Option<&str> {
             },
             _ => return None,
         }
+    }
+}
+
+/// Says of each `mv-expand` of a pipeline whether a list of it may be a copy of another column.
+/// Where none may, it reads the column itself, and no stage before it keeps one for it.
+pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
+    for i in 0..stages.len() {
+        let (before, rest) = stages.split_at_mut(i);
+        if let Some(Stage {
+            is: Does::Expand(of),
+            ..
+        }) = rest.first_mut()
+        {
+            let is_copy = |item: &Item| match value_of(item) {
+                Some(of) => reads_copy(source, before, of),
+                None => true,
+            };
+            of.copied = of.lists.iter().any(|(item, _)| is_copy(item));
+        }
+    }
+}
+
+/// Whether a value may be no more than a column that is a copy of another one after these
+/// stages: its name, or a call that is given it. A `split` and a `dynamic([…])` make a list of
+/// their own.
+fn reads_copy(source: &Source, before: &[Stage], of: &Expr) -> bool {
+    match &of.says {
+        Says::Name(name) => {
+            !matches!(name.stands, Stands::Nothing) || may_copy(source, before, &name.text)
+        }
+        Says::Plus(of) => reads_copy(source, before, of),
+        Says::Dynamic(_) => false,
+        Says::Call(call) => {
+            if !matches!(call.stands, Stands::Nothing)
+                || call.args.is_empty()
+                || matches!(call.name.as_str(), "column_ifexists" | "columnifexists")
+            {
+                return true;
+            }
+            call.name != "split"
+                && call.args.iter().any(|one| match one {
+                    Argument::Of(of) => reads_copy(source, before, of),
+                    _ => true,
+                })
+        }
+        _ => may_be_a_column(of),
+    }
+}
+
+/// Whether a column of this name may be a copy of another one after these stages.
+fn may_copy(source: &Source, stages: &[Stage], name: &str) -> bool {
+    stages.iter().any(|stage| gives_copy(&stage.is, name))
+        || match &source.is {
+            Primary::Named(Name { stands, .. }) => match stands {
+                Stands::Nothing => false,
+                Stands::Let(of) => match &of.of {
+                    Of::Table(of) => may_copy(&of.source, &of.stages, name),
+                    _ => true,
+                },
+                Stands::Given(_) => true,
+            },
+            Primary::Of(of) => may_copy(&of.source, &of.stages, name),
+            Primary::Union(_) => false,
+            _ => true,
+        }
+}
+
+/// Whether a stage may give a column of this name the value of another as it is.
+fn gives_copy(of: &Does, name: &str) -> bool {
+    match of {
+        Does::Where(_)
+        | Does::Serialize
+        | Does::Reorder
+        | Does::Render
+        | Does::Count(_)
+        | Does::Take(..)
+        | Does::Top(..)
+        | Does::Sort(_)
+        | Does::Fewer(..)
+        | Does::As(..)
+        | Does::Union(_)
+        | Does::Join(_)
+        | Does::Expand(_) => false,
+        Does::Extend(items) | Does::Project(items) | Does::Distinct(_, items) => {
+            items.iter().any(|item| match &item.gives {
+                Gives::Named(one, Some(of)) => one == name && may_be_a_column(of),
+                Gives::Named(..) => false,
+                Gives::Unnamed(of) => !matches!(of.says, Says::Name(_)),
+                Gives::Several(..) => true,
+            })
+        }
+        Does::Rename(pairs) => pairs.iter().any(|(new, _)| new == name),
+        _ => true,
+    }
+}
+
+/// Whether a value may be no more than a column, by how it is written.
+fn may_be_a_column(of: &Expr) -> bool {
+    !matches!(
+        of.says,
+        Says::Literal(_)
+            | Says::All(_)
+            | Says::Any(_)
+            | Says::Not(_)
+            | Says::Compare(..)
+            | Says::Between(..)
+            | Says::Chain(..)
+            | Says::Minus(_)
+    )
+}
+
+/// The value that an item gives its column.
+fn value_of(of: &Item) -> Option<&Expr> {
+    match &of.gives {
+        Gives::Named(_, of) => of.as_ref(),
+        Gives::Unnamed(of) => Some(of),
+        Gives::Several(..) => None,
     }
 }
 
