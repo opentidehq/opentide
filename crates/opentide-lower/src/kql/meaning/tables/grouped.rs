@@ -13,11 +13,13 @@
 //! - Past 64 bits a `long` sum wraps round in Kusto, where a module may give
 //!   null: both are allowed.
 //! - `dcount` and the percentiles are estimates: the exact value is allowed,
-//!   and what the environment estimates of it.
+//!   and what the environment estimates of it. Kusto takes a fraction's rank as
+//!   a double (`percentile(i, 0.8)` of 125 values is the first, not the
+//!   second).
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::super::super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, Stage};
+use super::super::super::tree::{Argument, Call, Does, Expr, Gives, Item, Of, Says, Stage, Stands};
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
@@ -35,6 +37,8 @@ use super::rows::{
     any_order, boxed, has_column, in_any_order, in_order_of, names_of, number_text, refused_table,
     set_column, set_value, then, with_rows,
 };
+#[cfg(verus_keep_ghost)]
+use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
@@ -281,6 +285,15 @@ pub(in crate::kql) open spec fn estimated(q: Asked, exact: Value) -> Comes {
             (q.env.estimates)(site, exact) == f->Ok_0 && f is Ok
 }
 
+/// A spread, which is 0 where there is none.
+pub(in crate::kql) open spec fn or_zero(v: Value) -> Value {
+    if v is Missing {
+        Value::Int(0)
+    } else {
+        v
+    }
+}
+
 /// The values in order, for a percentile: "nearest rank".
 pub(in crate::kql) open spec fn in_order(values: Seq<Value>) -> Seq<Value> {
     sorted(values, |a: Value, b: Value| keys(key(a), key(b)))
@@ -330,12 +343,17 @@ pub(in crate::kql) open spec fn one_value(
             either(just(t), just(added(values)))
         } else {
             // Known difference (#5624): a module gives null past 64 bits, where KQL wraps round.
+            // It counts a length of time in nanoseconds and KQL in 100 of them, so a sum past
+            // 106,751 days is null, where KQL still has it.
             match (t, whole_sum(values)) {
                 (Value::Missing, Some(whole)) => either(just(t), just(Value::Int(wrapped(whole)))),
                 _ => just(t),
             }
         }
     } else if name == "avg"@ || name == "avgif"@ {
+        // Known difference (#5624): a module rounds the exact mean once, and that of times and
+        // lengths of time to a nanosecond, where Kusto adds doubles, which may come to an
+        // infinity, and cuts to 100 nanoseconds.
         just(
             if values.len() > 0 {
                 mean(values)
@@ -346,7 +364,8 @@ pub(in crate::kql) open spec fn one_value(
             },
         )
     } else if name == "min"@ || name == "minif"@ || name == "max"@ || name == "maxif"@ {
-        let of = if ty == Type::Str {
+        // The empty text is the least, so that the greatest is the same with it or without.
+        let of = if ty == Type::Str && (name == "min"@ || name == "minif"@) {
             filled_at(xs, rows)
         } else {
             values
@@ -372,10 +391,17 @@ pub(in crate::kql) open spec fn one_value(
         } else {
             Over::Sample
         };
-        // What a sample of one gives no page says.
-        either(
-            just(deviation(values, over, OfOne::Zero)),
-            just(deviation(values, over, OfOne::Missing)),
+        // Of none and of one it is 0, as measured. Known difference (#5624): a module rounds the
+        // root of the exact variance once, and gives 0 past the greatest double, where Kusto gives
+        // NaN.
+        just(
+            or_zero(
+                if values.len() == 0 {
+                    Value::Missing
+                } else {
+                    deviation(values, over, OfOne::Zero)
+                },
+            ),
         )
     } else if name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
         == "variancepif"@ {
@@ -384,9 +410,16 @@ pub(in crate::kql) open spec fn one_value(
         } else {
             Over::Sample
         };
-        either(
-            just(variance(values, over, OfOne::Zero)),
-            just(variance(values, over, OfOne::Missing)),
+        // The same. Known difference (#5624): Kusto adds doubles, and rounds a variance to ten
+        // digits after the point.
+        just(
+            or_zero(
+                if values.len() == 0 {
+                    Value::Missing
+                } else {
+                    variance(values, over, OfOne::Zero)
+                },
+            ),
         )
     } else if name == "percentile"@ {
         match p {
@@ -706,18 +739,56 @@ pub(in crate::kql) open spec fn first_name(t: Tabled, c: Call) -> Text {
     }
 }
 
-/// The digits of a percentile in the name of its column: `50`, `90_5`.
+/// A character of a number in the name of its column: what no name has is `_`.
+pub(in crate::kql) open spec fn in_a_name(c: char) -> char {
+    if 'a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9' {
+        c
+    } else {
+        '_'
+    }
+}
+
+/// The digits of a percentile in the name of its column, as measured: `50` of `50` and of
+/// `0x32`, `90_5` of `90.5`, `2e_1` of `2e-1`, `5` of `real(5)`. One that is no `long` and no
+/// `real` has its argument's number: `arg_1` of `int(50)`, `decimal(50)` and `40+10`.
 pub(in crate::kql) open spec fn percent_name(c: Call, i: int) -> Text {
     if 0 <= i < c.args@.len() {
         match c.args@[i] {
-            Argument::Of(a) => match a.says {
-                Says::Literal(l) => l.key@,
-                _ => number_text(i as nat),
-            },
-            _ => number_text(i as nat),
+            Argument::Of(a) => percent_text(a, i),
+            _ => "arg_"@ + number_text(i as nat),
         }
     } else {
         Seq::empty()
+    }
+}
+
+/// The same of the argument. One that a `let` names is what that one says.
+pub(in crate::kql) open spec fn percent_text(a: Expr, i: int) -> Text {
+    let says = match a.says {
+        Says::Name(n) => match n.stands {
+            Stands::Let(l) => match l.of {
+                Of::Value(v) => v.says,
+                _ => a.says,
+            },
+            _ => a.says,
+        },
+        _ => a.says,
+    };
+    match says {
+        Says::Literal(l) => match l.value {
+            Some((Constant::Int(n), Type::Long)) => if n >= 0 {
+                number_text(n as nat)
+            } else {
+                "arg_"@ + number_text(i as nat)
+            },
+            Some((Constant::Real(_), _)) => if l.key@.len() > 0 {
+                l.key@.map_values(|c: char| in_a_name(c))
+            } else {
+                "arg_"@ + number_text(i as nat)
+            },
+            _ => "arg_"@ + number_text(i as nat),
+        },
+        _ => "arg_"@ + number_text(i as nat),
     }
 }
 
@@ -855,9 +926,14 @@ pub(in crate::kql) open spec fn better(a: Value, b: Value, greatest: bool) -> bo
     }
 }
 
+/// Whether a place is that of a row of some, beside what an aggregate gives at it.
+pub(in crate::kql) open spec fn at_a_row(rows: Seq<Record>, i: int, ys: Seq<Fate<Value>>) -> bool {
+    0 <= i < rows.len()
+}
+
 /// Whether `f` is what an aggregate of several columns gives of a group:
 /// `arg_max(e, …)` the row with the greatest `e` (ties the engine picks; rows
-/// whose `e` is null do not count), `take_any(a, b)` one row's, `percentiles`
+/// whose `e` is null count only where each is), `take_any(a, b)` one row's, `percentiles`
 /// one value for each.
 pub(in crate::kql) open spec fn several_of(
     q: Asked,
@@ -904,17 +980,23 @@ pub(in crate::kql) open spec fn several_of(
                         let counted = Seq::new(rows.len(), |i: int| i).filter(
                             |i: int| !(xs[i]->Ok_0 is Missing),
                         );
-                        if counted.len() == 0 {
+                        if rows.len() == 0 {
                             f == Ok::<Seq<Value>, Stop>(none_picked(q, t, e, gets))
+                        } else if counted.len() == 0 {
+                            // As measured: a row without one is taken where each is without.
+                            exists|i: int, ys: Seq<Fate<Value>>| #[trigger]
+                                at_a_row(rows, i, ys) && picked_row(q, t, e, rows[i], gets, ys, f)
+                                    && ys.len() > 0 && ys[0] == xs[i]
                         } else {
-                            exists|i: int, ys: Seq<Fate<Value>>|
-                                counted.contains(i) && (forall|j: int| #[trigger]
+                            exists|i: int, ys: Seq<Fate<Value>>| #[trigger]
+                                at_a_row(rows, i, ys) && counted.contains(i) && (forall|j: int|
+                                 #[trigger]
                                     counted.contains(j) ==> !better(
                                         xs[j]->Ok_0,
                                         xs[i]->Ok_0,
                                         greatest,
-                                    )) && #[trigger] picked_row(q, t, e, rows[i], gets, ys, f)
-                                    && ys.len() > 0 && ys[0] == xs[i]
+                                    )) && picked_row(q, t, e, rows[i], gets, ys, f) && ys.len() > 0
+                                    && ys[0] == xs[i]
                         }
                     },
                 }
@@ -923,8 +1005,8 @@ pub(in crate::kql) open spec fn several_of(
                 // engine picks.
                 xs.len() == 0 && (rows.len() == 0 ==> f == Ok::<Seq<Value>, Stop>(
                     none_picked(q, t, e, gets),
-                )) && (rows.len() > 0 ==> exists|i: int, ys: Seq<Fate<Value>>|
-                    0 <= i < rows.len() && #[trigger] picked_row(q, t, e, rows[i], gets, ys, f))
+                )) && (rows.len() > 0 ==> exists|i: int, ys: Seq<Fate<Value>>| #[trigger]
+                    at_a_row(rows, i, ys) && picked_row(q, t, e, rows[i], gets, ys, f))
             }
         },
         _ => false,
@@ -1293,6 +1375,52 @@ pub(in crate::kql) open spec fn rows_of(
     )
 }
 
+/// Whether an aggregate takes a row whole: `arg_max(t, *)`.
+pub(in crate::kql) open spec fn takes_whole(aggs: Seq<Item>) -> bool {
+    exists|k: int| 0 <= k < aggs.len() && has_a_star(#[trigger] aggs[k])
+}
+
+/// The same of one.
+pub(in crate::kql) open spec fn has_a_star(it: Item) -> bool {
+    match super::item_expr(it) {
+        Some(e) => match e.says {
+            Says::Call(c) => gives_several(e) && has_star(c, c.args@.len() as int),
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// The columns by which the rows of a `summarize` are read.
+pub(in crate::kql) open spec fn shown_as(q: Asked, t: Tabled, s: Stage) -> Tabled
+    decreases s, 1nat, 2nat,
+{
+    Tabled { columns: summary_columns(q, t, s), open: false, stored: Map::empty(), ..t }
+}
+
+/// Whether rows show in each column what others do. A row that `*` takes whole is the row that
+/// the table had: a column that is null there may be absent, as it is in every row of a table, and
+/// what the table does not declare may be there, which no query can name.
+pub(in crate::kql) open spec fn shown_alike(
+    u: Tabled,
+    out: Seq<Record>,
+    made: Seq<Record>,
+) -> bool {
+    &&& out.len() == made.len()
+    &&& forall|g: int| 0 <= g < out.len() ==> shows_alike(u, #[trigger] out[g], made[g])
+}
+
+/// The same of one row.
+pub(in crate::kql) open spec fn shows_alike(u: Tabled, a: Record, b: Record) -> bool {
+    &&& opentide_semantics::value::in_order(a)
+    &&& forall|c: int|
+        0 <= c < u.columns.len() ==> super::cell(u, a, (#[trigger] u.columns[c]).0) == super::cell(
+            u,
+            b,
+            u.columns[c].0,
+        )
+}
+
 /// Whether `f` is what a `summarize` gives of these rows: one row of each
 /// group, with what each aggregate gives it.
 pub(in crate::kql) open spec fn summary_of(
@@ -1332,7 +1460,14 @@ pub(in crate::kql) open spec fn summary_of(
                     )
             &&& match stop_of(vs.flatten()) {
                 Some(stop) => f == Err::<Seq<Record>, Stop>(stop),
-                None => f == Ok::<Seq<Record>, Stop>(rows_of(names, keys.len(), ks, groups, vs)),
+                None => {
+                    let made = rows_of(names, keys.len(), ks, groups, vs);
+                    if takes_whole(aggs) {
+                        f matches Ok(out) && shown_alike(shown_as(q, t, s), out, made)
+                    } else {
+                        f == Ok::<Seq<Record>, Stop>(made)
+                    }
+                },
             }
         },
     }
@@ -1361,18 +1496,28 @@ pub(in crate::kql) open spec fn key_types(q: Asked, t: Tabled, s: Stage, n: nat)
 /// The type of an aggregate that gives one value, where its page says one.
 /// `ty` is that of its first argument: "`sum` … of `int`" is a `long`, the least and the greatest
 /// of a type are of that type.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn aggregate_type(name: Text, ty: Type) -> Type {
     if name == "count"@ || name == "countif"@ || name == "dcount"@ || name == "dcountif"@ || name
         == "count_distinct"@ || name == "count_distinctif"@ {
         Type::Long
-    } else if name == "avg"@ || name == "avgif"@ || name == "stdev"@ || name == "stdevif"@ || name
-        == "stdevp"@ || name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
-        == "variancepif"@ {
+    } else if name == "avg"@ || name == "avgif"@ {
+        // The mean of times is a time, as measured.
+        if ty == Type::Time || ty == Type::Span {
+            ty
+        } else {
+            Type::Real
+        }
+    } else if name == "anyif"@ || name == "take_anyif"@ || name == "any"@ || name == "take_any"@ {
+        ty
+    } else if name == "stdev"@ || name == "stdevif"@ || name == "stdevp"@ || name == "variance"@
+        || name == "varianceif"@ || name == "variancep"@ || name == "variancepif"@ {
         Type::Real
     } else if name == "make_list"@ || name == "makelist"@ || name == "make_list_if"@ || name
         == "make_set"@ || name == "makeset"@ || name == "make_set_if"@ {
         Type::Dyn
-    } else if name == "sum"@ || name == "sumif"@ {
+    } else if name == "sum"@ || name == "sumif"@ || name == "percentile"@ {
+        // Of an `int` a `long`, as measured.
         if ty == Type::Int {
             Type::Long
         } else {

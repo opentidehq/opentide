@@ -12,13 +12,19 @@ use super::cut::lemma_cut;
 #[cfg(verus_keep_ghost)]
 use super::distinct::lemma_distinct;
 #[cfg(verus_keep_ghost)]
-use super::frame::known;
+use super::frame::{known, walks_terms};
 #[cfg(verus_keep_ghost)]
 use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
 use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
+use super::picked::lemma_picked;
+#[cfg(verus_keep_ghost)]
+use super::picked::{greatest_of, picked_by};
+#[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
+#[cfg(verus_keep_ghost)]
+use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
@@ -37,6 +43,7 @@ use crate::form::{Term, under};
 use crate::words::BoxRows;
 
 mod added;
+pub(in crate::kql) mod after;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
@@ -45,16 +52,17 @@ mod computed;
 mod cut;
 mod distinct;
 mod expand;
-mod grouped;
+pub(super) mod grouped;
 mod join;
 mod lists;
 mod narrowed;
 mod parse;
+pub(in crate::kql) mod picked;
 mod renamed;
 mod sources;
 mod summarize;
 mod top;
-mod union;
+pub(super) mod union;
 
 /// Why a sort is not in a module.
 #[verus_verify]
@@ -350,6 +358,27 @@ impl Kql<'_> {
             }
             Does::Summarize(aggs, keys) => {
                 if !grouped::are_told(keys, aggs) {
+                    if picked::is_picked(&table, keys, aggs) {
+                        let r = self.picked_rows(table, keys, aggs, of);
+                        proof! {
+                            let (row0, row1, made) = choose|row0: Row, row1: Row, made: Seq<(Term, Type)>|
+                                {
+                                    &&& picked::is_row_of(row0, was)
+                                    &&& #[trigger] walks_terms(*old(self), row0, *self, row1, picked::picked_values(keys@, aggs@), made)
+                                    &&& was.copies.keeps_none() && was.order@.len() == 0 ==> picked::makes_picked(
+                                        was,
+                                        r,
+                                        made.drop_last().map_values(|m: (Term, Type)| m.0),
+                                        made.last().0,
+                                        greatest_of(aggs@),
+                                        picked_by(keys@, aggs@),
+                                    )
+                                };
+                            lemma_picked(*old(self), was, row0, *self, row1, *of, made, r);
+                            lemma_walked(ordered, *old(self), was, *self, r, *of);
+                        }
+                        return r;
+                    }
                     let r = self.other_stage(of, table);
                     proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
                     return r;

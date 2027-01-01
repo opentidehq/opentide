@@ -66,4 +66,5 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  open cql:once_scope
      1  open cql:remainder_sign
      1  open cql:sankey_missing
+     1  open cql:split_longer
      1  open cql:top_rest_key

@@ -18,7 +18,8 @@
 //! event ([`columns_own`]).
 //!
 //! The columns which `definitions` wrote are of such lines, those that gave the input the
-//! placeholders ([`lemma_columns_own`]).
+//! placeholders ([`lemma_columns_own`]), and of no other placeholder ([`lemma_put_placed`]); and no
+//! line gives a placeholder to two inputs ([`lemma_given_apart`]).
 //!
 //! Left out here: that the term of each such column is worth on the row what its line gives of the
 //! event (`read_rows::bound_told`), and that a filter is worth what its line says, which
@@ -27,7 +28,8 @@
 //!
 //! Ghost only.
 
-use opentide_semantics::value::{Record, Text, Value, place};
+use opentide_semantics::env::Tuple;
+use opentide_semantics::value::{Record, Text, Value, one, place, value_at};
 use opentide_yaral::reading::{Kind, Part, Query};
 use vstd::prelude::*;
 
@@ -38,7 +40,8 @@ use super::given::{
     Side, Step, gives_field, is_held, lemma_giver, reads_input, says_side, side_right, some_reads,
     step_right,
 };
-use super::linked::{Chained, given_to, held_of, mark, placed};
+use super::joint::of_placeholder;
+use super::linked::{Chained, given_apart, given_to, held_of, input_at, mark, placed};
 use super::marked::{
     Writing, column_on, condition_of, defined_by, given_up_to, gives_to, has_mark,
     lemma_line_marked, steps_covered, test_on,
@@ -48,6 +51,7 @@ use super::meaning::stages::events::{Bound, Ctx, Picks, events_of};
 use super::meaning::stages::reads::{sides as sides_of, variables};
 use super::parts::preorder;
 use super::query::Events;
+use super::read_rows::row_is;
 use super::sifted::pairs_with;
 use super::sorting::{Place, Sorting, just_those, lands, lands_all, reads_right, sorts};
 use super::stood::{
@@ -145,6 +149,103 @@ pub(super) open spec fn again_of(
             i,
             l.placeholders.entries()[n].0@,
         )
+}
+
+/// The line by which an input has a placeholder assigns it from a field of that input.
+#[verifier::spinoff_prover]
+proof fn lemma_giver_input(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    query: Query,
+    lines: Seq<&Part>,
+    at: Seq<int>,
+    used: Seq<bool>,
+    had: Events,
+    now: Events,
+    sides: Seq<Side>,
+    steps: Seq<Step>,
+    by: Writing,
+    n: int,
+    input: usize,
+)
+    requires
+        defined_by(was, mid, is, lines, had, now, sides, steps, by),
+        was.placeholders.entries().len() == 0,
+        sorts_query(query, lines, at, used),
+        plain_lines(query),
+        one_each(was, query),
+        0 <= n < mid.placeholders.entries().len(),
+        mid.placeholders.entries()[n].1.by@.contains_key(input),
+    ensures
+        ({
+            let c = mid.placeholders.entries()[n].1.by@[input] as int;
+            defined(*lines[c]) matches Some(d) && input_of(was, d.1.of@) == Some(input as int)
+        }),
+{
+    let names = mid.placeholders.entries();
+    let len = steps.len() as int;
+    let c = names[n].1.by@[input];
+    assert(given_up_to(sides, steps, len, names[n].0@, input, c));
+    let k = choose|k: int|
+        k < len && #[trigger] gives_to(sides, steps, k, names[n].0@, input) && condition_of(
+            sides,
+            steps,
+            k,
+        ) == c;
+    assert(step_right(sides, steps.take(k), steps[k]));
+    let side = sides[steps[k].side as int];
+    assert(side_right(was, lines, side));
+    let i = at[c as int];
+    assert(is_line(query, i) && line_at(query, i) == *lines[c as int]);
+    lemma_side_defines(query, i, side.name@, *side.other);
+    let path = defined(line_at(query, i))->Some_0.1;
+    assert(defines(query, i, side.name@));
+    let of = input_of(was, path.of@)->Some_0;
+    // What the side reads is that field.
+    let other = *side.other;
+    assert(other.is == Kind::Field(path));
+    assert(preorder(other)[0] == other);
+    assert(reads_input(was, preorder(other)[0], of as usize));
+    assert(some_reads(was, preorder(other), of as usize));
+    assert(side.fields@.contains(of as usize));
+}
+
+/// Each input has a placeholder by a condition of its own, as no line is of the fields of two.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_given_apart(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    l: Lowering,
+    query: Query,
+    lines: Seq<&Part>,
+    at: Seq<int>,
+    used: Seq<bool>,
+    had: Events,
+    now: Events,
+    sides: Seq<Side>,
+    steps: Seq<Step>,
+    by: Writing,
+)
+    requires
+        defined_by(was, mid, is, lines, had, now, sides, steps, by),
+        was.placeholders.entries().len() == 0,
+        sorts_query(query, lines, at, used),
+        plain_lines(query),
+        one_each(was, query),
+        l.placeholders == mid.placeholders,
+    ensures
+        given_apart(l),
+{
+    let names = l.placeholders.entries();
+    assert forall|n: int, a: usize, b: usize|
+        #![trigger names[n].1.by@[a], names[n].1.by@[b]]
+        0 <= n < names.len() && a != b && names[n].1.by@.contains_key(a)
+            && names[n].1.by@.contains_key(b) implies names[n].1.by@[a] != names[n].1.by@[b] by {
+        lemma_giver_input(was, mid, is, query, lines, at, used, had, now, sides, steps, by, n, a);
+        lemma_giver_input(was, mid, is, query, lines, at, used, had, now, sides, steps, by, n, b);
+    }
 }
 
 /// The lines that assign placeholders are what the joins have of them.
@@ -504,6 +605,119 @@ pub(super) proof fn lemma_same_end(start: Text, a: Text, b: Text)
 {
     assert((start + a).skip(start.len() as int) =~= a);
     assert((start + b).skip(start.len() as int) =~= b);
+}
+
+/// Whether the rows of an input are told by its names: the joins are given the input itself and the
+/// names of its columns, and each of them has some value on each row. That those columns are of the
+/// placeholders, and of which ones, is proved ([`lemma_put_placed`]).
+pub(super) open spec fn is_put(l: Lowering, chain: Chained, i: int, f: Fed) -> bool {
+    &&& f.reads.input == input_at(l, chain, i)
+    &&& f.names.len() == f.reads.bound.len()
+    &&& forall|k: int| 0 <= k < f.names.len() ==> (#[trigger] f.names[k])@ == f.reads.bound[k].0@
+    &&& forall|low: Tuple, b: Bound, k: int|
+        #![trigger row_is(f.reads, low, b), (f.reads.values)(b)[k]]
+        row_is(f.reads, low, b) && 0 <= k < f.reads.bound.len() ==> !(one(
+            (f.reads.values)(b)[k],
+        ) is Missing)
+}
+
+/// The columns that `Lowering::definitions` wrote for an input are of the placeholders that the
+/// lines give it, and of no other.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_put_placed(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    l: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    sides: Seq<Side>,
+    steps: Seq<Step>,
+    by: Writing,
+    chain: Chained,
+    a: int,
+    f: Fed,
+)
+    requires
+        defined_by(was, mid, is, lines, had, now, sides, steps, by),
+        was.placeholders.entries().len() == 0,
+        had.bound@.len() == was.inputs@.len(),
+        l.placeholders == mid.placeholders,
+        0 <= a < chain.len(),
+        chain[a].0 < was.inputs@.len(),
+        had.bound@[chain[a].0 as int]@.len() == 0,
+        f.reads.bound.len() == now.bound@[chain[a].0 as int]@.len(),
+        forall|k: int|
+            0 <= k < f.reads.bound.len() ==> (#[trigger] f.reads.bound[k]).0
+                == now.bound@[chain[a].0 as int]@[k].0,
+        is_put(l, chain, a, f),
+    ensures
+        placed(l, chain, a, f),
+{
+    let input = chain[a].0;
+    let i = input as int;
+    let wrote = by.bound[i];
+    let names = l.placeholders.entries();
+    let len = steps.len() as int;
+    assert(just_those(wrote, len, column_on(steps, i)));
+    assert(wrote.len() == f.reads.bound.len());
+    assert forall|g: int| 0 <= g < wrote.len() implies (#[trigger] f.reads.bound[g]).0@ == "$ph."@
+        + sides[steps[wrote[g]].side as int].name@ by {
+        assert(by.bound[i][g] == wrote[g]);
+        assert(now.bound@[i]@[had.bound@[i]@.len() + g].0@ == "$ph."@
+            + sides[steps[by.bound[i][g]].side as int].name@);
+    }
+    assert forall|k: int| 0 <= k < f.names.len() implies (#[trigger] f.names[k])@
+        == f.reads.bound[k].0@ && of_placeholder(f.names[k]@) by {
+        let name = sides[steps[wrote[k]].side as int].name@;
+        assert(("$ph."@ + name).take("$ph."@.len() as int) =~= "$ph."@);
+        assert(f.reads.bound[k].0@ == "$ph."@ + name);
+    }
+    assert forall|n: int|
+        0 <= n < names.len() && #[trigger] given_to(l, chain, n, a) implies exists|k: int|
+        0 <= k < f.names.len() && (#[trigger] f.names[k])@ == mark(l, n) by {
+        assert(given_up_to(sides, steps, len, names[n].0@, input, names[n].1.by@[input]));
+        let m = choose|m: int|
+            m < len && #[trigger] gives_to(sides, steps, m, names[n].0@, input) && condition_of(
+                sides,
+                steps,
+                m,
+            ) == names[n].1.by@[input];
+        assert(column_on(steps, i)(m));
+        let g = choose|g: int| 0 <= g < wrote.len() && wrote[g] == m;
+        assert(f.names[g]@ == f.reads.bound[g].0@);
+        assert(f.names[g]@ == mark(l, n));
+    }
+    assert forall|n: int, k: int|
+        0 <= n < names.len() && 0 <= k < f.names.len() && (#[trigger] f.names[k])@
+            == #[trigger] mark(l, n) implies given_to(l, chain, n, a) by {
+        let side = sides[steps[wrote[k]].side as int];
+        assert(f.reads.bound[k].0@ == "$ph."@ + side.name@);
+        lemma_same_end("$ph."@, side.name@, names[n].0@);
+        assert(column_on(steps, i)(wrote[k]));
+        assert(step_right(sides, steps.take(wrote[k]), steps[wrote[k]]));
+        assert(gives_to(sides, steps, wrote[k], names[n].0@, input));
+        assert(has_mark(names, names[n].0@, input));
+        let m = choose|m: int|
+            0 <= m < names.len() && (#[trigger] names[m]).0@ == names[n].0@
+                && names[m].1.by@.contains_key(input);
+        assert(m == n);
+    }
+    assert forall|n: int, low: Tuple, b: Bound|
+        #![trigger mark(l, n), row_is(f.reads, low, b)]
+        0 <= n < names.len() && given_to(l, chain, n, a) && row_is(f.reads, low, b) implies !(one(
+        value_at(pairs_with(f.reads.bound, (f.reads.values)(b)), mark(l, n)),
+    ) is Missing) by {
+        let row = pairs_with(f.reads.bound, (f.reads.values)(b));
+        let k = choose|k: int|
+            0 <= k < f.names.len() && (#[trigger] f.names[k])@ == #[trigger] mark(l, n);
+        assert(row[k].0 == mark(l, n));
+        lemma_place_there(row, mark(l, n), k);
+        let m = place(row, mark(l, n));
+        assert(row[m].1 == (f.reads.values)(b)[m]);
+        assert(value_at(row, mark(l, n)) == row[m].1);
+    }
 }
 
 /// What an input holds of a placeholder on the row of its own event is what the line that gives it
