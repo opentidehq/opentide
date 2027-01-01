@@ -614,7 +614,13 @@ pub(super) open spec fn is_put(l: Lowering, chain: Chained, i: int, f: Fed) -> b
     &&& f.reads.input == input_at(l, chain, i)
     &&& f.names.len() == f.reads.bound.len()
     &&& forall|k: int| 0 <= k < f.names.len() ==> (#[trigger] f.names[k])@ == f.reads.bound[k].0@
-    &&& forall|low: Tuple, b: Bound, k: int|
+    &&& has_values(f)
+}
+
+/// Whether each event of an input that the meaning has gives each column of a placeholder a value, as
+/// an event whose field is absent does where it has its zero value.
+pub(super) open spec fn has_values(f: Fed) -> bool {
+    forall|low: Tuple, b: Bound, k: int|
         #![trigger row_is(f.reads, low, b), (f.reads.values)(b)[k]]
         row_is(f.reads, low, b) && 0 <= k < f.reads.bound.len() ==> !(one(
             (f.reads.values)(b)[k],

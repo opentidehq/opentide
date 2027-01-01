@@ -39,7 +39,7 @@ use super::found_events::{events_ask, events_found};
 use super::found_groups::{are_found_of, are_joined, groups_ask};
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, members_at};
-use super::grouping::{are_keys, names_of};
+use super::grouping::{are_keys, are_said, names_of};
 use super::joins::in_blocks;
 use super::kept_once::{are_kept_ids, events_stand};
 use super::lines::{Steps, columns_of, steps_through};
@@ -779,7 +779,7 @@ pub(super) proof fn lemma_lone_windows(
         !whole.beside,
         lone_right(lines, l, window, chain, vars, w, s, ctx, asked, lie, whole.from, feds, zeros),
         forall|by: Seq<(String, Term)>| #[trigger]
-            are_keys(whole.l, keys, whole.bounds, by) ==> group_reads(
+            are_keys(whole.l, keys, whole.bounds, by) && are_said(by) ==> group_reads(
                 steps,
                 read,
                 ctx,

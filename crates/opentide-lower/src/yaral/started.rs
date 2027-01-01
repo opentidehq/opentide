@@ -3,7 +3,11 @@
 //! What is proved: `Lowering::scan` makes one input of each variable, table and bare field that the
 //! sections of a query read, no two of one name ([`are_found`]), where nothing stands behind its
 //! `condition` and it has no option; [`names_first`] and [`groups_first`] are what
-//! `Lowering::named_first` leaves of a lowering and what `Lowering::grouped_first` makes of `match`.
+//! `Lowering::named_first` leaves of a lowering and what `Lowering::grouped_first` makes of `match`:
+//! a key for each name that it lists, worth what the meaning says of it ([`keys_told`]), with no
+//! variable left out ([`names_told`]).
+//! The lowering then reads each variable of `outcome` and of `match` by its name on the rows of the
+//! groups ([`lemma_names_read`]).
 //! Where `condition` asks for an event of each variable ([`asks_each`]) the lowering takes none for
 //! one that may be absent ([`lemma_none_absent`]).
 //!
@@ -13,17 +17,17 @@ use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, WindowKind as
 use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
-use super::Lowering;
 use super::clauses::{lowers_window, timed_unsplit};
 use super::exists::{line_needs, needing, needs, stands_on};
 use super::expr::covered;
 use super::fields::{Input, Source};
-use super::fits::{grows, input_from, input_of, proved_in, widens};
+use super::fits::{grows, input_from, input_of, proved_in, result_column, widens};
 use super::given::{gives_field, says_side};
 use super::group_row::comes_before;
 use super::joins::{all_there, events_sized, pivot_of};
 use super::joint::named_apart;
-use super::keyed::{keys_covered, names_part};
+use super::keyed::{keys_covered, names_part, names_parts};
+use super::lines::assigned;
 use super::linked::{Chained, inputs_at};
 use super::marked::{absent_found, lemma_line_marked};
 use super::meaning::stages::groups::window_of;
@@ -32,14 +36,19 @@ use super::named::lemma_at_some;
 use super::ordinary::{
     Made as Lines, compared, finds_inputs, lemma_events_made, made_right, ordinary_lines,
 };
+use super::page::terms_worth;
 use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::plans::ends_there;
 use super::query::{Read, Rest, Root0, WindowKind, are_sorted, is_read, of_part, read_by};
+use super::shows::terms_of;
+use super::spelled::written_of_path;
 use super::stood::{
     assigns, defined, defines, is_joined, is_line, is_test, line_at, one_each, plain_lines,
 };
 use super::tied::starts_right;
 use super::whole::joins_plainly;
+use super::{Ctx, Lowering};
+use crate::form::Term;
 
 verus! {
 
@@ -493,6 +502,22 @@ pub(super) open spec fn line_assigns(line: Line, v: Text) -> bool {
         && a.is matches Kind::Variable(x) && x@ == v
 }
 
+/// Whether a line of `outcome` gives a variable of this name its value.
+pub(super) open spec fn gives_name(line: Line, v: Text) -> bool {
+    assigned(line) matches Some((x, _)) && x == v
+}
+
+/// Whether a lowering reads on the rows of the groups, each by its own name, every variable that
+/// `outcome` gives a value and every variable of `match`.
+pub(super) open spec fn names_read(l: Lowering, query: Query) -> bool {
+    &&& forall|k: int, v: Text|
+        0 <= k < query.outcome@.len() && #[trigger] gives_name(query.outcome@[k], v)
+            ==> result_column(l, v, Ctx::Grouped)
+    &&& forall|k: int, v: Text|
+        0 <= k < match_by(query).len() && #[trigger] is_named_by(match_by(query)[k], v)
+            ==> result_column(l, v, Ctx::Grouped)
+}
+
 /// Whether one of some lines does.
 pub(super) open spec fn lines_assign(lines: Seq<Line>, v: Text) -> bool {
     exists|i: int| 0 <= i < lines.len() && line_assigns(#[trigger] lines[i], v)
@@ -507,6 +532,56 @@ pub(super) open spec fn has_part(query: Query, name: (String, Option<&Part>)) ->
         )
 }
 
+/// Whether the names are those of all that the one `match` of a query lists, each with what reads
+/// it: in its order where it lists no name twice, and of each variable in any case.
+pub(super) open spec fn names_told(query: Query, names: Seq<(String, Option<&Part>)>) -> bool {
+    &&& query.matched@.len() == 1 && names.len() == query.matched@[0].by@.len() ==> names_parts(
+        names,
+        query.matched@[0].by@,
+    )
+    &&& forall|i: int, j: int|
+        0 <= i < j < names.len() ==> (#[trigger] names[i]).0@ != (#[trigger] names[j]).0@
+    &&& forall|c: int, i: int, v: Text|
+        0 <= c < query.matched@.len() && 0 <= i < query.matched@[c].by@.len()
+            && #[trigger] is_named_by(query.matched@[c].by@[i], v) ==> has_name(names, v)
+}
+
+/// Whether the groups may have a thing that `match` lists under this name: a variable under its
+/// own, a field under its path or under its variable and its path.
+pub(super) open spec fn may_name(part: Part, v: Text) -> bool {
+    match part.is {
+        Kind::Variable(x) => v == x@,
+        Kind::Field(path) => v == written_of_path(path) || v == path.of@ + "."@ + written_of_path(
+            path,
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the one `match` of a query lists variables and fields alone, no two of which may have
+/// one name, as `$h` and `$e.principal.ip`. Of two things of one name the lowering keeps the first.
+/// A field may be named by its path alone here, so this also refuses
+/// `match: $h, $e1.principal.ip, $e2.principal.ip`, whose fields the lowering names apart.
+pub(super) open spec fn names_apart(query: Query) -> bool {
+    &&& query.matched@.len() == 1
+    &&& forall|i: int|
+        0 <= i < query.matched@[0].by@.len() ==> (
+        #[trigger] query.matched@[0].by@[i]).is is Variable || query.matched@[0].by@[i].is is Field
+    &&& forall|i: int, j: int, v: Text|
+        0 <= i < j < query.matched@[0].by@.len() && #[trigger] may_name(query.matched@[0].by@[i], v)
+            ==> !#[trigger] may_name(query.matched@[0].by@[j], v)
+}
+
+/// Whether a part is a variable of this name.
+pub(super) open spec fn is_named_by(part: Part, v: Text) -> bool {
+    part.is matches Kind::Variable(x) && x@ == v
+}
+
+/// Whether one of some names is this one.
+pub(super) open spec fn has_name(names: Seq<(String, Option<&Part>)>, v: Text) -> bool {
+    exists|k: int| 0 <= k < names.len() && (#[trigger] names[k]).0@ == v
+}
+
 /// What `Lowering::named_first` leaves of a lowering that has no input yet: the inputs are those
 /// that the query reads, `names` are of things that `match` lists, and one at least where the
 /// first that it lists is a variable; and but for these, for the names of `outcome` and for what
@@ -519,6 +594,7 @@ pub(super) open spec fn names_first(
     names: Seq<(String, Option<&Part>)>,
 ) -> bool {
     &&& forall|i: int| 0 <= i < names.len() ==> has_part(query, #[trigger] names[i])
+    &&& names_told(query, names)
     &&& query.matched@.len() > 0 && query.matched@[0].by@.len() > 0
         && query.matched@[0].by@[0].is is Variable ==> names.len() > 0
     &&& before.inputs@.len() == 0 && nothing_later(query) && query.setup@.len() == 0 ==> {
@@ -530,15 +606,44 @@ pub(super) open spec fn names_first(
             ..before
         })
         &&& are_found(after.inputs@, query)
+        &&& before.matched@.len() == 0 && names_apart(query) ==> names.len()
+            == query.matched@[0].by@.len()
         &&& forall|v: Text| #[trigger]
             after.outcomes.has(v) ==> before.outcomes.has(v) || lines_assign(query.outcome@, v)
+        &&& forall|k: int, v: Text|
+            0 <= k < query.outcome@.len() && #[trigger] gives_name(query.outcome@[k], v)
+                ==> after.outcomes.has(v)
+        &&& forall|v: Text| #[trigger]
+            after.keys.has(v) == (before.keys.has(v) || has_name(names, v))
     }
 }
 
 // ---- `match`
+/// Whether `match` of a query says no window, or one that the lowering has.
+pub(super) open spec fn window_kept(query: Query, rest: Rest) -> bool {
+    query.matched@.len() > 0 && (query.matched@[0].window is None || rest.window is Some)
+}
+
+/// Whether some keys are those of the names that `match` lists: one for each, in their order and
+/// under its name, and worth on each row what the meaning says that the thing is, where each name
+/// has its value.
+pub(super) open spec fn keys_told(
+    before: Lowering,
+    after: Lowering,
+    names: Seq<(String, Option<&Part>)>,
+    keys: Seq<(String, Term)>,
+) -> bool {
+    &&& keys.len() == names.len()
+    &&& forall|i: int| 0 <= i < keys.len() ==> (#[trigger] keys[i]).0@ == names[i].0@
+    &&& proved_in(before) && !before.rows && keys_covered(before, names) ==> forall|by: Seq<Part>|
+     #[trigger]
+        names_parts(names, by) ==> terms_worth(before, after, Ctx::Above, terms_of(keys), by, true)
+}
+
 /// What `Lowering::grouped_first` makes of `match`: a query with names to group by groups; its
-/// window is before or after an event just where the query says so; and where each name has its
-/// value, the lowering has only read more.
+/// window is before or after an event just where the query says so; its keys are those of the names
+/// ([`keys_told`]), and behind them one more where a window is not lowered; and where each name
+/// has its value, the lowering has only read more.
 pub(super) open spec fn groups_first(
     before: Lowering,
     query: Query,
@@ -552,6 +657,20 @@ pub(super) open spec fn groups_first(
     query.matched@[0].window matches Some(asked) && asked.seconds == Some(w.seconds) && w.seconds
         > 0 && same_kind(w.kind, asked.kind))
     &&& lowers_window(query) && timed_unsplit(after) ==> rest.window is Some
+    &&& query.matched@.len() == 0 ==> rest.keys@.len() == 0
+    &&& window_kept(query, rest) ==> keys_told(
+        before,
+        Lowering { rows: before.rows, ..after },
+        names,
+        rest.keys@,
+    )
+    &&& query.matched@.len() > 0 && !window_kept(query, rest) ==> rest.keys@.len() == names.len()
+        + 1 && keys_told(
+        before,
+        Lowering { rows: before.rows, ..after },
+        names,
+        rest.keys@.drop_last(),
+    )
     &&& proved_in(before) && !before.rows && keys_covered(before, names) ==> grows(
         before,
         Lowering { rows: before.rows, ..after },
@@ -577,6 +696,7 @@ pub(super) open spec fn is_new(l: Lowering) -> bool {
     &&& l.placeholders.entries().len() == 0
     &&& !l.rows
     &&& forall|v: Text| !#[trigger] l.outcomes.has(v)
+    &&& l.matched@.len() == 0
 }
 
 /// Whether the names of a query are told apart: what a line of `events` assigns is no event
@@ -698,14 +818,12 @@ proof fn lemma_line_found(first: Lowering, query: Query, i: int, path: Path)
     requires
         are_found(first.inputs@, query),
         is_line(query, i),
-        line_at(query, i).is matches Kind::Compare(a, _, b, _) && (a.is == Kind::Field(path) || b.is
-            == Kind::Field(path)),
+        reads_name(line_at(query, i), path.of@),
     ensures
         names_input(query, path.of@),
         input_of(first, path.of@) matches Some(n) && 0 <= n <= usize::MAX && n
             < first.inputs@.len(),
 {
-    lemma_side_read(line_at(query, i), path);
     assert(said_by(query.events@[i]) == Some(line_at(query, i)));
     assert(names_input(query, path.of@));
     lemma_input_from(first.inputs@, path.of@, 0);
@@ -736,6 +854,11 @@ pub(super) proof fn lemma_starts(
         after.optional == then.optional,
         btree_set_inv(&after.optional),
         after.profile == before.profile,
+        // So the keys of `match` are worth what it lists ([`keys_told`]).
+        keys_covered(then, read.names@),
+        proved_in(then),
+        !then.rows,
+        grows(then, Lowering { rows: false, ..after }),
 {
     hide(are_sorted);
     hide(covered);
@@ -756,6 +879,7 @@ pub(super) proof fn lemma_starts(
             defined(line_at(query, i))->Some_0.1.of@,
         ) matches Some(n) && 0 <= n <= usize::MAX) by {
             let path = defined(line_at(query, i))->Some_0.1;
+            lemma_side_read(line_at(query, i), path);
             lemma_line_found(first, query, i, path);
             lemma_input_from(first.inputs@, x, 0);
             if let Some(n) = input_of(first, x) {
@@ -769,6 +893,12 @@ pub(super) proof fn lemma_starts(
         ) matches Some(path) ==> (input_of(first, path.of@) matches Some(n) && 0 <= n
             <= usize::MAX)) by {
             if let Some(path) = compared(line_at(query, i)) {
+                let part = line_at(query, i);
+                assert(super::lone::own_line(part, path));
+                let k = choose|k: int|
+                    0 <= k < preorder(part).len() && (#[trigger] preorder(part)[k]).is
+                        == Kind::Field(path);
+                assert(is_of(preorder(part)[k], path.of@));
                 lemma_line_found(first, query, i, path);
             }
         }
@@ -781,6 +911,107 @@ pub(super) proof fn lemma_starts(
     assert(grows(m.mid, m.is));
     assert(grows(m.is, m.l));
     lemma_keys_there(then, m, query, read.names@);
+}
+
+/// The lowering that has read `events` and `match` reads each variable of `match` and of `outcome`
+/// by its name on the rows of the groups.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_names_read(
+    before: Lowering,
+    first: Lowering,
+    then: Lowering,
+    query: Query,
+    after: Lowering,
+    read: Read,
+)
+    requires
+        read_by(before, first, then, query, after, read),
+        is_new(before),
+        starts_plainly(query),
+        plain_lines(query),
+        ordinary_lines(query),
+    ensures
+        names_read(after, query),
+{
+    hide(are_sorted);
+    hide(covered);
+    hide(finds_inputs);
+    hide(one_each);
+    hide(are_found);
+    lemma_starts(before, first, then, query, after, read);
+    lemma_events_made(first, then, query, read.events, read.events);
+    let m = choose|m: Lines| #[trigger]
+        made_right(m, query) && m.l == then && m.now == read.events && m.last == read.events
+            && m.was.outcomes == first.outcomes && m.was.keys == first.keys && finds_inputs(
+            m.was,
+            query,
+        );
+    assert(grows(m.mid, m.is));
+    assert(grows(m.is, m.l));
+    lemma_keys_there(then, m, query, read.names@);
+    assert(grows(then, Lowering { rows: then.rows, ..after }));
+    assert(after.outcomes == first.outcomes && after.keys == first.keys);
+    assert forall|k: int, v: Text|
+        0 <= k < match_by(query).len() && #[trigger] is_named_by(
+            match_by(query)[k],
+            v,
+        ) implies result_column(after, v, Ctx::Grouped) by {
+        assert(match_by(query) == query.matched@[0].by@);
+        assert(is_named_by(query.matched@[0].by@[k], v));
+        assert(has_name(read.names@, v));
+        let n = choose|n: int| 0 <= n < read.names@.len() && (#[trigger] read.names@[n]).0@ == v;
+        assert(after.keys.has(v));
+        lemma_variable_there(then, m, query, k, v);
+    }
+}
+
+/// A variable that `match` lists is a placeholder once `events` is read.
+proof fn lemma_variable_there(then: Lowering, m: Lines, query: Query, k: int, v: Text)
+    requires
+        made_right(m, query),
+        finds_inputs(m.was, query),
+        m.l == then,
+        then.placeholders == m.mid.placeholders,
+        starts_plainly(query),
+        0 <= k < match_by(query).len(),
+        is_named_by(match_by(query)[k], v),
+    ensures
+        then.placeholders.at(v) is Some,
+{
+    let x = v;
+    assert(assigns(query, x));
+    let e = choose|e: int| #[trigger] defines(query, e, x);
+    assert(is_line(query, e));
+    assert(m.at.contains(e));
+    let n = choose|n: int| 0 <= n < m.at.len() && m.at[n] == e;
+    assert(line_at(query, m.at[n]) == *m.lines[n]);
+    let path = defined(line_at(query, e))->Some_0.1;
+    let input = input_of(m.was, path.of@)->Some_0;
+    let other = match line_at(query, e).is {
+        Kind::Compare(a, _, b, _) => if a.is == Kind::Field(path) {
+            *a
+        } else {
+            *b
+        },
+        _ => arbitrary(),
+    };
+    assert(says_side(*m.lines[n], x, other));
+    assert(gives_field(m.was, *m.lines[n], x, input as usize));
+    let a = lemma_line_marked(
+        m.was,
+        m.mid,
+        m.is,
+        m.lines,
+        m.none,
+        m.had,
+        m.sides,
+        m.steps,
+        m.by,
+        n as usize,
+        x,
+        input as usize,
+    );
+    lemma_at_some(m.mid.placeholders, a);
 }
 
 /// A query whose `match` lists a variable first groups.
@@ -835,40 +1066,9 @@ proof fn lemma_keys_there(
         let part = match_by(query)[k];
         assert(part == query.matched@[c].by@[k]);
         if names[i].1 is None {
-            let x = names[i].0@;
-            assert(assigns(query, x));
-            let e = choose|e: int| #[trigger] defines(query, e, x);
-            assert(is_line(query, e));
-            assert(m.at.contains(e));
-            let n = choose|n: int| 0 <= n < m.at.len() && m.at[n] == e;
-            assert(line_at(query, m.at[n]) == *m.lines[n]);
-            let path = defined(line_at(query, e))->Some_0.1;
-            let input = input_of(m.was, path.of@)->Some_0;
-            let other = match line_at(query, e).is {
-                Kind::Compare(a, _, b, _) => if a.is == Kind::Field(path) {
-                    *a
-                } else {
-                    *b
-                },
-                _ => arbitrary(),
-            };
-            assert(says_side(*m.lines[n], x, other));
-            assert(gives_field(m.was, *m.lines[n], x, input as usize));
-            let a = lemma_line_marked(
-                m.was,
-                m.mid,
-                m.is,
-                m.lines,
-                m.none,
-                m.had,
-                m.sides,
-                m.steps,
-                m.by,
-                n as usize,
-                x,
-                input as usize,
-            );
-            lemma_at_some(m.mid.placeholders, a);
+            assert(part.is matches Kind::Variable(x) && x@ == names[i].0@);
+            assert(is_named_by(part, names[i].0@));
+            lemma_variable_there(then, m, query, k, names[i].0@);
         }
     }
 }

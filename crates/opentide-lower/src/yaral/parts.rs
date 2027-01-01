@@ -107,7 +107,7 @@ pub(super) proof fn lemma_value_below(args: Vec<Argument>, i: int)
     assert(is_smaller_than(args@[k].value->0, args@[k].value));
 }
 
-proof fn lemma_value_of_one(args: Seq<Argument>, i: int)
+pub(super) proof fn lemma_value_of_one(args: Seq<Argument>, i: int)
     requires
         0 <= i < values_of(args).len(),
     ensures
