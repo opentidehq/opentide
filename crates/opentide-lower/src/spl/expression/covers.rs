@@ -290,6 +290,49 @@ proof fn check_choices(cols: Layout, of: Expr)
     }
 }
 
+/// So are the functions that are only a box, of fields: `isarray(a)`, a condition, and
+/// `printf(a,b)`, a value.
+#[verifier::spinoff_prover]
+proof fn check_boxes(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Call(name, args) && {
+            ||| name@ == "isarray"@ && args@.len() == 1 && args@[0].says is Field
+            ||| name@ == "printf"@ && args@.len() == 2 && args@[0].says is Field
+                && args@[1].says is Field
+        },
+    ensures
+        told_covered(cols, of),
+        (of.says matches Says::Call(name, _) && name@ == "isarray"@) <==> told_condition(of),
+{
+    hide(super::boxed_calls::boxed_name);
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false" "isarray" "isjson" "isobject" "json_has_key_exact" "in"
+        "searchmatch"];
+    reveal(told_covered);
+    reveal(told_condition);
+    if let Says::Call(name, args) = of.says {
+        assert(super::boxed_calls::boxed_name(name@)) by {
+            reveal(super::boxed_calls::boxed_name);
+        }
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && !told_condition(args@[i]) && checked(
+            args@[i],
+        ).0 is Field by {
+            assert(i == 0 || i == 1);
+        }
+        assert(super::boxed_calls::is_boxed_call(name@, args@));
+        assert(super::called_said::is_proved_call(name@, args@));
+        assert(is_covered(of));
+        assert(!checked(of).1);
+    }
+}
+
 /// So are the functions of texts, of a field: `len(a)` and the others of one argument,
 /// `trim(a,"x")`, `substr(a,2)` and `substr(a,2,3)`.
 #[verifier::spinoff_prover]
