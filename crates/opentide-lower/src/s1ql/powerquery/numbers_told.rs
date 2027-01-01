@@ -20,6 +20,7 @@ use opentide_semantics::words::{Method, OfOne, Over};
 use vstd::prelude::*;
 
 use super::super::meaning::{holds, written_number};
+use super::Making;
 use super::agg_numbers_told::{
     conditioned, counted_above, fed, feeds, given_in, gives_read, is_draft, lemma_cell_one,
     lemma_draft_reads, lemma_drafted_one, lemma_fed_row, lemma_members, lemma_not_put,
@@ -28,9 +29,9 @@ use super::agg_numbers_told::{
     shown, shown_or_text, true_when_of, value_of_part,
 };
 use super::agg_told::{lemma_gave, reads, rows_read, said_in, values_read};
-use super::Making;
 use super::flows::{
-    Hunting, Knows, carries, flow_of, found_at, given_of, hunted, hunting, names_of, nth_name, plain,
+    Hunting, Knows, carries, flow_of, found_at, given_of, hunted, hunting, names_of, nth_name,
+    plain,
 };
 use super::group_told::{
     aggs_named, aggs_say, all_set, always_gives, becomes, but_for, conditions_are, drafted, gave,
@@ -38,12 +39,12 @@ use super::group_told::{
     says_written,
 };
 use super::groups_told::{lemma_deviation, lemma_mean, lemma_outer, lemma_sum};
+use super::lookup_read_told::{
+    greatest_alone, lemma_called_worth, lemma_greatest_comes, lemma_plain_functions,
+};
 use super::meaning::groups::{
     allowed, computed_at, copied_at, gives, has_text, in_this_turn, meets, nan, percentage,
     told_text,
-};
-use super::lookup_read_told::{
-    greatest_alone, lemma_called_worth, lemma_greatest_comes, lemma_plain_functions,
 };
 use super::meaning::{cell, on, second};
 use super::order_told::reads_column;
@@ -316,22 +317,32 @@ proof fn lemma_number(
     let computed = computes(agg.gives);
     assert(draft.reads() == Some(t));
     lemma_read_by(
-        w, names, of, terms, k, found, agg.when@, conditions, j, agg.column@, draft, m, set, x,
-        computed, rows,
+        w,
+        names,
+        of,
+        terms,
+        k,
+        found,
+        agg.when@,
+        conditions,
+        j,
+        agg.column@,
+        draft,
+        m,
+        set,
+        x,
+        computed,
+        rows,
     );
     lemma_drawn(speaks, agg.gives, x, t, agg.column@, draft, conditions, j, m.agg, w.env);
     assert forall|members: Seq<int>, v: Value|
-        are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies number_says(
-        w,
-        s,
-        k,
-        found,
-        agg,
-        x,
-        rows,
-        members,
-        v,
-    ) by {
+        are_rows(members, rows.len()) && #[trigger] gave(
+            w,
+            m,
+            rows,
+            members,
+            v,
+        ) implies number_says(w, s, k, found, agg, x, rows, members, v) by {
         let wide = flow_of(s, k, rows);
         let read = read_rows(s, agg.when@, found, wide, members);
         let values = read_values(s, found, wide, read, x, computed);
@@ -386,9 +397,12 @@ pub open spec fn told_by(
     forall|w: World, found: Seq<Value>, here: Scope|
         #![trigger found_at(w, terms, found), has_set(w, set, here.row), plain(here)]
         carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(w, set, here.row)
-            ==> text_at(w, text, here, one(
-            value_of_part(hunted(ground(w), of), x, found, computed)(here.row),
-        ))
+            ==> text_at(
+            w,
+            text,
+            here,
+            one(value_of_part(hunted(ground(w), of), x, found, computed)(here.row)),
+        )
 }
 
 /// The same of one value in one place.
@@ -397,7 +411,13 @@ pub open spec fn text_at(w: World, text: Term, here: Scope, v: Value) -> bool {
 }
 
 /// The value of a field or of a column is no list of one.
-pub proof fn lemma_read_settled(s: super::meaning::Hunted, x: Part, found: Seq<Value>, computed: bool, row: Record)
+pub proof fn lemma_read_settled(
+    s: super::meaning::Hunted,
+    x: Part,
+    found: Seq<Value>,
+    computed: bool,
+    row: Record,
+)
     requires
         x.says is Field || x.says is Column,
         super::super::meaning::kind_of(x) != Some(super::super::kind::Kind::Time),
@@ -461,10 +481,16 @@ pub proof fn lemma_told_read(
 {
     assert forall|w: World, found: Seq<Value>, here: Scope|
         #![trigger found_at(w, terms, found), has_set(w, set, here.row), plain(here)]
-        carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(w, set, here.row)
-            implies text_at(w, text, here, one(
-        value_of_part(hunted(ground(w), of), x, found, computed)(here.row),
-    )) by {
+        carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(
+            w,
+            set,
+            here.row,
+        ) implies text_at(
+        w,
+        text,
+        here,
+        one(value_of_part(hunted(ground(w), of), x, found, computed)(here.row)),
+    ) by {
         let s = hunted(ground(w), of);
         let v = value_of_part(s, x, found, computed)(here.row);
         lemma_read_settled(s, x, found, computed, here.row);
@@ -499,10 +525,16 @@ pub proof fn lemma_told_set(
     let column = nth_name("$value"@, n);
     assert forall|w: World, found: Seq<Value>, here: Scope|
         #![trigger found_at(w, terms, found), has_set(w, set, here.row), plain(here)]
-        carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(w, set, here.row)
-            implies text_at(w, text, here, one(
-        value_of_part(hunted(ground(w), of), x, found, computed)(here.row),
-    )) by {
+        carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(
+            w,
+            set,
+            here.row,
+        ) implies text_at(
+        w,
+        text,
+        here,
+        one(value_of_part(hunted(ground(w), of), x, found, computed)(here.row)),
+    ) by {
         let g = value_of_part(hunted(ground(w), of), x, found, computed)(here.row);
         let row = here.row;
         let there = Scope {
@@ -549,17 +581,25 @@ pub proof fn lemma_told_greatest(
         dressed(text.formal(), made.formal()),
         made.formal() == call_json("greatest"@, each(seq![again])),
         forall|y: means::Term| #[trigger]
-            says_term(made.formal(), y) ==> (y matches means::Term::Call(g, xs, false)
-                && terms_say(each(seq![again]), xs) && says_function(made.formal(), g)),
+            says_term(made.formal(), y) ==> (y matches means::Term::Call(g, xs, false) && terms_say(
+                each(seq![again]),
+                xs,
+            ) && says_function(made.formal(), g)),
     ensures
         told_by(names, of, terms, set, text, x, computed),
 {
     assert forall|w: World, found: Seq<Value>, here: Scope|
         #![trigger found_at(w, terms, found), has_set(w, set, here.row), plain(here)]
-        carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(w, set, here.row)
-            implies text_at(w, text, here, one(
-        value_of_part(hunted(ground(w), of), x, found, computed)(here.row),
-    )) by {
+        carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(
+            w,
+            set,
+            here.row,
+        ) implies text_at(
+        w,
+        text,
+        here,
+        one(value_of_part(hunted(ground(w), of), x, found, computed)(here.row)),
+    ) by {
         let v = value_of_part(hunted(ground(w), of), x, found, computed)(here.row);
         assert(worth(w, value, here, v));
         assert(worth(w, again, here, v));
@@ -584,7 +624,12 @@ pub proof fn lemma_told_greatest(
 }
 
 /// A filter by two conditions leaves something where one of what the first leaves meets the other.
-pub proof fn lemma_some_left(of: Seq<int>, a: spec_fn(int) -> bool, b: spec_fn(int) -> bool, both: spec_fn(int) -> bool)
+pub proof fn lemma_some_left(
+    of: Seq<int>,
+    a: spec_fn(int) -> bool,
+    b: spec_fn(int) -> bool,
+    both: spec_fn(int) -> bool,
+)
     requires
         forall|i: int| #[trigger] of.contains(i) ==> both(i) == (a(i) && b(i)),
     ensures
@@ -692,14 +737,13 @@ proof fn lemma_texts(
             assert(true_when_of(w, conditions[i], here, found, of, when[i]));
         } else {
             assert(text_at(w, text, here, one(value(here.row))));
-            let u = choose|u: Value| #[trigger] worth(w, text, here, u) && (u is Str <==> one(
-                value(here.row),
-            ) is Str);
+            let u = choose|u: Value| #[trigger]
+                worth(w, text, here, u) && (u is Str <==> one(value(here.row)) is Str);
             assert(true_when(w, p, here, u is Str));
         }
     }
-    assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
-        0 <= i < all.len() ==> #[trigger] hold(i, row) by {
+    assert forall|row: Record| #[trigger]
+        only(row) <==> forall|i: int| 0 <= i < all.len() ==> #[trigger] hold(i, row) by {
         if only(row) {
             assert forall|i: int| 0 <= i < all.len() implies #[trigger] hold(i, row) by {
                 if i < when.len() {
@@ -740,10 +784,11 @@ proof fn lemma_texts(
         let wide = flow_of(s, k, rows);
         let counted = rows_read(rows, members, only);
         let mine = values_read(rows, counted, none);
-        let (turn, exact) = choose|turn: Seq<int>, exact: Value|
-            #[trigger] said_in(w.env, m, mine, turn, exact) && (v == exact || (m.estimate is Some
-                && exists|site: opentide_semantics::env::Site|
-                #[trigger] (w.env.estimates)(site, exact) == v));
+        let (turn, exact) = choose|turn: Seq<int>, exact: Value| #[trigger]
+            said_in(w.env, m, mine, turn, exact) && (v == exact || (m.estimate is Some && exists|
+                site: opentide_semantics::env::Site,
+            | #[trigger]
+                (w.env.estimates)(site, exact) == v));
         assert(said_in(w.env, m, mine, turn, v));
         assert(v == Value::Int(counted.len() as int));
         lemma_same_read(s, k, when, found, rows, members, met);
@@ -816,8 +861,10 @@ pub proof fn lemma_drafted_sure(
     let name = agg.column@;
     let none_is_nan = !(agg.gives is Sum);
     assert forall|w: World, found: Seq<Value>, m: means::Aggregate|
-        carries(w, names) && found_at(w, terms, found) && says_aggregate(aggs[0].formal(), m)
-            implies #[trigger] one_says(
+        carries(w, names) && found_at(w, terms, found) && says_aggregate(
+            aggs[0].formal(),
+            m,
+        ) implies #[trigger] one_says(
         w,
         hunted(ground(w), of),
         k,
@@ -838,14 +885,42 @@ pub proof fn lemma_drafted_sure(
             are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v)
                 ==> number_says(w, s, k, found, agg, x, rows, members, v)) by {
             lemma_number(
-                w, names, of, terms, k, found, speaks, agg, x, t, draft, conditions,
-                aggs[0].formal(), m, set, rows,
+                w,
+                names,
+                of,
+                terms,
+                k,
+                found,
+                speaks,
+                agg,
+                x,
+                t,
+                draft,
+                conditions,
+                aggs[0].formal(),
+                m,
+                set,
+                rows,
             );
         }
         assert(all_set(w, set, Seq::empty()));
         lemma_number(
-            w, names, of, terms, k, found, speaks, agg, x, t, draft, conditions, aggs[0].formal(),
-            m, set, Seq::empty(),
+            w,
+            names,
+            of,
+            terms,
+            k,
+            found,
+            speaks,
+            agg,
+            x,
+            t,
+            draft,
+            conditions,
+            aggs[0].formal(),
+            m,
+            set,
+            Seq::empty(),
         );
         assert forall|rows: Tuples, members: Seq<int>, row: Record|
             all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
@@ -874,8 +949,13 @@ pub proof fn lemma_drafted_sure(
         if agg.gives is Sum {
             lemma_passes_on(w, set, seq![m], name);
             assert forall|rows: Tuples, members: Seq<int>, v: Value|
-                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies !(
-            one(v) is Str) by {
+                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+                    w,
+                    m,
+                    rows,
+                    members,
+                    v,
+                ) implies !(one(v) is Str) by {
                 assert(number_says(w, s, k, found, agg, x, rows, members, v));
                 reveal(number_says);
             }
@@ -897,11 +977,7 @@ pub open spec fn chooses(term: Term, text: Text, column: Text, none_is_nan: bool
             w,
             term,
             here,
-            shown_or_text(
-                one(cell(here.row, text)),
-                one(cell(here.row, column)),
-                none_is_nan,
-            ),
+            shown_or_text(one(cell(here.row, text)), one(cell(here.row, column)), none_is_nan),
         )
 }
 
@@ -1023,8 +1099,13 @@ pub proof fn lemma_drafted_unsure(
             &&& ms[0].estimate is None
             &&& passes_on(w, set, ms, Some(term), name)
             &&& forall|rows: Tuples, members: Seq<int>, v: Value|
-                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
-                one(v) is Str)
+                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+                    w,
+                    ms[0],
+                    rows,
+                    members,
+                    v,
+                ) ==> !(one(v) is Str)
         }
     } by {
         let s = hunted(ground(w), of);
@@ -1053,22 +1134,80 @@ pub proof fn lemma_drafted_unsure(
                     ==> v is Int && v->Int_0 >= 0 && (v->Int_0 > 0 <==> told(rows, members))
         } by {
             lemma_number(
-                w, names, of, terms, k, found, speaks, agg, x, t, draft, conditions,
-                aggs[0].formal(), number, set, rows,
+                w,
+                names,
+                of,
+                terms,
+                k,
+                found,
+                speaks,
+                agg,
+                x,
+                t,
+                draft,
+                conditions,
+                aggs[0].formal(),
+                number,
+                set,
+                rows,
             );
             lemma_texts(
-                w, names, of, terms, k, found, agg.when@, x, computed, text, p, count, again,
-                aggs[1].formal(), texts, set, rows,
+                w,
+                names,
+                of,
+                terms,
+                k,
+                found,
+                agg.when@,
+                x,
+                computed,
+                text,
+                p,
+                count,
+                again,
+                aggs[1].formal(),
+                texts,
+                set,
+                rows,
             );
         }
         assert(all_set(w, set, Seq::empty()));
         lemma_number(
-            w, names, of, terms, k, found, speaks, agg, x, t, draft, conditions, aggs[0].formal(),
-            number, set, Seq::empty(),
+            w,
+            names,
+            of,
+            terms,
+            k,
+            found,
+            speaks,
+            agg,
+            x,
+            t,
+            draft,
+            conditions,
+            aggs[0].formal(),
+            number,
+            set,
+            Seq::empty(),
         );
         lemma_texts(
-            w, names, of, terms, k, found, agg.when@, x, computed, text, p, count, again,
-            aggs[1].formal(), texts, set, Seq::empty(),
+            w,
+            names,
+            of,
+            terms,
+            k,
+            found,
+            agg.when@,
+            x,
+            computed,
+            text,
+            p,
+            count,
+            again,
+            aggs[1].formal(),
+            texts,
+            set,
+            Seq::empty(),
         );
         let named = aggs_named(ms);
         assert(named.len() == 2 && named[0] == name && named[1] == count);
@@ -1119,8 +1258,13 @@ pub proof fn lemma_drafted_unsure(
                 assert(passed(w, Some(term), name, b, none));
             }
             assert forall|rows: Tuples, members: Seq<int>, v: Value|
-                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) implies !(
-            one(v) is Str) by {
+                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+                    w,
+                    ms[0],
+                    rows,
+                    members,
+                    v,
+                ) implies !(one(v) is Str) by {
                 assert(number_says(w, s, k, found, agg, x, rows, members, v));
                 reveal(number_says);
             }
@@ -1199,8 +1343,11 @@ proof fn lemma_part_computed(names: Names, of: Hunting, terms: Seq<Term>, value:
         says_written(names, of, terms, value),
 {
     assert forall|w: World, here: Scope, found: Seq<Value>|
-        carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found)
-            implies #[trigger] worth(
+        carries(w, names) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] worth(
         w,
         value,
         here,
@@ -1225,8 +1372,11 @@ proof fn lemma_part_kept(names: Names, of: Hunting, terms: Seq<Term>, value: Ter
         says_written(names, of, terms, value),
 {
     assert forall|w: World, here: Scope, found: Seq<Value>|
-        carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found)
-            implies #[trigger] worth(
+        carries(w, names) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] worth(
         w,
         value,
         here,
@@ -1322,8 +1472,9 @@ proof fn lemma_conditioned(
         conditioned(names_of(me), hunting(me), terms, again, when),
 {
     assert forall|w: World, found: Seq<Value>, i: int, here: Scope|
-        carries(w, names_of(me)) && found_at(w, terms, found) && 0 <= i < again.len() && plain(here)
-            implies #[trigger] true_when_of(w, again[i], here, found, hunting(me), when[i]) by {
+        carries(w, names_of(me)) && found_at(w, terms, found) && 0 <= i < again.len() && plain(
+            here,
+        ) implies #[trigger] true_when_of(w, again[i], here, found, hunting(me), when[i]) by {
         assert(super::flows::meets(me, terms, conditions[i], when[i], false));
         assert(again[i].formal() == conditions[i].formal());
         assert(true_when(
@@ -1360,8 +1511,10 @@ pub(in crate::s1ql) proof fn lemma_pushes_rows(
     assert(tail =~= seq![after.last()]);
     lemma_conditioned(me, terms, conditions, conditions, agg.when@);
     assert forall|w: World, found: Seq<Value>, m: means::Aggregate|
-        carries(w, names) && found_at(w, terms, found) && says_aggregate(tail[0].formal(), m)
-            implies #[trigger] one_says(
+        carries(w, names) && found_at(w, terms, found) && says_aggregate(
+            tail[0].formal(),
+            m,
+        ) implies #[trigger] one_says(
         w,
         hunted(ground(w), of),
         k,
@@ -1373,7 +1526,16 @@ pub(in crate::s1ql) proof fn lemma_pushes_rows(
         agg.column@,
     ) by {
         super::agg_numbers_told::lemma_one_count(
-            w, names, of, terms, k, found, agg, conditions, tail[0].formal(), m,
+            w,
+            names,
+            of,
+            terms,
+            k,
+            found,
+            agg,
+            conditions,
+            tail[0].formal(),
+            m,
         );
     }
     super::agg_numbers_told::lemma_draft_exact(
@@ -1416,8 +1578,10 @@ pub(in crate::s1ql) proof fn lemma_pushes_any(
     assert(tells_part(names, of, terms, t, x, false));
     super::agg_numbers_told::lemma_fed(names, of, terms, set, t, t, x, false, n);
     assert forall|w: World, found: Seq<Value>, m: means::Aggregate|
-        carries(w, names) && found_at(w, terms, found) && says_aggregate(tail[0].formal(), m)
-            implies #[trigger] one_says(
+        carries(w, names) && found_at(w, terms, found) && says_aggregate(
+            tail[0].formal(),
+            m,
+        ) implies #[trigger] one_says(
         w,
         hunted(ground(w), of),
         k,
@@ -1429,7 +1593,20 @@ pub(in crate::s1ql) proof fn lemma_pushes_any(
         agg.column@,
     ) by {
         super::agg_numbers_told::lemma_one_any(
-            w, names, of, terms, k, found, agg, x, conditions, tail[0].formal(), m, set, t, None,
+            w,
+            names,
+            of,
+            terms,
+            k,
+            found,
+            agg,
+            x,
+            conditions,
+            tail[0].formal(),
+            m,
+            set,
+            t,
+            None,
             agg.column@,
         );
     }
@@ -1514,7 +1691,20 @@ pub(in crate::s1ql) proof fn lemma_pushes_reckoned(
             }
         }
         lemma_drafted_sure(
-            names, of, terms, k, speaks, agg, n, x, t, draft, conditions, set, tail, r,
+            names,
+            of,
+            terms,
+            k,
+            speaks,
+            agg,
+            n,
+            x,
+            t,
+            draft,
+            conditions,
+            set,
+            tail,
+            r,
         );
     } else {
         assert(after.take(before.len() as int) =~= before) by {
@@ -1544,7 +1734,22 @@ pub(in crate::s1ql) proof fn lemma_pushes_reckoned(
             super::grouped_told::lemma_beside_column(n, other, nth_name("$text"@, n));
         }
         lemma_drafted_unsure(
-            names, of, terms, k, speaks, agg, n, x, t, text, p, draft, conditions, again, set, tail,
+            names,
+            of,
+            terms,
+            k,
+            speaks,
+            agg,
+            n,
+            x,
+            t,
+            text,
+            p,
+            draft,
+            conditions,
+            again,
+            set,
+            tail,
             r->0,
         );
     }

@@ -21,14 +21,14 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, key, one, value_at};
 use vstd::prelude::*;
 
+use super::Making;
 use super::flows::{
-    Hunting, Knows, carries, each_reads_written, flow_of, found_at, hunted, hunting, names_of, nth_name, plain,
-    reads_written, starts,
+    Hunting, Knows, carries, each_reads_written, flow_of, found_at, hunted, hunting, names_of,
+    nth_name, plain, reads_written, starts,
 };
 use super::meaning::groups::{allowed, gives, is_column, is_key, is_set_after, meets, nan};
 use super::meaning::rows::{set_names, widened};
 use super::meaning::{Flow, Hunted, on};
-use super::Making;
 use crate::form::{Aggregate, Predicate, Term, Value as _};
 use crate::made::nodes::says_aggregate;
 use crate::made::says_term;
@@ -486,8 +486,13 @@ pub open spec fn drafted(
                 &&& ms[0].estimate is None
                 &&& passes_on(w, set, ms, term, agg.column@)
                 &&& forall|rows: Tuples, members: Seq<int>, v: Value|
-                    all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
-                    one(v) is Str) && (agg.gives is Count ==> !(v is Missing))
+                    all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+                        w,
+                        ms[0],
+                        rows,
+                        members,
+                        v,
+                    ) ==> !(one(v) is Str) && (agg.gives is Count ==> !(v is Missing))
             }
         }
 }

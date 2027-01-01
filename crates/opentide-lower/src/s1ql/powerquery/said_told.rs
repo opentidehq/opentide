@@ -60,7 +60,9 @@ proof fn lemma_same_filter(of: Seq<int>, f: spec_fn(int) -> bool, g: spec_fn(int
     reveal(Seq::filter);
     if of.len() > 0 {
         let front = of.drop_last();
-        assert forall|k: int| 0 <= k < front.len() implies f(#[trigger] front[k]) == g(front[k]) by {
+        assert forall|k: int| 0 <= k < front.len() implies f(#[trigger] front[k]) == g(
+            front[k],
+        ) by {
             assert(front[k] == of[k]);
         }
         lemma_same_filter(front, f, g);
@@ -88,11 +90,7 @@ pub proof fn lemma_read(
             &&& read_rows(s, when, found, f, members) == read
             &&& forall|j: int| 0 <= j < read.len() ==> 0 <= #[trigger] read[j] < rows.len()
             &&& copied_at(s, found, f, read, x) == values_read(rows, read, copied(s, found, x))
-            &&& computed_at(s, found, f, read, x) == values_read(
-                rows,
-                read,
-                reckoned(s, found, x),
-            )
+            &&& computed_at(s, found, f, read, x) == values_read(rows, read, reckoned(s, found, x))
         }),
 {
     let f = flow_of(s, k, rows);
@@ -163,10 +161,8 @@ pub proof fn lemma_said_listed(
     }
     assert forall|rows: Tuples, members: Seq<int>, row: Record| #[trigger]
         read_off(w, set, ms, rows, members, row) implies exists|v: Value| #[trigger]
-        super::group_told::becomes(w, None, of.column@, row, v) && (allowed(
-            flow_of(s, k, rows),
-            of,
-        ) ==> gives(
+        super::group_told::becomes(w, None, of.column@, row, v) && (allowed(flow_of(s, k, rows), of)
+            ==> gives(
             s,
             of.gives,
             found,
@@ -180,8 +176,10 @@ pub proof fn lemma_said_listed(
         lemma_read(s, k, of.when@, found, rows, members, x);
         let read = values_read(rows, rows_read(rows, members, only), val);
         let (turn, exact) = choose|turn: Seq<int>, exact: Value| #[trigger]
-            said_in(w.env, m, read, turn, exact) && (v == exact || (m.estimate is Some
-                && exists|site: Site| #[trigger] (w.env.estimates)(site, exact) == v));
+            said_in(w.env, m, read, turn, exact) && (v == exact || (m.estimate is Some && exists|
+                site: Site,
+            | #[trigger]
+                (w.env.estimates)(site, exact) == v));
         super::groups_told::lemma_list(w.env, m, read, turn, most);
         assert(list_of(read, distinct, most, v));
         assert(super::group_told::becomes(w, None, of.column@, row, v));
@@ -190,9 +188,13 @@ pub proof fn lemma_said_listed(
 
 // ---- `any_true` and `all_true`
 /// Whether a count of the rows that meet an expression, or of those that do not, is what is asked.
-pub open spec fn counting(s: Hunted, of: hunt::Agg, found: Seq<Value>, x: Part, all: bool) -> spec_fn(
-    Record,
-) -> bool {
+pub open spec fn counting(
+    s: Hunted,
+    of: hunt::Agg,
+    found: Seq<Value>,
+    x: Part,
+    all: bool,
+) -> spec_fn(Record) -> bool {
     |row: Record| meets(s, of.when@, found, row) && holds(on(s, row, found), x, false) != all
 }
 
@@ -268,8 +270,10 @@ pub proof fn lemma_said_counted(
         let counted = rows_read(rows, members, only);
         let read = values_read(rows, counted, val);
         let (turn, exact) = choose|turn: Seq<int>, exact: Value| #[trigger]
-            said_in(w.env, m, read, turn, exact) && (n == exact || (m.estimate is Some
-                && exists|site: Site| #[trigger] (w.env.estimates)(site, exact) == n));
+            said_in(w.env, m, read, turn, exact) && (n == exact || (m.estimate is Some && exists|
+                site: Site,
+            | #[trigger]
+                (w.env.estimates)(site, exact) == n));
         let c = counted.len();
         assert(n == Value::Int(c as int));
         let v = Value::Bool(said_of_count(all, c));
@@ -505,7 +509,9 @@ pub proof fn lemma_said_end(
         rows,
     ) by {
         assert forall|members: Seq<int>, turn: Site, here: Scope|
-            are_rows(members, rows.len()) && plain(here) implies #[trigger] opentide_semantics::aggregate::aggregate(
+            are_rows(members, rows.len()) && plain(
+                here,
+            ) implies #[trigger] opentide_semantics::aggregate::aggregate(
             w.env,
             opentide_semantics::meaning::agg(w, m),
             rows,
@@ -518,10 +524,8 @@ pub proof fn lemma_said_end(
     }
     assert forall|rows: Tuples, members: Seq<int>, row: Record| #[trigger]
         read_off(w, set, ms, rows, members, row) implies exists|v: Value| #[trigger]
-        super::group_told::becomes(w, None, of.column@, row, v) && (allowed(
-            flow_of(s, k, rows),
-            of,
-        ) ==> gives(
+        super::group_told::becomes(w, None, of.column@, row, v) && (allowed(flow_of(s, k, rows), of)
+            ==> gives(
             s,
             of.gives,
             found,
@@ -533,19 +537,7 @@ pub proof fn lemma_said_end(
         assert(gave(w, ms[0], rows, members, value_at(row, ms[0].name)));
         let (turn, here) = choose|turn: Site, here: Scope| #[trigger]
             gave_at(w, ms[0], rows, members, turn, here, v);
-        let order = lemma_picked(
-            w,
-            m,
-            keys,
-            rows,
-            members,
-            turn,
-            here,
-            val,
-            only,
-            spot,
-            any_row(),
-        );
+        let order = lemma_picked(w, m, keys, rows, members, turn, here, val, only, spot, any_row());
         lemma_read(s, k, of.when@, found, rows, members, x);
         let read_at = rows_read(rows, members, only);
         let read = values_read(rows, read_at, val);
@@ -562,6 +554,114 @@ pub proof fn lemma_said_end(
     }
 }
 
+/// Whether the row at one place stands before that at another.
+spec fn stood_before(ways: Seq<(Dir, Place)>, ranks: Seq<Seq<Value>>, a: int, b: int) -> bool {
+    precedes(ways, ranks[a], ranks[b])
+}
+
+/// No row stands before itself.
+proof fn lemma_not_before(ways: Seq<(Dir, Place)>, ranks: Seq<Seq<Value>>, i: int)
+    ensures
+        !stood_before(ways, ranks, i, i),
+{
+    lemma_stands_order(ways, keys_of(ranks[i]), keys_of(ranks[i]), keys_of(ranks[i]));
+}
+
+/// The first of the values that count, in an order of their rows.
+proof fn lemma_least(
+    ways: Seq<(Dir, Place)>,
+    ranks: Seq<Seq<Value>>,
+    read: Seq<Value>,
+    order: Seq<int>,
+    count: spec_fn(Value) -> bool,
+    some: int,
+) -> (i: int)
+    requires
+        is_order(order, read.len()),
+        forall|a: int, b: int|
+            0 <= a < b < order.len() ==> !#[trigger] stood_before(ways, ranks, order[b], order[a]),
+        0 <= some < read.len(),
+        count(read[some]),
+    ensures
+        0 <= i < read.len(),
+        count(read[i]),
+        in_this_turn(read, order).filter(count).len() > 0,
+        in_this_turn(read, order).filter(count)[0] == read[i],
+        forall|j: int|
+            0 <= j < read.len() && count(#[trigger] read[j]) ==> !stood_before(ways, ranks, j, i),
+{
+    hide(stood_before);
+    let before = |a: int, b: int| stood_before(ways, ranks, a, b);
+    assert forall|i: int| !#[trigger] before(i, i) by {
+        lemma_not_before(ways, ranks, i);
+    }
+    let i = super::groups_told::lemma_first_counting(read, order, count, before);
+    assert forall|j: int| 0 <= j < read.len() && count(#[trigger] read[j]) implies !stood_before(
+        ways,
+        ranks,
+        j,
+        i,
+    ) by {
+        assert(!before(j, i));
+    }
+    i
+}
+
+/// The last of them.
+proof fn lemma_greatest(
+    ways: Seq<(Dir, Place)>,
+    ranks: Seq<Seq<Value>>,
+    read: Seq<Value>,
+    order: Seq<int>,
+    count: spec_fn(Value) -> bool,
+    some: int,
+) -> (i: int)
+    requires
+        is_order(order, read.len()),
+        forall|a: int, b: int|
+            0 <= a < b < order.len() ==> !#[trigger] stood_before(ways, ranks, order[b], order[a]),
+        0 <= some < read.len(),
+        count(read[some]),
+    ensures
+        0 <= i < read.len(),
+        count(read[i]),
+        in_this_turn(read, order).filter(count).len() > 0,
+        in_this_turn(read, order).filter(count).last() == read[i],
+        forall|j: int|
+            0 <= j < read.len() && count(#[trigger] read[j]) ==> !stood_before(ways, ranks, i, j),
+{
+    hide(stood_before);
+    let every = in_this_turn(read, order);
+    crate::told::lemma_is_order(order, read.len());
+    assert(every.filter(count).len() > 0) by {
+        assert(order.contains(some));
+        let b = choose|b: int| 0 <= b < order.len() && order[b] == some;
+        assert(every[b] == read[some]);
+        every.lemma_filter_contains(count, b);
+    }
+    let at = lemma_last_of(every, count);
+    let i = order[at];
+    assert forall|j: int| 0 <= j < read.len() && count(#[trigger] read[j]) implies !stood_before(
+        ways,
+        ranks,
+        i,
+        j,
+    ) by {
+        assert(order.contains(j));
+        let b = choose|b: int| 0 <= b < order.len() && order[b] == j;
+        assert(every[b] == read[j]);
+        assert(count(every[b]));
+        assert(b <= at);
+        if b < at {
+            assert(!stood_before(ways, ranks, order[at], order[b]));
+        } else {
+            lemma_not_before(ways, ranks, i);
+        }
+    }
+    i
+}
+
+/// What an aggregate that takes an end of the rows gives is that end.
 proof fn lemma_ended(
     s: Hunted,
     ways: Seq<(Dir, Place)>,
@@ -620,67 +720,21 @@ proof fn lemma_ended(
     } else {
         from.last()
     });
-    let rank = |i: int| keys_of(ranks[i]);
-    let stood = |a: int, b: int| stands(ways, rank(a), rank(b), ways.len());
-    assert forall|a: int, b: int| 0 <= a < b < order.len() implies !(#[trigger] stood(
-        order[b],
-        order[a],
-    ) is Before) by {
-        assert(0 <= order[a] < read_at.len() && 0 <= order[b] < read_at.len());
-    }
-    assert forall|a: int| #[trigger] stood(a, a) is Tied by {
-        lemma_stands_order(ways, rank(a), rank(a), rank(a));
-    }
-    assert forall|i: int, j: int|
-        0 <= i < read_at.len() && 0 <= j < read_at.len() implies (#[trigger] precedes(
-        ways,
-        ranks[j],
-        ranks[i],
-    ) <==> stood(j, i) is Before) by {}
     if exists|i: int| 0 <= i < read.len() && counts(s, #[trigger] read[i]) {
         let some = choose|i: int| 0 <= i < read.len() && counts(s, #[trigger] read[i]);
-        let i = if !last {
-            let before = |a: int, b: int| a != b && stood(a, b) is Before;
-            assert forall|a: int, b: int| 0 <= a < b < order.len() implies !#[trigger] before(
-                order[b],
-                order[a],
-            ) by {
-                assert(!(stood(order[b], order[a]) is Before));
-            }
-            assert(count(read[some]));
-            let i = super::groups_told::lemma_first_counting(read, order, count, before);
-            assert forall|j: int| 0 <= j < read.len() && counts(s, #[trigger] read[j]) implies !(
-            stood(j, i) is Before) by {
-                assert(count(read[j]));
-                assert(!before(j, i));
-                assert(stood(i, i) is Tied);
-            }
-            i
+        assert(count(read[some]));
+        assert forall|a: int, b: int| 0 <= a < b < order.len() implies !#[trigger] stood_before(
+            ways,
+            ranks,
+            order[b],
+            order[a],
+        ) by {
+            assert(0 <= order[a] < read_at.len() && 0 <= order[b] < read_at.len());
+        }
+        let i = if last {
+            lemma_greatest(ways, ranks, read, order, count, some)
         } else {
-            assert(every.filter(count).len() > 0) by {
-                crate::told::lemma_is_order(order, read.len());
-                assert(order.contains(some));
-                let b = choose|b: int| 0 <= b < order.len() && order[b] == some;
-                assert(every[b] == read[some]);
-                every.lemma_filter_contains(count, b);
-            }
-            let at = lemma_last_of(every, count);
-            let i = order[at];
-            assert forall|j: int| 0 <= j < read.len() && counts(s, #[trigger] read[j]) implies !(
-            stood(i, j) is Before) by {
-                crate::told::lemma_is_order(order, read.len());
-                assert(order.contains(j));
-                let b = choose|b: int| 0 <= b < order.len() && order[b] == j;
-                assert(every[b] == read[j]);
-                assert(count(every[b]));
-                assert(b <= at);
-                if b < at {
-                    assert(!(stood(order[at], order[b]) is Before));
-                } else {
-                    assert(stood(i, i) is Tied);
-                }
-            }
-            i
+            lemma_least(ways, ranks, read, order, count, some)
         };
         assert(0 <= i < read.len() && counts(s, read[i]) && v == read[i]);
         assert forall|j: int| 0 <= j < read.len() && counts(s, #[trigger] read[j]) implies !(
@@ -689,11 +743,7 @@ proof fn lemma_ended(
         } else {
             precedes(ways, ranks[j], ranks[i])
         }) by {
-            if last {
-                assert(!(stood(i, j) is Before));
-            } else {
-                assert(!(stood(j, i) is Before));
-            }
+            assert(count(read[j]));
         }
     } else {
         assert(every.filter(count).len() == 0) by {

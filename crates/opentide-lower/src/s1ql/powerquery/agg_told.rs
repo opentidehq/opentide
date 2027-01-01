@@ -167,7 +167,12 @@ pub proof fn lemma_gave(
             let c = m.condition->Some_0;
             assert forall|there: Scope|
                 #![trigger within(there, at)]
-                within(there, at) && good(there.row) implies tells(w, c, there, only(there.row)) by {
+                within(there, at) && good(there.row) implies tells(
+                w,
+                c,
+                there,
+                only(there.row),
+            ) by {
                 assert(plain(there));
             }
         }

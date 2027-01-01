@@ -7,12 +7,6 @@ mod agg_numbers_told;
 #[cfg(verus_keep_ghost)]
 mod agg_picked_told;
 #[cfg(verus_keep_ghost)]
-mod distinct_told;
-#[cfg(verus_keep_ghost)]
-mod draft_told;
-#[cfg(verus_keep_ghost)]
-mod ends_told;
-#[cfg(verus_keep_ghost)]
 mod agg_told;
 #[cfg(verus_keep_ghost)]
 mod boxed_told;
@@ -21,6 +15,12 @@ mod by_told;
 #[cfg(verus_keep_ghost)]
 mod capture_told;
 mod combine;
+#[cfg(verus_keep_ghost)]
+mod distinct_told;
+#[cfg(verus_keep_ghost)]
+mod draft_told;
+#[cfg(verus_keep_ghost)]
+mod ends_told;
 #[cfg(verus_keep_ghost)]
 mod flows;
 #[cfg(verus_keep_ghost)]
@@ -60,14 +60,14 @@ mod picked_told;
 mod rows;
 #[cfg(verus_keep_ghost)]
 mod rows_told;
-#[cfg(test)]
-mod tests;
 #[cfg(verus_keep_ghost)]
 mod said_told;
 #[cfg(verus_keep_ghost)]
-mod top_told;
-#[cfg(verus_keep_ghost)]
 mod scored_told;
+#[cfg(test)]
+mod tests;
+#[cfg(verus_keep_ghost)]
+mod top_told;
 #[cfg(verus_keep_ghost)]
 mod union_told;
 #[cfg(verus_keep_ghost)]

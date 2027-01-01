@@ -21,8 +21,8 @@ use super::flows::{
 use super::group_told::{
     agg_read, aggs_named, aggs_say, all_groups, all_set, always_gives, becomes, drafted,
     fit_together, gave, group_holds, group_read, grouped_at, grouped_so, has_group, has_named,
-    has_set, is_kept, keys_read, lemma_group_parts, node_gave, own_column, parts_of, past_most, read_off, read_rows,
-    rows_of, same_keys, says_agg, says_written, sets_values,
+    has_set, is_kept, keys_read, lemma_group_parts, node_gave, own_column, parts_of, past_most,
+    read_off, read_rows, rows_of, same_keys, says_agg, says_written, sets_values,
 };
 use super::meaning::groups::{
     allowed, computed_at, copied_at, covered, every_group, gives, group_rank, group_ways, grouped,
@@ -227,10 +227,8 @@ pub proof fn lemma_one_more_draft(
                     assert(values1.take(values.len() as int)[i] == values1[i]);
                 }
             }
-            assert(aggs1.subrange(r.aat[a], r.aat[a + 1]) =~= aggs.subrange(
-                d.aat[a],
-                d.aat[a + 1],
-            )) by {
+            assert(aggs1.subrange(r.aat[a], r.aat[a + 1]) =~= aggs.subrange(d.aat[a], d.aat[a + 1]))
+                by {
                 assert forall|i: int| 0 <= i < aggs.len() implies aggs1[i] == aggs[i] by {
                     assert(aggs1.take(aggs.len() as int)[i] == aggs1[i]);
                 }
@@ -353,7 +351,8 @@ pub proof fn lemma_group_names(group: Group)
     let parts = parts_of(group);
     let (nb, na) = (group.by@.len() as int, group.aggs@.len() as int);
     assert forall|b: int| 0 <= b < nb implies #[trigger] parts[b] == group.by@[b].name@ by {}
-    assert forall|a: int| 0 <= a < na implies #[trigger] parts[nb + a] == group.aggs@[a].column@ by {}
+    assert forall|a: int| 0 <= a < na implies #[trigger] parts[nb + a]
+        == group.aggs@[a].column@ by {}
     assert forall|k: int| 0 <= k < group.after@.len() implies #[trigger] parts[nb + na + k]
         == group.after@[k].name@ by {}
     assert forall|b: int, c: int| 0 <= b < c < nb implies (#[trigger] group.by@[b]).name@ != (
@@ -368,8 +367,8 @@ pub proof fn lemma_group_names(group: Group)
     #[trigger] group.aggs@[c]).column@ by {
         assert(parts[nb + a] != parts[nb + c]);
     }
-    assert forall|b: int, a: int| 0 <= b < nb && 0 <= a < na implies (
-    #[trigger] group.by@[b]).name@ != (#[trigger] group.aggs@[a]).column@ by {
+    assert forall|b: int, a: int| 0 <= b < nb && 0 <= a < na implies (#[trigger] group.by@[b]).name@
+        != (#[trigger] group.aggs@[a]).column@ by {
         assert(parts[b] != parts[nb + a]);
     }
     assert forall|k: int, a: int| 0 <= k < group.after@.len() && 0 <= a < na implies (
@@ -526,7 +525,20 @@ pub proof fn lemma_fit(
             rows,
         ) by {
             let a = lemma_owner(d.aat, group.aggs@.len(), aggs.len(), i);
-            let (sub, some) = lemma_part(names, of, terms, k, group, values, aggs, made, d, w, ms, a);
+            let (sub, some) = lemma_part(
+                names,
+                of,
+                terms,
+                k,
+                group,
+                values,
+                aggs,
+                made,
+                d,
+                w,
+                ms,
+                a,
+            );
             lemma_part_set(w, values, rows, d, group.aggs@.len(), a);
             assert(says_agg(
                 w,
@@ -538,7 +550,21 @@ pub proof fn lemma_fit(
                 some,
                 d.terms_of[a],
             )) by {
-                lemma_drafted_at(names, of, terms, k, group, values, aggs, made, d, w, found, ms, a);
+                lemma_drafted_at(
+                    names,
+                    of,
+                    terms,
+                    k,
+                    group,
+                    values,
+                    aggs,
+                    made,
+                    d,
+                    w,
+                    found,
+                    ms,
+                    a,
+                );
             }
             assert(some[i - d.aat[a]] == ms[i]);
             assert(always_gives(w, some[i - d.aat[a]], rows));
@@ -779,7 +805,20 @@ proof fn lemma_names_apart(
             let y = j - by.len();
             let b = lemma_owner(d.aat, group.aggs@.len(), aggs.len(), y);
             lemma_drafted_at(names, of, terms, k, group, values, aggs, made, d, w, found, ms, b);
-            let (_, some_b) = lemma_part(names, of, terms, k, group, values, aggs, made, d, w, ms, b);
+            let (_, some_b) = lemma_part(
+                names,
+                of,
+                terms,
+                k,
+                group,
+                values,
+                aggs,
+                made,
+                d,
+                w,
+                ms,
+                b,
+            );
             assert(some_b[y - d.aat[b]] == ms[y]);
             assert(own_column(b as nat, group.aggs@[b].column@, some_b[y - d.aat[b]].name));
             if i < by.len() {
@@ -792,7 +831,21 @@ proof fn lemma_names_apart(
             } else {
                 let x = i - by.len();
                 let a = lemma_owner(d.aat, group.aggs@.len(), aggs.len(), x);
-                lemma_drafted_at(names, of, terms, k, group, values, aggs, made, d, w, found, ms, a);
+                lemma_drafted_at(
+                    names,
+                    of,
+                    terms,
+                    k,
+                    group,
+                    values,
+                    aggs,
+                    made,
+                    d,
+                    w,
+                    found,
+                    ms,
+                    a,
+                );
                 let (_, some_a) = lemma_part(
                     names,
                     of,
@@ -936,15 +989,15 @@ pub proof fn lemma_with_rows(
         ),
 {
     if set.len() == 0 {
-        assert forall|t: Tuple| #[trigger]
-            over(t.row, values_set(set, values(t.row))) == t.row by {
+        assert forall|t: Tuple| #[trigger] over(t.row, values_set(set, values(t.row))) == t.row by {
             assert(values_set(set, values(t.row)) =~= Seq::empty());
         }
         assert(set_rows(rows, set, values) =~= rows);
     } else {
         let built = p->Map_set;
         assert forall|there: Scope, i: int|
-            within(there, at) && good(there.row) && 0 <= i < built.len() implies #[trigger] term_gives(
+            within(there, at) && good(there.row) && 0 <= i
+                < built.len() implies #[trigger] term_gives(
             w,
             built[i].1,
             there,
@@ -999,8 +1052,9 @@ pub proof fn lemma_set_over(row: Record, set: Seq<(String, Term)>, values: Seq<V
         name,
     ) == values[i] by {
         assert(added[i].0 == name);
-        assert forall|j: int| 0 <= j < added.len() && (#[trigger] added[j]).0 == name implies
-            added[j].1 == values[i] by {
+        assert forall|j: int|
+            0 <= j < added.len() && (#[trigger] added[j]).0 == name implies added[j].1
+            == values[i] by {
             if j < i {
                 assert(set[j].0@ != set[i].0@);
             } else if i < j {
@@ -1035,11 +1089,12 @@ pub proof fn lemma_without_ours(row: Record)
 {
     let keep = |c: (Text, Value)| !is_ours(c.0);
     let less = without_ours(row);
-    assert forall|name: Text| #[trigger] value_at(less, name) == if is_ours(name) {
-        Value::Missing
-    } else {
-        value_at(row, name)
-    } by {
+    assert forall|name: Text| #[trigger]
+        value_at(less, name) == if is_ours(name) {
+            Value::Missing
+        } else {
+            value_at(row, name)
+        } by {
         lemma_left(row, keep, name);
         if !has_name(less, name) {
             lemma_not_held(less, name);
@@ -1329,7 +1384,10 @@ pub proof fn lemma_groups_are(
         }
         if has_group(read, mid, reps, i) {
             let j = choose|j: int|
-                0 <= j < reps.len() && same_keys(read(mid[i].row), read(mid[#[trigger] reps[j]].row));
+                0 <= j < reps.len() && same_keys(
+                    read(mid[i].row),
+                    read(mid[#[trigger] reps[j]].row),
+                );
             assert(together(s, by, found, wide, i, reps[j]));
         }
     }
@@ -1547,14 +1605,7 @@ pub proof fn lemma_members(
 
 // ---- One row of the result
 /// A term that is read is worth one value on a row.
-pub proof fn lemma_one_worth(
-    w: World,
-    term: Term,
-    x: means::Term,
-    there: Scope,
-    a: Value,
-    b: Value,
-)
+pub proof fn lemma_one_worth(w: World, term: Term, x: means::Term, there: Scope, a: Value, b: Value)
     requires
         says_term(term.formal(), x),
         worth(w, term, there, a),
@@ -1609,8 +1660,10 @@ proof fn lemma_made_row(
             0 <= a < group.aggs@.len() && d.terms_of[a] is Some ==> first[d.spot[a]]
                 == #[trigger] comes(a),
         forall|a: int|
-            0 <= a < group.aggs@.len() && d.terms_of[a] is None ==> #[trigger] comes(a)
-                == value_at(row, group.aggs@[a].column@),
+            0 <= a < group.aggs@.len() && d.terms_of[a] is None ==> #[trigger] comes(a) == value_at(
+                row,
+                group.aggs@[a].column@,
+            ),
     ensures
         holds_made(group, row, over(row, values_set(made, first)), comes),
 {
@@ -1834,9 +1887,7 @@ proof fn lemma_inner(
                     assert(group.by@[b].name@ == name);
                 }
             }
-            lemma_no_column(
-                names, of, terms, k0, group, values, aggs, made, d, w, found, ms, name,
-            );
+            lemma_no_column(names, of, terms, k0, group, values, aggs, made, d, w, found, ms, name);
             assert(value_at(row, name) == Value::Missing);
         }
     }
@@ -1907,8 +1958,11 @@ proof fn lemma_outer(
         assert(group.after@[i].name@ != group.after@[j].name@);
     }
     assert forall|name: Text|
-        (forall|i: int| 0 <= i < after.len() ==> (#[trigger] after[i]).0@ != name) implies
-        #[trigger] value_at(full, name) == value_at(one_row, name) by {
+        (forall|i: int|
+            0 <= i < after.len() ==> (#[trigger] after[i]).0@ != name) implies #[trigger] value_at(
+        full,
+        name,
+    ) == value_at(one_row, name) by {
         lemma_set_over(one_row, after, then, name);
     }
     assert forall|i: int| 0 <= i < group.after@.len() implies value_at(
@@ -1936,10 +1990,10 @@ proof fn lemma_outer(
         assert(value_at(full, name) == value_at(one_row, name));
     }
     assert forall|name: Text|
-        seen(name) && !super::meaning::groups::is_named(group.names@, name) implies #[trigger] value_at(
-        full,
-        name,
-    ) is Missing by {
+        seen(name) && !super::meaning::groups::is_named(
+            group.names@,
+            name,
+        ) implies #[trigger] value_at(full, name) is Missing by {
         assert forall|x: int| 0 <= x < after.len() implies (#[trigger] after[x]).0@ != name by {
             assert(after[x].0@ == group.after@[x].name@);
             assert(has_named(group.names@, group.after@[x].name@));
@@ -2017,16 +2071,13 @@ pub proof fn lemma_grouped(
     d: Drafts,
 )
     requires
-        makes(node, from, names, terms, grouped_so(
-            of,
-            stage.windows@,
-            group.by@,
-            k0,
-            k,
-            values,
-            aggs,
-            most,
-        )),
+        makes(
+            node,
+            from,
+            names,
+            terms,
+            grouped_so(of, stage.windows@, group.by@, k0, k, values, aggs, most),
+        ),
         is_with(mapped, node, made),
         is_with(to, mapped, after),
         drafts(names, of, terms, k0, group, group.aggs@.len(), values, aggs, made, d),
@@ -2042,12 +2093,7 @@ pub proof fn lemma_grouped(
             None::<nat>
         },
     ensures
-        makes(to, from, names, terms, commands(
-            of,
-            stage,
-            k0,
-            after_knows(k, Does::Group(group)),
-        )),
+        makes(to, from, names, terms, commands(of, stage, k0, after_knows(k, Does::Group(group)))),
 {
     let so = grouped_so(of, stage.windows@, group.by@, k0, k, values, aggs, most);
     let does = commands(of, stage, k0, after_knows(k, Does::Group(group)));
@@ -2094,8 +2140,36 @@ pub proof fn lemma_grouped(
                     subs,
                 );
             lemma_one_command(
-                to, mapped, node, names, terms, of, stage, group, k0, k, values, aggs, most, made,
-                after, d, w, p, at, pm, atm, pg, atg, found, rows, nodes, mid, ms, reps, subs,
+                to,
+                mapped,
+                node,
+                names,
+                terms,
+                of,
+                stage,
+                group,
+                k0,
+                k,
+                values,
+                aggs,
+                most,
+                made,
+                after,
+                d,
+                w,
+                p,
+                at,
+                pm,
+                atm,
+                pg,
+                atg,
+                found,
+                rows,
+                nodes,
+                mid,
+                ms,
+                reps,
+                subs,
             );
         }
         assert(says_plan(from, q) && gives_table(w, q, here) == gives_table(w, q, here));
@@ -2616,23 +2690,89 @@ proof fn lemma_row(
     lemma_gave_group(w, set_names(group.by@), read, ms, most, mid, reps, subs, nodes, j);
     let here_value = |a: int| value_of(w, s, k0, group, found, d, mid, subs, nodes, a, j);
     lemma_row_values(
-        names, terms, of, group, k0, values, aggs, made, d, w, found, mid, subs, nodes, built,
-        atm, i, j, first, here_value,
+        names,
+        terms,
+        of,
+        group,
+        k0,
+        values,
+        aggs,
+        made,
+        d,
+        w,
+        found,
+        mid,
+        subs,
+        nodes,
+        built,
+        atm,
+        i,
+        j,
+        first,
+        here_value,
     );
     lemma_made_row(
-        names, of, terms, k0, group, values, aggs, made, d, w, found, ms, row, first, here_value,
+        names,
+        of,
+        terms,
+        k0,
+        group,
+        values,
+        aggs,
+        made,
+        d,
+        w,
+        found,
+        ms,
+        row,
+        first,
+        here_value,
     );
     lemma_inner(
-        w, names, of, terms, k0, k, group, values, aggs, made, d, found, mid, ms, subs[j], nodes,
-        reps[j], j, partial, row, one_row, here_value,
+        w,
+        names,
+        of,
+        terms,
+        k0,
+        k,
+        group,
+        values,
+        aggs,
+        made,
+        d,
+        found,
+        mid,
+        ms,
+        subs[j],
+        nodes,
+        reps[j],
+        j,
+        partial,
+        row,
+        one_row,
+        here_value,
     );
     lemma_made_elsewhere(group, row, one_row, here_value);
-    lemma_others_missing(
-        w, set_names(group.by@), read(mid[reps[j]].row), ms, mid, subs[j], row,
-    );
+    lemma_others_missing(w, set_names(group.by@), read(mid[reps[j]].row), ms, mid, subs[j], row);
     lemma_outer(
-        s, names, of, terms, group, after, found, wide, ms, row, one_row, full, w, k0, values,
-        aggs, made, d,
+        s,
+        names,
+        of,
+        terms,
+        group,
+        after,
+        found,
+        wide,
+        ms,
+        row,
+        one_row,
+        full,
+        w,
+        k0,
+        values,
+        aggs,
+        made,
+        d,
     );
 }
 
@@ -2758,12 +2898,31 @@ proof fn lemma_one_command(
         #[trigger] value_of(w, s, k0, group, found, d, mid, subs, nodes, a, j),
     ) by {
         lemma_comes_to(
-            names, of, terms, k0, group, values, aggs, made, d, w, found, most, mid, ms, reps,
-            subs, nodes, a, j,
+            names,
+            of,
+            terms,
+            k0,
+            group,
+            values,
+            aggs,
+            made,
+            d,
+            w,
+            found,
+            most,
+            mid,
+            ms,
+            reps,
+            subs,
+            nodes,
+            a,
+            j,
         );
     }
-    let good = |row: Record| exists|j: int| 0 <= j < nodes.len() && (#[trigger] nodes[j]).row == row;
-    let place = |row: Record| choose|j: int| 0 <= j < nodes.len() && (#[trigger] nodes[j]).row == row;
+    let good = |row: Record|
+        exists|j: int| 0 <= j < nodes.len() && (#[trigger] nodes[j]).row == row;
+    let place = |row: Record|
+        choose|j: int| 0 <= j < nodes.len() && (#[trigger] nodes[j]).row == row;
     let first = |row: Record|
         Seq::new(
             made.len(),
@@ -2825,7 +2984,18 @@ proof fn lemma_one_command(
     let flow = flow_of(s, after_knows(k, Does::Group(group)), out);
     let wide = flow_of(s, k, mid);
     lemma_groups_are(
-        w, s, group.by@, found, k, set_names(group.by@), ms, most, mid, reps, subs, nodes,
+        w,
+        s,
+        group.by@,
+        found,
+        k,
+        set_names(group.by@),
+        ms,
+        most,
+        mid,
+        reps,
+        subs,
+        nodes,
     );
     let partial = is_partial(s, group.by@, found, wide, reps);
     assert forall|j: int| 0 <= j < flow.rows.len() implies {
@@ -2859,8 +3029,33 @@ proof fn lemma_one_command(
             Seq::empty()
         };
         lemma_row(
-            names, terms, of, group, k0, k, values, aggs, most, made, after, d, w, found, mid, ms,
-            reps, subs, nodes, built, atm, i, j, partial, first(row), one_row, full,
+            names,
+            terms,
+            of,
+            group,
+            k0,
+            k,
+            values,
+            aggs,
+            most,
+            made,
+            after,
+            d,
+            w,
+            found,
+            mid,
+            ms,
+            reps,
+            subs,
+            nodes,
+            built,
+            atm,
+            i,
+            j,
+            partial,
+            first(row),
+            one_row,
+            full,
         );
         // What it stands by.
         let after_k = after_knows(k, Does::Group(group));

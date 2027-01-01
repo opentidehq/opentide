@@ -11,8 +11,7 @@ use opentide_semantics::keys::as_keys;
 use opentide_semantics::meaning::{World, table as gives_table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{
-    Record, Text, Value, holds as has_name, one, over, turned,
-    value_at, with,
+    Record, Text, Value, holds as has_name, one, over, turned, value_at, with,
 };
 use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
@@ -22,13 +21,14 @@ use super::flows::{
     Hunting, Knows, after_knows, carries, commands, flow_of, found_at, hunted, lemma_then, made_at,
     makes, orders, plain, rank_of, ways_of,
 };
+use super::grouped_told::{is_with, lemma_set_over, lemma_under, lemma_with_rows, set_rows};
 use super::meaning::groups::{
     covered, every_group, is_key, is_partial, may_be_nan, nan_place, one_of_each, ranking,
-    ranks_before, rows_of_ranking, score_rank, score_ways, scores, shown_key, together, top_is_box, top_names, top_row, topped,
+    ranks_before, rows_of_ranking, score_rank, score_ways, scores, shown_key, together, top_is_box,
+    top_names, top_row, topped,
 };
 use super::meaning::rows::{unusable, widened};
 use super::meaning::{Flow, Hunted, a_table, cell, is_box, keys_of, seen};
-use super::grouped_told::{is_with, lemma_set_over, lemma_under, lemma_with_rows, set_rows};
 use super::order_told::{firsts_as_they_are, takes_first, turned_so, values_set};
 use super::scored_told::lemma_top_names;
 use crate::form::{Agg, Aggregate, Frame, Order, Term, Value as _};
@@ -207,10 +207,7 @@ proof fn lemma_marked_row(
             row,
             values_set(
                 set,
-                Seq::new(
-                    set.len(),
-                    |i: int| nan_place(s, one(cell(row, of.score.column@))),
-                ),
+                Seq::new(set.len(), |i: int| nan_place(s, one(cell(row, of.score.column@)))),
             ),
         ),
     ensures
@@ -236,10 +233,8 @@ proof fn lemma_marked_row(
     }
     lemma_over(row, added, column);
     assert(value_at(full, column) == value_at(row, column));
-    assert forall|b: int| 0 <= b < of.by@.len() implies value_at(
-        full,
-        (#[trigger] of.by@[b]).name@,
-    ) == value_at(row, of.by@[b].name@) by {
+    assert forall|b: int| 0 <= b < of.by@.len() implies value_at(full, (#[trigger] of.by@[b]).name@)
+        == value_at(row, of.by@[b].name@) by {
         assert(of.by@[b].name@ != "$nan"@);
     }
     assert(!seen("$nan"@));
@@ -309,10 +304,7 @@ pub proof fn lemma_marked(
             let (wide, reps) = choose|wide: Flow, reps: Seq<int>| #[trigger]
                 has_scores(s, windows, top, found, before, wide, reps, all);
             let values = |row: Record|
-                Seq::new(
-                    set.len(),
-                    |i: int| nan_place(s, one(cell(row, top.score.column@))),
-                );
+                Seq::new(set.len(), |i: int| nan_place(s, one(cell(row, top.score.column@))));
             let good = |row: Record| true;
             assert forall|there: Scope, i: int|
                 plain(there) && good(there.row) && 0 <= i < set.len() implies #[trigger] worth(
@@ -324,9 +316,7 @@ pub proof fn lemma_marked(
                 assert(i == 0);
             }
             assert forall|i: int| 0 <= i < all.len() implies good(#[trigger] all[i].row) by {}
-            lemma_with_rows(
-                w, to, scores_of, set, p, at, under, down, values, good, all,
-            );
+            lemma_with_rows(w, to, scores_of, set, p, at, under, down, values, good, all);
             let out = set_rows(all, set, values);
             let partial = is_partial(s, top.by@, found, wide, reps);
             assert forall|j: int| 0 <= j < out.len() implies scored_row(
@@ -453,7 +443,8 @@ pub proof fn lemma_ranked(
             let values = |row: Record| rank_of(s, k, row);
             let good = |row: Record| true;
             assert forall|there: Scope, i: int|
-                within(there, at) && good(there.row) && 0 <= i < keys.len() implies #[trigger] gives(
+                within(there, at) && good(there.row) && 0 <= i
+                    < keys.len() implies #[trigger] gives(
                 w,
                 keys[i].by,
                 there,
@@ -538,7 +529,8 @@ proof fn lemma_two_turns(one: Seq<int>, two: Seq<int>, all: nat, some: nat) -> (
         assert(0 <= at(i) < all);
         assert(0 <= one[at(i)] < all);
     }
-    assert forall|i: int, j: int| 0 <= i < j < all implies #[trigger] turn[i] != #[trigger] turn[j] by {
+    assert forall|i: int, j: int| 0 <= i < j < all implies #[trigger] turn[i]
+        != #[trigger] turn[j] by {
         assert(0 <= at(i) < all && 0 <= at(j) < all);
         assert(at(i) != at(j)) by {
             if i < some {
@@ -745,8 +737,7 @@ proof fn lemma_top_row(
     }
     lemma_with(row, "rank"@, Value::Int(i + 1), column);
     assert(names[names.len() - 2] != names[names.len() - 1]);
-    assert forall|b: int| 0 <= b < of.by@.len() implies (#[trigger] of.by@[b]).name@
-        != "rank"@ by {
+    assert forall|b: int| 0 <= b < of.by@.len() implies (#[trigger] of.by@[b]).name@ != "rank"@ by {
         assert(names[b] == of.by@[b].name@);
         assert(names[b] != names[names.len() - 1]);
     }

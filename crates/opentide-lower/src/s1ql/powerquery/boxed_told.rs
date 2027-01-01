@@ -32,13 +32,7 @@ pub open spec fn boxed_value(w: World, of: Term, row: Record) -> Value {
 /// Whether a term has one value on each row, which nothing else is said of.
 pub open spec fn has_one(names: Names, of: Term) -> bool {
     forall|w: World, column: Text, row: Record|
-        carries(w, names) ==> #[trigger] becomes(
-            w,
-            Some(of),
-            column,
-            row,
-            boxed_value(w, of, row),
-        )
+        carries(w, names) ==> #[trigger] becomes(w, Some(of), column, row, boxed_value(w, of, row))
 }
 
 /// Whether an argument is a text, if the definition reads it.
@@ -83,8 +77,11 @@ proof fn lemma_said_of(w: World, call: means::Opaque, text: Text, at: Scope)
     let x = means::Term::Opaque(call);
     let v = said_of(w, call.name, text, at.row);
     let args = seq![Value::Str(text), Value::Map(visible(at.row))];
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (value_of_term(w, x, here)
-        matches Ok(u) && u == v) by {
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (value_of_term(
+        w,
+        x,
+        here,
+    ) matches Ok(u) && u == v) by {
         let f = nth_argument(w, call.args, here);
         lemma_box(w, call, here);
         lemma_each(args.len(), f);
@@ -199,8 +196,10 @@ pub proof fn lemma_drafted_box(
 {
     assert forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
         #![trigger found_at(w, terms, found), aggs_say(Seq::<Aggregate>::empty(), ms)]
-        carries(w, names) && found_at(w, terms, found) && aggs_say(Seq::<Aggregate>::empty(), ms)
-            implies aggs_named(ms).no_duplicates() && says_agg(
+        carries(w, names) && found_at(w, terms, found) && aggs_say(
+            Seq::<Aggregate>::empty(),
+            ms,
+        ) implies aggs_named(ms).no_duplicates() && says_agg(
         w,
         hunted(ground(w), of),
         k,

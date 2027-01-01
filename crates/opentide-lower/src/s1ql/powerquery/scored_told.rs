@@ -35,7 +35,7 @@ use super::grouped_told::{
     set_rows,
 };
 use super::meaning::groups::{
-    allowed, gives, is_partial, is_score, is_key, members, nan, of_group, scored_at, shown_key,
+    allowed, gives, is_key, is_partial, is_score, members, nan, of_group, scored_at, shown_key,
     top_is_box, top_names,
 };
 use super::meaning::rows::{set_names, unusable};
@@ -62,12 +62,7 @@ pub open spec fn exactly_said(m: means::Aggregate) -> means::Aggregate {
 pub open spec fn estimates_first(of: Seq<Aggregate>, r: Seq<Aggregate>) -> bool {
     &&& of.len() > 0
     &&& r.len() == of.len()
-    &&& put_in(
-        of[0].formal(),
-        "estimate"@,
-        formal::Json::Object(Seq::empty()),
-        r[0].formal(),
-    )
+    &&& put_in(of[0].formal(), "estimate"@, formal::Json::Object(Seq::empty()), r[0].formal())
     &&& forall|i: int| 1 <= i < of.len() ==> #[trigger] r[i] == of[i]
 }
 
@@ -108,8 +103,23 @@ proof fn lemma_read_exactly(j: formal::Json, r: formal::Json, m: means::Aggregat
     assert(form::agg(j) == form::agg(r)) by {
         reveal(form::agg);
     }
-    let keys = seq!["name"@, "agg"@, "of"@, "where"@, "elements"@, "skip_missing"@, "empty"@,
-        "over"@, "one"@, "p"@, "method"@, "order"@, "max"@, "offset"@, "estimate"@];
+    let keys = seq![
+        "name"@,
+        "agg"@,
+        "of"@,
+        "where"@,
+        "elements"@,
+        "skip_missing"@,
+        "empty"@,
+        "over"@,
+        "one"@,
+        "p"@,
+        "method"@,
+        "order"@,
+        "max"@,
+        "offset"@,
+        "estimate"@,
+    ];
     assert(form::only(r, keys) ==> form::only(j, keys)) by {
         reveal(form::only);
     }
@@ -117,11 +127,7 @@ proof fn lemma_read_exactly(j: formal::Json, r: formal::Json, m: means::Aggregat
 }
 
 /// The same of the drafts of an aggregate.
-proof fn lemma_read_all_exactly(
-    of: Seq<Aggregate>,
-    r: Seq<Aggregate>,
-    ms: Seq<means::Aggregate>,
-)
+proof fn lemma_read_all_exactly(of: Seq<Aggregate>, r: Seq<Aggregate>, ms: Seq<means::Aggregate>)
     requires
         estimates_first(of, r),
         get(of[0].formal(), "estimate"@) is None,
@@ -378,7 +384,8 @@ proof fn lemma_drafts_of_score(
         aggs_say(aggs, said_exactly(top, ms)),
         said_exactly(top, ms).len() == ms.len(),
         aggs_named(said_exactly(top, ms)) == aggs_named(ms),
-        forall|i: int| 0 <= i < ms.len() ==> own_column(0, top.score.column@, #[trigger] ms[i].name),
+        forall|i: int|
+            0 <= i < ms.len() ==> own_column(0, top.score.column@, #[trigger] ms[i].name),
         aggs_named(ms).no_duplicates(),
         made is None ==> aggs_named(ms).contains(top.score.column@),
         says_agg(
@@ -626,8 +633,7 @@ proof fn lemma_score(
             }
         }
         let v = choose|v: Value| #[trigger]
-            becomes(w, made, column, other, v) && (allowed(flow_of(s, k, mid), top.score)
-                ==> gives(
+            becomes(w, made, column, other, v) && (allowed(flow_of(s, k, mid), top.score) ==> gives(
                 s,
                 top.score.gives,
                 found,
@@ -810,8 +816,11 @@ proof fn lemma_scored_row(
     lemma_gives_put(s, top.score, found, k0, k, mid, some, exactly);
     assert(members(s, top.by@, top.score.when@, found, wide, partial, rep, some));
     assert(of_group(s, top.by@, top.score, found, wide, partial, rep, exactly));
-    assert forall|name: Text| seen(name) && !is_key(top.by@, name) && name != column implies
-        #[trigger] value_at(full, name) is Missing by {
+    assert forall|name: Text|
+        seen(name) && !is_key(top.by@, name) && name != column implies #[trigger] value_at(
+        full,
+        name,
+    ) is Missing by {
         assert(value_at(full, name) == value_at(row, name));
         assert(!set_names(top.by@).contains(name)) by {
             if set_names(top.by@).contains(name) {
@@ -844,10 +853,7 @@ pub open spec fn become_of(
     set: Seq<(String, Term)>,
 ) -> spec_fn(Record) -> Seq<Value> {
     |row: Record|
-        Seq::new(
-            set.len(),
-            |i: int| choose|v: Value| #[trigger] becomes(w, made, column, row, v),
-        )
+        Seq::new(set.len(), |i: int| choose|v: Value| #[trigger] becomes(w, made, column, row, v))
 }
 
 /// Whether a `map` sets the column of the score, where it is not the aggregate's own.
@@ -878,16 +884,13 @@ pub proof fn lemma_scored(
     most: Option<nat>,
 )
     requires
-        makes(node, from, names, terms, grouped_so(
-            of,
-            windows,
-            top.by@,
-            k0,
-            k,
-            values,
-            used,
-            most,
-        )),
+        makes(
+            node,
+            from,
+            names,
+            terms,
+            grouped_so(of, windows, top.by@, k0, k, values, used, most),
+        ),
         is_with(mapped, node, set),
         sets_score(made, top.score.column@, set),
         drafted(names, of, terms, k0, top.score, 0, values, aggs, made),
@@ -954,8 +957,33 @@ pub proof fn lemma_scored(
                     subs,
                 );
             lemma_scored_at(
-                mapped, node, names, terms, of, windows, top, k0, k, values, aggs, used, made, set,
-                most, w, p, at, pg, atg, found, rows, nodes, mid, ms, reps, subs,
+                mapped,
+                node,
+                names,
+                terms,
+                of,
+                windows,
+                top,
+                k0,
+                k,
+                values,
+                aggs,
+                used,
+                made,
+                set,
+                most,
+                w,
+                p,
+                at,
+                pg,
+                atg,
+                found,
+                rows,
+                nodes,
+                mid,
+                ms,
+                reps,
+                subs,
             );
         }
         assert(says_plan(from, q) && gives_table(w, q, here) == gives_table(w, q, here));
@@ -1063,8 +1091,7 @@ proof fn lemma_scored_at(
         arbitrary()
     };
     let partial = past_most(read, mid, reps, most);
-    let each = |j: int|
-        scores_of(w, s, k0, top, found, mid, made, subs[j], nodes[j].row);
+    let each = |j: int| scores_of(w, s, k0, top, found, mid, made, subs[j], nodes[j].row);
     assert forall|j: int| 0 <= j < nodes.len() implies #[trigger] scores_row(
         w,
         s,
@@ -1084,16 +1111,39 @@ proof fn lemma_scored_at(
             reveal(rows_of);
         }
         let (score, exactly) = lemma_score(
-            names, of, terms, k0, top, values, aggs, used, made, w, found, ms, mid, subs[j],
-            nodes[j].row, built, at,
+            names,
+            of,
+            terms,
+            k0,
+            top,
+            values,
+            aggs,
+            used,
+            made,
+            w,
+            found,
+            ms,
+            mid,
+            subs[j],
+            nodes[j].row,
+            built,
+            at,
         );
-        assert(scores_row(
-            w, s, k0, top, found, mid, made, subs[j], nodes[j].row, score, exactly,
-        ));
+        assert(scores_row(w, s, k0, top, found, mid, made, subs[j], nodes[j].row, score, exactly));
     }
     assert forall|j: int| 0 <= j < nodes.len() implies good(#[trigger] nodes[j].row) by {
         assert(scores_row(
-            w, s, k0, top, found, mid, made, subs[j], nodes[j].row, each(j).0, each(j).1,
+            w,
+            s,
+            k0,
+            top,
+            found,
+            mid,
+            made,
+            subs[j],
+            nodes[j].row,
+            each(j).0,
+            each(j).1,
         ));
         assert(becomes(w, made, column, nodes[j].row, each(j).0));
     }
@@ -1111,9 +1161,7 @@ proof fn lemma_scored_at(
     }
     lemma_with_rows(w, mapped, node, set, p, at, pg, atg, first, good, nodes);
     let out = set_rows(nodes, set, first);
-    lemma_groups_are(
-        w, s, top.by@, found, k, set_names(top.by@), ms, most, mid, reps, subs, nodes,
-    );
+    lemma_groups_are(w, s, top.by@, found, k, set_names(top.by@), ms, most, mid, reps, subs, nodes);
     assert forall|j: int| 0 <= j < out.len() implies scored_row(
         s,
         top,
@@ -1132,12 +1180,43 @@ proof fn lemma_scored_at(
         assert(good(row));
         lemma_drafts_of_score(names, of, terms, k0, top, values, aggs, used, made, w, found, ms);
         lemma_set_score(
-            w, set_names(top.by@), read(mid[reps[j]].row), made, column, set, built, ms, mid,
-            subs[j], row, full, score, at,
+            w,
+            set_names(top.by@),
+            read(mid[reps[j]].row),
+            made,
+            column,
+            set,
+            built,
+            ms,
+            mid,
+            subs[j],
+            row,
+            full,
+            score,
+            at,
         );
         lemma_scored_row(
-            names, of, terms, k0, k, top, values, aggs, used, made, w, found, ms, mid, reps[j],
-            subs[j], partial, row, full, score, exactly,
+            names,
+            of,
+            terms,
+            k0,
+            k,
+            top,
+            values,
+            aggs,
+            used,
+            made,
+            w,
+            found,
+            ms,
+            mid,
+            reps[j],
+            subs[j],
+            partial,
+            row,
+            full,
+            score,
+            exactly,
         );
     }
     assert(has_scores(s, windows, top, found, flow_of(s, k0, rows), wide, reps, out));
@@ -1214,7 +1293,8 @@ proof fn lemma_set_score(
     ensures
         value_at(full, column) == score,
         has_name(full, column),
-        forall|name: Text| name != column ==> #[trigger] value_at(full, name) == value_at(row, name),
+        forall|name: Text|
+            name != column ==> #[trigger] value_at(full, name) == value_at(row, name),
 {
     let given = become_of(w, made, column, set)(row);
     let added = values_set(set, given);

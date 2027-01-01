@@ -14,8 +14,8 @@ use opentide_semantics::value::{Record, Text, Value, one};
 use opentide_semantics::words::{Dir, Word};
 use vstd::prelude::*;
 
-use super::agg_picked_told::picks;
 use super::agg_numbers_told::{is_draft, lemma_where};
+use super::agg_picked_told::picks;
 use super::flows::{
     self, Knows, carries, found_at, gives_kept, hunted, hunting, names_of, orders, plain,
 };
@@ -23,9 +23,7 @@ use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
 use super::meaning::groups::time_ways;
 use super::meaning::{cell, second};
 use super::order_told::{asked_ways, reads_column};
-use super::said_told::{
-    any_row, copied, end_rank, end_ways, lemma_said_end, met, takes_end,
-};
+use super::said_told::{any_row, copied, end_rank, end_ways, lemma_said_end, met, takes_end};
 use super::{Making, meaning};
 use crate::form::{Agg, Aggregate, Order, Predicate, Term, Unknown, Value as _};
 use crate::made::nodes::{
@@ -55,10 +53,7 @@ proof fn lemma_bool_word(b: bool)
 proof fn lemma_open_bool(why: Unknown, a: bool, b: bool, c: means::Choice<bool>)
     requires
         form::option::<bool>(
-            open_json(
-                why,
-                formal::Json::List(seq![formal::Json::Bool(a), formal::Json::Bool(b)]),
-            ),
+            open_json(why, formal::Json::List(seq![formal::Json::Bool(a), formal::Json::Bool(b)])),
         ) == Some(c),
     ensures
         forall|e: Env| #[trigger]
@@ -75,10 +70,7 @@ proof fn lemma_open_bool(why: Unknown, a: bool, b: bool, c: means::Choice<bool>)
     reveal_strlit("any");
     lemma_bool_word(a);
     lemma_bool_word(b);
-    let j = open_json(
-        why,
-        formal::Json::List(seq![formal::Json::Bool(a), formal::Json::Bool(b)]),
-    );
+    let j = open_json(why, formal::Json::List(seq![formal::Json::Bool(a), formal::Json::Bool(b)]));
     let all = j->Object_0;
     lemma_absent(all);
     lemma_there(all, 0);
@@ -157,8 +149,10 @@ proof fn lemma_end_reads(
     lemma_there(all, 3);
     assert forall|k: Text|
         k == "name"@ || k == "agg"@ || k == "of"@ || k == "order"@ || k == "estimate"@ || k
-            == "elements"@ || k == "max"@ || k == "where"@ || k == "empty"@
-            implies #[trigger] get(j, k) == get(j0, k) by {
+            == "elements"@ || k == "max"@ || k == "where"@ || k == "empty"@ implies #[trigger] get(
+        j,
+        k,
+    ) == get(j0, k) by {
         assert(get(j, k) == get(j1, k));
     }
     assert(get(j, "skip_missing"@) == Some(skips)) by {
@@ -246,12 +240,9 @@ pub(in crate::s1ql) proof fn lemma_read_where(
     let hold = |i: int, row: Record|
         super::super::meaning::holds(meaning::on(s, row, found), agg.when@[i], false);
     assert forall|i: int, here: Scope|
-        0 <= i < conditions.len() && plain(here) && any_row()(here.row) implies #[trigger] crate::told::true_when(
-        w,
-        conditions[i],
-        here,
-        hold(i, here.row),
-    ) by {
+        0 <= i < conditions.len() && plain(here) && any_row()(
+            here.row,
+        ) implies #[trigger] crate::told::true_when(w, conditions[i], here, hold(i, here.row)) by {
         assert(flows::meets(me, terms, conditions[i], agg.when@[i], false));
         assert(crate::told::true_when(
             w,
@@ -264,8 +255,8 @@ pub(in crate::s1ql) proof fn lemma_read_where(
             ),
         ));
     }
-    assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
-        0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
+    assert forall|row: Record| #[trigger]
+        only(row) <==> forall|i: int| 0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
         if only(row) {
             assert forall|i: int| 0 <= i < conditions.len() implies #[trigger] hold(i, row) by {
                 assert(super::super::meaning::holds(
@@ -297,8 +288,7 @@ pub(in crate::s1ql) open spec fn stands_by(
     timed: bool,
 ) -> bool {
     &&& forall|w: World, row: Record|
-        (#[trigger] end_rank(hunted(ground(w), hunting(me)), k, timed)(row)).len()
-            == order.0@.len()
+        (#[trigger] end_rank(hunted(ground(w), hunting(me)), k, timed)(row)).len() == order.0@.len()
     &&& forall|w: World, here: Scope, i: int|
         carries(w, names_of(me)) && 0 <= i < order.0@.len() ==> #[trigger] worth(
             w,
@@ -438,18 +428,7 @@ proof fn lemma_one_end(
         why,
         formal::Json::List(seq![formal::Json::Bool(true), formal::Json::Bool(false)]),
     );
-    lemma_end_reads(
-        j0,
-        j1,
-        j,
-        agg.column@,
-        of,
-        value,
-        ordered,
-        conditions,
-        skips,
-        m,
-    );
+    lemma_end_reads(j0, j1, j, agg.column@, of, value, ordered, conditions, skips, m);
     lemma_end_skips(w, me, why, m);
     let o = m.order->Some_0;
     assert(carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o));
@@ -460,7 +439,8 @@ proof fn lemma_one_end(
     let val = copied(s, found, x);
     lemma_read_where(w, me, terms, conditions, agg, found, j0, m);
     let e = m.of->Some_0;
-    assert forall|here: Scope| plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
+    assert forall|here: Scope|
+        plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
         w,
         e,
         here,
@@ -478,7 +458,8 @@ proof fn lemma_one_end(
         ));
     }
     assert forall|here: Scope, v: Value, i: int|
-        plain(here) && any_row()(here.row) && 0 <= i < keys.len() implies #[trigger] crate::told::gives(
+        plain(here) && any_row()(here.row) && 0 <= i
+            < keys.len() implies #[trigger] crate::told::gives(
         w,
         keys[i].by,
         here.element(0, "value"@, v),
@@ -553,7 +534,11 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
         #![trigger found_at(w, terms, found), aggs_say(tail, ms)]
         carries(w, names_of(me)) && found_at(w, terms, found) && aggs_say(tail, ms) implies {
         &&& forall|i: int|
-            0 <= i < ms.len() ==> super::group_told::own_column(n, agg.column@, #[trigger] ms[i].name)
+            0 <= i < ms.len() ==> super::group_told::own_column(
+                n,
+                agg.column@,
+                #[trigger] ms[i].name,
+            )
         &&& aggs_named(ms).no_duplicates()
         &&& aggs_named(ms).contains(agg.column@)
         &&& super::group_told::says_agg(
@@ -570,8 +555,25 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
         let m = ms[0];
         assert(says_aggregate(tail[0].formal(), m));
         lemma_one_end(
-            w, me, terms, k, found, agg, x, last, timed, value, order, of, ordered, conditions, why,
-            j0, j1, after.last().formal(), m,
+            w,
+            me,
+            terms,
+            k,
+            found,
+            agg,
+            x,
+            last,
+            timed,
+            value,
+            order,
+            of,
+            ordered,
+            conditions,
+            why,
+            j0,
+            j1,
+            after.last().formal(),
+            m,
         );
         assert(ms =~= seq![m]);
         assert(aggs_named(ms) =~= seq![agg.column@]);

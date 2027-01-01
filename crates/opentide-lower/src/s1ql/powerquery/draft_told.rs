@@ -15,27 +15,26 @@ use vstd::prelude::*;
 
 use super::agg_numbers_told::{is_draft, lemma_where, where_is};
 use super::agg_told::reads;
+use super::flows;
 use super::flows::{Knows, carries, found_at, gives_value, hunted, hunting, names_of, plain};
 use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
-use super::flows;
 use super::meaning::groups::meets;
 use super::said_told::{
     any_row, counting, lemma_said_counted, lemma_said_listed, met, reckoned, said_of_count,
 };
 use super::{Making, meaning};
 use crate::form::{Agg, Aggregate, Op, Predicate, Term, Value as _};
+use crate::made::nodes::{
+    aggregate_json, aggregate_says, lemma_agg_plain, lemma_aggregate_says, says_aggregate,
+};
 use crate::made::{
     Reads, compares, constant_says, dressed, lemma_dressed, lemma_dressed_term, lemma_usual,
 };
-use crate::words::Truth;
+use crate::made::{lemma_absent, lemma_there, put_in, says, says_term};
 use crate::told::plans::ground;
 use crate::told::worth;
-use crate::made::nodes::{aggregate_json, aggregate_says, lemma_agg_plain, lemma_aggregate_says,
-    says_aggregate};
-use crate::made::{lemma_absent, lemma_there, put_in, says, says_term};
-use crate::told::{
-    lemma_not_tells, lemma_plain_gives, lemma_test_tells, tells, true_when, usual,
-};
+use crate::told::{lemma_not_tells, lemma_plain_gives, lemma_test_tells, tells, true_when, usual};
+use crate::words::Truth;
 
 verus! {
 
@@ -199,7 +198,11 @@ pub(in crate::s1ql) proof fn lemma_pushes_listed(
         #![trigger found_at(w, terms, found), aggs_say(tail, ms)]
         carries(w, names_of(me)) && found_at(w, terms, found) && aggs_say(tail, ms) implies {
         &&& forall|i: int|
-            0 <= i < ms.len() ==> super::group_told::own_column(n, agg.column@, #[trigger] ms[i].name)
+            0 <= i < ms.len() ==> super::group_told::own_column(
+                n,
+                agg.column@,
+                #[trigger] ms[i].name,
+            )
         &&& aggs_named(ms).no_duplicates()
         &&& aggs_named(ms).contains(agg.column@)
         &&& super::group_told::says_agg(
@@ -269,17 +272,14 @@ proof fn lemma_reads_of(
     let hold = |i: int, row: Record|
         super::super::meaning::holds(meaning::on(s, row, found), when[i], false);
     assert forall|i: int, here: Scope|
-        0 <= i < conditions.len() && plain(here) && any_row()(here.row) implies #[trigger] true_when(
-        w,
-        conditions[i],
-        here,
-        hold(i, here.row),
-    ) by {
+        0 <= i < conditions.len() && plain(here) && any_row()(
+            here.row,
+        ) implies #[trigger] true_when(w, conditions[i], here, hold(i, here.row)) by {
         assert(super::flows::meets(me, terms, conditions[i], when[i], false));
         assert(found_at(w, terms, found));
     }
-    assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
-        0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
+    assert forall|row: Record| #[trigger]
+        only(row) <==> forall|i: int| 0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
         if only(row) {
             assert forall|i: int| 0 <= i < conditions.len() implies #[trigger] hold(i, row) by {}
         }
@@ -295,7 +295,8 @@ proof fn lemma_reads_of(
     }
     lemma_where(w, j0, conditions, m, hold, any_row(), only);
     let e = m.of->Some_0;
-    assert forall|here: Scope| plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
+    assert forall|here: Scope|
+        plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
         w,
         e,
         here,
@@ -317,11 +318,8 @@ pub(in crate::s1ql) open spec fn told_of(
     all: bool,
     row: Record,
 ) -> bool {
-    super::super::meaning::holds(
-        meaning::on(hunted(ground(w), hunting(me)), row, found),
-        x,
-        false,
-    ) != all
+    super::super::meaning::holds(meaning::on(hunted(ground(w), hunting(me)), row, found), x, false)
+        != all
 }
 
 /// The condition of the rows that an expression is not true of: not what it is, settled.
@@ -412,7 +410,12 @@ pub(in crate::s1ql) proof fn lemma_met(
             w,
             terms,
             found,
-        ) implies #[trigger] true_when(w, base, here, told_of(w, me, found, x, false, here.row)) by {
+        ) implies #[trigger] true_when(
+        w,
+        base,
+        here,
+        told_of(w, me, found, x, false, here.row),
+    ) by {
         let h = super::super::meaning::holds(
             meaning::on(hunted(ground(w), hunting(me)), here.row, found),
             x,
@@ -523,8 +526,12 @@ proof fn lemma_count_test(
         worth(w, made, here, Value::Bool(said_of_count(all, c))),
 {
     let holds = said_of_count(all, c);
-    assert forall|x: means::Term| #[trigger]
-        says_term(made.formal(), x) implies crate::told::gives(w, x, here, Value::Bool(holds)) by {
+    assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies crate::told::gives(
+        w,
+        x,
+        here,
+        Value::Bool(holds),
+    ) by {
         lemma_dressed_term(made.formal(), said.formal(), x);
         let q = *x->Bool_0;
         lemma_dressed(placed.formal(), test.formal(), q);
@@ -677,7 +684,11 @@ pub(in crate::s1ql) proof fn lemma_pushes_counted(
         #![trigger found_at(w, terms, found), aggs_say(tail, ms)]
         carries(w, names_of(me)) && found_at(w, terms, found) && aggs_say(tail, ms) implies {
         &&& forall|i: int|
-            0 <= i < ms.len() ==> super::group_told::own_column(n, agg.column@, #[trigger] ms[i].name)
+            0 <= i < ms.len() ==> super::group_told::own_column(
+                n,
+                agg.column@,
+                #[trigger] ms[i].name,
+            )
         &&& aggs_named(ms).no_duplicates()
         &&& super::group_told::says_agg(
             w,
@@ -702,12 +713,9 @@ pub(in crate::s1ql) proof fn lemma_pushes_counted(
             };
         let only = counting(s, agg, found, x, all);
         assert forall|i: int, here: Scope|
-            0 <= i < all_of.len() && plain(here) && any_row()(here.row) implies #[trigger] true_when(
-            w,
-            all_of[i],
-            here,
-            hold(i, here.row),
-        ) by {
+            0 <= i < all_of.len() && plain(here) && any_row()(
+                here.row,
+            ) implies #[trigger] true_when(w, all_of[i], here, hold(i, here.row)) by {
             assert(found_at(w, terms, found));
             if i > 0 {
                 assert(all_of[i] == conditions[i - 1]);
@@ -727,8 +735,8 @@ pub(in crate::s1ql) proof fn lemma_pushes_counted(
                 assert(true_when(w, first, here, told_of(w, me, found, x, all, here.row)));
             }
         }
-        assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
-            0 <= i < all_of.len() ==> #[trigger] hold(i, row) by {
+        assert forall|row: Record| #[trigger]
+            only(row) <==> forall|i: int| 0 <= i < all_of.len() ==> #[trigger] hold(i, row) by {
             if only(row) {
                 assert forall|i: int| 0 <= i < all_of.len() implies #[trigger] hold(i, row) by {
                     if i > 0 {
@@ -755,12 +763,9 @@ pub(in crate::s1ql) proof fn lemma_pushes_counted(
         let val = |row: Record| Value::Missing;
         assert(reads(w, m, val, only, any_row()));
         assert forall|here: Scope, c: nat|
-            plain(here) && value_at(here.row, m.name) == Value::Int(c as int) implies #[trigger] worth(
-            w,
-            made,
-            here,
-            Value::Bool(said_of_count(all, c)),
-        ) by {
+            plain(here) && value_at(here.row, m.name) == Value::Int(
+                c as int,
+            ) implies #[trigger] worth(w, made, here, Value::Bool(said_of_count(all, c))) by {
             lemma_count_test(
                 w,
                 here,

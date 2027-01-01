@@ -433,8 +433,9 @@ pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Valu
         v is Missing
     } else {
         exists|i: int|
-            0 <= i < read.len() && v == #[trigger] read[i] && has_both(read[i], by[i])
-                && forall|j: int|
+            0 <= i < read.len() && v == #[trigger] read[i] && has_both(read[i], by[i]) && forall|
+                j: int,
+            |
                 0 <= j < read.len() && has_both(#[trigger] read[j], by[j]) && all_sized(read, by)
                     ==> keys(key(one(by[j])), key(one(by[i]))) != if greatest {
                     Order::After
@@ -446,7 +447,8 @@ pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Valu
 
 /// Whether the second argument is a number, or a time, on each row that counts.
 pub open spec fn all_sized(read: Seq<Value>, by: Seq<Value>) -> bool {
-    forall|i: int| 0 <= i < read.len() && has_both(#[trigger] read[i], by[i]) ==> is_sized(one(by[i]))
+    forall|i: int|
+        0 <= i < read.len() && has_both(#[trigger] read[i], by[i]) ==> is_sized(one(by[i]))
 }
 
 /// Whether an aggregate of the rows with these numbers may give `v`.
@@ -1187,9 +1189,8 @@ mod checks {
         assert(rows.contains(0));
         assert(rows.contains(1));
         if rows.len() > 2 {
-            assert(rows[0] < rows[1]);
-            assert(rows[1] < rows[2]);
-            assert(0 <= rows[0] && rows[2] < 2);
+            assert(rows[0] != rows[1] && rows[1] != rows[2] && rows[0] != rows[2]);
+            assert(0 <= rows[0] < 2 && 0 <= rows[1] < 2 && 0 <= rows[2] < 2);
         }
         assert(rows.len() == 2);
         assert(outer_row(s, of, found, wide, mid[0], after.rows[0].cols));

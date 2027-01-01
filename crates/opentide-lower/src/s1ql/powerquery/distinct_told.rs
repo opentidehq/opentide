@@ -15,10 +15,10 @@ use vstd::prelude::*;
 
 use super::super::kind::Kind;
 use super::super::meaning::{core, holds, kind_of};
+use super::Making;
 use super::agg_numbers_told::{
-    counted_above, is_draft, lemma_cell_one, lemma_draft_reads, lemma_fed_set,
-    lemma_not_put, lemma_where,
-    not_put, where_is,
+    counted_above, is_draft, lemma_cell_one, lemma_draft_reads, lemma_fed_set, lemma_not_put,
+    lemma_where, not_put, where_is,
 };
 use super::agg_told::{lemma_gave, reads, rows_read, said_in, says_of, values_read};
 use super::ends_told::lemma_read_where;
@@ -27,14 +27,15 @@ use super::flows::{
     plain,
 };
 use super::group_told::{
-    aggs_named, aggs_say, all_set, always_gives, becomes, conditions_are, drafted, gave, has_set, own_column, pushes,
-    read_off, read_rows, says_agg,
+    aggs_named, aggs_say, all_set, always_gives, becomes, conditions_are, drafted, gave, has_set,
+    own_column, pushes, read_off, read_rows, says_agg,
 };
-use super::meaning::groups::{computed_at, estimated_at, gives, in_this_turn, is_estimate, with_null};
+use super::meaning::groups::{
+    computed_at, estimated_at, gives, in_this_turn, is_estimate, with_null,
+};
 use super::meaning::{Hunted, cell, on};
 use super::numbers_told::{lemma_read_settled, lemma_some_left};
 use super::said_told::{any_row, lemma_read, met, reckoned};
-use super::Making;
 use crate::form::{Agg, Aggregate, Predicate, Term, Value as _};
 use crate::made::nodes::{
     aggregate_json, aggregate_says, lemma_agg_plain, lemma_aggregate_says, says_aggregate,
@@ -213,12 +214,8 @@ pub proof fn lemma_says_nothing(
     assert forall|w: World, here: Scope, v: Value|
         #![trigger worth(w, of, here, v), true_when(w, r, here, v is Missing)]
         worth(w, of, here, v) implies true_when(w, r, here, v is Missing) by {
-        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::tells(
-            w,
-            p,
-            here,
-            v is Missing,
-        ) by {
+        assert forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) implies crate::told::tells(w, p, here, v is Missing) by {
             lemma_dressed(r.formal(), turned.formal(), p);
             let q = *p->Not_0;
             lemma_dressed(set.formal(), settled.formal(), q);
@@ -226,9 +223,7 @@ pub proof fn lemma_says_nothing(
             lemma_dressed(placed.formal(), there.formal(), t);
             lemma_there_if_empty_tells(w, t->Present_0, here, v);
             lemma_not_tells(w, t, here, !(v is Missing));
-            assert(p == means::Predicate::Not(
-                Box::new(means::Predicate::Settle(Box::new(t))),
-            ));
+            assert(p == means::Predicate::Not(Box::new(means::Predicate::Settle(Box::new(t)))));
         }
     }
 }
@@ -440,13 +435,19 @@ proof fn lemma_estimates(
     assert(reads(w, m, val, only, good)) by {
         if m.condition is Some {
             let c = m.condition->Some_0;
-            assert forall|here: Scope| plain(here) && good(
-                here.row,
-            ) implies #[trigger] crate::told::tells(w, c, here, only(here.row)) by {
+            assert forall|here: Scope|
+                plain(here) && good(here.row) implies #[trigger] crate::told::tells(
+                w,
+                c,
+                here,
+                only(here.row),
+            ) by {
                 assert(any_row()(here.row));
             }
         }
-        assert forall|row: Record| good(row) && m.condition is None implies #[trigger] only(row) by {
+        assert forall|row: Record| good(row) && m.condition is None implies #[trigger] only(
+            row,
+        ) by {
             assert(any_row()(row));
         }
     }
@@ -467,8 +468,10 @@ proof fn lemma_estimates(
         lemma_read_once(rows, rows_read(rows, members, only), reckoned(s, found, x));
         assert(says_of(w.env, m, read, v));
         let (turn, exact) = choose|turn: Seq<int>, exact: Value| #[trigger]
-            said_in(w.env, m, read, turn, exact) && (v == exact || (m.estimate is Some
-                && exists|site: Site| #[trigger] (w.env.estimates)(site, exact) == v));
+            said_in(w.env, m, read, turn, exact) && (v == exact || (m.estimate is Some && exists|
+                site: Site,
+            | #[trigger]
+                (w.env.estimates)(site, exact) == v));
         super::groups_told::lemma_distinct_turned(read, turn);
         assert(exact == Value::Int(different(present(read)).len() as int));
         if v != exact {
@@ -562,8 +565,8 @@ proof fn lemma_nulls_where(
             assert(true_when(w, p, here, val(here.row) is Missing));
         }
     }
-    assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
-        0 <= i < all.len() ==> #[trigger] hold(i, row) by {
+    assert forall|row: Record| #[trigger]
+        only(row) <==> forall|i: int| 0 <= i < all.len() ==> #[trigger] hold(i, row) by {
         if only(row) {
             assert forall|i: int| 0 <= i < all.len() implies #[trigger] hold(i, row) by {
                 if i < when.len() {
@@ -681,9 +684,7 @@ proof fn lemma_nulls_counted(
 )
     requires
         are_rows(members, rows.len()),
-        v == Value::Int(
-            rows_read(rows, members, lacks(s, agg, found, x)).len() as int,
-        ),
+        v == Value::Int(rows_read(rows, members, lacks(s, agg, found, x)).len() as int),
     ensures
         tells_null(s, k, agg, found, x, rows, members, v),
 {
@@ -716,9 +717,8 @@ proof fn lemma_read_once(rows: Tuples, read: Seq<int>, val: spec_fn(Record) -> V
     ensures
         values_read(rows, read, |row: Record| one(val(row))) == values_read(rows, read, val),
 {
-    assert forall|i: int| 0 <= i < read.len() implies one(
-        one(val(rows[#[trigger] read[i]].row)),
-    ) == one(val(rows[read[i]].row)) by {
+    assert forall|i: int| 0 <= i < read.len() implies one(one(val(rows[#[trigger] read[i]].row)))
+        == one(val(rows[read[i]].row)) by {
         opentide_semantics::value::lemma_one_is_settled(val(rows[read[i]].row));
     }
     assert(values_read(rows, read, |row: Record| one(val(row))) =~= values_read(rows, read, val));
@@ -874,9 +874,11 @@ pub(in crate::s1ql) proof fn lemma_pushes_distinct(
             tail[1].formal(),
             beside,
         ));
-        assert forall|rows: Tuples| #![trigger always_gives(w, number, rows)]
+        assert forall|rows: Tuples|
+            #![trigger always_gives(w, number, rows)]
             #![trigger always_gives(w, beside, rows)]
-            #![trigger flow_of(s, k, rows)] all_set(w, set, rows) implies {
+            #![trigger flow_of(s, k, rows)]
+            all_set(w, set, rows) implies {
             &&& always_gives(w, number, rows)
             &&& always_gives(w, beside, rows)
             &&& forall|members: Seq<int>, v: Value|
@@ -887,29 +889,76 @@ pub(in crate::s1ql) proof fn lemma_pushes_distinct(
                     ==> tells_null(s, k, agg, found, x, rows, members, v)
         } by {
             lemma_estimates(
-                w, me, terms, k, found, agg, x, value, conditions, count, tail[0].formal(), number,
-                rows, set,
+                w,
+                me,
+                terms,
+                k,
+                found,
+                agg,
+                x,
+                value,
+                conditions,
+                count,
+                tail[0].formal(),
+                number,
+                rows,
+                set,
             );
             lemma_nulls(
-                w, me, terms, k, found, agg, x, value, again, p, nulls, tail[1].formal(), beside,
-                rows, set,
+                w,
+                me,
+                terms,
+                k,
+                found,
+                agg,
+                x,
+                value,
+                again,
+                p,
+                nulls,
+                tail[1].formal(),
+                beside,
+                rows,
+                set,
             );
         }
         lemma_estimates(
-            w, me, terms, k, found, agg, x, value, conditions, count, tail[0].formal(), number,
-            Seq::empty(), set,
+            w,
+            me,
+            terms,
+            k,
+            found,
+            agg,
+            x,
+            value,
+            conditions,
+            count,
+            tail[0].formal(),
+            number,
+            Seq::empty(),
+            set,
         );
         lemma_nulls(
-            w, me, terms, k, found, agg, x, value, again, p, nulls, tail[1].formal(), beside,
-            Seq::empty(), set,
+            w,
+            me,
+            terms,
+            k,
+            found,
+            agg,
+            x,
+            value,
+            again,
+            p,
+            nulls,
+            tail[1].formal(),
+            beside,
+            Seq::empty(),
+            set,
         );
         let named = aggs_named(ms);
         assert(named.len() == 2 && named[0] == count && named[1] == nulls);
-        assert forall|rows: Tuples, i: int| 0 <= i < ms.len() && all_set(
-            w,
-            set,
-            rows,
-        ) implies #[trigger] always_gives(
+        assert forall|rows: Tuples, i: int|
+            0 <= i < ms.len() && all_set(w, set, rows) implies #[trigger] always_gives(
             w,
             ms[i],
             rows,

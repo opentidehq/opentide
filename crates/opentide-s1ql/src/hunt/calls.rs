@@ -11,8 +11,9 @@ use super::context::{Cx, Kind, Lists, copy_of, parts_of};
 use super::kinds::{
     absent_says, aggregate_holds, choose_part, column_added, either_part, equals_part,
     is_text_part, kind_in, kind_of_part, kind_shape, listing, lists_in, nan_part, no_number_part,
-    null_part, number_part, numbers_of, of_nothing, one_order, parts_in, percent_part, sorted_first,
-    text_flag, texts_out, whole_named, why_ordered, window_put, windows_of, windows_ordered,
+    null_part, number_part, numbers_of, of_nothing, one_order, parts_in, percent_part,
+    sorted_first, text_flag, texts_out, whole_named, why_ordered, window_put, windows_of,
+    windows_ordered,
 };
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;

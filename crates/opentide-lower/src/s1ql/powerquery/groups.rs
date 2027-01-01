@@ -8,18 +8,18 @@ use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::{Part, Says};
 
 #[cfg(verus_keep_ghost)]
+use super::super::calls::lemma_core;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{other as is_other, written_number};
+#[cfg(verus_keep_ghost)]
+use super::super::numbers::lemma_add_named;
 #[cfg(verus_keep_ghost)]
 use super::agg_numbers_told::{
     counted_above, fed, is_draft, lemma_draft_kept, lemma_fed, lemma_members, lemma_not_put, shown,
     shown_or_text, tells_text,
 };
-#[cfg(verus_keep_ghost)]
-use super::super::calls::lemma_core;
-#[cfg(verus_keep_ghost)]
-use super::super::numbers::lemma_add_named;
 #[cfg(verus_keep_ghost)]
 use super::boxed_told::lemma_drafted_box;
 #[cfg(verus_keep_ghost)]
@@ -27,8 +27,7 @@ use super::by_told::{lemma_pushes_by, says_there};
 #[cfg(verus_keep_ghost)]
 use super::distinct_told::{
     adds_null, lemma_estimated, lemma_meets_again, lemma_pushes_distinct, lemma_says_nothing,
-    lemma_settles,
-    one_more, says_nothing,
+    lemma_settles, one_more, says_nothing,
 };
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
@@ -36,10 +35,10 @@ use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, le
 use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    Hunting, Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
-    hunting, is_ours, is_plain, knows, lemma_asked, lemma_placed, makes, may_be_put, meets,
-    names_of, neat, neat_key, nth_name, orders, plain,
-    reads_written, score_keys, speaks_of, starts, windows_read,
+    Hunting, Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on,
+    hunted, hunting, is_ours, is_plain, knows, lemma_asked, lemma_placed, makes, may_be_put, meets,
+    names_of, neat, neat_key, nth_name, orders, plain, reads_written, score_keys, speaks_of,
+    starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
@@ -78,9 +77,7 @@ use super::order_told::{
 #[cfg(verus_keep_ghost)]
 use super::scored_told::{for_node, lemma_score_fits, lemma_scored, lemma_top_names};
 #[cfg(verus_keep_ghost)]
-use super::top_told::{
-    lemma_marked, lemma_ranked, lemma_top_makes, ranked, sets_place, top_knows,
-};
+use super::top_told::{lemma_marked, lemma_ranked, lemma_top_makes, ranked, sets_place, top_knows};
 #[cfg(verus_keep_ghost)]
 use super::whole::read_stage;
 #[cfg(verus_keep_ghost)]
@@ -271,9 +268,8 @@ proof fn lemma_known_ranked(ranked: Known, top: Top)
     requires
         ranked.fresh && ranked.sorted && ranked.capped,
         ranked.defined@.len() == 0,
-        ranked.keys matches Keys::Columns(keys) && keys@.map_values(
-            |k: (String, Dir)| (k.0@, k.1),
-        ) =~= score_keys(top),
+        ranked.keys matches Keys::Columns(keys) && keys@.map_values(|k: (String, Dir)| (k.0@, k.1))
+            =~= score_keys(top),
     ensures
         knows(ranked) == top_knows(top),
 {
@@ -353,8 +349,9 @@ proof fn lemma_kept_top(
         is_node(
             bare,
             "keep"@,
-            seq![("input"@, groups), ("n"@, count), ("per"@, each(Per::<Term>::None.of()))]
-                + Per::<Term>::None.options() + seq![("order"@, order.formal())],
+            seq![("input"@, groups), ("n"@, count), ("per"@, each(Per::<Term>::None.of()))] + Per::<
+                Term,
+            >::None.options() + seq![("order"@, order.formal())],
         ),
         forall|c: means::Choice<nat>| #[trigger]
             form::count(count) == Some(c) ==> c == means::Choice::Set(top.n as nat),
@@ -363,18 +360,32 @@ proof fn lemma_kept_top(
         makes(kept, groups, names, terms, firsts_as_they_are(of, top_knows(top), top.n as nat)),
 {
     assert(Per::<Term>::None.of() =~= Seq::empty());
-    assert(seq![("input"@, groups), ("n"@, count), ("per"@, each(Per::<Term>::None.of()))]
-        + Per::<Term>::None.options() + seq![("order"@, order.formal())] =~= seq![
+    assert(seq![("input"@, groups), ("n"@, count), ("per"@, each(Per::<Term>::None.of()))] + Per::<
+        Term,
+    >::None.options() + seq![("order"@, order.formal())] =~= seq![
         ("input"@, groups),
         ("n"@, count),
         ("per"@, each(Seq::<Term>::empty())),
         ("order"@, order.formal()),
     ]);
     lemma_keep_as_they_are(
-        bare, groups, names, terms, of, top_knows(top), count, top.n as nat, order,
+        bare,
+        groups,
+        names,
+        terms,
+        of,
+        top_knows(top),
+        count,
+        top.n as nat,
+        order,
     );
     lemma_placed(
-        kept, bare, groups, names, terms, firsts_as_they_are(of, top_knows(top), top.n as nat),
+        kept,
+        bare,
+        groups,
+        names,
+        terms,
+        firsts_as_they_are(of, top_knows(top), top.n as nat),
     );
 }
 
@@ -395,8 +406,9 @@ proof fn lemma_window_top(
         is_node(
             bare,
             "window"@,
-            seq![("input"@, kept), ("partition"@, each(Per::<Term>::None.of()))]
-                + Per::<Term>::None.options() + seq![("order"@, order.formal())] + seq![
+            seq![("input"@, kept), ("partition"@, each(Per::<Term>::None.of()))] + Per::<
+                Term,
+            >::None.options() + seq![("order"@, order.formal())] + seq![
                 ("frame"@, Frame::All.formal()),
             ] + seq![("aggs"@, each(seq![rank]))],
         ),
@@ -406,10 +418,10 @@ proof fn lemma_window_top(
         makes(to, kept, names, terms, ranked(of, top_knows(top))),
 {
     assert(Per::<Term>::None.of() =~= Seq::empty());
-    assert(seq![("input"@, kept), ("partition"@, each(Per::<Term>::None.of()))]
-        + Per::<Term>::None.options() + seq![("order"@, order.formal())] + seq![
-        ("frame"@, Frame::All.formal()),
-    ] + seq![("aggs"@, each(seq![rank]))] =~= seq![
+    assert(seq![("input"@, kept), ("partition"@, each(Per::<Term>::None.of()))] + Per::<
+        Term,
+    >::None.options() + seq![("order"@, order.formal())] + seq![("frame"@, Frame::All.formal())]
+        + seq![("aggs"@, each(seq![rank]))] =~= seq![
         ("input"@, kept),
         ("partition"@, each(Seq::<Term>::empty())),
         ("order"@, order.formal()),
@@ -513,7 +525,10 @@ impl Making<'_, '_> {
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn grouped_by(
         &mut self,
@@ -1132,7 +1147,10 @@ impl Making<'_, '_> {
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn rows(
         &mut self,
@@ -1166,7 +1184,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn any(
         &mut self,
@@ -1333,7 +1354,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn reckoned(
         &mut self,
@@ -1692,7 +1716,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn listed(
         &mut self,
@@ -1752,7 +1779,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn beside_extreme(
         &mut self,
@@ -1843,7 +1873,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn counted(
         &mut self,
@@ -1936,7 +1969,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn distinct(
         &mut self,
@@ -2236,7 +2272,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn ordered_end(
         &mut self,
@@ -2289,7 +2328,10 @@ impl Making<'_, '_> {
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+        expect(
+            unused_variables,
+            reason = "ghost: only the contract reads some of them"
+        )
     )]
     fn timed_end(
         &mut self,

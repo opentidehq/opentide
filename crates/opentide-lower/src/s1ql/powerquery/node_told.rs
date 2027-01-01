@@ -45,8 +45,8 @@ use super::flows::{
 };
 use super::group_told::{
     aggs_named, aggs_say, all_groups, all_set, always_gives, fit_together, gave, gave_at,
-    group_holds, grouped_at, grouped_so, has_group, has_set, is_computed, is_kept, is_read, keys_read,
-    node_gave, past_most, rows_of, same_keys, says_written, sets_values,
+    group_holds, grouped_at, grouped_so, has_group, has_set, is_computed, is_kept, is_read,
+    keys_read, node_gave, past_most, rows_of, same_keys, says_written, sets_values,
 };
 use super::meaning::rows::{set_names, widened};
 use super::meaning::{Flow, Hunted, cell, on};
@@ -403,7 +403,8 @@ proof fn lemma_group_row(
     }
     lemma_named(keys);
     lemma_named(more);
-    assert forall|name: Text| #![trigger value_at(row, name)]
+    assert forall|name: Text|
+        #![trigger value_at(row, name)]
         holds(more, name) == named.contains(name) && holds(keys, name) == names.contains(name)
             && value_at(row, name) == if holds(more, name) {
             value_at(more, name)
@@ -435,15 +436,16 @@ proof fn lemma_group_row(
         }
         assert(keys[c].0 == names[c]);
     }
-    assert forall|k: int| 0 <= k < named.len() implies value_at(row, #[trigger] named[k])
-        == said[k] && holds(row, named[k]) by {
+    assert forall|k: int| 0 <= k < named.len() implies value_at(row, #[trigger] named[k]) == said[k]
+        && holds(row, named[k]) by {
         assert(named.contains(named[k]));
         assert(more[k].0 == named[k]);
         lemma_over(over(Seq::empty(), keys), more, named[k]);
         lemma_listed(more, named[k]);
     }
-    assert forall|name: Text| !names.contains(name) && !named.contains(name) implies #[trigger]
-        value_at(row, name) == Value::Missing by {
+    assert forall|name: Text|
+        !names.contains(name) && !named.contains(name) implies #[trigger] value_at(row, name)
+        == Value::Missing by {
         assert(value_at(row, name) == value_at(keys, name));
     }
 }
@@ -467,8 +469,14 @@ proof fn lemma_group_made(
         are_rows(read, rows.len()),
         forall|k: int| 0 <= k < aggs.len() ==> always_gives(w, #[trigger] aggs[k], rows),
     ensures
-        nodes::aggregates(w.env, opentide_semantics::meaning::aggs(w, aggs), rows, read, turn, at)
-            matches Ok(more) && row == over(
+        nodes::aggregates(
+            w.env,
+            opentide_semantics::meaning::aggs(w, aggs),
+            rows,
+            read,
+            turn,
+            at,
+        ) matches Ok(more) && row == over(
             over(
                 Seq::empty(),
                 Seq::new(names.len(), |c: int| (names[c], with_ints(one(values[c])))),
@@ -490,8 +498,8 @@ proof fn lemma_group_made(
     let said = each(aggs.len(), f)->Ok_0;
     let named = aggs_named(aggs);
     let more = Seq::new(named.len(), |k: int| (named[k], said[k]));
-    assert(nodes::aggregates(w.env, made, rows, read, turn, at) matches Ok(got) && got
-        =~= more) by {
+    assert(nodes::aggregates(w.env, made, rows, read, turn, at) matches Ok(got) && got =~= more)
+        by {
         reveal(nodes::aggregates);
         assert(made.len() == aggs.len());
         assert forall|k: int| 0 <= k < aggs.len() implies (#[trigger] made[k]).agg.name
@@ -533,9 +541,8 @@ proof fn lemma_one_key_each(
         plain(at),
         forall|row: Record| #[trigger] keys(row) == seq![ones(values(row))],
         forall|row: Record| (#[trigger] values(row)).len() == by.terms.len(),
-        by.terms.len() > 0 ==> taken(w.env, by.list) is Whole && (by.missing matches Some(
-            missing,
-        ) && taken(w.env, missing) is Same),
+        by.terms.len() > 0 ==> taken(w.env, by.list) is Whole && (by.missing matches Some(missing)
+            && taken(w.env, missing) is Same),
         forall|here: Scope, c: int|
             plain(here) && 0 <= c < by.terms.len() ==> #[trigger] term_gives(
                 w,
@@ -557,9 +564,7 @@ proof fn lemma_one_key_each(
         assert forall|i: int| #![trigger rows[i]] 0 <= i < rows.len() implies row_keys(
             keyed(w, by),
             at.on(i as nat, rows[i].row),
-        ) == Ok::<Seq<RowKey>, Stop>(
-            keys(rows[i].row).map_values(|k: Seq<Value>| Some(k)),
-        ) by {
+        ) == Ok::<Seq<RowKey>, Stop>(keys(rows[i].row).map_values(|k: Seq<Value>| Some(k))) by {
             let row = rows[i].row;
             lemma_one_way(values(row));
             assert(crate::told::groups::keys_by(w.env, by, values)(row) =~= keys(row));
@@ -570,9 +575,7 @@ proof fn lemma_one_key_each(
         assert forall|i: int| #![trigger rows[i]] 0 <= i < rows.len() implies row_keys(
             keyed(w, by),
             at.on(i as nat, rows[i].row),
-        ) == Ok::<Seq<RowKey>, Stop>(
-            keys(rows[i].row).map_values(|k: Seq<Value>| Some(k)),
-        ) by {
+        ) == Ok::<Seq<RowKey>, Stop>(keys(rows[i].row).map_values(|k: Seq<Value>| Some(k))) by {
             let row = rows[i].row;
             let here = at.on(i as nat, row);
             let made = keyed(w, by);
@@ -678,9 +681,11 @@ proof fn lemma_parted(
             values(rows[groups[h].rows[0]].row),
         );
     }
-    assert forall|g: int, i: int|
-        0 <= g < groups.len() && 0 <= i < rows.len() implies (#[trigger] groups[g].rows.contains(i)
-        <==> #[trigger] same_keys(values(rows[i].row), values(rows[groups[g].rows[0]].row))) by {
+    assert forall|g: int, i: int| 0 <= g < groups.len() && 0 <= i < rows.len() implies (
+    #[trigger] groups[g].rows.contains(i) <==> #[trigger] same_keys(
+        values(rows[i].row),
+        values(rows[groups[g].rows[0]].row),
+    )) by {
         lemma_same_as_keys(values(rows[i].row), values(rows[groups[g].rows[0]].row));
         let mine = keys(rows[i].row);
         assert(mine[0] == ones(values(rows[i].row)));
@@ -819,8 +824,7 @@ proof fn lemma_kept(
         }
         assert(all_groups(values, rows, reps));
     } else {
-        let left = choose|left: int|
-            0 <= left < groups.len() && !(#[trigger] pick.contains(left));
+        let left = choose|left: int| 0 <= left < groups.len() && !(#[trigger] pick.contains(left));
         let i = groups[left].rows[0];
         assert(0 <= groups[left].rows[0] < rows.len());
         assert(!has_group(values, rows, reps, i)) by {
@@ -1235,10 +1239,7 @@ pub open spec fn row_set(
         row,
         values_set(
             set,
-            Seq::new(
-                set.len(),
-                |i: int| set_value(names, of, terms, set[i].1, w, found, row),
-            ),
+            Seq::new(set.len(), |i: int| set_value(names, of, terms, set[i].1, w, found, row)),
         ),
     )
 }
@@ -1281,10 +1282,11 @@ proof fn lemma_values_rank(s: Hunted, k: Knows, row: Record, set: Record)
     ensures
         rank_of(s, k, over(row, set)) == rank_of(s, k, row),
 {
-    assert forall|name: Text| (is_plain(name) || (is_ours(name) && !name.contains('.') && !starts(
-        name,
-        "$value"@,
-    ))) implies #[trigger] unread(set, name) by {
+    assert forall|name: Text|
+        (is_plain(name) || (is_ours(name) && !name.contains('.') && !starts(
+            name,
+            "$value"@,
+        ))) implies #[trigger] unread(set, name) by {
         assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).0 != name && forall|
             at: int,
         |
@@ -1462,10 +1464,8 @@ proof fn lemma_row_set(
             let new = row_set(names, of, terms, set, w, found, row);
             &&& has_set(w, set, new)
             &&& rank_of(hunted(ground(w), of), k, new) == rank_of(hunted(ground(w), of), k, row)
-            &&& forall|name: Text| !is_ours(name) ==> #[trigger] value_at(new, name) == value_at(
-                row,
-                name,
-            )
+            &&& forall|name: Text|
+                !is_ours(name) ==> #[trigger] value_at(new, name) == value_at(row, name)
         }),
 {
     hide(set_value);
@@ -1624,8 +1624,8 @@ proof fn lemma_values_rows(
     hide(rank_of);
     let s = hunted(ground(w), of);
     let (a, b) = (flow_of(s, k, rows), flow_of(s, k, out));
-    assert forall|i: int| 0 <= i < out.len() implies (#[trigger] b.rows[i]).rank == a.rows[i].rank
-        by {
+    assert forall|i: int| 0 <= i < out.len() implies (#[trigger] b.rows[i]).rank
+        == a.rows[i].rank by {
         lemma_row_set(names, of, terms, k, set, w, found, rows[i].row);
     }
     assert forall|i: int| 0 <= i < out.len() implies has_set(w, set, (#[trigger] out[i]).row) by {
@@ -1677,7 +1677,7 @@ pub proof fn lemma_values_set(
             reveal(has_set);
         }
         lemma_itself(from, names, terms, does);
-        return ;
+        return;
     }
     let bare = choose|bare: formal::Json| #[trigger]
         dressed(r, bare) && is_node(bare, "map"@, seq![("input"@, from), ("set"@, each_pair(set))]);
@@ -1749,8 +1749,7 @@ pub open spec fn is_grouping(
         &&& says_plan(from, *input)
         &&& names.len() == keys.len()
         &&& of.terms.len() == keys.len()
-        &&& forall|k: int|
-            0 <= k < keys.len() ==> #[trigger] names[k] == keys[k].0@
+        &&& forall|k: int| 0 <= k < keys.len() ==> #[trigger] names[k] == keys[k].0@
         &&& forall|k: int|
             0 <= k < keys.len() ==> says_term(keys[k].1.formal(), #[trigger] of.terms[k])
         &&& aggs_say(aggs, ms)

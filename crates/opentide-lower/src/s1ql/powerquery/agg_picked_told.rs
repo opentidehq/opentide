@@ -118,9 +118,8 @@ proof fn lemma_in_order_once(line: Seq<int>, members: Seq<int>)
         } else {
             assert(out =~= before);
         }
-        assert forall|x: int| #[trigger] out.contains(x) <==> line.contains(x) && members.contains(
-            x,
-        ) by {
+        assert forall|x: int| #[trigger]
+            out.contains(x) <==> line.contains(x) && members.contains(x) by {
             vstd::seq_lib::lemma_seq_contains_after_push(before, last, x);
             vstd::seq_lib::lemma_seq_contains_after_push(front, last, x);
         }
@@ -138,8 +137,8 @@ proof fn lemma_pushed_once(of: Seq<int>, x: int)
         of.push(x).no_duplicates(),
 {
     let out = of.push(x);
-    assert forall|i: int, j: int|
-        0 <= i < out.len() && 0 <= j < out.len() && i != j implies out[i] != out[j] by {
+    assert forall|i: int, j: int| 0 <= i < out.len() && 0 <= j < out.len() && i != j implies out[i]
+        != out[j] by {
         if i == of.len() {
             assert(of.contains(of[j]));
         } else if j == of.len() {
@@ -270,22 +269,11 @@ pub proof fn lemma_picked(
         are_rows(members, rows.len()),
         plain(at),
     ensures
-        turned_by(
-            directions(w.env, keys),
-            rows,
-            rows_read(rows, members, only),
-            spot,
-            order,
-        ),
-        aggregate(w.env, opentide_semantics::meaning::agg(w, m), rows, members, turn, at)
-            == Ok::<Value, Stop>(
-            picked_in(
-                w.env,
-                m,
-                values_read(rows, rows_read(rows, members, only), value),
-                order,
-            ),
-        ),
+        turned_by(directions(w.env, keys), rows, rows_read(rows, members, only), spot, order),
+        aggregate(w.env, opentide_semantics::meaning::agg(w, m), rows, members, turn, at) == Ok::<
+            Value,
+            Stop,
+        >(picked_in(w.env, m, values_read(rows, rows_read(rows, members, only), value), order)),
 {
     hide(places);
     hide(stands);
@@ -311,10 +299,9 @@ pub proof fn lemma_picked(
     }
     let read = rows_read(rows, members, only);
     lemma_rows_read(rows, members, only);
-    assert(opentide_semantics::aggregate::rows_in(made, rows, members, own) == Ok::<
-        Seq<int>,
-        Stop,
-    >(read)) by {
+    assert(opentide_semantics::aggregate::rows_in(made, rows, members, own) == Ok::<Seq<int>, Stop>(
+        read,
+    )) by {
         match m.condition {
             Some(c) => {
                 assert(made.condition == Some(opentide_semantics::equation::saying(w, c))) by {

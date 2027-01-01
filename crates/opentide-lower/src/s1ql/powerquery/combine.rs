@@ -26,9 +26,7 @@ use super::join_told::{
     lemma_outer_case, listed_of, on_says, per_says, refers_placed, unites, without_says,
 };
 #[cfg(verus_keep_ghost)]
-use super::lookup_arms_told::{
-    lemma_key_anycase, lemma_key_cidr, lemma_key_exact, lemma_key_glob,
-};
+use super::lookup_arms_told::{lemma_key_anycase, lemma_key_cidr, lemma_key_exact, lemma_key_glob};
 #[cfg(verus_keep_ghost)]
 use super::lookup_body_told::{
     hidden, key_told, lemma_key_told, lemma_lookup, lemma_meets_all, lemma_meets_one, lemma_null,
@@ -52,9 +50,7 @@ use super::lookup_told::{
     number_of, parts_of, strict_pattern, truth,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::combine::{
-    given_names, has_keys, join_is_box, printed, read_as_texts,
-};
+use super::meaning::combine::{given_names, has_keys, join_is_box, printed, read_as_texts};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, Hunted, cell, is_box, on, second};
 use super::order::{carried_keys, has, numbered};
