@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -1462,14 +1463,50 @@ def test_the_workspaces_proved_functions_are_read_and_none_of_them_trusted() -> 
 def test_the_patterns_stay_small_enough_for_cargo_mutants_to_compile(tmp_path: Path) -> None:
     """Run 51852509813 (#5448): cargo-mutants compiles all the patterns into one set of 10 MiB
     at most, and 370 files' passed it. A type's name costs most, so it stands once for all its
-    methods (twice in a pattern: what replaces a function, what is mutated inside it), and a
-    digit is not `\\d`, which is every script's."""
+    methods, and a digit is not `\\d`, which is every script's. Run 53043197220 (#5958): a day of
+    proofs passed it again, so what replaces a function and what is mutated inside it share the
+    one list of names."""
     source = "#[verus_verify]\nimpl S {\n" + "".join(f"fn f{i}() {{}}\n" for i in range(9)) + "}\n"
     (pattern,) = exclusions_of(tmp_path, source)
-    assert pattern.count("bS") == 2 and "\\d" not in pattern
+    assert pattern.count("bS") == 1 and "\\d" not in pattern
     for i in range(9):
         assert re.search(pattern, f"crates/c/src/lib.rs:1:5: replace S::f{i} with ()")
+        assert re.search(pattern, f"crates/c/src/lib.rs:1:5: replace < with > in S::f{i}")
     assert not re.search(pattern, "crates/c/src/lib.rs:1:5: replace S::f with ()")
+
+
+def test_no_crates_patterns_come_near_what_cargo_mutants_compiles() -> None:
+    """A shard passes its packages' patterns, and one crate cannot be split. They compile to about
+    45 bytes for each of theirs, so 200 kB is about 8.6 of the 10 MiB: past it, shorten them in
+    `proved_exclusions` before a night fails on them."""
+    sizes: Counter[str] = Counter()
+    for pattern in nm.proved_exclusions(ROOT):
+        sizes[pattern.split("/")[1]] += len(pattern)
+    crate, size = sizes.most_common(1)[0]
+    assert size < 200_000, crate
+
+
+def test_a_shard_passes_the_patterns_of_its_own_packages(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "crates" / "c-d" / "src").mkdir(parents=True)
+    (tmp_path / "crates" / "c-d" / "src" / "lib.rs").write_text("#[verus_verify]\nfn g() {}\n")
+    exclusions_of(tmp_path, "#[verus_verify]\nfn f() {}\n", crates='"c", "c-d"')
+    files = ("crates/c/src/lib.rs", "crates/c-d/src/lib.rs")
+    diff = tmp_path / "mutants.diff"
+    diff.write_text("".join(
+        f"diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1 +1 @@\n-x\n+y\n" for f in files
+    ))  # fmt: skip
+    shards = [nm.ShardPlan((name,), 0, 1, 1, 1.0).to_json() for name in ("c", "c-d")]
+    (tmp_path / nm.SHARDS_FILE).write_text(json.dumps(shards))
+    argv = ["exclude-args", "--root", str(tmp_path), "--diff", str(diff), "--plan", str(tmp_path)]
+    for shard, file in enumerate(files):
+        assert nm.main([*argv, "--shard", str(shard)]) == 0
+        flag, pattern = capsys.readouterr().out.splitlines()
+        assert flag == "--exclude-re"
+        assert re.search(pattern, f"{file}:1:5: replace {'fg'[shard]} with ()")
+    assert nm.main(argv) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 4
 
 
 def test_the_patterns_are_those_of_the_diffs_files(
@@ -1513,23 +1550,25 @@ def test_the_plan_lists_the_mutants_without_the_proved_ones(
     (workspace / "crates" / "c" / "src" / "lib.rs").write_text(
         "#[verus_spec(ensures true)]\nfn proved() {}\n", encoding="utf-8"
     )
-    # Proved too, and not in the night's diff: it has no pattern (#5448).
-    (workspace / "crates" / "c" / "src" / "other.rs").write_text(
-        "#[verus_spec(ensures true)]\nfn other() {}\n", encoding="utf-8"
-    )
     seen: list[tuple[str, ...]] = []
 
     def cargo(*argv: str) -> str:
         seen.append(argv)
-        return "[]"
+        return json.dumps(
+            [
+                entry(here, 2, "replace proved with ()", package="c"),
+                entry(here, 9, "replace plain with ()", package="c"),
+            ]
+        )
 
     plan_env(tmp_path, monkeypatch)
     args = argparse.Namespace(out=tmp_path / "plan", no_state=True)
     assert nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=cargo, root=workspace) == 0
     (argv,) = seen
-    assert argv[:5] == ("cargo", "mutants", "--list", "--json", "--exclude-re")
-    assert argv[5].startswith("^crates/c/src/lib\\.rs:")
-    assert argv[6] == "--in-diff"
+    # No pattern among the arguments: cargo-mutants fails on those of a day of proofs (#5958).
+    assert argv[:5] == ("cargo", "mutants", "--list", "--json", "--in-diff") and len(argv) == 6
+    planned = json.loads((tmp_path / "plan" / nm.PLANNED_FILE).read_text(encoding="utf-8"))
+    assert planned == {here: [f"{here}:9:9: replace plain with ()"]}
 
 
 def test_exclude_args_are_one_a_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1628,13 +1667,19 @@ def test_the_spec_plan_lists_only_the_proved_mutants_from_its_own_state(
 
     def cargo(*argv: str) -> str:
         seen.append(argv)
-        return json.dumps([entry("crates/c/src/lib.rs", 2, "replace proved with ()", package="c")])
+        return json.dumps(
+            [
+                entry("crates/c/src/lib.rs", 2, "replace proved with ()", package="c"),
+                entry("crates/c/src/lib.rs", 9, "replace plain with ()", package="c"),
+            ]
+        )
 
     outputs, summary = plan_env(tmp_path, monkeypatch)
     args = argparse.Namespace(out=tmp_path / "plan", no_state=False, kind="spec")
     assert nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo, root=workspace) == 0
     (listing,) = seen
-    assert "--re" in listing and "--exclude-re" not in listing
+    # The patterns are held against the list, never passed: cargo-mutants fails on many (#5958).
+    assert "--re" not in listing and "--exclude-re" not in listing
     assert read_outputs(outputs)["count"] == "1" and read_outputs(outputs)["base"] == base
     # Its own base: the artifact asked for is the spec night's, not the tests' night's.
     asked = [call for call in gh.calls if call[0] == "api" and "artifacts" in call[1]]
