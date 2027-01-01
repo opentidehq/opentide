@@ -204,6 +204,7 @@ pub fn bindings_whole(
 
 /// [`bindings_whole`], each binding with whether it names a Sysdig tuning
 /// ([`ShardBinding`]).
+// unproved(pending #5279): every shard listed is read, named as unusable, or gone by then
 pub fn shard_bindings_whole(
     fs: &dyn FileSystem,
     workspace: &Path,

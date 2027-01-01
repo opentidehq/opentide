@@ -2395,6 +2395,7 @@ pub(crate) fn shard_entries(fs: &dyn FileSystem, dir: &Path) -> Vec<String> {
 }
 
 /// The names of *entries* that look like shards (`*.json`, any case).
+// unproved(pending #5279): the names that end in `.json` in any case, each once, in order
 pub(crate) fn shard_names(entries: Vec<DirEntry>) -> Vec<String> {
     entries
         .into_iter()
@@ -2405,12 +2406,14 @@ pub(crate) fn shard_names(entries: Vec<DirEntry>) -> Vec<String> {
 
 /// Whether nothing is at `path` any more: a file that did not read because
 /// another tenant of the run removed it since it was listed (#6018).
+// unproved(pending #5279): true only where nothing is there, never where it cannot be told
 pub(crate) fn gone(fs: &dyn FileSystem, path: &Path) -> bool {
     matches!(fs.kind_if_present(path), Ok(None))
 }
 
 /// Refuses when `path`, which `dir`'s listing does not hold, may be there all
 /// the same: it cannot be read, or `dir` is there and cannot be listed.
+// unproved(pending #5279): `Ok` only where the folder lists or is not there
 pub(crate) fn surely_absent(
     fs: &dyn FileSystem,
     dir: &Path,
@@ -2473,6 +2476,7 @@ impl Shard {
     /// # Errors
     ///
     /// The shard cannot be used ([`StateError::code`] says why).
+    // unproved(pending #5279): an empty shard only where the rule's file is not there
     pub fn load(
         fs: &dyn FileSystem,
         workspace: &Path,

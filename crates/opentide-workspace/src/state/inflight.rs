@@ -702,6 +702,7 @@ impl DeploymentRecord {
     /// # Errors
     ///
     /// The record cannot be used ([`StateError::code`] says why).
+    // unproved(pending #5279): an empty record only where the rule's file is not there
     pub fn load(
         fs: &dyn FileSystem,
         workspace: &Path,
@@ -1658,6 +1659,7 @@ pub struct RecordBinding {
 /// are any, the ids are not known to be whole. A lookup by marker never
 /// adopts an id another rule's record binds (deployment-state, "Adoption":
 /// whichever file binds it).
+// unproved(pending #5279): every record listed is read, named as unusable, or gone by then
 #[must_use]
 pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBinding>, Vec<String>) {
     let dir = record_dir(workspace);

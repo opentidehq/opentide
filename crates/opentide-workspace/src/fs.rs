@@ -175,6 +175,7 @@ pub trait FileSystem: Send + Sync {
     /// # Errors
     ///
     /// Something is there and cannot be listed.
+    // unproved(pending #5279): `None` only where nothing is there; a folder that cannot be listed is an error
     fn read_dir_if_present(&self, path: &Path) -> io::Result<Option<Vec<DirEntry>>> {
         let error = match self.read_dir(path) {
             Ok(entries) => return Ok(Some(entries)),
