@@ -3,6 +3,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+pub mod appended;
+#[cfg(verus_keep_ghost)]
 pub mod expands;
 #[cfg(verus_keep_ghost)]
 pub mod pieces;
