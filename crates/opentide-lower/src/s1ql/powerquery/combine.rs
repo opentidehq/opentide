@@ -592,10 +592,20 @@ impl Making<'_, '_> {
 }
 
 /// Adds a name that is not yet there.
-// unproved(no-decision): a list without repeats
+#[verus_spec(
+    ensures
+        (exists|k: int| 0 <= k < old(columns)@.len() && (#[trigger] old(columns)@[k])@ == name@)
+            ==> final(columns)@ == old(columns)@,
+        !(exists|k: int| 0 <= k < old(columns)@.len() && (#[trigger] old(columns)@[k])@ == name@)
+            ==> final(columns)@.len() == old(columns)@.len() + 1 && final(columns)@.drop_last()
+            == old(columns)@ && final(columns)@.last()@ == name@,
+)]
 fn add(columns: &mut Vec<String>, name: &str) {
     if !has(columns, name) {
         columns.push(name.to_owned());
+        proof! {
+            assert(columns@.drop_last() =~= old(columns)@);
+        }
     }
 }
 
