@@ -900,11 +900,11 @@ impl Lowering<'_, '_> {
         ))]
         while n < parts.len() {
             proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
-            if let Kind::Call(call) = &parts[n].is {
-                if aggregates(call.name.as_str()) {
-                    proof! { assert(is_bare(preorder(*expr)[n as int])); }
-                    return true;
-                }
+            if let Kind::Call(call) = &parts[n].is
+                && aggregates(call.name.as_str())
+            {
+                proof! { assert(is_bare(preorder(*expr)[n as int])); }
+                return true;
             }
             n += 1;
         }
