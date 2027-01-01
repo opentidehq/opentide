@@ -31,7 +31,7 @@ use opentide_semantics::{
     module as means,
     value::{Text, Value},
 };
-use opentide_yaral::reading::{Kind, Line, Query, Says, Sign};
+use opentide_yaral::reading::{Kind, Line, Part, Query, Says, Sign};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -53,8 +53,13 @@ use super::exists::denies_none;
 use super::exists::{ROW, may_hold_of_none};
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_placed_worth;
-#[cfg(verus_keep_ghost)]
 use super::fields::Input;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::sides;
+#[cfg(verus_keep_ghost)]
+use super::named::Names;
+#[cfg(verus_keep_ghost)]
+use super::parts::preorder;
 use super::fields::{self, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{count_column, grows, has_own, proved_in, read_term};
@@ -101,6 +106,9 @@ use super::whole::{
     of_a_column, of_count, says_values, taken_by,
 };
 use super::{Ctx, Lowering};
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::pointed;
 use crate::form::{
     Aggregate, Boxed, Choice, Constant, From, Keys, Op, Order, Plan, Predicate, Term,
 };
@@ -832,6 +840,8 @@ impl Lowering<'_, '_> {
 
     /// Whether events of which each may be missing are joined by what they
     /// share alone, so that a row of either side has its keys and its window.
+    // unproved(pending #5246): it claims nothing; it reads the things of `match` by closures.
+    #[verus_verify(external_body)]
     fn joins_either(&self, events: &Events, window: Option<&Window>) -> bool {
         let every = 0..self.inputs.len();
         let shared = |name: &String| {
@@ -881,51 +891,60 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a `select` has a column twice.
-    // unproved(pending #5246): it claims nothing; `selects_twice` keeps a `BTreeMap` of borrows.
+    // unproved(pending #5246): it claims nothing; it says no more than `selects_twice`, which has no
+    // contract.
     #[verus_verify(external_body)]
     fn shows_twice(&mut self, parts: &Query, grouped: bool) -> bool {
         (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
     }
 
     /// The same of the events and the sections after them.
-    // unproved(pending #5246): it claims nothing; it reads the inputs and lines by iterators.
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            has_outer(*parts) <==> r == Some(
+                ("yaral.outer_join", "a `left join` or `right join`"),
+            ),
+            r is None ==> !has_outer(*parts) && !mixes_bare(self.inputs@)
+                && parts.matched@.len() <= 1 && parts.dedup@.len() <= 1
+                && parts.limit@.len() + (if parts.limit_unsaid { 1int } else { 0 }) <= 1
+                && (!self.staged ==> parts.select@.len() + parts.unselect@.len() <= 1),
+    )]
     fn refused_events(
         &self,
         parts: &Query,
         events: &Events,
         window: Option<&Window>,
     ) -> Option<(&'static str, &'static str)> {
-        let pivot = match window.map(|w| &w.kind) {
-            Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
+        let pivot = match window {
+            Some(Window {
+                kind: WindowKind::After(p) | WindowKind::Before(p),
+                ..
+            }) => Some(*p),
             _ => None,
         };
-        let of_events =
-            |i: &&fields::Input| matches!(i.source, Source::Events | Source::Detections);
-        let mut read = self.inputs.iter().filter(of_events);
-        let outer = |s: &Line| matches!(s.says, Says::Outer(_));
         // Outside the events a join is an error of the check: it is no inner join either.
-        let mut statements = (parts.events.iter())
-            .chain(&parts.outcome)
-            .chain(&parts.condition);
-        let found = if statements.any(outer) {
+        let found = if outer_join(&parts.events)
+            || outer_join(&parts.outcome)
+            || outer_join(&parts.condition)
+        {
             ("yaral.outer_join", "a `left join` or `right join`")
-        } else if pivot.is_some_and(|p| self.optional.contains(&p))
+        } else if matches!(pivot, Some(p) if self.optional.contains(&p))
             || (self.all_optional() && !self.joins_either(events, window))
         {
             ("yaral.condition", "an event absent in one branch")
         } else if let Some(what) = self.unjoined(events, &self.join_order(events, window)) {
             ("yaral.condition", what)
-        } else if self.inputs.iter().filter(of_events).count() > 1 && read.any(|i| i.var.is_empty())
-        {
+        } else if bare_among_several(&self.inputs) {
             // No page says whether a bare field is of the event a variable
             // names or of one more.
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
-        } else if !self.staged && parts.select.len() + parts.unselect.len() > 1 {
+        } else if !self.staged && (parts.select.len() > 1 || parts.unselect.len() > 1
+            || (!parts.select.is_empty() && !parts.unselect.is_empty()))
+        {
             ("yaral.select", "several `select` or `unselect` sections")
-        } else if parts.limit.len() + usize::from(parts.limit_unsaid) > 1 {
+        } else if parts.limit.len() > 1 || (!parts.limit.is_empty() && parts.limit_unsaid) {
             // No page says which of them counts.
             ("yaral.limit", "several `limit` sections")
         } else if parts.dedup.len() > 1 {
@@ -937,24 +956,106 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of `outcome`.
-    // unproved(pending #5246): it claims nothing; `twice` takes an iterator.
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == outcome_refused(*parts, self.keys, window is Some),
+    )]
     fn refused_outcome(
         &self,
         parts: &Query,
         window: Option<&Window>,
     ) -> Option<(&'static str, &'static str)> {
-        let found = if parts.outcome.iter().any(|line| assignment(line).is_none()) {
+        let mut names: Vec<String> = Vec::new();
+        let mut unsaid = false;
+        let mut clash = false;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.outcome@.len(),
+                unsaid == exists|k: int| 0 <= k < i && !is_comparison(#[trigger] parts.outcome@[k]),
+                names@.map_values(|n: String| n@) == names_assigned(parts.outcome@.take(i as int)),
+                clash == exists|k: int| 0 <= k < names@.len() && taken(
+                    self.keys,
+                    window is Some,
+                    (#[trigger] names@[k])@,
+                ),
+            decreases parts.outcome@.len() - i,
+        ))]
+        while i < parts.outcome.len() {
+            let line = &parts.outcome[i];
+            if assignment(line).is_none() {
+                unsaid = true;
+                proof! { assert(!is_comparison(parts.outcome@[i as int])); }
+            } else {
+                proof! { assert(is_comparison(parts.outcome@[i as int])); }
+            }
+            proof! {
+                assert(parts.outcome@.take(i + 1).drop_last() =~= parts.outcome@.take(i as int));
+            }
+            proof_decl! {
+                let ghost before = names@;
+                let ghost clashed = clash;
+            }
+            if let Some(name) = assigned(line) {
+                let here = self.keys.contains(name.as_str())
+                    || (window.is_some() && is_bound(name.as_str()));
+                clash = clash || here;
+                names.push(name);
+                proof! {
+                    assert(names@.map_values(|n: String| n@) =~= before.map_values(|n: String| n@).push(
+                        names@.last()@,
+                    ));
+                    assert forall|k: int| 0 <= k < before.len() implies #[trigger] names@[k] == before[k] by {}
+                    if here {
+                        assert(taken(self.keys, window is Some, names@[before.len() as int]@));
+                    }
+                    if clashed {
+                        let k = choose|k: int| 0 <= k < before.len() && taken(
+                            self.keys,
+                            window is Some,
+                            (#[trigger] before[k])@,
+                        );
+                        assert(taken(self.keys, window is Some, names@[k]@));
+                    }
+                    assert forall|k: int| 0 <= k < names@.len() && taken(
+                        self.keys,
+                        window is Some,
+                        (#[trigger] names@[k])@,
+                    ) implies clashed || here by {
+                        if k < before.len() {
+                            assert(names@[k] == before[k]);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            assert(parts.outcome@.take(i as int) =~= parts.outcome@);
+            let all = names_assigned(parts.outcome@);
+            if clash {
+                let k = choose|k: int| 0 <= k < names@.len() && taken(
+                    self.keys,
+                    window is Some,
+                    (#[trigger] names@[k])@,
+                );
+                assert(all[k] == names@[k]@);
+            } else {
+                assert forall|k: int| 0 <= k < all.len() implies !taken(
+                    self.keys,
+                    window is Some,
+                    #[trigger] all[k],
+                ) by {
+                    assert(all[k] == names@[k]@);
+                }
+            }
+        }
+        let found = if unsaid {
             // Such as one in parentheses, which the page's form does not have.
             ("yaral.outcome", "a line that assigns no outcome variable")
-        } else if twice(parts.outcome.iter().filter_map(assigned)) {
+        } else if twice(&names) {
             ("yaral.outcome", "an outcome variable assigned twice")
-        } else if parts
-            .outcome
-            .iter()
-            .filter_map(assigned)
-            .any(|name| self.keys.contains(&name) || window.is_some() && is_bound(&name))
-        {
+        } else if clash {
             // The result would have two columns of one name.
             (
                 "yaral.outcome",
@@ -997,7 +1098,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of a query that says something there, and of a search.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing; it says no more than `tail`, which has no contract.
     #[verus_verify(external_body)]
     fn sections_said(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
         self.tail(parts, grouped)
@@ -1270,6 +1371,178 @@ impl Lowering<'_, '_> {
 
 verus! {
 
+/// Whether a line is a `left join` or a `right join`.
+pub(super) open spec fn has_outer_line(lines: Seq<Line>) -> bool {
+    exists|i: int| 0 <= i < lines.len() && (#[trigger] lines[i]).says is Outer
+}
+
+/// Whether a query says a `left join` or a `right join`.
+pub(super) open spec fn has_outer(query: Query) -> bool {
+    has_outer_line(query.events@) || has_outer_line(query.outcome@) || has_outer_line(
+        query.condition@,
+    )
+}
+
+/// Whether an input reads the events or the detections.
+pub(super) open spec fn of_events(input: Input) -> bool {
+    input.source is Events || input.source is Detections
+}
+
+/// Whether two inputs or more read events, and the fields of one of them have no variable.
+pub(super) open spec fn mixes_bare(inputs: Seq<Input>) -> bool {
+    &&& exists|i: int, j: int|
+        0 <= i < j < inputs.len() && of_events(#[trigger] inputs[i]) && of_events(
+            #[trigger] inputs[j],
+        )
+    &&& exists|k: int|
+        0 <= k < inputs.len() && of_events(#[trigger] inputs[k]) && inputs[k].var@.len() == 0
+}
+
+/// Whether a line is a comparison with no parentheses around it: the form of an assignment.
+pub(super) open spec fn is_comparison(line: Line) -> bool {
+    line.says matches Says::Part(part) && part.at == line.at && part.is is Compare
+}
+
+/// The outcome variables that some lines assign, in their order.
+pub(super) open spec fn names_assigned(lines: Seq<Line>) -> Seq<Seq<char>>
+    decreases lines.len(),
+{
+    if lines.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = names_assigned(lines.drop_last());
+        match super::lines::assigned(lines.last()) {
+            Some((x, _)) => before.push(x),
+            None => before,
+        }
+    }
+}
+
+/// Whether two of some names are one.
+pub(super) open spec fn stands_twice(names: Seq<Seq<char>>) -> bool {
+    exists|i: int, j: int| 0 <= i < j < names.len() && #[trigger] names[i] == #[trigger] names[j]
+}
+
+/// The same of names as the code holds them.
+pub(super) open spec fn named_twice(names: Seq<String>) -> bool {
+    stands_twice(names.map_values(|n: String| n@))
+}
+
+/// Whether a name is that of another column of the result: of a thing of `match`, or of a bound
+/// of the window.
+pub(super) open spec fn taken(keys: Names, windowed: bool, name: Seq<char>) -> bool {
+    keys.has(name) || windowed && (name == "window_start"@ || name == "window_end"@)
+}
+
+/// What `outcome` says that nothing here has.
+pub(super) open spec fn outcome_refused(query: Query, keys: Names, windowed: bool) -> Option<
+    (&'static str, &'static str),
+> {
+    let names = names_assigned(query.outcome@);
+    if exists|i: int| 0 <= i < query.outcome@.len() && !is_comparison(#[trigger] query.outcome@[i]) {
+        Some(("yaral.outcome", "a line that assigns no outcome variable"))
+    } else if stands_twice(names) {
+        Some(("yaral.outcome", "an outcome variable assigned twice"))
+    } else if exists|k: int| 0 <= k < names.len() && taken(keys, windowed, #[trigger] names[k]) {
+        Some(("yaral.outcome", "an outcome variable named as another column"))
+    } else {
+        None
+    }
+}
+
+/// Whether one side of the `=` that a part is is the variable `name`, and the other a call, or
+/// (`call` false) a column of a data table.
+pub(super) open spec fn equals_one(part: Part, name: Seq<char>, call: bool) -> bool {
+    exists|j: int|
+        0 <= j < sides(part).len() && (#[trigger] sides(part)[j]).0 == name && (if call {
+            sides(part)[j].1.is is Call
+        } else {
+            sides(part)[j].1.is is Column
+        })
+}
+
+/// The same of some part of a line, however deep.
+pub(super) open spec fn equals_in_line(line: Line, name: Seq<char>, call: bool) -> bool {
+    line.says matches Says::Part(part) && exists|m: int|
+        0 <= m < preorder(part).len() && equals_one(#[trigger] preorder(part)[m], name, call)
+}
+
+/// The same of some line of `events`.
+pub(super) open spec fn equals_in_events(query: Query, name: Seq<char>, call: bool) -> bool {
+    exists|k: int|
+        0 <= k < query.events@.len() && equals_in_line(#[trigger] query.events@[k], name, call)
+}
+
+/// Whether one of some lines is a `left join` or a `right join`.
+#[verus_spec(r =>
+    ensures
+        r == has_outer_line(lines@),
+)]
+fn outer_join(lines: &[Line]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= lines@.len(),
+            forall|k: int| 0 <= k < i ==> !((#[trigger] lines@[k]).says is Outer),
+        decreases lines@.len() - i,
+    ))]
+    while i < lines.len() {
+        if matches!(lines[i].says, Says::Outer(_)) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether two inputs or more read events, one of them by fields with no variable.
+#[verus_spec(r =>
+    ensures
+        r == mixes_bare(inputs@),
+)]
+fn bare_among_several(inputs: &[Input]) -> bool {
+    let mut count = 0usize;
+    let mut bare = false;
+    let mut i = 0;
+    proof_decl! {
+        let ghost mut first: int = 0;
+        let ghost mut second: int = 0;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+            count <= i,
+            count == 0 ==> forall|k: int| 0 <= k < i ==> !of_events(#[trigger] inputs@[k]),
+            count >= 1 ==> 0 <= first < i && of_events(inputs@[first]),
+            count == 1 ==> forall|k: int|
+                0 <= k < i && k != first ==> !of_events(#[trigger] inputs@[k]),
+            count >= 2 ==> first < second < i && of_events(inputs@[second]),
+            bare == exists|k: int|
+                0 <= k < i && of_events(#[trigger] inputs@[k]) && inputs@[k].var@.len() == 0,
+        decreases inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        if matches!(inputs[i].source, Source::Events | Source::Detections) {
+            proof! {
+                if count == 0 {
+                    first = i as int;
+                } else {
+                    second = i as int;
+                }
+            }
+            count += 1;
+            bare = bare || inputs[i].var.as_str().is_empty();
+        }
+        i += 1;
+    }
+    proof! {
+        if count >= 2 {
+            assert(of_events(inputs@[first]) && of_events(inputs@[second]));
+        }
+    }
+    count > 1 && bare
+}
+
 /// Without a condition on several inputs each join has none.
 proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
     requires
@@ -1284,37 +1557,118 @@ proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
 
 } // verus!
 /// Whether a line of `events` has a variable equal to a call.
-// unproved(pending #5246): it claims nothing; `is_assigned` walks the lines by iterators.
+// unproved(pending #5246): it differs from `groups::from_function`, which reads only the equalities
+// that are a whole line, while this reads those inside `and`, `or` and `not` too.
 #[verus_verify(external_body)]
 fn is_function(parts: &Query, name: &str) -> bool {
-    is_assigned(parts, name, &|of| matches!(of, Kind::Call(_)))
+    is_assigned(parts, name, true)
 }
 
 /// Whether a line of `events` has a variable equal to a column of a data table.
-// unproved(pending #5246): it claims nothing, and `of_a_column` is just a name for its answer
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == of_a_column(*parts, name@),
 )]
 fn is_column(parts: &Query, name: &str) -> bool {
-    is_assigned(parts, name, &|of| matches!(of, Kind::Column(..)))
+    is_assigned(parts, name, false)
 }
 
-/// Whether a line of `events` has a variable equal to such a part.
-#[verus_verify(external)]
-fn is_assigned(parts: &Query, name: &str, such: &dyn Fn(&Kind) -> bool) -> bool {
-    let lines = parts.events.iter().filter_map(|line| match &line.says {
-        Says::Part(part) => Some(part),
-        _ => None,
-    });
-    lines.flat_map(super::walk).any(|part| match &part.is {
-        Kind::Compare(a, Sign::Eq, b, _) => {
-            let is = |one: &Kind| matches!(one, Kind::Variable(of) if of == name);
-            is(&a.is) && such(&b.is) || is(&b.is) && such(&a.is)
+/// Whether a line of `events` has, anywhere in it, a variable equal to a call, or to a column.
+#[verus_spec(r =>
+    ensures
+        r == equals_in_events(*parts, name@, call),
+)]
+fn is_assigned(parts: &Query, name: &str, call: bool) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts.events@.len(),
+            forall|k: int| 0 <= k < i ==> !equals_in_line(#[trigger] parts.events@[k], name@, call),
+        decreases parts.events@.len() - i,
+    ))]
+    while i < parts.events.len() {
+        if let Says::Part(line) = &parts.events[i].says {
+            let mut within: Vec<&Part> = Vec::new();
+            proof! { assert(pointed(within@) =~= Seq::<Part>::empty()); }
+            parts_of(line, &mut within);
+            proof! { assert(pointed(within@) =~= preorder(*line)); }
+            let mut n = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i < parts.events@.len(),
+                    n <= within@.len(),
+                    pointed(within@) == preorder(*line),
+                    parts.events@[i as int].says == Says::Part(*line),
+                    forall|m: int| 0 <= m < n ==> !equals_one(
+                        #[trigger] preorder(*line)[m],
+                        name@,
+                        call,
+                    ),
+                decreases within@.len() - n,
+            ))]
+            while n < within.len() {
+                proof! { assert(pointed(within@)[n as int] == *within@[n as int]); }
+                if is_equal_to(within[n], name, call) {
+                    proof! {
+                        assert(equals_in_line(parts.events@[i as int], name@, call));
+                    }
+                    return true;
+                }
+                n += 1;
+            }
         }
+        i += 1;
+    }
+    false
+}
+
+/// Whether one side of an `=` is the variable and the other a call, or a column.
+#[verus_spec(r =>
+    ensures
+        r == equals_one(*part, name@, call),
+)]
+fn is_equal_to(part: &Part, name: &str, call: bool) -> bool {
+    let Kind::Compare(a, Sign::Eq, b, _) = &part.is else {
+        return false;
+    };
+    let left = is_the(a, name) && is_such(b, call);
+    let right = is_the(b, name) && is_such(a, call);
+    proof! {
+        let all = sides(*part);
+        if left {
+            assert(all[0] == (name@, **b));
+        }
+        if right {
+            let j = all.len() - 1;
+            assert(all[j] == (name@, **a));
+        }
+    }
+    left || right
+}
+
+/// Whether a part is the variable of a name.
+#[verus_spec(r =>
+    ensures
+        r == (part.is matches Kind::Variable(of) && of@ == name@),
+)]
+fn is_the(part: &Part, name: &str) -> bool {
+    match &part.is {
+        Kind::Variable(of) => of.as_str() == name,
         _ => false,
-    })
+    }
+}
+
+/// Whether a part is a call, or a column of a data table.
+#[verus_spec(r =>
+    ensures
+        r == (if call { part.is is Call } else { part.is is Column }),
+)]
+fn is_such(part: &Part, call: bool) -> bool {
+    match &part.is {
+        Kind::Call(_) => call,
+        Kind::Column(..) => !call,
+        _ => false,
+    }
 }
 
 /// What a query groups its joined rows by, where it does.
@@ -2147,10 +2501,46 @@ fn is_bound(name: &str) -> bool {
 }
 
 /// Whether a name stands twice.
-// unproved(pending #5246)
-pub(super) fn twice(mut names: impl Iterator<Item = String>) -> bool {
-    let mut seen = HashSet::new();
-    !names.all(|name| seen.insert(name))
+#[verus_spec(r =>
+    ensures
+        r == named_twice(names@),
+)]
+pub(super) fn twice(names: &[String]) -> bool {
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= names@.len(),
+            forall|a: int, b: int| 0 <= a < b < j ==> (#[trigger] names@[a])@ != (#[trigger] names@[b])@,
+        decreases names@.len() - j,
+    ))]
+    while j < names.len() {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j < names@.len(),
+                forall|a: int| 0 <= a < i ==> (#[trigger] names@[a])@ != names@[j as int]@,
+            decreases j - i,
+        ))]
+        while i < j {
+            if names[i].as_str() == names[j].as_str() {
+                proof! {
+                    let all = names@.map_values(|n: String| n@);
+                    assert(all[i as int] == all[j as int]);
+                }
+                return true;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    proof! {
+        let all = names@.map_values(|n: String| n@);
+        assert forall|a: int, b: int| 0 <= a < b < all.len() implies #[trigger] all[a]
+            != #[trigger] all[b] by {
+            assert(names@[a]@ != names@[b]@);
+        }
+    }
+    false
 }
 
 /// The variable an outcome statement assigns.

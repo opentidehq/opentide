@@ -31,6 +31,9 @@ use opentide_yaral::reading::{Part, Query};
 use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
+#[cfg(verus_keep_ghost)]
+use super::plans::equals_in_events;
+
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::event_row::lines_leave_room;
 use super::exists::denies_none;
@@ -162,7 +165,9 @@ pub(super) open spec fn is_beside(of: Whole, window: Option<Window>, query: Quer
 
 /// Whether a line of `events` gives a variable the column of a data table: the name of what
 /// `plans::is_column` answers alone.
-pub(super) uninterp spec fn of_a_column(query: Query, name: Text) -> bool;
+pub(super) open spec fn of_a_column(query: Query, name: Text) -> bool {
+    equals_in_events(query, name, false)
+}
 
 /// Whether `match` lists a placeholder that a test is made of above the joins: what a function
 /// makes, the column of a data table, or a field whose zero is no value (`$e.metadata`, a whole
