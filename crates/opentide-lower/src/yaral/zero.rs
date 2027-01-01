@@ -6,6 +6,11 @@
 //! number, a double, a boolean or an enum whose first value says that it is unspecified. A missing
 //! value is a zero value to both.
 //!
+//! Also the steps to it from what `zero_filters` put on the inputs (`plans::zeros_put`): each
+//! filter behind those that an input had is a placeholder's ([`lemma_filter_is_zeros`]), a
+//! placeholder with a zero value to compare with has one ([`lemma_zeros_filtered`]), and it is true
+//! just where the row's value is no zero value ([`lemma_put_zero_true`]).
+//!
 //! It is not so of every placeholder, and there `ordinary::zeros_right` does not hold:
 //! - Of an enum whose first listed value is a real one the lowering leaves only a missing value
 //!   out and the meaning that first value too. `EntityMetadata.EntityType` is one, which starts
@@ -41,7 +46,11 @@ use super::meaning::fields::unspecified;
 use super::meaning::stages::data::is_zero;
 use super::meaning::stages::reads::match_by;
 use super::own::{zero_is, zero_value};
-use super::plans::{is_by_engine, is_filter_of, is_other_than};
+use super::plans::{
+    has_zero_filter, is_by_engine, is_filter_of, is_other_than, is_zero_filter, put_on, zeros_kept,
+    zeros_put,
+};
+use super::query::Events;
 use crate::form::{Chosen as _, Value as _};
 use crate::form::{Op, Predicate, Term};
 
@@ -327,6 +336,138 @@ pub(super) proof fn lemma_zero_filter(
             }
         }
     }
+}
+
+/// Each filter that `zero_filters` put on an input, behind those that the input had, is that of a
+/// placeholder of `match`, and it stands on that input.
+pub(super) proof fn lemma_filter_is_zeros(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    k: int,
+    g: int,
+)
+    requires
+        zeros_put(l, query, was, is),
+        0 <= k < was.filters@.len() <= usize::MAX,
+        was.filters@[k]@.len() <= g < is.filters@[k]@.len(),
+    ensures
+        exists|name: Text, filter: (Vec<usize>, Predicate)|
+            #![trigger is_zero_filter(l, name, filter)]
+            l.keys.has(name) && is_zero_filter(l, name, filter) && filter.0@.contains(k as usize)
+                && is.filters@[k]@[g].formal() == filter.1.formal(),
+{
+    let (keys, by, tests) = choose|
+        keys: Seq<String>,
+        by: Seq<int>,
+        tests: Seq<(Vec<usize>, Predicate)>,
+    | #[trigger]
+        super::plans::zero_filters_of(l, query, keys, by, tests) && put_on(
+            was,
+            is,
+            tests,
+            tests.len() as int,
+        );
+    let said = is.filters@[k]@[g];
+    assert(super::plans::is_put(tests, tests.len() as int, k, said));
+    let j = choose|j: int|
+        0 <= j < tests.len() && (#[trigger] tests[j]).0@.contains(k as usize) && said.formal()
+            == tests[j].1.formal();
+    assert(0 <= by[j] < keys.len());
+    let name = keys[by[j]]@;
+    assert(l.keys.has(name));
+    assert(is_zero_filter(l, name, tests[j]));
+}
+
+/// A placeholder of `match` that has a zero value to compare with has its filter on one of the
+/// inputs that give it, where zero values are left out.
+pub(super) proof fn lemma_zeros_filtered(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    name: Text,
+)
+    requires
+        zeros_put(l, query, was, is),
+        query.matched@.len() > 0,
+        !l.search,
+        !zeros_kept(query),
+        l.keys.has(name),
+        has_zero_filter(l, name),
+        l.placeholders.at(name)->Some_0.inputs@.len() > 0,
+        forall|k: usize| #[trigger]
+            l.placeholders.at(name)->Some_0.inputs@.contains(k) ==> k < was.filters@.len(),
+    ensures
+        exists|k: usize, g: int, filter: (Vec<usize>, Predicate)|
+            #![trigger is.filters@[k as int]@[g], is_zero_filter(l, name, filter)]
+            l.placeholders.at(name)->Some_0.inputs@.contains(k) && was.filters@[k as int]@.len()
+                <= g < is.filters@[k as int]@.len() && is_zero_filter(l, name, filter)
+                && is.filters@[k as int]@[g].formal() == filter.1.formal(),
+{
+    let (keys, by, tests) = choose|
+        keys: Seq<String>,
+        by: Seq<int>,
+        tests: Seq<(Vec<usize>, Predicate)>,
+    | #[trigger]
+        super::plans::zero_filters_of(l, query, keys, by, tests) && put_on(
+            was,
+            is,
+            tests,
+            tests.len() as int,
+        );
+    let n = choose|n: int| 0 <= n < keys.len() && (#[trigger] keys[n])@ == name;
+    assert(has_zero_filter(l, keys[n]@));
+    assert(by.contains(n));
+    let j = choose|j: int| 0 <= j < by.len() && by[j] == n;
+    assert(is_zero_filter(l, keys[by[j]]@, tests[j]));
+    let filter = tests[j];
+    let k = filter.0@[0];
+    assert(filter.0@.contains(k));
+    assert(tests[j].0@.contains((k as int) as usize));
+    assert(super::plans::has_filter(
+        is.filters@[k as int]@,
+        was.filters@[k as int]@.len() as int,
+        filter.1,
+    ));
+    let g = choose|g: int|
+        was.filters@[k as int]@.len() <= g < is.filters@[k as int]@.len() && (
+        #[trigger] is.filters@[k as int]@[g]).formal() == filter.1.formal();
+}
+
+/// So a filter that `zero_filters` put for a placeholder is true on a row just where what the
+/// row has in the placeholder's column is no zero value of the type of its zero value.
+pub(super) proof fn lemma_put_zero_true(
+    l: Lowering,
+    name: Text,
+    of: Typing,
+    filter: (Vec<usize>, Predicate),
+    said: Predicate,
+    w: World,
+    at: Scope,
+    v: Value,
+)
+    requires
+        is_zero_filter(l, name, filter),
+        said.formal() == filter.1.formal(),
+        l.profile.says().language == "yaral"@,
+        ({
+            let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
+            zero_is(zero, of) && !(zero is EnumOpen) && !(zero is Message) && !(zero is Open)
+        }),
+        is_typed(v, of),
+        forall|bare: Term, column: Term|
+            get(bare.formal(), "field"@) == Some(formal::Json::Str("$ph."@ + name))
+                && #[trigger] dressed(column.formal(), bare.formal()) ==> worth(w, column, at, v),
+    ensures
+        true_when(w, said, at, !is_zero(v, of)),
+{
+    let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
+    let (bare, column, unmarked) = choose|bare: Term, column: Term, unmarked: Predicate| #[trigger]
+        is_filter_of(l, name, zero, bare, column, unmarked, filter.1);
+    assert(dressed(column.formal(), bare.formal()));
+    lemma_zero_filter(l, name, zero, of, bare, column, unmarked, filter.1, w, at, v);
 }
 
 } // verus!
