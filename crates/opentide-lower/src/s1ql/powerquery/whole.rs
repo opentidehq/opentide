@@ -25,6 +25,7 @@ use super::flows::{
     given_of, has_all, hunted, lemma_filtered, lemma_flows_at, lemma_made, makes, names_of,
     one_run, plain, put_in_order, puts_beside, rank_of, reads_written, ways_of, windows_read,
 };
+use super::group_told::{group_read, top_read};
 use super::meaning::{
     Flow, Hunted, a_table, all_found, boxed, command, first_rows, is_box, is_nested, of_events, on,
     pipeline, says_how_many, some_values, start,
@@ -68,6 +69,8 @@ pub open spec fn read_stage(of: Stage) -> bool
     &&& match of.does {
         Does::Sort(keys) => forall|i: int|
             0 <= i < keys@.len() ==> reads_written((#[trigger] keys@[i]).0),
+        Does::Group(group) => group_read(group),
+        Does::Top(top) => top_read(top),
         _ => true,
     }
 }

@@ -161,7 +161,7 @@ pub open spec fn names(of: Session<'_>) -> Names {
 
 /// What is taken for granted of a run, for a session that speaks a language.
 pub open spec fn given_of(speaks: Text) -> spec_fn(Ground) -> bool {
-    |g: Ground| speaks == "powerquery"@ && steady(g.env) && replies(g.env)
+    |g: Ground| speaks == "powerquery"@ && steady(g.env) && replies(g.env) && estimates_some(g.env)
 }
 
 /// Whether the engine has an answer for each command, table and function that the module does not
@@ -169,6 +169,11 @@ pub open spec fn given_of(speaks: Text) -> spec_fn(Ground) -> bool {
 /// rows, of which there is nothing to say.
 pub open spec fn replies(e: Env) -> bool {
     forall|a: Ask| a.call.on_failure is None ==> !(#[trigger] (e.boxes)(a) is Fails)
+}
+
+/// Whether what the engine estimates of a value is a value: an estimate of a count is no null.
+pub open spec fn estimates_some(e: Env) -> bool {
+    forall|site: Site, v: Value| !(v is Missing) ==> !(#[trigger] (e.estimates)(site, v) is Missing)
 }
 
 /// Whether a plan is read where no element of a list is: a hunt has no plan inside an expression.

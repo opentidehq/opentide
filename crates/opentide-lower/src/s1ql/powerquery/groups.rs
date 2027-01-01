@@ -5,8 +5,29 @@ use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
 #[cfg(verus_keep_ghost)]
+use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
+#[cfg(verus_keep_ghost)]
+use super::ends_told::lemma_pushes_end;
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
+#[cfg(verus_keep_ghost)]
+use super::agg_numbers_told::{counted_above, is_draft, lemma_members, lemma_not_put};
+#[cfg(verus_keep_ghost)]
+use super::order_told::lemma_field_read;
+#[cfg(verus_keep_ghost)]
 use super::flows::{
-    after_knows, commands, gives_kept, goes_on, hunting, knows, makes, meets, names_of, neat,
+    Knows, Ordering, after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes,
+    may_be_put, meets, names_of, neat, orders, reads_written, starts, windows_read,
+};
+#[cfg(verus_keep_ghost)]
+use super::group_told::{
+    agg_read, conditions_are, drafted, fit_together, group_read, grouped_so, is_kept, pushes,
+    sets_values,
+};
+#[cfg(verus_keep_ghost)]
+use super::grouped_told::{
+    assigns, drafts, is_with, lemma_fit, lemma_group_names, lemma_grouped, lemma_no_drafts,
+    lemma_one_more_draft,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::groups::is_sure;
@@ -14,6 +35,35 @@ use super::meaning::groups::is_sure;
 use super::meaning::{Flow, is_box};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::lookup::lemma_above_zero;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::aggregate_json;
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    constant_says, dressed, lemma_dressed, lemma_dressed_term,
+    each, lemma_usual, says, says_term,
+};
+#[cfg(verus_keep_ghost)]
+use crate::tested::{lemma_made_so_tells, made_so};
+#[cfg(verus_keep_ghost)]
+use crate::told::passing::usual_how;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
+#[cfg(verus_keep_ghost)]
+use super::meaning::cell;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::Does;
 use vstd::prelude::*;
@@ -47,10 +97,25 @@ struct Numbers {
 }
 
 /// One aggregate over the rows of a `group` that meet every condition.
-// unproved(no-decision): how the conditions are put
-fn over(name: &str, of: Agg, mut conditions: Vec<Predicate>) -> Aggregate {
+#[verus_spec(r =>
+    ensures
+        is_draft(r.formal(), name@, of, conditions@),
+        get(r.formal(), "one"@) == get(aggregate_json(name@, of), "one"@),
+)]
+fn over(name: &str, of: Agg, conditions: Vec<Predicate>) -> Aggregate {
+    proof_decl! { let ghost (given, met) = (of, conditions@); }
+    let mut conditions = conditions;
     let sum = matches!(of, Agg::Sum(_));
     let mut made = Aggregate::new(name, of);
+    proof! {
+        lemma_members(name@, given);
+        lemma_not_put();
+        reveal_strlit("one");
+        reveal_strlit("where");
+        reveal_strlit("empty");
+        assert("one"@.len() == 3 && "empty"@.len() == 5 && "where"@.len() == 5);
+        assert("where"@[0] == 'w' && "empty"@[0] == 'e');
+    }
     // The sum of nothing is 0.
     if sum {
         made = made.with("empty", int(0));
@@ -100,6 +165,25 @@ fn grouped(keys: Vec<(String, Term)>) -> Per<(String, Term)> {
     }
     Per::By(keys, MissingKey::Same.into(), Some(ListKey::Whole.into()))
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Whether no part of an aggregate of a `group` reads a column of the lowering's own.
+spec fn agg_read_all(of: Group) -> bool {
+    forall|a: int| 0 <= a < of.aggs@.len() ==> agg_read(#[trigger] of.aggs@[a])
+}
+
+/// Whether the column of each is one that a query gives or one that the reader makes.
+spec fn plain_columns(of: Group) -> bool {
+    forall|a: int|
+        0 <= a < of.aggs@.len() ==> is_plain((#[trigger] of.aggs@[a]).column@) || starts(
+            of.aggs@[a].column@,
+            "$agg"@,
+        )
+}
+
+} // verus!
 
 #[verus_verify]
 impl Making<'_, '_> {
@@ -170,9 +254,75 @@ impl Making<'_, '_> {
 
 #[verus_verify]
 impl Making<'_, '_> {
+    /// A plan up to a `group` node: what the command reads of the whole table, the columns
+    /// `values`, and the node by these keys, which keeps at most 100,000 groups where it is
+    /// `limited`.
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            neat(knows(*old(known))),
+            windows_read(stage.windows@),
+            keys@.len() == by@.len(),
+            forall|b: int| 0 <= b < by@.len() ==> (#[trigger] keys@[b]).0@ == by@[b].name@
+                && reads_written(by@[b].value)
+                && gives_kept(*old(self), found@, keys@[b].1, by@[b].value),
+            sets_values(names_of(*old(self)), hunting(*old(self)), found@, values@),
+            fit_together(names_of(*old(self)), found@, by@, values@, aggs@),
+        ensures
+            goes_on(*final(self), *old(self)),
+            neat(knows(*final(known))),
+            may_be_put(knows(*old(known)), knows(*final(known))),
+            makes(r.formal(), plan.formal(), names_of(*final(self)), found@, grouped_so(
+                hunting(*final(self)), stage.windows@, by@, knows(*old(known)), knows(*final(known)),
+                values@, aggs@, if limited { Some(100_000nat) } else { None })),
+    )]
+    fn grouped_by(
+        &mut self,
+        plan: Plan,
+        known: &mut Known,
+        stage: &Stage,
+        by: &[Set],
+        keys: Vec<(String, Term)>,
+        values: Vec<(String, Term)>,
+        aggs: Vec<Aggregate>,
+        limited: bool,
+        found: &[Term],
+    ) -> Plan {
+        let at = stage.at;
+        let plan = self.windowed(plan, known, stage, found);
+        let plan = self.with(plan, values, at);
+        // Measured: no rows give no row.
+        let mut plan = plan.group(grouped(keys), aggs, OnEmpty::None);
+        if limited {
+            plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
+        }
+        plan.at(self.session.place(at), self.session.via())
+    }
+
     /// `group a = count() by b`.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        requires
+            neat(knows(*old(known))),
+            read_stage(*stage),
+            stage.does == Does::Group(*of),
+        ensures
+            goes_on(*final(self), *old(self)),
+            match r {
+                Ok(made) => {
+                    &&& forall|before: Flow| !is_box(*stage, before)
+                    &&& neat(knows(*final(known)))
+                    &&& neat(after_knows(knows(*final(known)), stage.does))
+                    &&& makes(made.formal(), plan.formal(), names_of(*final(self)), found@,
+                        commands(hunting(*final(self)), *stage, knows(*old(known)),
+                            after_knows(knows(*final(known)), stage.does)))
+                },
+                Err((same, _, _)) => {
+                    &&& same == plan
+                    &&& knows(*final(known)) == knows(*old(known))
+                    &&& forall|before: Flow| is_box(*stage, before)
+                },
+            },
+    )]
     pub(super) fn group(
         &mut self,
         plan: Plan,
@@ -191,16 +341,78 @@ impl Making<'_, '_> {
         let mut values = Vec::new();
         // The columns that an aggregate is made into after the `group`.
         let mut made = Vec::new();
+        proof_decl! {
+            let ghost group = *of;
+            let ghost names = names_of(*self);
+            let ghost hunt = hunting(*self);
+            let ghost terms = found@;
+            let ghost k0 = knows(*known);
+            let ghost mut d = lemma_no_drafts(names, hunt, terms, k0, group);
+        }
+        proof! { lemma_group_names(group); }
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                goes_on(*self, *old(self)),
+                names == names_of(*self),
+                hunt == hunting(*self),
+                terms == found@,
+                group == *of,
+                agg_read_all(group),
+                plain_columns(group),
+                neat(knows(*known)),
+                *known == *old(known),
+                k0 == knows(*known),
+                i <= of.aggs@.len(),
+                drafts(names, hunt, terms, k0, group, i as nat, values@, aggs@, made@, d),
+            decreases of.aggs@.len() - i,
+        ))]
         while i < of.aggs.len() {
+            proof_decl! { let ghost (v0, a0, m0) = (values@, aggs@, made@); }
+            proof! {
+                assert(agg_read(group.aggs@[i as int]));
+                assert(is_plain(group.aggs@[i as int].column@) || starts(
+                    group.aggs@[i as int].column@,
+                    "$agg"@,
+                ));
+            }
             let term = self.aggregate(&of.aggs[i], i, known, found, &mut values, &mut aggs);
+            proof_decl! { let ghost given = term; }
             if let Some(term) = term {
                 made.push((of.aggs[i].column.clone(), term));
             }
+            proof! {
+                if given is Some {
+                    assert(made@.drop_last() =~= m0);
+                }
+                d = lemma_one_more_draft(
+                    names, hunt, terms, k0, group, i as nat, v0, a0, m0, d, values@, aggs@, made@,
+                    given,
+                );
+            }
             i += 1;
         }
-        let mut after = Vec::with_capacity(of.after.len());
+        let mut after: Vec<(String, Term)> = Vec::with_capacity(of.after.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                goes_on(*self, *old(self)),
+                names == names_of(*self),
+                hunt == hunting(*self),
+                terms == found@,
+                group == *of,
+                i <= of.after@.len(),
+                after@.len() == i,
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] after@[k]).0@ == group.after@[k].name@ && is_kept(
+                        names,
+                        hunt,
+                        terms,
+                        after@[k].1,
+                        group.after@[k].value,
+                    ),
+            decreases of.after@.len() - i,
+        ))]
         while i < of.after.len() {
             after.push((
                 of.after[i].name.clone(),
@@ -208,17 +420,42 @@ impl Making<'_, '_> {
             ));
             i += 1;
         }
-        let plan = self.windowed(plan, known, stage, found);
-        let plan = self.with(plan, values, at);
-        let many = !keys.is_empty();
-        // Measured: no rows give no row.
-        let mut plan = plan.group(grouped(keys), aggs, OnEmpty::None);
-        if many && !self.nolimit {
-            plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
+        let limited = !keys.is_empty() && !self.nolimit;
+        proof! {
+            lemma_fit(names, hunt, terms, k0, group, values@, aggs@, made@, d);
+            assert forall|b: int| 0 <= b < of.by@.len() implies reads_written(
+                (#[trigger] of.by@[b]).value,
+            ) by {
+                assert(group.by@[b] == of.by@[b]);
+            }
         }
-        plan = plan.at(self.session.place(at), self.session.via());
-        plan = self.with(plan, made, at);
-        Ok(self.with(plan, after, at))
+        proof_decl! { let ghost (from, set, drafted_aggs) = (plan.formal(), values@, aggs@); }
+        let plan = self.grouped_by(plan, known, stage, &of.by, keys, values, aggs, limited, found);
+        proof_decl! {
+            let ghost node = plan.formal();
+            let ghost k = knows(*known);
+            let ghost (mine, then) = (made@, after@);
+        }
+        let plan = self.with(plan, made, at);
+        proof_decl! { let ghost mapped = plan.formal(); }
+        let r = self.with(plan, after, at);
+        proof! {
+            let most = if limited {
+                Some(100_000nat)
+            } else {
+                None::<nat>
+            };
+            assert(is_with(mapped, node, mine));
+            assert(is_with(r.formal(), mapped, then));
+            assert(assigns(names, hunt, terms, group, then));
+            lemma_grouped(
+                r.formal(), mapped, node, from, names, terms, hunt, *stage, group, k0, k, set,
+                drafted_aggs, most, mine, then, d,
+            );
+            let after_k = after_knows(k, stage.does);
+            assert(neat(after_k));
+        }
+        Ok(r)
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
@@ -257,13 +494,9 @@ impl Making<'_, '_> {
             }
             aggs = estimated;
         }
-        let plan = self.windowed(plan, known, stage, found);
-        let plan = self.with(plan, values, at);
-        let mut plan = plan.group(grouped(keys), aggs, OnEmpty::None);
-        if !self.nolimit {
-            plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
-        }
-        plan = plan.at(self.session.place(at), self.session.via());
+        let limited = !self.nolimit;
+        let mut plan =
+            self.grouped_by(plan, known, stage, &of.by, keys, values, aggs, limited, found);
         if let Some(term) = made {
             plan = plan
                 .map(vec![(of.score.column.clone(), term)])
@@ -287,9 +520,16 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via()))
     }
 
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// Adds an aggregate, saying where it is in the query.
+    #[verus_spec(
+        ensures
+            final(aggs)@.len() == old(aggs)@.len() + 1,
+            final(aggs)@.take(old(aggs)@.len() as int) == old(aggs)@,
+            dressed(final(aggs)@.last().formal(), agg.formal()),
+    )]
     fn push(&self, aggs: &mut Vec<Aggregate>, agg: Aggregate, of: &hunt::Agg) {
         aggs.push(agg.at(self.session.place(of.at), self.session.via()));
+        proof! { assert(aggs@.take(old(aggs)@.len() as int) =~= old(aggs)@); }
     }
 
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
@@ -297,7 +537,22 @@ impl Making<'_, '_> {
     /// its columns from those of the others.
     // unproved(pending #5731): what a whole hunt gives comes next
     #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+        ensures
+            goes_on(*final(self), *old(self)),
+            final(values)@.len() >= old(values)@.len(),
+            final(values)@.take(old(values)@.len() as int) == old(values)@,
+            final(aggs)@.len() >= old(aggs)@.len(),
+            final(aggs)@.take(old(aggs)@.len() as int) == old(aggs)@,
+            drafted(names_of(*final(self)), hunting(*final(self)), found@, knows(*known), *of,
+                n as nat, final(values)@.skip(old(values)@.len() as int),
+                final(aggs)@.skip(old(aggs)@.len() as int), r),
+    )]
     fn aggregate(
         &mut self,
         of: &hunt::Agg,
@@ -360,46 +615,37 @@ impl Making<'_, '_> {
                 // What one value gives is set on the aggregate below.
                 Agg::Stdev(value, Over::Sample, OfOne::Missing)
             }
-            Gives::Distinct(x) => return Some(self.distinct(of, x, n, conditions, found, aggs)),
+            Gives::Distinct(x) => {
+                return self.distinct(of, x, n, known, conditions, found, aggs);
+            }
             Gives::List(x, most) => {
-                let value = self.computed(x, found);
-                self.listed(of, Agg::List(value), *most, conditions, aggs);
-                return None;
+                return self.listed(of, x, false, *most, n, known, conditions, found, aggs);
             }
             Gives::Set(x, most) => {
-                let value = self.computed(x, found);
-                self.listed(of, Agg::Set(value), *most, conditions, aggs);
-                return None;
+                return self.listed(of, x, true, *most, n, known, conditions, found, aggs);
             }
             Gives::Any(x) => Agg::Any(self.kept(x, found)),
             Gives::AnyTrue(x) => {
-                let meets = self.condition(x, false, found);
-                return Some(self.counted(of, meets, false, n, conditions, aggs));
+                return self.counted(of, x, false, n, known, conditions, found, aggs);
             }
             Gives::AllTrue(x) => {
-                let meets = self.condition(x, false, found);
-                let settled = self.pred_at(Predicate::settle(meets), at);
-                let fails = self.pred_at(Predicate::not(settled), at);
-                return Some(self.counted(of, fails, true, n, conditions, aggs));
+                return self.counted(of, x, true, n, known, conditions, found, aggs);
             }
-            Gives::First(x) => return self.ends(of, x, "first", known, conditions, found, aggs),
-            Gives::Last(x) => return self.ends(of, x, "last", known, conditions, found, aggs),
-            Gives::Oldest(x) => return self.ends(of, x, "oldest", known, conditions, found, aggs),
-            Gives::Newest(x) => return self.ends(of, x, "newest", known, conditions, found, aggs),
+            Gives::First(x) => {
+                return self.ends(of, x, "first", n, known, conditions, found, aggs);
+            }
+            Gives::Last(x) => {
+                return self.ends(of, x, "last", n, known, conditions, found, aggs);
+            }
+            Gives::Oldest(x) => {
+                return self.ends(of, x, "oldest", n, known, conditions, found, aggs);
+            }
+            Gives::Newest(x) => {
+                return self.ends(of, x, "newest", n, known, conditions, found, aggs);
+            }
             Gives::MinBy(x, y) | Gives::MaxBy(x, y) => {
-                let value = self.kept(x, found);
-                let by = self.kept(y, found);
-                let present = Predicate::present(value.again());
-                conditions.push(self.pred_at(present, at));
-                let present = Predicate::present(by.again());
-                conditions.push(self.pred_at(present, at));
-                let dir = if matches!(of.gives, Gives::MinBy(..)) {
-                    Dir::Asc
-                } else {
-                    Dir::Desc
-                };
-                let order = self.order_of(vec![(by, dir)]);
-                Agg::First(value, Choice::of(order))
+                let least = matches!(of.gives, Gives::MinBy(..));
+                return self.beside_extreme(of, x, y, least, n, known, conditions, found, aggs);
             }
         };
         let mut kept = Vec::with_capacity(conditions.len());
@@ -452,70 +698,290 @@ impl Making<'_, '_> {
     }
 
     /// Whether a count of rows is not 0.
-    // unproved(no-decision): it writes one test of a count
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope|
+                #![trigger true_when(w, r, here, counted_above(one(cell(here.row, column@))))]
+                one(cell(here.row, column@)) is Int && one(cell(here.row, column@))->Int_0 >= 0
+                    ==> true_when(w, r, here, counted_above(one(cell(here.row, column@)))),
+    )]
     fn some(&self, column: &str, of: &hunt::Agg) -> Predicate {
-        let zero = self.term_at(Term::constant(Constant::Int(0)), of.at);
-        let count = self.term_at(Term::field(column, None), of.at);
-        let some = Predicate::test(count, Op::Gt, vec![zero], Truth::False);
-        self.pred_at(some, of.at)
+        let number = Constant::Int(0);
+        let constant = Term::constant(number);
+        proof_decl! { let ghost nothing = constant; }
+        let zero = self.term_at(constant, of.at);
+        let field = Term::field(column, None);
+        proof_decl! { let ghost named = field.formal(); }
+        let count = self.term_at(field, of.at);
+        proof_decl! { let ghost (read, naught) = (count, zero); }
+        let values = vec![zero];
+        proof! { assert(values@ =~= seq![naught]); }
+        let some = Predicate::test(count, Op::Gt, values, Truth::False);
+        proof_decl! { let ghost bare = some.formal(); }
+        let r = self.pred_at(some, of.at);
+        proof! {
+            lemma_field_read(read, named, column@);
+            assert forall|w: World, here: Scope|
+                #![trigger true_when(w, r, here, counted_above(one(cell(here.row, column@))))]
+                one(cell(here.row, column@)) is Int && one(cell(here.row, column@))->Int_0 >= 0
+            implies true_when(w, r, here, counted_above(one(cell(here.row, column@)))) by {
+                let v = one(cell(here.row, column@));
+                let n = v->Int_0 as nat;
+                assert(v == Value::Int(n as int));
+                assert(worth(w, read, here, v));
+                assert forall|x: means::Term| #[trigger] says_term(naught.formal(), x) implies (
+                x matches means::Term::Const(c) && constant_says(number.says(), c)) by {
+                    lemma_dressed_term(naught.formal(), nothing.formal(), x);
+                }
+                lemma_constant_worth(w, number, naught, here);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                    w,
+                    p,
+                    here,
+                    counted_above(v),
+                ) by {
+                    lemma_dressed(r.formal(), bare, p);
+                    lemma_usual(
+                        bare,
+                        read.formal(),
+                        Op::Gt,
+                        each(seq![naught]),
+                        Truth::False.formal(),
+                        p,
+                    );
+                    Truth::False.lemma_reads();
+                    let test = p->Test_0;
+                    assert(says_term(naught.formal(), test.values[0])) by {
+                        assert(each(seq![naught])->List_0[0] == naught.formal());
+                    }
+                    assert(made_so(p, read, Op::Gt, seq![naught], usual_how()));
+                    lemma_made_so_tells(
+                        w,
+                        p,
+                        read,
+                        Op::Gt,
+                        seq![naught],
+                        usual_how(),
+                        here,
+                        v,
+                        seq![Value::Int(0)],
+                    );
+                    lemma_above_zero(w, usual_how(), n);
+                }
+            }
+        }
+        r
     }
 
     /// `array_agg` and `array_agg_distinct`, with the most values they give.
-    // unproved(no-decision): it writes one aggregate with its option
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if distinct { Gives::Set(*x, most) } else { Gives::List(*x, most) }),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     fn listed(
         &mut self,
         of: &hunt::Agg,
-        gives: Agg,
+        x: &Part,
+        distinct: bool,
         most: Option<u32>,
+        n: usize,
+        known: &Known,
         conditions: Vec<Predicate>,
+        found: &[Term],
         aggs: &mut Vec<Aggregate>,
-    ) {
+    ) -> Option<Term> {
+        proof_decl! {
+            let ghost read = conditions@;
+            let ghost before = aggs@;
+        }
+        let value = self.computed(x, found);
+        proof_decl! {
+            let ghost made = *self;
+            let ghost given = value;
+        }
+        let gives = if distinct {
+            Agg::Set(value)
+        } else {
+            Agg::List(value)
+        };
         let mut agg = over(&of.column, gives, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
         if let Some(most) = most {
             agg = agg.with("max", most);
         }
+        proof_decl! { let ghost whole = agg.formal(); }
         self.push(aggs, agg, of);
+        proof! {
+            lemma_pushes_listed(*self, found@, knows(*known), *of, n as nat, *x, distinct, most,
+                given, read, drawn, whole, before, aggs@);
+        }
+        None
+    }
+
+    /// `min_by` and `max_by`: the value of the row with the `least` or the greatest of another.
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if least { Gives::MinBy(*x, *y) } else { Gives::MaxBy(*x, *y) }),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    fn beside_extreme(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        y: &Part,
+        least: bool,
+        n: usize,
+        known: &Known,
+        mut conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) -> Option<Term> {
+        let at = of.at;
+        let value = self.kept(x, found);
+        let by = self.kept(y, found);
+        let present = Predicate::present(value.again());
+        conditions.push(self.pred_at(present, at));
+        let present = Predicate::present(by.again());
+        conditions.push(self.pred_at(present, at));
+        let dir = if least { Dir::Asc } else { Dir::Desc };
+        let order = self.order_of(vec![(by, dir)]);
+        let agg = over(&of.column, Agg::First(value, Choice::of(order)), conditions);
+        self.push(aggs, agg, of);
+        None
     }
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verifier::spinoff_prover]
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if all { Gives::AllTrue(*x) } else { Gives::AnyTrue(*x) }),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     fn counted(
         &mut self,
         of: &hunt::Agg,
-        meets: Predicate,
+        x: &Part,
         all: bool,
         n: usize,
+        known: &Known,
         mut conditions: Vec<Predicate>,
+        found: &[Term],
         aggs: &mut Vec<Aggregate>,
-    ) -> Term {
+    ) -> Option<Term> {
         let at = of.at;
+        proof_decl! {
+            let ghost read = conditions@;
+            let ghost before = aggs@;
+        }
+        let mut meets = self.condition(x, false, found);
+        if all {
+            proof_decl! { let ghost base = meets; }
+            let settled = Predicate::settle(meets);
+            proof_decl! { let ghost unplaced = settled; }
+            let settled = self.pred_at(settled, at);
+            proof_decl! { let ghost placed = settled; }
+            let negated = Predicate::not(settled);
+            proof_decl! { let ghost bare = negated; }
+            meets = self.pred_at(negated, at);
+            proof! { lemma_unmet(*self, found@, *x, base, unplaced, placed, bare, meets); }
+        }
+        proof! {
+            if !all {
+                lemma_met(*self, found@, *x, meets);
+            }
+        }
+        proof_decl! { let ghost first = meets; }
         let column = numbered("$met", n);
         conditions.insert(0, meets);
-        self.push(aggs, over(&column, Agg::Rows, conditions), of);
-        let zero = self.term_at(Term::constant(Constant::Int(0)), at);
-        let count = self.term_at(Term::field(&column, None), at);
+        let agg = over(&column, Agg::Rows, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        self.push(aggs, agg, of);
+        let nought = Term::constant(Constant::Int(0));
+        proof_decl! { let ghost constant = nought; }
+        let zero = self.term_at(nought, at);
+        let field = Term::field(&column, None);
+        proof_decl! { let ghost named = field; }
+        let count = self.term_at(field, at);
         let op = if all { Op::Eq(None) } else { Op::Gt };
-        let test = Predicate::test(count, op, vec![zero], Truth::False);
-        let made = Term::bool(self.pred_at(test, at));
-        self.term_at(made, at)
+        proof_decl! {
+            let ghost tested = count;
+            let ghost against = zero;
+            let ghost by = op;
+        }
+        let values = vec![zero];
+        proof! {
+            assert(values@.len() == 1 && values@[0] == against);
+            assert(crate::made::each(values@)->List_0 =~= seq![against.formal()]);
+        }
+        let test = Predicate::test(count, op, values, Truth::False);
+        proof_decl! { let ghost unplaced = test; }
+        let test = self.pred_at(test, at);
+        proof_decl! { let ghost placed = test; }
+        let made = Term::bool(test);
+        proof_decl! { let ghost said = made; }
+        let made = self.term_at(made, at);
+        proof! {
+            lemma_pushes_counted(*self, found@, knows(*known), *of, n as nat, *x, all, first, read,
+                column@, drawn, named, tested, constant, against, by, unplaced, placed, said, made,
+                before, aggs@);
+        }
+        Some(made)
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == Gives::Distinct(*x),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     fn distinct(
         &mut self,
         of: &hunt::Agg,
         x: &Part,
         n: usize,
+        known: &Known,
         conditions: Vec<Predicate>,
         found: &[Term],
         aggs: &mut Vec<Aggregate>,
-    ) -> Term {
+    ) -> Option<Term> {
         let at = of.at;
         let value = self.computed(x, found);
         let column = numbered("$distinct", n);
@@ -543,42 +1009,177 @@ impl Making<'_, '_> {
         let one = self.term_at(Term::constant(Constant::Int(1)), at);
         let null = self.term_at(Term::choose(vec![(some, one)], Some(zero)), at);
         let values = self.term_at(Term::field(&column, None), at);
-        self.term_at(Term::call("add", vec![values, null]), at)
+        Some(self.term_at(Term::call("add", vec![values, null]), at))
     }
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
     /// by the events' time.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            match of.gives {
+                Gives::First(y) => name@ == "first"@ && y == *x,
+                Gives::Last(y) => name@ == "last"@ && y == *x,
+                Gives::Oldest(y) => name@ == "oldest"@ && y == *x,
+                Gives::Newest(y) => name@ == "newest"@ && y == *x,
+                _ => false,
+            },
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn ends(
         &mut self,
         of: &hunt::Agg,
         x: &Part,
         name: &str,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) -> Option<Term> {
+        proof! {
+            reveal_strlit("first");
+            reveal_strlit("last");
+            reveal_strlit("oldest");
+            reveal_strlit("newest");
+            assert("first"@.len() == 5 && "last"@.len() == 4);
+            assert("oldest"@.len() == 6 && "newest"@.len() == 6);
+            assert("oldest"@[0] == 'o' && "newest"@[0] == 'n');
+        }
+        let first = name == "first";
+        if !first && name != "last" {
+            return self.timed_end(of, x, name == "oldest", n, known, conditions, found, aggs);
+        }
+        let none = matches!(&known.keys, Keys::Columns(keys) if keys.is_empty());
+        if none || !known.sorted {
+            let made = self.unordered_end(of, name);
+            proof! {
+                if none {
+                    let keys = knows(*known).keys->By_0;
+                    assert(keys =~= Seq::empty());
+                }
+                assert(aggs@.take(aggs@.len() as int) =~= aggs@);
+                assert(pushes(*self, found@, knows(*known), *of, n as nat, Seq::empty(), aggs@,
+                    aggs@, Some(made)));
+            }
+            return Some(made);
+        }
+        let order = self.order(known, of.at);
+        self.ordered_end(of, x, first, order, n, known, conditions, found, aggs);
+        None
+    }
+
+    /// `first` or `last` where no `sort` before sets an order: a box.
+    // unproved(pending #5731): what a box term gives is not said; and of a `sort` with no key,
+    // which only a query with errors has, the meaning says what a box need not give
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            of.gives is First || of.gives is Last,
+        ensures
+            forall|terms: Seq<Term>, k: Knows, n: nat, before: Seq<Aggregate>|
+                (!k.sorted || k.keys == Ordering::By(Seq::empty())) ==> #[trigger] pushes(
+                    *self, terms, k, *of, n, Seq::empty(), before, before, Some(r)),
+    )]
+    fn unordered_end(&self, of: &hunt::Agg, name: &str) -> Term {
+        self.box_term(name, Why::Closed, of.at)
+    }
+
+    /// `first` or `last` in the order of the table.
+    #[verus_spec(
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if first { Gives::First(*x) } else { Gives::Last(*x) }),
+            knows(*known).sorted,
+            orders(order, names_of(*old(self)), hunting(*old(self)), knows(*known)),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, None),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    fn ordered_end(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        first: bool,
+        order: Order,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) {
+        proof_decl! {
+            let ghost read = conditions@;
+            let ghost before = aggs@;
+            let ghost by = order;
+        }
+        let value = self.kept(x, found);
+        proof_decl! { let ghost taken = value; }
+        let made = self.end(value, order, first);
+        proof_decl! { let ghost gives = made; }
+        // No page says whether a null is a first or last value.
+        let why = self.session.unknown("null-as-end");
+        let agg = over(&of.column, made, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        let agg = agg.with("skip_missing", Choice::open(&why, true, false));
+        proof_decl! { let ghost whole = agg.formal(); }
+        self.push(aggs, agg, of);
+        proof! {
+            lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !first, taken, by,
+                gives, by.formal(), read, why, drawn, whole, before, aggs@);
+        }
+    }
+
+    /// `oldest` and `newest`, by the events' time.
+    // unproved(pending #5731): nothing here says that every row has a `$time`
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if oldest { Gives::Oldest(*x) } else { Gives::Newest(*x) }),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    fn timed_end(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        oldest: bool,
+        n: usize,
         known: &Known,
         conditions: Vec<Predicate>,
         found: &[Term],
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
-        let order = if matches!(name, "first" | "last") {
-            let none = matches!(&known.keys, Keys::Columns(keys) if keys.is_empty());
-            if none || !known.sorted {
-                return Some(self.box_term(name, Why::Closed, at));
-            }
-            self.order(known, at)
-        } else {
-            // They read the events' time, which a table no longer has, nor one that
-            // `columns` made.
-            if known.capped || known.fresh {
-                return Some(self.box_term(name, Why::Closed, at));
-            }
-            let time = self.term_at(Term::field("$time", None), at);
-            self.order_of(vec![(time, Dir::Asc)])
-        };
+        // They read the events' time, which a table no longer has, nor one that
+        // `columns` made.
+        if known.capped || known.fresh {
+            let name = if oldest { "oldest" } else { "newest" };
+            return Some(self.box_term(name, Why::Closed, at));
+        }
+        let time = self.term_at(Term::field("$time", None), at);
+        let order = self.order_of(vec![(time, Dir::Asc)]);
         let value = self.kept(x, found);
-        let made = self.end(value, order, matches!(name, "first" | "oldest"));
+        let made = self.end(value, order, oldest);
         // No page says whether a null is a first or last value.
         let why = self.session.unknown("null-as-end");
         let agg = over(&of.column, made, conditions)
@@ -587,8 +1188,15 @@ impl Making<'_, '_> {
         None
     }
 
-    // unproved(no-decision): it picks the aggregate of one end of an order
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// The aggregate of one end of an order.
+    #[verus_spec(r =>
+        ensures
+            if first {
+                r matches Agg::First(v, c) && v == value && c.formal() == order.formal()
+            } else {
+                r matches Agg::Last(v, c) && v == value && c.formal() == order.formal()
+            },
+    )]
     fn end(&self, value: Term, order: Order, first: bool) -> Agg {
         if first {
             Agg::First(value, Choice::of(order))
