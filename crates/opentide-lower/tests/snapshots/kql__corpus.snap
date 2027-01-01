@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-87 queries: 50 with neither, 37 with a box, 6 with an open value
+87 queries: 49 with neither, 38 with a box, 6 with an open value
     17  box tostring (unsupported)
      7  box bag_unpack (unsupported)
      6  box parse_xml (unsupported)
@@ -11,6 +11,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      5  box substring (unsupported)
      5  box toint (unsupported)
      5  open kql:column-exists
+     4  box parse_json (unsupported)
      4  open kql:letter-case
      2  box make-series (unsupported)
      2  box row_window_session (unsupported)

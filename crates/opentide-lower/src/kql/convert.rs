@@ -111,6 +111,47 @@ pub(super) fn numbered(of: &str, number: usize) -> String {
     joined_name(of, &decimal_of(number as u64))
 }
 
+/// The name of a column as it stands in the name that Kusto makes of it, with the `$` that the
+/// query writes: of `$$y`, which is the column `$y`, `max_$y`.
+#[verus_spec(r =>
+    ensures
+        r@ == super::meaning::shown(name@),
+)]
+pub(super) fn shown(name: &str) -> String {
+    if !begins(name, "$$") {
+        proof! {
+            reveal_strlit("$$");
+            if name@.len() > 1 && name@[0] == '$' && name@[1] == '$' {
+                assert(name@.take(2) =~= "$$"@);
+            }
+        }
+        return name.to_owned();
+    }
+    proof! {
+        reveal_strlit("$$");
+        assert(name@.take(2)[0] == '$' && name@.take(2)[1] == '$');
+    }
+    let mut out = String::new();
+    let mut is_first = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == name@,
+            is_first == (it.index@ == 0),
+            out@ == if it.index@ == 0 { Seq::<char>::empty() } else { name@.subrange(1, it.index@ as int) },
+    ))]
+    for c in name.chars() {
+        if !is_first {
+            out.push(c);
+        }
+        is_first = false;
+        proof! {
+            assert(out@ =~= name@.subrange(1, it.index@ + 1));
+        }
+    }
+    proof! { assert(out@ =~= name@.skip(1)); }
+    out
+}
+
 /// Whether a text begins with another.
 #[verus_spec(r =>
     ensures

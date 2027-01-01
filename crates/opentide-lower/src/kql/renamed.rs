@@ -513,8 +513,7 @@ proof fn lemma_renamed_fits(q: Asked, t: Tabled, row: Record, of: Pairs)
     ).contains_key(kept_as(u.stored, name)) && !(one(
         as_map(made)[kept_as(u.stored, name)],
     ) is Missing) by {
-        let c = doubled(name);
-        assert(kept_as(u.stored, name) == c);
+        assert(kept_as(u.stored, name) == name);
         lemma_found_renamed(t.columns, of, name);
         if is_new(of, name) {
             let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0@ == name;
@@ -526,13 +525,9 @@ proof fn lemma_renamed_fits(q: Asked, t: Tabled, row: Record, of: Pairs)
             assert(as_map(made)[of[i].0@] == got(row, of, i));
         } else {
             assert(found(t.columns, name) == Some(Type::Str));
-            assert(kept_as(t.stored, name) == c);
-            assert(as_map(row).contains_key(c));
-            if c != name {
-                assert(doubled(c) != c);
-                assert(!is_new(of, c) && !is_old(of, c));
-            }
-            assert(as_map(made).contains_key(c));
+            assert(kept_as(t.stored, name) == name);
+            assert(as_map(row).contains_key(name));
+            assert(as_map(made).contains_key(name));
         }
     }
 }

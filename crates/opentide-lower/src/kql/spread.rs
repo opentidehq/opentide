@@ -129,7 +129,7 @@ pub(in crate::kql) open spec fn are_lists(columns: Seq<(Text, Type)>, x: Expand)
 
 /// The value that the `k`th list holds in a row.
 pub(in crate::kql) open spec fn held(x: Expand, row: Record, k: int) -> Value {
-    column(Value::Map(row), doubled(list_of(x.lists@[k].0)->0))
+    column(Value::Map(row), list_of(x.lists@[k].0)->0)
 }
 
 /// Whether no element of a list that is asked as a type is itself a list of one. KQL asks such a
@@ -212,10 +212,9 @@ pub(in crate::kql) proof fn lemma_lists_once(
 }
 
 // ------------------------------------------------------------------ what the lowering makes
-/// Whether a pair has the column that a list is, as a module has its name, and the name of
-/// its elements.
+/// Whether a pair has the column that a list is and the name of its elements.
 pub(in crate::kql) open spec fn makes(pair: (String, String), it: Item) -> bool {
-    &&& list_of(it) matches Some(c) && pair.0@ == doubled(c)
+    &&& list_of(it) matches Some(c) && pair.0@ == c
     &&& pair.1@ == name_of(it)
 }
 
@@ -421,7 +420,7 @@ pub(in crate::kql) open spec fn opening(x: Expand) -> Opening {
     Opening {
         columns: Seq::new(
             x.lists@.len(),
-            |k: int| (doubled(list_of(x.lists@[k].0)->0), name_of(x.lists@[k].0)),
+            |k: int| (list_of(x.lists@[k].0)->0, name_of(x.lists@[k].0)),
         ),
         index: index_of(x),
         missing: DropKeep::Keep,
@@ -550,7 +549,7 @@ proof fn lemma_one_list(x: Expand, t: Tuple, k: int)
         }),
 {
     let o = opening(x);
-    assert(o.columns[k].0 == doubled(list_of(x.lists@[k].0)->0));
+    assert(o.columns[k].0 == list_of(x.lists@[k].0)->0);
     assert(lists_of(t, o)[k] == node::elements(cell(t, o.columns[k].0), o.maps));
     if let Value::Map(entries) = held(x, t.row, k) {
         assert(elements(held(x, t.row, k), false) =~= node::elements(
@@ -643,12 +642,12 @@ proof fn lemma_held_comes(q: Asked, t: Tabled, row: Record, e: Expr)
         t.stored == Map::<Text, Text>::empty(),
         column_of(e) matches Some(c) && found(t.columns, c) == Some(Type::Dyn),
     ensures
-        meaning::value(on_row(q, t, row), e)(Ok(column(Value::Map(row), doubled(column_of(e)->0)))),
+        meaning::value(on_row(q, t, row), e)(Ok(column(Value::Map(row), column_of(e)->0))),
 {
     let here = on_row(q, t, row);
     let c = column_of(e)->0;
-    let v = column(Value::Map(row), doubled(c));
-    assert(kept_as(here.stored, c) == doubled(c));
+    let v = column(Value::Map(row), c);
+    assert(kept_as(here.stored, c) == c);
     assert(meaning::value(here, e) == meaning::plain(here, e));
     assert(meaning::plain(here, e) == meaning::read(here, c, Type::Dyn));
     assert(reading(v, false, v));
