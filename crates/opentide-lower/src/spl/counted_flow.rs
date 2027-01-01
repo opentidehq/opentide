@@ -1214,6 +1214,85 @@ proof fn lemma_shares_row(
     }
 }
 
+/// Two lists of bare values that are no times are one.
+proof fn lemma_bare_add(a: Seq<Value>, b: Seq<Value>)
+    requires
+        are_bare(a),
+        are_bare(b),
+        are_unclocked(a),
+        are_unclocked(b),
+    ensures
+        are_bare(a + b),
+        are_unclocked(a + b),
+{
+    hide(super::counted_sums::is_bare);
+    hide(opentide_semantics::number::clocked);
+    assert forall|i: int| 0 <= i < (a + b).len() implies super::counted_sums::is_bare(
+        #[trigger] (a + b)[i],
+    ) && !opentide_semantics::number::clocked(one((a + b)[i])) by {
+        if i < a.len() {
+            assert((a + b)[i] == a[i]);
+        } else {
+            assert((a + b)[i] == b[i - a.len()]);
+        }
+    }
+}
+
+/// The parts of a list of small numbers are small.
+proof fn lemma_small_parts(a: Seq<Value>, b: Seq<Value>)
+    requires
+        small_numbers(a + b),
+    ensures
+        small_numbers(a),
+        small_numbers(b),
+{
+    hide(meaning::stages::statistics::amount);
+    assert forall|i: int| 0 <= i < a.len() implies (
+    #[trigger] meaning::stages::statistics::amount(a[i]) matches Some(Value::Int(n))
+        ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+        assert((a + b)[i] == a[i]);
+    }
+    assert forall|i: int| 0 <= i < b.len() implies (
+    #[trigger] meaning::stages::statistics::amount(b[i]) matches Some(Value::Int(n))
+        ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+        assert((a + b)[a.len() + i] == b[i]);
+    }
+}
+
+/// What a percentile reads of some rows: no more than they hold, and the same numbers.
+spec fn shares_as(read: Seq<Value>, held: Seq<Value>) -> bool {
+    &&& are_bare(read)
+    &&& are_unclocked(read)
+    &&& read.len() <= held.len()
+    &&& small_numbers(held) ==> numbers_in(read, false) == numbers_in(
+        held.filter(unblanked()),
+        false,
+    )
+}
+
+/// What is read of some rows and of one more is read of them all.
+#[verifier::spinoff_prover]
+proof fn lemma_shares_add(a: Seq<Value>, before: Seq<Value>, b: Seq<Value>, mine: Seq<Value>)
+    requires
+        shares_as(a, before),
+        shares_as(b, mine),
+    ensures
+        shares_as(a + b, before + mine),
+{
+    hide(are_bare);
+    hide(are_unclocked);
+    hide(numbers_in);
+    hide(unblanked);
+    hide(small_numbers);
+    lemma_bare_add(a, b);
+    if small_numbers(before + mine) {
+        lemma_small_parts(before, mine);
+        Seq::filter_distributes_over_add(before, mine, unblanked());
+        lemma_numbers_add(a, b);
+        lemma_numbers_add(before.filter(unblanked()), mine.filter(unblanked()));
+    }
+}
+
 /// The numbers of the rows of a percentile, one row after another.
 #[verifier::spinoff_prover]
 proof fn lemma_read_shares(
@@ -1243,11 +1322,9 @@ proof fn lemma_read_shares(
         }),
     decreases members.len(),
 {
-    hide(super::counted_sums::is_bare);
-    hide(opentide_semantics::number::clocked);
-    hide(meaning::stages::statistics::amount);
     hide(numbers_in);
     hide(unblanked);
+    hide(small_numbers);
     if members.len() == 0 {
         assert(read_by(table, members, each, value) =~= Seq::empty()) by {
             reveal(read_by);
@@ -1260,6 +1337,8 @@ proof fn lemma_read_shares(
         assert(opentide_semantics::function::present(read_by(table, members, each, value))
             =~= Seq::empty());
     } else {
+        hide(are_bare);
+        hide(are_unclocked);
         let front = members.drop_last();
         assert(all_in(table, front, good)) by {
             assert forall|k: int| 0 <= k < front.len() implies 0 <= #[trigger] front[k]
@@ -1279,41 +1358,15 @@ proof fn lemma_read_shares(
             opentide_semantics::function::present(read_by(table, front, each, value)),
             opentide_semantics::function::present(pieces(each, value(row))),
         );
-        assert forall|i: int| 0 <= i < (a + b).len() implies super::counted_sums::is_bare(
-            #[trigger] (a + b)[i],
-        ) && !opentide_semantics::number::clocked(one((a + b)[i])) by {
-            if i < a.len() {
-                assert((a + b)[i] == a[i]);
-            } else {
-                assert((a + b)[i] == b[i - a.len()]);
-            }
-        }
         let before = held_in(s, cols, rows_at(table, front), ask.of);
         let mine = values_of(read_of(s, cols, row, ask.of));
-        let held = held_in(s, cols, rows, ask.of);
-        assert(held =~= before + mine);
+        assert(held_in(s, cols, rows, ask.of) =~= before + mine);
         assert(read_by(table, members, each, value) =~= read_by(table, front, each, value) + pieces(
             each,
             value(row),
         ));
-        if small_numbers(held) {
-            assert(small_numbers(before) && small_numbers(mine)) by {
-                assert forall|i: int| 0 <= i < before.len() implies (
-                #[trigger] meaning::stages::statistics::amount(before[i]) matches Some(
-                    Value::Int(n),
-                ) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
-                    assert(held[i] == before[i]);
-                }
-                assert forall|i: int| 0 <= i < mine.len() implies (
-                #[trigger] meaning::stages::statistics::amount(mine[i]) matches Some(Value::Int(n))
-                    ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
-                    assert(held[before.len() + i] == mine[i]);
-                }
-            }
-            Seq::filter_distributes_over_add(before, mine, unblanked());
-            lemma_numbers_add(a, b);
-            lemma_numbers_add(before.filter(unblanked()), mine.filter(unblanked()));
-        }
+        assert(shares_as(b, mine));
+        lemma_shares_add(a, before, b, mine);
     }
 }
 

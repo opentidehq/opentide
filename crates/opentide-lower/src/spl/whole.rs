@@ -23,6 +23,7 @@
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
 //!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
 //!   stand equal: `sort`, `stats`, a `dedup` with `sortby`, `mvexpand` or another `reverse`;
+//! - one with a `chart` whose order of rows a later stage goes by (`charted::order_read`);
 //! - one that begins with a `tstats` with a `span`, whose groups are proved (`tallied_span`) and not
 //!   yet put in the whole;
 //! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose
