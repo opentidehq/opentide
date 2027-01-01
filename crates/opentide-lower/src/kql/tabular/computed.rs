@@ -213,27 +213,21 @@ fn column_as(of: &Item, name: &str, column: &str) -> Item {
 /// The same count, as the query would write it.
 #[verus_spec(r =>
     requires
-        of is Some ==> keeps_so_many(*of),
+        keeps_so_many(Some(*of)),
     ensures
-        r is Some == of is Some,
-        r is Some ==> keeps_so_many(r) && written_count(r->0) == written_count(of->0),
+        r is Some && keeps_so_many(r) && written_count(r->0) == written_count(*of),
 )]
-fn same_count(of: &Option<Expr>) -> Option<Expr> {
-    match of {
-        Some(of) => match count_written(of) {
-            Some(n) => Some(Expr {
-                at: of.at,
-                outer: of.at,
-                says: Says::Literal(Literal {
-                    value: Some((Constant::Int(i64::from(n)), Type::Long)),
-                    key: String::new(),
-                    strings: String::new(),
-                }),
-            }),
-            None => None,
-        },
-        None => None,
-    }
+fn same_count(of: &Expr) -> Option<Expr> {
+    let n = count_written(of)?;
+    Some(Expr {
+        at: of.at,
+        outer: of.at,
+        says: Says::Literal(Literal {
+            value: Some((Constant::Int(i64::from(n)), Type::Long)),
+            key: String::new(),
+            strings: String::new(),
+        }),
+    })
 }
 
 /// The stage as it is where the lists are in columns.
@@ -271,6 +265,14 @@ fn over_columns(of: &Expand) -> Expand {
         }
         i += 1;
     }
+    let limit = match &of.limit {
+        Some(n) => same_count(n),
+        None => None,
+    };
+    #[expect(
+        clippy::manual_map,
+        reason = "Verus has no specification of `Option::map` with a closure of ours"
+    )]
     let index = match &of.index {
         Some(index) => Some(index.clone()),
         None => None,
@@ -279,7 +281,7 @@ fn over_columns(of: &Expand) -> Expand {
         as_arrays: false,
         index,
         lists,
-        limit: same_count(&of.limit),
+        limit,
         copied: false,
     }
 }
@@ -368,13 +370,14 @@ impl Kql<'_> {
             proof! { assert(is_computed(columns, of.lists@[i as int])); }
             if let Some((name, value)) = named_value(&of.lists[i].0) {
                 proof_decl! { let ghost (k1, row1, sofar, before) = (*self, row, made, set@); }
-                let (term, ty) = self.term(value, &mut row);
+                let one = self.term(value, &mut row);
+                proof_decl! { let ghost both = one; }
                 proof! {
                     assert(values[i as int] == *value);
-                    lemma_one_more_term(*old(self), row0, k1, row1, *self, row, values, i as int, sofar, (term, ty));
-                    made = sofar.push((term, ty));
+                    lemma_one_more_term(*old(self), row0, k1, row1, *self, row, values, i as int, sofar, both);
+                    made = sofar.push(both);
                 }
-                set.push((as_hidden(name), term));
+                set.push((as_hidden(name), one.0));
                 proof! {
                     assert forall|k: int| 0 <= k < i implies #[trigger] set@[k] == before[k] && made[k] == sofar[k] by {}
                 }
