@@ -1671,6 +1671,19 @@ impl Term {
         Self(r)
     }
 
+    /// One of these terms, two or more.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == open_json(*why, each(of@)),
+            plainly(r.formal()),
+    )]
+    pub fn one_of(why: &Unknown, of: Vec<Self>) -> Self {
+        let r = open_all(why, of);
+        proof! { lemma_plainly(json(r)); }
+        Self(r)
+    }
+
     /// Any value.
     #[must_use]
     #[verus_spec(r =>

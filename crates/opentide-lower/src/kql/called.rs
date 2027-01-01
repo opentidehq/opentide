@@ -111,6 +111,7 @@ pub(in crate::kql) open spec fn on_by_same(before: Kql, after: Kql) -> bool {
     &&& after.s.large() == before.s.large()
     &&& after.work == before.work
     &&& after.names == before.names
+    &&& after.told == before.told
     &&& after.ordered == before.ordered
     &&& after.catalog == before.catalog
     &&& after.made == before.made
@@ -185,6 +186,7 @@ pub(in crate::kql) open spec fn enters(
             &&& after.s.large().len() >= before.s.large().len()
             &&& after.work >= before.work
             &&& after.names == before.names
+            &&& after.told == before.told
             &&& after.ordered == before.ordered
             &&& after.catalog == before.catalog
             &&& after.made == before.made
@@ -607,6 +609,7 @@ pub(in crate::kql) proof fn lemma_enters(
         after.s.large() == read.s.large(),
         after.work >= read.work,
         after.names == read.names,
+        after.told == read.told,
         after.ordered == read.ordered,
         after.catalog == read.catalog,
         declares_tables(own_function(c)->0.lets@) || after.made == read.made,
