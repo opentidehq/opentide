@@ -378,7 +378,7 @@ proof fn lemma_more_text(few: Seq<String>, all: Seq<String>, name: Text)
 
 // ------------------------------------------------------------------ the columns
 /// Names that are all apart need no number.
-proof fn lemma_apart(names: Seq<Text>, n: nat)
+pub(in crate::kql) proof fn lemma_apart(names: Seq<Text>, n: nat)
     requires
         n <= names.len(),
         forall|i: int, j: int|
@@ -476,7 +476,7 @@ pub(in crate::kql) proof fn lemma_made_columns(q: Asked, t: Tabled, s: Stage)
 }
 
 /// A column of some with their types is one of them.
-proof fn lemma_found_typed(columns: Seq<(Text, Type)>, c: Text, ty: Type)
+pub(in crate::kql) proof fn lemma_found_typed(columns: Seq<(Text, Type)>, c: Text, ty: Type)
     requires
         found(columns, c) == Some(ty),
     ensures

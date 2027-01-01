@@ -31,7 +31,7 @@ use super::extended::all_own;
 use super::frame::{had_room, known};
 use super::meaning::tables::named::items_of;
 use super::meaning::tables::rows::{
-    events_of, exactly, has_column, in_any_order, in_order_of, reorders,
+    Rows, events_of, exactly, has_column, in_any_order, in_order_of, reorders,
 };
 use super::meaning::tables::shapes::{item_types, shape_step};
 use super::meaning::tables::{
@@ -40,6 +40,9 @@ use super::meaning::tables::{
 };
 use super::meaning::{Asked, Tabled, found, kept_as, outside};
 use super::projected::lemma_made_columns;
+use super::sorted::{
+    blends, commutes, lemma_along, lemma_blends_itself, order_is_read, settles, sorts,
+};
 use super::staged::{
     after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
     covers_stages, fits_row, gives, gives_so, in_window, is_in, lemma_gives, lemma_placed_plan,
@@ -94,6 +97,7 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& k.made@.len() == 0
     &&& q.rows == k.s.follows().says().rows
     &&& q.names == names_of_query(k.names)
+    &&& k.ordered == order_is_read(q.names)
     &&& q.fields == own_fields(hunts(k.catalog))
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
 }
@@ -136,7 +140,8 @@ pub(in crate::kql) open spec fn covers_workspace(q: Asked, name: Text) -> bool {
         0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0
 }
 
-/// Whether the proof covers what a pipeline begins with.
+/// Whether the proof covers what a pipeline begins with. One in it has no `sort`: what a
+/// pipeline has of it are the rows as KQL gives them.
 pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
     decreases of,
 {
@@ -144,13 +149,13 @@ pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
         Primary::Named(name) => match name.stands {
             Stands::Nothing => covers_workspace(q, name.text@),
             Stands::Let(one) => match one.of {
-                Of::Table(value) => covers_tabular(outside(q), value),
+                Of::Table(value) => !sorts(value.stages@) && covers_tabular(outside(q), value),
                 _ => false,
             },
             _ => false,
         },
-        Primary::Of(inner) => covers_tabular(q, inner),
-        Primary::Once(inner) => covers_tabular(q, inner),
+        Primary::Of(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
+        Primary::Once(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
         _ => false,
     }
 }
@@ -161,6 +166,13 @@ pub(in crate::kql) open spec fn covers_tabular(q: Asked, of: Tabular) -> bool
 {
     &&& covers_source(q, *of.source)
     &&& covers_stages(q, source(q, *of.source), of.stages@, of.stages@.len())
+    &&& settles(q, source(q, *of.source), of.stages@)
+}
+
+/// What the lowering makes of a pipeline: what the meaning says of it, but that each `sort` is
+/// left out.
+pub(in crate::kql) open spec fn piped(q: Asked, of: Tabular) -> Tabled {
+    after_stages(q, source(q, *of.source), of.stages@, of.stages@.len())
 }
 
 /// What a step that makes a table promises, where the meaning is of `t`.
@@ -206,10 +218,8 @@ pub(in crate::kql) open spec fn walks_let_table(
 ) -> bool {
     forall|q: Asked, w: World|
         #![trigger knows(before, q), sees(q, w)]
-        knows(before, q) && sees(q, w) && all_apart(before.s.named()) && covers_tabular(
-            outside(q),
-            value,
-        ) ==> makes(before, after, r, q, let_table(q, value))
+        knows(before, q) && sees(q, w) && all_apart(before.s.named()) && !sorts(value.stages@)
+            && covers_tabular(outside(q), value) ==> makes(before, after, r, q, let_table(q, value))
 }
 
 /// What the walk of a pipeline does.
@@ -222,7 +232,7 @@ pub(in crate::kql) open spec fn walks_tabular(
     forall|q: Asked, w: World|
         #![trigger knows(before, q), sees(q, w)]
         knows(before, q) && sees(q, w) && all_apart(before.s.named()) && covers_tabular(q, of)
-            ==> makes(before, after, r, q, tabled(q, of))
+            ==> makes(before, after, r, q, piped(q, of))
 }
 
 // ------------------------------------------------------------------ the columns that are set
@@ -1129,6 +1139,12 @@ pub(in crate::kql) proof fn lemma_begins(k: Kql, after: Kql, r: Table, of: Sourc
         if let Primary::Named(n) = of.is {
             assert(source(q, of) == named_table(q, n));
         }
+        if let Primary::Of(inner) = of.is {
+            lemma_staged(q, inner, inner.stages@.len());
+        }
+        if let Primary::Once(inner) = of.is {
+            lemma_staged(q, inner, inner.stages@.len());
+        }
     }
 }
 
@@ -1274,9 +1290,9 @@ pub(in crate::kql) proof fn lemma_table_named(
         after,
         r,
         q,
-        tabled(q, of),
+        piped(q, of),
     ) by {
-        let t = tabled(q, of);
+        let t = piped(q, of);
         assert(makes(k, before, was, q, t));
         if after.s.large().len() == k.s.large().len() {
             assert(works(before, was, q, t));
@@ -1303,6 +1319,7 @@ pub(in crate::kql) proof fn lemma_let_table(
         walks_tabular(begun, done, r, of),
         begun.made@ == k.made@,
         begun.names == k.names,
+        begun.ordered == k.ordered,
         begun.catalog == k.catalog,
         begun.work >= k.work,
         begun.s.follows() == k.s.follows(),
@@ -1315,7 +1332,7 @@ pub(in crate::kql) proof fn lemma_let_table(
 {
     assert forall|q: Asked, w: World|
         #![trigger knows(k, q), sees(q, w)]
-        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_tabular(
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && !sorts(of.stages@) && covers_tabular(
             outside(q),
             of,
         ) implies makes(k, after, r, q, let_table(q, of)) by {
@@ -1327,6 +1344,7 @@ pub(in crate::kql) proof fn lemma_let_table(
             }
         }
         assert(sees(o, w));
+        lemma_staged(o, of, of.stages@.len());
         assert(makes(begun, done, r, o, t));
         if had_room(k, after) {
             assert(had_room(begun, done));
@@ -1346,7 +1364,7 @@ pub(in crate::kql) proof fn lemma_pipeline(
 )
     requires
         walks_source(k, mid, first, *of.source),
-        walks_stages(mid, first, after, r, of.stages@),
+        walks_stages(k.ordered, mid, first, after, r, of.stages@),
         after.s.large().len() >= mid.s.large().len(),
     ensures
         walks_tabular(k, after, r, of),
@@ -1358,11 +1376,10 @@ pub(in crate::kql) proof fn lemma_pipeline(
         after,
         r,
         q,
-        tabled(q, of),
+        piped(q, of),
     ) by {
         let t = source(q, *of.source);
         assert(makes(k, mid, first, q, t));
-        lemma_staged(q, of, of.stages@.len());
         if mid.s.large().len() == k.s.large().len() {
             assert(super::staged::carries(
                 mid,
@@ -1412,8 +1429,90 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Project(_) => {
             lemma_same_project(q, was, before, stage);
         },
-        _ => {},
+        Does::Fewer(..) => lemma_same_fewer(q, was, before, stage),
+        Does::Rename(_) => lemma_same_rename(q, was, before, stage),
+        Does::Count(_) => lemma_same_count(q, was, before, stage),
+        Does::Distinct(star, items) => {
+            super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
+        },
+        _ => lemma_same_others(q, was, before, stage),
     }
+}
+
+/// The same of the stages that change no column.
+#[verifier::spinoff_prover]
+proof fn lemma_same_others(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Where || stage.is is Serialize || stage.is is Reorder || stage.is is Render
+            || stage.is is Take || stage.is is Top || stage.is is Sort || (
+        stage.is matches Does::As(_, number) && number is None),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `count`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_count(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Count,
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `project-away` and a `project-keep`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_fewer(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Fewer,
+        covers_stage(q, before, stage),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `project-rename`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_rename(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Rename,
+        covers_stage(q, before, stage),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
 }
 
 /// The same of a `project`.
@@ -1447,6 +1546,7 @@ proof fn check_a_let_is_covered(q: Asked, of: Source, value: Tabular)
     requires
         of.is matches Primary::Named(name) && name.stands matches Stands::Let(one) && one.of
             == Of::Table(value),
+        !sorts(value.stages@),
         covers_tabular(outside(q), value),
     ensures
         covers_source(q, of),
@@ -1521,7 +1621,16 @@ proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
         n <= of.stages@.len(),
         covers_tabular(q, of),
     ensures
-        staged(q, of, n) == after_stages(q, source(q, *of.source), of.stages@, n),
+        ({
+            let has = after_stages(q, source(q, *of.source), of.stages@, n);
+            &&& has == (Tabled { may: has.may, ..staged(q, of, n) })
+            &&& blends(has.may, staged(q, of, n).may)
+            &&& (forall|i: int| 0 <= i < n ==> !((#[trigger] of.stages@[i]).is is Sort)) ==> staged(
+                q,
+                of,
+                n,
+            ) == has
+        }),
         tables::shapes::shape_staged(q, of, n).columns == staged(q, of, n).columns,
         tables::shapes::shape_staged(q, of, n).open == staged(q, of, n).open,
         tables::shapes::shape_staged(q, of, n).stored == staged(q, of, n).stored,
@@ -1530,36 +1639,57 @@ proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
 {
     let t = source(q, *of.source);
     lemma_source_shape(q, *of.source);
-    if n > 0 {
+    if n == 0 {
+        lemma_blends_itself(t.may);
+    } else {
         let m = (n - 1) as nat;
         lemma_staged(q, of, m);
         let stage = of.stages@[m as int];
         let before = after_stages(q, t, of.stages@, m);
+        let allowed = staged(q, of, m);
         assert(covers_stage(q, before, stage));
         let (was, is) = (
             tables::shapes::shape_staged(q, of, m),
             tables::shapes::shape_staged(q, of, n),
         );
         assert(is == tables::shapes::shape_step(q, was, stage));
-        assert(was.columns == before.columns && was.open == before.open && was.stored
-            == before.stored && was.given == before.given);
         let made = after_stage(q, before, stage);
         lemma_same_shape(q, was, before, stage);
         assert(staged(q, of, n) == (Tabled {
             columns: is.columns,
             open: is.open,
             stored: is.stored,
-            ..step(q, before, stage)
+            ..step(q, allowed, stage)
         }));
-        assert(staged(q, of, n) == made);
+        if exists|i: int| 0 <= i < m && (#[trigger] of.stages@[i]).is is Sort {
+            assert(commutes(q, before, stage));
+            lemma_along(q, before, allowed, stage);
+        } else {
+            assert(allowed == before);
+            if stage.is is Sort {
+                lemma_along(q, before, allowed, stage);
+            } else {
+                lemma_blends_itself(made.may);
+            }
+        }
     }
 }
 
 // ------------------------------------------------------------------ the whole query
+/// The rows that a query may give a module: as KQL gives them, and in any order where the
+/// query sorts them, for the module leaves the `sort` out and says so.
+pub(in crate::kql) open spec fn query_rows(q: Asked, of: Query) -> Rows {
+    if sorts(of.body.stages@) {
+        in_any_order(tables::query(q, of))
+    } else {
+        tables::query(q, of)
+    }
+}
+
 /// Whether the main plan of a module gives, in a run, only what a query's meaning allows.
 pub(in crate::kql) open spec fn gives_allowed(q: Asked, of: Query, w: World, at: Scope) -> bool {
     &&& w.module.plans.contains_key("main"@)
-    &&& tables::query(q, of)(
+    &&& query_rows(q, of)(
         match table(w, w.module.plans["main"@], at) {
             Ok(rows) => Ok(bare_rows(rows)),
             Err(stop) => Err(stop),
@@ -1650,6 +1780,7 @@ pub(in crate::kql) proof fn lemma_answers(
         k.made@.len() == 0 ==> begun.made@.len() == 0,
         begun.catalog == k.catalog,
         begun.names == k.names,
+        begun.ordered == k.ordered,
         begun.s.named() == k.s.named(),
         begun.s.follows() == k.s.follows(),
         begun.s.large() == k.s.large(),
@@ -1674,7 +1805,8 @@ pub(in crate::kql) proof fn lemma_answers(
                     q,
                     of.body,
                 ) implies #[trigger] gives_allowed(q, of, w, at) by {
-                let t = tabled(q, of.body);
+                let t = piped(q, of.body);
+                lemma_staged(q, of.body, of.body.stages@.len());
                 assert(knows(begun, q));
                 assert(makes(begun, done, from, q, t));
                 assert(at_work(done, from, q, t));

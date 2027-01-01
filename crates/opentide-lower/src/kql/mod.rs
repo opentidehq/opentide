@@ -30,6 +30,12 @@ mod compared;
 mod convert;
 mod copies;
 #[cfg(verus_keep_ghost)]
+mod counted;
+#[cfg(verus_keep_ghost)]
+mod cut;
+#[cfg(verus_keep_ghost)]
+mod distinct;
+#[cfg(verus_keep_ghost)]
 mod extended;
 #[cfg(verus_keep_ghost)]
 mod found;
@@ -59,6 +65,8 @@ mod rows;
 mod scalar;
 mod searched;
 #[cfg(verus_keep_ghost)]
+mod sorted;
+#[cfg(verus_keep_ghost)]
 mod sourced;
 #[cfg(verus_keep_ghost)]
 mod staged;
@@ -66,8 +74,12 @@ mod tabular;
 mod texts;
 mod told_calls;
 mod told_times;
+#[cfg(verus_keep_ghost)]
+mod topped;
 mod tree;
 mod types;
+#[cfg(verus_keep_ghost)]
+mod unordered;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -88,7 +100,9 @@ use crate::words::{BoxRows, Dir, Place};
 use copies::Copies;
 use kinds::Kinds;
 #[cfg(verus_keep_ghost)]
-use sourced::{answers, lemma_answers};
+use sorted::order_is_read;
+#[cfg(verus_keep_ghost)]
+use sourced::{answers, lemma_answers, names_of_query};
 use tree::{Expr, Let};
 use types::{Columns, Table, Type};
 
@@ -229,8 +243,12 @@ fn fits(of: &Json) -> bool {
 }
 
 /// Whether a name of a query is of something that reads the order of the rows.
-// unproved(pending #5243): the order of rows
+// unproved(pending #5243): that no other function or stage reads it
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == order_is_read(names_of_query(*names)),
+)]
 fn reads_order(names: &BTreeSet<String>) -> bool {
     names.iter().any(|name| {
         matches!(name.as_str(), "take" | "limit" | "scan" | "prev" | "next")
@@ -320,6 +338,7 @@ impl<'q> Kql<'q> {
             r.s == s,
             r.catalog == catalog,
             r.names == names,
+            r.ordered == order_is_read(names_of_query(names)),
             r.level == 0,
             r.work == 0,
             r.made@.len() == 0,
@@ -410,6 +429,7 @@ impl<'q> Kql<'q> {
             final(self).level == old(self).level,
             final(self).catalog == old(self).catalog,
             final(self).names == old(self).names,
+            final(self).ordered == old(self).ordered,
             old(self).made@.len() == 0 ==> final(self).made@.len() == 0,
     )]
     fn declare(&mut self, lets: &[Rc<Let>], depth: usize) {
@@ -903,6 +923,7 @@ mod tests {
     use super::{
         ByteSpan, Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS,
         MOST_LEVELS, MOST_WORK, Session, fits, has_room, lower, parts_in, profile, read,
+        reads_order,
     };
     use crate::form::{int, list, object, text};
 
@@ -911,6 +932,27 @@ mod tests {
         assert!(has_room(MOST_CALLS - 1, MOST_EXPANSIONS - 1));
         assert!(!has_room(MOST_CALLS, MOST_EXPANSIONS - 1));
         assert!(!has_room(MOST_CALLS - 1, MOST_EXPANSIONS));
+    }
+
+    #[test]
+    fn the_order_is_read_by_the_stages_and_functions_that_go_by_it() {
+        let reads = |name: &str| reads_order(&BTreeSet::from(["a".to_owned(), name.to_owned()]));
+        for name in [
+            "take",
+            "limit",
+            "scan",
+            "prev",
+            "next",
+            "row_number",
+            "make_list",
+        ] {
+            assert!(reads(name), "{name}");
+        }
+        for name in [
+            "where", "count", "distinct", "top", "sort", "previous", "row",
+        ] {
+            assert!(!reads(name), "{name}");
+        }
     }
 
     #[test]
