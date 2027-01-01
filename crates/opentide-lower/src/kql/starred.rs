@@ -29,13 +29,15 @@ use super::compared::lemma_yes;
 use super::frame::{covered, holds, lemma_no_relation, searches_row};
 use super::meaning::tables::at_row;
 use super::meaning::texts::{
-    Looked, held, number_searched, on_text as on_text_may, star, star_column, text_operator,
-    text_test,
+    Looked, can_have, held, number_searched, on_text as on_text_may, star, star_column,
+    text_operator, text_test,
 };
 use super::meaning::values::{asks, converted as value_converted};
 use super::meaning::{Asked, kept_as, read};
 use super::meaning::{Tabled, constant, type_of, value};
-use super::searched::{lemma_drawn_one, lemma_text_close, means_of, text_shape, texts_only};
+use super::searched::{
+    begins_with, lemma_drawn_one, lemma_text_close, means_of, text_shape, texts_only,
+};
 use super::staged::{all_fit, covers_where};
 use super::tree::{Expr, Says};
 use super::types::Type;
@@ -127,6 +129,21 @@ pub(in crate::kql) open spec fn is_plain_look(looked: Looked) -> bool {
 /// (measured: Kusto emulator, 2027-01-01).
 pub(in crate::kql) open spec fn has_texts(columns: Seq<(Text, Type)>) -> bool {
     exists|k: int| 0 <= k < columns.len() && (#[trigger] columns[k]).1 is Str
+}
+
+/// Whether the module's row has a column, with no more and no less than a search finds in it: of
+/// a searched type, and with a name that is the query's own (the lowering keeps the column
+/// `$table` of a `search` under that name, which is the module's).
+pub(in crate::kql) open spec fn is_told(name: Text, ty: Type) -> bool {
+    is_searched_type(ty) && !begins_with(name, "$"@)
+}
+
+/// Whether the lowering tests the whole row for a search of it, rather than each column: every
+/// column is known, the module's row has each, and one is of texts.
+pub(in crate::kql) open spec fn is_told_row(columns: Seq<(Text, Type)>, open: bool) -> bool {
+    &&& !open
+    &&& has_texts(columns)
+    &&& forall|k: int| 0 <= k < columns.len() ==> is_told((#[trigger] columns[k]).0, columns[k].1)
 }
 
 /// Whether a search of the row for this is covered: by a string operator, of a text of ASCII
@@ -1092,6 +1109,7 @@ pub(super) proof fn lemma_star(
     requires
         asks(q, w, at),
         of_plain(q),
+        has_texts(q.columns),
         number_searched(s) is None,
         is_row(row),
         text_operator(written) == Some((looked, cs, negated)),
@@ -1166,6 +1184,8 @@ proof fn lemma_star_says(
 )
     requires
         of_plain(q),
+        // Of a table with no column of texts, a negated search is false (#6083).
+        has_texts(q.columns),
         number_searched(s) is None,
         text_operator(written) == Some((looked, cs, negated)),
         is_plain_look(looked),
@@ -1235,6 +1255,8 @@ proof fn lemma_star_says(
         lemma_no_relation(written);
     }
     if negated {
+        let k = choose|k: int| 0 <= k < q.columns.len() && (#[trigger] q.columns[k]).1 is Str;
+        assert(can_have(q.columns[k].1, Some(Value::Str(s))));
         assert(turned(g) == Ok::<Said, Stop>(answered(true, found)));
         assert(not_of(positive)(turned(g)));
     }
@@ -1259,9 +1281,10 @@ proof fn check_a_search_of_a_row_is_covered(
         number_searched("word"@) is None,
         // The table has these columns, and its rows no other field.
         t.columns.len() == 3,
-        t.columns[0].1 == Type::Str,
-        t.columns[1].1 == Type::Long,
-        t.columns[2].1 == Type::Time,
+        !t.open,
+        t.columns[0] == ("name"@, Type::Str),
+        t.columns[1] == ("count"@, Type::Long),
+        t.columns[2] == ("when"@, Type::Time),
         rows.len() > 0 && all_fit(q, t, rows) && of_plain(at_row(q, t, rows, 0)),
         forall|all: Seq<Record>, i: int|
             (t.may)(Ok(all)) && all_fit(q, t, all) && 0 <= i < all.len() ==> of_plain(
@@ -1274,11 +1297,16 @@ proof fn check_a_search_of_a_row_is_covered(
     reveal_strlit("word");
     reveal_strlit("==");
     assert(is_ascii_chars("word"@));
+    reveal_strlit("$");
+    reveal_strlit("name");
+    reveal_strlit("count");
+    reveal_strlit("when");
+    assert("name"@.take(1)[0] == 'n' && "count"@.take(1)[0] == 'c' && "when"@.take(1)[0] == 'w'
+        && "$"@[0] == '$');
     assert(t.columns[0].1 is Str);
-    assert forall|one: Asked| of_plain(one) && has_texts(one.columns) implies #[trigger] holds(
-        one,
-        e,
-    ) by {
+    assert(is_told_row(t.columns, t.open));
+    assert forall|one: Asked|
+        of_plain(one) && is_told_row(one.columns, one.open) implies #[trigger] holds(one, e) by {
         assert(type_of(one, right) == Type::Str);
         assert(constant(one, right) == Some(Value::Str("word"@)));
         assert(value(one, right) == just(Value::Str("word"@)));

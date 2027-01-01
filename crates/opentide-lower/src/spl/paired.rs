@@ -25,7 +25,7 @@ use super::columns::Columns;
 use super::columns::texts_of;
 use super::flattened::key_place;
 #[cfg(verus_keep_ghost)]
-use super::flattened::{flat_from, listed_of};
+use super::flattened::{flat_from, listed_with};
 #[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, flows};
 use super::joined::Asked;
@@ -383,25 +383,28 @@ impl Lowering<'_> {
             forall|x: spec_fn(Ground, Flow) -> bool, y: spec_fn(Ground, Flow) -> bool|
                 #![trigger flows(*self, table, x), flows(*self, inner, y)]
                 flows(*self, table, x) && flows(*self, inner, y) && inner.order is By && times_apart(cols_of(table), cols_of(inner))
-                    ==> flows(*self, r, joined_from(self.whole(), cols_of(table), cols_of(inner), listed_of(inner), texts_of(names@), how, x, y)),
+                    ==> flows(*self, r, joined_from(self.whole(), cols_of(table), cols_of(inner), listed_with(inner, texts_of(later@)), texts_of(names@), how, x, y)),
     )]
     pub(super) fn partnered(
         &self,
         table: Table,
         inner: Table,
         names: &[String],
+        later: &[String],
         how: Asked,
     ) -> Table {
         proof_decl! { let ghost (was, sub) = (table, inner); }
         let left = self.seconds_beside(table, &inner);
         let few = self.few(inner, names, how);
         proof_decl! { let ghost mid = few; }
-        let right = self.flattened(few, &left, names);
+        let right = self.flattened(few, &left, names, later);
         proof_decl! { let ghost (one, two) = (left, right); }
         let r = self.side_by_side(left, right, names, how);
         proof! {
             let (whole, fields) = (self.whole(), texts_of(names@));
-            let (a, b, listed) = (cols_of(was), cols_of(sub), listed_of(sub));
+            let (a, b) = (cols_of(was), cols_of(sub));
+            let listed = listed_with(sub, texts_of(later@));
+            assert(listed_with(mid, texts_of(later@)) == listed);
             assert forall|x: spec_fn(Ground, Flow) -> bool, y: spec_fn(Ground, Flow) -> bool|
                 #![trigger flows(*self, was, x), flows(*self, sub, y)]
                 flows(*self, was, x) && flows(*self, sub, y) && sub.order is By && times_apart(a, b)

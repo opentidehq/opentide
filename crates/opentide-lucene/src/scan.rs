@@ -325,7 +325,7 @@ fn digit(c: u8) -> bool {
         from <= r <= b@.len(),
         r as int == dig_end(b@, from as int),
         r_ghost@ <= r - from + 1,
-        forall|k: int| from <= k < r ==> is_digit(b@[k]),
+        forall|k: int| from <= k < r ==> is_digit(#[trigger] b@[k]),
 )]
 fn digits_end(b: &[u8], from: usize) -> usize {
     let mut i = from;
@@ -333,7 +333,7 @@ fn digits_end(b: &[u8], from: usize) -> usize {
         invariant
             from <= i <= b@.len(),
             dig_end(b@, i as int) == dig_end(b@, from as int),
-            forall|k: int| from <= k < i ==> is_digit(b@[k]),
+            forall|k: int| from <= k < i ==> is_digit(#[trigger] b@[k]),
         decreases b@.len() - i,
     ))]
     while i < b.len() {

@@ -1281,7 +1281,7 @@ fn live_checked(block: &serde_json::Value, answer: wiremock::ResponseTemplate) -
         cancel: &cancel,
     };
     let block: Json = serde_json::from_value(block.clone()).unwrap();
-    let outcome = runtime.block_on(Elastic.live_checks(cx, &block, &setup_index()));
+    let outcome = runtime.block_on(Elastic.live_checks(cx, &block, &Json::Null, &setup_index()));
     let sent = runtime
         .block_on(server.received_requests())
         .unwrap()
@@ -1406,6 +1406,420 @@ fn no_other_query_is_sent_to_validate_query() {
         assert_eq!(outcome.unwrap(), Vec::<String>::new(), "{block}");
         assert_eq!(sent, Vec::new(), "{block}");
     }
+}
+
+/// The query of the filter an entry `custom.created is a` compiles to.
+fn excluded() -> serde_json::Value {
+    serde_json::json!({"bool": {"should": [{"bool": {"filter": [{"term": {"custom.created": {
+        "value": "a", "case_insensitive": true
+    }}}]}}], "minimum_should_match": 1}})
+}
+
+/// A compiled body with a filter of its block and the exclusion filter.
+fn excluding() -> serde_json::Value {
+    serde_json::json!({"filters": [
+        {"meta": {"negate": false}, "query": {"exists": {"field": "process.name"}}},
+        {"meta": {"alias": "opentide exclusions", "disabled": false, "negate": true,
+                  "type": "custom"}, "query": excluded()}
+    ]})
+}
+
+/// The checks of `block` with the compiled body `payload`, against a stand-in
+/// that answers `_validate/query` with `answer`: the outcome, and each request
+/// as `(path and query, body)`.
+fn exclusions_checked(
+    block: &serde_json::Value,
+    payload: &serde_json::Value,
+    index: &[String],
+    answer: wiremock::ResponseTemplate,
+) -> LiveChecked {
+    use wiremock::matchers::{method, path_regex};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path_regex("/_validate/query$"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path_regex("/api/data_views/data_view/"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"data_view": {"title": "view-a-*,other:view-b-*"}}),
+            ))
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let block: Json = serde_json::from_value(block.clone()).unwrap();
+    let payload: Json = serde_json::from_value(payload.clone()).unwrap();
+    let outcome = runtime.block_on(Elastic.checks(cx, &block, &payload, index));
+    let sent = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .map(|r| {
+            let path = format!("{}?{}", r.url.path(), r.url.query().unwrap_or_default());
+            (path, r.body_json().unwrap())
+        })
+        .collect();
+    (outcome, sent)
+}
+
+/// What a 200 of `_validate/query?explain=true&all_shards=true` answers
+/// (9.5.6): `failed` shards that did not answer, and each index with its
+/// error, if it refuses the query.
+fn validated(failed: u32, indices: &[(&str, Option<&str>)]) -> wiremock::ResponseTemplate {
+    let explanations: Vec<serde_json::Value> = indices
+        .iter()
+        .map(|(index, error)| {
+            let mut explanation =
+                serde_json::json!({"index": index, "shard": 0, "valid": error.is_none()});
+            if let Some(error) = error {
+                explanation["error"] = serde_json::json!(error);
+            }
+            explanation
+        })
+        .collect();
+    let total = indices.len() as u64 + u64::from(failed);
+    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "_shards": {"total": total, "successful": indices.len(), "failed": failed},
+        "valid": indices.iter().all(|(_, error)| error.is_none()),
+        "explanations": explanations
+    }))
+}
+
+const ON_A_DATE: &str = "org.elasticsearch.index.query.QueryShardException: [custom.created] field \
+    which is of type [date], does not support case insensitive term queries";
+
+const WHAT_TO_DO: &str = "On a field that isn't a keyword, `is` takes a value of the field's type \
+    (a number or boolean without quotes, an IPv4 address, a date without a time), and contains, \
+    starts_with and ends_with need a keyword field.";
+
+fn query_rule() -> serde_json::Value {
+    serde_json::json!({"type": "query", "query": "process.name: cmd.exe"})
+}
+
+/// #5725: the exclusion filter's query is run by Elasticsearch on every shard
+/// of the rule's sources; one index that refuses it fails the rule, since the
+/// rule would find nothing there.
+#[test]
+fn exclusions_one_index_cannot_run_fail_the_rule() {
+    let answer = validated(0, &[("kw", None), ("dt", Some(ON_A_DATE))]);
+    let (outcome, sent) = exclusions_checked(&query_rule(), &excluding(), &setup_index(), answer);
+    let Err(ElasticError::Rule(error)) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(
+        error,
+        format!(
+            "Elasticsearch cannot run the rule's exclusions on index dt: [custom.created] field \
+             which is of type [date], does not support case insensitive term queries. {WHAT_TO_DO}"
+        )
+    );
+    assert_eq!(
+        sent,
+        [(
+            "/logs-*,winlogbeat-*/_validate/query?explain=true&ignore_unavailable=true\
+             &allow_no_indices=true&all_shards=true"
+                .to_owned(),
+            serde_json::json!({"query": excluded()})
+        )]
+    );
+}
+
+/// Each refusing index is named once, the first three of them.
+#[test]
+fn the_indices_that_refuse_exclusions_are_named() {
+    for (indices, named) in [
+        (vec!["a", "a"], " on index a"),
+        (vec!["a", "b"], " on indices a, b"),
+        (vec!["a", "b", "c"], " on indices a, b, c"),
+        (vec!["a", "b", "c", "d"], " on indices a, b, c and 1 more"),
+        (vec![], ""),
+    ] {
+        let refused: Vec<(&str, Option<&str>)> =
+            indices.iter().map(|index| (*index, Some("no."))).collect();
+        let answer = if refused.is_empty() {
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({"valid": false}))
+        } else {
+            validated(0, &refused)
+        };
+        let (outcome, _) = exclusions_checked(&query_rule(), &excluding(), &setup_index(), answer);
+        let Err(ElasticError::Rule(error)) = outcome else {
+            panic!("{outcome:?}")
+        };
+        let reason = if indices.is_empty() {
+            "it refused the filter"
+        } else {
+            "no"
+        };
+        assert_eq!(
+            error,
+            format!(
+                "Elasticsearch cannot run the rule's exclusions{named}: {reason}. {WHAT_TO_DO}"
+            )
+        );
+    }
+}
+
+/// An answer without an error of a shard keeps the answer's own, and only a
+/// Java class name is cut from it.
+#[test]
+fn the_reason_of_a_refused_exclusion_keeps_what_is_not_a_class_name() {
+    for (error, reason) in [
+        ("x.y.FooError: bad\n\tat x", "x.y.FooError: bad"),
+        ("x.y.FooException: bad\n\tat x", "bad"),
+        ("a FooException: bad", "a FooException: bad"),
+        ("FooException: bad", "FooException: bad"),
+        ("a.b: bad", "a.b: bad"),
+    ] {
+        let answer = wiremock::ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"valid": false, "error": error}));
+        let (outcome, _) = exclusions_checked(&query_rule(), &excluding(), &setup_index(), answer);
+        let Err(ElasticError::Rule(said)) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(
+            said,
+            format!("Elasticsearch cannot run the rule's exclusions: {reason}. {WHAT_TO_DO}")
+        );
+    }
+}
+
+/// Exclusions every shard runs pass; sources with no index yet, shards that
+/// did not answer and an answer that says nothing are warnings.
+#[test]
+fn exclusions_that_were_not_checked_everywhere_warn() {
+    let sources = "logs-*,winlogbeat-*";
+    let checked = |answer| {
+        exclusions_checked(&query_rule(), &excluding(), &setup_index(), answer)
+            .0
+            .unwrap()
+    };
+    assert_eq!(checked(validated(0, &[("kw", None)])), Vec::<String>::new());
+    assert_eq!(
+        checked(validated(0, &[])),
+        [format!(
+            "exclusions not checked: sources not onboarded yet: {sources}"
+        )]
+    );
+    assert_eq!(
+        checked(validated(1, &[("kw", None)])),
+        [format!(
+            "exclusions not checked on 1 shards that did not answer, sources: {sources}"
+        )]
+    );
+    assert_eq!(
+        checked(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({}))),
+        [format!(
+            "exclusions not checked: Elasticsearch did not say whether they run on sources: \
+             {sources}"
+        )]
+    );
+}
+
+/// A refused key fails the tenant; any other refusal, and a body that is not
+/// JSON, fail as the Lucene check's do.
+#[test]
+fn an_exclusions_check_that_fails_is_not_a_pass() {
+    let checked =
+        |answer| exclusions_checked(&query_rule(), &excluding(), &setup_index(), answer).0;
+    for status in [401, 403] {
+        let outcome = checked(wiremock::ResponseTemplate::new(status));
+        assert!(
+            matches!(outcome, Err(ElasticError::Tenant(ref error))
+                if error == &format!("Elasticsearch _validate/query failed: HTTP {status}")),
+            "{status}: {outcome:?}"
+        );
+    }
+    for (status, body, expected) in [
+        (
+            500,
+            "boom",
+            "Exclusion filter check failed (HTTP 500): boom",
+        ),
+        (400, "bad", "Exclusion filter is not valid: bad"),
+    ] {
+        let outcome = checked(wiremock::ResponseTemplate::new(status).set_body_string(body));
+        assert!(
+            matches!(outcome, Err(ElasticError::Rule(ref error)) if error == expected),
+            "{status}: {outcome:?}"
+        );
+    }
+    let outcome = checked(wiremock::ResponseTemplate::new(200).set_body_string("<html>"));
+    assert!(
+        matches!(outcome, Err(ElasticError::Connector(_))),
+        "{outcome:?}"
+    );
+}
+
+/// A remote cluster's patterns, excluded ones too, are left out and said so;
+/// `index::selector` and date math are local.
+#[test]
+fn exclusions_are_not_checked_on_a_remote_cluster() {
+    let block = |index: &[&str]| serde_json::json!({"type": "query", "query": "process.name: cmd.exe", "index": index});
+    let (outcome, sent) = exclusions_checked(
+        &block(&[
+            "remote:logs-*",
+            "*:logs-*",
+            "-remote:x",
+            "remote:<l-{now/d}>",
+            "a:b::failures",
+        ]),
+        &excluding(),
+        &setup_index(),
+        validated(0, &[]),
+    );
+    assert_eq!(
+        outcome.unwrap(),
+        ["exclusions not checked on remote clusters: \
+             remote:logs-*,*:logs-*,-remote:x,remote:<l-{now/d}>,a:b::failures"]
+    );
+    assert_eq!(sent, Vec::new());
+    // Only an exclusion is left: it names no index.
+    let (_, sent) = exclusions_checked(
+        &block(&["remote:logs-*", "-old-*"]),
+        &excluding(),
+        &setup_index(),
+        validated(0, &[]),
+    );
+    assert_eq!(sent, Vec::new());
+    let (outcome, sent) = exclusions_checked(
+        &block(&[
+            "logs-*",
+            "remote:logs-*",
+            "-old-*",
+            "dt::failures",
+            "<l-{now/d{HH|+12:00}}>",
+        ]),
+        &excluding(),
+        &setup_index(),
+        validated(0, &[("logs-1", None)]),
+    );
+    assert_eq!(
+        outcome.unwrap(),
+        ["exclusions not checked on remote clusters: remote:logs-*"]
+    );
+    assert_eq!(sent.len(), 1);
+    let path = sent[0].0.split('?').next().unwrap();
+    let path = percent_decoded(path);
+    assert_eq!(
+        path,
+        "/logs-*,-old-*,dt::failures,<l-{now/d{HH|+12:00}}>/_validate/query"
+    );
+}
+
+/// `%XX` read back.
+fn percent_decoded(text: &str) -> String {
+    let mut parts = text.split('%');
+    let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        out.push(u8::from_str_radix(&part[..2], 16).unwrap());
+        out.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    String::from_utf8(out).unwrap()
+}
+
+/// A data view's title is the sources; a rule with none is said to be
+/// unchecked; without an exclusion filter nothing is sent.
+#[test]
+fn the_exclusions_check_follows_the_rules_sources() {
+    let mut view = query_rule();
+    view["data_view_id"] = serde_json::json!("v1");
+    let (outcome, sent) = exclusions_checked(
+        &view,
+        &excluding(),
+        &setup_index(),
+        validated(0, &[("view-a-1", None)]),
+    );
+    assert_eq!(
+        outcome.unwrap(),
+        ["exclusions not checked on remote clusters: other:view-b-*"]
+    );
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].0.starts_with("/view-a-*/_validate/query?"),
+        "{sent:?}"
+    );
+
+    let (outcome, sent) = exclusions_checked(&query_rule(), &excluding(), &[], validated(0, &[]));
+    assert_eq!(
+        outcome.unwrap(),
+        ["exclusions check skipped: rule has no explicit index, data_view_id, or tenant index"]
+    );
+    assert_eq!(sent, Vec::new());
+
+    for payload in [
+        serde_json::json!({}),
+        serde_json::json!({"filters": [
+            {"meta": {"alias": "mine"}, "query": {"match_all": {}}}
+        ]}),
+    ] {
+        let (outcome, sent) = exclusions_checked(&query_rule(), &payload, &[], validated(0, &[]));
+        assert_eq!(outcome.unwrap(), Vec::<String>::new(), "{payload}");
+        assert_eq!(sent, Vec::new(), "{payload}");
+    }
+}
+
+/// Deploy sends the check before it writes, and a refusal writes nothing. A
+/// rule deployed disabled searches nothing, and is not held up by it.
+#[test]
+fn a_deploy_runs_the_exclusions_before_it_writes() {
+    use wiremock::matchers::{method, path_regex};
+    let rule_id = "11111111-1111-4111-8111-111111111111".to_owned();
+    let mut payload = excluding();
+    payload["rule_id"] = serde_json::json!(rule_id);
+    payload["name"] = serde_json::json!("Excluding");
+    payload["type"] = serde_json::json!("query");
+    let body = serde_json::to_vec(&serde_json::json!({
+        "payload": payload, "block": {"type": "query", "index": ["logs-*"]},
+    }))
+    .unwrap();
+    let deploy = |operation| {
+        deploy_to_stand(
+            |server, runtime| {
+                mount_kibana(server, runtime, None, 200);
+                runtime.block_on(
+                    wiremock::Mock::given(method("POST"))
+                        .and(path_regex("/_validate/query$"))
+                        .respond_with(validated(0, &[("logs-1", Some(ON_A_DATE))]))
+                        .mount(server),
+                );
+            },
+            &DeployRequest::new(rule_id.clone(), operation, body.clone()),
+            false,
+        )
+    };
+    for operation in [Operation::Create, Operation::Update] {
+        let (outcome, asked) = deploy(operation);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.failure.code, "elasticsearch_checks_failed");
+        assert!(
+            error
+                .failure
+                .message
+                .starts_with("Elasticsearch cannot run the rule's exclusions on index logs-1: "),
+            "{error:?}"
+        );
+        assert_eq!(asked, ["POST /logs-*/_validate/query"]);
+    }
+    let (outcome, asked) = deploy(Operation::Disable);
+    outcome.unwrap();
+    assert_eq!(
+        asked,
+        [
+            "GET /api/detection_engine/rules",
+            "POST /api/detection_engine/rules"
+        ]
+    );
 }
 
 /// The uuid of the rule whose staging copy is retired.

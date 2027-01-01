@@ -3463,12 +3463,13 @@ pub open spec fn has_fraction(s: Text) -> bool {
 /// One value of a field "equals the text (keyword, number, date), is in the
 /// network (ip)". `asked` is what the query writes: a text, a number or a
 /// boolean. A text without a fraction of a second stands for the whole second,
-/// minute, hour or day beside a date: the engine is asked.
+/// minute, hour or day beside a date, and digits for a millisecond of the epoch:
+/// the engine is asked.
 pub open spec fn equals_one(q: Asked, item: Value, asked: Value) -> bool {
     match item {
         Value::Ip(..) => in_network(item, asked) is True,
         Value::Time(_) => match asked {
-            Value::Str(s) => if has_fraction(s) {
+            Value::Str(s) => if has_fraction(s) && dated(s) is Some {
                 meet(q, Compare::Eq, item, beside_unknown(item, s)) is True
             } else {
                 as_truth(boxed(q, "MATCH"@, seq![item, asked])) is True

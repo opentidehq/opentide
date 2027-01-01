@@ -10,7 +10,7 @@ use super::super::extended::item_value;
 use super::super::grouped::all_differ;
 use super::super::meaning::tables::grouped::{
     Gets, agg_names, aggregate_names, aggregate_types, aggregates_of, all_names, arg_star,
-    column_argument, gets_name, gets_of, gives_several, has_star, is_key,
+    column_argument, gets_name, gets_of, gives_several, has_star, is_internal, is_key,
     key_column as meaning_key, key_types, keys_of, picks_a_row, says_column, several_types,
     summary_columns, summary_names, types_given, with_types,
 };
@@ -233,10 +233,54 @@ pub(super) proof fn lemma_key_said(columns: Seq<(Text, Type)>, keys: Seq<Item>, 
     }
 }
 
+/// No column of a table that is covered is one of the engine's own, which `*` leaves out.
+proof fn lemma_none_internal(t: Tabled, free: spec_fn(Text) -> bool, told: spec_fn(Text) -> bool)
+    requires
+        none_internal(t.columns),
+        forall|name: Text| #[trigger] free(name) == (told(name) && !is_internal(name)),
+    ensures
+        names_of(t.columns).filter(free) == names_of(t.columns).filter(told),
+{
+    let names = names_of(t.columns);
+    let (a, b) = (
+        |name: Text| names.contains(name) && free(name),
+        |name: Text| names.contains(name) && told(name),
+    );
+    assert forall|name: Text| #[trigger] a(name) == b(name) by {
+        if names.contains(name) {
+            let i = choose|i: int| 0 <= i < names.len() && names[i] == name;
+            assert(!is_internal(t.columns[i].0));
+        }
+    }
+    lemma_filter_within(names, names, free);
+    lemma_filter_within(names, names, told);
+    lemma_filter_same(names, a, b);
+}
+
+/// A filter of some names is one that asks also whether a name is among more of them.
+proof fn lemma_filter_within(some: Seq<Text>, all: Seq<Text>, keeps: spec_fn(Text) -> bool)
+    requires
+        forall|i: int| 0 <= i < some.len() ==> all.contains(#[trigger] some[i]),
+    ensures
+        some.filter(keeps) == some.filter(|name: Text| all.contains(name) && keeps(name)),
+    decreases some.len(),
+{
+    reveal(Seq::filter);
+    if some.len() > 0 {
+        let less = some.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies all.contains(#[trigger] less[i]) by {
+            assert(less[i] == some[i]);
+        }
+        lemma_filter_within(less, all, keeps);
+        assert(all.contains(some[some.len() - 1]));
+    }
+}
+
 /// What `take_any(*)` takes: every column that is no key.
 proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
         picks_rows(keys, aggs),
+        none_internal(t.columns),
         shown_of(aggs).names is None,
         !shown_of(aggs).ordered,
     ensures
@@ -252,10 +296,14 @@ proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     let c = call_of(aggs);
     assert(c.args@.len() == 1 && arg_star(c.args@[0]));
     assert(gets_of(t, keys, c, 0) =~= Seq::empty());
-    let free = |name: Text| !is_key(keys, name) && !says_column(c, name, 0);
+    assert(!has_star(c, 0));
+    let free = |name: Text|
+        !is_key(keys, name) && !says_column(c, name, 0) && !has_star(c, 0) && !is_internal(name);
+    let told = |name: Text| !is_key(keys, name) && !says_column(c, name, 0);
     let kept = |name: Text| !by.contains(name);
     assert(by =~= keys.map_values(|it: Item| key_column(it)->0));
-    assert forall|name: Text| #[trigger] free(name) == kept(name) by {
+    lemma_none_internal(t, free, told);
+    assert forall|name: Text| #[trigger] told(name) == kept(name) by {
         assert(!says_column(c, name, 0));
         if is_key(keys, name) {
             let j = choose|j: int|
@@ -269,7 +317,7 @@ proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
             assert(meaning_key(keys[j]) == Some(name));
         }
     }
-    lemma_filter_same(names_of(t.columns), free, kept);
+    lemma_filter_same(names_of(t.columns), told, kept);
     assert(all_names(t) == names_of(t.columns));
     assert(gets_of(t, keys, c, 1) =~= others(t, by).map_values(|name: Text| Gets::Column(name)));
 }
@@ -278,6 +326,7 @@ proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
 proof fn lemma_gets_all(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
         picks_rows(keys, aggs),
+        none_internal(t.columns),
         shown_of(aggs).names is None,
         shown_of(aggs).ordered,
     ensures
@@ -298,10 +347,14 @@ proof fn lemma_gets_all(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     assert(!has_star(c, 0));
     assert(gets_of(t, keys, c, 0) =~= Seq::empty());
     assert(gets_of(t, keys, c, 1) =~= seq![Gets::Arg(0)]);
-    let free = |name: Text| !is_key(keys, name) && !says_column(c, name, 1);
+    assert(!has_star(c, 1));
+    let free = |name: Text|
+        !is_key(keys, name) && !says_column(c, name, 1) && !has_star(c, 1) && !is_internal(name);
+    let told = |name: Text| !is_key(keys, name) && !says_column(c, name, 1);
+    lemma_none_internal(t, free, told);
     let kept = |name: Text| !by.contains(name);
     let few = keys.map_values(|it: Item| key_column(it)->0);
-    assert forall|name: Text| #[trigger] free(name) == kept(name) by {
+    assert forall|name: Text| #[trigger] told(name) == kept(name) by {
         assert(by =~= few.push(x));
         assert(says_column(c, name, 1) <==> name == x) by {
             if name == x {
@@ -337,7 +390,7 @@ proof fn lemma_gets_all(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
             }
         }
     }
-    lemma_filter_same(names_of(t.columns), free, kept);
+    lemma_filter_same(names_of(t.columns), told, kept);
     assert(all_names(t) == names_of(t.columns));
 }
 
@@ -346,14 +399,16 @@ proof fn lemma_gets_named(t: Tabled, keys: Seq<Item>, c: Call, n: nat)
     requires
         n <= c.args@.len(),
         forall|i: int|
-            0 <= i < n ==> column_argument(#[trigger] c.args@[i]) is Some && !arg_star(c.args@[i]),
+            0 <= i < c.args@.len() ==> column_argument(#[trigger] c.args@[i]) is Some && !arg_star(
+                c.args@[i],
+            ),
     ensures
         gets_of(t, keys, c, n) == Seq::new(n, |i: int| Gets::Arg(i)),
     decreases n,
 {
     if n > 0 {
         lemma_gets_named(t, keys, c, (n - 1) as nat);
-        assert(!has_star(c, n - 1));
+        assert(!has_star(c, c.args@.len() as int));
         assert(column_argument(c.args@[n - 1]) is Some);
     }
     assert(gets_of(t, keys, c, n) =~= Seq::new(n, |i: int| Gets::Arg(i)));
@@ -363,6 +418,7 @@ proof fn lemma_gets_named(t: Tabled, keys: Seq<Item>, c: Call, n: nat)
 pub(super) proof fn lemma_pick_gets(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
         picks_rows(keys, aggs),
+        picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
     ensures
         ({
             let by = picked_by(keys, aggs);
@@ -384,6 +440,7 @@ pub(super) proof fn lemma_pick_gets(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     let c = call_of(aggs);
     let n = c.args@.len();
     if shown_of(aggs).names is None {
+        lemma_as_they_are(t.columns);
         if shown_of(aggs).ordered {
             lemma_gets_all(t, keys, aggs);
         } else {
@@ -410,6 +467,7 @@ pub(super) proof fn lemma_pick_gets(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
 pub(super) proof fn lemma_gets(t: Tabled, s: Stage)
     requires
         picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
     ensures
         ({
             let by = picked_by(keys_of(s), aggregates_of(s));

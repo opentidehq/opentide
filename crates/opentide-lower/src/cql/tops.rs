@@ -1,6 +1,8 @@
 //! `top()` of the values of fields by how many events have them: LogScale counts exactly
 //! "up to 0.75* maxMapSize items" and estimates past that (functions-top), so the module
 //! counts both ways and shows the number that the page promises for that many values.
+//!
+//! Verus: pending #5245
 use opentide_core::ByteSpan;
 
 use super::{Flow, Lowerer};
