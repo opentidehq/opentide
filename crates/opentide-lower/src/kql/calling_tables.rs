@@ -371,8 +371,8 @@ proof fn lemma_call_gives(q: Asked, e: Expr, c: Call, t: Tabular)
     ensures
         tables::called_table(q, e) == (Tabled { given: q.given, ..tabled(in_body(q, c), t) }),
 {
-    hide(tabled);
-    hide(bound_call);
+    // Only that it is the same body matters, not what its stages give.
+    hide(tables::staged);
 }
 
 /// What the coverage of such a call says.
@@ -389,13 +389,13 @@ proof fn lemma_call_asks(q: Asked, e: Expr, c: Call, t: Tabular)
         !sorts(t.stages@),
 {
     // What each of them says does not matter here: it is the same word on both sides.
-    hide(covers_tabular);
+    hide(super::staged::covers_stage);
+    hide(covers_source);
     hide(tabled);
     hide(sorts);
     hide(same_columns);
     hide(fits_call);
     hide(fits_at);
-    hide(bound_call);
     hide(shape_called);
 }
 
@@ -420,8 +420,7 @@ proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
     hide(sorts);
     hide(fits_call);
     hide(fits_at);
-    hide(covers_table_call);
-    hide(tables::called_table);
+    hide(shape_called);
     assert(covers_table_call(q, e));
     assert(source(q, of) == tables::called_table(q, e));
     lemma_call_asks(q, e, c, t);

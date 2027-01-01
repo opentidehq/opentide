@@ -1278,8 +1278,14 @@ proof fn check_a_member_of_an_element_is_covered(
     ensures
         covers_applied(q, t, s),
 {
+    // What the stages are and what the expansion gives are the same word on both sides.
+    hide(covers_apply);
+    hide(covers_adds);
+    hide(covers_expand);
+    hide(expanded);
+    hide(values_covered);
     assert forall|row: Record| #[trigger] values_covered(q, t, x, row) by {
-        check_a_member_of_an_element(on_row(q, t, row), e, a);
+        check_a_member_values(q, t, x, e, a, row);
     }
     check_its_names(q, t, x, e);
     assert(exists|row: Record| #[trigger] fits_row(q, t, row) && values_covered(q, t, x, row)) by {
@@ -1299,6 +1305,20 @@ proof fn check_a_member_of_an_element_is_covered(
     }
     assert(is_whole_value(t.columns, x));
     reveal(covers_applied_in_place);
+}
+
+/// The one value of such a stage is covered at any row.
+#[verifier::spinoff_prover]
+proof fn check_a_member_values(q: Asked, t: Tabled, x: Expand, e: Expr, a: Text, row: Record)
+    requires
+        x.lists@.len() == 1,
+        x.lists@[0].0.gives matches Gives::Named(_, Some(value)) && value == e,
+        is_a_member_of_an_element(e, a),
+        found(t.columns, a) == Some(Type::Dyn) && doubled(a) == a,
+    ensures
+        values_covered(q, t, x, row),
+{
+    check_a_member_of_an_element(on_row(q, t, row), e, a);
 }
 
 /// Such a value is covered on any row.
