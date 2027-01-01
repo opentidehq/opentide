@@ -30,7 +30,9 @@ use super::meaning::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Does, Expr, Item, Reads, Stage, Word};
 #[cfg(verus_keep_ghost)]
-use super::staged::told_stage;
+use super::staged::{runs_for, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::table::Running;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, leading};
 #[cfg(verus_keep_ghost)]
@@ -430,6 +432,89 @@ proof fn lemma_end_groups(cols: Layout, all: Seq<Asked>)
     assert(names_of(all) =~= seq!["c"@, "d"@]);
     assert(by[0] == "h"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
+}
+
+/// An aggregate of `b` under a name.
+spec fn is_of_b(item: Item, word: Text, name: Text) -> bool {
+    &&& item.same is Some
+    &&& item.asks matches Some(a) && {
+        &&& a.function@ == word
+        &&& a.of matches Some(Reads::Name(_, of)) && of@ == "b"@
+        &&& a.alias matches Some(alias) && alias@ == name
+    }
+}
+
+/// `stats first(b) as c, last(b) as d by h`, of a table whose order is known.
+#[verifier::spinoff_prover]
+proof fn check_turns(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of_b(items[0], "first"@, "c"@),
+        is_of_b(items[1], "last"@, "d"@),
+        order is By,
+        !cols.known.contains_key("h"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        !runs_for(Running::Unknown, of),
+{
+    hide(function);
+    hide(known);
+    reveal(told_stats);
+    letters();
+    super::counted::lemma_words();
+    let (by, all) = (seq!["h"@], all_asked(items));
+    assert(all[0].name == "c"@ && all[0].function is First && all[0].of == Of::Field("b"@));
+    assert(all[1].name == "d"@ && all[1].function is Last && all[1].of == Of::Field("b"@));
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(told_groups(cols, by, all));
+    assert(!said_again(all, 0) && !said_again(all, 1));
+    assert(is_plain_item(items[0]) && is_plain_item(items[1]));
+    assert(super::counted_turns::by_turn(all[0].function));
+}
+
+/// `stats count, last(b) as d`, without keys.
+#[verifier::spinoff_prover]
+proof fn check_turn_alone(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && by@.len() == 0),
+        items.len() == 2,
+        is_count(items[0]),
+        is_of_b(items[1], "last"@, "d"@),
+        order is By,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+{
+    hide(function);
+    hide(known);
+    reveal(told_stats);
+    letters();
+    super::counted::lemma_words();
+    let (by, all) = (Seq::<Text>::empty(), all_asked(items));
+    if let Does::Counts(counts) = of.does {
+        assert(texts_of(counts.by->0@) =~= by);
+    }
+    assert(all[0].name == "count"@ && all[0].function is Count && all[0].of is Rows);
+    assert(all[1].name == "d"@ && all[1].function is Last && all[1].of == Of::Field("b"@));
+    assert(names_of(all) =~= seq!["count"@, "d"@]);
+    assert(super::counted_said::counts_always(all[0].function));
+    assert(told_groups(cols, by, all));
+    assert(!said_again(all, 0) && !said_again(all, 1));
+    assert(is_plain_item(items[0]) && is_plain_item(items[1]));
 }
 
 /// `stats count(eval(c)) as c by h`, of a comparison that is proved.

@@ -19,16 +19,17 @@ use super::counted_rows::{
     lemma_same_members, rows_in_turn,
 };
 use super::counted_said::{
-    asks_told, columns_of, grouped_cols, is_out, key_column, key_texts, lemma_after_place,
+    asks_told, columns_of, grouped_cols, is_out, is_told, key_column, key_texts, lemma_after_place,
     lemma_group_cells, lemma_key_texts, lemma_known_cell, lemma_out_row, lemma_same_texts,
     lemma_texts_add, most_values, rows_at, texts_found, told_groups, well,
 };
 use super::counted_sums::is_ready;
+use super::counted_turns::{by_turn, end_told, lemma_end_of_group};
 use super::flows::is_row;
 use super::held::Whole;
 use super::meaning::stages::rows::{at as at_name, shown};
 use super::meaning::stages::statistics::{
-    Asked, How, Of, all_groups, asks_honest, cells_of, copies_made_text, gives as gives_of,
+    Asked, How, Of, all_groups, asks_honest, at_end, cells_of, copies_made_text, gives as gives_of,
     grouped, groups_layout, groups_order, has_all, has_keys, held_in, members, names_of, only_has,
     read_of, texts_in, values_of,
 };
@@ -38,7 +39,7 @@ use super::table::{Clock, Kind};
 use crate::told::arranged::{arranged, lemma_order_has};
 use crate::told::plans::Ground;
 use crate::told::repeated::{
-    are_groups, is_group_row, is_group_table, is_there, lemma_a_row, rows_of, ways_of,
+    Told, are_groups, is_group_row, is_group_table, is_there, lemma_a_row, rows_of, ways_of,
 };
 use crate::told::rows::{is_sorted, stands};
 
@@ -310,6 +311,151 @@ pub(in crate::spl) open spec fn is_row_of_group(
         0 <= j < asks.len() ==> asks_told(s, cols, asks)(j, table, g.rows, #[trigger] said[j])
 }
 
+/// What is said of each aggregate, and of `first` and `last` in this order of the table.
+pub(in crate::spl) open spec fn turned_told(
+    s: Searched,
+    cols: Layout,
+    asks: Seq<Asked>,
+    found: Seq<int>,
+) -> Told {
+    |k: int, table: Tuples, members: Seq<int>, v: Value|
+        asks_told(s, cols, asks)(k, table, members, v) && (by_turn(asks[k].function) ==> end_told(
+            s,
+            cols,
+            asks[k].of,
+            table,
+            members,
+            found,
+            asks[k].function is Last,
+            v,
+        ))
+}
+
+/// Whether the cells of `first` and `last` are Splunk's of the rows of one table.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn ends_out(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    before: Seq<Record>,
+    groups: Seq<Group>,
+    rows: Seq<Record>,
+) -> bool {
+    forall|g: int, j: int|
+        0 <= g < groups.len() && 0 <= j < asks.len() && by_turn(asks[j].function) ==> at_end(
+            s,
+            cols,
+            members(before, cells_of(s, cols, by), key_texts((#[trigger] groups[g]).values), false),
+            asks[j].of,
+            asks[j].function is Last,
+            at_name(rows[g], column_of((#[trigger] asks[j]).name)),
+        )
+}
+
+/// A row of the node is one of its group, and its ends are those of the table in the order.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_turned_row(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    aggs: Seq<means::Aggregate>,
+    table: Tuples,
+    values: spec_fn(Record) -> Seq<Value>,
+    found: Seq<int>,
+    g: Group,
+    row: Record,
+)
+    requires
+        told_groups(cols, by, asks),
+        is_texts(by.len())(g.values),
+        aggs.len() == asks.len(),
+        forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
+        is_group_row(table, columns_of(by), aggs, turned_told(s, cols, asks, found), g, row),
+        is_order(found, table.len()),
+        rows_textual(s, cols, by, table, values),
+        g.rows == rows_of(ways_of(table, values), table.len(), as_keys(g.values)),
+    ensures
+        is_group_row(table, columns_of(by), aggs, asks_told(s, cols, asks), g, row),
+        forall|j: int|
+            0 <= j < asks.len() && by_turn(asks[j].function) ==> at_end(
+                s,
+                cols,
+                members(arranged(table, found), cells_of(s, cols, by), key_texts(g.values), false),
+                asks[j].of,
+                asks[j].function is Last,
+                at_name(row, column_of((#[trigger] asks[j]).name)),
+            ),
+{
+    hide(at_end);
+    hide(members);
+    hide(well);
+    hide(gives_of);
+    hide(held_in);
+    hide(crate::told::repeated::rows_of);
+    let told = turned_told(s, cols, asks, found);
+    let less = asks_told(s, cols, asks);
+    let said = choose|said: Seq<Value>|
+        #![trigger said.len()]
+        said.len() == aggs.len() && (forall|k: int|
+            0 <= k < aggs.len() ==> told(k, table, g.rows, #[trigger] said[k])) && row
+            == opentide_semantics::value::over(
+            opentide_semantics::value::over(
+                Seq::empty(),
+                crate::told::groups::key_columns(columns_of(by), g.values),
+            ),
+            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
+        );
+    assert forall|k: int| 0 <= k < aggs.len() implies less(
+        k,
+        table,
+        g.rows,
+        #[trigger] said[k],
+    ) by {
+        assert(told(k, table, g.rows, said[k]));
+    }
+    let most = |j: int| texts_found(s, cols, rows_at(table, g.rows), asks[j].of).len();
+    assert forall|j: int| 0 <= j < asks.len() implies well(
+        cols,
+        asks[j],
+        #[trigger] said[j],
+        most(j),
+    ) by {
+        assert(less(j, table, g.rows, said[j]));
+    }
+    lemma_group_cells(cols, by, asks, g.values, said, most);
+    assert(Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])) =~= Seq::new(
+        asks.len(),
+        |j: int| (column_of(asks[j].name), said[j]),
+    ));
+    let k = key_texts(g.values);
+    lemma_key_texts(g.values, by.len());
+    assert forall|j: int| 0 <= j < asks.len() && by_turn(asks[j].function) implies at_end(
+        s,
+        cols,
+        members(arranged(table, found), cells_of(s, cols, by), k, false),
+        asks[j].of,
+        asks[j].function is Last,
+        at_name(row, column_of((#[trigger] asks[j]).name)),
+    ) by {
+        assert(told(j, table, g.rows, said[j]));
+        lemma_end_of_group(
+            s,
+            cols,
+            asks[j].of,
+            table,
+            values,
+            cells_of(s, cols, by),
+            k,
+            found,
+            asks[j].function is Last,
+            said[j],
+        );
+        lemma_reads_itself(row, column_of(asks[j].name));
+    }
+}
+
 /// What it holds is what the node gives.
 pub(in crate::spl) proof fn lemma_row_of_group(
     s: Searched,
@@ -563,6 +709,15 @@ proof fn lemma_has_all(
         of.to_multiset() == rows_at(table, g.rows).to_multiset(),
         forall|j: int|
             0 <= j < asks.len() ==> is_ready(#[trigger] asks[j], held_in(s, cols, of, asks[j].of)),
+        forall|j: int|
+            0 <= j < asks.len() && by_turn(asks[j].function) ==> at_end(
+                s,
+                cols,
+                of,
+                asks[j].of,
+                asks[j].function is Last,
+                at_name(row, column_of((#[trigger] asks[j]).name)),
+            ),
     ensures
         has_all(s, cols, of, false, asks, after, row),
         has_keys(after, by, key_texts(g.values), row),
@@ -583,7 +738,12 @@ proof fn lemma_has_all(
         assert(asks_told(s, cols, asks)(j, table, g.rows, said[j]));
         assert(is_ready(asks[j], held_in(s, cols, of, asks[j].of)));
         lemma_ready_bag(s, cols, of, rows_at(table, g.rows), asks[j]);
-        lemma_gives_bag(s, cols, rows_at(table, g.rows), of, asks[j], one(said[j]));
+        if by_turn(asks[j].function) {
+            reveal(gives_of);
+        } else {
+            assert(is_told(cols, asks[j]));
+            lemma_gives_bag(s, cols, rows_at(table, g.rows), of, asks[j], one(said[j]));
+        }
     }
     assert forall|i: int| 0 <= i < by.len() implies super::meaning::terms::text_of(
         at_name(row, place_of(after, #[trigger] by[i])),
@@ -875,6 +1035,7 @@ proof fn lemma_of_key(
         groups_so(table, by.len(), values, groups),
         are_out(s, cols, by, asks, table, groups, rows),
         all_ready(s, cols, by, asks, before),
+        ends_out(s, cols, by, asks, before, groups, rows),
         0 <= g < groups.len(),
     ensures
         is_of_key(s, cols, by, asks, after, before, key_texts(groups[g].values), rows[g]),
@@ -903,6 +1064,17 @@ proof fn lemma_of_key(
         held_in(s, cols, of, asks[j].of),
     ) by {
         assert(key_ready(s, cols, by, asks[j], before, k));
+    }
+    assert forall|j: int| 0 <= j < asks.len() && by_turn(asks[j].function) implies at_end(
+        s,
+        cols,
+        of,
+        asks[j].of,
+        asks[j].function is Last,
+        at_name(rows[g], column_of((#[trigger] asks[j]).name)),
+    ) by {
+        reveal(ends_out);
+        assert(groups[g] == groups[g]);
     }
     lemma_has_all(s, cols, by, asks, after, table, groups[g], rows[g], said, of);
     lemma_key_values(rows[g], by, asks, k, said);
@@ -934,6 +1106,7 @@ pub(in crate::spl) proof fn lemma_grouped(
         forall|row: Record| (#[trigger] values(row)).len() == by.len(),
         groups_so(table, by.len(), values, groups),
         are_out(s, cols, by, asks, table, groups, rows_in_turn(out)),
+        ends_out(s, cols, by, asks, before, groups, rows_in_turn(out)),
         is_order(found, out.len()),
         is_sorted(out, found, upwards(by.len()), key_values(by)),
         after.rows == arranged(out, found),

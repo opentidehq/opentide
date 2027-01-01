@@ -1,6 +1,6 @@
-//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev`, `var`, `earliest` and
-//! `latest` of the fields that it names, and of `count(eval(…))` of a condition, by the fields that
-//! it names.
+//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev`, `var`, `earliest`,
+//! `latest`, `first` and `last` of the fields that it names, and of `count(eval(…))` of a
+//! condition, by the fields that it names.
 //!
 //! What is proved: the table has a row for each key, once, in the order of the keys' texts, and in
 //! it what the meaning's `stats` gives ([`counted`], through
@@ -15,6 +15,10 @@
 //! - a key that is a time, which stays one;
 //! - `sum`, `avg` and a spread of a time, and `min` and `max` of a field that may hold texts;
 //! - `earliest` and `latest` of rows whose `_time` is not known to be a time;
+//! - `first` and `last` of a table whose order nobody says
+//!   ([`turns_known`](super::counted_turns::turns_known)), and beside rows (`eventstats`);
+//! - `list`: a module has the values of rows that tie, and the several values of one row, in any
+//!   order, for each aggregate and group by itself, and Splunk one order of the rows;
 //! - neither `count` nor `dc` without `by`: of no value Splunk gives no row, and a module gives
 //!   one without a field.
 //!
@@ -54,7 +58,7 @@ use super::counted_ends::{at_an_end, first_value};
 #[cfg(verus_keep_ghost)]
 use super::counted_flow::{
     all_few, asks_read, groups_of, is_ask, is_groups, lemma_groups_flow, reads_field, reads_first,
-    reads_numbers, reads_texts, runs_by, texts_read,
+    reads_last, reads_numbers, reads_texts, runs_by, texts_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
@@ -65,6 +69,11 @@ use super::counted_table::{all_ready, few_texts};
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::{Source, is_test, is_told_test, lemma_test_kept, rows_reached};
 use super::counted_tests::{is_a_test, rows_if};
+use super::counted_turns::{at_a_turn, last_value};
+#[cfg(verus_keep_ghost)]
+use super::counted_turns::{
+    by_turn, is_turned, last_of, lemma_last_of, lemma_words_turned, runs_so, turns_known,
+};
 use super::expression::Val;
 use super::expression::texted::as_texts;
 #[cfg(verus_keep_ghost)]
@@ -152,6 +161,10 @@ pub(super) enum Word {
     Earliest,
     /// `latest`.
     Latest,
+    /// `first`.
+    First,
+    /// `last`.
+    Last,
 }
 
 #[verus_verify]
@@ -180,6 +193,8 @@ impl Word {
                 | (Self::VarianceAll, Self::VarianceAll)
                 | (Self::Earliest, Self::Earliest)
                 | (Self::Latest, Self::Latest)
+                | (Self::First, Self::First)
+                | (Self::Last, Self::Last)
         )
     }
 
@@ -187,6 +202,12 @@ impl Word {
     #[verus_spec(r => ensures r == by_time(self.function()))]
     const fn timed(self) -> bool {
         matches!(self, Self::Earliest | Self::Latest)
+    }
+
+    /// Whether it goes by the order of the table.
+    #[verus_spec(r => ensures r == by_turn(self.function()))]
+    const fn turns(self) -> bool {
+        matches!(self, Self::First | Self::Last)
     }
 
     /// Whether it gives a number of no value too.
@@ -212,7 +233,13 @@ impl Word {
             | Self::Variance
             | Self::VarianceAll => !matches!(kind, Kind::Time),
             Self::Least | Self::Greatest => matches!(kind, Kind::Time | Kind::Num),
-            Self::Count | Self::Distinct | Self::Values | Self::Earliest | Self::Latest => true,
+            Self::Count
+            | Self::Distinct
+            | Self::Values
+            | Self::Earliest
+            | Self::Latest
+            | Self::First
+            | Self::Last => true,
         }
     }
 }
@@ -259,6 +286,8 @@ impl Word {
             Word::VarianceAll => Function::Variance(Over::Population),
             Word::Earliest => Function::Earliest,
             Word::Latest => Function::Latest,
+            Word::First => Function::First,
+            Word::Last => Function::Last,
         }
     }
 
@@ -305,7 +334,7 @@ pub open spec fn is_word(w: Text) -> bool {
     ||| w == "count"@ || w == "c"@ || w == "dc"@ || w == "distinct_count"@ || w == "values"@
     ||| w == "sum"@ || w == "avg"@ || w == "mean"@ || w == "min"@ || w == "max"@
     ||| w == "stdev"@ || w == "stdevp"@ || w == "var"@ || w == "varp"@
-    ||| w == "earliest"@ || w == "latest"@
+    ||| w == "earliest"@ || w == "latest"@ || w == "first"@ || w == "last"@
 }
 
 /// Whether a name is one of a field.
@@ -467,11 +496,14 @@ pub(in crate::spl) proof fn lemma_words()
         function("varp"@) == Some(Function::Variance(Over::Population)),
         function("earliest"@) == Some(Function::Earliest),
         function("latest"@) == Some(Function::Latest),
+        function("first"@) == Some(Function::First),
+        function("last"@) == Some(Function::Last),
 {
     lemma_words_counted();
     lemma_words_summed();
     lemma_words_spread();
     lemma_words_ended();
+    lemma_words_turned();
 }
 
 } // verus!
@@ -487,7 +519,7 @@ pub(in crate::spl) proof fn lemma_words()
 fn word(name: &str) -> Option<Word> {
     proof! {
         lemma_words();
-        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest"];
+        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last"];
         assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "mean"@[0] == 'm' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("dc"@[0] != "c"@[0] && "dc"@.len() != "count"@.len());
     }
@@ -517,6 +549,10 @@ fn word(name: &str) -> Option<Word> {
         Some(Word::Earliest)
     } else if name == "latest" {
         Some(Word::Latest)
+    } else if name == "first" {
+        Some(Word::First)
+    } else if name == "last" {
+        Some(Word::Last)
     } else {
         None
     }
@@ -688,7 +724,7 @@ fn is_timely(table: &Table) -> bool {
 }
 
 /// Whether the aggregates are proved beside these keys. Where they stand beside rows, none has to
-/// give something of nothing.
+/// give something of nothing, and none goes by the order of the table.
 #[verus_spec(r =>
     ensures
         !r ==> {
@@ -698,7 +734,8 @@ fn is_timely(table: &Table) -> bool {
             ||| exists|i: int| 0 <= i < all.len() && #[trigger] said_again(all, i)
             ||| exists|i: int| 0 <= i < all.len() && texts_of(names@).contains((#[trigger] all[i]).name)
             ||| !beside && names@.len() == 0 && forall|i: int| 0 <= i < all.len() ==> !super::counted_said::counts_always((#[trigger] all[i]).function)
-            ||| exists|i: int| 0 <= i < all.len() && !super::counted_said::is_told(cols_of(*table), #[trigger] all[i])
+            ||| beside && exists|i: int| 0 <= i < all.len() && !super::counted_said::is_told(cols_of(*table), #[trigger] all[i])
+            ||| exists|i: int| 0 <= i < all.len() && !super::counted_said::is_said(cols_of(*table), #[trigger] all[i])
         },
 )]
 pub(super) fn are_asks(asks: &[Ask], names: &[String], table: &Table, beside: bool) -> bool {
@@ -722,7 +759,7 @@ pub(super) fn are_asks(asks: &[Ask], names: &[String], table: &Table, beside: bo
             What::Field(_, of) => ask.word.reads(table.column(of).kind),
             _ => true,
         };
-        if !read || (ask.word.timed() && !is_timely(table)) {
+        if !read || (ask.word.timed() && !is_timely(table)) || (beside && ask.word.turns()) {
             return false;
         }
         if among(names, &ask.name) {
@@ -911,7 +948,7 @@ pub(super) fn ask_known(ask: &Ask, table: &Table) -> Column {
         What::Field(_, of) => table.column(of).kind,
         _ => Kind::Num,
     };
-    if ask.word.timed() {
+    if ask.word.timed() || ask.word.turns() {
         return Column::one(kind);
     }
     if matches!(kind, Kind::Time) && matches!(ask.word, Word::Least | Word::Greatest) {
@@ -1043,7 +1080,8 @@ pub(in crate::spl) open spec fn is_made(
     r: Aggregate,
 ) -> bool {
     &&& forall|a: means::Aggregate| #[trigger]
-        says_aggregate(r.formal(), a) ==> is_ask(cols_of(from), ask, name, t, a)
+        says_aggregate(r.formal(), a) ==> is_ask(cols_of(from), ask, name, t, a) && (is_turned(ask)
+            ==> runs_so(from.order, a))
     &&& ask.of matches Of::Says(e) ==> t matches Source::If(p) && test_said(me, from, e, p)
     &&& ask.of matches Of::Field(name) ==> t matches Source::Of(t)
         && if super::counted_said::is_raw(ask.function) {
@@ -1052,6 +1090,8 @@ pub(in crate::spl) open spec fn is_made(
         reads_numbers(me, from, name, t)
     } else if by_time(ask.function) {
         reads_first(me, from, name, t)
+    } else if by_turn(ask.function) {
+        reads_last(me, from, name, t)
     } else {
         reads_texts(me, from, name, t)
     }
@@ -1346,6 +1386,7 @@ fn aggregate(
             spread(me, ask, name, term, table)
         }
         Word::Earliest | Word::Latest => at_a_time(me, ask, name, field, table),
+        Word::First | Word::Last => in_its_turn(me, ask, name, field, table),
     }
 }
 
@@ -1526,6 +1567,40 @@ fn at_a_time(me: &Lowering, ask: &Ask, name: &str, field: Val, table: &Table) ->
         }
         assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), name@, Source::Of(t), a) by {
             assert(as_ended(cols_of(*table), ask.asked().function, a));
+        }
+        assert(is_made(*me, *table, ask.asked(), name@, Source::Of(t), r));
+    }
+    r
+}
+
+/// `first` and `last` of a field, in the order of the table.
+#[verus_spec(r =>
+    requires
+        ask.word is First || ask.word is Last,
+        ask.of matches What::Field(_, of) && reads_field(*me, *table, of@, field.term) && (me.elements() == Map::<Text, Text>::empty() ==> field.list == known_of(cols_of(*table), of@).list),
+    ensures
+        exists|t: Source| #[trigger] is_made(*me, *table, ask.asked(), name@, t, r),
+)]
+fn in_its_turn(me: &Lowering, ask: &Ask, name: &str, field: Val, table: &Table) -> Aggregate {
+    proof_decl! { let ghost whole = field.term; }
+    let one = if field.list {
+        last_value(field.term)
+    } else {
+        field.term
+    };
+    proof_decl! { let ghost t = one; }
+    let last = ask.word.is(Word::Last);
+    let r = at_a_turn(me.session.profile(), name, one, table, last);
+    proof! {
+        let of = match ask.of { What::Field(_, of) => of@, _ => ""@ };
+        assert(reads_last(*me, *table, of, t)) by {
+            if me.elements() == Map::<Text, Text>::empty() {
+                let known = known_of(cols_of(*table), of);
+                assert forall|on: meaning::On, w: World, at: Scope| #[trigger] me.fits(*table, on, w, at) && is_held(known, meaning::field(on, of)) implies worth(w, t, at, last_of(meaning::field(on, of))) by {
+                    assert(worth(w, whole, at, meaning::field(on, of)));
+                    lemma_last_of(known, meaning::field(on, of));
+                }
+            }
         }
         assert(is_made(*me, *table, ask.asked(), name@, Source::Of(t), r));
     }
@@ -1986,6 +2061,14 @@ proof fn lemma_node_read(
             assert(is_made(me, from, asks[k], ask_columns(asks)[k], terms[k], aggs[k]));
             assert(says_aggregate(aggs[k].formal(), read[k]));
         }
+        assert forall|k: int| 0 <= k < asks.len() && is_turned(asks[k]) implies runs_so(
+            from.order,
+            #[trigger] read[k],
+        ) by {
+            assert(each(aggs)->List_0[k] == aggs[k].formal());
+            assert(is_made(me, from, asks[k], ask_columns(asks)[k], terms[k], aggs[k]));
+            assert(says_aggregate(aggs[k].formal(), read[k]));
+        }
     }
 }
 
@@ -1993,7 +2076,7 @@ proof fn lemma_node_read(
 /// What is asked of an aggregate that is proved beside these keys.
 proof fn lemma_not_refused(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, i: int)
     requires
-        super::counted_said::told_asks(cols, by, asks),
+        super::counted_said::said_asks(cols, by, asks),
         0 <= i < asks.len(),
     ensures
         asks[i].of matches Of::Says(e) ==> !refused(cols, e),
@@ -2001,7 +2084,7 @@ proof fn lemma_not_refused(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, i: int
         names_of(asks).no_duplicates(),
 {
     hide(refused);
-    assert(super::counted_said::is_told(cols, asks[i]));
+    assert(super::counted_said::is_said(cols, asks[i]));
     if let Of::Says(e) = asks[i].of {
         assert(super::expression::told_covered(cols, e)) by {
             reveal(is_told_test);
@@ -2016,11 +2099,11 @@ pub(in crate::spl) proof fn lemma_items_said(cols: Layout, items: Seq<Item>, by:
     requires
         items.len() > 0,
         forall|i: int| 0 <= i < items.len() ==> is_plain_item(#[trigger] items[i]),
-        super::counted_said::told_asks(cols, by, all_asked(items)),
+        super::counted_said::said_asks(cols, by, all_asked(items)),
     ensures
         items_said(cols, items, by),
 {
-    hide(super::counted_said::told_asks);
+    hide(super::counted_said::said_asks);
     hide(refused);
     hide(asked);
     hide(is_plain_item);
@@ -2085,7 +2168,7 @@ proof fn lemma_stats_command(
     lemma_lasting(asks);
     assert(option(of, "allnum"@) is None);
     assert(option(of, "dedup_splitvals"@) is None);
-    assert(super::counted_said::told_asks(before.cols, by, asks)) by {
+    assert(super::counted_said::said_asks(before.cols, by, asks)) by {
         reveal(told_groups);
     }
     lemma_items_said(before.cols, items, by);
@@ -2104,7 +2187,7 @@ proof fn lemma_word_plain(w: Text)
 {
     hide(function);
     lemma_words();
-    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest"];
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last"];
 }
 
 /// What a plain item asks.
@@ -2261,6 +2344,7 @@ proof fn lemma_grouped_flow(
     may: spec_fn(Ground, Flow) -> bool,
 )
     requires
+        turns_known(from.order, all_asked(counts.items@)),
         told_groups(cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@)),
         is_grouped(me, from, to, counts, keys, terms),
         flows(me, from, may),
@@ -2286,6 +2370,7 @@ proof fn lemma_grouped_flow(
     hide(all_few);
     hide(groups_of);
     hide(runs_by);
+    hide(turns_known);
     reveal(is_grouped);
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     lemma_groups_flow(me, from, to, by, asks, keys, terms, may);
@@ -2307,6 +2392,7 @@ proof fn lemma_stats_flow(
     requires
         of.does == Does::Counts(counts),
         told_stats(cols_of(from), of, counts),
+        turns_known(from.order, all_asked(counts.items@)),
         is_grouped(me, from, to, counts, keys, terms),
         flows(me, from, may),
         reached(me.whole(), cols_of(from), of, may),
@@ -2320,6 +2406,7 @@ proof fn lemma_stats_flow(
     hide(groups_of);
     hide(cols_of);
     hide(rows_in);
+    hide(turns_known);
     let (whole, cols) = (me.whole(), cols_of(from));
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     assert(told_groups(cols, by, asks) && counts.by is Some && of.name@ != "eventstats"@) by {
@@ -2364,7 +2451,7 @@ proof fn lemma_stats(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
-    if told_stage(cols, of) && cut_free(me, was) {
+    if told_stage(cols, of) && super::staged::runs_for(from.order, of) && cut_free(me, was) {
         assert(told_stats(cols, of, counts)) by {
             reveal(super::beside_rows::told_eventstats);
             letters!["stats" "eventstats"];
@@ -2384,7 +2471,8 @@ proof fn lemma_stats(
     }
 }
 
-/// What a table of groups says, whatever command makes it.
+/// What a table of groups says, whatever command makes it, where the order of the table before it
+/// is known if one of the aggregates goes by it.
 pub(in crate::spl) open spec fn groups_said(
     was: Lowering,
     from: Table,
@@ -2394,7 +2482,9 @@ pub(in crate::spl) open spec fn groups_said(
 ) -> bool {
     let (cols, by, asks) = (cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@));
     &&& super::flows::goes_on(me, was)
-    &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+    &&& cut_free(me, was) && turns_known(from.order, asks) ==> forall|
+        may: spec_fn(Ground, Flow) -> bool,
+    | #[trigger]
         flows(was, from, may) && all_few(was.whole(), cols, by, asks, may) ==> flows(
             me,
             to,
@@ -2438,7 +2528,7 @@ proof fn lemma_groups_said(
     assert(told_groups(cols, by, asks)) by {
         reveal(told_stats);
     }
-    if cut_free(me, was) {
+    if cut_free(me, was) && turns_known(from.order, asks) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && all_few(was.whole(), cols, by, asks, may) implies flows(
             me,

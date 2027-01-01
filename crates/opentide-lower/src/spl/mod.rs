@@ -53,6 +53,7 @@ mod counted_sums;
 #[cfg(verus_keep_ghost)]
 mod counted_table;
 mod counted_tests;
+mod counted_turns;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
 #[cfg(verus_keep_ghost)]

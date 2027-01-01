@@ -32,7 +32,7 @@ spec fn in_line(line: Seq<int>, rows: Seq<int>) -> bool {
 }
 
 /// A place in an order without repeats is that of its number.
-proof fn lemma_index(line: Seq<int>, k: int)
+pub proof fn lemma_index(line: Seq<int>, k: int)
     requires
         line.no_duplicates(),
         0 <= k < line.len(),
@@ -128,13 +128,18 @@ proof fn lemma_in_line(line: Seq<int>, members: Seq<int>, n: nat)
 
 // ---- Sorting keeps those that tie as they are
 /// Whether one stands before another: by the order, and where they tie, by `so`.
-spec fn stands_by<T>(by: spec_fn(T, T) -> Order, so: spec_fn(T, T) -> bool, a: T, b: T) -> bool {
+pub open spec fn stands_by<T>(
+    by: spec_fn(T, T) -> Order,
+    so: spec_fn(T, T) -> bool,
+    a: T,
+    b: T,
+) -> bool {
     by(a, b) is Before || by(a, b) is Tied && so(a, b)
 }
 
 /// Sorting gives the same items, each before the later ones, and those that tie as they were.
 #[verifier::spinoff_prover]
-proof fn lemma_stable<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, so: spec_fn(T, T) -> bool)
+pub proof fn lemma_stable<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, so: spec_fn(T, T) -> bool)
     requires
         forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
         forall|a: T, b: T, c: T|
@@ -240,6 +245,17 @@ pub open spec fn orders_by(w: World, by: Seq<By>, spot: spec_fn(Record) -> Seq<K
     forall|at: Scope| #[trigger] place_of(by, at) == Ok::<Seq<Key>, Stop>(spot(at.row))
 }
 
+/// Whether it has them of each row of which `good` holds.
+pub open spec fn orders_on(
+    w: World,
+    by: Seq<By>,
+    spot: spec_fn(Record) -> Seq<Key>,
+    good: spec_fn(Record) -> bool,
+) -> bool {
+    forall|at: Scope|
+        good(at.row) ==> #[trigger] place_of(by, at) == Ok::<Seq<Key>, Stop>(spot(at.row))
+}
+
 /// Whether one row of a table stands before another, or is the same: by the order, and where they
 /// tie by the picked line.
 pub open spec fn precedes(
@@ -306,15 +322,11 @@ pub open spec fn is_of_end(
 }
 
 /// Whether an aggregate is one that [`lemma_end`] is about.
-pub open spec fn is_ended(
-    w: World,
-    a: means::Aggregate,
-    spot: spec_fn(Record) -> Seq<Key>,
-) -> bool {
+pub open spec fn is_ended(a: means::Aggregate) -> bool {
     &&& by_row(a) && !a.each
     &&& a.estimate is None && a.condition is None
     &&& a.skip_missing == means::Choice::Set(true)
-    &&& a.order matches Some(o) && orders_by(w, opentide_semantics::meaning::ordering(w, o), spot)
+    &&& a.order is Some
 }
 
 /// The item of a row.
@@ -350,7 +362,8 @@ proof fn lemma_ended_items(
     good: spec_fn(Record) -> bool,
 )
     requires
-        is_ended(w, a, spot),
+        is_ended(a),
+        orders_on(w, opentide_semantics::meaning::ordering(w, a.order->Some_0), spot, good),
         a.of matches Some(x) && forall|there: Scope|
             #![trigger within(there, here)]
             within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
@@ -382,6 +395,10 @@ proof fn lemma_ended_items(
         let g = item_step(made.order, there, values, rows[k]);
         let order = made.order->Some_0;
         let at = there.element(0, "value"@, values[0]);
+        assert(order == opentide_semantics::meaning::ordering(w, a.order->Some_0)) by {
+            reveal(opentide_semantics::meaning::ordering);
+        }
+        assert(at.row == there.row);
         assert(place_of(order, at) == Ok::<Seq<Key>, Stop>(spot(at.row)));
         assert(g(0) == Ok::<Seq<Item>, Stop>(seq![all[k]]));
         let alone = seq![all[k]];
@@ -471,7 +488,8 @@ pub proof fn lemma_end(
     good: spec_fn(Record) -> bool,
 )
     requires
-        is_ended(w, a, spot),
+        is_ended(a),
+        orders_on(w, opentide_semantics::meaning::ordering(w, a.order->Some_0), spot, good),
         a.of matches Some(x) && forall|there: Scope|
             #![trigger within(there, here)]
             within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
@@ -498,7 +516,6 @@ pub proof fn lemma_end(
     hide(items_of);
     hide(as_ordered);
     hide(places);
-    hide(orders_by);
     let made = opentide_semantics::meaning::agg(w, a);
     let own = own_scope(a, here);
     let line = picked(w.env, turn, table.len());
@@ -553,7 +570,7 @@ pub proof fn lemma_end(
 }
 
 /// The engine's order has each row once.
-proof fn lemma_line(e: Env, turn: Site, n: nat)
+pub proof fn lemma_line(e: Env, turn: Site, n: nat)
     ensures
         picked(e, turn, n).no_duplicates(),
         picked(e, turn, n).len() == n,

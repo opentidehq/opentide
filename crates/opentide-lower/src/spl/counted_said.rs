@@ -35,6 +35,7 @@ use super::counted_sums::{
     lemma_summed,
 };
 use super::counted_tests::{holds_of, is_told_test, lemma_tested_told};
+use super::counted_turns::{by_turn, is_turned};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
 use super::meaning::stages::rows::{at as at_name, field_of, shown};
@@ -93,13 +94,20 @@ pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
     &&& a.of matches Of::Says(e) ==> is_told_test(cols, e)
 }
 
+/// Whether an aggregate of a `stats` is proved: one that reads no order of the rows, or one that
+/// goes by the order of the table, which [`turns_known`](super::counted_turns::turns_known) asks
+/// for.
+pub(in crate::spl) open spec fn is_said(cols: Layout, a: Asked) -> bool {
+    is_told(cols, a) || is_turned(a)
+}
+
 /// Whether the keys and the aggregates of a table are such that it is proved: no key is a time,
 /// and without keys one aggregate counts.
 pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
     &&& keys_said(by)
     &&& names_of(asks).no_duplicates()
     &&& forall|j: int|
-        0 <= j < asks.len() ==> is_told(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
+        0 <= j < asks.len() ==> is_said(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
     &&& forall|i: int| 0 <= i < by.len() ==> !(known_of(cols, #[trigger] by[i]).kind is Time)
     &&& by.len() == 0 ==> exists|j: int|
         0 <= j < asks.len() && counts_always((#[trigger] asks[j]).function)
@@ -110,6 +118,13 @@ pub(in crate::spl) open spec fn told_asks(cols: Layout, by: Seq<Text>, asks: Seq
     &&& names_of(asks).no_duplicates()
     &&& forall|j: int|
         0 <= j < asks.len() ==> is_told(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
+}
+
+/// The same where one may go by the order of the table.
+pub(in crate::spl) open spec fn said_asks(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
+    &&& names_of(asks).no_duplicates()
+    &&& forall|j: int|
+        0 <= j < asks.len() ==> is_said(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
 }
 
 /// Whether a function gives a number of no value too.
@@ -136,7 +151,7 @@ pub(in crate::spl) open spec fn ask_column(cols: Layout, a: Asked) -> Column {
         Column { kind: Kind::Text, list: true, evaluated: false }
     } else if is_timed(cols, a) {
         Column { kind: Kind::Time, list: false, evaluated: false }
-    } else if by_time(a.function) {
+    } else if by_time(a.function) || by_turn(a.function) {
         end_column(cols, a)
     } else {
         Column { kind: Kind::Num, list: false, evaluated: false }
@@ -182,7 +197,7 @@ pub(in crate::spl) open spec fn well(cols: Layout, a: Asked, v: Value, most: nat
         v is Int
     } else if is_timed(cols, a) {
         v is Missing || is_time(v)
-    } else if by_time(a.function) {
+    } else if by_time(a.function) || by_turn(a.function) {
         end_well(known_read(cols, a.of).kind, v)
     } else {
         v is Missing || v is Int || v is Real
@@ -205,19 +220,13 @@ pub(in crate::spl) open spec fn rows_at(table: Tuples, members: Seq<int>) -> Seq
 }
 
 /// What is said of each aggregate of the node: it is what Splunk's gives of the same rows, where
-/// it is ready for them.
+/// it is ready for them. Of one that goes by the order of the table it is only what it may hold.
 pub(in crate::spl) open spec fn asks_told(s: Searched, cols: Layout, asks: Seq<Asked>) -> Told {
     |k: int, table: Tuples, members: Seq<int>, v: Value|
         {
             let rows = rows_at(table, members);
-            &&& is_ready(asks[k], held_in(s, cols, rows, asks[k].of)) ==> gives_of(
-                s,
-                cols,
-                rows,
-                false,
-                asks[k],
-                one(v),
-            )
+            &&& !by_turn(asks[k].function) && is_ready(asks[k], held_in(s, cols, rows, asks[k].of))
+                ==> gives_of(s, cols, rows, false, asks[k], one(v))
             &&& well(cols, asks[k], v, texts_found(s, cols, rows, asks[k].of).len())
         }
 }
