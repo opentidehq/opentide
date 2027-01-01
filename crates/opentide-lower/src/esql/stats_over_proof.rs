@@ -33,9 +33,8 @@ use super::staged::{How, gives, gives_so, is_read, then};
 use super::stages::{
     Flow, Told, asked, call_is, empties, field_is, given_columns, group_values, has_aggregate,
     is_aggregate_call, key_written, keyed_row, may_empty, maybe_over_constant, over_args,
-    over_single,
-    over_chain, over_chain_type, over_constant, over_type, over_types, over_value, plain_literal,
-    put, put_all, stats_command, stats_groups, title, titles, within as part_of,
+    over_chain, over_chain_type, over_constant, over_single, over_type, over_types, over_value,
+    plain_literal, put, put_all, stats_command, stats_groups, title, titles, within as part_of,
 };
 use super::stats_proof::tidied::{lemma_named_apart, lemma_stats_apart, named_apart};
 use super::stats_proof::{
@@ -398,7 +397,7 @@ pub(super) open spec fn singles_bounded(t: Told, cols: Columns, of: Stats, after
 }
 
 /// A function that never gives one value, or only of one, is said so by [`call_single`].
-proof fn lemma_call_bounded(name: Text, each: bool, gives: Ty)
+pub(super) proof fn lemma_call_bounded(name: Text, each: bool, gives: Ty)
     requires
         call_single(name, each, gives),
     ensures
@@ -536,12 +535,12 @@ proof fn lemma_bounded_over(
     assert(super::stats_proof::rows_cols(t, cols, inner) == kc);
     lemma_titled(t, of, inner, after, places);
     lemma_cols_after(t, c, after, flags, after.len());
-    assert forall|name: Text| #[trigger] a.known.contains_key(name) && a.known[name].single implies
-        b.known[name].single || exists|i: int|
-        0 <= i < of.gives@.len() && title(t, #[trigger] of.gives@[i]) == Some(name) && may_be_single(
-            kc,
-            of.gives@[i].value,
-        ) by {
+    assert forall|name: Text| #[trigger]
+        a.known.contains_key(name) && a.known[name].single implies b.known[name].single || exists|
+        i: int,
+    |
+        0 <= i < of.gives@.len() && title(t, #[trigger] of.gives@[i]) == Some(name)
+            && may_be_single(kc, of.gives@[i].value) by {
         lemma_given_at(t, kc, inner.gives@, to, name);
         lemma_given_at(t, kc, of.gives@, to, name);
         if exists|i: int| 0 <= i < names.len() && #[trigger] names[i] == name {

@@ -25,7 +25,7 @@
 
 use opentide_esql::reading::Query;
 #[cfg(verus_keep_ghost)]
-use opentide_esql::reading::{Does, Expr, Field, Pipeline, Stats, Step};
+use opentide_esql::reading::{Does, Expr, Field, Pipeline, Says, Stats, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, Tuple};
 #[cfg(verus_keep_ghost)]
@@ -116,11 +116,17 @@ use super::steps::{
     stirred,
 };
 #[cfg(verus_keep_ghost)]
-use super::steps::{cols_go, is_ready, source_of};
+use super::steps::{begun_with, cols_go, is_ready, source_of};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
 use super::unsorted_proof::events_mind_no_sort;
+#[cfg(verus_keep_ghost)]
+use super::{
+    evaluated_proof::{field_cols, field_static},
+    flags_proof::{any_static, flags_fit},
+    stats_over_proof::lemma_call_bounded,
+};
 use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -1228,6 +1234,142 @@ proof fn lemma_where_answers(
     assert(all_ready(t, steps, been, last));
     assert(pinned(t, first, of, been, last, cols_of(now.env)));
     assert(cols_of(now.env) == cols);
+}
+
+// A later command whose premise reads the marks ------------------------------------------
+/// `ROW` of a list literal that is not of one value, then an `EVAL` of one field that reads it,
+/// as `MV_SORT` does: whatever `been` is, the columns before the `EVAL` are the query's own,
+/// so what is asked of them is what is asked of the query. The column is not one value there,
+/// as `MV_SORT` needs.
+proof fn lemma_row_sort_asked(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+    row: Seq<Field>,
+    sort: Seq<Field>,
+    read: Expr,
+)
+    requires
+        answers(first, of, cut, been, turns, now, r),
+        is_for(t, first, of, been),
+        of.steps@.len() == 2,
+        of.steps@[0].does matches Does::Row(f) && f@ == row,
+        of.steps@[1].does matches Does::Eval(f) && f@ == sort,
+        row.len() == 1,
+        row[0].value.says matches Says::List(items) && items@.len() != 1,
+        sort.len() == 1,
+        read.says matches Says::Name(Some(n)) && n@ == named_by(t, row[0]),
+        field_static(
+            field_cols(closed(Map::empty()), named_by(t, row[0]), row[0].value, false),
+            sort[0].value,
+        ),
+    ensures
+        cols_of(been[1].l.env) == field_cols(
+            closed(Map::empty()),
+            named_by(t, row[0]),
+            row[0].value,
+            false,
+        ),
+        !meaning::single(cols_of(been[1].l.env), read),
+        any_static(t, cols_of(been[1].l.env), sort),
+{
+    let none = closed(Map::empty());
+    let flags = been[0].way.flags;
+    assert(has_been(first, first_most(None, of), of, been, 1));
+    assert(all_ready(t, of.steps@, been, 1));
+    assert(pinned(t, first, of, been, 1, cols_of(been[1].l.env)));
+    assert(begun_with(t, first, of, been, cols_of(been[1].l.env)));
+    assert(flags_fit(t, none, row, flags));
+    assert(cols_at(t, none, row, flags, 0) == none);
+    assert(!meaning::single(none, row[0].value));
+    assert(!flags[0]);
+    reveal_with_fuel(cols_at, 2);
+    assert(cols_of(been[1].l.env) == field_cols(none, named_by(t, row[0]), row[0].value, false));
+}
+
+/// `FROM`, an `EVAL` of one field that calls `MV_DEDUPE`, and an `EVAL` of one field that
+/// reads its column, as `MV_SORT` does: the same of the second `EVAL`, for every `been` whose
+/// first `EVAL` is ready.
+proof fn lemma_from_sort_asked(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+    source: Source,
+    dedupe: Seq<Field>,
+    sort: Seq<Field>,
+    read: Expr,
+)
+    requires
+        answers(first, of, cut, been, turns, now, r),
+        is_for(t, first, of, been),
+        all_ready(t, of.steps@, been, 2),
+        of.steps@.len() == 3,
+        of.steps@[0].does == Does::From(source),
+        of.steps@[1].does matches Does::Eval(f) && f@ == dedupe,
+        of.steps@[2].does matches Does::Eval(f) && f@ == sort,
+        dedupe.len() == 1,
+        dedupe[0].value.says matches Says::Call(c) && c.name@ == "mv_dedupe"@,
+        sort.len() == 1,
+        read.says matches Says::Name(Some(n)) && n@ == named_by(t, dedupe[0]),
+        field_static(
+            field_cols(
+                from_columns(metadata_of(source.metadata@), first.env.ecs),
+                named_by(t, dedupe[0]),
+                dedupe[0].value,
+                false,
+            ),
+            sort[0].value,
+        ),
+    ensures
+        cols_of(been[2].l.env) == field_cols(
+            from_columns(metadata_of(source.metadata@), first.env.ecs),
+            named_by(t, dedupe[0]),
+            dedupe[0].value,
+            false,
+        ),
+        !meaning::single(cols_of(been[2].l.env), read),
+        any_static(t, cols_of(been[2].l.env), sort),
+{
+    let cols = from_columns(metadata_of(source.metadata@), first.env.ecs);
+    let flags = been[1].way.flags;
+    assert(source_of(of) == source);
+    assert(has_been(first, first_most(None, of), of, been, 1));
+    assert(has_been(first, first_most(None, of), of, been, 2));
+    assert(all_ready(t, of.steps@, been, 1));
+    assert(pinned(t, first, of, been, 1, cols_of(been[1].l.env)));
+    assert(cols_of(been[1].l.env) == cols);
+    assert(pinned(t, first, of, been, 2, cols_of(been[2].l.env)));
+    assert(cols_go(t, of.steps@[1], been[1].way, cols, cols_of(been[2].l.env)));
+    assert(flags_fit(t, cols, dedupe, flags));
+    assert(cols_at(t, cols, dedupe, flags, 0) == cols);
+    let e = dedupe[0].value;
+    assert(!meaning::single(cols, e)) by {
+        reveal_strlit("mv_dedupe");
+        reveal_strlit("round");
+        if let Says::Call(c) = e.says {
+            assert(c.name@.len() != "round"@.len());
+            if meaning::single(cols, e) {
+                lemma_call_bounded(
+                    c.name@,
+                    meaning::singles_to(cols, e, c.args@.len()),
+                    meaning::type_of(cols, e),
+                );
+            }
+        }
+    }
+    assert(!flags[0]);
+    reveal_with_fuel(cols_at, 2);
+    assert(cols_of(been[2].l.env) == field_cols(cols, named_by(t, dedupe[0]), e, false));
 }
 
 } // verus!
