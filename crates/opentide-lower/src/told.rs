@@ -1977,7 +1977,7 @@ proof fn lemma_first_rows(e: Env, rows: Table, n: nat, per: KeyedBy, at: Scope)
 }
 
 /// With no key, every row is in one group, in the input's order.
-proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
+pub(crate) proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
     requires
         by.terms.len() == 0,
         n <= rows.len(),

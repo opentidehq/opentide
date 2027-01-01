@@ -145,8 +145,7 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
             session.stage(spanned(stage.syntax()));
         }
     }
-    let plan = powerquery::plan(&mut session, query, &hunt);
-    session.finish_boxing(plan)
+    powerquery::module(session, query, &hunt)
 }
 
 /// The module of a rule body: the events the filter keeps.
@@ -275,41 +274,218 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
     r
 }
 
+verus! {
+
+/// How many parts a part is made of, itself counted.
+pub(crate) open spec fn weight(of: Part) -> nat
+    decreases of, 1nat,
+{
+    1 + match of.says {
+        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(
+            _,
+            _,
+            parts,
+        ) => weights(parts@),
+        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => weight(*of),
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => weight(*a) + weight(
+            *b,
+        ),
+        Says::Choose(when, a, b) => weight(*when) + weight(*a) + weight(*b),
+        Says::Compare(of, _, Against::Part(with)) => weight(*of) + weight(*with),
+        Says::Compare(of, _, Against::List(_)) => weight(*of),
+        _ => 0,
+    }
+}
+
+/// The same of a list of them, together.
+pub(crate) open spec fn weights(of: Seq<Part>) -> nat
+    decreases of, 0nat,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        weights(of.drop_last()) + weight(of.last())
+    }
+}
+
+/// The same of the parts that are still to be read.
+pub(crate) open spec fn open_weight(of: Seq<&Part>) -> nat
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        0
+    } else {
+        open_weight(of.drop_last()) + weight(*of.last())
+    }
+}
+
+/// Two lists of parts to be read weigh what each does.
+pub(crate) proof fn lemma_open_weight(a: Seq<&Part>, b: Seq<&Part>)
+    ensures
+        open_weight(a + b) == open_weight(a) + open_weight(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_open_weight(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+} // verus!
+
 /// Tells the session the parts of a filter that match nothing whatever the event has,
 /// which a module says as `false`.
-// unproved(pending #5731): it only records; which parts, `nothing` is proved to say
+#[verus_spec(
+    ensures
+        final(session).named() == old(session).named(),
+        final(session).alone() == old(session).alone(),
+        final(session).speaks() == old(session).speaks(),
+        final(session).cuts() == old(session).cuts(),
+        final(session).source() == old(session).source(),
+        final(session).follows() == old(session).follows(),
+        final(session).call() == old(session).call(),
+)]
 fn aside(of: &Part, session: &mut Session<'_>) {
     let mut open = vec![of];
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            session.named() == old(session).named(),
+            session.alone() == old(session).alone(),
+            session.speaks() == old(session).speaks(),
+            session.cuts() == old(session).cuts(),
+            session.source() == old(session).source(),
+            session.follows() == old(session).follows(),
+            session.call() == old(session).call(),
+        decreases open_weight(open@),
+    ))]
     while let Some(next) = open.pop() {
+        proof_decl! { let ghost rest = open@; }
+        proof! { assert(rest.push(next).drop_last() =~= rest); }
         if let Some(because) = nothing(next) {
             session.leave_out(next.at, because);
             continue;
         }
         if let Says::Compare(_, _, Against::List(values)) = &next.says {
-            for (value, at) in values {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    session.named() == old(session).named(),
+                    session.alone() == old(session).alone(),
+                    session.speaks() == old(session).speaks(),
+                    session.cuts() == old(session).cuts(),
+                    session.source() == old(session).source(),
+                    session.follows() == old(session).follows(),
+                    session.call() == old(session).call(),
+                decreases values@.len() - i,
+            ))]
+            while i < values.len() {
+                let (value, at) = &values[i];
                 if matches!(value, Literal::Null) {
                     session.leave_out(*at, NO_NULL);
                 }
+                i += 1;
             }
         }
-        open.extend(inside(next));
+        let mut more = inside(next);
+        proof! { lemma_open_weight(rest, more@); }
+        open.append(&mut more);
     }
 }
 
-/// The parts right inside a part.
-// unproved(pending #5731): it gives the parts of each form
-fn inside(of: &Part) -> Vec<&Part> {
-    match &of.says {
-        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
-            parts.iter().collect()
-        }
-        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => vec![of],
-        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => vec![a, b],
-        Says::Choose(when, a, b) => vec![when, a, b],
-        Says::Compare(of, _, Against::Part(with)) => vec![of, with],
-        Says::Compare(of, _, Against::List(_)) => vec![of],
-        _ => Vec::new(),
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// The parts right inside a part, in the order that the query writes them.
+pub open spec fn parts_of(of: Part) -> Seq<Part> {
+    match of.says {
+        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(
+            _,
+            _,
+            parts,
+        ) => parts@,
+        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => seq![*of],
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => seq![*a, *b],
+        Says::Choose(when, a, b) => seq![*when, *a, *b],
+        Says::Compare(of, _, Against::Part(with)) => seq![*of, *with],
+        Says::Compare(of, _, Against::List(_)) => seq![*of],
+        _ => Seq::empty(),
     }
+}
+
+} // verus!
+
+/// The parts right inside a part.
+#[verus_spec(r =>
+    ensures
+        open_weight(r@) < weight(*of),
+        r@.map_values(|part: &Part| *part) == parts_of(*of),
+)]
+fn inside(of: &Part) -> Vec<&Part> {
+    proof! { reveal_with_fuel(open_weight, 4); }
+    let r = match &of.says {
+        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
+            let mut all = Vec::with_capacity(parts.len());
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= parts@.len(),
+                    open_weight(all@) == weights(parts@.take(i as int)),
+                    all@.map_values(|part: &Part| *part) =~= parts@.take(i as int),
+                decreases parts@.len() - i,
+            ))]
+            while i < parts.len() {
+                proof_decl! { let ghost before = all@; }
+                all.push(&parts[i]);
+                i += 1;
+                proof! {
+                    assert(all@.drop_last() =~= before);
+                    assert(parts@.take(i as int).drop_last() =~= parts@.take(i - 1));
+                }
+            }
+            proof! { assert(parts@.take(i as int) =~= parts@); }
+            all
+        }
+        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => {
+            let r = vec![&**of];
+            proof! { assert(r@.drop_last() =~= Seq::<&Part>::empty()); }
+            r
+        }
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => {
+            let r = vec![&**a, &**b];
+            proof! {
+                assert(r@.drop_last() =~= seq![&**a]);
+                assert(r@.drop_last().drop_last() =~= Seq::<&Part>::empty());
+            }
+            r
+        }
+        Says::Choose(when, a, b) => {
+            let r = vec![&**when, &**a, &**b];
+            proof! {
+                assert(r@.drop_last() =~= seq![&**when, &**a]);
+                assert(r@.drop_last().drop_last() =~= seq![&**when]);
+                assert(r@.drop_last().drop_last().drop_last() =~= Seq::<&Part>::empty());
+            }
+            r
+        }
+        Says::Compare(of, _, Against::Part(with)) => {
+            let r = vec![&**of, &**with];
+            proof! {
+                assert(r@.drop_last() =~= seq![&**of]);
+                assert(r@.drop_last().drop_last() =~= Seq::<&Part>::empty());
+            }
+            r
+        }
+        Says::Compare(of, _, Against::List(_)) => {
+            let r = vec![&**of];
+            proof! { assert(r@.drop_last() =~= Seq::<&Part>::empty()); }
+            r
+        }
+        _ => Vec::new(),
+    };
+    proof! { assert(r@.map_values(|part: &Part| *part) =~= parts_of(*of)); }
+    r
 }
 
 #[cfg(test)]
