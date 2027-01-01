@@ -10944,5 +10944,16 @@
     "rows": [
       {"p": 30.5, "q": 82.9, "c": 150}
     ]
+  },
+  {
+    "name": "stats: percentiles leave out a number with a blank beside it",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"1\",i=2,\"4\",i=3,\"x\",i=4,\" 9\",i=5,\"8 \") | stats perc50(a) as p median(a) as m avg(a) as v count as c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::stats", "aggregate::perc", "aggregate::median", "aggregate::avg", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"p": 2.5, "m": 3, "v": 5.5, "c": 5}
+    ]
   }
 ]

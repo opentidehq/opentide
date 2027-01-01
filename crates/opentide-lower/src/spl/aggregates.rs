@@ -151,7 +151,7 @@ fn same(item: &Item) -> String {
 }
 
 /// A number written with a point or an exponent.
-const FRACTION: &str = r"^[+-]?(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+)$";
+const FRACTION: &str = r"^[+-]?(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+)\z";
 
 impl Lowering<'_> {
     /// The aggregates of a stage; `None` where one of them has no lowering, so
@@ -310,6 +310,12 @@ impl Lowering<'_> {
         }
         let of = read.of.as_ref()?;
         let value = || amounts(of.plain(), of.kind);
+        // A percentile is of the numbers that have no blank before or after them (measured: `avg`
+        // counts ` 9`, and `perc50` and `median` do not).
+        let exact = || match of.kind {
+            Kind::Num | Kind::Time => of.plain(),
+            _ => numbers(of.plain()),
+        };
         let time = of.kind == Kind::Time;
         // Of the last so many rows it is the value at a place.
         let word = match word {
@@ -362,25 +368,20 @@ impl Lowering<'_> {
             "p" | "perc" => {
                 // Exact of at most 100 numbers (measured: of the squares of 1 to 101 it is off). Texts
                 // that are no number are not among them: of 10 numbers and 4,990 texts it is exact.
-                let of = if of.kind == Kind::Num {
-                    value()
-                } else {
-                    numbers(value())
-                };
-                let agg = each(Agg::Percentile(of, p?, Choice::of(Method::Linear)));
+                let agg = each(Agg::Percentile(exact(), p?, Choice::of(Method::Linear)));
                 put(made, agg.estimate(Some(("exact_up_to", int(100)))));
             }
             "median" => {
                 // Of whole numbers it is a whole number too, a half upwards.
                 let half = Term::constant(Constant::Real(0.5));
-                let middle = Agg::Percentile(value(), int(50), Choice::of(Method::Linear));
+                let middle = Agg::Percentile(exact(), int(50), Choice::of(Method::Linear));
                 let middle = made.hide(middle, read);
                 each_of(made, 1);
                 let up = Term::call("floor", vec![Term::call("add", vec![middle.again(), half])]);
                 let of = if of.whole {
                     up
                 } else if of.types.only_field() {
-                    let fraction = matches(value(), FRACTION);
+                    let fraction = matches(of.plain(), FRACTION);
                     let rows = made.hide_rows(fraction);
                     let none = is(rows, Op::Eq(None), whole(0));
                     Term::choose(vec![(none, up)], Some(middle))
