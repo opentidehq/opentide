@@ -43,7 +43,7 @@ use super::meaning::stages::{Flow, Searched, of_events, on_row};
 use super::meaning::values::typing::answers_as_splunk;
 use super::meaning::{Layout, On, is_arrival, open_name};
 use super::table::{Running, Table};
-use super::words::{lemma_spelled_within, spelled, within as cuts_within};
+use super::words::{lemma_spelled_within, spelled, well_spelled, within as cuts_within};
 use crate::form::{Predicate, Term, Value as Formal};
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
 use crate::session::{is_named, refers};
@@ -194,6 +194,7 @@ pub(in crate::spl) closed spec fn goes_on(me: Lowering, of: Lowering) -> bool {
     &&& me.spoken() == of.spoken()
     &&& has_most(names(me), names(of))
     &&& apart(of.session.named()) ==> apart(me.session.named())
+    &&& well_spelled(of.session.cuts()) ==> well_spelled(me.session.cuts())
     &&& me.cut_parts().len() >= of.cut_parts().len()
     &&& forall|i: int|
         0 <= i < of.cut_parts().len() ==> me.cut_parts()[i] == #[trigger] of.cut_parts()[i]
@@ -306,6 +307,7 @@ pub(in crate::spl) proof fn lemma_goes_on_same(me: Lowering, of: Lowering)
         me.negated == of.negated,
         me.spoken() == of.spoken(),
         apart(of.session.named()) ==> apart(me.session.named()),
+        well_spelled(of.session.cuts()) ==> well_spelled(me.session.cuts()),
 {
 }
 

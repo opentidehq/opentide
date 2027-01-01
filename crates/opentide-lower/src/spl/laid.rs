@@ -19,6 +19,8 @@ use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, grouped_cols, key_column};
 #[cfg(verus_keep_ghost)]
+use super::counted_turns::by_order;
+#[cfg(verus_keep_ghost)]
 use super::extracted::rex_reads;
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
@@ -180,6 +182,10 @@ pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || kind >= 2,
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
+        Does::Counts(counts) => kind >= 1 || forall|j: int|
+            0 <= j < counts.items@.len() ==> !by_order(
+                (#[trigger] all_asked(counts.items@)[j]).function,
+            ),
         _ => true,
     }
 }

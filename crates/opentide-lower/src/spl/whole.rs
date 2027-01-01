@@ -49,6 +49,8 @@ use super::flows::{
     order_known, rows_in,
 };
 #[cfg(verus_keep_ghost)]
+use super::counted_lists::lists_settled;
+#[cfg(verus_keep_ghost)]
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
@@ -62,7 +64,9 @@ use super::meaning::stages::{
     nothing, of_events, pipeline, run, whole_search,
 };
 #[cfg(verus_keep_ghost)]
-use super::plain::Search;
+use super::meaning::stages::statistics::{all_asked, held_in};
+#[cfg(verus_keep_ghost)]
+use super::plain::{Counts, Item, Search};
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
@@ -75,7 +79,7 @@ use super::stopped::{
 };
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
-use super::words::spelled;
+use super::words::{lemma_none_spelled, spelled, well_spelled};
 use super::{Lowering, Made, unioned, woven};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -156,11 +160,38 @@ pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeli
         }
 }
 
+/// Whether the rows that a `list` may be given have the same values of its field in the same order,
+/// whichever of the orders that Splunk allows they come in.
+pub(in crate::spl) open spec fn lists_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
+    let s = asks_of(g, whole);
+    forall|n: nat, a: Flow, b: Flow, j: int|
+        #![trigger run(s, of, n, a), run(s, of, n, b), all_asked(items_of(of.stages@[n as int]))[j]]
+        run(s, of, n, a) && run(s, of, n, b) && 0 < n < of.stages@.len() && rows_in(g, whole, a)
+            && rows_in(g, whole, b) && a.cols == b.cols && a.rows.to_multiset()
+            == b.rows.to_multiset() && 0 <= j < items_of(of.stages@[n as int]).len() && all_asked(
+            items_of(of.stages@[n as int]),
+        )[j].function is List ==> held_in(
+            s,
+            a.cols,
+            a.rows,
+            all_asked(items_of(of.stages@[n as int]))[j].of,
+        ) == held_in(s, a.cols, b.rows, all_asked(items_of(of.stages@[n as int]))[j].of)
+}
+
+/// What a `stats` asks for; of another stage, nothing.
+pub(in crate::spl) open spec fn items_of(of: Stage) -> Seq<Item> {
+    match of.does {
+        Does::Counts(counts) => counts.items@,
+        _ => Seq::empty(),
+    }
+}
+
 /// Whether a run is within what the stages of a search are proved for: the window and the terms
 /// of the first of its events, and each later stage of the rows that it may be given.
 pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> bool {
     &&& first_within(g, whole, of.stages@[0])
     &&& later_within(g, whole, of)
+    &&& lists_within(g, whole, of)
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
@@ -216,6 +247,7 @@ pub(in crate::spl) closed spec fn fresh(me: Lowering, of: Pipeline) -> bool {
     &&& sees(me, of)
     &&& me.speaks_spl()
     &&& me.session.named().len() == 0
+    &&& well_spelled(me.session.cuts())
     &&& me.cut_parts().len() == 0
     &&& me.guesses().len() == 0
 }
@@ -242,10 +274,12 @@ pub(in crate::spl) open spec fn rows_said(s: Searched, of: Pipeline, rows: Fate<
 }
 
 /// What is said of a module: in every run of Splunk's that is within what the search is proved
-/// for, its last plan gives the rows of the search, wherever it is asked.
+/// for, its last plan gives the rows of the search, wherever it is asked; and its tokenizers have
+/// the patterns of a search.
 pub(in crate::spl) open spec fn search_said(m: means::Module, whole: Whole, of: Pipeline) -> bool {
     &&& m.plans.contains_key("main"@)
-    &&& spelled(m.tokenizers, m.tokenizers) ==> forall|w: World, at: Scope|
+    &&& spelled(m.tokenizers, m.tokenizers)
+    &&& forall|w: World, at: Scope|
         w.module == m && w.left >= m.plans.dom().len() && admits(m, w.env) && as_splunk(ground(w))
             && ready(ground(w), whole, of) ==> rows_said(
             asks_of(ground(w), whole),
@@ -394,6 +428,38 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     }
 }
 
+/// So a `list` in it goes by rows of which that is said.
+proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, counts: Counts)
+    requires
+        forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
+        0 < n < of.stages@.len(),
+        of.stages@[n as int].does == Does::Counts(counts),
+    ensures
+        lists_settled(whole, cols, all_asked(counts.items@), after(whole, of, n)),
+{
+    hide(run);
+    hide(rows_in);
+    hide(held_in);
+    hide(first_within);
+    hide(later_within);
+    let (may, asks) = (after(whole, of, n), all_asked(counts.items@));
+    assert(items_of(of.stages@[n as int]) == counts.items@);
+    assert forall|g: Ground, a: Flow, b: Flow, j: int|
+        #![trigger may(g, a), may(g, b), asks[j]]
+        may(g, a) && may(g, b) && a.cols == cols && b.cols == cols && a.rows.to_multiset()
+            == b.rows.to_multiset() && 0 <= j < asks.len() && asks[j].function is List implies held_in(
+        asks_of(g, whole),
+        cols,
+        a.rows,
+        asks[j].of,
+    ) == held_in(asks_of(g, whole), cols, b.rows, asks[j].of) by {
+        assert(ready(g, whole, of));
+        let s = asks_of(g, whole);
+        assert(run(s, of, n, a) && run(s, of, n, b));
+        assert(all_asked(items_of(of.stages@[n as int]))[j] == asks[j]);
+    }
+}
+
 /// After one stage more.
 #[verifier::spinoff_prover]
 proof fn lemma_next(
@@ -455,6 +521,9 @@ proof fn lemma_next(
                 } by {
                     assert(ready(g, whole, of));
                     assert(run(asks_of(g, whole), of, n, f));
+                }
+                if let Does::Counts(counts) = stage.does {
+                    lemma_lists_settled(whole, cols, of, n, counts);
                 }
             }
             let next = given(whole, stage, false, may);
@@ -667,7 +736,10 @@ proof fn lemma_search_said(
     }
     let may = after(whole, of, of.stages@.len());
     assert(flows(me, table, may));
-    if spelled(m.tokenizers, m.tokenizers) {
+    {
+        assert(spelled(m.tokenizers, m.tokenizers)) by {
+            reveal(well_spelled);
+        }
         assert forall|w: World, at: Scope|
             w.module == m && w.left >= m.plans.dom().len() && admits(m, w.env) && as_splunk(
                 ground(w),

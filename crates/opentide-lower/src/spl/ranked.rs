@@ -800,6 +800,9 @@ proof fn lemma_few(
         all_few(whole, cols, by, seq![counts_all(asks, text)], may),
 {
     let all = seq![counts_all(asks, text)];
+    assert(super::counted_lists::lists_settled(whole, cols, all, may)) by {
+        reveal(counts_all);
+    }
     assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies few_texts(
         asks_of(g, whole),
         cols,
@@ -1029,6 +1032,7 @@ proof fn lemma_groups_of(
         groups_said(was, from, me, mid, counts),
         texts_of(counts.by->0@) == by,
         all_asked(counts.items@) == all,
+        super::counted_turns::turns_known(from.order, all),
         cut_free(me, was),
         flows(was, from, may),
         all_few(was.whole(), cols_of(from), by, all, may),
@@ -1099,6 +1103,9 @@ proof fn lemma_top_may(
     lemma_groups_go_on(was, me, from, mid, counts);
     lemma_few(whole, cols, asks.by + asks.fields, asks, text, may);
     let all = seq![counts_all(asks, text)];
+    assert(super::counted_turns::turns_known(from.order, all)) by {
+        reveal(counts_all);
+    }
     lemma_groups_of(was, me, from, mid, counts, asks.by + asks.fields, all, may);
     lemma_top_flow(me, cols, mid, to, of, first, words, text, keys, may);
 }

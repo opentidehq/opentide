@@ -42,6 +42,8 @@ use super::binned::{bin_in_reach, told_bin};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
 use super::counted::{stats_in_reach, told_stats};
+use super::counted_lists::lists_settled;
+use super::counted_turns::turns_known;
 use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
@@ -60,6 +62,7 @@ use super::looked_said::{lookup_in_reach, told_lookup};
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
+use super::meaning::stages::statistics::all_asked;
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::ranked::told_top;
@@ -116,6 +119,7 @@ pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || turns(order),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
         Does::Mvexpand(_) => runs_known(order),
+        Does::Counts(counts) => turns_known(order, all_asked(counts.items@)),
         _ => true,
     }
 }
@@ -159,7 +163,7 @@ pub(in crate::spl) open spec fn table_in_reach(
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage
-/// brings.
+/// brings; and that no two rows of different values tie where a `list` goes by their order.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
@@ -176,6 +180,12 @@ pub(in crate::spl) open spec fn reached(
         )
     &&& forall|g: Ground, f: Flow| #[trigger]
         may(g, f) && f.cols == cols ==> table_in_reach(asks_of(g, whole), cols, of, f.rows)
+    &&& of.does matches Does::Counts(counts) ==> lists_settled(
+        whole,
+        cols,
+        all_asked(counts.items@),
+        may,
+    )
     &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
 }
 
