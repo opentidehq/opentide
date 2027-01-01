@@ -8,7 +8,9 @@
 //! value that is there ([`lemma_giver`]). So the lines that `Lowering::definitions` says it used are
 //! equalities with a variable for a side, and each `$x = $e.field` is among them ([`used_told`]).
 //!
-//! Not proved: that the loop ends, and what `Lowering::definitions` makes of the list. Of a line
+//! What `Lowering::definitions` makes of the list is in `yaral::marked`.
+//!
+//! Not proved: that the loop ends. Of a line
 //! that reads variables (`$y = strings.concat($x, "a")`) only that it is said of an input that has
 //! them is asked by the code, and not said here.
 
@@ -503,7 +505,7 @@ pub(super) fn both(one: &BTreeSet<usize>, other: &BTreeSet<usize>) -> BTreeSet<u
 
 /// The sides that read each variable.
 #[verus_spec]
-fn readers_of(sides: &[Side]) -> Named<Vec<usize>> {
+pub(super) fn readers_of(sides: &[Side]) -> Named<Vec<usize>> {
     let mut readers: Named<Vec<usize>> = Named::default();
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

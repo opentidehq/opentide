@@ -457,7 +457,7 @@ pub(super) proof fn lemma_all_met(
 
 /// A test is still one of its line when more is read, and when it was made of a state after
 /// another.
-proof fn lemma_truth_later(
+pub(super) proof fn lemma_truth_later(
     was: Lowering,
     from: Lowering,
     to: Lowering,
@@ -493,7 +493,7 @@ proof fn lemma_truth_later(
 }
 
 /// The same of a term.
-proof fn lemma_value_later(
+pub(super) proof fn lemma_value_later(
     was: Lowering,
     from: Lowering,
     to: Lowering,
@@ -588,7 +588,12 @@ proof fn lemma_told_later(
 }
 
 /// One line more, which goes to none of some numbers of lines.
-proof fn lemma_none_more(js: Seq<int>, n: int, a: spec_fn(int) -> bool, b: spec_fn(int) -> bool)
+pub(super) proof fn lemma_none_more(
+    js: Seq<int>,
+    n: int,
+    a: spec_fn(int) -> bool,
+    b: spec_fn(int) -> bool,
+)
     requires
         just_those(js, n, a),
         forall|i: int| 0 <= i < n ==> #[trigger] b(i) == a(i),
@@ -602,7 +607,7 @@ proof fn lemma_none_more(js: Seq<int>, n: int, a: spec_fn(int) -> bool, b: spec_
 }
 
 /// One line more, which goes to them, once or more.
-proof fn lemma_some_more(
+pub(super) proof fn lemma_some_more(
     js: Seq<int>,
     more: Seq<int>,
     n: int,

@@ -13,8 +13,10 @@
 //! A variable that only absent events have, and that others can make without
 //! them, has a value that no join carries, so the query is a box.
 //!
-//! What is proved: which lines `Lowering::definitions` uses ([`used_told`]), by [`super::given`],
-//! and that `reads_of` has the inputs whose fields a part reads. What it writes for them is not.
+//! What is proved: which lines `Lowering::definitions` uses ([`used_told`]), by [`super::given`];
+//! which input it gives which variable to, and the columns and tests that it writes for the lines
+//! ([`definitions_told`], in `yaral::marked`); and that `reads_of` has the inputs whose fields a
+//! part reads.
 //!
 //! Verus: pending #5246
 
@@ -25,9 +27,25 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
 
-use super::given::{Side, Step, both, steps_of};
+#[cfg(verus_keep_ghost)]
+use super::expr::covered;
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_still;
+use super::fields::Zero;
+#[cfg(verus_keep_ghost)]
+use super::fits::grows;
+use super::given::{Side, Step, both, readers_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::given::{lemma_used, side_right, some_reads, step_right, used_told};
+#[cfg(verus_keep_ghost)]
+use super::joins::kept_well;
+use super::kinds::Typed;
+#[cfg(verus_keep_ghost)]
+use super::marked::{
+    Writing, defined_by, definitions_told, lemma_column_told, lemma_no_mark, lemma_none_written,
+    lemma_one_column, lemma_one_mark, lemma_one_test, lemma_room, lemma_same_marks,
+    lemma_test_told, marks, same_marks, steps_covered, writes, writes_told,
+};
 #[cfg(verus_keep_ghost)]
 use super::parts::preorder;
 use super::query::{Events, bare_variable, counted, placeholder_names, said};
@@ -36,28 +54,238 @@ use super::{Ctx, Lowering, Placeholder, walk};
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Gives the variables to the inputs, and finds the events that may be absent.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(
+        requires
+            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len(),
+        ensures
+            *final(self) == (Lowering {
+                placeholders: final(self).placeholders,
+                optional: final(self).optional,
+                ..*old(self)
+            }),
+            old(self).placeholders.entries().len() == 0 ==> marks(
+                final(self).placeholders.entries(),
+                sides@,
+                steps@,
+                steps@.len() as int,
+            ),
+    )]
     fn give(&mut self, parts: &Query, sides: &[Side], steps: &[Step]) {
-        for step in steps.iter().filter(|step| step.gives) {
-            if let Some(side) = sides.get(step.side) {
-                let found = self.placeholders.or_default(side.name.clone());
-                found.inputs.push(step.input);
-                found.by.insert(step.input, side.condition);
+        proof_decl! { let ghost none = self.placeholders.entries().len() == 0; }
+        self.mark(sides, steps);
+        proof_decl! { let ghost first = self.placeholders.entries(); }
+        self.kinds_of(sides);
+        proof_decl! { let ghost second = self.placeholders.entries(); }
+        proof! {
+            if none {
+                lemma_same_marks(first, second, sides@, steps@, steps@.len() as int);
             }
         }
-        self.kinds_of(sides);
-        self.find_optional(parts);
-        let optional = &self.optional;
-        for found in self.placeholders.values_mut() {
-            found.inputs.sort_by_key(|input| optional.contains(input));
+        self.optional = self.optional_of(parts);
+        self.there_first();
+        proof_decl! { let ghost third = self.placeholders.entries(); }
+        proof! {
+            if none {
+                lemma_same_marks(second, third, sides@, steps@, steps@.len() as int);
+            }
         }
-        self.find_apart(parts, sides);
+        let apart = self.apart_of(parts, sides);
+        self.set_apart(apart.as_slice());
+        proof! {
+            if none {
+                lemma_same_marks(third, self.placeholders.entries(), sides@, steps@, steps@.len() as int);
+            }
+        }
+    }
+
+    /// The inputs that may have no event.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn optional_of(&self, parts: &Query) -> BTreeSet<usize> {
+        self.find_optional(parts)
+    }
+
+    /// The variables that are [`Placeholder::apart`].
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn apart_of(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
+        self.find_apart(parts, sides)
+    }
+
+    /// Gives each variable to the inputs that a step gives it to.
+    #[verus_spec(
+        requires
+            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len(),
+        ensures
+            *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
+            old(self).placeholders.entries().len() == 0 ==> marks(
+                final(self).placeholders.entries(),
+                sides@,
+                steps@,
+                steps@.len() as int,
+            ),
+    )]
+    fn mark(&mut self, sides: &[Side], steps: &[Step]) {
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= steps@.len(),
+                forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len(),
+                *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
+                old(self).placeholders.entries().len() == 0 ==> marks(
+                    self.placeholders.entries(),
+                    sides@,
+                    steps@,
+                    k as int,
+                ),
+            decreases steps@.len() - k,
+        ))]
+        while k < steps.len() {
+            let step = &steps[k];
+            proof_decl! { let ghost had = self.placeholders.entries(); }
+            proof! {
+                if old(self).placeholders.entries().len() == 0 && !step.gives {
+                    lemma_no_mark(had, sides@, steps@, k as int);
+                }
+            }
+            if step.gives {
+                let side = &sides[step.side];
+                let n = self
+                    .placeholders
+                    .place_for(side.name.clone(), Placeholder::none());
+                proof_decl! { let ghost mid = self.placeholders.entries(); }
+                let found = self.placeholders.at_mut(n);
+                found.give(step.input, side.condition);
+                proof! {
+                    if old(self).placeholders.entries().len() == 0 {
+                        lemma_room(had, mid, side.name@, n as int, sides@, steps@, k as int);
+                        lemma_one_mark(mid, self.placeholders.entries(), n as int, sides@, steps@, k as int);
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+
+    /// Puts the inputs of each variable that may have no event behind the others.
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
+            same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
+    )]
+    fn there_first(&mut self) {
+        let many = self.placeholders.all().len();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= many,
+                many == self.placeholders.entries().len(),
+                *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
+                same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
+            decreases many - n,
+        ))]
+        while n < many {
+            let inputs = there_first(
+                self.placeholders.all()[n].1.inputs.as_slice(),
+                &self.optional,
+            );
+            let found = self.placeholders.at_mut(n);
+            found.inputs = inputs;
+            n += 1;
+        }
+    }
+
+    /// Marks some variables as [`Placeholder::apart`].
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
+            same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
+    )]
+    fn set_apart(&mut self, names: &[String]) {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
+                same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            if let Some(at) = self.placeholders.find(names[n].as_str()) {
+                let found = self.placeholders.at_mut(at);
+                found.apart = true;
+            }
+            n += 1;
+        }
+    }
+
+    /// What the variables hold: their type, their zero value and whether a
+    /// function makes them. Variables that a condition says are equal have one
+    /// type and one zero value. Which of them drops it is said of each alone, as
+    /// the page has it: one that is assigned to a function does not.
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
+            same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    fn kinds_of(&mut self, sides: &[Side]) {
+        let readers = readers_of(sides);
+        // A side is looked at again once what it reads holds something else, so
+        // the order of the lines has no part in it.
+        let mut open = all_open(sides.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
+                same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
+        ))]
+        while let Some(n) = first_open(&mut open) {
+            if n >= sides.len() {
+                break;
+            }
+            let side = &sides[n];
+            let field = matches!(side.other.is, Kind::Field(_));
+            let copied = bare_variable(side.other);
+            let made = !field && copied.is_none();
+            let (zero, typed) = match &copied {
+                Some(other) => match self.placeholders.get(other.as_str()) {
+                    Some(one) => (one.zero.clone(), one.typed),
+                    None => (None, None),
+                },
+                None => {
+                    let located = if field { self.locate(side.other) } else { None };
+                    let zero = match located {
+                        Some((_, path)) => Some(path.zero),
+                        None => None,
+                    };
+                    (zero, self.typed_so_far(side.other))
+                }
+            };
+            let Some(at) = self.placeholders.find(side.name.as_str()) else {
+                continue;
+            };
+            let found = self.placeholders.at_mut(at);
+            found.made = found.made || made;
+            let (zero, typed, changes) = held_with(found, zero, typed);
+            found.zero = zero;
+            found.typed = typed;
+            if changes {
+                open_again(&mut open, readers.get(side.name.as_str()));
+            }
+        }
     }
 
     /// Writes the column of each variable that a step gives, and the test of each other step.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(
+        requires
+            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len()
+                && steps@[k].input < old(out).bound@.len() && steps@[k].input < old(out).filters@.len(),
+            forall|n: int| 0 <= n < sides@.len() ==> (#[trigger] sides@[n]).condition < conditions@.len(),
+        ensures
+            exists|by: Writing| #[trigger] writes(sides@, steps@, steps@.len() as int, *old(out), *final(out), by)
+                && (steps_covered(*old(self), conditions@, sides@, steps@) ==> writes_told(
+                    *old(self), *final(self), conditions@, sides@, steps@, *old(out), *final(out), by)),
+    )]
     fn define_all(
         &mut self,
         conditions: &[&Part],
@@ -65,21 +293,57 @@ impl Lowering<'_, '_> {
         steps: &[Step],
         out: &mut Events,
     ) {
-        for step in steps {
-            let Some(side) = sides.get(step.side) else {
-                continue;
-            };
-            let Some(condition) = conditions.get(side.condition) else {
-                continue;
-            };
+        proof_decl! {
+            let ghost was = *self;
+            let ghost had = *out;
+            let ghost lines = conditions@;
+            let ghost all = steps_covered(was, lines, sides@, steps@);
+        }
+        proof! { lemma_still(was); }
+        proof_decl! { let ghost mut by = lemma_none_written(was, lines, sides@, steps@, had); }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= steps@.len(),
+                lines == conditions@,
+                forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len()
+                    && steps@[k].input < had.bound@.len() && steps@[k].input < had.filters@.len(),
+                forall|n: int| 0 <= n < sides@.len() ==> (#[trigger] sides@[n]).condition < conditions@.len(),
+                all == steps_covered(was, lines, sides@, steps@),
+                grows(was, was),
+                writes(sides@, steps@, k as int, had, *out, by),
+                all ==> writes_told(was, *self, lines, sides@, steps@, had, *out, by),
+            decreases steps@.len() - k,
+        ))]
+        while k < steps.len() {
+            let step = &steps[k];
+            let side = &sides[step.side];
+            let condition = conditions[side.condition];
+            proof_decl! { let ghost (from, so_far, old_by) = (*self, *out, by); }
+            proof! { assert(all ==> covered(*sides@[steps@[k as int].side as int].other, 0)); }
             if step.gives {
-                self.define(side, step.input, condition, out);
+                let value = self.value(side.other, Ctx::Below(step.input), 0);
+                let column = column_named(side.name.as_str());
+                out.bound[step.input].push((column, value, condition.at));
+                proof! {
+                    by = lemma_one_column(sides@, steps@, k as int, had, so_far, *out, old_by);
+                    if all {
+                        lemma_still(*self);
+                        lemma_column_told(was, from, *self, lines, sides@, steps@, k as int, had, so_far, *out, old_by, by);
+                    }
+                }
             } else {
                 let test = self.truth(condition, Ctx::Below(step.input), 0);
-                if let Some(filters) = out.filters.get_mut(step.input) {
-                    filters.push(test);
+                out.filters[step.input].push(test);
+                proof! {
+                    by = lemma_one_test(sides@, steps@, k as int, had, so_far, *out, old_by);
+                    if all {
+                        lemma_still(*self);
+                        lemma_test_told(was, from, *self, lines, sides@, steps@, k as int, had, so_far, *out, old_by, by);
+                    }
                 }
             }
+            k += 1;
         }
     }
 
@@ -87,8 +351,12 @@ impl Lowering<'_, '_> {
     /// that may be absent, which the conditions are read by. Which conditions
     /// were definitions.
     #[verus_spec(r =>
+        requires
+            old(out).bound@.len() == old(self).inputs@.len(),
+            old(out).filters@.len() == old(self).inputs@.len(),
         ensures
             used_told(*old(self), conditions@, r@),
+            definitions_told(*old(self), *final(self), conditions@, *old(out), *final(out)),
     )]
     pub(super) fn definitions(
         &mut self,
@@ -96,10 +364,17 @@ impl Lowering<'_, '_> {
         conditions: &[&Part],
         out: &mut Events,
     ) -> Vec<bool> {
-        proof_decl! { let ghost was = *self; }
+        proof_decl! { let ghost (was, had) = (*self, *out); }
         let sides = self.sides(conditions);
         let steps = steps_of(&sides, self.inputs.len(), &self.outcomes);
+        proof! {
+            assert forall|k: int| 0 <= k < steps@.len() implies (#[trigger] steps@[k]).side
+                < sides@.len() by {
+                assert(step_right(sides@, steps@.take(k), steps@[k]));
+            }
+        }
         self.give(parts, &sides, &steps);
+        proof_decl! { let ghost mid = *self; }
         proof! {
             assert forall|n: int| 0 <= n < sides@.len() implies #[trigger] sides@[n].condition
                 < conditions@.len() && btree_set_inv(&sides@[n].fields) by {
@@ -115,6 +390,10 @@ impl Lowering<'_, '_> {
         proof! {
             assert(used@.len() == used.len());
             lemma_used(was, conditions@, sides@, steps@, used@);
+            let by = choose|by: Writing| #[trigger] writes(sides@, steps@, steps@.len() as int, had, *out, by)
+                && (steps_covered(mid, conditions@, sides@, steps@) ==> writes_told(
+                    mid, *self, conditions@, sides@, steps@, had, *out, by));
+            assert(defined_by(was, mid, *self, conditions@, had, *out, sides@, steps@, by));
         }
         used
     }
@@ -194,12 +473,12 @@ impl Lowering<'_, '_> {
 }
 
 impl Lowering<'_, '_> {
-    /// Marks a variable that only events have that may be absent, where one of
-    /// its definitions can have a value without any of them. It has that value
-    /// there, and no event gives it. That is seen only where something else
-    /// reads the variable, or two such definitions have to agree.
+    /// The variables that only events have that may be absent, where one of
+    /// their definitions can have a value without any of them. Such a variable has
+    /// that value there, and no event gives it. That is seen only where something
+    /// else reads the variable, or two such definitions have to agree.
     // unproved(pending #5246)
-    fn find_apart(&mut self, parts: &Query, sides: &[Side]) {
+    fn find_apart(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
         let mut without: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
         let mut defined: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
         for side in sides {
@@ -217,66 +496,18 @@ impl Lowering<'_, '_> {
                 without.entry(name).or_default().insert(side.condition);
             }
         }
+        let mut found = Vec::new();
         for (name, without) in without {
             let read = parts_of(parts)
                 .flat_map(walk)
                 .filter(|part| counted(part).is_some_and(|(of, _)| of == name))
                 .count();
             let defined = defined.get(name).map_or(0, BTreeSet::len);
-            if (read > defined || without.len() > 1)
-                && let Some(found) = self.placeholders.get_mut(name)
-            {
-                found.apart = true;
+            if read > defined || without.len() > 1 {
+                found.push(name.to_owned());
             }
         }
-    }
-
-    /// What the variables hold: their type, their zero value and whether a
-    /// function makes them. Variables that a condition says are equal have one
-    /// type and one zero value. Which of them drops it is said of each alone, as
-    /// the page has it: one that is assigned to a function does not.
-    // unproved(pending #5246)
-    fn kinds_of(&mut self, sides: &[Side]) {
-        let mut readers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for (n, side) in sides.iter().enumerate() {
-            for name in &side.by {
-                readers.entry(name).or_default().push(n);
-            }
-        }
-        // A side is looked at again once what it reads holds something else, so
-        // the order of the lines has no part in it.
-        let mut open: BTreeSet<usize> = (0..sides.len()).collect();
-        while let Some(side) = open.pop_first().and_then(|n| sides.get(n)) {
-            let field = matches!(side.other.is, Kind::Field(_));
-            let copied = bare_variable(side.other);
-            let one = match &copied {
-                Some(other) => self.placeholders.get(other).cloned().unwrap_or_default(),
-                None => {
-                    let located = if field { self.locate(side.other) } else { None };
-                    Placeholder {
-                        zero: located.map(|(_, path)| path.zero),
-                        typed: self.typed_so_far(side.other),
-                        ..Placeholder::default()
-                    }
-                }
-            };
-            let Some(found) = self.placeholders.get_mut(&side.name) else {
-                continue;
-            };
-            found.made |= !field && copied.is_none();
-            if found.holds(&one) {
-                open.extend(readers.get(side.name.as_str()).into_iter().flatten());
-            }
-        }
-    }
-
-    /// The column of an input that has the variable a condition defines.
-    // unproved(pending #5246)
-    fn define(&mut self, side: &Side, input: usize, condition: &Part, out: &mut Events) {
-        let value = self.value(side.other, Ctx::Below(input), 0);
-        if let Some(bound) = out.bound.get_mut(input) {
-            bound.push((format!("$ph.{}", side.name), value, condition.at));
-        }
+        found
     }
 
     /// The inputs that have every variable a part reads, those that have to be
@@ -312,17 +543,166 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Placeholder {
-    /// Takes over the type and the zero value of another definition. Whether
-    /// that changes them.
-    fn holds(&mut self, other: &Self) -> bool {
-        let zero = least(self.zero.clone(), other.zero.clone());
-        let typed = least(self.typed, other.typed);
-        let changes = zero != self.zero || typed != self.typed;
-        self.zero = zero;
-        self.typed = typed;
-        changes
+    /// A variable that no input has.
+    #[verus_spec(r =>
+        ensures
+            kept_well(r),
+            r.by@ == Map::<usize, usize>::empty(),
+    )]
+    fn none() -> Self {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
+        let r = Self {
+            inputs: Vec::new(),
+            by: BTreeMap::new(),
+            made: false,
+            zero: None,
+            typed: None,
+            apart: false,
+        };
+        proof! { assert(r.by@.dom() =~= r.inputs@.to_set()); }
+        r
     }
+
+    /// Gives it to an input, by a condition.
+    #[verus_spec(
+        ensures
+            kept_well(*old(self)) ==> kept_well(*final(self)) && final(self).by@ == old(self).by@.insert(input, by),
+    )]
+    fn give(&mut self, input: usize, by: usize) {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+                reveal(vstd::laws_cmp::obeys_cmp_ord);
+            }
+        }
+        proof_decl! { let ghost was = *self; }
+        self.inputs.push(input);
+        self.by.insert(input, by);
+        proof! {
+            if kept_well(was) {
+                assert(self.by@ == was.by@.insert(input, by));
+                assert forall|i: usize| self.inputs@.contains(i) == (i == input || was.inputs@.contains(i)) by {
+                    if was.inputs@.contains(i) {
+                        let k = choose|k: int| 0 <= k < was.inputs@.len() && was.inputs@[k] == i;
+                        assert(self.inputs@[k] == i);
+                    }
+                    assert(self.inputs@[was.inputs@.len() as int] == input);
+                }
+                assert(self.by@.dom() =~= self.inputs@.to_set());
+            }
+        }
+    }
+}
+
+/// The type and the zero value of a variable with those of another definition, and whether that
+/// changes them.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn held_with(
+    found: &Placeholder,
+    zero: Option<Zero>,
+    typed: Option<Typed>,
+) -> (Option<Zero>, Option<Typed>, bool) {
+    let zero = least(found.zero.clone(), zero);
+    let typed = least(found.typed, typed);
+    let changes = zero != found.zero || typed != found.typed;
+    (zero, typed, changes)
+}
+
+/// Every side, to look at.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn all_open(sides: usize) -> BTreeSet<usize> {
+    (0..sides).collect()
+}
+
+/// Takes the first side to look at.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn first_open(open: &mut BTreeSet<usize>) -> Option<usize> {
+    open.pop_first()
+}
+
+/// Looks at some sides again.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn open_again(open: &mut BTreeSet<usize>, readers: Option<&Vec<usize>>) {
+    open.extend(readers.into_iter().flatten());
+}
+
+/// The inputs that have to have an event, and then the others, each in their order.
+#[verus_spec(r =>
+    ensures
+        forall|i: usize| r@.contains(i) == inputs@.contains(i),
+)]
+fn there_first(inputs: &[usize], optional: &BTreeSet<usize>) -> Vec<usize> {
+    let mut there: Vec<usize> = Vec::new();
+    let mut absent: Vec<usize> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= inputs@.len(),
+            forall|k: int| 0 <= k < n ==> there@.contains(#[trigger] inputs@[k]) || absent@.contains(inputs@[k]),
+            forall|k: int| 0 <= k < there@.len() ==> inputs@.contains(#[trigger] there@[k]),
+            forall|k: int| 0 <= k < absent@.len() ==> inputs@.contains(#[trigger] absent@[k]),
+        decreases inputs@.len() - n,
+    ))]
+    while n < inputs.len() {
+        let input = inputs[n];
+        proof_decl! { let ghost (a, b) = (there@, absent@); }
+        if optional.contains(&input) {
+            absent.push(input);
+            proof! { assert(absent@[b.len() as int] == input); }
+        } else {
+            there.push(input);
+            proof! { assert(there@[a.len() as int] == input); }
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < n + 1 implies there@.contains(#[trigger] inputs@[k]) || absent@.contains(inputs@[k]) by {
+                if k < n {
+                    if a.contains(inputs@[k]) {
+                        let m = choose|m: int| 0 <= m < a.len() && a[m] == inputs@[k];
+                        assert(there@[m] == inputs@[k]);
+                    } else {
+                        let m = choose|m: int| 0 <= m < b.len() && b[m] == inputs@[k];
+                        assert(absent@[m] == inputs@[k]);
+                    }
+                }
+            }
+        }
+        n += 1;
+    }
+    proof_decl! { let ghost (a, b) = (there@, absent@); }
+    there.append(&mut absent);
+    proof! {
+        assert(there@ =~= a + b);
+        assert forall|i: usize| there@.contains(i) == inputs@.contains(i) by {
+            if a.contains(i) {
+                let m = choose|m: int| 0 <= m < a.len() && a[m] == i;
+                assert(there@[m] == i);
+            }
+            if b.contains(i) {
+                let m = choose|m: int| 0 <= m < b.len() && b[m] == i;
+                assert(there@[a.len() + m] == i);
+            }
+        }
+    }
+    there
+}
+
+/// The column of a variable.
+#[verus_spec(r =>
+    ensures
+        r@ == "$ph."@ + name@,
+)]
+fn column_named(name: &str) -> String {
+    let mut column = "$ph.".to_owned();
+    column.push_str(name);
+    column
 }
 
 /// Every expression of a query, but those of `options`, `setup` and `unselect`,

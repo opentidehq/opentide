@@ -298,7 +298,7 @@ impl Lowering<'_, '_> {
 
     /// Finds the inputs a detection may have no event of.
     // unproved(pending #5246)
-    pub(super) fn find_optional(&mut self, parts: &Query) {
+    pub(super) fn find_optional(&self, parts: &Query) -> BTreeSet<usize> {
         let mut named = BTreeSet::new();
         let mut needed = BTreeSet::new();
         for statement in &parts.condition {
@@ -318,7 +318,7 @@ impl Lowering<'_, '_> {
             }
         }
         // One the condition does not name has to be there.
-        self.optional = named.difference(&needed).copied().collect();
+        named.difference(&needed).copied().collect()
     }
 
     /// Whether a rule without `match` has to count, which makes its detections

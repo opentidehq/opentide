@@ -27,6 +27,8 @@ use super::keyed::{names_part, names_parts};
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::lines::assigned;
+#[cfg(verus_keep_ghost)]
+use super::marked::definitions_told;
 use super::named::Named;
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
@@ -733,6 +735,12 @@ impl Lowering<'_, '_> {
             invariant
                 n <= self.inputs@.len(),
                 *self == *old(self),
+                out.filters@.len() == n,
+                out.bound@.len() == n,
+                forall|k: int| 0 <= k < n ==> (#[trigger] out.bound@[k])@.len() == 0,
+                forall|k: int| 0 <= k < n ==> (#[trigger] out.filters@[k])@.len() == 0,
+                out.pairs@.len() == 0,
+                out.wheres@.len() == 0,
             decreases self.inputs@.len() - n,
         ))]
         while n < self.inputs.len() {
@@ -747,6 +755,7 @@ impl Lowering<'_, '_> {
                 n <= parts.events@.len(),
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
+                self.placeholders == old(self).placeholders,
                 pointed(conjuncts@) == all_conjuncts(parts.events@, n as int),
             decreases parts.events@.len() - n,
         ))]
@@ -774,13 +783,14 @@ impl Lowering<'_, '_> {
                 n <= conjuncts@.len(),
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
+                self.placeholders == old(self).placeholders,
             decreases conjuncts@.len() - n,
         ))]
         while n < conjuncts.len() {
             self.tell(conjuncts[n], 0);
             n += 1;
         }
-        proof_decl! { let ghost from = *self; }
+        proof_decl! { let ghost (from, none) = (*self, out); }
         let used = self.definitions(parts, &conjuncts, &mut out);
         proof_decl! { let ghost (mid, had) = (*self, out); }
         proof! {
@@ -792,6 +802,7 @@ impl Lowering<'_, '_> {
         }
         self.sort_lines(&conjuncts, &used, &mut out);
         proof! {
+            assert(defined_from(*old(self), from, mid, conjuncts@, none, had));
             assert(sorted_from(*old(self), mid, *self, parts.events@, conjuncts@, used@, had, out));
         }
         out
@@ -836,7 +847,32 @@ pub(super) open spec fn sorted_from(
 ) -> bool {
     &&& pointed(lines) == all_conjuncts(events, events.len() as int)
     &&& used_told(l, lines, used)
+    &&& exists|from: Lowering, none: Events| #[trigger] defined_from(l, from, mid, lines, none, had)
     &&& is_sorted(mid, is, lines, used, had, r)
+}
+
+/// Whether nothing is there but the lists of each input.
+pub(super) open spec fn is_bare(l: Lowering, none: Events) -> bool {
+    &&& none.filters@.len() == l.inputs@.len() && none.bound@.len() == l.inputs@.len()
+    &&& forall|k: int| 0 <= k < none.filters@.len() ==> (#[trigger] none.filters@[k])@.len() == 0
+    &&& forall|k: int| 0 <= k < none.bound@.len() ==> (#[trigger] none.bound@[k])@.len() == 0
+    &&& none.pairs@.len() == 0 && none.wheres@.len() == 0
+}
+
+/// Whether `had` is what `Lowering::definitions` has made of the lines, in a lowering with the
+/// inputs, the outcomes and the placeholders of `l`, with nothing there before.
+pub(super) open spec fn defined_from(
+    l: Lowering,
+    from: Lowering,
+    mid: Lowering,
+    lines: Seq<&Part>,
+    none: Events,
+    had: Events,
+) -> bool {
+    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.placeholders
+        == l.placeholders
+    &&& is_bare(l, none)
+    &&& definitions_told(from, mid, lines, none, had)
 }
 
 /// Whether `r` is the lines of `events`, sorted.
