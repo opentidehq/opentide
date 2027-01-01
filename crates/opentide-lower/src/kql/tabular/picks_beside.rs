@@ -4,10 +4,8 @@
 //!
 //! Verus: proved in #6100
 
-use crate::kql::grouped::saids_of;
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
-use crate::kql::grouped::what_asks;
+use crate::kql::grouped::{saids_of, what_asks};
 use vstd::prelude::*;
 
 use super::asks::{More, Which, after_of, completed, gives_type, plainly_made, read_by, suits};

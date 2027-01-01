@@ -460,10 +460,6 @@ impl Kql<'_> {
         not(verus_keep_ghost),
         expect(unused_variables, reason = "only the contract reads the stage")
     )]
-    #[expect(
-        clippy::manual_map,
-        reason = "a proof reads no closure that changes what it takes"
-    )]
     pub(super) fn grouped(
         &mut self,
         table: Table,
@@ -523,6 +519,10 @@ impl Kql<'_> {
     #[expect(
         clippy::too_many_lines,
         reason = "one node: its keys, its tests, its aggregates and what it leaves"
+    )]
+    #[expect(
+        clippy::manual_map,
+        reason = "a proof reads no closure that changes what it takes"
     )]
     pub(super) fn gathered(
         &mut self,
@@ -660,7 +660,7 @@ impl Kql<'_> {
                     proof_decl! { let ghost read = of; }
                     let agg = plainly_made(
                         one_asks.which,
-                        &name,
+                        name,
                         ty,
                         of,
                         (one_asks.most, one_asks.stated),
@@ -671,7 +671,7 @@ impl Kql<'_> {
                         more.lists.push(name.clone());
                     }
                     let place = (self.s.place(one_asks.call.at), self.s.via());
-                    if let Some(term) = after_of(one_asks.which, ty, &name, place) {
+                    if let Some(term) = after_of(one_asks.which, ty, name, place) {
                         more.set.push((name.clone(), term));
                     }
                     (agg, gives_type(one_asks.which, ty))
@@ -683,7 +683,7 @@ impl Kql<'_> {
                             self.s.via(),
                         ),
                         one_asks,
-                        &name,
+                        name,
                         value,
                         &table.order,
                     )
