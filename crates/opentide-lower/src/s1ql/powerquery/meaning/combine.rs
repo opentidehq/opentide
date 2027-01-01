@@ -109,8 +109,9 @@ pub open spec fn those_found(
     &&& forall|k: int, l: int|
         0 <= k < l < which.len() ==> #[trigger] which[k] != #[trigger] which[l]
     &&& forall|r: int|
-        0 <= r < sub.rows.len() && !(one(#[trigger] found_in(s, column, counted, sub, r))
-            is Missing) ==> which.contains(r)
+        0 <= r < sub.rows.len() && !(one(
+            #[trigger] found_in(s, column, counted, sub, r),
+        ) is Missing) ==> which.contains(r)
 }
 
 /// Whether a list is what `in` may read of these rows: their values, one each. "A list of one
@@ -156,10 +157,7 @@ pub open spec fn holds_rows(after: Flow, rows: Seq<Record>, which: Seq<int>) -> 
     &&& is_order(which, rows.len())
     &&& after.rows.len() == rows.len()
     &&& forall|i: int|
-        0 <= i < after.rows.len() ==> alike(
-            (#[trigger] after.rows[i]).cols,
-            stored(rows[which[i]]),
-        )
+        0 <= i < after.rows.len() ==> alike((#[trigger] after.rows[i]).cols, stored(rows[which[i]]))
 }
 
 /// `dataset 'name'`, of which the query reads these columns: "a reference to the table as the
@@ -570,8 +568,7 @@ pub open spec fn takes(
 ) -> bool {
     &&& 0 <= j < many
     &&& matches(j)
-    &&& forall|m: int|
-        0 <= m < many && #[trigger] matches(m) && ranged ==> prefix(m) <= prefix(j)
+    &&& forall|m: int| 0 <= m < many && #[trigger] matches(m) && ranged ==> prefix(m) <= prefix(j)
 }
 
 /// Whether the row of this number of the table is the one that a row of the query takes.
