@@ -12,8 +12,11 @@
 //! placeholders in the joined rows.
 //!
 //! One premise is left that speaks of what the plan was made of, by name: [`source_feeds`]. It is
-//! asked of whatever `assemble` may say that the plan was made of, so no choice makes it false. It is
-//! not proved of any source. That the plan of an input of events gives what the world has in the
+//! asked of whatever `assemble` may say that the plan was made of, so a state of the lowering that the
+//! code never had, and that `assemble` still allows, would make it false, and the theorem empty. None
+//! is known: each state that it is asked of reads the text of the lowering that is left, has nothing too large
+//! where that one has nothing, and no column of an input that it lacks (`ruled::lemma_tied_bounded`).
+//! It is not proved of any source, nor shown to be met by one rule. That the plan of an input of events gives what the world has in the
 //! table of the events is proved and not a part of it (`fed::lemma_source_stored`). What is missing
 //! for it is that this table holds the events of the variable, each under the columns that the lowering reads, with the types and the
 //! zero values of the fields, and that the joined rows fit what the pages ask of them. The keys of the
@@ -56,7 +59,7 @@ use super::conditions::lines_covered;
 use super::entire::{all_alone, are_groups_of};
 use super::exists::denies_none;
 use super::fits::{input_grows, result_column, widens};
-use super::group_row::{in_turn, lemma_before_on, lemma_steps_before};
+use super::group_row::{comes_before, in_turn};
 use super::headed::names_stand_apart;
 use super::joins::events_at;
 use super::kept_once::are_kept_ids;
@@ -81,7 +84,7 @@ use super::started::{
 use super::steps::{is_over, is_step, map_members, texts_of};
 use super::stood::{plain_lines, plain_query};
 use super::tail::After;
-use super::tied::lemma_query_made;
+use super::tied::{are_tied, lemma_query_made, lemma_tied_grown};
 use super::totalled::totals_alone;
 use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values, taken_by};
 use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
@@ -204,11 +207,9 @@ proof fn lemma_end_names<'a, 's, 'p>(
     ensures
         names_read(end, query),
 {
-    let n = query.outcome@.len() as int;
     let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
-    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
-    lemma_before_on(made.first, steps.at[n], made.last);
-    assert(widens(made.last, join.l));
+    hide(are_tied);
+    lemma_tied_grown(of, made, query, steps, parts, lines, join);
     assert(end == (Lowering { session: end.session, ..of.l }));
     lemma_names_stay(made.first, end, query);
 }
@@ -241,7 +242,6 @@ proof fn lemma_left<'a, 's, 'p>(
         of.tail.len() == 0,
 {
     let query = ctx.query;
-    let n = query.outcome@.len() as int;
     assert(end == (Lowering { session: end.session, ..of.l }));
     assert(!says_values(of.l, query)) by {
         if says_values(of.l, query) {
@@ -256,9 +256,8 @@ proof fn lemma_left<'a, 's, 'p>(
     assert(is_read(before, query, made.first, read));
     lemma_groups(before, query, made.first, read);
     let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
-    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
-    lemma_before_on(made.first, steps.at[n], made.last);
-    assert(widens(made.last, join.l));
+    hide(are_tied);
+    lemma_tied_grown(of, made, query, steps, parts, lines, join);
     assert(end.inputs == join.l.inputs && end.placeholders == join.l.placeholders);
     assert(reads_as(made.last, end)) by {
         let less = Lowering { session: made.last.session, counts: made.last.counts, ..end };
@@ -608,6 +607,8 @@ pub(super) proof fn lemma_returned_events<'a, 's, 'p>(
         is_ordinary_events_rule(ctx),
         is_new(before),
         are_lines(before, ctx.query.outcome@, false),
+        // The lowering that is left: no number of the query was too large for the module.
+        end.session.large().len() == 0,
         // The plan.
         says_plan(j, p),
         // The world.

@@ -147,7 +147,35 @@ pub(super) open spec fn are_tied(
     &&& made.grouped ==> of.counted.len() == of.counts.len()
     &&& grows(made.last, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
+    &&& of.then.session.source() == of.l.session.source()
     &&& of.then.session.large() == of.l.session.large()
+    // The lowering that the lines were read by is one that `match` was read after.
+    &&& !lines.l.rows
+    &&& grows(lines.l, Lowering { rows: false, ..made.first })
+}
+
+/// How the lowerings that such a query is made of grow: from the one before `outcome` to the one
+/// behind `condition`, and from that to the one of the joins, which the plan is made by.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_tied_grown(
+    of: Whole,
+    made: Made,
+    query: Query,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        are_tied(of, made, query, steps, parts, lines, join),
+    ensures
+        comes_before(made.first, made.last),
+        widens(made.last, join.l),
+        of.l == (Lowering { counts: of.l.counts, ..join.l }),
+{
+    let n = query.outcome@.len() as int;
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    lemma_before_on(made.first, steps.at[n], made.last);
 }
 
 /// A query whose joins are plain is made of its lines.

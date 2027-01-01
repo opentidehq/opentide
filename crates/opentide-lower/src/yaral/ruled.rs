@@ -92,7 +92,7 @@ use super::fed::{
     Fed, feeds, input_right, lemma_source_stored, names_right, own_of_feds, source_right,
     source_stored,
 };
-use super::fits::{grows, has_counted, input_grows, proved_in};
+use super::fits::{grows, has_counted, input_grows, proved_in, widens};
 use super::group_row::{comes_before, in_turn, lemma_before_on, lemma_steps_before};
 use super::grouped::Aim;
 use super::grouping::{adds_bounds, are_keys, are_said, has_bounds};
@@ -2591,6 +2591,83 @@ proof fn lemma_tied_small(
     ensures
         none_too_large(join.l),
 {
+}
+
+/// No state that a premise of the source is asked of is one that somebody could choose: each reads
+/// the text of the lowering that is left, has no number too large where that one has none, and has no
+/// column of an input that it does not have. So nobody can make [`is_fed_so`] false by a lowering
+/// that the code never had.
+pub(super) proof fn lemma_tied_bounded(
+    of: Whole,
+    made: Made,
+    query: Query,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    k: int,
+)
+    requires
+        are_tied(of, made, query, steps, parts, lines, join),
+        // What `whole::is_whole` says of the lowering that is left.
+        of.then == (Lowering { session: of.then.session, ..of.l }),
+        none_too_large(of.then),
+        0 <= k < query.outcome@.len(),
+    ensures
+        lower_than(lines.l, of.then),
+        lower_than(made.first, of.then),
+        lower_than(steps.at[k], of.then),
+        lower_than(steps.mid[k], of.then),
+        lower_than(made.last, of.then),
+        lower_than(join.l, of.then),
+{
+    let n = query.outcome@.len() as int;
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, k, n);
+    lemma_lower(join.l, of.then);
+    lemma_lower_by(made.last, join.l, of.then);
+    lemma_lower_by(steps.at[n], Lowering { defined: steps.at[n].defined, ..made.last }, of.then);
+    lemma_lower_by(steps.at[k], Lowering { defined: steps.at[k].defined, ..steps.at[n] }, of.then);
+    lemma_lower_by(steps.mid[k], Lowering { defined: steps.mid[k].defined, ..steps.at[n] }, of.then);
+    lemma_lower_by(made.first, Lowering { defined: made.first.defined, ..steps.at[n] }, of.then);
+    lemma_lower_by(lines.l, Lowering { rows: false, ..made.first }, of.then);
+}
+
+/// Whether a lowering is of the same text as another that is left, with nothing too large and no
+/// column of an input that the other does not have.
+pub(super) open spec fn lower_than(l: Lowering, end: Lowering) -> bool {
+    &&& l.session.source() == end.session.source()
+    &&& none_too_large(l)
+    &&& l.inputs@.len() == end.inputs@.len()
+    &&& forall|i: int| 0 <= i < l.inputs@.len() ==> input_grows(l.inputs@[i], #[trigger] end.inputs@[i])
+}
+
+/// The one that is left is one, with other counts and other values.
+proof fn lemma_lower(l: Lowering, end: Lowering)
+    requires
+        l.session.source() == end.session.source(),
+        none_too_large(l),
+        l.inputs == end.inputs,
+    ensures
+        lower_than(l, end),
+{
+}
+
+/// So is one that has grown to one.
+proof fn lemma_lower_by(l: Lowering, is: Lowering, end: Lowering)
+    requires
+        widens(l, is),
+        lower_than(is, end),
+    ensures
+        lower_than(l, end),
+{
+    assert forall|i: int| 0 <= i < l.inputs@.len() implies input_grows(
+        l.inputs@[i],
+        #[trigger] end.inputs@[i],
+    ) by {
+        assert(input_grows(l.inputs@[i], is.inputs@[i]));
+        assert(input_grows(is.inputs@[i], end.inputs@[i]));
+    }
 }
 
 /// Such a query has an input.
