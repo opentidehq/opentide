@@ -6,7 +6,8 @@
 //!
 //! Verus: pending #5242
 use opentide_esql::reading::Stats;
-use opentide_semantics::env::{Env, Site, Table, Tuple, is_order};
+use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, is_order, taken};
+use opentide_semantics::meaning::{World, table};
 use opentide_semantics::function::present;
 use opentide_semantics::json::Json;
 use opentide_semantics::keys::{Group, as_keys};
@@ -37,7 +38,10 @@ use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{covers_stats, quiet_keys};
 use super::value::doubled;
 use crate::told::applied::{lemma_staying_dropped, less};
-use crate::told::groups::each::beside::lemma_told_turned;
+use crate::told::groups::each::beside::{is_of_group, lemma_told_turned, lemma_window_each};
+use crate::told::groups::each::read_each;
+use crate::told::gives as term_gives;
+use crate::told::rows::{lemma_map_on, within};
 use crate::told::groups::each::beside::{is_beside, is_of_groups};
 use crate::told::groups::each::is_told;
 use crate::told::groups::each::{is_exactly, pairs_of, read_of};
@@ -1073,6 +1077,159 @@ proof fn lemma_all_kept(of: Seq<int>, has: spec_fn(int) -> bool)
     } else {
         assert(of.filter(has) =~= of);
     }
+}
+
+/// What the written `window` and the `map` above it give: a row for each row that the window
+/// reads, in some order, the row with what the aggregates say of a group of its keys put on
+/// it, and then what the `map` sets of that.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_window_table(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    reads: Seq<Option<spec_fn(Record) -> Value>>,
+    onlys: Seq<Option<spec_fn(Record) -> bool>>,
+    good: spec_fn(Record) -> bool,
+    sets: spec_fn(Record) -> Seq<Value>,
+    made: spec_fn(Record) -> bool,
+) -> (r: (Seq<Group>, Seq<int>, Table))
+    requires
+        p matches means::Plan::Map { input, set, .. } && (forall|here: Scope, k: int|
+            within(here, at) && made(here.row) && 0 <= k < set.len() ==> #[trigger] term_gives(
+                w,
+                set[k].1,
+                here,
+                sets(here.row)[k],
+            )) && (*input matches means::Plan::Window {
+            partition,
+            order,
+            frame,
+            before,
+            after,
+            aggs,
+            ..
+        } && {
+            &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+            &&& frame is All && before is None && after is None
+            &&& taken(w.env, partition.list) is Whole
+            &&& partition.missing matches Some(missing) ==> taken(w.env, missing) is Same
+            &&& forall|here: Scope, k: int|
+                within(here, at.part(0)) && good(here.row) && 0 <= k < partition.terms.len()
+                    ==> #[trigger] term_gives(w, partition.terms[k], here, values(here.row)[k])
+            &&& forall|row: Record| (#[trigger] values(row)).len() == partition.terms.len()
+            &&& read_each(w, aggs, at.part(0), reads, onlys, good)
+            &&& forall|k: int| 0 <= k < aggs.len() ==> is_of_group(#[trigger] aggs[k])
+        }),
+        table(w, *p->Map_input->Window_input, at.part(0).part(0)) matches Ok(rows) && (forall|
+            i: int,
+        |
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row)) && forall|
+            groups: Seq<Group>,
+            i: int,
+            t: Tuple,
+        |
+            #![trigger is_of_groups(w.env, rows, p->Map_input->Window_aggs, reads, onlys, groups, i, t)]
+            is_grouped(rows, keys_by(w.env, p->Map_input->Window_partition, values), groups) && 0
+                <= i < rows.len() && is_of_groups(
+                w.env,
+                rows,
+                p->Map_input->Window_aggs,
+                reads,
+                onlys,
+                groups,
+                i,
+                t,
+            ) ==> made(t.row),
+    ensures
+        table(w, *p->Map_input->Window_input, at.part(0).part(0)) is Ok,
+        table(w, p, at) is Ok,
+        table(w, p, at)->Ok_0.len() == table(
+            w,
+            *p->Map_input->Window_input,
+            at.part(0).part(0),
+        )->Ok_0.len(),
+        is_grouped(
+            table(w, *p->Map_input->Window_input, at.part(0).part(0))->Ok_0,
+            keys_by(w.env, p->Map_input->Window_partition, values),
+            r.0,
+        ),
+        is_order(r.1, table(w, p, at)->Ok_0.len()),
+        r.2.len() == table(w, p, at)->Ok_0.len(),
+        forall|k: int|
+            #![trigger r.2[k]]
+            0 <= k < r.2.len() ==> {
+                &&& is_of_groups(
+                    w.env,
+                    table(w, *p->Map_input->Window_input, at.part(0).part(0))->Ok_0,
+                    p->Map_input->Window_aggs,
+                    reads,
+                    onlys,
+                    r.0,
+                    r.1[k],
+                    r.2[k],
+                )
+                &&& table(w, p, at)->Ok_0[k] == Tuple {
+                    row: set_on(r.2[k].row, p->Map_set, p->Map_keep, p->Map_drop, sets(r.2[k].row)),
+                    ..r.2[k]
+                }
+            },
+{
+    let window = *p->Map_input;
+    let rows = table(w, *window->Window_input, at.part(0).part(0))->Ok_0;
+    lemma_window_each(w, window, at.part(0), values, reads, onlys, good);
+    let out = table(w, window, at.part(0))->Ok_0;
+    let (groups, which) = choose|groups: Seq<Group>, which: Seq<int>|
+        #![trigger
+            is_grouped(rows, keys_by(w.env, window->Window_partition, values), groups),
+            is_order(which, rows.len())]
+        {
+            &&& is_grouped(rows, keys_by(w.env, window->Window_partition, values), groups)
+            &&& is_order(which, rows.len())
+            &&& forall|k: int|
+                0 <= k < rows.len() ==> is_of_groups(
+                    w.env,
+                    rows,
+                    window->Window_aggs,
+                    reads,
+                    onlys,
+                    groups,
+                    #[trigger] which[k],
+                    out[k],
+                )
+        };
+    assert forall|k: int| 0 <= k < out.len() implies made(#[trigger] out[k].row) by {
+        assert(0 <= which[k] < rows.len());
+        assert(is_of_groups(
+            w.env,
+            rows,
+            window->Window_aggs,
+            reads,
+            onlys,
+            groups,
+            which[k],
+            out[k],
+        ));
+    }
+    lemma_map_on(w, p, at, sets, made);
+    let done = table(w, p, at)->Ok_0;
+    assert(done.len() == rows.len());
+    assert forall|k: int| #![trigger out[k]] 0 <= k < out.len() implies is_of_groups(
+        w.env,
+        rows,
+        window->Window_aggs,
+        reads,
+        onlys,
+        groups,
+        which[k],
+        out[k],
+    ) && done[k] == (Tuple {
+        row: set_on(out[k].row, p->Map_set, p->Map_keep, p->Map_drop, sets(out[k].row)),
+        ..out[k]
+    }) by {
+        assert(0 <= which[k] < rows.len());
+    }
+    (groups, which, out)
 }
 
 } // verus!
