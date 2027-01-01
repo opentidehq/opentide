@@ -1,7 +1,8 @@
 //! The rows of the plan of an ordinary rule with a window, from what the lowering is given.
 //!
 //! What is proved ([`lemma_rule_rows`]): for a rule whose event variables are required, whose lines of
-//! `events` are ordinary (`ordinary::ordinary_lines`), with `match .. over` a tumbling or hopping
+//! `events` are ordinary (`ordinary::ordinary_lines`) and whose `condition` counts
+//! nothing (`#e`), with `match .. over` a tumbling or hopping
 //! window and with lines of `outcome` and `condition` of the kinds that are proved, the plan that
 //! `assemble` gives has the rows that the written meaning has: one for each group of its
 //! events for which `condition` is met, and no other, with what `outcome` gives the variables. It
@@ -459,7 +460,8 @@ pub(super) open spec fn groups_all_asked(
         )
 }
 
-/// Whether the rows of a rule of one event fit it, read by the lowering and before `outcome`.
+/// Whether the rows of a rule of one event have what `match` lists, and fit what is asked of the
+/// event with every column that its input has in the end (`aboved::read_below`).
 pub(super) open spec fn one_fits(
     f: Given,
     ctx: Pages,
@@ -483,7 +485,8 @@ pub(super) open spec fn one_fits(
 /// several inputs from what `aboved::rows_read` asks (`aboved::lemma_joined_matches`), of one it is
 /// asked as it is. And whether the
 /// argument of each aggregate can be asked of the events of a row, and what stands above the
-/// `group` of each group. That the aggregates and the keys then read what the pages read of the
+/// `group` of each group, and whether no number of the query is too
+/// large (`none_too_large`). That the aggregates and the keys then read what the pages read of the
 /// events is proved ([`lemma_grouped_totals`], [`lemma_by_keys`]).
 pub(super) open spec fn is_grouped(
     g: Grouped,
@@ -672,7 +675,7 @@ proof fn lemma_grouped_ready(
     hide(in_turn);
 }
 
-/// Of what [`is_grouped`] says, what is asked of the names of a row.
+/// Of what [`is_grouped`] says, that what stands above the `group` can be asked of each group.
 #[verifier::spinoff_prover]
 proof fn lemma_grouped_asked(
     g: Grouped,

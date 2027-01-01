@@ -136,8 +136,9 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 /// lines. Of the aggregates it asks that their arguments can be asked of the events of each joined
 /// row, and that what stands above the `group` can be asked of each group
 /// (`ruled::groups_all_asked`): that the aggregates read what the pages read is proved, and no part
-/// of it.
-/// `ordinary::lemma_lines_ready` proves that last one for lines that compare a plain field with a
+/// of it. It asks too that no number of the query is too large for a module
+/// (`aboved::none_too_large`).
+/// `ordinary::lemma_lines_ready` proves `lines_ready` for lines that compare a plain field with a
 /// literal (no `nocase`, no key), and `or` and `not` of such; for the other kinds of line it is
 /// assumed.
 pub(super) open spec fn source_feeds<'a, 's, 'p>(

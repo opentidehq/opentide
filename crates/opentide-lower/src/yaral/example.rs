@@ -216,12 +216,14 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& !made.first.outcomes.has(ip)
     &&& has_function(made.first, "count"@)
     &&& timed_unsplit(made.first)
-    &&& !says_values(
-        of.l,
-        ctx.query,
+    &&& !says_values(of.l, ctx.query)
+    &&& of.counted.len()
+        == 0
+    // The name of the placeholder is no bound's and has no dot.
+    &&& is_own_name(
+        ip,
     )
     // What is asked of the filters of the zero values of `match`, of the query and of the events.
-    &&& is_own_name(ip)
     &&& zeros_plain(ctx)
     &&& values_plain(ctx)
     &&& values_typed(ctx)
@@ -231,7 +233,6 @@ spec fn is_left_asked<'a, 's, 'p>(
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
     &&& !ctx.base.search
-    &&& of.counted.len() == 0
     &&& !second(ctx.base.env, "yaral:same_event"@)
     &&& forall|v: Text| #[trigger]
         variables(ctx.query).contains(v) ==> !(source_of(ctx, v) is Graph)
