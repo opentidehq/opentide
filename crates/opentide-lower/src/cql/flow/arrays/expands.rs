@@ -113,7 +113,7 @@ pub open spec fn expands_by(
 
 /// The events of the rows of runs are the runs of the events of their rows, and each row
 /// fits where each of each run does.
-proof fn lemma_runs(g: Ground, t: Shape, runs: Seq<Table>)
+pub(in crate::cql) proof fn lemma_runs(g: Ground, t: Shape, runs: Seq<Table>)
     requires
         forall|j: int, i: int|
             0 <= j < runs.len() && 0 <= i < runs[j].len() ==> fit(
@@ -322,6 +322,26 @@ pub(in crate::cql) proof fn lemma_expand_behind(
     let loose = Shape { by: any_order(), ..s };
     lemma_forget(input, names, s, may);
     lemma_expand_flows(j, input, names, loose, t, shuffled(may), does);
+    lemma_spread_behind(j, names, t, may, does, base, named);
+}
+
+/// A flow of the runs of some events, taken and given in any order, is one behind the
+/// stage that says what `base` says.
+pub(in crate::cql) proof fn lemma_spread_behind(
+    j: formal::Json,
+    names: Names,
+    t: Shape,
+    may: spec_fn(Ground, Events) -> bool,
+    does: spec_fn(Ground, Event, Events) -> bool,
+    base: spec_fn(Ground, Events, Events) -> bool,
+    named: spec_fn(Text) -> bool,
+)
+    requires
+        flows(j, names, t, shuffled(behind(shuffled(may), spread_by(does)))),
+        said_of(does, base, named),
+    ensures
+        flows(j, names, t, behind(may, on_named(in_any_order(base), named))),
+{
     let is = shuffled(behind(shuffled(may), spread_by(does)));
     let meant = behind(may, on_named(in_any_order(base), named));
     assert forall|g: Ground, after: Events| #[trigger] is(g, after) implies meant(g, after) by {

@@ -5,7 +5,11 @@
 //! So [`lemma_returned`] asks only of the query ([`is_ordinary_rule`]), of the lowering before, a new
 //! one, of the lowering that `assemble` leaves ([`leaves_right`]), which is no choice of anyone, and
 //! of the plan ([`drops_last`]). Each of those of the lowering that it leaves is what the code is
-//! not proved to do.
+//! not proved to do. Of the events it asks that the fields of the placeholders of `match` have values
+//! of their types (`zeroed::zeros_typed`), for the filters of the zero values, and that no field of
+//! a placeholder is a list and those of two lines of one have values of their types
+//! (`zeroed::values_typed`, with `zeroed::values_plain` of the query), for the columns of the
+//! placeholders in the joined rows.
 //!
 //! One premise is left that speaks of what the plan was made of, by name: [`source_feeds`]. It is
 //! asked of whatever `assemble` may say that the plan was made of, so no choice makes it false. It is
@@ -78,6 +82,7 @@ use super::stood::{plain_lines, plain_query};
 use super::tail::After;
 use super::tied::lemma_query_made;
 use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
+use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use super::{Ctx, Lowering};
 use crate::made::says_plan;
 use crate::told::rows::within;
@@ -102,6 +107,8 @@ pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
     &&& names_plain(ctx.query)
     &&& lists_plain(ctx.query)
     &&& names_apart(ctx.query)
+    &&& zeros_plain(ctx)
+    &&& values_plain(ctx)
     &&& lines_covered(ctx.query.condition@)
     &&& window_of(ctx.query) == Some(asked)
     &&& asked.kind is Tumbling || asked.kind is Hop
@@ -139,10 +146,12 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 /// that has lost a filter of a zero value (`plans::zeros_put`) or that reads another table than that
 /// of the events (`joins::is_source_of`) is not one that `assembled` holds of.
 ///
-/// Not all of it is of the source: it asks `ordinary::lines_ready` (in `ruled::inputs_stored`),
-/// which is of what the lowering reads of the lines. `ordinary::lemma_lines_ready` proves that for
+/// Not all of it is of the source: it asks `fits::comes_from` (in `fed::source_stored`), that the
+/// lowering took the source that the meaning gives a variable, `aboved::own_columns`, that no column
+/// of an input has a name that the lowering gives one of its own, and `ordinary::lines_ready` (in
+/// `ruled::inputs_stored`), which is of what the lowering reads of the lines. `ordinary::lemma_lines_ready` proves that for
 /// lines that compare a plain field with a literal (no `nocase`, no key), and `or` and `not` of
-/// such about one field; for the other kinds of line it is assumed.
+/// such; for the other kinds of line it is assumed.
 pub(super) open spec fn source_feeds<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     end: Lowering<'a, 's>,
@@ -364,6 +373,9 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
         // The world.
         w.env == ctx.base.env,
         source_feeds(before, end, j, ctx, asked, w, at),
+        // The events.
+        zeros_typed(ctx),
+        values_typed(ctx),
     ensures
         names_read(end, ctx.query),
         table(w, p, at) matches Ok(out) ==> exists|l: Lowering<'a, 's>| #[trigger]

@@ -83,7 +83,8 @@ use super::tree::{
 use super::types::Type;
 use super::worded::{
     constants_said, fits_word, is_worded, lemma_is_worded, lemma_slice_named, lemma_word_means,
-    lemma_worded_apart, walks_word, word_named, word_type, word_value,
+    lemma_worded_apart, typed_value, typed_word, walks_typed, walks_word, word_named, word_type,
+    word_value,
 };
 use super::wording::Wording;
 use super::{Held, Kql};
@@ -434,12 +435,11 @@ pub(in crate::kql) open spec fn literal_of(a: Argument, ty: Type) -> bool {
 }
 
 /// Whether a call is `extract` with a literal pattern and number, and a type to give.
-/// Not `dynamic`, for which Kusto reads the text as JSON, nor a name that is not read here:
-/// Kusto takes `LONG` too (#6145).
+/// Not a name that `super::meaning::type_named` does not know.
 pub(in crate::kql) open spec fn asks_type(c: Call) -> bool {
     &&& c.name@ == "extract"@
     &&& c.args@.len() == 4
-    &&& bare_typeof(c.args@[3]) matches Some(to) && to != Type::Dyn && to != Type::Unknown
+    &&& bare_typeof(c.args@[3]) matches Some(to) && to != Type::Unknown
     &&& literal_of(c.args@[0], Type::Str)
     &&& literal_of(c.args@[1], Type::Long) || literal_of(c.args@[1], Type::Int)
 }
@@ -3440,11 +3440,7 @@ pub(in crate::kql) proof fn lemma_a_typed_extract(
         all_values(c.args@),
         asks_type(c),
         bare_typeof(c.args@[3]) == Some(to),
-        walks_word(k, row0, after, row1, Wording::Extract, values_of(c.args@).take(3), inner),
-        inner matches Expressed::Value(t, _) ==> {
-            &&& no_constant(t.formal()) ==> no_constant(term.formal())
-            &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
-        },
+        walks_typed(k, row0, after, row1, values_of(c.args@).take(3), to, inner, term),
     ensures
         walks(k, row0, after, row1, of, Expressed::Value(term, to)),
 {
@@ -3464,13 +3460,13 @@ pub(in crate::kql) proof fn lemma_a_typed_extract(
                 types_said(q, three),
                 constants_said(q, three),
             );
-            let found = word_value(q, Wording::Extract, vs, ts, cs);
+            assert(fits_word(q, typed_word(to), vs, ts, cs));
             if let Expressed::Value(t, _) = inner {
                 lemma_wider_worth_any(
                     w,
                     term,
                     at,
-                    meaning::values::converted(q, found, Type::Str, to),
+                    typed_value(q, to, vs, ts, cs),
                     meaning::value(q, of),
                 );
             }
@@ -3642,17 +3638,12 @@ proof fn lemma_typed_covered(q: Asked, of: Expr, c: Call, to: Type)
         type_of(q, of) == to,
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            meaning::values::converted(
+            typed_value(
                 q,
-                word_value(
-                    q,
-                    Wording::Extract,
-                    values_said(q, values_of(c.args@).take(3)),
-                    types_said(q, values_of(c.args@).take(3)),
-                    constants_said(q, values_of(c.args@).take(3)),
-                ),
-                Type::Str,
                 to,
+                values_said(q, values_of(c.args@).take(3)),
+                types_said(q, values_of(c.args@).take(3)),
+                constants_said(q, values_of(c.args@).take(3)),
             )(f) ==> meaning::value(q, of)(f),
 {
     lemma_extract_apart(q, of, c);
@@ -3680,17 +3671,12 @@ proof fn lemma_typed_means(q: Asked, of: Expr, c: Call, to: Type)
         type_of(q, of) == to,
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            meaning::values::converted(
+            typed_value(
                 q,
-                word_value(
-                    q,
-                    Wording::Extract,
-                    values_said(q, values_of(c.args@).take(3)),
-                    types_said(q, values_of(c.args@).take(3)),
-                    constants_said(q, values_of(c.args@).take(3)),
-                ),
-                Type::Str,
                 to,
+                values_said(q, values_of(c.args@).take(3)),
+                types_said(q, values_of(c.args@).take(3)),
+                constants_said(q, values_of(c.args@).take(3)),
             )(f) ==> meaning::value(q, of)(f),
 {
     let three = values_of(c.args@).take(3);
@@ -3741,12 +3727,8 @@ proof fn lemma_extract_of_a_type(
         meaning::calls::builtin_type(q.rows, "extract"@, types, consts[0], Some(to), q.columns)
             == to,
         forall|f: Fate<Value>| #[trigger]
-            meaning::values::converted(
-                q,
-                word_value(q, Wording::Extract, args.take(3), types.take(3), consts.take(3)),
-                Type::Str,
-                to,
-            )(f) ==> meaning::calls::builtin(q, "extract"@, args, types, consts, written, Some(to))(
+            typed_value(q, to, args.take(3), types.take(3), consts.take(3))(f)
+                ==> meaning::calls::builtin(q, "extract"@, args, types, consts, written, Some(to))(
                 f,
             ),
 {

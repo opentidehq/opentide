@@ -32,16 +32,18 @@ use super::ordinary::{
     made_right, ordinary_lines, own_ask, var_of,
 };
 use super::paired::{spine, vars_of};
+use super::plans::zeros_put;
 use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
-    are_found, asks_each, is_new, joins_some, lemma_joins_plainly, lemma_none_absent, lemma_starts,
-    nothing_later, starts_plainly,
+    are_found, asks_each, is_new, joins_some, keys_said, lemma_joins_plainly, lemma_names_read,
+    lemma_none_absent, lemma_starts, nothing_later, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
     Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, linked_as, says_values,
 };
+use super::zeroed::zero_hold;
 use super::{Ctx, Lowering};
 use crate::told::true_when;
 use opentide_semantics::env::Scope;
@@ -95,6 +97,7 @@ pub(super) open spec fn are_named(lines: Lines, join: Joining, query: Query) -> 
     &&& forall|i: int|
         0 <= i < lines.was.inputs@.len() ==> (#[trigger] join.l.inputs@[i]).var
             == lines.was.inputs@[i].var && join.l.inputs@[i].shown == lines.was.inputs@[i].shown
+            && join.l.inputs@[i].source == lines.was.inputs@[i].source
 }
 
 /// What a query is made of: the theorems' premises that are about the lowering alone. `steps` are
@@ -126,6 +129,10 @@ pub(super) open spec fn are_tied(
     &&& made_right(lines, query)
     &&& finds_inputs(lines.was, query)
     &&& lines.last == join.last
+    &&& zeros_put(made.last, query, lines.now, lines.last)
+    &&& keys_said(made.last, query)
+    &&& !made.last.search
+    &&& made.last.profile == lines.l.profile
     &&& join.l.placeholders == lines.mid.placeholders
     &&& linked_as(join.l, lines.last, made.window, join.chain, join.links)
     &&& spine(of.from, join.links, join.links.len() as int)
@@ -166,6 +173,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
     lemma_starts(before, first, then, query, made.first, read);
+    lemma_names_read(before, first, then, query, made.first, read);
     lemma_none_absent(before, first, then, query, made.first, read);
     assert(proved_in(made.first));
     let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
@@ -179,6 +187,9 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(proved_in(steps.at[n]));
     }
     lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
+    assert(keys_said(made.last, query)) by {
+        assert(made.last.keys == made.first.keys);
+    }
     let parts = choose|parts: Seq<Part>| #[trigger]
         are_conditions(
             steps.at[n],
@@ -193,7 +204,13 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     lemma_events_made(first, then, query, read.events, join.last);
     let lines = choose|m: Lines| #[trigger]
         made_right(m, query) && m.l == then && m.now == read.events && m.last == join.last
-            && m.was.inputs == first.inputs && finds_inputs(m.was, query);
+            && m.was.inputs == first.inputs && m.was.profile == first.profile && finds_inputs(
+            m.was,
+            query,
+        );
+    assert(grows(lines.mid, lines.is));
+    assert(grows(lines.is, lines.l));
+    assert(made.last.profile == lines.l.profile && !made.last.search);
     lemma_same_inputs(lines, query);
     assert(widens(made.last, join.l));
     assert forall|a: int| 0 <= a < join.chain.len() implies (#[trigger] join.chain[a]).0
@@ -211,7 +228,8 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(lines.was.inputs@.len() == lines.was.inputs.len());
         assert forall|i: int| 0 <= i < lines.was.inputs@.len() implies (
         #[trigger] join.l.inputs@[i]).var == lines.was.inputs@[i].var && join.l.inputs@[i].shown
-            == lines.was.inputs@[i].shown by {
+            == lines.was.inputs@[i].shown && join.l.inputs@[i].source
+            == lines.was.inputs@[i].source by {
             assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
             assert(made.last.inputs@[i].shown == made.first.inputs@[i].shown);
             assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
@@ -239,7 +257,7 @@ proof fn lemma_same_inputs(m: Lines, query: Query)
 pub(super) open spec fn fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed) -> Fed {
     let (cols, v) = (cols_of(m, i), var_of(m, i));
     let bound = m.now.bound@[i]@;
-    let (own, other) = (m.now.filters@[i]@.len() as int, f.hold);
+    let own = m.now.filters@[i]@.len() as int;
     Fed {
         names: Seq::new(bound.len(), |k: int| bound[k].0),
         reads: Reads {
@@ -257,7 +275,7 @@ pub(super) open spec fn fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: F
                     0,
                 )
             } else {
-                other(g, b)
+                zero_hold(m, ctx, i, v, g, b)
             },
         ..f
     }
