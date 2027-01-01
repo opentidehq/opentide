@@ -10,26 +10,31 @@
 //! platform's language takes them (`Language`, one module each). The date
 //! is an argument: nothing here reads a clock.
 //!
-//! Verus: out of scope (rule 3): picks the entries of a tenant and hands them to the language's writer
+//! Proved with Verus: which entries apply and that none is dropped, in `chosen` and `whole`.
 
 use indexmap::IndexMap;
 use opentide_core::codes;
 use opentide_core::json::Json;
-use opentide_core::stitched::{Piece, Stitched};
+use opentide_core::stitched::Stitched;
 use opentide_kql::filters;
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Condition, Literal};
 use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
+use vstd::prelude::*;
 
 use crate::validate::exclusions::{let_faults, let_literal};
+pub use chosen::{Status, applies, status};
 pub use reach::{Reach, Row, Unsafe, rule_label};
 pub use unknown::Memo as FieldMemo;
 pub use unknown::offered_fields;
 pub(crate) use unknown::unknown_fields;
+pub use whole::{Written, written_with};
+use whole::{assembled, culprit};
 
 pub mod reach;
 
+mod chosen;
 mod cql;
 mod datadog;
 mod elastic;
@@ -42,9 +47,11 @@ mod s1ql;
 mod sigma;
 mod spl;
 mod unknown;
+mod whole;
 mod yaral;
 
 /// What is wrong with a block's exclusions for one tenant.
+#[verus_verify(external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// `exclusion_invalid`, `exclusion_field`, `exclusion_duplicate`,
@@ -311,55 +318,6 @@ impl Target {
     }
 }
 
-/// What an entry does for a tenant on a date.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// Compiled into the rule.
-    Applied,
-    /// Past its `expires`.
-    Expired,
-    /// `enabled: false`.
-    Disabled,
-}
-
-impl Status {
-    /// As the plan writes it.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Applied => "applied",
-            Self::Expired => "expired",
-            Self::Disabled => "disabled",
-        }
-    }
-}
-
-/// What `entry` does for `tenant` on `date`: `None` when it does not reach the
-/// tenant. With no tenant, an entry that names `tenants` reaches none. The
-/// `expires` day is the last it applies; an `expires` that is no date (which
-/// `validate` refuses) applies to nothing.
-pub fn status(entry: &Exclusion, tenant: Option<&str>, date: jiff::civil::Date) -> Option<Status> {
-    let reaches = entry.tenants.as_ref().is_none_or(|tenants| {
-        tenant.is_some_and(|tenant| tenants.iter().any(|name| name == tenant))
-    });
-    if !reaches {
-        return None;
-    }
-    let current = entry
-        .expires
-        .as_deref()
-        .is_none_or(|expires| exclusion::date(expires).is_some_and(|expires| date <= expires));
-    Some(match (entry.enabled, current) {
-        (false, _) => Status::Disabled,
-        (true, false) => Status::Expired,
-        (true, true) => Status::Applied,
-    })
-}
-
-/// Whether `entry` applies to `tenant` on `date` ([`status`]).
-pub fn applies(entry: &Exclusion, tenant: &str, date: jiff::civil::Date) -> bool {
-    status(entry, Some(tenant), date) == Some(Status::Applied)
-}
-
 /// An entry of `exclusions.toml` that targets one block.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileEntry {
@@ -510,225 +468,6 @@ pub fn compile_with(
     written_with(base, exclusions, shared, target, tenant, date).map(|written| written.query)
 }
 
-/// A query with its exclusions, and whose each part of it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Written {
-    /// The query, as [`compile_with`] gives it.
-    pub query: String,
-    /// The pieces of `query` that are the author's, and those each entry adds, by
-    /// its place in `entries`. What is in no piece joins them.
-    pub pieces: Vec<Piece>,
-    /// The entries that apply, each with its home ([`RULE_SOURCE`] or
-    /// [`WORKSPACE_SOURCE`]) and its name.
-    pub entries: Vec<(&'static str, String)>,
-}
-
-impl Written {
-    /// `base` with no entry.
-    pub fn alone(base: &str) -> Self {
-        let (query, pieces) = Stitched::around(base).query(0, base.len()).done();
-        Self {
-            query,
-            pieces,
-            entries: Vec::new(),
-        }
-    }
-}
-
-/// [`compile_with`], with whose each part of the query is.
-///
-/// # Errors
-///
-/// [`compile_with`]'s.
-pub fn written_with(
-    base: &str,
-    exclusions: &[Exclusion],
-    shared: &[Exclusion],
-    target: &Target,
-    tenant: &str,
-    date: jiff::civil::Date,
-) -> Result<Written, Vec<Finding>> {
-    let twice = in_both(exclusions, shared);
-    if !twice.is_empty() {
-        return Err(twice);
-    }
-    let assembled = assembled(base, exclusions, shared, target, tenant, date);
-    if assembled.faults.is_empty() {
-        Ok(assembled.written)
-    } else {
-        Err(assembled
-            .faults
-            .into_iter()
-            .map(|fault| fault.finding)
-            .collect())
-    }
-}
-
-/// The entries that apply to one tenant, by name: the rule's (each with its
-/// index), then the file's.
-type Applicable<'e> = (Vec<(usize, &'e Exclusion)>, Vec<&'e Exclusion>);
-
-fn applicable<'e>(
-    exclusions: &'e [Exclusion],
-    shared: &'e [Exclusion],
-    tenant: &str,
-    date: jiff::civil::Date,
-) -> Applicable<'e> {
-    let mut own: Vec<(usize, &Exclusion)> = exclusions
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| applies(entry, tenant, date))
-        .collect();
-    own.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
-    let mut file: Vec<&Exclusion> = shared
-        .iter()
-        .filter(|entry| applies(entry, tenant, date))
-        .collect();
-    file.sort_by(|a, b| a.name.cmp(&b.name));
-    (own, file)
-}
-
-/// The text one tenant's entries compile to, faulty or not; empty when the
-/// platform cannot write one of them, so nothing is sent.
-struct Assembled {
-    written: Written,
-    faults: Vec<Fault>,
-}
-
-/// What [`assembled`] says of a block no language writes exclusions for.
-fn uncompiled(target: &Target) -> Assembled {
-    let platform = target.platform.as_str();
-    let why = if let Part::Nothing(kind) = target.part {
-        format!("{kind} of {platform} cannot take exclusions")
-    } else {
-        refusal(platform, None).unwrap_or_default()
-    };
-    Assembled {
-        written: Written::alone(""),
-        faults: vec![Fault {
-            finding: Finding {
-                code: codes::EXCLUSION_UNSUPPORTED,
-                index: None,
-                message: why,
-            },
-            culprit: Culprit::Together,
-            condition: None,
-        }],
-    }
-}
-
-/// [`compile_with`]'s text, kept when something is wrong with it: an editor
-/// shows it beside its findings.
-fn assembled(
-    base: &str,
-    exclusions: &[Exclusion],
-    shared: &[Exclusion],
-    target: &Target,
-    tenant: &str,
-    date: jiff::civil::Date,
-) -> Assembled {
-    let (own, file) = applicable(exclusions, shared, tenant, date);
-    if own.is_empty() && file.is_empty() {
-        return Assembled {
-            written: Written::alone(base),
-            faults: Vec::new(),
-        };
-    }
-    let target = &*target.on(tenant);
-    let platform = target.platform;
-    let Some(language) = Language::of(target) else {
-        return uncompiled(target);
-    };
-    let mut findings = duplicate_names(&own);
-    findings.extend(let_findings(&own));
-    findings.extend(shadowed_lets(base, &own));
-    findings.extend(raw_faults(language, &own));
-    findings.extend(language.reserved(base).map(|message| Finding {
-        code: codes::EXCLUSION_DUPLICATE,
-        index: None,
-        message,
-    }));
-    let lets = lets(&own);
-    let mut faults: Vec<Fault> = findings
-        .into_iter()
-        .map(|finding| Fault {
-            culprit: finding.index.map_or(Culprit::Together, Culprit::Rule),
-            finding,
-            condition: None,
-        })
-        .collect();
-    let applicable = own
-        .into_iter()
-        .map(|(index, entry)| (Some(index), entry))
-        .chain(file.into_iter().map(|entry| (None, entry)));
-    let applicable: Vec<(Option<usize>, &Exclusion)> = applicable.collect();
-    faults.extend(adds_alerts_faults(target, &applicable));
-    let mut terms = Vec::new();
-    let mut unwritten = false;
-    for (index, entry) in applicable {
-        match language.term(entry) {
-            Ok(Some(term)) => {
-                if let Some((code, condition, why)) = language.misplaced(base, entry, &term) {
-                    unwritten = true;
-                    faults.push(Fault {
-                        finding: Finding {
-                            code,
-                            index,
-                            message: format!("exclusion `{}`: {why}", entry.name),
-                        },
-                        culprit: culprit(index, entry),
-                        condition,
-                    });
-                }
-                terms.push((index, entry, term));
-            }
-            Ok(None) => {}
-            Err((condition, refused)) => {
-                unwritten = true;
-                faults.push(Fault {
-                    finding: Finding {
-                        code: refused.code,
-                        index,
-                        message: refused.message(platform, entry),
-                    },
-                    culprit: culprit(index, entry),
-                    condition: Some(condition),
-                });
-            }
-        }
-    }
-    if unwritten {
-        return Assembled {
-            written: Written::alone(""),
-            faults,
-        };
-    }
-    let all: Vec<Term<'_>> = terms.iter().map(|(_, _, term)| term.clone()).collect();
-    let (query, pieces) = language.assemble(base, &lets, &all).done();
-    if faults
-        .iter()
-        .all(|fault| fault.finding.code == codes::EXCLUSION_ADDS_ALERTS)
-        && let Some(error) = language_fault(language, base, &query)
-    {
-        faults.push(attributed(language, base, &lets, &terms, &error));
-    }
-    let entries = terms
-        .iter()
-        .map(|(index, entry, _)| {
-            let home = index.map_or(WORKSPACE_SOURCE, |_| RULE_SOURCE);
-            (home, entry.name.clone())
-        })
-        .collect();
-    Assembled {
-        written: Written {
-            query,
-            pieces,
-            entries,
-        },
-        faults,
-    }
-}
-
 /// `exclusion_adds_alerts` of each applicable entry, by its index in the
 /// rule's list, that could make the rule alert more: it is never deployed.
 fn adds_alerts_faults(target: &Target, entries: &[(Option<usize>, &Exclusion)]) -> Vec<Fault> {
@@ -745,10 +484,6 @@ fn adds_alerts_faults(target: &Target, entries: &[(Option<usize>, &Exclusion)]) 
         })
     };
     entries.iter().filter_map(fault).collect()
-}
-
-fn culprit(index: Option<usize>, entry: &Exclusion) -> Culprit {
-    index.map_or_else(|| Culprit::Workspace(entry.name.clone()), Culprit::Rule)
 }
 
 /// One entry, written for its platform.
@@ -1158,6 +893,7 @@ fn ipv4_only(ranges: &[String]) -> Result<(), Refusal> {
 }
 
 /// Which entry a [`Fault`] is of.
+#[verus_verify(external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Culprit {
     /// An entry of the rule's block, by its index in `exclusions`.
@@ -1169,6 +905,7 @@ pub enum Culprit {
 }
 
 /// A finding and the entry it is of.
+#[verus_verify(external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     /// What is wrong.
@@ -1219,10 +956,13 @@ pub fn variants(
     };
     let mut sets: IndexMap<Shared<'_>, Vec<&String>> = IndexMap::new();
     for tenant in tenants {
-        let (own, file) = applicable(exclusions, shared, tenant, date);
+        let (own, file) = (
+            chosen::chosen(exclusions, tenant, date),
+            chosen::chosen(shared, tenant, date),
+        );
         let key = (
             own.iter().map(|(index, _)| *index).collect(),
-            file.iter().map(|entry| entry.name.clone()).collect(),
+            file.iter().map(|(_, entry)| entry.name.clone()).collect(),
             target.falco.source_on(tenant),
         );
         sets.entry(key).or_default().push(tenant);
@@ -1230,13 +970,16 @@ pub fn variants(
     sets.into_values()
         .map(|members| {
             let tenant = members.first().map_or("", |tenant| tenant.as_str());
-            let (own, file) = applicable(exclusions, shared, tenant, date);
+            let (own, file) = (
+                chosen::chosen(exclusions, tenant, date),
+                chosen::chosen(shared, tenant, date),
+            );
             let entries = own
                 .iter()
                 .map(|(_, entry)| (RULE_SOURCE, (*entry).clone()))
                 .chain(
                     file.iter()
-                        .map(|entry| (WORKSPACE_SOURCE, (*entry).clone())),
+                        .map(|(_, entry)| (WORKSPACE_SOURCE, (*entry).clone())),
                 )
                 .collect();
             let assembled = assembled(base, exclusions, shared, target, tenant, date);
@@ -1255,45 +998,12 @@ pub fn variants(
 }
 
 /// The `source` of an entry written in a rule.
+#[verus_verify]
 pub const RULE_SOURCE: &str = "rule";
 
 /// The `source` of an entry of `exclusions.toml`.
+#[verus_verify]
 pub const WORKSPACE_SOURCE: &str = "workspace";
-
-/// Names a rule's list and the file's entries that target its block share.
-fn in_both(exclusions: &[Exclusion], shared: &[Exclusion]) -> Vec<Finding> {
-    exclusions
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| shared.iter().any(|other| other.name == entry.name))
-        .map(|(index, entry)| Finding {
-            code: codes::EXCLUSION_DUPLICATE,
-            index: Some(index),
-            message: format!(
-                "exclusion `{}`: the name is also an entry of exclusions.toml that targets \
-                 this rule",
-                entry.name
-            ),
-        })
-        .collect()
-}
-
-/// Entries that apply together under one name (`exclusion_duplicate`): the
-/// record of applied exclusions tells them apart by name alone. `applicable`
-/// is in name order.
-fn duplicate_names(applicable: &[(usize, &Exclusion)]) -> Vec<Finding> {
-    applicable
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [(_, first), (index, second)] if first.name == second.name => Some(Finding {
-                code: codes::EXCLUSION_DUPLICATE,
-                index: Some(*index),
-                message: format!("exclusion `{}`: the name is used twice", second.name),
-            }),
-            _ => None,
-        })
-        .collect()
-}
 
 /// The `let` faults of entries that apply together
 /// ([`crate::validate::exclusions::let_faults`]).

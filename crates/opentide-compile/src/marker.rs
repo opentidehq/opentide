@@ -60,6 +60,41 @@ pub fn description_line(uuid: &str) -> String {
     line
 }
 
+/// *text*, trailing white space trimmed, then a line break and the marker line
+/// of the rule called *uuid* (#4228, #4233): the line alone when *text* is
+/// empty, *text* as it is when it already ends with that marker.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r@ == marked(text@, uuid@),
+        shaped(uuid@, false) ==> last_marker(r@) == Some(uuid@),
+)]
+pub fn marked_description(text: &str, uuid: &str) -> String {
+    let text = text.trim_end();
+    if description_marks(text, uuid) {
+        return text.to_owned();
+    }
+    let line = description_line(uuid);
+    if text.is_empty() {
+        proof! {
+            if shaped(uuid@, false) {
+                lemma_marker_read_back(Seq::empty(), uuid@);
+                assert(Seq::<char>::empty() + marker_line(uuid@) =~= marker_line(uuid@));
+            }
+        }
+        return line;
+    }
+    let mut marked = text.to_owned();
+    marked.push('\n');
+    proof! {
+        if shaped(uuid@, false) {
+            lemma_marker_read_back(marked@, uuid@);
+        }
+    }
+    marked.push_str(&line);
+    marked
+}
+
 /// The UUID, as held, of the marker *text* ends with: its last non-empty
 /// line, trimmed, when that line is exactly the prefix and a whole UUID.
 #[must_use]
@@ -674,6 +709,18 @@ pub proof fn lemma_marker_within(t: Seq<char>)
     assert(line.skip(10) =~= t.subrange(a + 10, a + 10 + 36));
 }
 
+/// `text` with the marker line of `uuid` as its last.
+pub open spec fn marked(text: Seq<char>, uuid: Seq<char>) -> Seq<char> {
+    let text = trim_end(text);
+    if last_marker(text) == Some(uuid) {
+        text
+    } else if text.len() == 0 {
+        marker_line(uuid)
+    } else {
+        text.push('\n') + marker_line(uuid)
+    }
+}
+
 /// A text that ends with the marker line of a uuid, on a line of its own, reads
 /// back as that uuid, whatever stands before it.
 pub proof fn lemma_marker_read_back(before: Seq<char>, uuid: Seq<char>)
@@ -706,6 +753,7 @@ pub proof fn lemma_marker_read_back(before: Seq<char>, uuid: Seq<char>)
 mod tests {
     use super::{
         Marked, description_line, description_marks, description_uuid, ids_marked, is_uuid,
+        marked_description,
     };
 
     const U: &str = "abcdef01-0000-4000-8003-00000000005a";
@@ -713,6 +761,42 @@ mod tests {
     #[test]
     fn the_line_is_the_prefix_and_the_uuid() {
         assert_eq!(description_line(U), format!("opentide: {U}"));
+    }
+
+    /// #4233: the marker follows the text after one line break, stands alone
+    /// for an empty text, and is never written twice.
+    #[test]
+    fn a_description_ends_with_one_marker_line() {
+        assert_eq!(
+            marked_description("Finds X.", U),
+            format!("Finds X.\nopentide: {U}")
+        );
+        assert_eq!(marked_description("", U), format!("opentide: {U}"));
+        assert_eq!(marked_description("  \n", U), format!("opentide: {U}"));
+        let marked = format!("Finds X.\nopentide: {U}");
+        assert_eq!(marked_description(&marked, U), marked);
+        assert_eq!(
+            marked_description("Finds X.  \n\n", U),
+            format!("Finds X.\nopentide: {U}")
+        );
+        // #4262: a lone `\r` ends a line, so this one is marked already.
+        let marked = format!("Finds X.\ropentide: {U}");
+        assert_eq!(marked_description(&marked, U), marked);
+        // A mention among words, a longer uuid or another rule's marker is
+        // not this rule's marker.
+        for other in [
+            format!("see opentide: {U}"),
+            format!("opentide: {U}0"),
+            "opentide: 00000000-0000-4000-8003-000000000052".to_owned(),
+            format!("opentide: {U}\nmore"),
+            format!("opentide: {}", U.to_uppercase()),
+        ] {
+            assert_eq!(
+                marked_description(&other, U),
+                format!("{other}\nopentide: {U}"),
+                "{other}"
+            );
+        }
     }
 
     #[test]

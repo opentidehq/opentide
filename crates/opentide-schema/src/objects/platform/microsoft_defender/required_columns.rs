@@ -7,6 +7,8 @@
 //! returns (opentide-connectors); the offline checks of a block against its
 //! query's inferred output (opentide-analysis, #1885) read the same table.
 
+use vstd::prelude::*;
+
 /// The Defender XDR advanced hunting tables a custom detection names, with
 /// their family (`DEFENDER_XDR_TABLES`).
 pub const DEFENDER_XDR_TABLES: [(&str, &str); 33] = [
@@ -67,6 +69,7 @@ const IMPACTED_ASSET_IDENTIFIER_COLUMNS: [&str; 14] = [
 /// each with the fixed lookback it applies, in hours: Microsoft's custom
 /// detection docs, one hour with four, three with 12, 12 with 48, 24 with 30
 /// days. A rule on Microsoft Sentinel data sets its own.
+#[verus_verify]
 pub const DEFENDER_XDR_LOOKBACKS: [(u64, u64); 4] = [(1, 4), (3, 12), (12, 48), (24, 30 * 24)];
 
 /// Whether the KQL query `text` reads a Defender XDR table, as its parse
