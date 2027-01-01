@@ -123,7 +123,7 @@ proof fn lemma_renamed_rows(of: Seq<(Text, Text)>, flow: Flow)
 }
 
 /// What a row has once a column is written or, by a null, taken away.
-proof fn lemma_put_at(row: Record, name: Text, v: Value, s: Text)
+pub(super) proof fn lemma_put_at(row: Record, name: Text, v: Value, s: Text)
     ensures
         value_at(put(row, name, v), s) == if s == name {
             v

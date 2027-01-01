@@ -24,11 +24,11 @@ use vstd::prelude::*;
 use crate::cast::{as_a, count, whole_number};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Duration, Term};
+use crate::form::{Choice, Duration, Predicate, Term, Why};
 use crate::placed::{present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
-use crate::words::{DatePart, Fraction, Kind};
+use crate::words::{DatePart, Depends, Fraction, Kind, Repeats};
 
 use super::expr::Ty;
 use super::given::{Named, field_in};
@@ -53,6 +53,7 @@ use opentide_cql::reading::Call;
 mod dates;
 mod epochs;
 mod made;
+pub(super) mod pattern;
 pub(super) mod shown;
 mod stamps;
 mod weeks;
@@ -137,41 +138,54 @@ pub(super) fn zone_of(written: &str) -> Option<String> {
     crate::zone::is_name(written).then(|| written.to_owned())
 }
 
-/// A pattern of dates and times in the letters of `strftime`, for the few
-/// letters that say the same in both. The vendor guesses a year that is not
-/// written from the time it reads the event, so a pattern without one is not
-/// among them.
-fn strftime(java: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut year = false;
-    let mut rest = java;
-    while let Some(c) = rest.chars().next() {
-        if c == '\'' {
-            let (quoted, after) = rest.get(1..)?.split_once('\'')?;
-            out.push_str(&quoted.replace('%', "%%"));
-            rest = after;
-            continue;
-        }
-        let run = rest.len() - rest.trim_start_matches(c).len();
-        let letter = match (c, run) {
-            ('y', 4) => "%Y",
-            ('M', 2) => "%m",
-            ('d', 2) => "%d",
-            ('H', 2) => "%H",
-            ('m', 2) => "%M",
-            ('s', 2) => "%S",
-            _ if c.is_ascii_alphabetic() || matches!(c, '[' | ']' | '%') => return None,
-            _ => {
-                out.push(c);
-                rest = rest.get(c.len_utf8()..)?;
-                continue;
+/// Where the four digits of `%Y` stand in a text of a format of `strftime`: so many
+/// characters after its start, or so many before its end. `None` where neither is
+/// fixed, and where the year stands twice.
+fn year_at(format: &str) -> Option<YearAt> {
+    let (mut before, mut after) = (Some(0_i64), Some(0_i64));
+    let mut years = 0;
+    let mut letters = format.chars();
+    while let Some(c) = letters.next() {
+        let width = if c == '%' {
+            match letters.next()? {
+                'Y' => {
+                    years += 1;
+                    continue;
+                }
+                '%' => Some(1),
+                'b' => Some(3),
+                // `%3f`, `%6f` and `%9f`.
+                digit @ ('3' | '6' | '9') => {
+                    letters.next()?;
+                    digit.to_digit(10).map(i64::from)
+                }
+                'm' | 'd' | 'H' | 'M' | 'S' => Some(2),
+                // One digit or two: `-d` and the like.
+                '-' => {
+                    letters.next()?;
+                    None
+                }
+                _ => None,
             }
+        } else {
+            Some(1)
         };
-        year |= letter == "%Y";
-        out.push_str(letter);
-        rest = rest.get(run..)?;
+        let side = if years == 0 { &mut before } else { &mut after };
+        *side = side.zip(width).map(|(sum, more)| sum + more);
     }
-    year.then_some(out)
+    if years != 1 {
+        return None;
+    }
+    before.map(YearAt::Start).or(after.map(YearAt::End))
+}
+
+/// See [`year_at`].
+#[derive(Clone, Copy)]
+enum YearAt {
+    /// So many characters after the start.
+    Start(i64),
+    /// So many characters before the end.
+    End(i64),
 }
 
 /// A Java pattern with `MMM` as an expression its texts match, the same in the
@@ -623,12 +637,18 @@ impl Lowerer<'_> {
                 // Without a zone in the text or the call there is no time.
                 let zone = zone_of(&call.literal("timezone")?)?;
                 let zone = zone.as_str();
-                match strftime(&format) {
-                    Some(format) => Term::call("parse_time", vec![value])
-                        .with("format", format.as_str())
-                        .with("zone", zone),
-                    None => self.month_time(&format, value, zone, call.at)?,
+                let (text, format, fits) = if month_pattern(&format).is_some() {
+                    let (text, format, fits) = self.month_text(&format, value, call.at)?;
+                    (text, format, Some(fits))
+                } else {
+                    (value, pattern::translated(&format)?, None)
+                };
+                // A day of no month is no date, and no page says what Java's reader makes of it.
+                let has = |letters: &[&str]| letters.iter().any(|l| format.contains(l));
+                if has(&["%d", "%-d"]) && !has(&["%m", "%-m", "%b", "%B"]) {
+                    return None;
                 }
+                return self.dated_millis(call, cols, text, &format, zone, fits);
             }
         };
         let time = self.at(time, call.at);
@@ -638,16 +658,15 @@ impl Lowerer<'_> {
         Some((millis, Ty::Num))
     }
 
-    /// `parseTimestamp()` with a pattern that has the name of a month, which
-    /// `strftime` reads more loosely than Java: the text is held to the
-    /// pattern first.
-    pub(super) fn month_time(
+    /// The text that a pattern with the name of a month reads, its format of
+    /// `strftime`, and the test that the text is one of the pattern: `strftime` reads
+    /// more loosely than Java.
+    pub(super) fn month_text(
         &mut self,
         java: &str,
         value: Term,
-        zone: &str,
         at: ByteSpan,
-    ) -> Option<Term> {
+    ) -> Option<(Term, String, Predicate)> {
         let (shape, format, doubled) = month_pattern(java)?;
         let text = self.at(Term::call("cast", vec![value]).with("to", "string"), at);
         let fits = self.found(text.again(), &shape, at);
@@ -658,10 +677,86 @@ impl Lowerer<'_> {
             let single = Term::call("replace", vec![read, two, one]).with("case", "exact");
             read = self.at(single, at);
         }
-        let time = Term::call("parse_time", vec![read])
-            .with("format", format.as_str())
-            .with("zone", zone);
-        Some(Term::choose(vec![(fits, self.at(time, at))], None))
+        Some((read, format, fits))
+    }
+
+    /// The milliseconds of the time that a text is in a format of `strftime`, where the
+    /// text passes `fits`.
+    ///
+    /// `parse_time` gives no value for a date outside 64 bits of nanoseconds, as for a
+    /// text that is none of the format, and the first is the vendor's (the meaning's
+    /// `custom_time`). So the text is read again with its year moved by whole spans of
+    /// 400 years, which have the same days, into 1800 to 2199: where only that reads,
+    /// the call is its box. `None` where the year stands at no fixed place.
+    fn dated_millis(
+        &mut self,
+        call: &Call,
+        cols: &Columns,
+        text: Term,
+        format: &str,
+        zone: &str,
+        fits: Option<Predicate>,
+    ) -> Option<(Term, Ty)> {
+        let at = call.at;
+        let year = year_at(format)?;
+        // The text that does not pass is none in either reading of it.
+        let text = match fits {
+            Some(fits) => self.at(Term::choose(vec![(fits, text)], None), at),
+            None => text,
+        };
+        let part = |of: &Self, term: Term, start: Term, count: Option<Term>| {
+            let mut args = vec![term, start];
+            args.extend(count);
+            of.at(Term::call("substring", args).with("unit", "char"), at)
+        };
+        // Where the year starts and where what follows it does.
+        let (start, rest) = match year {
+            YearAt::Start(before) => (self.whole(before, at), self.whole(before + 4, at)),
+            YearAt::End(after) => {
+                let length = Term::call("length", vec![text.again()]).with("unit", "char");
+                let length = self.at(length, at);
+                let start = self.two("subtract", length, self.whole(after + 4, at), at);
+                let four = self.whole(4, at);
+                let rest = self.two("add", start.again(), four, at);
+                (start, rest)
+            }
+        };
+        let four_letters = self.whole(4, at);
+        let digits = part(self, text.again(), start.again(), Some(four_letters));
+        let four = self.found(digits.again(), "^[0-9]{4}$", at);
+        let number = self.at(Term::call("cast", vec![digits]).with("to", "int"), at);
+        // 1800 is 200 more than a whole number of spans.
+        let number = self.two("add", number, self.whole(200, at), at);
+        let spans = Term::call("modulo", vec![number, self.whole(400, at)]);
+        let number = self.at(spans.with("result", "floor"), at);
+        let number = self.two("add", self.whole(1800, at), number, at);
+        let moved = self.at(Term::call("cast", vec![number]).with("to", "string"), at);
+        let zero = self.whole(0, at);
+        let head = part(self, text.again(), zero, Some(start));
+        let tail = part(self, text.again(), rest, None);
+        let moved = self.at(crate::called::concat(vec![head, moved, tail]), at);
+        let parsed = |of: &Self, text: Term| {
+            let time = Term::call("parse_time", vec![text])
+                .with("format", format)
+                .with("zone", zone);
+            of.at(time, at)
+        };
+        let moved = Term::choose(vec![(four, parsed(self, moved))], None);
+        let moved = self.at(moved, at);
+        let time = parsed(self, text);
+        let read = self.at(Predicate::present(time.again()), at);
+        let unread = self.at(Predicate::not(read), at);
+        let other = self.at(Predicate::present(moved), at);
+        let beyond = self.at(Predicate::all(vec![unread, other]), at);
+        let mut of = self.signature_box(call, Why::Unsupported, cols);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        let boxed = self.at(Term::boxed(of), at);
+        let millis = Term::call("cast", vec![time])
+            .with("to", "int")
+            .with("unit", "1ms");
+        let millis = self.at(millis, at);
+        Some((Term::choose(vec![(beyond, boxed)], Some(millis)), Ty::Num))
     }
 }
 

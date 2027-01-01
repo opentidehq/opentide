@@ -288,21 +288,30 @@ spec fn listed_row(names: Seq<Text>, worths: Seq<Worth>) -> Holds {
 }
 
 /// Of no events, what an aggregate of a list may say is shown as it is, or nothing.
-proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, v: Value)
+pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, v: Value)
     requires
-        w is Furthest,
+        !(w is Count),
         read.len() == 0,
         said_by(w)(e, read, v),
     ensures
         v == Value::Missing,
 {
-    let f = w->Furthest_0;
-    assert(super::folds_extreme::says_extreme(f, w->Furthest_1)(e, read, v));
     reveal(Seq::filter);
-    assert(crate::cql::stages::aggregates::numbers_of(read, f) =~= Seq::empty());
-    reveal_with_fuel(opentide_semantics::function::extreme, 1);
-    assert(crate::cql::stages::read::aggregates::plain_in(read, f));
-    assert(opentide_semantics::value::key(v) == opentide_semantics::value::Key::Missing);
+    match w {
+        Worth::Furthest(f, greatest) => {
+            assert(super::folds_extreme::says_extreme(f, greatest)(e, read, v));
+            assert(crate::cql::stages::aggregates::numbers_of(read, f) =~= Seq::empty());
+            reveal_with_fuel(opentide_semantics::function::extreme, 1);
+            assert(crate::cql::stages::read::aggregates::plain_in(read, f));
+            assert(opentide_semantics::value::key(v) == opentide_semantics::value::Key::Missing);
+        },
+        Worth::Mean(f) => {
+            assert(super::folds_mean::says_mean(f)(e, read, v));
+            assert(crate::cql::stages::aggregates::numbers_of(read, f) =~= Seq::empty());
+            assert(crate::cql::stages::read::aggregates::plain_in(read, f));
+        },
+        Worth::Count(_) => {},
+    }
 }
 
 /// What the row of the `group` holds under its columns.

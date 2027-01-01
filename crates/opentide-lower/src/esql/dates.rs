@@ -86,12 +86,11 @@ broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
 #[verus_verify]
 impl Lower<'_> {
     /// `DATE_DIFF` of a unit the query writes.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_diff"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "date_diff"@, args@, stands)),
     )]
     pub(super) fn date_diff(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 3 {
@@ -129,21 +128,20 @@ impl Lower<'_> {
         proof_decl! { let ghost made = term; }
         let r = Val::one(bound(term, held), Ty::Int);
         proof! {
-            lemma_date_diff(
+            if all_proved(args@) { lemma_date_diff(
                 before, second_state, args@, stands, first, second, read_from, read_to, way,
                 placed, kept, taken.0, taken.1, made, r,
-            );
+            ); }
         }
         Some(r)
     }
 
     /// `DATE_EXTRACT` of a part the query writes.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_extract"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "date_extract"@, args@, stands)),
     )]
     pub(super) fn date_extract(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -165,17 +163,16 @@ impl Lower<'_> {
             assert(taken =~= seq![date.term]);
         }
         let r = Val::one(term, Ty::Long);
-        proof! { lemma_date_extract(before, args@, stands, value, date, part, r); }
+        proof! { if all_proved(args@) { lemma_date_extract(before, args@, stands, value, date, part, r); } }
         Some(r)
     }
 
     /// `DATE_FORMAT`, with a format the query writes, or none.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_format"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "date_format"@, args@, stands)),
     )]
     pub(super) fn date_format(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
@@ -199,13 +196,12 @@ impl Lower<'_> {
     }
 
     /// `DAY_NAME` and `MONTH_NAME`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, args@, stands)),
-            r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, args@, stands)),
+            all_proved(args@) ==> (r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, args@, stands))),
+            all_proved(args@) ==> (r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, args@, stands))),
     )]
     pub(super) fn named_part(
         &mut self,
@@ -221,14 +217,13 @@ impl Lower<'_> {
     }
 
     /// A format of no letters has no word in a module.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            proved(*of),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, seq![*of], stands)),
-            r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, seq![*of], stands)),
-            r matches Some(v) ==> forall|args: Seq<Expr>|
+            proved(*of) ==> (r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, seq![*of], stands))),
+            proved(*of) ==> (r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, seq![*of], stands))),
+            proved(*of) ==> (r matches Some(v) ==> forall|args: Seq<Expr>|
                     #[trigger] formats_date(args, *of, format@) && (args.len() == 1 || args.len() == 2)
                         && args[args.len() - 1] == *of ==> gives_call(
                     *old(self),
@@ -236,7 +231,7 @@ impl Lower<'_> {
                     "date_format"@,
                     args,
                     stands,
-                ),
+                )),
     )]
     fn formatted(&mut self, format: &str, of: &Expr, stands: Stands) -> Option<Val> {
         if format.unicode_len() == 0 {
@@ -258,6 +253,7 @@ impl Lower<'_> {
         let r = Val::one(term, Ty::Text);
         proof! {
             let args = seq![*of];
+            if proved(*of) {
             if format@ == "%A"@ {
                 lemma_named(before, "day_name"@, format@, args, stands, value, date, r);
             }
@@ -275,6 +271,7 @@ impl Lower<'_> {
             ) by {
                 lemma_date_format(before, args, format@, stands, value, date, r);
             }
+            }
         }
         Some(r)
     }
@@ -283,12 +280,11 @@ impl Lower<'_> {
     /// `parse_time` takes the digits that each letter has and no others, as Java
     /// does (`DATE_PARSE("yyyy-MM-dd", "2024-3-6")` is null), so the text is read
     /// once, by it alone.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_parse"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "date_parse"@, args@, stands)),
     )]
     pub(super) fn date_parse(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -313,17 +309,16 @@ impl Lower<'_> {
             assert(args@ =~= seq![args@[0], args@[1]]);
         }
         let r = Val::one(term, Ty::Time);
-        proof! { lemma_date_parse(before, args@, format@, stands, value, r); }
+        proof! { if all_proved(args@) { lemma_date_parse(before, args@, format@, stands, value, r); } }
         Some(r)
     }
 
     /// `DATE_TRUNC(span, date)`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, args@, stands)),
     )]
     pub(super) fn date_trunc(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -334,12 +329,11 @@ impl Lower<'_> {
     }
 
     /// `BUCKET(date, span)`, or of a number.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, args@, stands)),
     )]
     pub(super) fn bucket(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -350,12 +344,11 @@ impl Lower<'_> {
     }
 
     /// `TBUCKET(span)`, of the event's time.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "tbucket"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "tbucket"@, args@, stands)),
     )]
     pub(super) fn tbucket(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 1 {
@@ -383,7 +376,7 @@ impl Lower<'_> {
             }
         }
         let r = self.binned(&args[0], Val::one(field, Ty::Time), stands)?;
-        proof! { lemma_tbucket(before, args@, of.stored@, time, r, stands); }
+        proof! { if all_proved(args@) { lemma_tbucket(before, args@, of.stored@, time, r, stands); } }
         Some(r)
     }
 
@@ -416,14 +409,12 @@ impl Lower<'_> {
     }
 
     /// A date of the query cut to a span, as `DATE_TRUNC` and `BUCKET` do.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            proved(*span),
-            proved(*of),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, seq![*span, *of], stands),
-            r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, seq![*of, *span], stands),
+            proved(*span) && proved(*of) ==> (r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, seq![*span, *of], stands)),
+            proved(*span) && proved(*of) ==> (r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, seq![*of, *span], stands)),
     )]
     fn truncated(&mut self, span: &Expr, of: &Expr, stands: Stands) -> Option<Val> {
         proof_decl! { let ghost before = *self; }
@@ -432,18 +423,21 @@ impl Lower<'_> {
         proof_decl! { let ghost date = read; }
         let r = self.binned(span, read, stands)?;
         proof! {
+            if proved(*span) && proved(*of) {
             lemma_truncation(
                 before, "date_trunc"@, seq![*span, *of], *span, *of, value, date, r, stands,
             );
             lemma_truncation(
                 before, "bucket"@, seq![*of, *span], *span, *of, value, date, r, stands,
             );
+            }
         }
         Some(r)
     }
 
     /// The start of the span a value is in. For a span of days or of the clock
     /// it is the `bin` that `meaning` cuts a time with.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),

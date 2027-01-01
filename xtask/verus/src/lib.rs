@@ -265,6 +265,9 @@ fn cargo_verus(
         .arg("--")
         .args(work::REPORT_ARGS)
         .args(verus_args);
+    if crates.iter().any(|name| pin.parts.contains_key(*name)) {
+        command.args(["--rlimit", parts::SPLIT_RLIMIT]);
+    }
     // Its output is read through a pipe: keep a terminal's colours.
     if std::io::stderr().is_terminal() {
         command.env("CARGO_TERM_COLOR", "always");

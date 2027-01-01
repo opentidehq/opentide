@@ -19,16 +19,14 @@
 //! become: [`lemma_moving_start`] is the `map` of `$case`, [`lemma_moving_step`] the `map` of
 //! one assignment, and [`lemma_moving_done`] gives what [`lemma_moved_flows`] asks.
 //!
-//! What is left of the general form, for the lowering itself (`branch.rs`, `one_reading`):
+//! `chosen.rs` is the verified step that uses these. What is left of the general form, for
+//! the lowering itself (`branch.rs`):
 //!
-//! 1. The verified form of `one_reading`: the filter's flow, `flow/turns.rs` through each
-//!    `map` with the lemmas above, and the columns of the flow it leaves. A term's value
-//!    has to be one that a field holds, which the contracts of the values say.
-//! 2. A branch with no filter of its own that assigns, as every branch of `match` that has
+//! 1. A branch with no filter of its own that assigns, as every branch of `match` that has
 //!    only a guard: its first value is read of exactly the event of the statement, which
 //!    needs that a column holding what the field held changes no field under either layout.
-//! 3. Named groups, which `one_reading` writes as one `map` before the assignments.
-//! 4. Branches where a filter follows an assignment: the second way of `branch.rs`.
+//! 2. Named groups, which `one_reading` writes as one `map` before the assignments.
+//! 3. Branches where a filter follows an assignment: the second way of `branch.rs`.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -458,7 +456,7 @@ pub(super) open spec fn first_move(of: Seq<Moves>, q: Asked, k: int) -> int
 }
 
 /// The first branch whose filters hold is one, and none before it holds.
-proof fn lemma_first_move(of: Seq<Moves>, q: Asked, k: int)
+pub(super) proof fn lemma_first_move(of: Seq<Moves>, q: Asked, k: int)
     requires
         0 <= k <= of.len(),
     ensures
@@ -866,7 +864,7 @@ pub(super) open spec fn moving(
 }
 
 /// `$case` is the module's own, and no column of the event.
-proof fn lemma_case_column()
+pub(super) proof fn lemma_case_column()
     ensures
         own("$case"@),
         !of_the_event("$case"@),

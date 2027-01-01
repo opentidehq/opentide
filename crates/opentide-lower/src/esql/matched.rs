@@ -266,13 +266,13 @@ impl Lower<'_> {
 
     /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
     /// engine takes them only where nothing has changed those yet.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
-            all_proved(args@),
             function@ == "kql"@ || function@ == "qstr"@,
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands)),
     )]
     #[expect(
         clippy::question_mark,

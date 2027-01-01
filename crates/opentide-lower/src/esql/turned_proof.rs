@@ -10,11 +10,12 @@
 //! [`lemma_gives_sorted`]: a plan that writes such columns in each row gives what the
 //! `SORT` gives, whatever order its input had.
 //!
-//! `Lower::sort` is not proved to write such columns yet. Where only the engine knows the
-//! order of a key's type (a version, a column whose type only the mapping says) it asks
-//! the box that `sort_value` asks, of the whole value and the direction. Of an address
-//! that may be a list it asks it too, where `sort_value` says the value itself:
-//! [`pair_keyed`] is what the engine's answers have to keep there.
+//! `Lower::sort` is proved to write such columns (`esql/sorting_proof.rs`,
+//! `esql/sorts_proof.rs`). Where only the engine knows the order of a key's type (a
+//! version, a column whose type only the mapping says) it asks the box that `sort_value`
+//! asks, of the whole value and the direction. Of an address that may be a list it asks it
+//! too, where `sort_value` says the value itself: `sorting_proof::orders_addresses` is what
+//! the engine's answers have to keep there.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::Key as SortKey;
@@ -237,13 +238,24 @@ pub(super) open spec fn sort_step(t: Told, of: Seq<SortKey>) -> spec_fn(Flow, Fl
 pub(super) open spec fn row_keyed(
     t: Told,
     cols: Columns,
+    good: spec_fn(Record) -> bool,
     made: spec_fn(Record) -> Record,
     row: Record,
 ) -> bool {
-    tidy_row(cols, row) ==> {
+    good(row) ==> {
+        &&& tidy_row(cols, made(row))
         &&& unsorted(made(row)) == unsorted(row)
         &&& singles_hold(asked(t, cols, row)) ==> singles_hold(asked(t, cols, made(row)))
     }
+}
+
+/// Whether each row that a plan, written as `j`, gives wherever it is read is good.
+#[verifier::opaque]
+pub(super) open spec fn rows_good(j: Json, h: How, good: spec_fn(Record) -> bool) -> bool {
+    forall|p: means::Plan, w: World, at: Scope|
+        #![trigger table(w, p, at)]
+        says_plan(j, p) && is_read(h, w) ==> (table(w, p, at) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good((#[trigger] rows[i]).row))
 }
 
 /// Whether two rows compare by the keys that a plan writes as the `SORT` compares them.
@@ -252,11 +264,12 @@ pub(super) open spec fn pair_keyed(
     cols: Columns,
     of: Seq<SortKey>,
     by: Turns,
+    good: spec_fn(Record) -> bool,
     made: spec_fn(Record) -> Record,
     a: Record,
     b: Record,
 ) -> bool {
-    tidy_row(cols, a) && tidy_row(cols, b) ==> turns_as(t, cols, of, by, made(a), made(b))
+    good(a) && good(b) ==> turns_as(t, cols, of, by, made(a), made(b))
 }
 
 /// The same rows in an order that `old` allows and in one that `by` allows are a `SORT` of
@@ -320,12 +333,58 @@ proof fn lemma_sorts_again(
     assert(picks(before, after, places));
 }
 
+/// What such a plan gives is tidy.
+proof fn lemma_tidy_sorted(
+    input: Json,
+    node: Json,
+    good: spec_fn(Record) -> bool,
+    made: spec_fn(Record) -> Record,
+    h: How,
+    cols: Columns,
+)
+    requires
+        tidy(input, h, cols),
+        rows_good(input, h, good),
+        remakes(input, node, h, made),
+        forall|row: Record| #[trigger] row_keyed(h.t, cols, good, made, row),
+    ensures
+        tidy(node, h, cols),
+{
+    reveal(tidy);
+    reveal(remakes);
+    reveal(rows_good);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger table(w, p, at)]
+        says_plan(node, p) && is_read(h, w) implies (table(w, p, at) matches Ok(out) ==> forall|
+        i: int,
+    |
+        0 <= i < out.len() ==> tidy_row(cols, (#[trigger] out[i]).row)) by {
+        assert(is_remade(p, w, at, input, made));
+        let (q, there) = choose|q: means::Plan, there: Scope|
+            says_plan(input, q) && table(w, p, at) == match #[trigger] table(w, q, there) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok(rows.map_values(remade_tuple(made))),
+            };
+        if let Ok(rows) = table(w, q, there) {
+            let out = rows.map_values(remade_tuple(made));
+            assert forall|i: int| 0 <= i < out.len() implies tidy_row(
+                cols,
+                (#[trigger] out[i]).row,
+            ) by {
+                assert(good(rows[i].row));
+                assert(row_keyed(h.t, cols, good, made, rows[i].row));
+            }
+        }
+    }
+}
+
 /// A plan that writes, in each row of its input, columns that compare as the keys of a
 /// `SORT` say gives what the `SORT` gives. The order of the input before it is lost.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_gives_sorted(
     input: Json,
     node: Json,
+    good: spec_fn(Record) -> bool,
     made: spec_fn(Record) -> Record,
     h: How,
     cols: Columns,
@@ -338,17 +397,21 @@ pub(super) proof fn lemma_gives_sorted(
     requires
         gives(input, h, cols, series, turned(old, may)),
         tidy(input, h, cols),
+        rows_good(input, h, good),
         remakes(input, node, h, made),
-        forall|row: Record| #[trigger] row_keyed(h.t, cols, made, row),
-        forall|a: Record, b: Record| #[trigger] pair_keyed(h.t, cols, of, by, made, a, b),
+        forall|row: Record| #[trigger] row_keyed(h.t, cols, good, made, row),
+        forall|a: Record, b: Record| #[trigger] pair_keyed(h.t, cols, of, by, good, made, a, b),
     ensures
         gives(node, h, cols, series, turned(by, then(may, sort_step(h.t, of)))),
+        tidy(node, h, cols),
 {
     hide(rows_order);
     hide(stands);
+    lemma_tidy_sorted(input, node, good, made, h, cols);
     reveal(gives);
     reveal(tidy);
     reveal(remakes);
+    reveal(rows_good);
     let next = then(may, sort_step(h.t, of));
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(node, p) && is_read(h, w) implies #[trigger] gives_so(
@@ -372,17 +435,17 @@ pub(super) proof fn lemma_gives_sorted(
         assert forall|i: int| 0 <= i < rows.len() implies {
             &&& (#[trigger] out[i]).row == made(rows[i].row)
             &&& out[i].behind == rows[i].behind
-            &&& tidy_row(cols, rows[i].row)
+            &&& good(rows[i].row)
             &&& unsorted(out[i].row) == unsorted(rows[i].row)
         } by {
-            assert(tidy_row(cols, rows[i].row));
-            assert(row_keyed(h.t, cols, made, rows[i].row));
+            assert(good(rows[i].row));
+            assert(row_keyed(h.t, cols, good, made, rows[i].row));
         }
         assert forall|k: int| 0 <= k < out.len() implies singles_hold(
             asked(h.t, cols, (#[trigger] out[k]).row),
         ) by {
             assert(singles_hold(asked(h.t, cols, rows[k].row)));
-            assert(row_keyed(h.t, cols, made, rows[k].row));
+            assert(row_keyed(h.t, cols, good, made, rows[k].row));
         }
         assert forall|i: int, j: int| 0 <= i < out.len() && 0 <= j < out.len() implies turns_as(
             h.t,
@@ -392,7 +455,7 @@ pub(super) proof fn lemma_gives_sorted(
             (#[trigger] out[i]).row,
             (#[trigger] out[j]).row,
         ) by {
-            assert(pair_keyed(h.t, cols, of, by, made, rows[i].row, rows[j].row));
+            assert(pair_keyed(h.t, cols, of, by, good, made, rows[i].row, rows[j].row));
         }
         assert forall|found: Seq<int>| #[trigger] allowed(by, out, found) implies next(
             Flow { rows: in_turn(out, found), ..Flow { cols, rows: out, series } },
