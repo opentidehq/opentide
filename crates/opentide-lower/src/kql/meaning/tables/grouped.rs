@@ -25,7 +25,9 @@ use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::super::values::{anything, either};
 #[cfg(verus_keep_ghost)]
-use super::super::{Asked, Tabled, constant, found, kept_as, test, type_of, value};
+use super::super::{
+    Asked, Members, Tabled, constant, found, kept_as, own_function, test, type_of, value,
+};
 #[cfg(verus_keep_ghost)]
 use super::named::{
     apart, argument_name, column_n, first_names, free_number, last_number, name_by, untyped,
@@ -66,6 +68,11 @@ verus! {
 #[verifier::opaque]
 pub(in crate::kql) open spec fn is_aggregate(name: Text) -> bool {
     one_valued(name) || several_valued(name) || boxed_aggregate(name)
+}
+
+/// Whether an expression is an aggregate's call with nothing around it.
+pub(in crate::kql) open spec fn is_bare(e: Expr) -> bool {
+    e.says matches Says::Call(c) && own_function(c) is None && is_aggregate(c.name@)
 }
 
 /// The aggregates that give one value, which this module says.
@@ -116,7 +123,7 @@ pub(in crate::kql) open spec fn values_at(
     decreases e, 0nat, 0nat,
 {
     match (q.group, e.says) {
-        (Some(rows), Says::Call(c)) => {
+        (Some(Members { of: rows, .. }), Says::Call(c)) => {
             &&& fates.len() == rows.len()
             &&& 0 <= k < c.args@.len()
             &&& forall|i: int|
@@ -138,7 +145,7 @@ pub(in crate::kql) open spec fn tests_at(q: Asked, e: Expr, k: int, fates: Seq<F
     decreases e, 0nat, 0nat,
 {
     match (q.group, e.says) {
-        (Some(rows), Says::Call(c)) => {
+        (Some(Members { of: rows, .. }), Says::Call(c)) => {
             &&& fates.len() == rows.len()
             &&& 0 <= k < c.args@.len()
             &&& forall|i: int|
@@ -532,7 +539,7 @@ pub(in crate::kql) open spec fn aggregate(q: Asked, e: Expr) -> Comes
     decreases e, 0nat, 2nat, 1nat,
 {
     match (q.group, e.says) {
-        (Some(rows), Says::Call(c)) => {
+        (Some(Members { of: rows, .. }), Says::Call(c)) => {
             let name = c.name@;
             let args = c.args@.len();
             let n = rows.len();
@@ -570,6 +577,24 @@ pub(in crate::kql) open spec fn aggregate(q: Asked, e: Expr) -> Comes
         },
         // An aggregate outside `summarize`: Kusto refuses it.
         _ => anything(),
+    }
+}
+
+/// The same where the engine picks the order of the rows for each aggregate.
+pub(in crate::kql) open spec fn in_any_turn(q: Asked, e: Expr) -> Comes
+    decreases e, 0nat, 2nat, 2nat,
+{
+    match q.group {
+        Some(Members { of: rows, .. }) => |f: Fate<Value>|
+            exists|order: Seq<int>| #[trigger]
+                is_order(order, rows.len()) && aggregate(
+                    Asked {
+                        group: Some(Members { of: in_order_of(rows, order), free: false }),
+                        ..q
+                    },
+                    e,
+                )(f),
+        None => anything(),
     }
 }
 
@@ -989,7 +1014,7 @@ pub(in crate::kql) open spec fn several_of(
     decreases e, 0nat, 2nat,
 {
     match (q.group, e.says) {
-        (Some(rows), Says::Call(c)) => {
+        (Some(Members { of: rows, .. }), Says::Call(c)) => {
             let name = c.name@;
             let gets = gets_of(t, keys, c, c.args@.len());
             if name == "percentiles"@ {
@@ -1303,7 +1328,17 @@ pub(in crate::kql) open spec fn is_grouping(
 
 /// What a group is asked of.
 pub(in crate::kql) open spec fn of_group(q: Asked, t: Tabled, rows: Seq<Record>) -> Asked {
-    Asked { group: Some(rows), ..on_row(q, t, Seq::empty()) }
+    Asked { group: Some(Members { of: rows, free: false }), ..on_row(q, t, Seq::empty()) }
+}
+
+/// What an expression around aggregates is asked of, at some row.
+pub(in crate::kql) open spec fn of_members(
+    q: Asked,
+    t: Tabled,
+    rows: Seq<Record>,
+    r: Record,
+) -> Asked {
+    Asked { group: Some(Members { of: rows, free: any_order(t) }), ..on_row(q, t, r) }
 }
 
 /// The one column of an aggregate: an outcome of its value.
@@ -1335,6 +1370,16 @@ pub(in crate::kql) open spec fn in_some_order(
             )(f)
 }
 
+/// What an expression around aggregates may give a group: each aggregate in it reads the rows
+/// in an order as in [`in_some_order`], and the rest of it is asked at some row. Kusto refuses
+/// a name outside an aggregate, a key's too, so the row says nothing.
+pub(in crate::kql) open spec fn around(q: Asked, t: Tabled, rows: Seq<Record>, e: Expr) -> Comes
+    decreases e, 3nat, 0nat,
+{
+    |f: Fate<Value>|
+        exists|r: Record| value(#[trigger] of_members(q, t, rows, r), e)(f)
+}
+
 /// Whether `vs` are what the aggregate with this number gives a group: the
 /// values of the columns it gives.
 pub(in crate::kql) open spec fn aggregate_at(
@@ -1352,13 +1397,17 @@ pub(in crate::kql) open spec fn aggregate_at(
         Does::Summarize(aggs, _) => 0 <= k < aggs@.len() && match aggs@[k].gives {
             Gives::Named(_, Some(e)) => if gives_several(e) {
                 several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs)
-            } else {
+            } else if is_bare(e) {
                 one_of(in_some_order(q, t, rows, e), vs)
+            } else {
+                one_of(around(q, t, rows, e), vs)
             },
             Gives::Unnamed(e) => if gives_several(e) {
                 several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs)
-            } else {
+            } else if is_bare(e) {
                 one_of(in_some_order(q, t, rows, e), vs)
+            } else {
+                one_of(around(q, t, rows, e), vs)
             },
             Gives::Several(_, Some(e)) => several_of(
                 of_group(q, t, rows),
@@ -1631,10 +1680,12 @@ pub(in crate::kql) open spec fn types_given(q: Asked, t: Tabled, keys: Seq<Item>
     match e.says {
         Says::Call(c) => if gives_several(e) {
             several_types(t, keys, c)
-        } else {
+        } else if is_bare(e) {
             seq![aggregate_type(c.name@, first_type(of_group(q, t, Seq::empty()), e))]
+        } else {
+            seq![type_of(of_group(q, t, Seq::empty()), e)]
         },
-        _ => seq![Type::Unknown],
+        _ => seq![type_of(of_group(q, t, Seq::empty()), e)],
     }
 }
 
