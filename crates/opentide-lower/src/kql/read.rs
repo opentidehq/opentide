@@ -29,6 +29,7 @@ use crate::session::{Refused, Session};
 const DEEPEST_TREE: usize = 600;
 
 /// Reads a query, and tells a session of its connectives and stages.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 pub(super) fn query(
     session: &mut Session<'_>,
     source: &str,
@@ -431,6 +432,7 @@ impl Reader<'_> {
         one
     }
 
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn let_statement(&mut self, of: &ast::LetStatement) -> Option<Rc<tree::Let>> {
         let (name, value) = (of.name()?, of.value()?);
         let outer = self.reach.clone();

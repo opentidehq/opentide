@@ -366,7 +366,7 @@ impl Copies {
 }
 
 /// Whether the set has this name.
-// unproved(pending #5243): a `BTreeSet<String>` has no view by its texts
+// A `BTreeSet<String>` has no view by its texts.
 #[verus_verify(external_body)]
 fn holds(of: &BTreeSet<String>, name: &str) -> bool {
     of.contains(name)
