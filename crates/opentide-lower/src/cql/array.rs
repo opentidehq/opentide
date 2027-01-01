@@ -273,10 +273,20 @@ impl Lowerer<'_> {
         let json = (!flow.cols.open.is_empty()).then(|| json_objects(field));
         let (pieces, split) = if let Some(json) = &json {
             self.read_by_name(json, &flow.cols);
-            let objects = there(self, of(self, json));
-            let cases = vec![(objects.again(), of(self, json)), (plain.again(), list)];
-            let pieces = Term::choose(cases, None);
-            (pieces, [objects, plain])
+            let size = self.at(Term::call("size", vec![of(self, json)]), at);
+            let objects = self.holds(size, Op::Gt, self.whole(0, at), at);
+            // What the event itself has more than are read is not in the module.
+            let longer = there(self, element(self, 0));
+            let unsaid = Term::any(&self.profile.unknown("split_longer"));
+            let cases = vec![
+                (objects.again(), of(self, json)),
+                (plain, list),
+                (longer.again(), self.at(unsaid, at)),
+            ];
+            // No list is an empty one: whether the event stays is `split_empty`.
+            let none = self.at(Term::call("list", Vec::new()), at);
+            let pieces = Term::choose(cases, Some(none));
+            (pieces, [objects, longer])
         } else {
             let asked = self.boxed_term(at, "split", Why::Unsupported, &flow.cols);
             let size = self.at(Term::call("size", vec![asked.again()]), at);

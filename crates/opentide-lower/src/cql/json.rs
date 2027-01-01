@@ -119,7 +119,7 @@ impl Lowerer<'_> {
         for column in arrays {
             let array = array::objects_of(&column).and_then(|name| name.strip_prefix(&prefix));
             let paths = array.map(paths).unwrap_or_default();
-            let objects = self.objects_at(&column, &paths, at);
+            let objects = self.objects_at(&column, &paths, (&null, no_empty), at);
             set.push((column, objects));
         }
         if !set.is_empty() {
@@ -275,7 +275,13 @@ impl Lowerer<'_> {
     /// A list as long as the array at one of the paths, where the fields of its elements do not say how many
     /// it has: an element is an object or an array, or there are more than are read. What
     /// an earlier `parseJson()` gave stands where this object has no such name.
-    fn objects_at(&self, column: &str, paths: &[Vec<Key>], at: ByteSpan) -> Term {
+    fn objects_at(
+        &self,
+        column: &str,
+        paths: &[Vec<Key>],
+        how: (&Null, bool),
+        at: ByteSpan,
+    ) -> Term {
         let none = || self.at(Term::constant(Constant::Missing), at);
         let mut cases = Vec::new();
         for path in paths {
@@ -301,15 +307,50 @@ impl Lowerer<'_> {
             ]);
             let array = self.is_array(value(), at);
             let all = Predicate::all(vec![array, self.at(told, at)]);
-            let place = self.at(Term::constant(Constant::Bool(true)), at);
-            let places = Term::call("list_map", vec![value()])
-                .with("as", "item")
-                .with("do", place);
-            cases.push((self.at(all, at), self.at(places, at)));
+            let places = self.places(value(), how, at);
+            cases.push((self.at(all, at), places));
             cases.push((self.at(Predicate::present(value()), at), none()));
         }
         let old = self.at(Term::field(column, None), at);
+        // A name without the prefix is none of this object's.
+        if cases.is_empty() {
+            return old;
+        }
         self.at(Term::choose(cases, Some(old)), at)
+    }
+
+    /// A list as long as an array of the JSON. An element that writes no field, as a null
+    /// of `handleNull=discard`, leaves a gap, and an array ends at its first.
+    fn places(&self, array: Term, (null, no_empty): (&Null, bool), at: ByteSpan) -> Term {
+        let text = |text: &str| self.at(Term::text(text), at);
+        let element = || self.at(Term::element("item"), at);
+        let mut gaps = Vec::new();
+        if matches!(null, Null::Discard) {
+            let there = self.at(Predicate::present(element()), at);
+            gaps.push((self.at(Predicate::not(there), at), text("end")));
+        }
+        if no_empty {
+            let blank = Predicate::test(element(), Op::Eq(None), vec![text("")], Truth::False);
+            gaps.push((self.at(blank, at), text("end")));
+        }
+        let cut = !gaps.is_empty();
+        let place = if cut {
+            self.at(Term::choose(gaps, Some(text("on"))), at)
+        } else {
+            text("on")
+        };
+        let places = Term::call("list_map", vec![array])
+            .with("as", "item")
+            .with("do", place);
+        let places = self.at(places, at);
+        if !cut {
+            return places;
+        }
+        let end = self.at(Term::call("list", vec![text("end")]), at);
+        let places = self.at(Term::call("list_concat", vec![places, end]), at);
+        let count = Term::call("index_of", vec![places.again(), text("end")]);
+        let part = vec![places, self.whole(0, at), self.at(count, at)];
+        self.at(Term::call("slice", part), at)
     }
 
     /// Whether the last key of a path, which has no value, is there with a null: an

@@ -24856,5 +24856,57 @@
   "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
   "events": [{"fields": {"act": "login", "u": "x"}}, {"fields": {"act": "view", "u": "x"}}, {"fields": {"act": "view", "u": "x"}}, {"fields": {"act": "checkout", "u": "x"}}],
   "rows": [{"L.u": "x", "v.$s": 2}]
+ },
+ {
+  "name": "split of an array that parseJson with a prefix does not give",
+  "query": "parseJson(f, prefix=\"e.\") | split(a) | select([a, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "x", "a[1]": "y", "f": "{\"c\":1}"}}],
+  "rows": [{"a": "x", "_index": 0}, {"a": "y", "_index": 1}]
+ },
+ {
+  "name": "split after parseJson keeps an event without the array, or drops it",
+  "query": "parseJson(f) | split(a) | select([k, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"f": "{\"a\":[\"x\"],\"k\":1}"}},
+   {"fields": {"f": "{\"k\":2}"}},
+   {"fields": {"f": "{\"a\":[],\"k\":3}"}},
+   {"fields": {"f": "{\"a\":5,\"k\":4}"}}],
+  "environment": {"open": {"cql:split_empty": 1}},
+  "rows": [{"k": "1", "_index": 0}, {"k": "2"}, {"k": "3"}, {"k": "4"}]
+ },
+ {
+  "name": "split after parseJson of an array of the event longer than is read",
+  "query": "parseJson(f) | split(a) | count()",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "p", "a[1]": "p", "a[2]": "p", "a[3]": "p", "a[4]": "p", "a[5]": "p", "a[6]": "p", "a[7]": "p", "a[8]": "p", "a[9]": "p", "a[10]": "p", "a[11]": "p", "a[12]": "p", "a[13]": "p", "a[14]": "p", "a[15]": "p", "a[16]": "p", "a[17]": "p", "f": "{\"k\":1}"}}],
+  "environment": {"open": {"cql:split_longer": {"value": ["p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p"]}}},
+  "rows": [{"_count": 18}]
+ },
+ {
+  "name": "split after parseJson ends at a null that is discarded",
+  "query": "parseJson(f, handleNull=discard) | split(a) | select([k, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "f": "{\"a\":[{\"b\":1},null,{\"b\":1}]}"}},
+   {"fields": {"k": "2", "f": "{\"a\":[null,{\"b\":1}]}"}}],
+  "environment": {"open": {"cql:split_empty": 0}},
+  "rows": [{"k": "1", "_index": 0}]
+ },
+ {
+  "name": "split after parseJson ends at an empty text that is left out",
+  "query": "parseJson(f, excludeEmpty=true) | split(a) | select([k, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "f": "{\"a\":[{\"b\":1},\"\",{\"b\":1}]}"}}],
+  "rows": [{"k": "1", "_index": 0}]
  }
 ]
