@@ -312,7 +312,7 @@ pub(in crate::kql) open spec fn covers_groups(
 
 // ------------------------------------------------------------------ the names and the types
 /// The name that KQL gives such a key is its own.
-proof fn lemma_own_name(columns: Seq<(Text, Type)>, e: Expr)
+pub(in crate::kql) proof fn lemma_own_name(columns: Seq<(Text, Type)>, e: Expr)
     requires
         own_name(e) is Some,
     ensures
@@ -512,7 +512,7 @@ proof fn lemma_names(t: Tabled, s: Stage)
     }
 }
 
-proof fn lemma_key_types(q: Asked, t: Tabled, s: Stage, n: nat)
+pub(in crate::kql) proof fn lemma_key_types(q: Asked, t: Tabled, s: Stage, n: nat)
     requires
         s.is is Summarize,
         n <= keys_of(s).len(),
