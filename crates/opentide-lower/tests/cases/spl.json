@@ -10348,5 +10348,59 @@
       {"h": "x", "u": "c", "count": 1},
       {"h": "y", "u": "b", "count": 2}
     ]
+  },
+  {
+    "name": "inputlookup: NOT over an order drops a row without the column",
+    "query": "| inputlookup f38.csv where NOT v<3 | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": [
+      {"k": "b", "v": "3"},
+      {"k": "c", "v": "5"},
+      {"k": "e", "v": "x"}
+    ]
+  },
+  {
+    "name": "inputlookup: NOT over an order or an equality",
+    "query": "| inputlookup f38.csv where NOT (k=a OR v<3) | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": [
+      {"k": "b", "v": "3"},
+      {"k": "c", "v": "5"},
+      {"k": "e", "v": "x"}
+    ]
+  },
+  {
+    "name": "inputlookup: NOT over an order and an equality",
+    "query": "| inputlookup f38.csv where NOT (k=a v<3) | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": [
+      {"k": "b", "v": "3"},
+      {"k": "c", "v": "5"},
+      {"k": "e", "v": "x"},
+      {"k": "f"},
+      {"k": "g"}
+    ]
+  },
+  {
+    "name": "inputlookup: NOT over an order of no column",
+    "query": "| inputlookup f38.csv where NOT zz<3 | table k v",
+    "covers": ["command::inputlookup", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
+    "events": [],
+    "rows": []
   }
 ]
