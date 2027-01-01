@@ -383,8 +383,7 @@ pub(in crate::spl) open spec fn key_ready(
     is_ready(ask, held_in(s, cols, members(rows, cells_of(s, cols, by), k, false), ask.of))
 }
 
-/// Whether it is so of every key: no text has a blank around its number, and each sum has a value
-/// in a module.
+/// Whether it is so of every key: each sum has a value in a module.
 pub(in crate::spl) open spec fn all_ready(
     s: Searched,
     cols: Layout,
@@ -397,7 +396,7 @@ pub(in crate::spl) open spec fn all_ready(
 }
 
 /// Some of the rows have no more texts than all.
-proof fn lemma_fewer_texts(
+pub(in crate::spl) proof fn lemma_fewer_texts(
     s: Searched,
     cols: Layout,
     asks: Seq<Asked>,
