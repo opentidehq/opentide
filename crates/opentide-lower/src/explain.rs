@@ -692,11 +692,14 @@ fn of_a_list(of: &Json) -> Option<String> {
         if let (Some(list), Some(each), Some(test)) =
             (json_get(of, which), word(of, "as"), json_get(of, "where"))
         {
-            return Some(format!(
-                "{which} {each} of {} where {}",
-                plain(list),
-                plain(test)
-            ));
+            let test = match plain(test) {
+                // Brackets say where the condition of one element ends.
+                several if listed(test, "all").len() + listed(test, "any").len() > 1 => {
+                    format!("({several})")
+                }
+                one => one,
+            };
+            return Some(format!("{which} {each} of {} where {test}", plain(list)));
         }
     }
     if let Some(each) = word(of, "element") {
