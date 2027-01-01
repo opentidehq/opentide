@@ -11,6 +11,13 @@
 //!
 //! Here: what the bits are, what is claimed of them and the checks. The proofs are in the
 //! modules below.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 mod bool_guid;
 mod first_match;

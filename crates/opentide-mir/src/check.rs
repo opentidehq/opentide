@@ -67,6 +67,8 @@ pub enum Where {
 
 /// A rule that a module breaks.
 #[verus_verify]
+// It holds a `&'static str`, which Verus gives no `Clone` spec; no proof clones a fault.
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fault {
     /// Where.
