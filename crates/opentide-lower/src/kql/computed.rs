@@ -1415,10 +1415,22 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 }
 
 // ------------------------------------------------------------------ that it covers something
+/// A `dynamic([…])` is covered on every row, and is of the type `dynamic` there.
+#[verifier::spinoff_prover]
+proof fn check_json_is_covered(q: Asked, t: Tabled, row: Record, e: Expr)
+    requires
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+    ensures
+        covered(on_row(q, t, row), e),
+        type_of(on_row(q, t, row), e) == Type::Dyn,
+{
+}
+
 /// A `dynamic([…])` with a name is covered, over any table that has no `string` column of which
 /// the query asks and no column of the lowering's own. No proof says so yet of what is asked
 /// where there are several lists, a type or a limit: that a `split` of a text is never a stop,
 /// and that the conversion of an element may always come to a value.
+#[verifier::spinoff_prover]
 proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     requires
         !x.copied && !x.as_arrays && x.limit is None && x.index is None,
@@ -1436,14 +1448,18 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     ensures
         covers_computed(q, t, x),
 {
+    hide(covered);
+    hide(meaning::value);
+    hide(meaning::constant);
+    hide(meaning::shaped);
+    hide(covers_expand);
     assert(is_computed(t.columns, x.lists@[0]));
     assert(name_of(x.lists@[0].0) != hides_as(x, 0)) by {
         reveal_strlit("list::");
         assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
     }
     assert forall|row: Record| values_covered(q, t, x, row) by {
-        assert(covered(on_row(q, t, row), e));
-        assert(type_of(on_row(q, t, row), e) == Type::Dyn);
+        check_json_is_covered(q, t, row, e);
     }
     let none: Record = Seq::empty();
     assert(fits_row(q, t, none) && values_covered(q, t, x, none));

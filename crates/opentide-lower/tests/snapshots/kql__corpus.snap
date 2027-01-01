@@ -30,6 +30,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box let (unsupported)
      1  box make_bag (unsupported)
      1  box parse-kv (unsupported)
+     1  box parse-where (unsupported)
      1  box partition (unsupported)
      1  box range (unsupported)
      1  box reduce (unsupported)
