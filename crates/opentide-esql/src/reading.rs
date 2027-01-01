@@ -257,7 +257,7 @@ pub struct Join {
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
-    /// Where the query writes the index.
+    /// Where the query writes the index, inside of the quotes it may have.
     pub index: ByteSpan,
     /// The columns after `ON`.
     pub on: Vec<String>,
@@ -539,6 +539,22 @@ pub fn read(source: &str) -> Result<Option<Query>, Unread> {
         is_limited,
         names,
     }))
+}
+
+/// The place of a name without the quotes it is written in, one or three on each side.
+// unproved(library): `str::strip_prefix` and `str::strip_suffix`
+fn inside_quotes(at: ByteSpan, raw: &str) -> ByteSpan {
+    let is_in = |quotes: &str| {
+        raw.strip_prefix(quotes)
+            .is_some_and(|rest| rest.ends_with(quotes))
+    };
+    let three = "\"\"\"";
+    let skip = if is_in(three) {
+        three.len()
+    } else {
+        usize::from(is_in("\""))
+    };
+    ByteSpan::new(at.start + skip, at.end - skip)
 }
 
 /// Where a node is.
@@ -945,7 +961,7 @@ impl Reader<'_> {
             .collect();
         let lookup = match (on, parts.first()) {
             (Some(on), Some(index)) if has(command, K::LOOKUP_KW) => Some(Lookup {
-                index: at(index),
+                index: inside_quotes(at(index), self.text(index)),
                 on,
             }),
             _ => None,
