@@ -464,6 +464,15 @@ fn limited(stage: &Stage) -> bool {
     }
 }
 
+/// Whether a command gives a row for each element of a list.
+#[verus_spec(r => ensures r == spreads(*stage))]
+fn expands(stage: &Stage) -> bool {
+    match &stage.does {
+        Does::Let(_, expand) => !expand.is_empty(),
+        _ => false,
+    }
+}
+
 /// The most rows that a query gives, where its commands do not keep to them: it says how many
 /// by a `limit`, a `group` or a `top`, and an `expand` after one may still give more than
 /// SentinelOne returns.
@@ -488,17 +497,13 @@ fn most(hunt: &Hunt) -> Option<u32> {
     ))]
     while i < hunt.stages.len() {
         let stage = &hunt.stages[i];
-        if says {
-            if let Does::Let(_, expand) = &stage.does {
-                if !expand.is_empty() {
-                    proof! {
-                        let k = choose|k: int| 0 <= k < i && limits(#[trigger] hunt.stages@[k]);
-                        assert(limits(hunt.stages@[k]) && spreads(hunt.stages@[i as int]));
-                        assert(says_how_many(*hunt) && spreads_late(*hunt));
-                    }
-                    return Some(MOST_RESULTS);
-                }
+        if says && expands(stage) {
+            proof! {
+                let k = choose|k: int| 0 <= k < i && limits(#[trigger] hunt.stages@[k]);
+                assert(limits(hunt.stages@[k]) && spreads(hunt.stages@[i as int]));
+                assert(says_how_many(*hunt) && spreads_late(*hunt));
             }
+            return Some(MOST_RESULTS);
         }
         if limited(stage) {
             says = true;
@@ -858,7 +863,7 @@ impl<'q> Making<'_, 'q> {
             Start::Union(at, queries) => self.union(source, &mut known, queries, *at),
             Start::Unread(of, at) => {
                 let why = why(of.closed);
-                let plan = if of.name == "datasource" {
+                if of.name == "datasource" {
                     known.opaque();
                     let plan = self.boxed_source(of.name, why, *at);
                     proof! {
@@ -879,8 +884,7 @@ impl<'q> Making<'_, 'q> {
                         );
                     }
                     plan
-                };
-                plan
+                }
             }
         };
         proof_decl! { let ghost (from, was) = (plan.formal(), *self.session); }
