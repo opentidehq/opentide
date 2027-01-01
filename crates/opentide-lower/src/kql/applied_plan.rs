@@ -49,7 +49,8 @@ use super::sourced::lemma_map_read;
 use super::sourced::names_of_query;
 use super::spread::{
     are_lists, covers_expand, held, held_table, is_list, is_spread_plan, lemma_expands,
-    lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, some_lists, texts_there,
+    lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, none_cast, some_lists,
+    texts_there,
 };
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
@@ -465,7 +466,7 @@ pub(in crate::kql) open spec fn is_whole_value(columns: Seq<(Text, Type)>, x: Ex
 pub(in crate::kql) open spec fn covers_applied_in_place(q: Asked, t: Tabled, s: Stage) -> bool {
     s.is matches Does::Apply(x, stages, _) && {
         &&& covers_apply(q, t, s)
-        &&& covers_expand(q, t, x) || covers_computed(q, t, x)
+        &&& (covers_expand(q, t, x) && none_cast(x)) || covers_computed(q, t, x)
         &&& covers_adds(q, expanded(q, t, s), stages@)
     }
 }

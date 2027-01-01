@@ -16,7 +16,8 @@ use crate::form::{Constant, Op, Plan, Predicate, Term};
 use crate::kql::beside::lemma_has_one_more;
 #[cfg(verus_keep_ghost)]
 use crate::kql::cast::{
-    are_casts, casts, lemma_cast_row, lemma_cast_text, lemma_no_cast_more, lemma_one_cast_more,
+    are_casts, casts, is_cast, lemma_cast_row, lemma_cast_text, lemma_no_cast_more,
+    lemma_one_cast_more,
 };
 use crate::kql::convert::converted;
 #[cfg(verus_keep_ghost)]
@@ -40,9 +41,9 @@ use crate::kql::rows::{given, made};
 use crate::kql::sourced::names_of_query;
 #[cfg(verus_keep_ghost)]
 use crate::kql::spread::{
-    are_lists, are_pairs, index_of, is_filter, is_list, is_planned, is_spread, is_spread_plan,
-    lemma_lists_alone, lemma_spread_columns_alone, list_of as meant_list, makes, members, name_of,
-    some_lists, spread_columns, spreads, spreads_all, text_of, with_number,
+    are_pairs, are_plain_lists, index_of, is_filter, is_list, is_planned, is_spread,
+    is_spread_plan, lemma_lists_alone, lemma_spread_columns_alone, list_of as meant_list, makes,
+    members, name_of, some_lists, spread_columns, spreads, spreads_all, text_of, with_number,
 };
 use crate::kql::tree::{Expand, Expr, Gives, Item, Says, Stands};
 use crate::kql::types::{Table, Type, type_in};
@@ -102,7 +103,7 @@ fn column_by_name(of: &Expr) -> Option<&String> {
 /// elements, where each is a `dynamic` column of the table by its name.
 #[verus_spec(r =>
     ensures
-        r is Some == are_lists(known(table.columns@), *of),
+        r is Some == are_plain_lists(known(table.columns@), *of),
         r matches Some(pairs) ==> are_pairs(pairs@, *of),
 )]
 pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
@@ -123,12 +124,14 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
             i <= of.lists@.len(),
             pairs@.len() == i,
             some_lists(known(table.columns@), *of, i as nat),
+            forall|k: int| 0 <= k < i ==> !is_cast(#[trigger] of.lists@[k]),
             forall|k: int| 0 <= k < i ==> makes(#[trigger] pairs@[k], of.lists@[k].0),
         decreases of.lists@.len() - i,
     ))]
     while i < of.lists.len() {
         let one = &of.lists[i];
-        let is_known = !matches!(one.1, Some(Type::Unknown));
+        // The list of elements that are asked as a type is kept beside them (#6022).
+        let is_plain = matches!(one.1, None | Some(Type::Dyn));
         #[expect(
             clippy::question_mark,
             reason = "the proof has a word to say before it returns"
@@ -138,8 +141,8 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
             return None;
         };
         let is_there = matches!(table.find(column), Some(Type::Dyn));
-        if !is_known || !is_there {
-            proof! { assert(!is_list(known(table.columns@), of.lists@[i as int])); }
+        if !is_plain || !is_there {
+            proof! { assert(!is_list(known(table.columns@), of.lists@[i as int]) || is_cast(of.lists@[i as int])); }
             return None;
         }
         let mut j = 0;
@@ -207,11 +210,12 @@ fn element_row(to: Type) -> &'static str {
         !loose(to) ==> casts(profile.says().rows, r, name@, to),
 )]
 pub(super) fn element_as(profile: &Profile, name: &str, to: Type) -> Term {
-    let element = Term::field(name, None);
-    proof_decl! { let ghost field = element; }
     if to.is(Type::Unknown) {
-        return element;
+        return Term::field(name, None);
     }
+    // As it stands: a list of one is no number, and as a text it is a list.
+    let element = Term::held(name);
+    proof_decl! { let ghost field = element; }
     if to.is(Type::Str) {
         let r = converted(profile, element, Type::Dyn, to);
         proof! { lemma_cast_text(profile.says().rows, field, r, name@); }
