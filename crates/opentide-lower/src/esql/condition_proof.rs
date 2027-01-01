@@ -1017,7 +1017,8 @@ proof fn lemma_truth_twice_at(
 }
 
 // A condition with no part that waits -----------------------------------------------
-/// The kinds such a condition is of: none is an `IN` of a query or of a casing, a call whose row is no box, or one of the others
+/// The kinds such a condition is of: none is an `IN` of a query, or of a casing but one of texts
+/// that differ ([`super::fits::cased_texts`]), a call whose row is no box, or one of the others
 /// that [`super::fits::waits`] lists. A `:` is not one.
 pub(super) proof fn lemma_proved_kind(of: Expr)
     requires
@@ -1025,7 +1026,7 @@ pub(super) proof fn lemma_proved_kind(of: Expr)
     ensures
         !(of.says is InQuery),
         of.says matches Says::In(x, _, values) ==> {
-            &&& proved(*x) && !meaning::is_casing(*x)
+            &&& proved(*x) && (meaning::is_casing(*x) ==> super::fits::cased_texts(of))
             &&& forall|i: int|
                 0 <= i < values@.len() ==> proved(#[trigger] values@[i]) && !meaning::is_casing(
                     values@[i],
@@ -1104,12 +1105,13 @@ pub(super) proof fn lemma_calm(of: Expr)
     }
 }
 
-/// An `IN` with no part that waits is of no casing, and lists none.
+/// An `IN` with no part that waits is of no casing but beside texts that differ, and lists none.
 pub(super) proof fn lemma_proved_in(of: Expr)
     requires
         proved(of),
     ensures
-        of.says matches Says::In(x, _, values) ==> !meaning::is_casing(*x) && forall|i: int|
+        of.says matches Says::In(x, _, values) ==> (meaning::is_casing(*x)
+            ==> super::fits::cased_texts(of)) && forall|i: int|
             0 <= i < values@.len() ==> !meaning::is_casing(#[trigger] values@[i]),
 {
     lemma_proved_kind(of);
@@ -1157,7 +1159,7 @@ pub(super) proof fn lemma_no_test(q: Asked, of: Expr)
         calm(of),
     ensures
         meaning::one_test(q, of) is None,
-        meaning::cased_test(of) is None,
+        meaning::cased_test(of) is None || super::fits::cased_texts(of),
         forall|column: (Seq<Text>, Text), text: Text|
             !#[trigger] meaning::where_left_as(q, of, column, text),
     decreases of,
@@ -1201,6 +1203,24 @@ pub(super) proof fn lemma_no_test(q: Asked, of: Expr)
     }
 }
 
+/// An `IN` of a casing and texts that differ tests it for no single text.
+proof fn lemma_texts_apart(of: Expr, column: (Seq<Text>, Text), text: Text)
+    requires
+        super::fits::cased_texts(of),
+    ensures
+        !meaning::tests_only(of, column, text),
+{
+    if let Says::In(x, _, values) = of.says {
+        if meaning::tests_only(of, column, text) {
+            let said = values@.map_values(|v: Expr| meaning::text_literal(v)->0);
+            let k = choose|k: int|
+                0 <= k < values@.len() && meaning::text_literal(#[trigger] values@[k])
+                    != meaning::text_literal(values@[0]);
+            assert(said[k] == text && said[0] == text);
+        }
+    }
+}
+
 /// An `AND` or `OR` of parts that test no casing is left as no test.
 #[verifier::spinoff_prover]
 proof fn lemma_left_as_none(q: Asked, of: Expr)
@@ -1225,6 +1245,9 @@ proof fn lemma_left_as_none(q: Asked, of: Expr)
             assert(calm(parts[i]));
             lemma_proved_kind(parts[i]);
             lemma_calm(parts[i]);
+            if super::fits::cased_texts(parts[i]) {
+                lemma_texts_apart(parts[i], column, text);
+            }
         }
     }
     assert forall|column: (Seq<Text>, Text), text: Text|
@@ -1373,14 +1396,17 @@ proof fn lemma_cased_is_read(q: Asked, of: Expr)
         proved(of),
         meaning::cased_test(of) is Some,
     ensures
-        super::fits::column_test(of),
+        super::fits::column_test(of) || super::fits::cased_texts(of),
         !meaning::row_free(of),
-        !calm(of),
+        super::fits::column_test(of) ==> !calm(of),
         forall|to: bool| !#[trigger] meaning::decided(q, of, to),
 {
     lemma_proved_kind(of);
     if calm(of) {
         lemma_calm(of);
+    }
+    if let Says::In(x, _, _) = of.says {
+        lemma_cased_reads(*x);
     }
     if let Says::Compare(_, left, right) = of.says {
         if meaning::cased_column(*left) is Some {
@@ -1865,7 +1891,6 @@ proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
 {
     hide(covered);
     lemma_proved_kind(of);
-    // A chain or `-x` of constants alone waits, but for `-` before a number.
     reveal_with_fuel(super::fits::everywhere, 1);
     assert(!super::fits::waits(of));
     match of.says {
@@ -1884,12 +1909,10 @@ proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
             lemma_not_holds(q, of, *x);
         },
         Says::Minus(x) => {
-            let written = match x.says {
-                Says::Number(digits) => digits@,
-                _ => Seq::empty(),
-            };
-            assert(meaning::value(q, of) == meaning::written_number(written, true));
-            lemma_minus_not_null(q, choosing, of);
+            lemma_constant_minus(q, choosing, of, *x);
+        },
+        Says::Chain(..) => {
+            lemma_constant_chain(q, choosing, of);
         },
         Says::Null => {},
         Says::Compare(_, left, right) => {
@@ -1983,31 +2006,156 @@ proof fn lemma_constant_in(q: Asked, choosing: bool, of: Expr, x: Expr)
     }
 }
 
-/// `-` before a number that the query writes is no null.
+/// `-x` of a constant is null where that is: a number that the query writes is none.
 #[verifier::spinoff_prover]
-proof fn lemma_minus_not_null(q: Asked, choosing: bool, of: Expr)
+proof fn lemma_constant_minus(q: Asked, choosing: bool, of: Expr, x: Expr)
     requires
         proved(of),
         covered(q, choosing, of),
         meaning::row_free(of),
-        of.says is Minus,
+        of.says matches Says::Minus(y) && *y == x,
     ensures
-        !meaning::null_for_all(q, of),
+        meaning::null_for_all(q, of) ==> meaning::value(q, of) is Missing,
+    decreases of, 1nat,
 {
-    reveal_with_fuel(super::fits::everywhere, 2);
-    assert(!super::fits::waits(of));
-    assert(super::fits::agrees_minus(q, of));
-    match of.says {
-        Says::Minus(x) => {
-            assert(super::fits::agrees_number(*x));
-            assert(x.says is Number);
-            reveal_with_fuel(meaning::null_for_all, 2);
-            assert(!(meaning::value(q, *x) is Missing));
-            assert(!(meaning::value(q, of) is Missing));
-            assert(!(meaning::type_of(q.cols, *x) is Null));
-            assert(!(meaning::type_of(q.cols, of) is Null));
+    hide(covered);
+    lemma_proved_kind(of);
+    assert(proved(x)) by {
+        reveal_with_fuel(super::fits::everywhere, 1);
+    }
+    assert(covered(q, choosing, x) && super::fits::agrees_number(x)) by {
+        reveal(covered);
+        reveal_with_fuel(super::fits::everywhere, 2);
+    }
+    lemma_constant(q, choosing, x);
+    assert(meaning::type_of(q.cols, of) is Null ==> meaning::null_for_all(q, x));
+    if meaning::null_for_all(q, x) {
+        assert(meaning::value(q, x) is Missing);
+        assert(!(x.says is Number));
+        reveal(meaning::negated);
+    }
+}
+
+/// What is covered of a chain is of its operands.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_operands(q: Asked, choosing: bool, of: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        of.says is Chain,
+    ensures
+        of.says matches Says::Chain(first, rest) && proved(*first) && covered(q, choosing, *first)
+            && forall|i: int|
+            0 <= i < rest@.len() ==> proved((#[trigger] rest@[i]).1) && covered(
+                q,
+                choosing,
+                rest@[i].1,
+            ),
+{
+    reveal_with_fuel(super::fits::everywhere, 1);
+}
+
+/// A chain of constants is null where one of them is.
+#[verifier::spinoff_prover]
+proof fn lemma_constant_chain(q: Asked, choosing: bool, of: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        meaning::row_free(of),
+        of.says is Chain,
+    ensures
+        meaning::null_for_all(q, of) ==> meaning::value(q, of) is Missing,
+    decreases of, 1nat,
+{
+    hide(covered);
+    hide(super::fits::everywhere);
+    hide(meaning::holds);
+    hide(meaning::filtered);
+    hide(meaning::decided);
+    hide(meaning::type_of);
+    hide(meaning::chain_type);
+    if let Says::Chain(first, rest) = of.says {
+        let parts = rest@;
+        let n = parts.len();
+        lemma_chain_operands(q, choosing, of);
+        lemma_constant(q, choosing, *first);
+        assert forall|i: int|
+            0 <= i < n && meaning::null_for_all(q, (#[trigger] parts[i]).1) implies meaning::value(
+            q,
+            parts[i].1,
+        ) is Missing by {
+            assert(meaning::row_free(parts[i].1));
+            lemma_constant(q, choosing, parts[i].1);
+        }
+        if meaning::type_of(q.cols, of) is Null {
+            lemma_chain_null_type(q, of);
+            if n > 0 {
+                assert(meaning::null_for_all(q, parts[n - 1].1));
+            }
+        }
+        if meaning::null_for_all(q, of) && !(meaning::value(q, of) is Missing) {
+            if meaning::null_for_all(q, *first) {
+                lemma_chain_missing(q, of, 0, n);
+            } else {
+                let i = choose|i: int|
+                    0 <= i < n && meaning::null_for_all(q, (#[trigger] parts[i]).1);
+                lemma_chain_null_step(q, of, i);
+                lemma_chain_missing(q, of, (i + 1) as nat, n);
+            }
+        }
+    }
+}
+
+/// A chain is null after a step whose operand is.
+proof fn lemma_chain_null_step(q: Asked, of: Expr, i: int)
+    requires
+        of.says matches Says::Chain(_, rest) && 0 <= i < rest@.len() && meaning::value(
+            q,
+            rest@[i].1,
+        ) is Missing,
+    ensures
+        meaning::chain_value(q, of, (i + 1) as nat) is Missing,
+{
+    reveal(meaning::operate);
+}
+
+/// The type of a chain is that of null where its last operand is one, or it has one operand.
+proof fn lemma_chain_null_type(q: Asked, of: Expr)
+    requires
+        of.says is Chain,
+        meaning::type_of(q.cols, of) is Null,
+    ensures
+        of.says matches Says::Chain(first, rest) && if rest@.len() > 0 {
+            meaning::type_of(q.cols, rest@[rest@.len() - 1].1) is Null
+        } else {
+            meaning::type_of(q.cols, *first) is Null
         },
-        _ => {},
+{
+    if let Says::Chain(first, rest) = of.says {
+        let n = rest@.len();
+        assert(meaning::type_of(q.cols, of) == meaning::chain_type(q.cols, of, n));
+        if n > 0 {
+            let before = meaning::chain_type(q.cols, of, (n - 1) as nat);
+            let last = meaning::type_of(q.cols, rest@[n - 1].1);
+            assert(meaning::chain_type(q.cols, of, n) == meaning::joined_type(before, last));
+        } else {
+            assert(meaning::chain_type(q.cols, of, n) == meaning::type_of(q.cols, *first));
+        }
+    }
+}
+
+/// A chain that is null after some steps is null after the others.
+proof fn lemma_chain_missing(q: Asked, of: Expr, from: nat, n: nat)
+    requires
+        of.says matches Says::Chain(_, rest) && from <= n <= rest@.len(),
+        meaning::chain_value(q, of, from) is Missing,
+    ensures
+        meaning::chain_value(q, of, n) is Missing,
+    decreases n - from,
+{
+    if from < n {
+        lemma_chain_missing(q, of, from, (n - 1) as nat);
+        reveal(meaning::operate);
     }
 }
 

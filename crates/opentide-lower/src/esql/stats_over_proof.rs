@@ -19,7 +19,8 @@ use vstd::prelude::*;
 
 use super::chained_proof::{lemma_tidy_given, tidy_flow};
 use super::columns_proof::{
-    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, tidy, tidy_row,
+    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_unmarked_names, tidy, tidy_row,
+    unmarked,
 };
 use super::evaluated_proof::{
     chained, cols_at, eval_static, field_cols, field_row, field_static, named_by, rows_at,
@@ -724,7 +725,7 @@ proof fn lemma_place_named(r: Record, name: Text)
 }
 
 /// What a row has under a name once its null columns are away and its lists of one are values.
-proof fn lemma_bared_at(r: Record, name: Text)
+pub(super) proof fn lemma_bared_at(r: Record, name: Text)
     requires
         in_order(r),
     ensures
@@ -748,7 +749,7 @@ proof fn lemma_bared_at(r: Record, name: Text)
 }
 
 /// What a row has under a name once its keys are written as the module does.
-proof fn lemma_rendered_at(r: Record, keys: Seq<Text>, name: Text)
+pub(super) proof fn lemma_rendered_at(r: Record, keys: Seq<Text>, name: Text)
     ensures
         value_at(rendered(r, keys), name) == if is_key(keys, name) && holds(r, name) {
             with_ints(value_at(r, name))
@@ -886,7 +887,7 @@ proof fn lemma_holds_left(r: Record, name: Text, s: Text)
 
 /// What a row has under a name once several columns are written, no two of one name.
 #[verifier::spinoff_prover]
-proof fn lemma_put_all_at(r: Record, names: Seq<Text>, values: Seq<Value>, s: Text)
+pub(super) proof fn lemma_put_all_at(r: Record, names: Seq<Text>, values: Seq<Value>, s: Text)
     requires
         in_order(r),
         names.len() == values.len(),
@@ -3024,6 +3025,17 @@ proof fn lemma_over_tidy(
     ) by {
         assert(tidy_row(mid.cols, mid.rows[i].row));
         lemma_rows_after(t, mid.cols, after, flags, mid.rows, after.len(), i);
+        assert(unmarked(end.rows[i].row)) by {
+            lemma_unmarked_names();
+            assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+                end.rows[i].row,
+                c,
+            ) is Missing by {
+                assert forall|l: int| 0 <= l < after.len() implies doubled(
+                    named_by(t, #[trigger] after[l]),
+                ) != c by {}
+            }
+        }
         assert forall|name: Text|
             !known_to(end.cols, name) || stored(end.cols, name) != doubled(name) implies value_at(
             end.rows[i].row,
