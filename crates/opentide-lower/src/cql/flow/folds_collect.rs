@@ -436,10 +436,7 @@ proof fn lemma_aggregated_texts(
 
 /// What the term of the `map` gives of what the aggregate wrote.
 pub open spec fn put_together(got: Value, separator: Text) -> Value {
-    per_text(
-        Value::Str(separator),
-        |by: Text| crate::called::together(listed(one(got)), by),
-    )
+    per_text(Value::Str(separator), |by: Text| crate::called::together(listed(one(got)), by))
 }
 
 /// The texts that the aggregate listed, put together, are the ones that `collect()` kept
@@ -465,8 +462,9 @@ pub proof fn lemma_put_together(kept: Seq<Text>, separator: Text)
 
 proof fn lemma_all_texts(kept: Seq<Text>)
     ensures
-        opentide_semantics::function::all_texts(kept.map_values(|t: Text| Value::Str(t)))
-            == Some(kept),
+        opentide_semantics::function::all_texts(kept.map_values(|t: Text| Value::Str(t))) == Some(
+            kept,
+        ),
     decreases kept.len(),
 {
     let values = kept.map_values(|t: Text| Value::Str(t));

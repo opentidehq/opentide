@@ -107,7 +107,12 @@ pub(in crate::cql) proof fn lemma_general_holds(
 }
 
 /// What the row of a group holds under a column of the key or of an aggregate.
-pub(in crate::cql) proof fn lemma_general_at(fields: Seq<Text>, values: Seq<Value>, names: Seq<Text>, got: Seq<Value>)
+pub(in crate::cql) proof fn lemma_general_at(
+    fields: Seq<Text>,
+    values: Seq<Value>,
+    names: Seq<Text>,
+    got: Seq<Value>,
+)
     requires
         (fields + names).no_duplicates(),
         values.len() == fields.len(),
