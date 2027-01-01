@@ -150,7 +150,7 @@ source = "Splunk 10.6.1: `isstr(z)` with z=010 → true, false for a list and fo
 of = "eval"
 names = ["isint"]
 gives = "bool"
-code = "true for a field's text of digits with a sign or none, and for a whole number the search computes; of another computed number it is a box"
+code = "true for a field's text of digits with a sign or none, and of Infinity, and for a whole number the search computes; of another computed number it is a box"
 status = "measured"
 source = "Splunk 10.6.1: `isint(f)` → true for 5, -5, +5 and 05, false for 5.0, 1e3 and x; `isint(2.5*2)` → false"
 
@@ -350,7 +350,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mu
 of = "eval"
 names = ["tonumber"]
 gives = "number"
-code = "`cast` to a number. With a base it is a box"
+code = "a number as it is, and of all else the number that its text reads as. With a base it is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `tonumber("abc")` → no field, `tonumber("1f", 16)` → 31'
 
@@ -471,7 +471,7 @@ source = 'Splunk 10.6.1: `spath(j, "c")` of `{"c": null}` → the text `null`, a
 of = "eval"
 names = ["round"]
 gives = "number"
-code = "`round`, a half up"
+code = "as Splunk computes it, each step a double: times 10 to the power of the digits, a half more, rounded down, and divided again. To fewer than 0 digits or more than 18 it is the module's own rounding, halves away from 0"
 status = "measured"
 source = "Splunk 10.6.1: `round(-2.5)` → -2, `round(2.5)` → 3, `round(1234, -2)` → 1200"
 
@@ -575,27 +575,24 @@ source = "Splunk 10.6.1: `max(z, h, s)` of 010, 2.50, aBc → aBc, `min(z, 9)` �
 [[row]]
 of = "eval"
 names = ["bit_and"]
-takes = ["any", "any"]
 gives = "count"
-term = '{"call": "bit_and", "args": [{"arg": 0}, {"arg": 1}]}'
+code = "the bits set in both, of two whole numbers from 0 below 2^53, of a field without the spaces at its ends; nothing where one is no such number"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
 
 [[row]]
 of = "eval"
 names = ["bit_or"]
-takes = ["any", "any"]
 gives = "count"
-term = '{"call": "bit_or", "args": [{"arg": 0}, {"arg": 1}]}'
+code = "the bits set in either, of two whole numbers from 0 below 2^53, of a field without the spaces at its ends; nothing where one is no such number"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
 
 [[row]]
 of = "eval"
 names = ["bit_xor"]
-takes = ["any", "any"]
 gives = "count"
-term = '{"call": "bit_xor", "args": [{"arg": 0}, {"arg": 1}]}'
+code = "the bits set in one of the two, of two whole numbers from 0 below 2^53, of a field without the spaces at its ends; nothing where one is no such number"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
 

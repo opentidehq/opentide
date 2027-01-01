@@ -1,15 +1,15 @@
-//! The functions that are conditions and not proved yet, and the patterns they read: `isint`,
-//! `match`, `cidrmatch`, and `like` with a pattern that a call gives. The others are
+//! The functions that are conditions and not proved yet, and the patterns they read: `match`,
+//! `cidrmatch`, and `like` with a pattern that a call gives. The others are
 //! [`called`](super::called)'s.
 
 use super::finds::matches;
-use super::{Made, Val, is};
+use super::{Made, is};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
-use crate::form::{Op, Predicate, Term, under};
+use crate::form::{Op, Predicate};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
-use crate::spl::table::{Kind, Table};
+use crate::spl::table::Table;
 use crate::words::{Elements, Truth};
 use vstd::prelude::*;
 
@@ -48,31 +48,8 @@ impl Lowering<'_> {
                 let pattern = self.value(right, table);
                 Made::Test(tested.like(pattern.literal()?))
             }
-            ("isint", [of]) => {
-                let made = self.value(of, table);
-                let test = whole_number(&made)?;
-                if under(test.draft(), "lit").is_some() {
-                    self.needless(of, "what is no field has one type, whatever it says");
-                }
-                Made::Test(test)
-            }
             _ => return None,
         };
         Some(made)
-    }
-}
-
-/// `isint`: a field's text is a whole number when it has digits alone, and what a function
-/// made is what the function makes.
-// unproved(pending #5244)
-fn whole_number(of: &Val) -> Option<Predicate> {
-    match of.kind {
-        Kind::Num if of.whole => Some(Predicate::present(
-            Term::call("cast", vec![of.plain()]).with("to", "string"),
-        )),
-        Kind::Str if !of.types.field => Some(Predicate::literal(Truth::False)),
-        Kind::Str | Kind::Text => Some(matches(of.plain(), r"^[+-]?\d+$")),
-        // `2.5*2` is `5.0` to Splunk, and no whole number.
-        _ => None,
     }
 }

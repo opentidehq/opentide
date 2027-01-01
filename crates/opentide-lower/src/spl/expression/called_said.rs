@@ -7,9 +7,13 @@ use super::addresses::is_cidr;
 #[cfg(verus_keep_ghost)]
 use super::chosen_said::{asks_none, chooses};
 #[cfg(verus_keep_ghost)]
+use super::extremes_said::is_extreme;
+#[cfg(verus_keep_ghost)]
 use super::finds::is_match;
 #[cfg(verus_keep_ghost)]
 use super::included::is_in;
+#[cfg(verus_keep_ghost)]
+use super::numbers_said::is_number_call;
 #[cfg(verus_keep_ghost)]
 use super::parted::is_split;
 #[cfg(verus_keep_ghost)]
@@ -20,6 +24,8 @@ use super::replaced_said::is_replace;
 use super::said::lemma_truth_is;
 #[cfg(verus_keep_ghost)]
 use super::texts_said::{is_shown, is_text_call};
+#[cfg(verus_keep_ghost)]
+use super::wholes::is_whole_call;
 #[cfg(verus_keep_ghost)]
 use super::{
     Made, Meant, Val, asked, compare_holds, held_by, is_covered, made_said, told_condition,
@@ -97,6 +103,9 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_replace(name, args)
     ||| is_split(name, args)
     ||| is_in(name, args)
+    ||| is_number_call(name, args)
+    ||| is_extreme(name, args)
+    ||| is_whole_call(name, args)
 }
 
 /// An argument is a smaller expression.
