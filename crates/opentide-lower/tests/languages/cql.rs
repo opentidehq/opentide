@@ -316,6 +316,35 @@ fn what_would_be_ignored_is_a_box() {
             "array:reduceColumn",
         ),
         ("$s(m=1)".to_owned(), "saved search"),
+        // A column of a table whose name begins with `$` is not one of the module's own.
+        (
+            r#"match(file="t.csv", field=k, column=k, include=["$x"])"#.to_owned(),
+            "match",
+        ),
+        (
+            r#"match(file="t.csv", field=[k, j], column=["$k", j], include=[x])"#.to_owned(),
+            "match",
+        ),
+        (
+            r#"matchAsArray(file="t.csv", field=k, column=k, include=["$x"], asArray="m[]", nrows=2)"#
+                .to_owned(),
+            "matchAsArray",
+        ),
+        (
+            r#"readFile("t.csv", include=["$x"])"#.to_owned(),
+            "readFile",
+        ),
+        (
+            r#"correlate(A: {a=1} include: ["$x"], B: {a=2 | k<=>A.k} include: [k], within=1h)"#
+                .to_owned(),
+            "correlate",
+        ),
+        (
+            r#"correlate(A: {a=1} include: [k], B: {a=2 | k<=>A."$k"} include: [k], within=1h)"#
+                .to_owned(),
+            "correlate",
+        ),
+        (r#"split("a*b")"#.to_owned(), "split"),
         (after("b[0] := 5"), ":="),
         (after("drop([b[0]])"), "drop"),
         (after("rename(b[0], as=c)"), "rename"),
