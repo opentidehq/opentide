@@ -3,7 +3,9 @@
 //! What is proved: `Lowering::scan` makes one input of each variable, table and bare field that the
 //! sections of a query read, no two of one name ([`are_found`]), where nothing stands behind its
 //! `condition` and it has no option; [`names_first`] and [`groups_first`] are what
-//! `Lowering::named_first` leaves of a lowering and what `Lowering::grouped_first` makes of `match`.
+//! `Lowering::named_first` leaves of a lowering and what `Lowering::grouped_first` makes of `match`:
+//! a key for each name that it lists, worth what the meaning says of it ([`keys_told`]), with no
+//! variable left out ([`names_told`]).
 //! Where `condition` asks for an event of each variable ([`asks_each`]) the lowering takes none for
 //! one that may be absent ([`lemma_none_absent`]).
 //!
@@ -13,7 +15,6 @@ use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, WindowKind as
 use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
-use super::Lowering;
 use super::clauses::{lowers_window, timed_unsplit};
 use super::exists::{line_needs, needing, needs, stands_on};
 use super::expr::covered;
@@ -23,7 +24,7 @@ use super::given::{gives_field, says_side};
 use super::group_row::comes_before;
 use super::joins::{all_there, events_sized, pivot_of};
 use super::joint::named_apart;
-use super::keyed::{keys_covered, names_part};
+use super::keyed::{keys_covered, names_part, names_parts};
 use super::linked::{Chained, inputs_at};
 use super::marked::{absent_found, lemma_line_marked};
 use super::meaning::stages::groups::window_of;
@@ -32,14 +33,18 @@ use super::named::lemma_at_some;
 use super::ordinary::{
     Made as Lines, compared, finds_inputs, lemma_events_made, made_right, ordinary_lines,
 };
+use super::page::terms_worth;
 use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::plans::ends_there;
 use super::query::{Read, Rest, Root0, WindowKind, are_sorted, is_read, of_part, read_by};
+use super::shows::terms_of;
 use super::stood::{
     assigns, defined, defines, is_joined, is_line, is_test, line_at, one_each, plain_lines,
 };
 use super::tied::starts_right;
 use super::whole::joins_plainly;
+use super::{Ctx, Lowering};
+use crate::form::Term;
 
 verus! {
 
@@ -507,6 +512,30 @@ pub(super) open spec fn has_part(query: Query, name: (String, Option<&Part>)) ->
         )
 }
 
+/// Whether the names are those of all that the one `match` of a query lists, each with what reads
+/// it: in its order where it lists no name twice, and of each variable in any case.
+pub(super) open spec fn names_told(query: Query, names: Seq<(String, Option<&Part>)>) -> bool {
+    &&& query.matched@.len() == 1 && names.len() == query.matched@[0].by@.len() ==> names_parts(
+        names,
+        query.matched@[0].by@,
+    )
+    &&& forall|i: int, j: int|
+        0 <= i < j < names.len() ==> (#[trigger] names[i]).0@ != (#[trigger] names[j]).0@
+    &&& forall|c: int, i: int, v: Text|
+        0 <= c < query.matched@.len() && 0 <= i < query.matched@[c].by@.len()
+            && #[trigger] is_named_by(query.matched@[c].by@[i], v) ==> has_name(names, v)
+}
+
+/// Whether a part is a variable of this name.
+pub(super) open spec fn is_named_by(part: Part, v: Text) -> bool {
+    part.is matches Kind::Variable(x) && x@ == v
+}
+
+/// Whether one of some names is this one.
+pub(super) open spec fn has_name(names: Seq<(String, Option<&Part>)>, v: Text) -> bool {
+    exists|k: int| 0 <= k < names.len() && (#[trigger] names[k]).0@ == v
+}
+
 /// What `Lowering::named_first` leaves of a lowering that has no input yet: the inputs are those
 /// that the query reads, `names` are of things that `match` lists, and one at least where the
 /// first that it lists is a variable; and but for these, for the names of `outcome` and for what
@@ -519,6 +548,7 @@ pub(super) open spec fn names_first(
     names: Seq<(String, Option<&Part>)>,
 ) -> bool {
     &&& forall|i: int| 0 <= i < names.len() ==> has_part(query, #[trigger] names[i])
+    &&& names_told(query, names)
     &&& query.matched@.len() > 0 && query.matched@[0].by@.len() > 0
         && query.matched@[0].by@[0].is is Variable ==> names.len() > 0
     &&& before.inputs@.len() == 0 && nothing_later(query) && query.setup@.len() == 0 ==> {
@@ -536,9 +566,31 @@ pub(super) open spec fn names_first(
 }
 
 // ---- `match`
+/// Whether `match` of a query says no window, or one that the lowering has.
+pub(super) open spec fn window_kept(query: Query, rest: Rest) -> bool {
+    query.matched@.len() > 0 && (query.matched@[0].window is None || rest.window is Some)
+}
+
+/// Whether some keys are those of the names that `match` lists: one for each, in their order and
+/// under its name, and worth on each row what the meaning says that the thing is, where each name
+/// has its value.
+pub(super) open spec fn keys_told(
+    before: Lowering,
+    after: Lowering,
+    names: Seq<(String, Option<&Part>)>,
+    keys: Seq<(String, Term)>,
+) -> bool {
+    &&& keys.len() == names.len()
+    &&& forall|i: int| 0 <= i < keys.len() ==> (#[trigger] keys[i]).0@ == names[i].0@
+    &&& proved_in(before) && !before.rows && keys_covered(before, names) ==> forall|by: Seq<Part>|
+     #[trigger]
+        names_parts(names, by) ==> terms_worth(before, after, Ctx::Above, terms_of(keys), by, true)
+}
+
 /// What `Lowering::grouped_first` makes of `match`: a query with names to group by groups; its
-/// window is before or after an event just where the query says so; and where each name has its
-/// value, the lowering has only read more.
+/// window is before or after an event just where the query says so; its keys are those of the names
+/// ([`keys_told`]), and behind them one more where a window is not lowered; and where each name
+/// has its value, the lowering has only read more.
 pub(super) open spec fn groups_first(
     before: Lowering,
     query: Query,
@@ -552,6 +604,20 @@ pub(super) open spec fn groups_first(
     query.matched@[0].window matches Some(asked) && asked.seconds == Some(w.seconds) && w.seconds
         > 0 && same_kind(w.kind, asked.kind))
     &&& lowers_window(query) && timed_unsplit(after) ==> rest.window is Some
+    &&& query.matched@.len() == 0 ==> rest.keys@.len() == 0
+    &&& window_kept(query, rest) ==> keys_told(
+        before,
+        Lowering { rows: before.rows, ..after },
+        names,
+        rest.keys@,
+    )
+    &&& query.matched@.len() > 0 && !window_kept(query, rest) ==> rest.keys@.len() == names.len()
+        + 1 && keys_told(
+        before,
+        Lowering { rows: before.rows, ..after },
+        names,
+        rest.keys@.drop_last(),
+    )
     &&& proved_in(before) && !before.rows && keys_covered(before, names) ==> grows(
         before,
         Lowering { rows: before.rows, ..after },

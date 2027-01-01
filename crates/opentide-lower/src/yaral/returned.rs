@@ -125,8 +125,9 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 
 /// The one premise of the plan's own parts and of the source: whatever `assemble` may say that the
 /// plan was made of, the events give its joins their rows and its `group` what the pages read
-/// (`ruled::is_fed_so`). It is false of a plan that groups by another key, that has lost a filter of a
-/// zero value or that reads other events, which `assembled` does not exclude yet (pending #5246).
+/// (`ruled::is_fed_so`). It is false of a plan that has lost a filter of a zero value or that reads
+/// other events, which `assembled` does not exclude yet (pending #5246). One that groups by another
+/// key than `match` says it does exclude (`started::keys_told`).
 pub(super) open spec fn source_feeds<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     end: Lowering<'a, 's>,
