@@ -41,12 +41,13 @@ pub open spec fn unmatched(file: Seq<Record>, column: Text, field: Text, e: Even
 }
 
 /// A cell of one string each is read from a row as its column is.
-proof fn lemma_cell(r: Record, name: Text)
+pub proof fn lemma_cell(r: Record, name: Text)
     requires
         name.len() > 0,
         forall|n: Text| one_string(#[trigger] value_at(stored(r), n)),
     ensures
         file_row(r)(name) == cell_of(stored(r), name),
+        cell_of(stored(r), name) == value_at(stored(r), name),
 {
     let row = stored(r);
     reveal_with_fuel(column, 2);

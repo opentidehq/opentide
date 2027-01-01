@@ -1263,6 +1263,14 @@ proof fn lemma_plans_vendors(l: Lowerer<'_>)
 {
 }
 
+/// And of the lookup files.
+proof fn lemma_plans_files(l: Lowerer<'_>)
+    ensures
+        forall|g: crate::told::plans::Ground| #[trigger]
+            (l.plans().given)(g) ==> flow::text_files(g),
+{
+}
+
 } // verus!
 
 #[verus_verify]
