@@ -73,6 +73,8 @@ mod covers_refused;
 #[cfg(verus_keep_ghost)]
 mod covers_stats;
 #[cfg(verus_keep_ghost)]
+mod covers_tallied;
+#[cfg(verus_keep_ghost)]
 mod covers_whole;
 mod cuts;
 mod deduped;
@@ -152,6 +154,7 @@ mod statistics;
 #[cfg(verus_keep_ghost)]
 mod stopped;
 mod table;
+mod tallied;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;

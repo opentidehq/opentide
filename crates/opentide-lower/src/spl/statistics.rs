@@ -399,7 +399,8 @@ impl Lowering<'_> {
 
     /// `tstats`: a `stats` over a data model, or over what the index holds of
     /// each event.
-    // unproved(pending #5244): its events are a source of their own, whose window has no lemma beside `search`'s
+    // unproved(pending #5244): what is proved goes through `tallied`: this has the rest, such as
+    // `fillnull_value` and a `span`
     pub(super) fn tstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Tstats(tstats) = &of.does else {
             return Err(table);

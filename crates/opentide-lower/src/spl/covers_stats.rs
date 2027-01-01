@@ -153,7 +153,7 @@ proof fn check_stats(cols: Layout, of: Stage, items: Seq<Item>)
 
 /// What `count` asks.
 #[verifier::spinoff_prover]
-proof fn lemma_its_count(items: Seq<Item>)
+pub(in crate::spl) proof fn lemma_its_count(items: Seq<Item>)
     requires
         items.len() == 1,
         is_count(items[0]),
