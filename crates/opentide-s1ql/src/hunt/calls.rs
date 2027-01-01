@@ -6,8 +6,11 @@
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
+use vstd::prelude::*;
 
 use super::context::{Cx, Kind, Lists};
+#[cfg(verus_keep_ghost)]
+use super::kinds::listing;
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;
 use crate::reading::{
@@ -344,7 +347,10 @@ fn hunt_function(name: &str, count: usize) -> Function {
 }
 
 /// Whether a name is that of a function that gives a list.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): which of SentinelOne's functions give a list, as its PowerQuery pages say;
+// `a_name_of_a_function_that_gives_a_list_is_told` holds it
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == listing(name@))]
 pub(super) fn gives_list(name: &str) -> bool {
     let name = match name.strip_prefix("array_") {
         Some(of) if !of.starts_with("agg") && !of.starts_with("from") => of,
