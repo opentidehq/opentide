@@ -463,8 +463,8 @@ impl Schema {
     }
 
     /// Add `columns`, in order, each under a name not yet taken: `Name`,
-    /// `Name1`, `Name2`, ... as Kusto names the columns `join`, `lookup` and
-    /// `summarize` repeat, the columns added before it counting as taken.
+    /// `Name1`, `Name2`, ... as Kusto names the columns `summarize` repeats, the
+    /// columns added before it counting as taken.
     /// One set of the names taken and, per name, the next suffix to try: a
     /// scan of the schema per column (and per suffix tried) made nested
     /// joins cubic in their depth (#1424). An operator adds all its columns
@@ -489,6 +489,40 @@ impl Schema {
                 column.name = format!("{base}{n}");
             }
             taken.insert(column.name.clone());
+            self.removed.remove(&column.name);
+            Arc::make_mut(&mut self.columns).push(column);
+        }
+    }
+
+    /// Add the columns of a `join`'s or a `lookup`'s right side, but those that
+    /// `left_out` names, as Kusto does: one whose name the left side has takes the
+    /// first of `Name1`, `Name2`, ... that neither side has and none got before.
+    /// The right side's own `Name1` counts also where it comes later or is left out.
+    fn push_right(&mut self, right: &Self, left_out: &HashSet<String>) {
+        let names = |of: &Self| of.columns.iter().map(|c| c.name.clone()).collect();
+        let left: HashSet<String> = names(self);
+        let mut taken: HashSet<String> = names(right);
+        taken.extend(left.iter().cloned());
+        let mut next: HashMap<String, usize> = HashMap::new();
+        for column in right.columns.iter() {
+            if left_out.contains(&column.name) {
+                continue;
+            }
+            let mut column = Arc::clone(column);
+            #[cfg(test)]
+            tests::count_name_compared();
+            if left.contains(&column.name) {
+                let column = Arc::make_mut(&mut column);
+                let base = std::mem::take(&mut column.name);
+                let n = next.entry(base.clone()).or_insert(1);
+                while taken.contains(&format!("{base}{n}")) {
+                    #[cfg(test)]
+                    tests::count_name_compared();
+                    *n += 1;
+                }
+                column.name = format!("{base}{n}");
+                taken.insert(column.name.clone());
+            }
             self.removed.remove(&column.name);
             Arc::make_mut(&mut self.columns).push(column);
         }
@@ -1874,6 +1908,62 @@ pub(crate) mod tests {
                 naive(start, added),
                 "{start:?} + {added:?}"
             );
+        }
+    }
+
+    /// A `join` names the right side's columns past the names of both sides, also those that
+    /// come later or that a `lookup` leaves out. Measured on Kusto, 2027-01-01.
+    #[test]
+    fn a_join_names_columns_past_both_sides() {
+        let schema = |of: &[&str]| {
+            let mut s = Schema::open();
+            s.push_all_unique(of.iter().map(|n| Column::new((*n).to_string(), None)));
+            s
+        };
+        let many = [
+            "k", "a", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10",
+        ];
+        for (left, right, left_out, want) in [
+            (
+                &["k", "a"][..],
+                &["k", "a", "a1"][..],
+                "",
+                &["k1", "a2", "a1"][..],
+            ),
+            (
+                &["k", "a", "a1"][..],
+                &["k", "a", "a1"][..],
+                "",
+                &["k1", "a2", "a11"][..],
+            ),
+            (
+                &["k", "a", "a1"][..],
+                &["k", "a1", "a"][..],
+                "",
+                &["k1", "a11", "a2"][..],
+            ),
+            (
+                &many[..],
+                &["k", "a", "a1"][..],
+                "",
+                &["k1", "a11", "a12"][..],
+            ),
+            (
+                &many[..],
+                &["k", "a1", "a"][..],
+                "",
+                &["k1", "a11", "a12"][..],
+            ),
+            (&["k", "a"][..], &["a1", "a"][..], "a1", &["a2"][..]),
+            (&["k", "a"][..], &["k", "k1"][..], "k", &["k1"][..]),
+        ] {
+            let mut made = schema(left);
+            made.push_right(
+                &schema(right),
+                &std::iter::once(left_out.to_owned()).collect(),
+            );
+            let names: Vec<&str> = made.columns.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(names[left.len()..], *want, "{left:?} + {right:?}");
         }
     }
 

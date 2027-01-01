@@ -689,14 +689,51 @@ pub(in crate::kql) open spec fn matches(
         )
 }
 
-/// The name a column of the right side has after a `join`: its own, or with
-/// the first number that no column of the left has ("`a1`").
-pub(in crate::kql) open spec fn right_name(left: Seq<(Text, Type)>, name: Text) -> Text {
+/// The name a column of the right side has after a `join`: its own, or, where the left has
+/// it, that with the first number that gives a name no column of `taken` has ("`a1`").
+pub(in crate::kql) open spec fn right_name(
+    left: Seq<(Text, Type)>,
+    taken: Seq<(Text, Type)>,
+    name: Text,
+) -> Text {
     if !has_column(left, name) {
         name
     } else {
-        numbered(left, name, 1, left.len() + 1)
+        numbered(taken, name, 1, taken.len() + 1)
     }
+}
+
+/// The first `n` of the right side's columns `kept`, as a `join` names them. Taken are the
+/// names of both sides, also those of the right that come later or that `lookup` leaves out,
+/// and those given before: beside `k, a`, the right's `k, a, a1` are `k1, a2, a1`, as measured.
+pub(in crate::kql) open spec fn right_named(
+    left: Seq<(Text, Type)>,
+    right: Seq<(Text, Type)>,
+    kept: Seq<(Text, Type)>,
+    n: nat,
+) -> Seq<(Text, Type)>
+    decreases n,
+{
+    if 0 < n <= kept.len() {
+        let before = right_named(left, right, kept, (n - 1) as nat);
+        let (name, ty) = kept[n - 1];
+        before.push((right_name(left, left + right + before, name), ty))
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The right side's columns that a `join` gives: all of them; `lookup` "doesn't repeat
+/// columns from the `$right` table that are the basis for the join operation".
+pub(in crate::kql) open spec fn right_kept(
+    right: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+) -> Seq<(Text, Type)> {
+    right.columns.filter(
+        |c: (Text, Type)|
+            !(looks_up && exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
+    )
 }
 
 /// `name` with the first number from `k` that no column has; `fuel` bounds
@@ -717,18 +754,15 @@ pub(in crate::kql) open spec fn numbered(
     }
 }
 
-/// The right side's columns as a `join` gives them; `lookup` "doesn't repeat
-/// columns from the `$right` table that are the basis for the join operation".
+/// The right side's columns as a `join` gives them, under their names.
 pub(in crate::kql) open spec fn right_columns(
     left: Tabled,
     right: Tabled,
     pairs: Seq<(Text, Text)>,
     looks_up: bool,
 ) -> Seq<(Text, Type)> {
-    right.columns.filter(
-        |c: (Text, Type)|
-            !(looks_up && exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
-    ).map_values(|c: (Text, Type)| (right_name(left.columns, c.0), c.1))
+    let kept = right_kept(right, pairs, looks_up);
+    right_named(left.columns, right.columns, kept, kept.len())
 }
 
 /// A row of a `join` of a left row and a right one: the left's columns, and
@@ -741,10 +775,7 @@ pub(in crate::kql) open spec fn paired(
     l: Option<Record>,
     r: Option<Record>,
 ) -> Record {
-    let kept = right.columns.filter(
-        |c: (Text, Type)|
-            !(looks_up && exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
-    );
+    let kept = right_kept(right, pairs, looks_up);
     let base = match l {
         Some(l) => l,
         None => Seq::empty(),
@@ -790,7 +821,7 @@ pub(in crate::kql) open spec fn put_right(
         set_value(
             left.stored,
             put_right(left, right, kept, into, r, (n - 1) as nat),
-            right_name(left.columns, c.0),
+            right_named(left.columns, right.columns, kept, n)[n - 1].0,
             column(Value::Map(r), kept_as(right.stored, c.0)),
         )
     } else {

@@ -355,7 +355,13 @@ impl Kql<'_> {
         }
         // The names in use, as a set: `n` joins of one table try `n` names for
         // each of its columns.
-        let mut taken: BTreeSet<String> = columns.iter().map(|(c, _)| c.clone()).collect();
+        // A name of the right's own counts wherever it stands: beside `a`, its `a` and
+        // `a1` are `a2` and `a1`, as measured.
+        let mut taken: BTreeSet<String> = columns
+            .iter()
+            .chain(&rights)
+            .map(|(c, _)| c.clone())
+            .collect();
         let mut names = Vec::new();
         let mut gone = Vec::new();
         for (name, ty) in rights {
@@ -400,7 +406,6 @@ impl Kql<'_> {
             }
         }
         let open = left.open || right.open;
-        let inner = matches!(join, JoinKind::Inner);
         let plan = Plan::join(
             join,
             left.plan,
@@ -417,12 +422,9 @@ impl Kql<'_> {
         } else {
             plan.without(gone)
         };
-        let table = Table::new(plan, columns, open);
-        if inner {
-            table
-        } else {
-            self.never_missing(table)
-        }
+        // A text of the right is known to be there by its own name, which the query may not
+        // say: of `… | where a1 == ""` only the new one.
+        self.never_missing(Table::new(plan, columns, open))
     }
 
     /// The columns a condition of a join compares. `false` where it is none.
