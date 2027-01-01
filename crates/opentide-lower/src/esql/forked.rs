@@ -52,7 +52,7 @@ use super::staged::{
 use super::stages::{Flow, Told};
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    Been, Start, all_ready, is_for, is_given, is_serial, leads_by, led_by, lemma_more,
+    Been, Start, all_ready, is_for, is_given, is_serial, leads_by, led_by, lemma_eased, lemma_more,
 };
 #[cfg(verus_keep_ghost)]
 use super::united::{cols_each, plans_each};
@@ -66,7 +66,7 @@ use crate::eql::value::decimal;
 use crate::form::Value as _;
 use crate::form::{Plan, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_plan;
+use crate::made::{dressed, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::session::refers;
 
@@ -166,6 +166,7 @@ pub(super) open spec fn branch_asks(
 ) -> bool {
     let h = How { t, named: b.first.s.named() };
     &&& t.text == b.first.text@
+    &&& b.first.aggs is None
     &&& once_of(t, b.name) is Some
     &&& gives(b.input, h, cols_of(b.first.env), b.first.env.series, |f: Flow| true)
     &&& tidy(b.input, h, cols_of(b.first.env))
@@ -263,6 +264,16 @@ pub(super) open spec fn fork_ready(
     &&& of_one_shape(cols)
 }
 
+/// What the lowering keeps of itself across a `FORK`, where it is ready.
+pub(super) open spec fn kept_behind(b: Before<'_>, now: Lower<'_>) -> bool {
+    &&& now.text@ == b.first.text@
+    &&& now.names == b.first.names
+    &&& b.first.s.named().is_prefix_of(now.s.named())
+    &&& now.last_cut == b.first.last_cut
+    &&& now.aggs is None
+    &&& !now.env.series
+}
+
 /// What the lowering of a `FORK` says.
 pub(super) open spec fn is_forked(
     b: Before<'_>,
@@ -273,6 +284,7 @@ pub(super) open spec fn is_forked(
 ) -> bool {
     &&& runs.len() == of.len()
     &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of, runs, i)
+    &&& forall|t: Told| #[trigger] fork_ready(b, of, runs, t) ==> kept_behind(b, now)
     &&& forall|t: Told, may: spec_fn(Flow) -> bool|
         #![trigger fork_ready(b, of, runs, t), then(may, standing(fork_rel(t, of, runs)))]
         {
@@ -300,6 +312,7 @@ pub(super) open spec fn kept_so(b: Before<'_>, now: Lower<'_>) -> bool {
     &&& now.aggs is None
     &&& now.text@ == b.first.text@
     &&& now.names == b.first.names
+    &&& now.last_cut == b.first.last_cut
     &&& b.first.s.named().push((b.name, b.input)).is_prefix_of(now.s.named())
 }
 
@@ -541,6 +554,81 @@ proof fn lemma_asks_fewer(b: Before<'_>, of: Seq<Pipeline>, runs: Seq<Branch<'_>
     }
 }
 
+/// The claim of a `FORK` stays so where its plan is placed and given a name.
+pub(super) proof fn lemma_forked_eased(
+    b: Before<'_>,
+    of: Seq<Pipeline>,
+    runs: Seq<Branch<'_>>,
+    after: Lower<'_>,
+    made: Json,
+    now: Lower<'_>,
+    placed: Json,
+    r: Json,
+)
+    requires
+        is_forked(b, of, runs, after, made),
+        dressed(placed, made),
+        now.env == after.env,
+        now.aggs == after.aggs,
+        now.text == after.text,
+        now.last_cut == after.last_cut,
+        now.names == after.names,
+        r == placed && now.s.named() == after.s.named() || exists|name: Text| #[trigger]
+            refers(r, name) && now.s.named() == after.s.named().push((name, placed)),
+    ensures
+        is_forked(b, of, runs, now, r),
+{
+    assert(after.s.named().is_prefix_of(now.s.named())) by {
+        assert(now.s.named().subrange(0, after.s.named().len() as int) =~= after.s.named());
+    }
+    assert forall|t: Told| #[trigger] fork_ready(b, of, runs, t) implies kept_behind(b, now) by {
+        assert(kept_behind(b, after));
+        let n = b.first.s.named().len() as int;
+        assert(now.s.named().subrange(0, n) =~= after.s.named().subrange(0, n));
+    }
+    assert forall|t: Told, may: spec_fn(Flow) -> bool|
+        #![trigger fork_ready(b, of, runs, t), then(may, standing(fork_rel(t, of, runs)))]
+        {
+            let h = How { t, named: b.first.s.named() };
+            let more = How { t, named: now.s.named() };
+            fork_ready(b, of, runs, t) && gives(
+                b.input,
+                h,
+                cols_of(b.first.env),
+                b.first.env.series,
+                may,
+            ) ==> gives(
+                r,
+                more,
+                cols_of(now.env),
+                b.first.env.series,
+                then(may, standing(fork_rel(t, of, runs))),
+            ) && tidy(r, more, cols_of(now.env))
+        } by {
+        let h = How { t, named: b.first.s.named() };
+        if fork_ready(b, of, runs, t) && gives(
+            b.input,
+            h,
+            cols_of(b.first.env),
+            b.first.env.series,
+            may,
+        ) {
+            let whole = then(may, standing(fork_rel(t, of, runs)));
+            let mid = How { t, named: after.s.named() };
+            lemma_eased(
+                made,
+                placed,
+                r,
+                mid,
+                How { t, named: now.s.named() },
+                cols_of(after.env),
+                b.first.env.series,
+                whole,
+            );
+        }
+    }
+}
+
 } // verus!
 
 /// The same columns once more.
@@ -570,7 +658,10 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
-            old(self).aggs is None && of@.len() > 0 ==> exists|name: Text, runs: Seq<Branch<'_>>|
+            final(pipe).turns() =~= Seq::empty(),
+            final(pipe).most is None,
+            final(self).carried@.len() == 0,
+            of@.len() > 0 ==> exists|name: Text, runs: Seq<Branch<'_>>|
                 #[trigger] is_forked(
                     Before { first: *old(self), name, input: plan.formal() },
                     of@,
@@ -592,7 +683,7 @@ impl Lower<'_> {
         let shared = self.s.plan(&name, plan, true);
         proof_decl! {
             let ghost b = Before { first, name: name@, input };
-            let ghost is_mine = first.aggs is None;
+            let ghost is_mine = true;
             let ghost mut runs: Seq<Branch<'_>> = Seq::empty();
         }
         let env = env_again(&self.env);
@@ -604,13 +695,13 @@ impl Lower<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of@.len(),
-                is_mine == (first.aggs is None),
+                is_mine,
                 b == (Before { first, name: name@, input }),
                 env == first.env,
                 refers(shared.formal(), name@),
                 runs.len() == n,
                 branches@.len() == n,
-                n == 0 ==> self.text@ == first.text@ && self.names == first.names && self.aggs == first.aggs
+                n == 0 ==> self.text@ == first.text@ && self.names == first.names && self.aggs == first.aggs && self.last_cut == first.last_cut
                     && self.s.named() == first.s.named().push((name@, input)),
                 is_mine ==> forall|t: Told| #[trigger] branch_asks(b, of@, runs, t) ==> kept_so(b, *self),
                 is_mine ==> forall|i: int| 0 <= i < n ==> #[trigger] ran_branch(b, of@, runs, i),
@@ -620,6 +711,7 @@ impl Lower<'_> {
                     &&& tags((#[trigger] branches@[i]).0.formal(), runs[i].made, i)
                     &&& meaning::stored(cols_of(runs[i].after.env), "_fork"@) == doubled("_fork"@)
                         ==> cols_of(branches@[i].1) == fork_columns(cols_of(runs[i].after.env))
+                    &&& branches@[i].1.series == runs[i].after.env.series
                 },
             decreases of@.len() - n,
         ))]
@@ -667,7 +759,7 @@ impl Lower<'_> {
                 if is_mine {
                     let start = branch_start(b, of@, had);
                     let steps = of@[n as int].steps@;
-                    assert(is_given(before, fresh, read, start));
+                    assert(is_given(before, fresh, read, start) && start.from == 0);
                     let been = choose|been: Seq<Been<'_>>| #[trigger]
                         leads_by(before, start, steps, been, steps.len(), mid, own, bare);
                     let run = Branch { before, after: mid, pipe: own, been, made: bare };
@@ -727,6 +819,7 @@ impl Lower<'_> {
                     &&& tags((#[trigger] branches@[i]).0.formal(), runs[i].made, i)
                     &&& meaning::stored(cols_of(runs[i].after.env), "_fork"@) == doubled("_fork"@)
                         ==> cols_of(branches@[i].1) == fork_columns(cols_of(runs[i].after.env))
+                    &&& branches@[i].1.series == runs[i].after.env.series
                 } by {
                     if i < n {
                         assert(branches@[i] == given[i]);
@@ -749,6 +842,29 @@ impl Lower<'_> {
                 let made = plans_each(all);
                 let after = Seq::new(runs.len(), |i: int| cols_of(runs[i].after.env));
                 assert(now.s == mid.s);
+                assert forall|t: Told| #[trigger] fork_ready(b, of@, runs, t) implies kept_behind(b, now) by {
+                    assert(branch_asks(b, of@, runs, t));
+                    assert(kept_so(b, exit));
+                    assert(kept_so(b, mid));
+                    assert(first.s.named().is_prefix_of(now.s.named())) by {
+                        let m = first.s.named().len() as int;
+                        let more = first.s.named().push((name@, input));
+                        assert(now.s.named().subrange(0, m) =~= more.subrange(0, m));
+                        assert(more.subrange(0, m) =~= first.s.named());
+                    }
+                    assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i]).1.series by {
+                        let run = runs[i];
+                        let start = branch_start(b, of@, runs.take(i));
+                        assert(ran_branch(b, of@, runs, i));
+                        assert(branch_kept(b, of@, runs, i, exit, t));
+                        lemma_asks_fewer(b, of@, runs, t, i);
+                        assert(is_for(t, run.before, start));
+                        assert(all_ready(t, 0, of@[i].steps@, run.been, of@[i].steps@.len()));
+                        assert(!is_serial(false, 0, of@[i].steps@, of@[i].steps@.len() as int));
+                        assert(!run.after.env.series);
+                        assert(tags(all[i].0.formal(), runs[i].made, i));
+                    }
+                }
                 assert forall|t: Told, may: spec_fn(Flow) -> bool|
                     #![trigger fork_ready(b, of@, runs, t), then(may, standing(fork_rel(t, of@, runs)))]
                     fork_ready(b, of@, runs, t) && gives(input, How { t, named: first.s.named() },
@@ -789,6 +905,9 @@ impl Lower<'_> {
                     assert(puts_together(r.formal(), made));
                     lemma_forked(b, of@, runs, made, now, r.formal(), t, may);
                 }
+                assert(runs.len() == of@.len());
+                assert(forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of@, runs, i));
+                assert(forall|t: Told| #[trigger] fork_ready(b, of@, runs, t) ==> kept_behind(b, now));
                 assert(is_forked(b, of@, runs, now, r.formal()));
             }
         }
