@@ -21552,6 +21552,47 @@
   ]
  },
  {
+  "name": "count of the different values of a field in each group, beside the count of its events",
+  "query": "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html: \"distinct\" counts the distinct values of \"field\"",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1.0"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 4,
+    "d": 2
+   }
+  ]
+ },
+ {
   "name": "selectLast goes by the time the query set",
   "query": "@timestamp := n | selectLast([h])",
   "covers": [

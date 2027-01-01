@@ -21,7 +21,7 @@ use vstd::prelude::*;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Constant, Keys, Op, Plan, Term};
+use crate::form::{Agg, Aggregate, Constant, Keys, Op, Plan, Term, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads as _;
 use crate::placed;
@@ -47,11 +47,17 @@ use super::super::super::flow;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::groups::text_said;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::bridge::lemma_worth_there;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_count::says_all;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_distinct::{lemma_says_distinct, says_distinct};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{
     Worth, all_read_as, columns_named, headed, is_cut, lemma_cut_of, lemma_in_list_row,
@@ -74,6 +80,8 @@ use super::super::super::meaning::{Layout, args_of, argument, column_of, items_o
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
+use super::super::super::read::{known_number, lemma_known_number};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
     Reading, alone, called_reading, columns_of, function_read, gathered, item_reading,
     list_reading, one_field_of, stats_of,
@@ -85,19 +93,23 @@ use super::super::super::stages::read::calls::{aggregate_means, is_box, stats_me
 use super::super::super::{Columns, DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
+use super::super::folds::count_written;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
 use super::super::written::{each_once, given, items_in, names_written};
 use super::latest::events_by_time;
+#[cfg(verus_keep_ghost)]
+use crate::cql::lemma_plans_vendors;
 
 /// What a function of a list is.
 #[verus_verify]
 pub(super) enum Function {
     /// `min()` or `max()` of a field: the greatest where the flag holds.
     Furthest(String, bool),
-    /// `count()`, of all events or of those with a field.
-    Count(Option<String>),
+    /// `count()`, of all events or of those with a field; where the flag holds, of the
+    /// different values of the field.
+    Count(Option<String>, bool),
     /// `avg()` of a field.
     Mean(String),
     /// `selectLast()` of one field, whose column has the field's name.
@@ -118,17 +130,27 @@ verus! {
 pub(super) open spec fn worth_of(column: Column) -> Worth {
     match column.of {
         Function::Furthest(field, greatest) => Worth::Furthest(field@, greatest),
-        Function::Count(of) => Worth::Count(written_of(of)),
+        Function::Count(of, distinct) => Worth::Count(written_of(of), distinct),
         Function::Mean(field) => Worth::Mean(field@),
         Function::Latest(field) => Worth::Latest(field@),
     }
+}
+
+/// Whether every field whose different values are counted is one whose text the key of the
+/// count is: no field that is known to hold a number.
+pub(super) open spec fn texts_told(columns: Seq<Column>, cols: Layout) -> bool {
+    forall|k: int|
+        #![trigger columns[k]]
+        0 <= k < columns.len() ==> (columns[k].of matches Function::Count(Some(f), true)
+            ==> !known_number(cols, f@))
 }
 
 /// Whether the fields that a function names are written.
 pub(super) open spec fn named(of: Function) -> bool {
     match of {
         Function::Furthest(field, _) => field@.len() > 0,
-        Function::Count(of) => of matches Some(field) ==> field@.len() > 0,
+        Function::Count(of, distinct) => (of matches Some(field) ==> field@.len() > 0) && (distinct
+            ==> of is Some),
         Function::Mean(field) => field@.len() > 0,
         Function::Latest(field) => field@.len() > 0,
     }
@@ -345,8 +367,13 @@ pub(super) fn columns_of_item(item: &Arg) -> Option<Vec<Column>> {
     }
     let greatest = call.name.as_str() == "max";
     let (name, of) = if call.name.as_str() == "count" {
-        let (name, of) = count_asked(call)?;
-        (name, Function::Count(of))
+        match count_asked(call) {
+            Some((name, of)) => (name, Function::Count(of, false)),
+            None => {
+                let (name, of) = count_written(call, true)?;
+                (name, Function::Count(of, true))
+            }
+        }
     } else if greatest || call.name.as_str() == "min" {
         let (name, field) = extreme_asked(call, greatest)?;
         (name, Function::Furthest(field, greatest))
@@ -756,7 +783,7 @@ pub(super) fn counts_among(columns: &[Column]) -> bool {
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Count(_) = &columns[i].of {
+        if let Function::Count(..) = &columns[i].of {
             proof! { assert(columns@[i as int].of is Count); }
             return true;
         }
@@ -868,6 +895,86 @@ impl Lowerer<'_> {
         r
     }
 
+    /// Whether the fields whose different values the columns count are all told apart by
+    /// their texts.
+    #[verus_spec(r =>
+        ensures
+            r ==> texts_told(columns@, cols.layout()),
+    )]
+    pub(super) fn counts_texts(&self, columns: &[Column], cols: &Columns, at: ByteSpan) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= columns@.len(),
+                forall|k: int|
+                    #![trigger columns@[k]]
+                    0 <= k < i ==> (columns@[k].of matches Function::Count(Some(f), true)
+                        ==> !known_number(cols.layout(), f@)),
+            decreases columns@.len() - i,
+        ))]
+        while i < columns.len() {
+            if let Function::Count(Some(field), true) = &columns[i].of {
+                let (_, numeric) = self.read(field.as_str(), cols, at);
+                proof! {
+                    let q = flow::asked(arbitrary(), self.query@, cols.layout(), Seq::empty());
+                    lemma_known_number(q, field@);
+                    assert(numeric == crate::cql::meaning::is_number(q, field@));
+                }
+                if numeric {
+                    return false;
+                }
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// The aggregate that is `count()` of the different values of a field, under the name of
+    /// its column, at its place: an estimate, as the vendor says it may be.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of@.len() > 0,
+            !known_number(cols.layout(), of@),
+        ensures
+            flow::folds::says_of(self.plans(), s, r.formal(), column_of(name@), says_distinct(of@)),
+            says_in(self.plans(), s, r.formal(), column_of(name@), says_distinct(of@)),
+    )]
+    fn distinct_aggregate(&self, name: &str, of: &str, cols: &Columns, at: ByteSpan) -> Aggregate {
+        let column = stored(name);
+        let read = self.key(of, cols, at);
+        proof_decl! { let ghost term = read; }
+        proof! {
+            lemma_plans_vendors(*self);
+            lemma_worth_there(self.plans(), self.query@, cols.layout(), term, text_said(of@));
+        }
+        let aggregate = Aggregate::new(&column, Agg::Distinct(read));
+        proof_decl! { let ghost bare = aggregate.formal(); }
+        // "For distinct values, estimates may be given" (functions-count).
+        let aggregate = aggregate.estimate(Some(("typical", int(2))));
+        proof_decl! { let ghost estimated = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(at), self.s.via());
+        proof! {
+            assert(column@ == column_of(name@));
+            let says = opentide_semantics::canonical::get(estimated, "estimate"@)->Some_0;
+            lemma_says_distinct(
+                self.plans(),
+                s,
+                aggregate.formal(),
+                estimated,
+                says,
+                column@,
+                of@,
+                term,
+            );
+        }
+        aggregate
+    }
+
     /// The aggregate of each column of a list, of rows with these columns.
     #[verus_spec(r =>
         with
@@ -881,6 +988,7 @@ impl Lowerer<'_> {
                 0 <= k < columns@.len() ==> (columns@[k].of matches Function::Latest(f) ==> columns@[k].name@
                     == f@ && !s.cols.made.contains(column_of("@timestamp"@))
                     && !s.cols.lists.contains(column_of("@timestamp"@))),
+            texts_told(columns@, s.cols),
         ensures
             r@.len() == columns@.len(),
             forall|k: int|
@@ -920,6 +1028,7 @@ impl Lowerer<'_> {
                     0 <= k < columns@.len() ==> (columns@[k].of matches Function::Latest(f) ==> columns@[k].name@
                         == f@ && !s.cols.made.contains(column_of("@timestamp"@))
                         && !s.cols.lists.contains(column_of("@timestamp"@))),
+                texts_told(columns@, s.cols),
                 forall|k: int|
                     0 <= k < i ==> flow::folds::says_of(
                         plans,
@@ -963,7 +1072,15 @@ impl Lowerer<'_> {
                     let made = self.latest_aggregate(field.as_str(), cols, column.at);
                     aggs.push(made);
                 }
-                Function::Count(of) => {
+                Function::Count(Some(field), true) => {
+                    proof! { assert(columns@[i as int].of is Count); }
+                    let name = column.name.as_str();
+                    proof_with! { Ghost(s) }
+                    let made = self.distinct_aggregate(name, field.as_str(), cols, column.at);
+                    aggs.push(made);
+                }
+                Function::Count(of, _) => {
+                    proof! { assert(column.of matches Function::Count(_, distinct) && (distinct ==> of is None)); }
                     let name = column.name.as_str();
                     proof_with! { Ghost(s) }
                     let made = self.count_aggregate(name, of.as_ref(), cols, column.at);
@@ -1004,6 +1121,9 @@ impl Lowerer<'_> {
             return false;
         };
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
+            return false;
+        }
+        if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
             return false;
         }
         let counts = counts_among(columns.as_slice());
@@ -1083,7 +1203,7 @@ impl Lowerer<'_> {
             decreases columns@.len() - i,
         ))]
         while i < columns.len() {
-            if let Function::Count(_) = &columns[i].of {
+            if let Function::Count(..) = &columns[i].of {
                 let value = self.nought(columns[i].name.as_str(), rows.as_str(), at);
                 proof_decl! {
                     let ghost (was_at, was_set) = (counted_at, set@);
