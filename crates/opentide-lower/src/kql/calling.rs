@@ -5,16 +5,27 @@
 //! Verus: pending #5243
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::called::{
+    all_plain, binds, each_numbered, enters, has_value, is_given_by, least,
+    lemma_a_table_parameter, lemma_called, lemma_enters, lemma_given_value, lemma_no_argument,
+    lemma_one_more_argument, never_fits, on_by_same, pairs_of, reversed, walks_given, walks_own,
+};
 use super::calls::{self, Known};
 use super::convert::{self, text_of, whole_of};
+#[cfg(verus_keep_ghost)]
+use super::frame::is_part;
+#[cfg(verus_keep_ghost)]
+use super::meaning::own_function;
 use super::parted;
-use super::scalar::{Expressed, Row, unlabelled};
+use super::scalar::{Expressed, Row, as_part, unlabelled};
 use super::texts;
 use super::told_times::{self, Timed};
-use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Stands};
+use super::tree::{Argument, Body, Call, Expr, Function, Of, Parameter, Stands, Tabular};
 use super::types::{Table, Type};
-use super::{Held, Ignored, Kql, rows};
+use super::{Held, Ignored, Kql, leave_unread, rows};
 use crate::form::{Agg, Boxed, Predicate, Term, Why};
 use crate::profile::{Given, Lowers, Row as ProfileRow, asks};
 
@@ -76,9 +87,6 @@ impl Kql<'_> {
     /// A call: of a `let`, of something in the profile's rows, or a box.
     pub(super) fn call(&mut self, of: &Call, row: &mut Row<'_>) -> Expressed {
         let name = of.name.as_str();
-        if of.stands.function().is_some() {
-            return self.function(name, of.at, &of.args, &of.stands, row);
-        }
         let args = values_of(&of.args);
         let aggregate = if row.aggregates.is_some() {
             self.aggregated(of, &args, row)
@@ -692,106 +700,245 @@ impl Kql<'_> {
         self.catalog.function(name).is_some()
     }
 
-    /// A call of a function the query defines, as a value.
-    pub(super) fn function(
-        &mut self,
-        name: &str,
-        at: ByteSpan,
-        args: &[Argument],
-        stands: &Stands,
-        row: &Row<'_>,
-    ) -> Expressed {
-        let Some(function) = self.entered(args, None, stands, row) else {
-            return self.undefined(name, at);
-        };
+    /// What a call of a function gives whose body is no value by itself.
+    // unproved(pending #5243): `toscalar` of a table
+    #[verus_verify(external_body)]
+    fn body_of(&mut self, name: &str, at: ByteSpan, body: &Body) -> Expressed {
         if !self.may_expand() {
             self.s.too_large(at);
             return self.undefined(unlabelled(name), at);
         }
         self.enter(name, at);
-        let made = self.body_of(name, &function.body);
+        let made = match body {
+            Body::Value(body) => self.expr(body, &mut Row::nothing()),
+            Body::Table(body) => self.body_as_value(body),
+            Body::Nothing => Expressed::Value(
+                Term::boxed(Boxed::new(name, Why::Unsupported, vec![])),
+                Type::Unknown,
+            ),
+        };
         self.s.leave();
         self.takes_value(&made);
         made
     }
 
-    /// What the body of a function gives as a value.
-    fn body_of(&mut self, name: &str, body: &Body) -> Expressed {
-        match body {
-            Body::Value(body) => self.expr(body, &mut Row::nothing()),
-            Body::Table(body) => {
-                if let Some((term, ty)) = self.value_of(body, &mut Row::nothing()) {
-                    return Expressed::Value(term, ty);
-                }
-                let table = self.tabular(body);
-                if let Some(value) = self.scalar(table) {
-                    return value;
-                }
-                let of = self.lost(body.at, "toscalar");
-                of.at(self.s.place(body.at), self.s.via())
-            }
-            Body::Nothing => Expressed::Value(
-                Term::boxed(Boxed::new(name, Why::Unsupported, vec![])),
-                Type::Unknown,
-            ),
+    /// The one value of a body that is a table.
+    fn body_as_value(&mut self, body: &Tabular) -> Expressed {
+        if let Some((term, ty)) = self.value_of(body, &mut Row::nothing()) {
+            return Expressed::Value(term, ty);
         }
+        let table = self.tabular(body);
+        if let Some(value) = self.scalar(table) {
+            return value;
+        }
+        let of = self.lost(body.at, "toscalar");
+        of.at(self.s.place(body.at), self.s.via())
     }
 
-    /// The function that a name stands for, with its parameters bound to the
-    /// arguments of a call and its own `let`s declared; none for a call that does
-    /// not fit. With `piped`, the table before `invoke` is its first argument.
-    pub(super) fn entered<'f>(
+    /// A table that a parameter is given, as a plan of its own.
+    fn rows_argument(&mut self, table: Table) -> Held {
+        let argument = convert::numbered("argument", self.number());
+        let argument = self.s.plan(&argument, table.plan, false);
+        Held::Rows(argument, table.columns, table.open)
+    }
+
+    /// A table that an argument gives a parameter.
+    // unproved(pending #5243): calls that give a table
+    #[verus_verify(external_body)]
+    fn table_argument(&mut self, value: &Expr) -> Option<Held> {
+        let table = self.table_of(value)?;
+        Some(self.rows_argument(table))
+    }
+
+    /// The table before `invoke`, as what its function's first parameter is given.
+    // unproved(pending #5243): calls that give a table
+    #[verus_verify(external_body)]
+    fn piped_argument(&mut self, table: Table) -> Held {
+        self.rows_argument(table)
+    }
+}
+
+#[verus_verify]
+impl Kql<'_> {
+    /// A call of a function the query defines, as a value.
+    #[verus_spec(r =>
+        requires
+            own_function(*call) is Some,
+        ensures
+            is_part(r),
+            walks_own(*old(self), *row, *final(self), *call, r),
+        decreases *call, 6nat,
+    )]
+    pub(super) fn function(&mut self, name: &str, call: &Call, row: &Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; }
+        let held = self.given.len();
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if let Stands::Let(one) = &call.stands {
+            if let Of::Function(function) = &one.of {
+                let fits = self.entered(one.at, function, call, None, row);
+                proof_decl! { let ghost inside = *self; }
+                let made = if !fits {
+                    self.undefined(name, call.at)
+                } else if let Body::Value(value) = &function.body {
+                    self.expansion(name, name, value, call.at)
+                } else {
+                    as_part(self.body_of(name, call.at, &function.body))
+                };
+                proof_decl! { let ghost done = *self; }
+                // What its parameters were given ends with the call.
+                self.given.truncate(held);
+                proof! { lemma_called(k, *row, inside, done, *self, *call, fits, made); }
+                return made;
+            }
+        }
+        self.undefined(name, call.at)
+    }
+
+    /// Gives a function the arguments of a call, and declares its own `let`s;
+    /// `false` for a call that does not fit. With `piped`, the table before
+    /// `invoke` is its first argument.
+    #[verus_spec(r =>
+        requires
+            own_function(*call) == Some(*function),
+        ensures
+            piped is None ==> enters(*old(self), *row, *final(self), *call, r),
+        decreases *call, 5nat,
+    )]
+    pub(super) fn entered(
         &mut self,
-        args: &[Argument],
+        at: ByteSpan,
+        function: &Function,
+        call: &Call,
         piped: Option<Table>,
-        stands: &'f Stands,
         row: &Row<'_>,
-    ) -> Option<&'f Function> {
-        let (one, function) = stands.function()?;
-        let bound = self.bound_to(function, args, piped, row)?;
-        let depth = self.s.expansions() + 1;
+    ) -> bool {
+        proof_decl! { let ghost k = *self; }
+        let Some(bound) = self.bound_to(function, call, piped, row) else {
+            return false;
+        };
+        proof_decl! { let ghost (read, all) = (*self, bound.given@); }
+        let depth = self.s.expansions().saturating_add(1);
         self.give_all(bound.given);
         self.declare(&function.lets, depth);
         // Used only now: a call whose arguments do not fit reads no body.
-        self.uses(one.at);
+        self.uses(at);
         let mut defaults = bound.defaults;
         self.ignored.append(&mut defaults);
-        Some(function)
+        proof! {
+            if piped is None {
+                lemma_enters(k, *row, read, *self, *call, all);
+            }
+        }
+        true
     }
 
     /// What each parameter of a function is given. It is all read before any is
     /// given: an argument may call the function too.
+    #[verus_spec(r =>
+        requires
+            own_function(*call) == Some(*function),
+        ensures
+            piped is None ==> match r {
+                Some(bound) => bound.given@.len() == function.takes@.len() && each_numbered(*call, pairs_of(bound.given@)) && binds(
+                    *old(self), *row, *final(self), *call, pairs_of(bound.given@),
+                ),
+                None => never_fits(*old(self), *row, *call),
+            },
+        decreases *call, 4nat,
+    )]
     fn bound_to<'a>(
         &mut self,
         function: &'a Function,
-        args: &'a [Argument],
-        mut piped: Option<Table>,
+        call: &'a Call,
+        piped: Option<Table>,
         row: &Row<'_>,
     ) -> Option<Bound<'a>> {
+        proof_decl! { let ghost k = *self; let ghost is_own = piped is None; }
+        let args = call.args.as_slice();
         let plain = without_names(args);
         let mut next = 0;
         let mut defaults = Vec::new();
-        let mut given = Vec::new();
+        let mut given: Vec<(usize, Held, Option<&'a Expr>)> = Vec::new();
         let mut i = 0;
+        let mut first = piped;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                args@ == call.args@,
+                next <= plain@.len(),
+                forall|j: int| 0 <= j < plain@.len() ==> args@.contains(*#[trigger] plain@[j]),
+                i <= function.takes@.len(),
+                given@.len() == i,
+                own_function(*call) == Some(*function),
+                is_own == (piped is None),
+                is_own ==> first is None,
+                all_plain(args@) ==> plain@.len() == args@.len() && (forall|j: int| 0 <= j < args@.len() ==> *(#[trigger] plain@[j]) == args@[j]),
+                all_plain(args@) && is_own ==> next == least(i as nat, args@.len()),
+                is_own ==> binds(k, *row, *self, *call, pairs_of(given@)),
+                each_numbered(*call, pairs_of(given@)),
+            decreases function.takes@.len() - i,
+        ))]
         while i < function.takes.len() {
             let parameter = &function.takes[i];
+            proof_decl! { let ghost (n, before, was) = (i as nat, *self, given@); }
             i += 1;
-            if let Some(table) = piped.take() {
-                given.push((parameter.number, self.rows_argument(table), None));
+            if let Some(table) = first {
+                first = None;
+                let held = self.piped_argument(table);
+                given.push((parameter.number, held, None));
+                proof! { assert(pairs_of(given@) =~= pairs_of(was).push((parameter.number, held))); }
                 continue;
             }
-            let value = argument_for(parameter, args, &plain, &mut next)?;
+            #[expect(
+                clippy::question_mark,
+                reason = "what is proved of a call without an argument is said here"
+            )]
+            let Some(value) = argument_for(parameter, args, &plain, &mut next) else {
+                proof! {
+                    if is_own {
+                        if all_plain(args@) && n < args@.len() {
+                            assert(args@[n as int] is Of);
+                            assert(*plain@[n as int] == args@[n as int]);
+                        }
+                        assert(!all_plain(args@) || n >= args@.len());
+                        assert(!all_plain(args@) || function.takes@[n as int].default is None);
+                        lemma_no_argument(k, *row, *call, n);
+                        assert(never_fits(k, *row, *call));
+                    }
+                }
+                return None;
+            };
+            proof! {
+                if parameter.default != Some(*value) {
+                    let j = choose|j: int| 0 <= j < args@.len() && has_value(#[trigger] args@[j], *value);
+                    assert(call.args@[j] == args@[j]);
+                }
+            }
             if let Some(default) = unread_default(parameter, value) {
                 defaults.push(default);
             }
             let held = if parameter.is_table {
-                let table = self.table_of(value)?;
-                self.rows_argument(table)
+                match self.table_argument(value) {
+                    Some(held) => held,
+                    None => {
+                        proof! { if is_own { lemma_a_table_parameter(k, *row, *call, n); } }
+                        return None;
+                    }
+                }
             } else {
                 self.value_argument(value, parameter.ty, row)
             };
             let ignored = if parameter.is_read { None } else { Some(value) };
             given.push((parameter.number, held, ignored));
+            proof! {
+                assert(pairs_of(given@) =~= pairs_of(was).push((parameter.number, held)));
+                if is_own {
+                    assert(pairs_of(given@) =~= pairs_of(was).push((parameter.number, held)));
+                    lemma_one_more_argument(k, *row, before, *self, *call, pairs_of(was), *value, held);
+                }
+            }
         }
         if has_stray_name(function, args) || next < plain.len() {
             // An argument that is no parameter's: the call does not fit.
@@ -802,27 +949,68 @@ impl Kql<'_> {
 
     /// Gives each parameter what it takes, and says which arguments the function
     /// does not read.
+    #[verus_spec(
+        ensures
+            on_by_same(*old(self), *final(self)),
+            final(self).given@ == old(self).given@ + pairs_of(given@),
+    )]
     fn give_all(&mut self, given: Vec<(usize, Held, Option<&Expr>)>) {
-        for (number, held, ignored) in given {
+        proof_decl! { let ghost (k, all) = (*self, given@); }
+        let mut given = given;
+        let mut first: Vec<(usize, Held, Option<&Expr>)> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                given@ + reversed(first@) =~= all,
+            ensures
+                given@.len() == 0,
+            decreases given@.len(),
+        ))]
+        while let Some(one) = given.pop() {
+            proof_decl! { let ghost was = first@; }
+            first.push(one);
+            proof! { assert(reversed(first@) =~= seq![one] + reversed(was)); }
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                on_by_same(k, *self),
+                first@.len() <= all.len(),
+                reversed(first@) =~= all.skip(all.len() - first@.len()),
+                self.given@ =~= k.given@ + pairs_of(all.take(all.len() - first@.len())),
+            ensures
+                first@.len() == 0,
+            decreases first@.len(),
+        ))]
+        while let Some((number, held, ignored)) = first.pop() {
+            proof! {
+                let n = all.len() - first@.len() - 1;
+                let was = first@.push((number, held, ignored));
+                assert(reversed(was)[0] == all.skip(n)[0]);
+                assert(reversed(first@) =~= all.skip(n + 1)) by {
+                    assert forall|i: int| 0 <= i < first@.len() implies reversed(first@)[i] == all.skip(n + 1)[i] by {
+                        assert(reversed(was)[i + 1] == all.skip(n)[i + 1]);
+                    }
+                }
+                assert(all.take(n + 1) =~= all.take(n).push((number, held, ignored)));
+                assert(pairs_of(all.take(n + 1)) =~= pairs_of(all.take(n)).push((number, held)));
+            }
             let because = "the function does not read this argument";
             if let Some(of) = ignored {
                 match &held {
-                    Held::Value(term, _) => self.ignore(of, term, because),
+                    Held::Value(term, _) => leave_unread(&mut self.ignored, of, term, because),
                     Held::Rows(..) => self.s.leave_out(of.outer, because),
                 }
             }
             self.give(number, held);
         }
-    }
-
-    /// A table that a parameter is given, as a plan of its own.
-    fn rows_argument(&mut self, table: Table) -> Held {
-        let argument = convert::numbered("argument", self.number());
-        let argument = self.s.plan(&argument, table.plan, false);
-        Held::Rows(argument, table.columns, table.open)
+        proof! { assert(all.take(all.len() as int) =~= all); }
     }
 
     /// A value that a parameter is given, read in the rows of the call.
+    #[verus_spec(r =>
+        ensures
+            walks_given(*old(self), *row, *final(self), *of, to, r),
+        decreases *of, 4nat,
+    )]
     fn value_argument(&mut self, of: &Expr, to: Option<Type>, row: &Row<'_>) -> Held {
         let mut from = Row {
             columns: row.columns,
@@ -832,16 +1020,22 @@ impl Kql<'_> {
             aggregates: None,
             search: None,
         };
+        proof_decl! { let ghost (k, row0) = (*self, from); }
         let (term, got) = self.term(of, &mut from);
+        proof_decl! { let ghost made = term; }
         let to = match to {
             Some(to) => to,
             None => got,
         };
-        Held::Value(self.converted(term, got, to), to)
+        let held = Held::Value(self.converted(term, got, to), to);
+        proof! { lemma_given_value(k, *row, row0, *self, from, *of, (made, got), to, held); }
+        held
     }
 }
 
 /// The default of a parameter that a call gives another value.
+// unproved(no-promise): what is left out is for a person
+#[verus_verify(external_body)]
 fn unread_default(parameter: &Parameter, value: &Expr) -> Option<Ignored> {
     let default = parameter.default.as_ref()?;
     if default.outer == value.outer {
@@ -855,6 +1049,7 @@ fn unread_default(parameter: &Parameter, value: &Expr) -> Option<Ignored> {
 }
 
 /// What the parameters of a function are given by a call.
+#[verus_verify]
 struct Bound<'a> {
     /// Each by its number, with the argument where the function does not read it.
     given: Vec<(usize, Held, Option<&'a Expr>)>,
@@ -863,10 +1058,23 @@ struct Bound<'a> {
 }
 
 /// The arguments of a call that have no name, in their order.
+#[verus_spec(r =>
+    ensures
+        all_plain(args@) ==> r@.len() == args@.len() && (forall|j: int| 0 <= j < args@.len() ==> *(#[trigger] r@[j]) == args@[j]),
+        forall|j: int| 0 <= j < r@.len() ==> args@.contains(*#[trigger] r@[j]),
+)]
 fn without_names(args: &[Argument]) -> Vec<&Argument> {
-    let mut plain = Vec::new();
+    let mut plain: Vec<&Argument> = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            all_plain(args@) ==> plain@.len() == i && (forall|j: int| 0 <= j < i ==> *(#[trigger] plain@[j]) == args@[j]),
+            forall|j: int| 0 <= j < plain@.len() ==> args@.contains(*#[trigger] plain@[j]),
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
+        proof! { if all_plain(args@) { assert(args@[i as int] is Of); } }
         if !matches!(args[i], Argument::Named(..)) {
             plain.push(&args[i]);
         }
@@ -876,12 +1084,29 @@ fn without_names(args: &[Argument]) -> Vec<&Argument> {
 }
 
 /// The value that the first argument under a name gives.
+#[verus_spec(r =>
+    ensures
+        all_plain(args@) ==> r is None,
+        r matches Some(value) ==> is_given_by(args@, None, *value),
+)]
 fn named_argument<'a>(name: &str, args: &'a [Argument]) -> Option<&'a Expr> {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
-        match &args[i] {
-            Argument::Named(of, Some(value), _) if of.as_str() == name => return Some(value),
-            _ => {}
+        proof! { if all_plain(args@) { assert(args@[i as int] is Of); } }
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if let Argument::Named(of, Some(value), _) = &args[i] {
+            if of.as_str() == name {
+                proof! { assert(has_value(args@[i as int], *value)); }
+                return Some(value);
+            }
         }
         i += 1;
     }
@@ -891,6 +1116,25 @@ fn named_argument<'a>(name: &str, args: &'a [Argument]) -> Option<&'a Expr> {
 /// What a call gives a parameter: the argument under its name, else the next
 /// without one, else its default. `next` counts those without a name that are
 /// taken.
+#[verus_spec(r =>
+    requires
+        forall|j: int| 0 <= j < plain@.len() ==> args@.contains(*#[trigger] plain@[j]),
+    ensures
+        r matches Some(value) ==> is_given_by(args@, parameter.default, *value),
+        *old(next) <= plain@.len() ==> *final(next) <= plain@.len(),
+        all_plain(args@) ==> match r {
+            Some(value) => if *old(next) < plain@.len() {
+                *final(next) == *old(next) + 1 && *plain@[*old(next) as int] == Argument::Of(*value)
+            } else {
+                *final(next) == *old(next) && parameter.default == Some(*value)
+            },
+            None => if *old(next) < plain@.len() {
+                !(*plain@[*old(next) as int] is Of)
+            } else {
+                parameter.default is None
+            },
+        },
+)]
 fn argument_for<'a>(
     parameter: &'a Parameter,
     args: &'a [Argument],
@@ -904,6 +1148,11 @@ fn argument_for<'a>(
         return parameter.default.as_ref();
     }
     let argument = plain[*next];
+    proof! {
+        assert(args@.contains(*plain@[*next as int]));
+        let j = choose|j: int| 0 <= j < args@.len() && args@[j] == *plain@[*next as int];
+        assert(*argument matches Argument::Of(value) ==> has_value(args@[j], value));
+    }
     *next += 1;
     match argument {
         Argument::Of(value) => Some(value),
@@ -912,6 +1161,8 @@ fn argument_for<'a>(
 }
 
 /// Whether a function has a parameter of a name.
+// unproved(no-promise): only a call that gives arguments by name asks it
+#[verus_verify(external_body)]
 fn has_parameter(function: &Function, name: &str) -> bool {
     let mut i = 0;
     while i < function.takes.len() {
@@ -924,12 +1175,27 @@ fn has_parameter(function: &Function, name: &str) -> bool {
 }
 
 /// Whether an argument has a name that no parameter has.
+#[verus_spec(r =>
+    ensures
+        all_plain(args@) ==> !r,
+)]
 fn has_stray_name(function: &Function, args: &[Argument]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
-        match &args[i] {
-            Argument::Named(name, ..) if !has_parameter(function, name) => return true,
-            _ => {}
+        proof! { if all_plain(args@) { assert(args@[i as int] is Of); } }
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if let Argument::Named(name, ..) = &args[i] {
+            if !has_parameter(function, name) {
+                return true;
+            }
         }
         i += 1;
     }
