@@ -739,7 +739,7 @@ pub proof fn lemma_finds(bits: Seq<Bit>, seen: bool, closed: bool, s: Text, grou
             s,
             groups,
             all_matches(
-                Dialect::Re2,
+                Dialect::Kusto,
                 after_start(tree_of(bits, 0, seen, closed)),
                 s,
                 groups,
@@ -750,7 +750,7 @@ pub proof fn lemma_finds(bits: Seq<Bit>, seen: bool, closed: bool, s: Text, grou
     let rest = tree_of(bits, 0, seen, closed);
     let t = after_start(rest);
     let st = fresh(0, groups);
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     reveal(is_place);
     assert(outcomes(Tree::At(Place::Start), s, st) == seq![st]);
     lemma_each_one(st, and_then(rest, s));
@@ -770,7 +770,7 @@ pub proof fn lemma_finds(bits: Seq<Bit>, seen: bool, closed: bool, s: Text, grou
 
 // ------------------------------------------------------------------ the text
 /// Whether a character stands in such a pattern behind a `\`: one of ASCII's signs, but for
-/// `_`, and for `<` and `>`, which RE2 refuses so.
+/// `_`, and for `<` and `>`, which Kusto refuses so.
 pub open spec fn is_sign(c: char) -> bool {
     ('!' <= c <= '/' || ':' <= c <= '@' || '[' <= c <= '`' || '{' <= c <= '~') && c != '_' && c
         != '<' && c != '>'
@@ -860,9 +860,9 @@ proof fn lemma_body_starts_well(bits: Seq<Bit>, closed: bool)
 /// `\Q` stands nowhere in an escaped text, whatever its letters are.
 proof fn lemma_escaped_read(t: Text, rest: Text)
     requires
-        unquoted(Dialect::Re2, rest, false) == Some(entries(rest)),
+        unquoted(Dialect::Kusto, rest, false) == Some(entries(rest)),
     ensures
-        unquoted(Dialect::Re2, escaped(t) + rest, false) == Some(entries(escaped(t) + rest)),
+        unquoted(Dialect::Kusto, escaped(t) + rest, false) == Some(entries(escaped(t) + rest)),
     decreases t.len(),
 {
     if t.len() == 0 {
@@ -886,15 +886,15 @@ proof fn lemma_escaped_read(t: Text, rest: Text)
 
 proof fn lemma_body_read(bits: Seq<Bit>, closed: bool)
     ensures
-        unquoted(Dialect::Re2, body(bits, closed), false) == Some(entries(body(bits, closed))),
+        unquoted(Dialect::Kusto, body(bits, closed), false) == Some(entries(body(bits, closed))),
     decreases bits.len(),
 {
     let none = Seq::<char>::empty();
     assert(entries(none) =~= Seq::empty());
-    assert(unquoted(Dialect::Re2, none, false) == Some(entries(none)));
+    assert(unquoted(Dialect::Kusto, none, false) == Some(entries(none)));
     if bits.len() == 0 {
         if closed {
-            lemma_unquoted_head(Dialect::Re2, seq!['$'], none);
+            lemma_unquoted_head(Dialect::Kusto, seq!['$'], none);
             assert(seq!['$'] + none =~= seq!['$']);
             assert(entries(seq!['$']) + entries(none) =~= entries(seq!['$']));
         }
@@ -907,7 +907,7 @@ proof fn lemma_body_read(bits: Seq<Bit>, closed: bool)
             },
             _ => {
                 let head = bit_text(bits[0]);
-                lemma_unquoted_head(Dialect::Re2, head, rest);
+                lemma_unquoted_head(Dialect::Kusto, head, rest);
                 assert(entries(head) + entries(rest) =~= entries(head + rest));
             },
         }
@@ -953,17 +953,17 @@ proof fn lemma_then_plain(p: Quoted, i: nat, f: Flags, met: Met, t: Tree, rest: 
         ends_in(p, i, rest),
         starts_well(rest),
     ensures
-        then(Dialect::Re2, p, i, f, met, t) == match row(Dialect::Re2, p, i, f, met, false) {
+        then(Dialect::Kusto, p, i, f, met, t) == match row(Dialect::Kusto, p, i, f, met, false) {
             Some((rest, k, f, met)) => Some((before(t, rest), k, f, met)),
             None => None,
         },
 {
-    then_is(Dialect::Re2, p, i, f, met, t);
+    then_is(Dialect::Kusto, p, i, f, met, t);
     if rest.len() > 0 {
         assert(p[(i + 0) as int] == (rest[0], false));
     }
     assert(sign(p, i) is None);
-    assert(passed(Dialect::Re2, p, i, f) == Some(i));
+    assert(passed(Dialect::Kusto, p, i, f) == Some(i));
 }
 
 /// A character of an escaped text is read as itself.
@@ -972,8 +972,8 @@ proof fn lemma_sign_read(p: Quoted, i: nat, met: Met, c: char, rest: Text, first
         ends_in(p, i, sign_of(c) + rest),
         starts_well(rest),
     ensures
-        row(Dialect::Re2, p, i, all_lines(), met, first) == match row(
-            Dialect::Re2,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
             p,
             i + sign_of(c).len(),
             all_lines(),
@@ -984,7 +984,7 @@ proof fn lemma_sign_read(p: Quoted, i: nat, met: Met, c: char, rest: Text, first
             None => None,
         },
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let f = all_lines();
     let head = sign_of(c);
     let j = i + head.len();
@@ -1018,8 +1018,8 @@ proof fn lemma_any_read(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
         ends_in(p, i, seq!['.', '*', '?'] + rest),
         starts_well(rest),
     ensures
-        row(Dialect::Re2, p, i, all_lines(), met, first) == match row(
-            Dialect::Re2,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
             p,
             i + 3,
             all_lines(),
@@ -1030,7 +1030,7 @@ proof fn lemma_any_read(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
             None => None,
         },
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let f = all_lines();
     let head = seq!['.', '*', '?'];
     lemma_behind(p, i, head, rest);
@@ -1063,8 +1063,8 @@ proof fn lemma_held_read(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
         ends_in(p, i, seq!['(', '.', '*', '?', ')'] + rest),
         starts_well(rest),
     ensures
-        row(Dialect::Re2, p, i, all_lines(), met, first) == match row(
-            Dialect::Re2,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
             p,
             i + 5,
             all_lines(),
@@ -1077,7 +1077,7 @@ proof fn lemma_held_read(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
             None => None,
         },
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let f = all_lines();
     let head = seq!['(', '.', '*', '?', ')'];
     let within = Met { groups: met.groups + 1, ..met };
@@ -1153,16 +1153,16 @@ proof fn lemma_letters_row(
         ends_in(p, i, escaped(t) + rest),
         starts_well(rest),
         forall|first: bool| #[trigger]
-            row(Dialect::Re2, p, i + escaped(t).len(), all_lines(), met, first) == Some(
+            row(Dialect::Kusto, p, i + escaped(t).len(), all_lines(), met, first) == Some(
                 (tree, p.len(), all_lines(), after),
             ),
     ensures
-        row(Dialect::Re2, p, i, all_lines(), met, first) == Some(
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == Some(
             (letters_then(t, tree), p.len(), all_lines(), after),
         ),
     decreases t.len(),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     if t.len() > 0 {
         let more = escaped(t.skip(1)) + rest;
         let head = sign_of(t[0]);
@@ -1195,12 +1195,12 @@ proof fn lemma_row(p: Quoted, i: nat, met: Met, bits: Seq<Bit>, closed: bool, fi
     requires
         ends_in(p, i, body(bits, closed)),
     ensures
-        row(Dialect::Re2, p, i, all_lines(), met, first) == Some(
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == Some(
             (tree_of(bits, met.groups, true, closed), p.len(), all_lines(), met_behind(bits, met)),
         ),
     decreases bits.len(),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let f = all_lines();
     if bits.len() == 0 {
         row_is(d, p, i, f, met, first);
@@ -1251,7 +1251,7 @@ proof fn lemma_row(p: Quoted, i: nat, met: Met, bits: Seq<Bit>, closed: bool, fi
 /// Engines agree on a text and what stands behind it, and no group of it goes.
 proof fn lemma_kept_letters(t: Text, rest: Tree, of: Kept)
     ensures
-        agreed(Dialect::Re2, letters_then(t, rest)) == agreed(Dialect::Re2, rest),
+        agreed(Dialect::Kusto, letters_then(t, rest)) == agreed(Dialect::Kusto, rest),
         keeping(of, Seq::empty(), letters_then(t, rest)) == letters_then(
             t,
             keeping(of, Seq::empty(), rest),
@@ -1260,7 +1260,7 @@ proof fn lemma_kept_letters(t: Text, rest: Tree, of: Kept)
 {
     if t.len() > 0 {
         let item = one(t[0], Case::Exact);
-        assert(agreed(Dialect::Re2, item));
+        assert(agreed(Dialect::Kusto, item));
         assert(keeping(of, Seq::empty(), item) == item);
         lemma_kept_letters(t.skip(1), rest, of);
     }
@@ -1269,7 +1269,7 @@ proof fn lemma_kept_letters(t: Text, rest: Tree, of: Kept)
 /// Engines agree on such a tree, and what a group holds is kept where it is asked for.
 proof fn lemma_kept(bits: Seq<Bit>, n: nat, seen: bool, closed: bool)
     ensures
-        agreed(Dialect::Re2, tree_of(bits, n, seen, closed)),
+        agreed(Dialect::Kusto, tree_of(bits, n, seen, closed)),
         keeping(
             if seen {
                 Kept::All
@@ -1289,16 +1289,16 @@ proof fn lemma_kept(bits: Seq<Bit>, n: nat, seen: bool, closed: bool)
     let all = Tree::One(Seq::empty(), true);
     let inner = before(any_lazy(), Tree::Empty);
     let none = Seq::<(Text, nat)>::empty();
-    assert(agreed(Dialect::Re2, all));
-    assert(agreed(Dialect::Re2, any_lazy()));
-    assert(agreed(Dialect::Re2, Tree::Empty));
-    assert(agreed(Dialect::Re2, inner));
+    assert(agreed(Dialect::Kusto, all));
+    assert(agreed(Dialect::Kusto, any_lazy()));
+    assert(agreed(Dialect::Kusto, Tree::Empty));
+    assert(agreed(Dialect::Kusto, inner));
     assert(keeping(of, none, all) == all);
     assert(keeping(of, none, any_lazy()) == any_lazy());
     assert(keeping(of, none, Tree::Empty) == Tree::Empty);
     assert(keeping(of, none, inner) == inner);
     let end = Tree::At(Place::End);
-    assert(agreed(Dialect::Re2, end));
+    assert(agreed(Dialect::Kusto, end));
     assert(keeping(of, none, end) == end);
     if bits.len() > 0 {
         let m = if bits[0] is Held {
@@ -1317,7 +1317,7 @@ proof fn lemma_kept(bits: Seq<Bit>, n: nat, seen: bool, closed: bool)
             } else {
                 None
             };
-            assert(agreed(Dialect::Re2, held_any(number)));
+            assert(agreed(Dialect::Kusto, held_any(number)));
             assert(kept(of, none, n + 1) == number);
             assert(keeping(of, none, held_any(Some(n + 1))) == held_any(number));
         }
@@ -1331,8 +1331,8 @@ proof fn lemma_head_read(p: Quoted, rest: Text, f0: Flags)
         starts_well(rest),
         f0 == (Flags { dot: false, ..all_lines() }),
     ensures
-        row(Dialect::Re2, p, 0, f0, no_met(), true) == match row(
-            Dialect::Re2,
+        row(Dialect::Kusto, p, 0, f0, no_met(), true) == match row(
+            Dialect::Kusto,
             p,
             5,
             all_lines(),
@@ -1343,7 +1343,7 @@ proof fn lemma_head_read(p: Quoted, rest: Text, f0: Flags)
             None => None,
         },
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let f = all_lines();
     let met = no_met();
     let head = seq!['(', '?', 's', ')', '^'];
@@ -1372,13 +1372,13 @@ proof fn lemma_whole_read(bits: Seq<Bit>, closed: bool, f0: Flags)
     ensures
         ({
             let p = entries(lazy_text(bits, closed));
-            &&& unquoted(Dialect::Re2, lazy_text(bits, closed), false) == Some(p)
-            &&& alternatives(Dialect::Re2, p, 0, f0, no_met()) == Some(
+            &&& unquoted(Dialect::Kusto, lazy_text(bits, closed), false) == Some(p)
+            &&& alternatives(Dialect::Kusto, p, 0, f0, no_met()) == Some(
                 (after_start(tree_of(bits, 0, true, closed)), p.len(), met_behind(bits, no_met())),
             )
         }),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let text = lazy_text(bits, closed);
     let rest = body(bits, closed);
     reveal_strlit("(?s)^");
@@ -1398,9 +1398,11 @@ proof fn lemma_whole_read(bits: Seq<Bit>, closed: bool, f0: Flags)
 
 /// The reader reads such a pattern as its tree.
 pub proof fn lemma_read(bits: Seq<Bit>, closed: bool, asks: Asks)
+    requires
+        !(asks is Every || asks is Groups),
     ensures
         read_pattern(
-            Dialect::Re2,
+            Dialect::Kusto,
             lazy_text(bits, closed),
             Seq::empty(),
             Case::Exact,
@@ -1432,18 +1434,18 @@ pub proof fn lemma_read(bits: Seq<Bit>, closed: bool, asks: Asks)
     };
     let start = Tree::At(Place::Start);
     assert(keeping(of, Seq::empty(), start) == start);
-    assert(agreed(Dialect::Re2, start));
-    assert(agreed(Dialect::Re2, after_start(tree_of(bits, 0, seen, closed))));
+    assert(agreed(Dialect::Kusto, start));
+    assert(agreed(Dialect::Kusto, after_start(tree_of(bits, 0, seen, closed))));
     reveal(read_pattern);
 }
 
 /// Such a pattern finds the first split of a text, or nothing where there is none.
 pub proof fn lemma_matched(bits: Seq<Bit>, closed: bool, asks: Asks, s: Text)
     requires
-        !(asks is Whole),
+        asks is Part || asks is First,
     ensures
         regex_matches(
-            Dialect::Re2,
+            Dialect::Kusto,
             lazy_text(bits, closed),
             Seq::empty(),
             Case::Exact,
@@ -1563,7 +1565,7 @@ pub open spec fn holds_parts(bits: Seq<Bit>, groups: Seq<Option<Text>>, of: Seq<
 pub proof fn lemma_captured(bits: Seq<Bit>, closed: bool, s: Text)
     ensures
         regex_matches(
-            Dialect::Re2,
+            Dialect::Kusto,
             lazy_text(bits, closed),
             Seq::empty(),
             Case::Exact,
@@ -1582,9 +1584,9 @@ pub proof fn lemma_captured(bits: Seq<Bit>, closed: bool, s: Text)
     reveal(regex_matches);
     lemma_finds(bits, true, closed, s, n);
     let t = after_start(tree_of(bits, 0, true, closed));
-    let found = all_matches(Dialect::Re2, t, s, n, false);
+    let found = all_matches(Dialect::Kusto, t, s, n, false);
     let all = regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         lazy_text(bits, closed),
         Seq::empty(),
         Case::Exact,

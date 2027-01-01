@@ -250,7 +250,7 @@ fn renumbered(names: Vec<(Vec<char>, usize)>) -> Vec<(Vec<char>, usize)> {
     names
 }
 
-/// A pattern of one of the five dialects that descend from Perl's.
+/// A pattern of one of the six dialects that descend from Perl's.
 #[verus_spec(r =>
     ensures
         match r {
@@ -368,17 +368,17 @@ fn has_flag(flags: &[char], c: char) -> bool {
 )]
 fn are_flags(dialect: Dialect, flags: &[char]) -> bool {
     let lucene = matches!(dialect, Dialect::Lucene);
-    let re2 = matches!(dialect, Dialect::Re2);
+    let re2 = matches!(dialect, Dialect::Re2 | Dialect::Kusto);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             lucene == dialect is Lucene,
-            re2 == dialect is Re2,
+            re2 == (dialect is Re2 || dialect is Kusto),
             i <= flags@.len(),
             forall|k: int|
                 0 <= k < i ==> {
                     let c = #[trigger] flags@[k];
-                    c == 's' || (!(dialect is Lucene) && (c == 'm' || (c == 'x' && !(dialect is Re2))))
+                    c == 's' || (!(dialect is Lucene) && (c == 'm' || (c == 'x' && !(dialect is Re2 || dialect is Kusto))))
                 },
         decreases flags@.len() - i,
     ))]
@@ -440,13 +440,29 @@ pub(crate) fn read(
         spaced: has_flag(flags, 'x'),
         swapped: false,
     };
-    read_perl(
+    let found = read_perl(
         dialect,
         p,
         f,
         matches!(asks, Asks::First | Asks::Groups),
         budget,
-    )
+    )?;
+    if let (Some(of), Dialect::Kusto, Asks::Every | Asks::Groups) = (&found, dialect, asks) {
+        let Some(facts) = facts_of(dialect, &of.nodes) else {
+            return Err(Ended::Lacks(Lacks::Budget));
+        };
+        proof! {
+            assert(crate::facts::describes(
+                dialect,
+                tree_of(of.nodes@, of.root as nat),
+                facts@[of.root as int],
+            ));
+        }
+        if facts[of.root].least == 0 {
+            return Ok(None);
+        }
+    }
+    Ok(found)
 }
 
 /// A pattern of a dialect, which there must be.

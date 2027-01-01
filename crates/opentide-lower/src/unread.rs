@@ -1458,6 +1458,7 @@ fn dialect_of(of: &Json) -> Option<Dialect> {
         reveal_strlit("rust");
         reveal_strlit("oniguruma");
         reveal_strlit("lucene");
+        reveal_strlit("kusto");
         assert("pcre"@[0] != "java"@[0] && "pcre"@[0] != "rust"@[0] && "java"@[0] != "rust"@[0]);
     }
     let found = match word_of(of) {
@@ -1474,6 +1475,8 @@ fn dialect_of(of: &Json) -> Option<Dialect> {
                 Some(Dialect::Oniguruma)
             } else if word == "lucene" {
                 Some(Dialect::Lucene)
+            } else if word == "kusto" {
+                Some(Dialect::Kusto)
             } else {
                 None
             }

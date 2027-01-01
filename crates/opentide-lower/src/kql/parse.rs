@@ -283,7 +283,7 @@ const fn is_punctuation(c: char) -> bool {
 )]
 pub(super) fn matches(of: &Written, text: Term) -> Predicate {
     proof_decl! { let ghost x = text; }
-    let op = Op::Regex(Choice::of(of.case), Dialect::Re2, "", Span::Part);
+    let op = Op::Regex(Choice::of(of.case), Dialect::Kusto, "", Span::Part);
     let values = vec![Term::text(&of.text)];
     proof_decl! { let ghost given = values@; }
     let r = Predicate::test(text, op, values, Truth::False);

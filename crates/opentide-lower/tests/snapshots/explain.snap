@@ -30,7 +30,7 @@ rows of T
 where
   all of
     s as string is not any of ["a", "b"] (true without a value)
-    s as string matches "x.*" (dialect: re2)
+    s as string matches "x.*" (dialect: kusto)
 
 ## T | summarize n = count(), ips = make_set(ip) by user, bin(t, 5m) | where n > 10
 rows of T

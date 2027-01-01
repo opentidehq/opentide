@@ -460,7 +460,7 @@ const NAMED: &str = "
     test.missing: true false unknown
     test.both_missing: true false unknown
     test.wildcards: *? * %_
-    test.dialect: re2 pcre java lucene rust oniguruma
+    test.dialect: re2 pcre java lucene rust oniguruma kusto
     flags: s m x
     test.span: whole part
     test.tokenizer: letters_digits ascii letters_digits_underscore not_space uax29 mine
