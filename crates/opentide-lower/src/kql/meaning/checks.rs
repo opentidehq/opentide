@@ -21,8 +21,8 @@ use super::calls::{
 use super::texts::{
     Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, invariant_lower,
     lowered, lowered_invariant, made_small, needle_of, number_searched, of_members, of_needle,
-    on_text, read_loose, set_box, spread_all, star_column, tabled_null, text_of, text_operator,
-    text_test,
+    on_text, read_loose, real_searched, set_box, spread_all, star_column, tabled_null, text_of,
+    text_operator, text_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::times::{run_moved, starts_a_bin};
@@ -3058,7 +3058,7 @@ proof fn lemma_run_moved(now: int, hour: int)
 proof fn lemma_number_with_a_point(q: Asked, name: Text, text: Text, n: Value, x: Value)
     requires
         number_searched(text) is None,
-        read_number(text) == Some(n),
+        real_searched(text) == Some(n),
         read(q, name, Type::Real) == just(x),
         read(q, name, Type::Long) == just(x),
         !(x is Missing),

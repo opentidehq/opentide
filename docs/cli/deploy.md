@@ -92,7 +92,7 @@ A run reads only the rule files your commits changed, unless you pass `--all`, `
 
 | Flag | What it does |
 |------|--------------|
-| `--strategy` | Required, repeatable: `PREVIEW` or `RELEASE`. A status name such as `STAGING` is refused |
+| `--strategy` | Required, repeatable: `PREVIEW` or `RELEASE`. A status name such as `STAGING` is refused, and an empty value reads as no flag |
 | `--platform` | Deploy to one platform. Without it, every platform your workspace enables |
 | `--all` | Read every rule file, not only the changed ones |
 | `--uuid` | Read the rule with this `metadata.uuid` (repeatable, any letter case) |
@@ -236,6 +236,8 @@ The run counts the rules a status kept out, and `--json` lists them under `skipp
 | `N uncommitted object files are not in scope (…)` | Commit them, or deploy them with `--file` |
 | `rule file(s) in subfolders of objects/rules are not deployed` | Move the files up into `objects/rules/` |
 | `… needs a git checkout` | Run inside the repository, or pass `--all` |
+| `HEAD names no commit that can be read` | The clone is damaged, or its objects are elsewhere. Clone again, or pass `--all` |
+| `… uses SHA-256 object names` or `… the reftable reference format, which opentide cannot read` | Run in a SHA-1 clone with the files reference format, or pass `--all` |
 
 A new repository with no rules yet reports `skipped` with exit `0`.
 
@@ -269,7 +271,7 @@ Other diff errors name the CI variables that are missing, such as `GITHUB_BASE_R
 | `<platform>_rule_lookup_failed` | Listing the tenant's rules failed, so nothing was created. Fix access and deploy again |
 | `deployment_state_ignored` | `.gitignore` hides `.opentide/states/deployment/`. Ignore `.opentide/states/sharing.jsonl` instead |
 | `deployment_state_unpersisted` | This CI run could not save the new id. The production job creates the rule after merge |
-| `deployment_state_shard_kept` | A pull request run left a rule that production may own. The production run handles it after merge |
+| `deployment_state_shard_kept` | A pull request run left a rule that production may own. The production run handles it after merge. Or a run left a macro or list that [another workspace](./deploy-cleanup.md#macros-and-lists-in-several-workspaces) has |
 | `exclusion_unsupported` | The platform or rule kind takes no exclusions. Remove the exclusion or change its targets |
 | `deploy_unverified`, `verify_unreadable` | See [Verification](./deploy-results.md#verification) |
 | `bitdefender_yara_rule_limit` | The tenant is at its YARA rule limit ([Bitdefender](../usage/platforms/bitdefender.md)) |

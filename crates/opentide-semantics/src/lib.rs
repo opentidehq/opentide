@@ -19,6 +19,17 @@
 // The definitions read best with the words of the others at hand.
 #![allow(clippy::wildcard_imports)]
 
+/// Tells a proof the letters of some string literals.
+// It stands before the modules, since a macro is seen only after it. Verus compiles the crate a
+// second time with the proofs erased, and nothing uses it there.
+#[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
+macro_rules! letters {
+    ($($name:literal)*) => {
+        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
+    };
+}
+
 pub mod address;
 pub mod aggregate;
 pub mod alert;
@@ -74,11 +85,16 @@ pub mod owned;
 pub mod part;
 pub mod pattern;
 pub mod perl;
+// It holds proofs only.
+#[cfg(verus_keep_ghost)]
+pub mod perl_alike;
 pub mod powers;
 pub mod provenance;
 pub mod quiet;
 pub mod reading;
 pub mod records;
+#[cfg(verus_keep_ghost)]
+pub mod regular;
 pub mod same;
 pub mod same_case;
 #[cfg(verus_keep_ghost)]

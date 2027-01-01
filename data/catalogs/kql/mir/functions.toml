@@ -18,7 +18,23 @@ names = ["dynamic::search"]
 absent = "empty"
 term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "to_json", "args": [{"arg": 0}]}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}}'
 status = "measured"
-source = "Asked: a search for letters looks through the JSON of a list or a bag"
+source = "Asked: `has_cs` and its like look through the JSON of a list or a bag, its escapes too"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::search::each"]
+absent = "empty"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "replace", "args": [{"call": "replace", "args": [{"call": "to_json", "args": [{"arg": 0}]}, {"const": "(\"(?:[^\"\\\\]|\\\\.)*\")|-?[0-9]+(?:\\.[0-9]+(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)|null"}, {"const": "$1"}], "case": "exact", "dialect": "re2"}, {"const": "\\\\(?:u[0-9a-fA-F]{4}|.)"}, {"const": "\""}], "case": "exact", "dialect": "re2"}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}}'
+status = "measured"
+source = "Asked: every search but `has_cs` and its like looks in each text, whole number, `true` and `false` as it is, so what JSON escapes is no letter of it. It sees no `null`. For a text that no number has in it"
+
+[[row]]
+of = "conversion"
+names = ["dynamic::search::number"]
+absent = "empty"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}], "missing": false}, {"choose": [[{"test": {"call": "replace", "args": [{"call": "to_json", "args": [{"arg": 0}]}, {"const": "\"(?:[^\"\\\\]|\\\\.)*\""}, {"const": ""}], "case": "exact", "dialect": "re2"}, "op": "regex", "values": [{"const": "[0-9][.eE]"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "coalesce", "args": [{"box": "the text a search reads", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "replace", "args": [{"call": "replace", "args": [{"call": "to_json", "args": [{"arg": 0}]}, {"const": "(\"(?:[^\"\\\\]|\\\\.)*\")|-?[0-9]+(?:\\.[0-9]+(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)|null"}, {"const": "$1"}], "case": "exact", "dialect": "re2"}, {"const": "\\\\(?:u[0-9a-fA-F]{4}|.)"}, {"const": "\""}], "case": "exact", "dialect": "re2"}, {"const": ""}]}}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "real"}], "missing": false}, {"call": "coalesce", "args": [{"box": "the text a search reads", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}}'
+status = "measured"
+source = "Asked: the same of a text that a number may have in it. A number with a fraction is seen in `dynamic({\"k\": 0.5})` and not in `parse_json` of the same text, so a value with one is asked of the engine"
 
 [[row]]
 of = "conversion"

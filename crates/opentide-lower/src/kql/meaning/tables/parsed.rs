@@ -47,11 +47,19 @@
 //! the texts does, whether or not its scanned columns read. `n=a n=5 m=3` with
 //! `"n=" x:long * " m=" y` has no match.
 //!
+//! # `kind=regex`
+//!
+//! Kusto writes one regular expression for the stage and takes its first match, and
+//! `.show queryplan` prints it ([`regex_of`]). A `string` column is what its group takes, `""`
+//! where that takes no part; another is the conversion of what its group takes, without the
+//! white space around it. Where such a value is null the row has no match: Kusto looks for no
+//! other. Asked of the emulator 1.0.9861 on 2027-01-01
+//! (`kql-measured/2027-01-01-parse-regex-meaning.txt`): `"a=" x "|b=" y:int` of `a=foo` gives
+//! `x` `""`, for `y` takes no part, and `a=9999999999` is no match of an `int`.
+//!
 //! # Known differences
 //!
-//! - `kind=regex`: what Kusto captures of each row is the box of `parse` here. What it does
-//!   is known, and not stated yet: the first match of one regular expression, which
-//!   `tabular::parse_regex` writes as the query plan of Kusto prints it.
+//! - `kind=regex` outside [`regex_covered`] is the box of `parse`.
 //! - What Kusto refuses is given rows here: a pattern with no column, two columns or `*`s in
 //!   a row, an empty text behind a column, and `parse-where` with `kind=relaxed`.
 //!
@@ -77,13 +85,18 @@ use crate::told::outcomes::just;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{digits_value, fold, is_number, leading, read_number, unsigned};
+use opentide_semantics::function::{group_text, numbered_group};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{
+    Asks, Match, digits_value, fold, is_number, leading, read_number, read_pattern, regex_matches,
+    unsigned,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Case;
+use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
 verus! {
@@ -754,6 +767,298 @@ pub(in crate::kql) open spec fn all_read(parts: Seq<Piece>) -> bool {
     forall|i: int| 0 <= i < parts.len() ==> !((#[trigger] parts[i]) is Unread)
 }
 
+// ------------------------------------------------------------------ `kind=regex`
+/// The flags that Kusto takes: those of Rust's `regex`, and no `-`.
+pub(in crate::kql) open spec fn regex_flags(flags: Text) -> bool {
+    forall|i: int| 0 <= i < flags.len() ==> "imsUuxR"@.contains(#[trigger] flags[i])
+}
+
+/// The flag `i` is how letters are compared, and is not written.
+pub(in crate::kql) open spec fn regex_case(flags: Text) -> Case {
+    if flags.contains('i') {
+        Case::Simple
+    } else {
+        Case::Exact
+    }
+}
+
+/// Whether a flag is written.
+pub(in crate::kql) open spec fn regex_other() -> spec_fn(char) -> bool {
+    |c: char| c != 'i'
+}
+
+/// The other flags stand in front, as `(?Us)`.
+pub(in crate::kql) open spec fn regex_front(flags: Text) -> Text {
+    let others = flags.filter(regex_other());
+    if others.len() == 0 {
+        Seq::empty()
+    } else {
+        "(?"@ + others + ")"@
+    }
+}
+
+/// The group of a column of a type, as the plan has it but for groups within its own, which
+/// hold nothing here. None of a `timespan` or a `dynamic`, which are not covered.
+pub(in crate::kql) open spec fn regex_group(ty: Type) -> Option<Text> {
+    match ty {
+        Type::Str => Some("(.*)"@),
+        Type::Int | Type::Long => Some(r"\s*([-+]?\d+)\s*"@),
+        Type::Real => Some(r"\s*([-+]?\d+(?:\.\d+)?)\s*"@),
+        Type::Bool => Some(r"\s*((?i)true|false)\s*"@),
+        Type::Time => Some(r"\s*(.*)\s*"@),
+        Type::Guid => Some(
+            r"\s*([[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}|[[:xdigit:]]{32}|[\[\{](?:[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}|[[:xdigit:]]{32})[\]\}])\s*"@,
+        ),
+        Type::Span | Type::Dyn | Type::Unknown => None,
+    }
+}
+
+/// What a piece is in the expression: a text as it is written, in no group of its own.
+pub(in crate::kql) open spec fn regex_part(piece: Piece) -> Text {
+    match piece {
+        Piece::Skip => ".*?"@,
+        Piece::Text(t) => t@,
+        Piece::Column(_, ty, _) => regex_group(ty)->0,
+        Piece::Unread => Seq::empty(),
+    }
+}
+
+/// The first `n` pieces as they are written.
+pub(in crate::kql) open spec fn regex_parts(parts: Seq<Piece>, n: nat) -> Text
+    decreases n,
+{
+    if 0 < n <= parts.len() {
+        regex_parts(parts, (n - 1) as nat) + regex_part(parts[n - 1])
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The one expression of a stage.
+pub(in crate::kql) open spec fn regex_of(parts: Seq<Piece>, flags: Text) -> Text {
+    regex_front(flags) + regex_parts(parts, parts.len())
+}
+
+/// How many groups a text has, read alone; none where it is no expression alone.
+pub(in crate::kql) open spec fn text_groups(t: Text) -> Option<nat> {
+    match read_pattern(Dialect::Kusto, t, Seq::empty(), Case::Exact, Asks::First) {
+        Some(of) => Some(of.groups),
+        None => None,
+    }
+}
+
+/// How many groups the first `n` pieces have: one of each column, and those of each text.
+pub(in crate::kql) open spec fn regex_count(parts: Seq<Piece>, n: nat) -> nat
+    decreases n,
+{
+    if 0 < n <= parts.len() {
+        regex_count(parts, (n - 1) as nat) + match parts[n - 1] {
+            Piece::Column(..) => 1nat,
+            Piece::Text(t) => text_groups(t@)->0,
+            _ => 0nat,
+        }
+    } else {
+        0
+    }
+}
+
+/// The patterns of `kind=regex` that are said here: flags that Kusto takes; every piece read;
+/// every text an expression alone, for a text that is not (`"(" x ")"`) moves the groups; each
+/// column read as the type it is declared with, which has a group; no name twice.
+pub(in crate::kql) open spec fn regex_covered(parts: Seq<Piece>, flags: Text) -> bool {
+    &&& regex_flags(flags)
+    &&& forall|i: int|
+        0 <= i < parts.len() ==> match #[trigger] parts[i] {
+            Piece::Skip => true,
+            Piece::Text(t) => text_groups(t@) is Some,
+            Piece::Column(_, ty, declared) => ty == declared && regex_group(ty) is Some,
+            Piece::Unread => false,
+        }
+    &&& forall|i: int, j: int|
+        0 <= i < j < parts.len() ==> (#[trigger] parts[i] matches Piece::Column(a, ..) ==> (
+        #[trigger] parts[j] matches Piece::Column(b, ..) ==> a@ != b@))
+}
+
+/// What the column of the piece at `i` may be of a match: a `string` what its group takes;
+/// another type a conversion of that without the white space around it.
+pub(in crate::kql) open spec fn regex_value(
+    q: Asked,
+    parts: Seq<Piece>,
+    found: Match,
+    i: int,
+) -> spec_fn(Fate<Value>) -> bool {
+    let took = group_text(numbered_group(found, regex_count(parts, i as nat) + 1));
+    match parts[i] {
+        Piece::Column(_, ty, _) => if ty == Type::Str {
+            just(Value::Str(took))
+        } else {
+            let tok = Value::Str(trimmed_back(trimmed_front(took)));
+            as_written(converted(q, just(tok), Type::Str, ty), Type::Str, ty, Some(tok))
+        },
+        _ => just(Value::Missing),
+    }
+}
+
+/// Whether `got` has, at the place of each column, a value that it may be of the match.
+pub(in crate::kql) open spec fn regex_takes(
+    q: Asked,
+    parts: Seq<Piece>,
+    found: Match,
+    got: Seq<Value>,
+) -> bool {
+    &&& got.len() == parts.len()
+    &&& forall|i: int|
+        0 <= i < parts.len() && #[trigger] parts[i] is Column ==> regex_value(q, parts, found, i)(
+            Ok(got[i]),
+        )
+}
+
+/// Whether every value of a column that is no `string` is there.
+pub(in crate::kql) open spec fn regex_all_read(parts: Seq<Piece>, got: Seq<Value>) -> bool {
+    forall|i: int|
+        0 <= i < parts.len() ==> (#[trigger] parts[i] matches Piece::Column(_, ty, _) ==> ty
+            != Type::Str ==> !(got[i] is Missing))
+}
+
+/// What the columns take of a row with no match.
+pub(in crate::kql) open spec fn regex_nothing(parts: Seq<Piece>) -> Seq<Value> {
+    Seq::new(
+        parts.len(),
+        |i: int|
+            match parts[i] {
+                Piece::Column(_, ty, _) => read_nothing(ty),
+                _ => Value::Missing,
+            },
+    )
+}
+
+/// A row with the columns of the first `n` pieces set.
+pub(in crate::kql) open spec fn regex_row(
+    t: Tabled,
+    parts: Seq<Piece>,
+    row: Record,
+    got: Seq<Value>,
+    n: nat,
+) -> Record
+    decreases n,
+{
+    if 0 < n <= parts.len() {
+        let before = regex_row(t, parts, row, got, (n - 1) as nat);
+        match parts[n - 1] {
+            Piece::Column(name, ..) => set_value(t.stored, before, name@, got[n - 1]),
+            _ => before,
+        }
+    } else {
+        row
+    }
+}
+
+/// What a row with no match gives: nothing for `parse-where`, else the row with its columns
+/// null, and a `string` "".
+pub(in crate::kql) open spec fn regex_missed(t: Tabled, p: Parse, row: Record) -> Seq<Record> {
+    if p.only {
+        Seq::empty()
+    } else {
+        seq![regex_row(t, p.parts@, row, regex_nothing(p.parts@), p.parts@.len())]
+    }
+}
+
+/// Whether `g` is what `parse kind=regex` makes of a row with this text. Of an expression
+/// that is not read as a whole nothing is said.
+pub(in crate::kql) open spec fn parses_regex(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    row: Record,
+    text: Text,
+    g: Fate<Seq<Record>>,
+) -> bool {
+    let parts = p.parts@;
+    match regex_matches(
+        Dialect::Kusto,
+        regex_of(parts, p.flags@),
+        Seq::empty(),
+        regex_case(p.flags@),
+        Asks::First,
+        text,
+    ) {
+        None => true,
+        Some(all) => if all.len() == 0 {
+            g == Ok::<Seq<Record>, Stop>(regex_missed(t, p, row))
+        } else {
+            ||| exists|got: Seq<Value>| #[trigger]
+                regex_takes(q, parts, all[0], got) && g == Ok::<Seq<Record>, Stop>(
+                    if regex_all_read(parts, got) {
+                        seq![regex_row(t, parts, row, got, parts.len())]
+                    } else {
+                        regex_missed(t, p, row)
+                    },
+                )
+            ||| exists|i: int, stop: Stop|
+                0 <= i < parts.len() && #[trigger] parts[i] is Column && #[trigger] regex_value(
+                    q,
+                    parts,
+                    all[0],
+                    i,
+                )(Err(stop)) && g == Err::<Seq<Record>, Stop>(stop)
+        },
+    }
+}
+
+/// The same of what the text comes to: its stop, or what its value has as a text, null none.
+pub(in crate::kql) open spec fn regex_of_value(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    row: Record,
+    v: Fate<Value>,
+    g: Fate<Seq<Record>>,
+) -> bool {
+    match v {
+        Err(stop) => g == Err::<Seq<Record>, Stop>(stop),
+        Ok(v) => parses_regex(
+            q,
+            t,
+            p,
+            row,
+            match v {
+                Value::Str(s) => s,
+                _ => Seq::empty(),
+            },
+            g,
+        ),
+    }
+}
+
+/// The same of the row with this number: of its text, the value as a `string`.
+pub(in crate::kql) open spec fn regex_at(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    e: Expr,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool
+    decreases e, 3nat,
+{
+    |i: int, g: Fate<Seq<Record>>|
+        exists|v: Fate<Value>|
+            converted(
+                on_row(q, t, rows[i]),
+                value(on_row(q, t, rows[i]), e),
+                type_of(on_row(q, t, rows[i]), e),
+                Type::Str,
+            )(v) && #[trigger] regex_of_value(on_row(q, t, rows[i]), t, p, rows[i], v, g)
+}
+
+/// What `parse kind=regex` makes of rows, row by row.
+pub(in crate::kql) open spec fn regex_rows(q: Asked, t: Tabled, p: Parse, e: Expr) -> spec_fn(
+    Seq<Record>,
+) -> Rows
+    decreases e, 4nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), regex_at(q, t, p, e, rows))
+}
+
 /// "`parse`" and "`parse-where`": each row with the columns its text's match
 /// gives; the text is the value as a `string`.
 pub(in crate::kql) open spec fn parsed(q: Asked, before: Tabled, s: Stage) -> Tabled
@@ -763,7 +1068,9 @@ pub(in crate::kql) open spec fn parsed(q: Asked, before: Tabled, s: Stage) -> Ta
         Does::Parse(p) => match p.of {
             Some(e) => {
                 let columns = piece_columns(before.columns, p.parts@, p.parts@.len());
-                if p.regex || !all_read(p.parts@) {
+                if p.regex && regex_covered(p.parts@, p.flags@) {
+                    Tabled { columns, may: then(before.may, regex_rows(q, before, p, e)), ..before }
+                } else if p.regex || !all_read(p.parts@) {
                     Tabled {
                         columns,
                         may: then(before.may, |rows: Seq<Record>| boxed_each(q, "parse"@, rows)),

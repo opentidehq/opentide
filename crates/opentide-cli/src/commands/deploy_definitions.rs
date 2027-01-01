@@ -11,7 +11,8 @@
 //!   or `--file`) reconciles each tenant it opens with the file: an enabled
 //!   entry is created or updated, and an entry the state file records that the
 //!   file no longer holds for the tenant is deleted (an append) or reported
-//!   retirable (a base), after the rules.
+//!   retirable (a base), after the rules. One that another workspace of the
+//!   repository names on the same backend stays (#6106).
 //! - **A narrowed run** writes only the entries the rules it selects name on
 //!   the tenant, transitively, and never deletes or retires.
 //! - Per tenant, lists go before macros, bases before their appends, and an
@@ -35,6 +36,7 @@ use opentide_workspace::sysdig_falco::{
 use opentide_workspace::{OsFs, Workspace};
 
 use super::deploy_order::after_needs;
+use super::deploy_retire::others::Neighbours;
 use crate::json::Json;
 
 /// The platform entries deploy to.
@@ -482,26 +484,66 @@ fn releases(search: &Search<'_>, tenant: &Tenant) -> bool {
     crate::commands::deploy_send::accepts_release(tables, &tenant.name)
 }
 
-/// Why the run leaves the entry *item*, which left the file, to the production
-/// run (deployment-state 1.46); `None` when it deletes it, or only reports it.
-fn kept(search: &Search<'_>, tenant: &Tenant, item: &Item) -> Option<String> {
+/// Whether the state file of *tenant* of the workspace at *root* binds the
+/// entry *id*.
+///
+/// # Errors
+///
+/// The file does not read.
+pub(super) fn state_binds(
+    fs: &dyn opentide_workspace::FileSystem,
+    root: &std::path::Path,
+    tenant: &str,
+    id: &str,
+) -> Result<bool, String> {
+    sysdig_falco::load_state(fs, root, tenant)
+        .map(|state| state.entries.iter().any(|held| held.id == id))
+        .map_err(|error| error.to_string())
+}
+
+/// Why the run leaves the entry *item*, which left the file: to the
+/// production run (deployment-state 1.46), or because another workspace of
+/// the repository has it (#6106). `None` when it deletes it, or only reports
+/// it.
+fn kept(
+    search: &Search<'_>,
+    neighbours: &Neighbours<'_>,
+    tenant: &Tenant,
+    item: &Item,
+) -> Option<String> {
     if !matches!(item.action(search.retire)?, "delete" | "retire") {
         return None;
     }
-    let why = search.ownership.keeps_removed(
+    let id = &item.recorded.as_ref()?.id;
+    let production = search.ownership.keeps_removed(
         releases(search, tenant),
         (&search.owned.config, search.env),
         (PLATFORM, &tenant.name),
         !item.key.append,
-    )?;
+    );
+    let why = match production {
+        Some(why) => why,
+        None => {
+            let fs = search.workspace.fs().as_ref();
+            let at = (PLATFORM, tenant.name.as_str());
+            let holder = neighbours.holder(&search.owned.config, at, |root, peer| {
+                state_binds(fs, root, peer, id)
+            })?;
+            format!(
+                "{holder}, so it is not deleted there: nothing was sent. When the entry is that \
+                 workspace's alone, remove it from .opentide/states/sysdig-falco/{}.json of this \
+                 workspace to end this warning.",
+                tenant.name
+            )
+        }
+    };
     Some(format!(
-        "the {} '{}'{} left {}, and the state file of tenant {:?} names it (id {}); {why}",
+        "the {} '{}'{} left {}, and the state file of tenant {:?} names it (id {id}); {why}",
         item.key.kind.as_str(),
         item.key.name,
         if item.key.append { " (an append)" } else { "" },
         sysdig_falco::FILE,
         tenant.name,
-        item.recorded.as_ref()?.id,
     ))
 }
 
@@ -576,6 +618,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         return run;
     }
     run.file.clone_from(&read.entries);
+    let neighbours = Neighbours::of(workspace, search.env);
     let mut items: Vec<Item> = Vec::new();
     for tenant in &tenants {
         if !tenant_opened(search, tenant, full) {
@@ -635,7 +678,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             });
         }
         if full {
-            left_the_file(search, &mut items, tenant, (&state, &file));
+            left_the_file(search, &neighbours, &mut items, tenant, (&state, &file));
         }
     }
     run.items = removals_after_their_readers(order(items), workspace);
@@ -647,6 +690,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
 /// to report retirable.
 fn left_the_file(
     search: &Search<'_>,
+    neighbours: &Neighbours<'_>,
     items: &mut Vec<Item>,
     tenant: &Tenant,
     (state, file): (&sysdig_falco::State, &[&Entry]),
@@ -667,7 +711,7 @@ fn left_the_file(
             kept: None,
             base_in_run: false,
         };
-        item.kept = kept(search, tenant, &item);
+        item.kept = kept(search, neighbours, tenant, &item);
         items.push(item);
     }
 }

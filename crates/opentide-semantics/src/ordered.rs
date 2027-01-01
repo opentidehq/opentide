@@ -355,8 +355,9 @@ pub proof fn lemma_member(of: Seq<(Text, Json)>, name: Text)
                 )->0;
             assert(of[i] == less[i]);
         }
-        assert forall|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name implies once(of)
-            ==> member(of, name) == Some(of[i].1) by {
+        assert forall|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).0 == name && once(of) implies member(of, name)
+            == Some(of[i].1) by {
             if i < less.len() {
                 assert(less[i] == of[i]);
             }
