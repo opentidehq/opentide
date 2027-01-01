@@ -46,6 +46,8 @@ mod kinds;
 mod listed;
 mod literal;
 #[cfg(verus_keep_ghost)]
+mod matched;
+#[cfg(verus_keep_ghost)]
 pub(super) mod meaning;
 #[cfg(verus_keep_ghost)]
 mod member;

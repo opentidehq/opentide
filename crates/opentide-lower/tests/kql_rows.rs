@@ -194,6 +194,87 @@ fn a_union_of_other_columns_names_them_as_kusto_does() {
     );
 }
 
+/// No module says a column with no name, so a `union` that asks for one is a box: over the rows
+/// before it, or alone where a query begins with it.
+#[test]
+fn a_union_that_names_its_tables_in_a_column_of_no_name_is_a_box() {
+    let made = module("SigninLogs | project AppId | union withsource='' SigninLogs");
+    assert!(made.contains("\"box\":\"union\""), "{made}");
+    assert!(!made.contains("\"node\":\"union\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+    let made = module("union withsource='' SigninLogs");
+    assert!(made.contains("\"box\":\"union\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 0, "{made}");
+}
+
+/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too.
+#[test]
+fn a_union_keeps_a_column_of_an_odd_name() {
+    let made = module(
+        "SigninLogs | project ['a.b'] = AppId | union (SigninLogs | project ['a.b'] = AppId) | where ['a.b'] == 'x'",
+    );
+    assert!(
+        made.contains("[\"a.b\",{\"field\":\"") && made.contains("{\"field\":\"a.b\"}"),
+        "{made}"
+    );
+    let made = module(
+        "SigninLogs | project ['$a'] = AppId | union (SigninLogs | project ['$a'] = AppId) | where ['$a'] == 'x'",
+    );
+    assert_eq!(
+        made.matches("\"set\":[[\"$a\",{\"field\":\"AppId\"")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert!(made.contains("\"test\":{\"field\":\"$a\""), "{made}");
+}
+
+/// A `join` that keeps the rows of one side reads the other for its keys alone. The side that is
+/// kept is the module's left one.
+#[test]
+fn a_join_keeps_the_rows_of_the_side_that_its_kind_says() {
+    let of = |kind: &str| {
+        module(&format!(
+            "SigninLogs | project a = AppId | join kind={kind} (AuditLogs | project b = OperationName) on $left.a == $right.b"
+        ))
+    };
+    for (kind, word, on) in [
+        ("leftsemi", "semi", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        ("rightsemi", "semi", "[{\"field\":\"b\"},{\"field\":\"a\"}]"),
+        ("leftanti", "anti", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        ("anti", "anti", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        (
+            "leftantisemi",
+            "anti",
+            "[{\"field\":\"a\"},{\"field\":\"b\"}]",
+        ),
+        ("rightanti", "anti", "[{\"field\":\"b\"},{\"field\":\"a\"}]"),
+        (
+            "rightantisemi",
+            "anti",
+            "[{\"field\":\"b\"},{\"field\":\"a\"}]",
+        ),
+    ] {
+        let made = of(kind);
+        assert!(
+            made.contains(&format!("\"kind\":\"{word}\"")),
+            "{kind}: {made}"
+        );
+        assert!(made.contains(&format!("\"on\":[{on}]")), "{kind}: {made}");
+    }
+}
+
+/// A `join` with no right side is a box over the rows before it, and one whose `on` compares other
+/// than by equality is a box over both sides.
+#[test]
+fn a_join_that_pairs_no_columns_is_a_box() {
+    let made = module(
+        "SigninLogs | project a = AppId | join kind=leftsemi (AuditLogs) on $left.a > $right.b",
+    );
+    assert!(made.contains("\"box\":\"join\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 2, "{made}");
+}
+
 /// The table of a `let` is made once and read by its name wherever the query names it.
 #[test]
 fn a_let_that_is_read_twice_is_one_plan() {

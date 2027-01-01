@@ -32,6 +32,7 @@ use super::extended::{all_new, all_own, covers_extend, walks_extend};
 use super::frame::{
     asked, goes_on, had_room, has_its_strings, holds, known, reads_alike, walks_test,
 };
+use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
@@ -702,6 +703,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
+        Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
         _ => false,
     }
 }
@@ -960,6 +962,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         | Does::Render
         | Does::Count(_)
         | Does::Union(_)
+        | Does::Join(_)
         | Does::Take(..) => false,
         _ => true,
     }

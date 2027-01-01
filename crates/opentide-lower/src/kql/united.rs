@@ -67,7 +67,7 @@ pub(in crate::kql) open spec fn unites(q: Asked, all: Seq<Tabled>) -> bool {
     &&& plain_names(union_columns(columns_in(all), false))
 }
 
-/// Whether each column is kept under its own name: one with a `.` is not.
+/// Whether each column is kept under its own name: one that begins with `$` is not.
 pub(in crate::kql) open spec fn plain_names(columns: Seq<(Text, Type)>) -> bool {
     forall|m: int| 0 <= m < columns.len() ==> doubled((#[trigger] columns[m]).0) == columns[m].0
 }
@@ -602,6 +602,14 @@ proof fn lemma_types_in(of: Seq<Seq<(Text, Type)>>, name: Text, n: nat)
     if n > 0 {
         lemma_types_in(of, name, (n - 1) as nat);
         lemma_more_types(of, name, (n - 1) as nat, of[n - 1].len());
+        let types = types_in(of, name, n);
+        let done = types_in(of, name, (n - 1) as nat);
+        assert(types == more_types(done, of[n - 1], name, of[n - 1].len()));
+        assert forall|i: int, m: int|
+            0 <= i < n && 0 <= m < of[i].len() && (#[trigger] of[i][m]).0
+                == name implies types.contains(of[i][m].1) by {
+            assert(i < n - 1 || m < of[n - 1].len());
+        }
     }
 }
 
@@ -2000,7 +2008,7 @@ pub(in crate::kql) proof fn lemma_union_stage(k: Kql, from: Table, after: Kql, t
 }
 
 /// What the lowering knows of what is asked it knows of it outside of every row.
-proof fn lemma_knows_outside(k: Kql, q: Asked)
+pub(in crate::kql) proof fn lemma_knows_outside(k: Kql, q: Asked)
     ensures
         knows(k, outside(q)) == knows(k, q),
 {

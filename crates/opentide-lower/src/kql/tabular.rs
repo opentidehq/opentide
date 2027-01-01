@@ -14,6 +14,8 @@ use super::distinct::lemma_distinct;
 #[cfg(verus_keep_ghost)]
 use super::frame::known;
 #[cfg(verus_keep_ghost)]
+use super::matched::lemma_join_stage;
+#[cfg(verus_keep_ghost)]
 use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
@@ -348,6 +350,14 @@ impl Kql<'_> {
                 let r = self.union(union, Some(table), at);
                 proof! {
                     lemma_union_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Join(join) => {
+                let r = self.joined(table, join, at);
+                proof! {
+                    lemma_join_stage(*old(self), was, *self, r, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
                 r

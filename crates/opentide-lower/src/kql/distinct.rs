@@ -703,7 +703,7 @@ proof fn lemma_out_fits(q: Asked, t: Tabled, star: bool, of: Seq<Item>, u: Table
 }
 
 /// A column by its name gives what the row has there.
-proof fn lemma_field_here(w: World, name: Text, at: Scope)
+pub(in crate::kql) proof fn lemma_field_here(w: World, name: Text, at: Scope)
     ensures
         term_gives(w, means_as::Term::Field(name, None), at, one(column(Value::Map(at.row), name))),
 {

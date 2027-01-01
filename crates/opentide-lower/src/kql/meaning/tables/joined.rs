@@ -1024,11 +1024,7 @@ pub(in crate::kql) open spec fn joined(q: Asked, before: Tabled, s: Stage) -> Ta
                         columns: join_columns(before, right, pairs, j.looks_up, kind),
                         open: join_open(before, right, kind),
                         stored: join_stored(before, right, kind),
-                        may: in_any_order(
-                            |f: Fate<Seq<Record>>|
-                                exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                                    join_of(before, right, pairs, j.looks_up, kind, a, b, f),
-                        ),
+                        may: in_any_order(join_rows(before, right, pairs, j.looks_up, kind)),
                         given: right.given,
                     }
                 },
@@ -1041,6 +1037,19 @@ pub(in crate::kql) open spec fn joined(q: Asked, before: Tabled, s: Stage) -> Ta
         },
         _ => before,
     }
+}
+
+/// The rows of a `join` of any outcomes of the two sides, before any order.
+pub(in crate::kql) open spec fn join_rows(
+    left: Tabled,
+    right: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+) -> Rows {
+    |f: Fate<Seq<Record>>|
+        exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
+            join_of(left, right, pairs, looks_up, kind, a, b, f)
 }
 
 /// Whether `f` is a `join` of outcomes `a` and `b` of the two sides.
