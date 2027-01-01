@@ -97,15 +97,9 @@ enum Bracket {
 /// The members of a bracket that were read.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says one thing that was read"
-)]
 struct Listing {
     members: String,
     beyond: bool,
-    /// Whether an element is not read.
-    unsaid: bool,
     cased: bool,
     slash: bool,
 }
@@ -160,20 +154,19 @@ impl Listing {
         }
     }
 
-    /// An element that is not read.
+    /// A member that is not said.
     #[verus_spec(
         with Ghost(done): Ghost<Seq<Member>>
         requires
             old(self).lists(done),
         ensures
-            final(self).lists(done.push(Member::Unsaid)),
+            final(self).lists(done.push(Member::Beyond)),
     )]
-    fn unsaid(&mut self) {
+    fn beyond(&mut self) {
         self.beyond = true;
-        self.unsaid = true;
         proof! {
-            lemma_listed(done, Member::Unsaid);
-            assert(self.members@ =~= old(self).members@ + globbed::member_text(Member::Unsaid));
+            lemma_listed(done, Member::Beyond);
+            assert(self.members@ =~= old(self).members@ + globbed::member_text(Member::Beyond));
         }
     }
 
@@ -239,10 +232,7 @@ impl Listing {
                 self.cased = self.cased || cased;
                 self.slash = self.slash || slash;
             }
-            None => {
-                self.beyond = true;
-                self.unsaid = true;
-            }
+            None => self.beyond = true,
         }
         proof! {
             let one = fnmatch::class_named(name);
@@ -341,7 +331,6 @@ fn bracket(all: &[char], from: usize) -> Bracket {
         beyond: false,
         cased: false,
         slash: false,
-        unsaid: false,
     };
     let mut first = true;
     proof_decl! {
@@ -422,10 +411,10 @@ fn bracket(all: &[char], from: usize) -> Bracket {
             continue;
         }
         if c == '[' && more && matches!(all[at + 1], ':' | '.' | '=') {
-            proof! { lemma_and(done, Member::Unsaid, fnmatch::members(all@.skip(at + 1), false)); }
+            proof! { lemma_and(done, Member::Beyond, fnmatch::members(all@.skip(at + 1), false)); }
             proof_with! { Ghost(done) }
-            listing.unsaid();
-            proof! { done = done.push(Member::Unsaid); }
+            listing.beyond();
+            proof! { done = done.push(Member::Beyond); }
             at += 1;
             continue;
         }
@@ -491,10 +480,10 @@ fn bracket(all: &[char], from: usize) -> Bracket {
             at += 3;
         } else if all[at + 1] == '[' {
             // An element of a collation, such as `[.a.]`.
-            proof! { lemma_and(done, Member::Unsaid, fnmatch::members(q.skip(2), false)); }
+            proof! { lemma_and(done, Member::Beyond, fnmatch::members(q.skip(2), false)); }
             proof_with! { Ghost(done) }
-            listing.unsaid();
-            proof! { done = done.push(Member::Unsaid); }
+            listing.beyond();
+            proof! { done = done.push(Member::Beyond); }
             at += 2;
         } else {
             let high = all[at + 1];
@@ -512,14 +501,14 @@ fn bracket(all: &[char], from: usize) -> Bracket {
 /// What a `[` starts where its bracket does not end.
 #[verus_spec(r =>
     ensures
-        r == (if listing.unsaid {
+        r == (if listing.beyond {
             Bracket::Never
         } else {
             Bracket::Literal
         }),
 )]
 fn unterminated(listing: &Listing) -> Bracket {
-    if listing.unsaid {
+    if listing.beyond {
         Bracket::Never
     } else {
         Bracket::Literal
@@ -1873,8 +1862,7 @@ impl Listing {
     /// Whether these are the members that were read.
     spec fn lists(self, done: Seq<Member>) -> bool {
         &&& self.members@ == globbed::members_text(done)
-        &&& self.beyond == exists|i: int| 0 <= i < done.len() && is_untold(#[trigger] done[i])
-        &&& self.unsaid == exists|i: int| 0 <= i < done.len() && #[trigger] done[i] is Unsaid
+        &&& self.beyond == exists|i: int| 0 <= i < done.len() && #[trigger] done[i] is Beyond
         &&& self.cased == exists|i: int| 0 <= i < done.len() && globbed::cased(#[trigger] done[i])
         &&& self.slash == exists|i: int|
             0 <= i < done.len() && fnmatch::has(#[trigger] done[i], 0x2f, false)
@@ -1887,13 +1875,9 @@ proof fn lemma_listed(done: Seq<Member>, one: Member)
         globbed::members_text(done.push(one)) == globbed::members_text(done) + globbed::member_text(
             one,
         ),
-        (exists|i: int| 0 <= i < done.push(one).len() && is_untold(#[trigger] done.push(one)[i]))
-            == ((exists|i: int| 0 <= i < done.len() && is_untold(#[trigger] done[i])) || is_untold(
-            one,
-        )),
-        (exists|i: int| 0 <= i < done.push(one).len() && #[trigger] done.push(one)[i] is Unsaid)
-            == ((exists|i: int| 0 <= i < done.len() && #[trigger] done[i] is Unsaid)
-            || one is Unsaid),
+        (exists|i: int| 0 <= i < done.push(one).len() && #[trigger] done.push(one)[i] is Beyond)
+            == ((exists|i: int| 0 <= i < done.len() && #[trigger] done[i] is Beyond)
+            || one is Beyond),
         (exists|i: int|
             0 <= i < done.push(one).len() && globbed::cased(#[trigger] done.push(one)[i])) == ((
         exists|i: int| 0 <= i < done.len() && globbed::cased(#[trigger] done[i])) || globbed::cased(
@@ -1916,11 +1900,6 @@ proof fn lemma_listed(done: Seq<Member>, one: Member)
     assert(all[done.len() as int] == one);
     assert forall|i: int| 0 <= i < done.len() implies done[i] == #[trigger] all[i] by {}
     assert forall|i: int| 0 <= i < done.len() implies #[trigger] done[i] == all[i] by {}
-}
-
-/// Whether a member is one no bracket is written with, in any place.
-spec fn is_untold(of: Member) -> bool {
-    of is Beyond || of is Unsaid
 }
 
 /// What is read in a bracket, behind some members.
@@ -1951,7 +1930,7 @@ proof fn lemma_prepended(done: Seq<Member>, behind: fnmatch::Bracket)
             ),
             fnmatch::Bracket::Never(_) => prepended(done, behind) is Never,
             fnmatch::Bracket::Open => if exists|i: int|
-                0 <= i < done.len() && #[trigger] done[i] is Unsaid {
+                0 <= i < done.len() && #[trigger] done[i] is Beyond {
                 prepended(done, behind) is Never
             } else {
                 prepended(done, behind) is Open
@@ -2002,14 +1981,14 @@ spec fn brackets(all: Text, from: int, r: Bracket) -> bool {
     match r {
         Bracket::Literal => read is Open,
         Bracket::Never => read is Never,
-        Bracket::Beyond => ends && exists|i: int| 0 <= i < of.len() && is_untold(#[trigger] of[i]),
+        Bracket::Beyond => ends && exists|i: int| 0 <= i < of.len() && #[trigger] of[i] is Beyond,
         Bracket::Set { negated, members, end, cased, slash } => {
             &&& ends
             &&& negated == negates(all.skip(from))
             &&& members@ == globbed::members_text(of)
             &&& from < end <= all.len()
             &&& rest == all.skip(end as int)
-            &&& !(exists|i: int| 0 <= i < of.len() && is_untold(#[trigger] of[i]))
+            &&& !(exists|i: int| 0 <= i < of.len() && #[trigger] of[i] is Beyond)
             &&& cased == (exists|i: int| 0 <= i < of.len() && globbed::cased(#[trigger] of[i]))
             &&& slash == (exists|i: int|
                 0 <= i < of.len() && fnmatch::has(#[trigger] of[i], 0x2f, false))
@@ -2061,7 +2040,7 @@ proof fn lemma_beyond(done: Seq<globbed::Piece>, all: Text, from: int, folds: bo
     let found = read_at(all, from);
     let of = found->Ends_0;
     let rest = found->Ends_1;
-    let i = choose|i: int| 0 <= i < of.len() && is_untold(#[trigger] of[i]);
+    let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] is Beyond;
     assert(globbed::unwritten_member(of[i], negated, folds, path));
     assert(p[0] == '[');
     if let Some(more) = fnmatch::parts(rest) {
@@ -2112,7 +2091,7 @@ proof fn lemma_set(
             &&& read->Ends_1 == all.skip(end)
             &&& negated == negates(all.skip(from))
             &&& members == globbed::members_text(of)
-            &&& forall|i: int| 0 <= i < of.len() ==> !is_untold(#[trigger] of[i])
+            &&& forall|i: int| 0 <= i < of.len() ==> !(#[trigger] of[i] is Beyond)
             &&& cased == (exists|i: int| 0 <= i < of.len() && globbed::cased(#[trigger] of[i]))
             &&& slash == (exists|i: int|
                 0 <= i < of.len() && fnmatch::has(#[trigger] of[i], 0x2f, false))
@@ -2142,7 +2121,7 @@ proof fn lemma_set(
     if globbed::unwritten(of, negated, folds, path) {
         let i = choose|i: int|
             0 <= i < of.len() && globbed::unwritten_member(#[trigger] of[i], negated, folds, path);
-        assert(!is_untold(of[i]));
+        assert(!(of[i] is Beyond));
         if folds && globbed::cased(of[i]) {
             assert(cased);
         } else {
@@ -2354,6 +2333,11 @@ mod tests {
         assert_eq!(of_glob("[a-b", false).as_deref(), Some(r"\[a-b"));
         assert_eq!(of_glob("[a-b-", false).as_deref(), Some(r"\[a-b-"));
         assert_eq!(under("/a/x[a-"), None);
+        // A character of more than one byte is not read: the text may stop in a
+        // range of its bytes.
+        for bytes in ["[a-é-", "x[a-€-", "[é"] {
+            assert_eq!(of_glob(bytes, false), None, "{bytes}");
+        }
     }
 
     #[test]

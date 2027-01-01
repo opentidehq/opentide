@@ -75,7 +75,7 @@ proof fn lemma_members_read(p: Text, first: bool)
         }
     } else if p[0] == '[' && p.len() > 1 && (p[1] == ':' || p[1] == '.' || p[1] == '=') {
         lemma_members_read(p.skip(1), false);
-        lemma_and_reads(Member::Unsaid, members(p.skip(1), false));
+        lemma_and_reads(Member::Beyond, members(p.skip(1), false));
     } else if p[0] == '\\' {
         if p.len() >= 2 {
             lemma_ranged_read(p[1], p.skip(2));
@@ -104,7 +104,7 @@ proof fn lemma_ranged_read(low: char, p: Text)
         }
     } else if p[1] == '[' {
         lemma_members_read(p.skip(2), false);
-        lemma_and_reads(Member::Unsaid, members(p.skip(2), false));
+        lemma_and_reads(Member::Beyond, members(p.skip(2), false));
     } else {
         lemma_members_read(p.skip(2), false);
         lemma_and_reads(crate::falco::fnmatch::range(low, p[1]), members(p.skip(2), false));

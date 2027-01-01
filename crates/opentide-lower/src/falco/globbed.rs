@@ -78,7 +78,7 @@ pub open spec fn member_text(of: Member) -> Text {
             in_class(low) + "-"@ + in_class(high)
         },
         Member::Class(of) => named_text(of),
-        Member::Beyond | Member::Unsaid => Seq::empty(),
+        Member::Beyond => Seq::empty(),
     }
 }
 
@@ -113,7 +113,7 @@ pub open spec fn cased(of: Member) -> bool {
             &&& (low <= 'z' && 'a' <= high || low <= 'Z' && 'A' <= high)
         },
         Member::Class(of) => of is Upper || of is Lower,
-        Member::Beyond | Member::Unsaid => false,
+        Member::Beyond => false,
     }
 }
 
@@ -121,7 +121,6 @@ pub open spec fn cased(of: Member) -> bool {
 /// `folds` a member of one case, and in a path the `/`, which no component has.
 pub open spec fn unwritten_member(of: Member, negated: bool, folds: bool, path: bool) -> bool {
     ||| of is Beyond
-    ||| of is Unsaid
     ||| folds && cased(of)
     ||| path && !negated && has(of, 0x2f, false)
 }

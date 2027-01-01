@@ -20,13 +20,11 @@ pub ghost enum Member {
     Range(char, char),
     /// A class, such as `[:alpha:]`.
     Class(Named),
-    /// What is not said here: a character of more than one byte, a range that
-    /// goes down.
+    /// What is not read here: a character of more than one byte, a range that
+    /// goes down, an unknown class, an element of a collation (`[.a.]`), or
+    /// another `[` that may start one. Where it stands in a bracket that does not
+    /// end, that bracket is not read either.
     Beyond,
-    /// An element that is not read: an unknown class, an element of a collation
-    /// (`[.a.]`), or another `[` that may start one. Where it stands in a
-    /// bracket that does not end, that bracket is not read either.
-    Unsaid,
 }
 
 /// A part of a glob.
@@ -77,14 +75,14 @@ pub open spec fn class_end(p: Text) -> Option<nat>
 pub open spec fn class_named(name: Text) -> Member {
     match posix_named(name) {
         Some(of) if name != "word"@ => Member::Class(of),
-        _ => Member::Unsaid,
+        _ => Member::Beyond,
     }
 }
 
 /// With one member more before the others.
 pub open spec fn and(one: Member, behind: Bracket) -> Bracket {
     match behind {
-        Bracket::Open => if one is Unsaid {
+        Bracket::Open => if one is Beyond {
             Bracket::Never(Seq::empty())
         } else {
             Bracket::Open
@@ -120,7 +118,7 @@ pub open spec fn members(p: Text, first: bool) -> Bracket
             Bracket::Open
         }
     } else if p[0] == '[' && p.len() > 1 && (p[1] == ':' || p[1] == '.' || p[1] == '=') {
-        and(Member::Unsaid, members(p.skip(1), false))
+        and(Member::Beyond, members(p.skip(1), false))
     } else if p[0] == '\\' {
         if p.len() < 2 {
             Bracket::Open
@@ -148,7 +146,7 @@ pub open spec fn ranged(low: char, p: Text) -> Bracket
             and(range(low, p[2]), members(p.skip(3), false))
         }
     } else if p[1] == '[' {
-        and(Member::Unsaid, members(p.skip(2), false))
+        and(Member::Beyond, members(p.skip(2), false))
     } else {
         and(range(low, p[1]), members(p.skip(2), false))
     }
@@ -222,7 +220,7 @@ pub open spec fn has(of: Member, b: u8, folds: bool) -> bool {
             low <= b as char <= high
         },
         Member::Class(of) => b < 0x80 && among(of, b as char),
-        Member::Beyond | Member::Unsaid => false,
+        Member::Beyond => false,
     }
 }
 
@@ -265,7 +263,9 @@ pub open spec fn finds(of: Seq<Part>, b: Seq<u8>, folds: bool) -> bool
 }
 
 /// Whether a glob finds a text: `fnmatch(glob, text, 0)`, and with `folds`
-/// `fnmatch(glob, text, FNM_CASEFOLD)`.
+/// `fnmatch(glob, text, FNM_CASEFOLD)`. That it is what the C library does is
+/// said only of a glob without [`Member::Beyond`] in its brackets, also in those
+/// of [`Part::Dangling`]: what such a member has is not said here.
 pub open spec fn fnmatch(glob: Text, s: Text, folds: bool) -> bool {
     parts(glob) matches Some(of) && finds(of, encode_utf8(s), folds)
 }
