@@ -393,6 +393,21 @@ pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
     }
 }
 
+/// Stages that only add leave the names that a query bound before them as they were.
+pub(in crate::kql) proof fn lemma_given_stays(q: Asked, t: Tabled, of: Seq<Stage>, n: nat)
+    requires
+        adds_only(of),
+        n <= of.len(),
+    ensures
+        after_stages(q, t, of, n).given == t.given,
+    decreases n,
+{
+    if 0 < n {
+        lemma_given_stays(q, t, of, (n - 1) as nat);
+        assert(is_added(of[n - 1]));
+    }
+}
+
 proof fn lemma_keeps_all(of: Seq<(Text, Type)>, keep: spec_fn((Text, Type)) -> bool)
     requires
         forall|i: int| 0 <= i < of.len() ==> keep(#[trigger] of[i]),

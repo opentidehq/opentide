@@ -618,6 +618,8 @@ pub(in crate::kql) proof fn lemma_gives_back(q: Asked, t: Tabled, s: Stage)
     ensures
         s.is matches Does::Apply(x, stages, _) && gives_back(q, t, s, x, stages@),
 {
+    // What it says of each column is the lemmas' matter, not this one's.
+    hide(agrees);
     if let Does::Apply(x, stages, _) = s.is {
         let of = stages@;
         let n = of.len();

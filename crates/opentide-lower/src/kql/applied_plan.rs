@@ -17,6 +17,7 @@ use super::applied_list::{lemma_listed_worth, lists_or_null};
 use super::applied_term::is_listed_term;
 use super::applied_where::{
     check_where_covered, covers_apply, is_plain_where, lemma_applied_columns, lemma_covered_apply,
+    lemma_given_stays,
 };
 use super::computed::{
     as_list, hidden_columns, hides_as, lemma_as_list, list_value, listed_table, reads_hidden,
@@ -544,6 +545,7 @@ proof fn lemma_applied_tables(
         covers_stages(q, expanded(q, t, s), stages, stages.len()),
         applied(q, t, s).open == after_stages(q, expanded(q, t, s), stages, stages.len()).open,
         after_stages(q, expanded(q, t, s), stages, stages.len()).stored == t.stored,
+        applied(q, t, s).given == after_stages(q, expanded(q, t, s), stages, stages.len()).given,
         applied(q, t, s).columns == after_stages(
             q,
             expanded(q, t, s),
@@ -562,6 +564,7 @@ proof fn lemma_applied_tables(
     let u = expanded(q, t, s);
     lemma_expands_alike(q, t, x, s, expands);
     lemma_applied_columns(q, t, s);
+    lemma_given_stays(q, u, stages, stages.len());
     assert forall|f: Fate<Seq<Record>>| #[trigger]
         (after_stages(q, u, stages, stages.len()).may)(f) implies (applied(q, t, s).may)(f) by {
         lemma_covered_apply(q, t, s, f);
@@ -588,6 +591,7 @@ proof fn lemma_carried_on(
         made.stored == v.stored,
         v.stored == t.stored,
         made.open == v.open,
+        made.given == v.given,
         forall|f: Fate<Seq<Record>>| #[trigger] (v.may)(f) ==> (made.may)(f),
         at_work(k, from, q, t),
     ensures
