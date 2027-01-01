@@ -128,7 +128,7 @@ proof fn lemma_set_covers(
     prefix: Text,
     named: Named,
     query: Text,
-    later: nat,
+    later: ByteSpan,
 )
     requires
         set.len() == keys.len(),
@@ -1265,7 +1265,7 @@ impl Lowerer<'_> {
         let Some((from, prefix, over)) = kv_asked(call) else {
             return false;
         };
-        let Some((stage, columns)) = self.later_columns(at) else {
+        let Some((stage, columns)) = self.later_columns(call, at) else {
             return false;
         };
         let Some((set, keys)) = kv_columns(columns.as_slice(), prefix.as_str(), over, &flow.cols)
@@ -1277,11 +1277,7 @@ impl Lowerer<'_> {
         }
         proof_decl! {
             let ghost query = self.query@;
-            let ghost later = choose|stage: nat| #[trigger] lists_read(
-                query,
-                stage,
-                crate::cql::names::texts_of(columns@),
-            );
+            let ghost later = call.at;
             let ghost named = read_behind(query, later);
         }
         proof! {

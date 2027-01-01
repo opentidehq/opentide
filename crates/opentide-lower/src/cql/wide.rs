@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
+use opentide_cql::reading::Call;
 
 use super::names::Names;
 #[cfg(verus_keep_ghost)]
@@ -190,20 +191,20 @@ impl Lowerer<'_> {
 impl Lowerer<'_> {
     /// [`Lowerer::file_columns`] of the stage that starts at `at`, with what tells the
     /// stage and what is taken for granted of the columns: every name that the query
-    /// writes and a later stage reads is among them.
+    /// writes and a stage behind this call reads is among them. `None` in the first pass,
+    /// which is the one that notes them.
     // unproved(pending #5245): the first pass notes what later stages read
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
         ensures
-            r matches Some((_, columns)) ==> exists|stage: nat| #[trigger] lists_read(
-                self.query@,
-                stage,
-                texts_of(columns@),
-            ),
+            r matches Some((_, columns)) ==> lists_read(self.query@, call.at, texts_of(columns@)),
     )]
-    pub(super) fn later_columns(&self, at: ByteSpan) -> Option<(usize, Vec<String>)> {
+    pub(super) fn later_columns(&self, call: &Call, at: ByteSpan) -> Option<(usize, Vec<String>)> {
+        // Only the contract speaks of the call.
+        let _ = call;
+        self.files.as_ref()?;
         let stage = self.stage_key(at);
         Some((stage, self.file_columns(stage)?))
     }

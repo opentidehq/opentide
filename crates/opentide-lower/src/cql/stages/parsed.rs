@@ -567,16 +567,13 @@ pub open spec fn kv_gives(
 /// `kvParse()`: "Parse events encoded with key/value pairs into individual fields and
 /// values" (functions-kvparse). It is said as far as the names that the query writes and
 /// a later stage reads go ([`on_named`], [`read_behind`]): which other fields a text's
-/// keys make is not said. `at` is the place of the call in the query.
+/// keys make is not said. Later is behind the place of this very call in the query.
 pub open spec fn kv_means(query: Text, call: Call, stage: Stage) -> bool {
     kv_args(call) matches Some((prefix, field, replace, first, exclude_empty, separator, padded))
-        && exists|at: nat|
-        stage == on_named(
-            each_zero_or_one(
-                kv_gives(prefix, field, replace, first, exclude_empty, separator, padded),
-            ),
-            #[trigger] read_behind(query, at),
-        )
+        && stage == on_named(
+        each_zero_or_one(kv_gives(prefix, field, replace, first, exclude_empty, separator, padded)),
+        read_behind(query, call.at),
+    )
 }
 
 // ---- parseJson()
