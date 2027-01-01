@@ -251,7 +251,7 @@ proof fn lemma_greedy(k: Class, s: Text, once: bool, later: bool, st: State)
     }
 }
 
-proof fn lemma_run_end(s: Text, at: nat, k: Class)
+pub proof fn lemma_run_end(s: Text, at: nat, k: Class)
     requires
         at <= s.len(),
     ensures
@@ -422,7 +422,7 @@ proof fn lemma_run(s: Text, of: spec_fn(char) -> bool)
 }
 
 /// A class at least once, where it takes the next character: the longest run first.
-proof fn lemma_some(k: Class, s: Text, once: bool, st: State)
+pub proof fn lemma_some(k: Class, s: Text, once: bool, st: State)
     requires
         st.at <= s.len(),
     ensures
