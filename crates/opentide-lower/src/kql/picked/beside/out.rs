@@ -27,11 +27,6 @@ use super::super::{
 use super::told::{given_each, is_made, lemma_beside_plainly, made_rows, other_at, shows_made};
 use super::*;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What each aggregate reads at each group: the values picked by, and nothing for the others,

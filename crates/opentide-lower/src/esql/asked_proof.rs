@@ -59,10 +59,6 @@ use crate::made::{
 };
 use crate::told::{argument_gives, gives as term_gives, lemma_each, lemma_plain_gives};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // The node of a command -------------------------------------------------------------------

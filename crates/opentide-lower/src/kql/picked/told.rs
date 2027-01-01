@@ -63,11 +63,6 @@ use crate::told::rows::{
 };
 use crate::told::windowed::ones;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The direction of the order.

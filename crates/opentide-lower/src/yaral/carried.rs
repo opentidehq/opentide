@@ -50,7 +50,7 @@ use crate::told::{gives, lemma_plain_gives, worth};
     ensures
         forall|name: Seq<char>| is_carried(*one, name) ==> #[trigger] r.has(name),
 )]
-fn names_of(one: &Input) -> Names {
+pub(super) fn names_of(one: &Input) -> Names {
     let mut names = Names::none();
     let mut d = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

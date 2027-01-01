@@ -88,8 +88,10 @@ pub(super) struct Scope {
     pub defined: Vec<String>,
     /// Those of them that a `let` only copied from a field of the event.
     pub copied: HashSet<String>,
-    /// The names that a `let` defined last.
+    /// The names that a `let` defined, and no other command.
     pub by_let: HashSet<String>,
+    /// The names that were read as a field of the event, which the events then have.
+    pub stored: HashSet<String>,
     /// `== null` is accepted in a filter.
     pub nulls: bool,
     /// A `group`, `sort` or `limit` has passed.
@@ -230,7 +232,7 @@ impl Cx {
 
     /// What a name stands for where it is written.
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
-    pub(crate) fn name(&self, name: String, at: ByteSpan, levels: u32) -> Says {
+    pub(crate) fn name(&mut self, name: String, at: ByteSpan, levels: u32) -> Says {
         if !self.hunt {
             return Says::Field(name);
         }
@@ -239,6 +241,9 @@ impl Cx {
         }
         let read = self.column(name.clone());
         let Some(assigned) = self.assigned.get(&name) else {
+            if self.scope.raw(&name) {
+                self.scope.stored.insert(name);
+            }
             return read;
         };
         // No page says whether a `let` reads what it has just assigned.
@@ -376,7 +381,7 @@ impl Cx {
     /// shortcut.
     // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn shortcut(
-        &self,
+        &mut self,
         of: &ast::ShortcutField,
         values: Option<usize>,
         levels: u32,
@@ -425,8 +430,14 @@ impl Cx {
     }
 
     /// `field in (query | …)`: what the query finds, where the field is the event's and
-    /// the query gives a column of its name. "On a field created by `let` it matches
-    /// nothing": it is one of no values.
+    /// the query gives a column of its name.
+    ///
+    /// SentinelOne tests the field as it is stored, wherever the filter stands. "On a field
+    /// created by `let` it matches nothing": it is one of no values. Of one that a `let`
+    /// overwrote, the table no longer has the stored value, so the test is not said.
+    /// A tenant's events may have fields that the catalogue lacks: a field counts as created
+    /// where the catalogue lacks it and nothing before the end of this subquery reads it from
+    /// the events.
     // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn member(&mut self, left: &Part, query: &ast::Subquery, levels: u32) -> Against {
         let at = spanned(query.syntax());
@@ -437,24 +448,31 @@ impl Cx {
         if self.scope.capped {
             return other;
         }
-        let name = match &left.says {
-            Says::Field(name) => name,
-            Says::Column(name, _) if self.scope.by_let.contains(name) => {
-                return Against::List(Vec::new());
-            }
+        let (name, by_let) = match &left.says {
+            Says::Field(name) => (name, false),
+            Says::Column(name, _) if self.scope.by_let.contains(name) => (name, true),
             _ => return other,
         };
         let stages: Vec<ast::Stage> = query.stages().collect();
         let mut inner = self.inner();
         let made = super::read::pipeline(&mut inner, query.expr(), &stages, at, levels);
+        let counted = inner.holds_time(name);
+        self.scope.stored.extend(inner.scope.stored);
         if !made.columns.is_some_and(|columns| columns.contains(name)) {
             return other;
+        }
+        if by_let {
+            return if self.scope.stored.contains(name) || Catalog::cached().field(name).is_some() {
+                other
+            } else {
+                Against::List(Vec::new())
+            };
         }
         let n = self.within.len();
         self.within.push(Within {
             hunt: made.hunt,
             column: name.clone(),
-            counted: inner.holds_time(name),
+            counted,
         });
         Against::Part(Box::new(Part {
             at,

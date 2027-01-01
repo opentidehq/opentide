@@ -671,9 +671,8 @@ proof fn lemma_where_order(
     }
     lemma_filter_mapped(whole, made, f, g);
     assert(in_turn(out, found) =~= some.map_values(made)) by {
-        assert forall|i: int| 0 <= i < found.len() implies in_turn(out, found)[i] == made(
-            some[i],
-        ) by {
+        assert forall|i: int| 0 <= i < found.len() implies #[trigger] in_turn(out, found)[i]
+            == made(some[i]) by {
             assert(0 <= found[i] < out.len());
             assert(out[found[i]] == rows[at[found[i]]]);
         }

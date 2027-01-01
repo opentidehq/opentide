@@ -174,7 +174,10 @@ pub(super) broadcast proof fn lemma_extends_trans(a: Lower<'_>, b: Lower<'_>, c:
         extends(a, c),
 {
     let (x, y, z) = (a.s.named(), b.s.named(), c.s.named());
-    assert forall|i: int| 0 <= i < x.len() implies x[i] == z.subrange(0, x.len() as int)[i] by {
+    assert forall|i: int| 0 <= i < x.len() implies #[trigger] x[i] == z.subrange(
+        0,
+        x.len() as int,
+    )[i] by {
         assert(x[i] == y.subrange(0, x.len() as int)[i]);
         assert(y[i] == z.subrange(0, y.len() as int)[i]);
     }

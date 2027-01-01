@@ -785,7 +785,7 @@ pub proof fn lemma_carried(
         assert(set.take(base.len() as int) =~= base) by {
             assert(before.take(base.len() as int) =~= base);
             assert forall|p: int| 0 <= p < base.len() implies set.take(base.len() as int)[p]
-                == base[p] by {
+                == #[trigger] base[p] by {
                 assert(set[p] == before[p]);
                 assert(before.take(base.len() as int)[p] == before[p]);
             }

@@ -59,10 +59,6 @@ use crate::told::groups::{counted, is_grouped, keys_by, keys_in, rises};
 use crate::told::rows::within;
 use opentide_semantics::env::as_map;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What is proved -------------------------------------------------------------------

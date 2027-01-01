@@ -52,24 +52,21 @@ verus! {
 
 broadcast use crate::made::nodes::lemma_adds_one;
 
-} // verus!
 /// Something a key can hold.
-#[verus_verify]
+// The whole trait is in the macro, and so is each `impl` of it: Verus then knows `formal` as a
+// method that every one of them has to define.
 pub trait Value: Sized {
-    #[rustfmt::skip]
-    verus! {
+    /// What it is in the formal definition.
+    spec fn formal(self) -> formal::Json;
 
-/// What it is in the formal definition.
-spec fn formal(self) -> formal::Json;
-
-} // verus!
     /// Its JSON.
-    #[verus_spec(r =>
+    fn json(self) -> (r: Json)
         ensures
             json(r) == self.formal(),
-    )]
-    fn json(self) -> Json;
+    ;
 }
+
+} // verus!
 
 #[verus_spec(r =>
     ensures
@@ -374,83 +371,61 @@ pub(crate) fn put(of: &mut Json, key: &str, value: Json) {
     proof! { lemma_json(*of); }
 }
 
-#[verus_verify]
+verus! {
+
 impl Value for Json {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        json(self)
+    }
 
-open spec fn formal(self) -> formal::Json {
-    json(self)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         self
     }
 }
-#[verus_verify]
+
 impl Value for bool {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Bool(self)
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Bool(self)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         boolean(self)
     }
 }
-#[verus_verify]
+
 impl Value for String {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Str(self@)
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Str(self@)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         text(&self)
     }
 }
-#[verus_verify]
+
 impl Value for &str {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Str(self@)
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Str(self@)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         text(self)
     }
 }
+
 /// A count.
-#[verus_verify]
 impl Value for u32 {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Int(self as int)
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Int(self as int)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         #[expect(clippy::cast_lossless, reason = "a proof reads a cast")]
         int(self as i64)
     }
 }
+
+} // verus!
 
 /// A length of time, in nanoseconds.
 #[verus_verify]
@@ -485,21 +460,20 @@ impl Duration {
         shown(&Known::Duration(self.0))
     }
 }
-#[verus_verify]
+
+verus! {
+
 impl Value for Duration {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Str(duration_text(self.0 as int))
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Str(duration_text(self.0 as int))
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         text(&self.text())
     }
 }
+
+} // verus!
 
 /// Who set a value that the query does not write.
 #[verus_verify]
@@ -512,31 +486,32 @@ pub enum From {
     /// "No text can change it."
     Engine,
 }
-#[verus_verify]
-impl Value for From {
-    #[rustfmt::skip]
-    verus! {
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Str(
-        match self {
-            Self::Rule => "rule"@,
-            Self::Default => "default"@,
-            Self::Engine => "engine"@,
-        },
-    )
+verus! {
+
+impl Value for From {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Str(
+            match self {
+                Self::Rule => "rule"@,
+                Self::Default => "default"@,
+                Self::Engine => "engine"@,
+            },
+        )
+    }
+
+    fn json(self) -> Json {
+        text(
+            match self {
+                Self::Rule => "rule",
+                Self::Default => "default",
+                Self::Engine => "engine",
+            },
+        )
+    }
 }
 
 } // verus!
-    #[verus_spec]
-    fn json(self) -> Json {
-        text(match self {
-            Self::Rule => "rule",
-            Self::Default => "default",
-            Self::Engine => "engine",
-        })
-    }
-}
 
 /// Why a value is open, and the name that all values with the same answer
 /// share. A query's come from its profile ([`crate::profile::Profile::unknown`]), so
@@ -692,69 +667,52 @@ impl<T: Value> std::convert::From<T> for Choice<T> {
         Self::of(value)
     }
 }
-#[verus_verify]
+
+verus! {
+
 impl<T> Value for Choice<T> {
-    #[rustfmt::skip]
-    verus! {
+    closed spec fn formal(self) -> formal::Json {
+        json(self.json)
+    }
 
-closed spec fn formal(self) -> formal::Json {
-    json(self.json)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         self.json
     }
 }
 
 /// What an option is given as: its value, or a [`Choice`].
-#[verus_verify]
 pub trait Chosen<T>: Sized {
-    #[rustfmt::skip]
-    verus! {
+    /// What it is in the formal definition.
+    spec fn chosen(self) -> formal::Json;
 
-/// What it is in the formal definition.
-spec fn chosen(self) -> formal::Json;
-
-} // verus!
     /// It as a choice.
-    #[verus_spec(r =>
+    fn choice(self) -> (r: Choice<T>)
         ensures
             r.formal() == self.chosen(),
-    )]
-    fn choice(self) -> Choice<T>;
+    ;
 }
-#[verus_verify]
+
 impl<T: Value> Chosen<T> for T {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn chosen(self) -> formal::Json {
+        self.formal()
+    }
 
-open spec fn chosen(self) -> formal::Json {
-    self.formal()
-}
-
-} // verus!
-    #[verus_spec]
     fn choice(self) -> Choice<T> {
         Choice::of(self)
     }
 }
-#[verus_verify]
+
 impl<T> Chosen<T> for Choice<T> {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn chosen(self) -> formal::Json {
+        self.formal()
+    }
 
-open spec fn chosen(self) -> formal::Json {
-    self.formal()
-}
-
-} // verus!
-    #[verus_spec]
     fn choice(self) -> Self {
         self
     }
 }
+
+} // verus!
 
 /// A count or a length of time a node takes, with who set it.
 #[verus_verify]
@@ -835,21 +793,20 @@ impl<T: Value> Limit<T> {
         }
     }
 }
-#[verus_verify]
+
+verus! {
+
 impl<T> Value for Limit<T> {
-    #[rustfmt::skip]
-    verus! {
+    closed spec fn formal(self) -> formal::Json {
+        json(self.json)
+    }
 
-closed spec fn formal(self) -> formal::Json {
-    json(self.json)
-}
-
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         self.json
     }
 }
+
+} // verus!
 
 /// An expansion a part comes from.
 #[verus_verify]
@@ -893,12 +850,6 @@ fn steps(via: &[Via]) -> Json {
     list(all)
 }
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// A part of a module.
 macro_rules! parts {
     ($($(#[$doc:meta])* $name:ident),+) => {
@@ -907,15 +858,14 @@ macro_rules! parts {
             #[verus_verify]
             pub struct $name(Json);
 
-            #[verus_verify]
+            verus! {
             impl Value for $name {
-                verus! {
                 closed spec fn formal(self) -> formal::Json {
                     json(self.0)
                 }
-                }
-                #[verus_spec]
+
                 fn json(self) -> Json { self.0 }
+            }
             }
 
             verus! {
@@ -1647,6 +1597,25 @@ impl Term {
         Self(r)
     }
 
+    /// The value of each column of the row, a map or a list as one.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Columns,
+    )]
+    pub fn columns() -> Self {
+        let r = object(vec![("row", text("columns"))]);
+        proof! {
+            assert(json(r)->Object_0 =~= seq![("row"@, formal::Json::Str("columns"@))]);
+            lemma_plainly(json(r));
+            assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x == means::Term::Columns by {
+                lemma_columns(x);
+            }
+        }
+        Self(r)
+    }
+
     /// A call nobody can compute.
     #[must_use]
     #[verus_spec(r =>
@@ -2288,33 +2257,34 @@ pub enum Why {
     /// "The text is built at run time."
     Dynamic,
 }
-#[verus_verify]
-impl Value for Why {
-    #[rustfmt::skip]
-    verus! {
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Str(
-        match self {
-            Self::Closed => "closed"@,
-            Self::Unresolved => "unresolved"@,
-            Self::Unsupported => "unsupported"@,
-            Self::Dynamic => "dynamic"@,
-        },
-    )
+verus! {
+
+impl Value for Why {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Str(
+            match self {
+                Self::Closed => "closed"@,
+                Self::Unresolved => "unresolved"@,
+                Self::Unsupported => "unsupported"@,
+                Self::Dynamic => "dynamic"@,
+            },
+        )
+    }
+
+    fn json(self) -> Json {
+        text(
+            match self {
+                Self::Closed => "closed",
+                Self::Unresolved => "unresolved",
+                Self::Unsupported => "unsupported",
+                Self::Dynamic => "dynamic",
+            },
+        )
+    }
 }
 
 } // verus!
-    #[verus_spec]
-    fn json(self) -> Json {
-        text(match self {
-            Self::Closed => "closed",
-            Self::Unresolved => "unresolved",
-            Self::Unsupported => "unsupported",
-            Self::Dynamic => "dynamic",
-        })
-    }
-}
 
 /// An argument of a box.
 #[verus_verify]
@@ -2443,18 +2413,29 @@ pub open spec fn says(self) -> Seq<(Seq<char>, formal::Json)> {
 #[verus_verify]
 #[derive(Default)]
 pub struct Order(pub Vec<(Term, Choice<Dir>, Choice<Place>)>);
-#[verus_verify]
-impl Value for Order {
-    #[rustfmt::skip]
-    verus! {
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::List(self.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| order_key(k)))
+verus! {
+
+impl Value for Order {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::List(self.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| order_key(k)))
+    }
+
+    fn json(self) -> Json {
+        self.keys()
+    }
 }
 
 } // verus!
-    #[verus_spec]
-    fn json(self) -> Json {
+
+#[verus_verify]
+impl Order {
+    /// Its JSON, the list of its keys.
+    #[verus_spec(r =>
+        ensures
+            json(r) == self.formal(),
+    )]
+    fn keys(self) -> Json {
         proof_decl! { let ghost keys = self.0@; }
         let mut out: Vec<Json> = Vec::with_capacity(self.0.len());
         #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
@@ -2596,22 +2577,19 @@ pub enum Frame {
     /// From a distance to another; `None` has no limit.
     Rows(Option<i64>, Option<i64>),
 }
-#[verus_verify]
+
+verus! {
+
 impl Value for Frame {
-    #[rustfmt::skip]
-    verus! {
-
-open spec fn formal(self) -> formal::Json {
-    match self {
-        Self::All => formal::Json::Str("all"@),
-        Self::Rows(from, to) => formal::Json::Object(
-            seq![("rows"@, formal::Json::List(seq![edge(from), edge(to)]))],
-        ),
+    open spec fn formal(self) -> formal::Json {
+        match self {
+            Self::All => formal::Json::Str("all"@),
+            Self::Rows(from, to) => formal::Json::Object(
+                seq![("rows"@, formal::Json::List(seq![edge(from), edge(to)]))],
+            ),
+        }
     }
-}
 
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         match self {
             Self::All => text("all"),
@@ -2621,10 +2599,12 @@ open spec fn formal(self) -> formal::Json {
                 let rows = vec![("rows", list(ends))];
                 proof! { assert(written(rows@) =~= self.formal()->Object_0); }
                 object(rows)
-            }
+            },
         }
     }
 }
+
+} // verus!
 
 /// The end of a frame.
 #[verus_spec(r =>

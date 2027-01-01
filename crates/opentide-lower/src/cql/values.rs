@@ -71,12 +71,6 @@ fn gives_a_parameter_twice(call: &Call) -> bool {
         .any(|(i, (name, _))| call.args.iter().skip(i + 1).any(|(other, _)| other == name))
 }
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 pub(super) mod leaves;
 mod param;
 

@@ -78,6 +78,7 @@ use crate::told::value_in;
 
 /// Shows what some names are, letter by letter.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
@@ -754,6 +755,46 @@ proof fn lemma_covers(q: Asked, e: Expr, name: Text, args: Seq<Expr>, timed: Tim
     }
 }
 
+/// `now()` is covered.
+proof fn lemma_now_covers(q: Asked, now: Expr)
+    requires
+        q.group is None,
+        is_call(now, "now"@, seq![]),
+    ensures
+        covered(q, now) && type_of(q, now) == Type::Time && constant(q, now) is None,
+{
+    names!["now" "ago" "bin"];
+    lemma_covers(q, now, "now"@, seq![], Timed::Now);
+}
+
+/// `ago(1h)` is covered.
+proof fn lemma_ago_covers(q: Asked, hour: Expr, ago: Expr)
+    requires
+        q.group is None,
+        is_length(hour),
+        is_call(ago, "ago"@, seq![hour]),
+    ensures
+        covered(q, ago) && type_of(q, ago) == Type::Time && constant(q, ago) is None,
+{
+    names!["now" "ago" "bin"];
+    lemma_covers(q, ago, "ago"@, seq![hour], Timed::Ago);
+}
+
+/// `bin(TimeGenerated, 1h)` is covered.
+proof fn lemma_bin_covers(q: Asked, t: Expr, hour: Expr, bin: Expr)
+    requires
+        q.group is None,
+        covered(q, t),
+        type_of(q, t) == Type::Time,
+        is_length(hour),
+        is_call(bin, "bin"@, seq![t, hour]),
+    ensures
+        covered(q, bin) && type_of(q, bin) == Type::Time && constant(q, bin) is None,
+{
+    names!["now" "ago" "bin"];
+    lemma_covers(q, bin, "bin"@, seq![t, hour], Timed::Bin);
+}
+
 /// `now()`, `ago(1h)` and `bin(TimeGenerated, 1h)` are covered, and so are comparisons with
 /// them, as of any two times.
 proof fn check_times_are_covered(q: Asked, t: Expr, hour: Expr, now: Expr, ago: Expr, bin: Expr)
@@ -770,10 +811,9 @@ proof fn check_times_are_covered(q: Asked, t: Expr, hour: Expr, now: Expr, ago: 
         covered(q, ago) && type_of(q, ago) == Type::Time && constant(q, ago) is None,
         covered(q, bin) && type_of(q, bin) == Type::Time && constant(q, bin) is None,
 {
-    names!["now" "ago" "bin"];
-    lemma_covers(q, now, "now"@, seq![], Timed::Now);
-    lemma_covers(q, ago, "ago"@, seq![hour], Timed::Ago);
-    lemma_covers(q, bin, "bin"@, seq![t, hour], Timed::Bin);
+    lemma_now_covers(q, now);
+    lemma_ago_covers(q, hour, ago);
+    lemma_bin_covers(q, t, hour, bin);
 }
 
 /// `startofday` is none of the functions here, and its row takes a time and a number as they

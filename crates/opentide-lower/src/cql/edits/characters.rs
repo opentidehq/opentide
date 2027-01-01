@@ -68,14 +68,9 @@ use super::super::texts::chosen_if;
 use super::made::{lemma_length_worth, lemma_one_string};
 use opentide_cql::reading::Sign;
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names of all functions.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     () => {
         letters![

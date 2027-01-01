@@ -80,10 +80,11 @@ pub(in crate::spl) proof fn lemma_truth_all(on: On, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::All(all) && all@ == parts,
     ensures
-        told_truth(on, of) == (forall|i: int| 0 <= i < parts.len() ==> told_truth(on, parts[i])),
+        told_truth(on, of) == (forall|i: int|
+            0 <= i < parts.len() ==> told_truth(on, #[trigger] parts[i])),
 {
     reveal(told_truth);
-    assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, parts[i]) == truth(
+    assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, #[trigger] parts[i]) == truth(
         on,
         parts[i],
     ) by {
@@ -97,10 +98,11 @@ pub(in crate::spl) proof fn lemma_truth_any(on: On, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(any) && any@ == parts,
     ensures
-        told_truth(on, of) == (exists|i: int| 0 <= i < parts.len() && told_truth(on, parts[i])),
+        told_truth(on, of) == (exists|i: int|
+            0 <= i < parts.len() && told_truth(on, #[trigger] parts[i])),
 {
     reveal(told_truth);
-    assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, parts[i]) == truth(
+    assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, #[trigger] parts[i]) == truth(
         on,
         parts[i],
     ) by {
@@ -152,11 +154,11 @@ pub(in crate::spl) proof fn lemma_hold_all(on: On, of: Expr, parts: Seq<Expr>, h
 {
     lemma_truth_all(on, of, parts);
     if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
-        assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, parts[i]) by {
+        assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, #[trigger] parts[i]) by {
             assert(hold[i]);
         }
     }
-    if forall|i: int| 0 <= i < parts.len() ==> told_truth(on, parts[i]) {
+    if forall|i: int| 0 <= i < parts.len() ==> told_truth(on, #[trigger] parts[i]) {
         assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
             assert(told_truth(on, parts[i]));
         }
@@ -178,8 +180,8 @@ pub(in crate::spl) proof fn lemma_hold_any(on: On, of: Expr, parts: Seq<Expr>, h
         let i = choose|i: int| 0 <= i < hold.len() && hold[i];
         assert(told_truth(on, parts[i]));
     }
-    if exists|i: int| 0 <= i < parts.len() && told_truth(on, parts[i]) {
-        let i = choose|i: int| 0 <= i < parts.len() && told_truth(on, parts[i]);
+    if exists|i: int| 0 <= i < parts.len() && told_truth(on, #[trigger] parts[i]) {
+        let i = choose|i: int| 0 <= i < parts.len() && told_truth(on, #[trigger] parts[i]);
         assert(hold[i]);
     }
 }

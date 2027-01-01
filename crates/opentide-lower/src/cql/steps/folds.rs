@@ -688,7 +688,7 @@ impl Lowerer<'_> {
             assert(column@ == column_of(name@));
             match of {
                 Some(of) => {
-                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
+                    let term = choose|term: Term| made == #[trigger] crate::made::nodes::aggregate_json(
                         column@,
                         Agg::Count(term),
                     ) && flow::worth_there(

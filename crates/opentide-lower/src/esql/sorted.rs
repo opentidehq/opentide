@@ -84,7 +84,7 @@ use crate::words::{BoxRows, Dir, MissingKey, Place};
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 } // verus!
 
@@ -1082,7 +1082,10 @@ proof fn lemma_prefix<T>(a: Seq<T>, b: Seq<T>, c: Seq<T>)
     ensures
         a.is_prefix_of(c),
 {
-    assert forall|i: int| 0 <= i < a.len() implies a[i] == c.subrange(0, a.len() as int)[i] by {
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] a[i] == c.subrange(
+        0,
+        a.len() as int,
+    )[i] by {
         assert(a[i] == b.subrange(0, a.len() as int)[i]);
         assert(b[i] == c.subrange(0, b.len() as int)[i]);
     }

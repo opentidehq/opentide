@@ -33,12 +33,6 @@ use crate::told::filled::stays_worth;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_each, worth};
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What the last member of a name is under is one of the members.

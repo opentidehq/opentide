@@ -265,6 +265,23 @@ pub proof fn lemma_present(of: formal::Json, p: means::Predicate)
     reveal(says_term);
 }
 
+/// The same of one that says by whom it was written and where.
+pub proof fn lemma_present_in(j: formal::Json, of: formal::Json, p: means::Predicate)
+    requires
+        j is Object,
+        forall|k: Seq<char>| !put_later(k) ==> #[trigger] get(j, k) == get(one("present"@, of), k),
+        says(j, p),
+    ensures
+        p matches means::Predicate::Present(x, empty) && says_term(of, x) && empty
+            == means::Choice::Set(false),
+{
+    letters!["all" "any" "not" "settle" "lit" "present" "empty_list" "match" "as" "elements" "negated" "both_missing" "from" "at" "via" "written"];
+    let deep = lemma_read(j, p);
+    lemma_one("present"@, of);
+    reveal(form::predicate_form);
+    reveal(says_term);
+}
+
 /// `truth` is the value of what it says.
 pub proof fn lemma_truth(of: formal::Json, p: means::Predicate)
     requires
@@ -600,8 +617,11 @@ term_reads! {
     lemma_param(name: Seq<char>) ["param" (formal::Json::Str(name))] []
         |x| { x == means::Term::Param(name) };
     /// The whole row.
-    lemma_row() ["row" (formal::Json::Str("values"@))] ["values"]
+    lemma_row() ["row" (formal::Json::Str("values"@))] ["values" "columns"]
         |x| { x == means::Term::Row };
+    /// Each column of the row.
+    lemma_columns() ["row" (formal::Json::Str("columns"@))] ["values" "columns"]
+        |x| { x == means::Term::Columns };
     /// The run's time.
     lemma_now() ["run" (formal::Json::Str("now"@))] ["now" "start" "end"]
         |x| { x == means::Term::Now };

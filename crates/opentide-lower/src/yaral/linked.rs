@@ -2316,7 +2316,7 @@ pub(super) proof fn lemma_held_told(l: Lowering, chain: Chained, feds: Seq<Fed>,
     let reads = feds.map_values(|f: Fed| f.reads);
     let names = feds.map_values(|f: Fed| f.names);
     assert(reads.map_values(|r: Reads| r.input) =~= inputs_at(l, chain)) by {
-        assert forall|i: int| 0 <= i < feds.len() implies reads[i].input == input_at(
+        assert forall|i: int| 0 <= i < feds.len() implies reads[i].input == #[trigger] input_at(
             l,
             chain,
             i,

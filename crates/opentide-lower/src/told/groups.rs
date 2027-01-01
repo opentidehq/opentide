@@ -1167,7 +1167,7 @@ pub(crate) proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
     order.unique_seq_to_set();
     let all = vstd::set_lib::set_int_range(0, len as int);
     vstd::set_lib::lemma_int_range(0, len as int);
-    assert forall|y: int| order.to_set().contains(y) implies all.contains(y) by {
+    assert forall|y: int| order.to_set().contains(y) implies #[trigger] all.contains(y) by {
         let k = choose|k: int| 0 <= k < order.len() && order[k] == y;
         assert(0 <= order[k] < len);
     }

@@ -48,11 +48,6 @@ use crate::told::windowed::{
 use crate::told::{alike, gives};
 use crate::words::Edges as Ends;
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- the members of an object ----

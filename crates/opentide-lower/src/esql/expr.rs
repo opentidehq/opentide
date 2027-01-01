@@ -83,7 +83,7 @@ use crate::words::{Depends, OnFailure, Repeats, Truth};
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 } // verus!
 

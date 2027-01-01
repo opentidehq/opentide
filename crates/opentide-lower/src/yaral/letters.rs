@@ -61,12 +61,6 @@ use crate::profile::Given;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Any character, as the reader reads `(?s).`.
