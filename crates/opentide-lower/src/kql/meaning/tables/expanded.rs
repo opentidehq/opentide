@@ -6,8 +6,8 @@
 //! no column has it once every list is set. Measured on Kusto, it else goes under the first of
 //! that name with 1, 2, … after it that no column has: of a table `(s, k)`,
 //! `with_itemindex=k x=split(s, ",")` gives `s, k, x, k1`. The column that had the name
-//! stays, and an `mv-apply`'s pipeline reads it under it. Names are case-sensitive, and of a
-//! table whose columns are not all known, the known ones are gone by.
+//! stays, and an `mv-apply`'s pipeline reads it under that name. Names are case-sensitive. Of a
+//! table whose columns are not all known, only the known ones count.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]

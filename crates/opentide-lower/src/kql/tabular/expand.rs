@@ -26,6 +26,7 @@ impl Kql<'_> {
     /// A row for each element of some columns, for the stage of this name, and the
     /// names that the elements and their number have; or a box for the stage, and no
     /// names.
+    // unproved(pending #5243)
     pub(super) fn elements(
         &mut self,
         table: Table,
@@ -137,6 +138,7 @@ impl Kql<'_> {
     /// Whether what `mv-apply` does with each element depends on that element and
     /// its row alone, and can be done where the element stands beside the row: any
     /// `where` and `extend`, and one `project`.
+    // unproved(pending #5243)
     fn is_row_by_row(&self, table: &Table, of: &Expand, stages: &[Stage]) -> bool {
         // These read the elements around one.
         let around =
@@ -192,6 +194,7 @@ impl Kql<'_> {
 
     /// `mv-apply` of such a pipeline: a row for each element, as `mv-expand` makes
     /// them, and the stages over those.
+    // unproved(pending #5243)
     fn applied_row_by_row(
         &mut self,
         table: Table,
@@ -233,6 +236,7 @@ impl Kql<'_> {
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
     )]
+    // unproved(pending #5243)
     pub(super) fn applied(
         &mut self,
         table: Table,

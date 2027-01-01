@@ -39,9 +39,9 @@ use super::frame::{
 use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
+use super::meaning::tables::expanded::placed;
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::number_text;
-use super::meaning::tables::expanded::placed;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
