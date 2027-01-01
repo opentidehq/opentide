@@ -234,6 +234,17 @@ use query::Stage;
 
 #[cfg(verus_keep_ghost)]
 use fits::{input_from, input_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{json as formal, module as means, value::Value as MeansValue};
+#[cfg(verus_keep_ghost)]
+use steps::is_step;
+
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, plainly, says_term};
 
 use crate::form::{Aggregate, Argument, Boxed, Plan, Term, Why};
 use crate::profile::{Profile, Wrong};
@@ -471,8 +482,61 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
 }
 
 /// The box a whole text of `length` bytes is, with what it says of it.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        is_whole_box(r.formal(), name@, says@),
+)]
 fn whole(name: &str, says: &str, length: usize) -> Plan {
-    let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(says))]);
-    Plan::boxed(of, Vec::new(), BoxRows::Any).at(ByteSpan::new(0, length), &[])
+    let said = Term::text(says);
+    proof_decl! { let ghost told = said; }
+    let args = vec![Argument::Of(said)];
+    let of = Boxed::new(name, Why::Unsupported, args);
+    proof_decl! { let ghost boxed = of; }
+    let made = Plan::boxed(of, Vec::new(), BoxRows::Any);
+    proof_decl! { let ghost node = made.formal(); }
+    let r = made.at(
+        ByteSpan {
+            start: 0,
+            end: length,
+        },
+        &[],
+    );
+    proof! {
+        let members = boxed.says().insert(1, ("inputs"@, each(Seq::<Plan>::empty()))).push(
+            ("rows"@, BoxRows::Any.formal()),
+        );
+        assert(each(Seq::<Plan>::empty()) =~= each::<Plan>(Seq::empty()));
+        assert(is_node(node, "box"@, members));
+        assert(is_step(r.formal(), "box"@, members));
+        assert(boxed.args@ =~= seq![Argument::Of(told)]);
+        assert(plainly(told.formal()));
+    }
+    r
 }
+
+verus! {
+
+/// Whether a plan is the box of a whole text: one of that name, of nothing here, whose one
+/// argument is the text that it says, over no input.
+spec fn is_whole_box(j: formal::Json, name: Seq<char>, says: Seq<char>) -> bool {
+    exists|of: Boxed, said: Term|
+        #![trigger is_step(j, "box"@, of.says().insert(1, ("inputs"@, each(Seq::<Plan>::empty()))).push(("rows"@, BoxRows::Any.formal()))), plainly(said.formal())]
+        {
+            &&& of.name@ == name
+            &&& of.why == Why::Unsupported
+            &&& of.args@ == seq![Argument::Of(said)]
+            &&& of.reads is None && of.same_answer is None && of.on_failure is None
+            &&& forall|x: means::Term| #[trigger]
+                says_term(said.formal(), x) ==> x == means::Term::Const(MeansValue::Str(says))
+            &&& is_step(
+                j,
+                "box"@,
+                of.says().insert(1, ("inputs"@, each(Seq::<Plan>::empty()))).push(
+                    ("rows"@, BoxRows::Any.formal()),
+                ),
+            )
+            &&& plainly(said.formal())
+        }
+}
+
+} // verus!
