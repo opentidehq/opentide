@@ -20,9 +20,10 @@ use super::counted_rows::{
     lemma_same_members, rows_in_turn,
 };
 use super::counted_said::{
-    asks_told, columns_of, grouped_cols, is_out, is_told, key_column, key_texts, keyed_groups,
-    lemma_after_place, lemma_group_cells, lemma_key_texts, lemma_known_cell, lemma_out_row,
-    lemma_same_texts, lemma_texts_add, most_values, rows_at, texts_found, well,
+    asks_told, columns_of, grouped_cols, is_out, is_said, is_told, key_column, key_texts,
+    keyed_groups, lemma_after_place, lemma_group_cells, lemma_key_texts, lemma_known_cell,
+    lemma_out_row, lemma_same_texts, lemma_texts_add, most_values, rows_at, texts_found,
+    told_groups, well,
 };
 use super::counted_sums::is_ready;
 use super::counted_turns::{by_order, by_turn, end_told, lemma_end_of_group};
@@ -769,7 +770,8 @@ proof fn lemma_has_all(
         if by_order(asks[j].function) {
             reveal(gives_of);
         } else {
-            assert(is_told(cols, asks[j]));
+            assert(is_said(cols, asks[j]));
+            assert(super::counted_gives::is_unordered(asks[j].function));
             lemma_gives_bag(s, cols, rows_at(table, g.rows), of, asks[j], one(said[j]));
         }
     }

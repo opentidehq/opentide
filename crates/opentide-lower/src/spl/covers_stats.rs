@@ -12,7 +12,11 @@ use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
 use super::counted_hours::times_stand;
 #[cfg(verus_keep_ghost)]
-use super::counted_said::keyed_groups;
+use super::counted_percents::{lemma_percents, percents};
+#[cfg(verus_keep_ghost)]
+use super::counted_said::{keyed_groups, told_groups};
+#[cfg(verus_keep_ghost)]
+use super::counted_shares::lemma_two_shares;
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::is_told_test;
 #[cfg(verus_keep_ghost)]
@@ -603,6 +607,83 @@ proof fn lemma_spread_groups(cols: Layout, all: Seq<Asked>)
         cols.elements == Map::<Text, Text>::empty(),
     ensures
         keyed_groups(cols, seq!["h"@], all),
+        !said_again(all, 0) && !said_again(all, 1),
+{
+    hide(known);
+    letters();
+    let by = seq!["h"@];
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(!(known_of(cols, "b"@).kind is Time));
+}
+
+/// `perc95` and `p50` are percentiles of whole numbers of percent.
+#[verifier::spinoff_prover]
+proof fn lemma_percent_words()
+    ensures
+        percents("perc95"@) == Some(95int),
+        percents("p50"@) == Some(50int),
+        function("perc95"@) is Some && function("perc95"@)->0 is Percentile,
+        function("p50"@) is Some && function("p50"@)->0 is Percentile,
+        function("perc95"@) != function("p50"@),
+{
+    hide(function);
+    reveal_strlit("perc95");
+    reveal_strlit("p50");
+    assert("perc95"@.skip(4) =~= seq!['9', '5']);
+    assert("p50"@.skip(1) =~= seq!['5', '0']);
+    lemma_percents("perc95"@);
+    lemma_percents("p50"@);
+    lemma_two_shares(95, 50);
+}
+
+/// `stats perc95(b) as c, p50(b) as d by h`.
+#[verifier::spinoff_prover]
+proof fn check_shares(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of(items[0], "perc95"@, "b"@, "c"@),
+        is_of(items[1], "p50"@, "b"@, "d"@),
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(told_groups);
+    hide(said_again);
+    hide(function);
+    hide(percents);
+    reveal(told_stats);
+    letters();
+    lemma_percent_words();
+    let all = all_asked(items);
+    assert(all[0].name == "c"@ && all[0].of == Of::Field("b"@) && all[0].function is Percentile);
+    assert(all[1].name == "d"@ && all[1].of == Of::Field("b"@) && all[1].function is Percentile);
+    assert(is_plain_item(items[0]) && is_plain_item(items[1]));
+    lemma_share_groups(cols, all);
+}
+
+/// Its groups are said, where `h` and `b` hold no times.
+#[verifier::spinoff_prover]
+proof fn lemma_share_groups(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "c"@ && all[0].function is Percentile && all[0].of == Of::Field("b"@),
+        all[1].name == "d"@ && all[1].function is Percentile && all[1].of == Of::Field("b"@),
+        all[0].function != all[1].function,
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
     hide(known);

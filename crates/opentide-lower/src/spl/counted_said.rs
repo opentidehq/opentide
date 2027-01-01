@@ -30,6 +30,7 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
 };
+use super::counted_shares::is_shared;
 use super::counted_spreads::{as_spread, is_spread, lemma_spread};
 use super::counted_sums::{
     are_bare, are_unclocked, is_ready, lemma_averaged, lemma_numbers_add, lemma_outermost,
@@ -81,7 +82,7 @@ pub(in crate::spl) open spec fn is_raw(f: Function) -> bool {
 
 /// Whether an aggregate reads the numbers of the values, a text without the blanks around it.
 pub(in crate::spl) open spec fn adds(f: Function) -> bool {
-    f is Sum || f is Mean || is_spread(f)
+    f is Sum || f is Mean || is_spread(f) || f is Percentile
 }
 
 /// Whether an aggregate is proved of these columns: a time has no sum and no mean here, and the
@@ -95,11 +96,12 @@ pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
     &&& a.of matches Of::Says(e) ==> is_told_test(cols, e)
 }
 
-/// Whether an aggregate of a `stats` is proved: one that reads no order of the rows, or one that
+/// Whether an aggregate of a `stats` is proved: one that reads no order of the rows, as a
+/// percentile ([`is_shared`]) does not, or one that
 /// goes by the order of the table, which [`turns_known`](super::counted_turns::turns_known) asks
 /// for.
 pub(in crate::spl) open spec fn is_said(cols: Layout, a: Asked) -> bool {
-    is_told(cols, a) || is_turned(a) || is_listed(cols, a)
+    is_told(cols, a) || is_turned(a) || is_listed(cols, a) || is_shared(cols, a)
 }
 
 /// Whether the keys and the aggregates of a table are such that it is proved: without keys one
@@ -402,6 +404,7 @@ pub(in crate::spl) open spec fn reads_amounts(
                 values_of(read_of(s, cols, row, ask.of)),
                 false,
             )
+            &&& read.len() == values_of(read_of(s, cols, row, ask.of)).len()
         }
 }
 
@@ -498,7 +501,7 @@ proof fn lemma_read_items(
 }
 
 /// The numbers of the rows, one row after another.
-proof fn lemma_read_amounts(
+pub(in crate::spl) proof fn lemma_read_amounts(
     s: Searched,
     cols: Layout,
     ask: Asked,
@@ -520,6 +523,7 @@ proof fn lemma_read_amounts(
                 held_in(s, cols, rows_at(table, members), ask.of),
                 false,
             )
+            &&& read.len() == held_in(s, cols, rows_at(table, members), ask.of).len()
         }),
     decreases members.len(),
 {

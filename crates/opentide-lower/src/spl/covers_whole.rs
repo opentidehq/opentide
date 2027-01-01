@@ -155,6 +155,7 @@ pub(in crate::spl) open spec fn its_env(of: Env) -> Env {
     Env {
         opened: |name: Text| Pick { nth: 0, value: Value::Str("UTC"@) },
         references: |name: Text| Seq::empty(),
+        estimates: |at: opentide_semantics::env::Site, v: Value| v,
         ..of
     }
 }

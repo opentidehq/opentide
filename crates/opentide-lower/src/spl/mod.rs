@@ -52,10 +52,13 @@ mod counted_hours;
 mod counted_listing;
 #[cfg(verus_keep_ghost)]
 mod counted_lists;
+mod counted_percents;
 #[cfg(verus_keep_ghost)]
 mod counted_rows;
 #[cfg(verus_keep_ghost)]
 mod counted_said;
+#[cfg(verus_keep_ghost)]
+mod counted_shares;
 #[cfg(verus_keep_ghost)]
 mod counted_spreads;
 #[cfg(verus_keep_ghost)]

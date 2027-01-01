@@ -502,7 +502,8 @@ pub(in crate::spl) open spec fn sum_fits(items: Seq<Value>) -> bool {
 
 /// Whether an aggregate is proved of what it reads.
 pub(in crate::spl) open spec fn is_ready(ask: Asked, items: Seq<Value>) -> bool {
-    ask.function is Sum ==> sum_fits(numbers_in(items, false))
+    &&& ask.function is Sum ==> sum_fits(numbers_in(items, false))
+    &&& ask.function is Percentile ==> super::counted_shares::few_enough(items)
 }
 
 /// So it is of them in another order.
@@ -516,6 +517,7 @@ pub(in crate::spl) proof fn lemma_ready_items(ask: Asked, a: Seq<Value>, b: Seq<
     lemma_numbers_bag(a, b);
     lemma_numbers_in(a);
     lemma_same_total(numbers_in(a, false), numbers_in(b, false));
+    lemma_same_items(a, b);
 }
 
 /// Whether none of some values is a time or a duration.
