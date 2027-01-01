@@ -129,7 +129,7 @@ fn numbered(items: Vec<Item>) -> impl Iterator<Item = (Item, String)> {
 /// Whether a column's name is of a pattern, whose `*` is any text. As measured, no pattern takes
 /// one that begins with `$`, so `project-away *` leaves it (#6120).
 // unproved(pending #5243): a stage with a pattern is not covered yet.
-pub(super) fn like(pattern: &str, name: &str) -> bool {
+pub(in crate::kql) fn like(pattern: &str, name: &str) -> bool {
     if name.starts_with('$') {
         return false;
     }

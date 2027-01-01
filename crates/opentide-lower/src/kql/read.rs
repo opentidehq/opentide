@@ -17,6 +17,7 @@ use rowan::{NodeOrToken, WalkEvent};
 
 use super::copies::{LetLists, list_for, listed_lets, mark_copied, read_by_table};
 use super::kinds::Kinds;
+use super::shown::shown_before;
 use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
 use super::{literal, outline};
@@ -158,7 +159,7 @@ fn key_of(token: &SyntaxToken) -> String {
 /// The name a token writes, as a module has a column of it: `['my col']` is `my col`, and a `$`
 /// that it begins with is written twice (`['$x']` is `$$x`), since a name with one is the
 /// module's own (#6120).
-fn name_of(token: &SyntaxToken) -> String {
+pub(super) fn name_of(token: &SyntaxToken) -> String {
     stored(&written(token))
 }
 
@@ -337,7 +338,10 @@ impl Read {
 }
 
 /// The value of an option, as text.
-fn option(options: impl Iterator<Item = ast::OperatorOption>, name: &str) -> Option<String> {
+pub(super) fn option(
+    options: impl Iterator<Item = ast::OperatorOption>,
+    name: &str,
+) -> Option<String> {
     let mut options = options.filter(|o| o.name().is_some_and(|t| t.text() == name));
     let value = options.next()?.value()?;
     let value = value.value()?;
@@ -1382,6 +1386,7 @@ impl Reader<'_> {
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
             later: Vec::new(),
+            shown: shown_before(of.syntax()),
         }
     }
 
@@ -1404,6 +1409,7 @@ impl Reader<'_> {
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
             later: Vec::new(),
+            shown: shown_before(of.syntax()),
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());

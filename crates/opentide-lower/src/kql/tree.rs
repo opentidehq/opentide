@@ -741,6 +741,9 @@ pub(super) struct Expand {
     /// The columns whose lists the stages after this one make rows of, by each name they
     /// have on the way there: an element of such a name keeps its list.
     pub(super) later: Vec<String>,
+    /// The columns that the query shows the rows to have, by reading them before the stage or in
+    /// its lists ([`super::shown`]).
+    pub(super) shown: BTreeSet<String>,
 }
 
 /// `parse` and `parse-where`.

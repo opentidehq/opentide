@@ -2,14 +2,14 @@
 
 use super::Lowering;
 use super::counted_amounts::amounts;
-use super::expression::{Made, Val, is, matches};
+use super::expression::{Made, Val, is};
 use super::plain::{Aggregation, Item, Reads};
 use super::table::{Column, Kind, Table, element, number, whole};
 use crate::form::{
     Agg, Aggregate, Choice, Constant, From as Who, Limit, Op, Order, Predicate, Term, int,
 };
 use crate::profile::Lowers;
-use crate::words::{Dir, Method, OfOne, Over, Place};
+use crate::words::{Case, Dialect, Dir, Method, OfOne, Over, Place, TextUnit};
 
 /// What a list of aggregates makes: the aggregates, and the columns computed
 /// from those whose names start with `$`.
@@ -150,8 +150,29 @@ fn same(item: &Item) -> String {
     format!("{word}({of})")
 }
 
-/// A number written with a point or an exponent.
-const FRACTION: &str = r"^[+-]?(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+)\z";
+/// A number that is written in decimals: its digits after the point, and its power where that has
+/// no plus.
+const DECIMAL: &str = r"^[+-]?(?:\d+\.?|\.(?=\d))(\d*)(?:[eE](?:\+\d+|(-?\d+)))?\z";
+
+/// Whether one of some values is a number that `median` takes for one with a fraction: it has more
+/// digits after the point than its power moves it by. Splunk passes over a power with a plus.
+///
+/// Measured on Splunk 10.6.1, of 130 texts: `1e1`, `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and
+/// `2.0`, `20e-1`, `1.00e1` and `1.0e+1` are not.
+// unproved(pending #5244): it goes by a pattern.
+fn fractional(of: Term) -> Predicate {
+    let part = |group: u32| {
+        let text = Term::call("cast", vec![Term::element("it")]).with("to", "string");
+        Term::call("capture", vec![text])
+            .with("pattern", DECIMAL)
+            .with("dialect", Dialect::Pcre)
+            .with("case", Case::Exact)
+            .with("group", group)
+    };
+    let digits = Term::call("length", vec![part(1)]).with("unit", TextUnit::Char);
+    let power = Term::call("coalesce", vec![number(part(2)), whole(0)]);
+    Predicate::some(of, "it", is(digits, Op::Gt, power))
+}
 
 impl Lowering<'_> {
     /// The aggregates of a stage; `None` where one of them has no lowering, so
@@ -381,8 +402,7 @@ impl Lowering<'_> {
                 let of = if of.whole {
                     up
                 } else if of.types.only_field() {
-                    let fraction = matches(of.plain(), FRACTION);
-                    let rows = made.hide_rows(fraction);
+                    let rows = made.hide_rows(fractional(of.plain()));
                     let none = is(rows, Op::Eq(None), whole(0));
                     Term::choose(vec![(none, up)], Some(middle))
                 } else {
@@ -391,12 +411,14 @@ impl Lowering<'_> {
                 made.after.push((name.to_owned(), of));
             }
             "exactperc" => {
-                let part = Term::call("divide", vec![Term::from_json(constant(p?)), whole(100)])
-                    .with("result", "real");
                 let all = made.hide(Agg::List(numbers(value())), read);
                 each_of(made, 1);
                 let size = Term::call("size", vec![all.again()]);
-                let at = Term::call("floor", vec![Term::call("multiply", vec![size, part])]);
+                // `n * p / 100` in doubles, from the left (measured: of 100 values `exactperc29` is at
+                // the place 29, and 0.29 * 100 is less than that as a double).
+                let times = Term::call("multiply", vec![size, Term::from_json(constant(p?))]);
+                let at = Term::call("divide", vec![times, whole(100)]).with("result", "real");
+                let at = Term::call("floor", vec![at]);
                 let sorted = Term::call("list_sort", vec![all]);
                 let of = Term::call("get", vec![sorted, at]);
                 made.after.push((name.to_owned(), of));

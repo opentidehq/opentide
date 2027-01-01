@@ -807,6 +807,78 @@ fn a_list_twice_writes_its_column_twice_in_a_table_of_unknown_columns() {
 /// In a table of unknown columns a name that a list or the number gets for the first time says
 /// of no column that the table has it, whatever its ending and whatever reads it later. One that
 /// the query reads before, or in a list, does.
+/// The number of an `mv-expand` makes way for a column only where the query reads that column of
+/// the same rows, and where it is still there.
+#[test]
+fn only_the_rows_of_an_expand_show_which_columns_it_has() {
+    const EXPAND: &str = "mv-expand with_itemindex=k a";
+    for (before, number) in [
+        ("A_CL | where k > 0", "k1"),
+        ("A_CL | where a.k > 0", "k"),
+        ("A_CL | where k() > 0", "k"),
+        ("A_CL | where k > 0 | project-away k*", "k"),
+        ("A_CL | where k > 0 | project-away j*", "k1"),
+        ("A_CL | where k > 0 | project-keep j*, a", "k"),
+        ("A_CL | where k > 0 | project-keep k*, a", "k1"),
+        ("A_CL | where j in (B_CL | where k > 0 | project j)", "k"),
+        ("A_CL | where k in (B_CL | project j)", "k1"),
+        (
+            "A_CL | where k > 0 | join kind=inner (B_CL | project-away k) on id",
+            "k1",
+        ),
+        ("A_CL | join kind=inner (B_CL | where k > 0) on id", "k1"),
+        ("A_CL | join kind=leftsemi (B_CL | where k > 0) on id", "k"),
+        (
+            "A_CL | join kind=leftanti (B_CL) on $left.k == $right.id",
+            "k1",
+        ),
+        (
+            "A_CL | join kind=leftanti (B_CL) on $left.id == $right.k",
+            "k",
+        ),
+        ("A_CL | where k > 0 | join kind=rightsemi (B_CL) on id", "k"),
+        (
+            "A_CL | where k > 0 | lookup (B_CL | project-away k) on id",
+            "k1",
+        ),
+        ("A_CL | where k > 0 | union (B_CL | project-away k)", "k1"),
+        ("union (A_CL | where k > 0), B_CL", "k1"),
+        ("(A_CL | where k > 0)", "k1"),
+        ("let t = A_CL | where k > 0; t", "k1"),
+        ("let t = A_CL | where k > 0; let u = t; u", "k1"),
+        ("let t = materialize(A_CL | where k > 0); t", "k1"),
+        ("let t = () { A_CL | where k > 0 }; t()", "k1"),
+        ("let t = A_CL | where k > 0 | project-away k; t", "k"),
+        ("let t = B_CL | where k > 0; A_CL", "k"),
+        ("let t = B_CL | project-away k; A_CL | where k > 0", "k1"),
+        ("let k = 5; A_CL | where j > k", "k"),
+        ("A_CL | mv-apply b on (where k > b)", "k1"),
+        ("A_CL | where k > 0 | mv-expand b = split(c, \",\")", "k1"),
+    ] {
+        let lowered = module(&format!("{before} | {EXPAND}"));
+        let index = format!("\"index\":\"{number}\"");
+        assert!(lowered.contains(&index), "{before}: {lowered}");
+    }
+    for (query, number) in [
+        (
+            "A_CL | where k > 0 | project-away k | mv-expand with_itemindex=k x = split(s, \",\")",
+            "k",
+        ),
+        (
+            "A_CL | mv-expand with_itemindex=k x = split(k, \",\")",
+            "k1",
+        ),
+        (
+            "A_CL | where k > 0 | mv-apply b on (mv-expand with_itemindex=k a)",
+            "k1",
+        ),
+    ] {
+        let lowered = module(query);
+        let index = format!("\"index\":\"{number}\"");
+        assert!(lowered.contains(&index), "{query}: {lowered}");
+    }
+}
+
 #[test]
 fn a_name_that_an_expand_makes_is_no_column_of_a_table_of_unknown_columns() {
     for (query, has) in [
@@ -821,6 +893,50 @@ fn a_name_that_an_expand_makes_is_no_column_of_a_table_of_unknown_columns() {
         (
             "where n_d > 0 | mv-expand with_itemindex=n_d x = split(Raw_s, \",\")",
             "\"index\":\"n_d1\"",
+        ),
+        (
+            "where k > 0 | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-expand with_itemindex=k x = split(Raw_s, \",\")",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | extend a = todynamic(Raw_s) | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-apply with_itemindex=k a on (where k1 == 0)",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-apply with_itemindex=k a on (top 1 by k1)",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | project-away k | mv-expand with_itemindex=k a",
+            "\"index\":\"k\"",
+        ),
+        (
+            "where k > 0 | project-rename n = k | mv-apply with_itemindex=k a on (where k == 0)",
+            "\"index\":\"k\"",
+        ),
+        (
+            "project-rename k = n | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where x > 0 | project-away x | mv-expand x = a, x = b",
+            "\"columns\":[[\"a\",\"x\"],[\"b\",\"x1\"]]",
+        ),
+        (
+            "where kind > 0 | mv-expand with_itemindex=k a",
+            "\"index\":\"k\"",
+        ),
+        (
+            "extend a = todynamic(Raw_s) | mv-expand with_itemindex=k a | where k > 0",
+            "\"index\":\"k\"",
         ),
         (
             "mv-expand x_s = a, x_s = b | project x_s, x_s1",
