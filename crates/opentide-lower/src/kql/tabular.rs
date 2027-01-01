@@ -517,10 +517,9 @@ impl Kql<'_> {
                 }
                 self.never_missing(table)
             }
-            Does::Search(exact, predicate) => match predicate {
-                Some(predicate) => self.searched(table, predicate, *exact),
-                None => table,
-            },
+            Does::Search(exact, predicate, called) => {
+                self.search_stage(table, predicate.as_ref(), *exact, called, at)
+            }
             Does::Invoke(call) => self.invoked(table, call, at),
             Does::Unread(name, keeps) => {
                 let rows = match keeps {

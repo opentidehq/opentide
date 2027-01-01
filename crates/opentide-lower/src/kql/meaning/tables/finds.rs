@@ -14,8 +14,8 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::super::tree::{
-    Argument, Call, Does, Expr, Name, Of, Primary, Says, Search, Set, Source, Stage, Stands,
-    Tabular,
+    Argument, Body, Call, Does, Expr, Name, Of, Primary, Says, Search, Set, Source, Stage, Stands,
+    Tabular, Union,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
@@ -27,7 +27,7 @@ use super::rows::{
     set_value, then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
-use super::shapes::named_shapes_of;
+use super::shapes::{self, named_shapes_of};
 #[cfg(verus_keep_ghost)]
 use super::{cell, columns_of, joined, named_table, search_name, search_tag, where_rows};
 #[cfg(verus_keep_ghost)]
@@ -84,23 +84,80 @@ pub(in crate::kql) open spec fn own_pipeline(t: Tabular) -> Option<Text>
     }
 }
 
-/// What `$table` is after the first `n` stages of a pipeline, where the next
-/// is a `search`: the table's name where nothing but a `search` is before it,
-/// else "`search_arg0`".
-pub(in crate::kql) open spec fn searched_name(t: Tabular, n: nat) -> Text {
-    let own = match t.source.is {
-        Primary::Named(n) => own_table(n),
-        Primary::Of(of) => own_pipeline(of),
-        _ => None,
-    };
-    match own {
-        Some(name) => if forall|i: int|
-            0 <= i < n && i < t.stages@.len() ==> (#[trigger] t.stages@[i]).is is Search {
-            name
-        } else {
-            "search_arg0"@
+/// What a `search` calls the rows of a pipeline after its first `n` stages, in
+/// `$table`, as measured: by what stands right before it, an earlier `search`
+/// passed over. `Q` after `as Q`; of the source itself what [`source_name`]
+/// says; after anything else "`search_arg0`". `None`: nothing is claimed of it,
+/// any text.
+pub(in crate::kql) open spec fn searched_name(t: Tabular, n: nat) -> Option<Text>
+    decreases t, n,
+{
+    if 0 < n <= t.stages@.len() {
+        match t.stages@[n - 1].is {
+            Does::Search(..) => searched_name(t, (n - 1) as nat),
+            Does::As(name, _) => Some(name@),
+            Does::Union(u) => union_name(u),
+            _ => Some("search_arg0"@),
+        }
+    } else {
+        source_name(*t.source)
+    }
+}
+
+/// The same of a `union`: of one that names its legs in a column, or keeps the
+/// columns all have, "`search_arg0`"; of another each row is called by its own
+/// leg, and nothing is claimed.
+pub(in crate::kql) open spec fn union_name(u: Union) -> Option<Text> {
+    if u.tag is None && !u.inner {
+        None
+    } else {
+        Some("search_arg0"@)
+    }
+}
+
+/// The same of a source: a table of the workspace by its name, a pipeline by the
+/// same rule. Of a call of a function of the query, of `table("…")` and of a
+/// table of another place nothing is claimed.
+pub(in crate::kql) open spec fn source_name(s: Source) -> Option<Text>
+    decreases s,
+{
+    match s.is {
+        Primary::Named(n) => name_of_rows(n),
+        Primary::Of(of) => searched_name(of, of.stages@.len()),
+        Primary::Union(u) => union_name(u),
+        Primary::Value(e) => match e.says {
+            Says::Name(n) => name_of_rows(n),
+            _ => Some("search_arg0"@),
         },
-        None => "search_arg0"@,
+        Primary::Call(e) => match e.says {
+            Says::Call(c) => if c.stands is Nothing && c.name@ != "table"@ {
+                Some("search_arg0"@)
+            } else {
+                None
+            },
+            _ => None,
+        },
+        Primary::Elsewhere(..) | Primary::Unread(_) => None,
+        _ => Some("search_arg0"@),
+    }
+}
+
+/// The same of a name: a table of the workspace, or what a `let` stands for. Of
+/// a parameter or the rows of an `as` nothing is claimed.
+pub(in crate::kql) open spec fn name_of_rows(n: Name) -> Option<Text>
+    decreases n,
+{
+    match n.stands {
+        Stands::Nothing => Some(n.text@),
+        Stands::Let(l) => match l.of {
+            Of::Table(t) => searched_name(t, t.stages@.len()),
+            Of::Function(f) => match f.body {
+                Body::Table(t) => searched_name(t, t.stages@.len()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -119,23 +176,61 @@ pub(in crate::kql) open spec fn tagged_rows(may: Rows, tag: Text, called: Text) 
     )
 }
 
+/// Whether each row has a text under `tag`, the one of its place in `names`.
+pub(in crate::kql) open spec fn each_called(
+    rows: Seq<Record>,
+    tag: Text,
+    names: Seq<Text>,
+    f: Fate<Seq<Record>>,
+) -> bool {
+    names.len() == rows.len() && f == Ok::<Seq<Record>, Stop>(
+        Seq::new(
+            rows.len(),
+            |i: int| set_value(Map::empty(), rows[i], tag, Value::Str(names[i])),
+        ),
+    )
+}
+
+/// The rows with the name of their table, or with any text where nothing is
+/// claimed of it.
+pub(in crate::kql) open spec fn called_rows(may: Rows, tag: Text, called: Option<Text>) -> Rows {
+    match called {
+        Some(called) => tagged_rows(may, tag, called),
+        None => then(
+            may,
+            |rows: Seq<Record>|
+                |f: Fate<Seq<Record>>|
+                    exists|names: Seq<Text>| #[trigger] each_called(rows, tag, names, f),
+        ),
+    }
+}
+
 /// "`search`" as a stage: the rows that what it looks for is true of. "The
-/// output always includes a column called `$table`".
-pub(in crate::kql) open spec fn searched(q: Asked, before: Tabled, s: Stage, called: Text) -> Tabled
+/// output always includes a column called `$table`": it is added to the rows
+/// found, and one that they have stays.
+pub(in crate::kql) open spec fn searched(
+    q: Asked,
+    before: Tabled,
+    s: Stage,
+    called: Option<Text>,
+) -> Tabled
     decreases s, 3nat, 0nat,
 {
     match s.is {
-        Does::Search(_, asks) => {
-            let tagged = Tabled {
-                columns: tag_first(before.columns, "$table"@),
-                may: tagged_rows(before.may, "$table"@, called),
-                ..before
-            };
+        Does::Search(_, asks, _) => {
             let found = match asks {
-                Some(e) => then(tagged.may, where_rows(q, tagged, e)),
-                None => tagged.may,
+                Some(e) => then(before.may, where_rows(q, before, e)),
+                None => before.may,
             };
-            with_rows(tagged, as_read(tagged.stored, found))
+            if has_column(before.columns, "$table"@) {
+                with_rows(before, as_read(before.stored, found))
+            } else {
+                let tagged = Tabled { columns: tag_first(before.columns, "$table"@), ..before };
+                with_rows(
+                    tagged,
+                    as_read(tagged.stored, called_rows(found, "$table"@, called)),
+                )
+            }
         },
         _ => before,
     }
@@ -290,15 +385,11 @@ pub(in crate::kql) open spec fn smart_rows(q: Asked, s: Source, n: nat) -> Rows
             let tag = search_tag(sr);
             let called = search_name(sr.finds, name, (n - 1) as nat);
             let shared = common(named_shapes_of(q, s, sr.tables@.len()));
-            let tagged = Tabled {
-                columns: tag_first(leg.columns, tag),
-                may: tagged_rows(leg.may, tag, called),
-                ..leg
+            let kept = match sr.asks {
+                Some(e) => then(leg.may, where_rows(q, leg, e)),
+                None => leg.may,
             };
-            let found = match sr.asks {
-                Some(e) => then(tagged.may, where_rows(q, tagged, e)),
-                None => tagged.may,
-            };
+            let found = tagged_rows(kept, tag, called);
             let given = then(
                 found,
                 |rows: Seq<Record>|
@@ -367,8 +458,8 @@ pub(in crate::kql) open spec fn with_others(
 }
 
 /// The tables of a `search` or `find` that names them, the first `n` of them
-/// one after the other, each row with its table's name where something reads
-/// it.
+/// one after the other: the rows of each that what it looks for is true of,
+/// asked before they have its table's name, then with that.
 pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> Tabled
     decreases s, 0nat, n,
 {
@@ -379,10 +470,11 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
             let leg = named_table(q, name);
             let tag = search_tag(sr);
             let called = search_name(sr.finds, name, (n - 1) as nat);
-            let tagging = if sr.tagged {
-                Some((tag, called))
-            } else {
-                None
+            let all = shapes::shape_searched(q, s, sr.tables@.len());
+            let asked = Tabled { columns: all.columns, open: all.open, stored: all.stored, ..leg };
+            let kept = match sr.asks {
+                Some(e) => then(leg.may, where_rows(q, asked, e)),
+                None => leg.may,
             };
             Tabled {
                 columns: with_others(before.columns, leg.columns),
@@ -390,7 +482,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 stored: before.stored.union_prefer_right(leg.stored),
                 may: |f: Fate<Seq<Record>>|
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                        joined::both_rows(before.may, leg.may, a, b, f, tagging),
+                        joined::both_rows(before.may, kept, a, b, f, Some((tag, called))),
                 given: q.given,
             }
         } else {
@@ -408,7 +500,8 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
 
 /// "`search`" and "`find`" at the beginning of a pipeline: the rows of the
 /// tables it names, of all where it names none, that what it looks for is true
-/// of, in every order. `find … project` keeps the columns it lists.
+/// of, in every order, with their tables' names. `find … project` keeps the
+/// columns it lists.
 pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
     decreases s, 1nat, 0nat,
 {
@@ -416,48 +509,44 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
         Primary::Search(sr) => {
             let tag = search_tag(sr);
             let all = if sr.tables@.len() == 0 {
-                Tabled {
+                let events = Tabled {
                     columns: Seq::empty(),
                     open: true,
                     stored: q.fields,
-                    may: exactly(
-                        Ok(
-                            q.events.map_values(
-                                |v: Event|
-                                    if sr.tagged {
-                                        set_value(
-                                            Map::empty(),
-                                            event_row(v),
-                                            tag,
-                                            Value::Str(v.source),
-                                        )
-                                    } else {
-                                        event_row(v)
-                                    },
-                            ),
-                        ),
-                    ),
+                    may: exactly(Ok(q.events.map_values(|v: Event| event_row(v)))),
                     given: q.given,
-                }
+                };
+                let kept = match sr.asks {
+                    Some(e) => then(events.may, where_rows(q, events, e)),
+                    None => events.may,
+                };
+                with_rows(
+                    events,
+                    then(
+                        kept,
+                        |rows: Seq<Record>|
+                            exactly(
+                                Ok(
+                                    rows.map_values(
+                                        |r: Record|
+                                            set_value(
+                                                Map::empty(),
+                                                r,
+                                                tag,
+                                                column(Value::Map(r), "$source"@),
+                                            ),
+                                    ),
+                                ),
+                            ),
+                    ),
+                )
             } else {
                 searched_tables(q, s, sr.tables@.len())
             };
-            let tagged = if sr.tagged {
-                Tabled { columns: tag_first(all.columns, tag), ..all }
-            } else {
-                all
-            };
-            let found = match sr.asks {
-                Some(e) => with_rows(tagged, then(tagged.may, where_rows(q, tagged, e))),
-                None => tagged,
-            };
+            let found = Tabled { columns: tag_first(all.columns, tag), ..all };
             let shown = match sr.gives {
                 Some(columns) => {
-                    let keep = if sr.tagged {
-                        tag_first(columns_of(columns@), tag)
-                    } else {
-                        columns_of(columns@)
-                    };
+                    let keep = tag_first(columns_of(columns@), tag);
                     Tabled {
                         columns: keep,
                         open: false,

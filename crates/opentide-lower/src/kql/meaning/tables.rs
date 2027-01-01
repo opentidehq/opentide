@@ -1833,7 +1833,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
             may: then(before.may, |rows: Seq<Record>| boxed_each(q, "parse-kv"@, rows)),
             ..before
         },
-        Does::Search(..) => finds::searched(q, before, s, "search_arg0"@),
+        Does::Search(..) => finds::searched(q, before, s, Some("search_arg0"@)),
         // "`invoke f()`": the rows of `f`, the rows before it its first
         // argument.
         Does::Invoke(c) => invoked(q, before, s),

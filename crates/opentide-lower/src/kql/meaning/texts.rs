@@ -704,7 +704,8 @@ pub(in crate::kql) open spec fn among(
 pub(in crate::kql) uninterp spec fn number_searched(text: Text) -> Option<Value>;
 
 /// Whether one column has what a `*` looks for. A number column is found only
-/// by its number.
+/// by its number; a `bool`, a `datetime`, a `timespan` and a `guid` never are,
+/// as measured.
 ///
 /// Known difference (#5624): a `real` column may be missed by a searched number
 /// that is written with a point or an exponent.
@@ -754,13 +755,28 @@ pub(in crate::kql) open spec fn star_column(
                 None => found,
             }
         }
+    } else if never_searched(ty) {
+        only(Truth::False)
     } else {
         anything_said()
     }
 }
 
+/// The types that a `*` never looks in.
+pub(in crate::kql) open spec fn never_searched(ty: Type) -> bool {
+    ty == Type::Bool || ty == Type::Time || ty == Type::Span || ty == Type::Guid
+}
+
+/// Whether a column can have what a `*` looks for at all: a text or a dynamic
+/// value can, a number only where the text looked for may read as one.
+pub(in crate::kql) open spec fn can_have(ty: Type, needle: Option<Value>) -> bool {
+    ty == Type::Str || loose(ty) || number_type(ty) && !(needle matches Some(Value::Str(s))
+        && number_searched(s) is None)
+}
+
 /// `* has b` and its like, of every column; of a row that may have columns
-/// nobody knows, anything.
+/// nobody knows, anything. A negated one is the negation, but false where no
+/// column can have what it looks for, as measured.
 pub(in crate::kql) open spec fn star(
     q: Asked,
     op: Text,
@@ -784,10 +800,13 @@ pub(in crate::kql) open spec fn star(
                     |c: (Text, Type)| star_column(q, looked, cs, c.0, c.1, right, tr, needle),
                 ),
             );
-            if negated {
+            if !negated {
+                positive
+            } else if exists|i: int|
+                0 <= i < q.columns.len() && can_have((#[trigger] q.columns[i]).1, needle) {
                 not_of(positive)
             } else {
-                positive
+                only(Truth::False)
             }
         },
         None => anything_said(),

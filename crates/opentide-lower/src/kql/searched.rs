@@ -1077,7 +1077,14 @@ fn has_star(text: &str) -> bool {
 /// A text a `search` looks for in every column: a whole word, or with `*` at an
 /// end the start or the end of one.
 // unproved(pending #5243): a search of the row is said of nothing yet.
-pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate {
+pub(super) fn anywhere(
+    profile: &Profile,
+    text: &str,
+    exact: bool,
+    columns: &[(String, Type)],
+    open: bool,
+    side: Option<&'static str>,
+) -> Predicate {
     let (from, to) = (begins(text, "*"), ends(text, "*") && text.len() > 1);
     let inner = unstarred(text);
     if inner.is_empty() {
@@ -1091,7 +1098,124 @@ pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate 
     let (op, written) = searched_as(from, to, exact);
     let values = vec![(Term::text(inner), Type::Str)];
     let row = (Term::row(), Type::Dyn);
-    on_text(profile, op, written, row, values, Quantor::Any)
+    starred(profile, op, written, row, (columns, open, side), values)
+}
+
+/// `* op value`, of a row of these columns, which may have others where `open`
+/// says: the test of any of them, and its negation for a negated operator. Kusto
+/// asks a text of a `string` column, a number of a number column, and of a
+/// `dynamic` one what the operator gives of it by name; it never finds a `bool`,
+/// a `datetime`, a `timespan` or a `guid`. A negated test is false where no
+/// column can have the value at all. `row` is the whole row as a term.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+pub(super) fn starred(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    row: (Term, Type),
+    (columns, open, side): (&[(String, Type)], bool, Option<&'static str>),
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    // A test of the whole row finds what these columns have and no other.
+    let told = columns.iter().all(|(name, ty)| {
+        !name.starts_with('$') && !matches!(ty, Type::Dyn | Type::Unknown | Type::Guid)
+    });
+    if !open && told && columns.iter().any(|(_, ty)| *ty == Type::Str) {
+        return on_text(profile, op, written, row, values, Quantor::Any);
+    }
+    let again = |values: &[(Term, Type)]| -> Vec<(Term, Type)> {
+        values.iter().map(|(v, ty)| (v.again(), *ty)).collect()
+    };
+    let by_name = |name: &str, ty: Type| {
+        let column = (Term::field(name, side), ty);
+        on_text(profile, op, written, column, again(&values), Quantor::Any)
+    };
+    let mut parts = Vec::new();
+    if open {
+        // What is under a `dynamic` value, a test of the whole row does not see.
+        parts.push(on_text(
+            profile,
+            op,
+            written,
+            row,
+            again(&values),
+            Quantor::Any,
+        ));
+        for (name, ty) in columns {
+            if *ty == Type::Dyn {
+                parts.push(by_name(name, *ty));
+            }
+        }
+    } else {
+        parts = of_typed(profile, op, written, columns, side, again(&values));
+        for (name, ty) in columns {
+            if ty.is_loose() {
+                parts.push(by_name(name, *ty));
+            }
+        }
+    }
+    if parts.len() > 1 {
+        if negates(written) {
+            Predicate::all(parts)
+        } else {
+            Predicate::some_of(parts)
+        }
+    } else {
+        parts
+            .pop()
+            .unwrap_or_else(|| Predicate::literal(Truth::False))
+    }
+}
+
+/// The parts of [`starred`] that are of the `string` columns and of the number
+/// columns of a row.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn of_typed(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    columns: &[(String, Type)],
+    side: Option<&'static str>,
+    values: Vec<(Term, Type)>,
+) -> Vec<Predicate> {
+    let listed = |of: &dyn Fn(Type) -> bool| {
+        let fields: Vec<Term> = columns
+            .iter()
+            .filter(|(_, ty)| of(*ty))
+            .map(|(name, _)| Term::field(name, side))
+            .collect();
+        (!fields.is_empty()).then(|| Term::call("list", fields))
+    };
+    let texts = as_texts(profile, values, false);
+    let (op, values, searched, negated) = match operator(profile, op, &texts) {
+        Some((op, searched)) => (op, texts, searched, negates(written)),
+        None => {
+            let (case, values) = flagged(texts);
+            let op = Op::Regex(Choice::of(case), Dialect::Kusto, "", Whole::Part);
+            (op, values, false, false)
+        }
+    };
+    let mut parts = Vec::new();
+    let Some(numbers) = numbers_in(&values) else {
+        // A text that the query computes: nobody knows yet if it reads as a number.
+        if let Some(both) = listed(&|ty| ty == Type::Str || ty.is_number()) {
+            parts.push(in_row(both, op, values, negated).written(written));
+        }
+        return parts;
+    };
+    let by_number = listed(&|ty| ty.is_number()).filter(|_| !numbers.is_empty());
+    if let Some(text) = listed(&|ty| ty == Type::Str) {
+        parts.push(if searched && has_empty_one(&values) {
+            // Every text has the empty one in it.
+            Predicate::literal(if negated { Truth::False } else { Truth::True })
+        } else {
+            row_test(text, op, values, negated).written(written)
+        });
+    }
+    if let Some(number) = by_number {
+        parts.push(row_test(number, Op::Eq(None), numbers, negated).written(written));
+    }
+    parts
 }
 
 /// The operator that a `search` is, by where its `*` stand, and its name.
@@ -1142,6 +1266,20 @@ fn unflagged(of: &Term) -> Option<Term> {
     Some(Term::text(without_flag(text_of(of)?)?))
 }
 
+/// The letter case of a `matches regex`, and its pattern without a leading `(?i)`.
+#[verus_verify]
+fn flagged(values: Vec<Term>) -> (Case, Vec<Term>) {
+    let rest = if values.len() == 1 {
+        unflagged(&values[0])
+    } else {
+        None
+    };
+    match rest {
+        Some(rest) => (Case::Simple, vec![rest]),
+        None => (Case::Exact, values),
+    }
+}
+
 /// `matches regex`: RE2's grammar as Kusto reads it, anywhere in the text. A leading `(?i)` is
 /// the letter case.
 // unproved(pending #5243): the pattern a module reads is a constant's, which
@@ -1150,23 +1288,9 @@ fn unflagged(of: &Term) -> Option<Term> {
     requires
         plainly(tested.0.formal()),
 )]
-fn pattern(
-    profile: &Profile,
-    tested: (Term, Type),
-    mut values: Vec<Term>,
-    written: &str,
-) -> Predicate {
+fn pattern(profile: &Profile, tested: (Term, Type), values: Vec<Term>, written: &str) -> Predicate {
     let whole_row = on_row(&tested.0);
-    let mut case = Case::Exact;
-    let rest = if values.len() == 1 {
-        unflagged(&values[0])
-    } else {
-        None
-    };
-    if let Some(rest) = rest {
-        case = Case::Simple;
-        values = vec![rest];
-    }
+    let (case, values) = flagged(values);
     let op = Op::Regex(Choice::of(case), Dialect::Kusto, "", Whole::Part);
     if whole_row {
         return in_row(tested.0, op, values, false).written(written);
