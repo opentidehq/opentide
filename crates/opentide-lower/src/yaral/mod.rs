@@ -71,6 +71,8 @@ mod found;
 mod found_events;
 #[cfg(verus_keep_ghost)]
 mod found_groups;
+#[cfg(verus_keep_ghost)]
+mod free;
 mod funcs;
 mod gathering;
 mod given;
