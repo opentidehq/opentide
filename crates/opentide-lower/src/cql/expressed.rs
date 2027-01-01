@@ -59,7 +59,7 @@ use crate::words::{As, Truth};
 
 use super::Lowerer;
 #[cfg(verus_keep_ghost)]
-use super::compared::{lemma_number_compare, lemma_one_passes, lemma_read_as};
+use super::compared::{lemma_number_compare, lemma_one_passes, lemma_read_as, one_or_nought};
 #[cfg(verus_keep_ghost)]
 use super::filter::lemma_as_dressed;
 #[cfg(verus_keep_ghost)]
@@ -648,17 +648,19 @@ proof fn lemma_asks(v: Value)
 
 verus! {
 
-/// Whether a comparison of two values stands, both read as this type.
+/// Whether a comparison of two values stands, both read as this type: as a number, a
+/// boolean is 1 or 0.
 pub(super) open spec fn stands(op: Op, to: As, u: Value, v: Value) -> bool {
+    let (x, y) = (one_or_nought(u), one_or_nought(v));
     match op {
-        Op::Lt => ordered(Sign::Lt, u, v) == Value::Bool(true),
-        Op::Le => ordered(Sign::Le, u, v) == Value::Bool(true),
-        Op::Gt => ordered(Sign::Gt, u, v) == Value::Bool(true),
-        Op::Ge => ordered(Sign::Ge, u, v) == Value::Bool(true),
+        Op::Lt => ordered(Sign::Lt, x, y) == Value::Bool(true),
+        Op::Le => ordered(Sign::Le, x, y) == Value::Bool(true),
+        Op::Gt => ordered(Sign::Gt, x, y) == Value::Bool(true),
+        Op::Ge => ordered(Sign::Ge, x, y) == Value::Bool(true),
         _ => if to is Str {
             same_text(u, v)
         } else {
-            same_number(u, v)
+            same_number(x, y)
         },
     }
 }

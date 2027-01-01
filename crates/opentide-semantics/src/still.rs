@@ -38,14 +38,6 @@ pub open spec fn tells(name: Text) -> bool {
     ||| name == "value"@
 }
 
-/// The names of the keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
 /// They stay, as what they are.
 proof fn lemma_tells(j: Json, name: Text)
     requires

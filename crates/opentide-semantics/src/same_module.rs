@@ -27,14 +27,6 @@ use crate::same_term::{lemma_only_any, lemma_predicate, lemma_term, lemma_term_i
 use crate::value::Text;
 use crate::words::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
 same! {
     /// One of its calendars.
     lemma_calendar(r, q, j) of [calendar(j)] => [calendar(canonical(j))],
@@ -729,8 +721,10 @@ pub proof fn theorem_same_but_alert(j: Json, k: Json)
     }
     assert(n.plans =~= m.plans) by {
         let keys = of.map_values(|one: (Text, Json)| one.0);
-        assert forall|name: Text| m.plans.dom().contains(name) implies m.plans[name]
-            == n.plans[name] by {
+        assert forall|name: Text|
+            #![trigger m.plans[name]]
+            #![trigger n.plans[name]]
+            m.plans.dom().contains(name) implies m.plans[name] == n.plans[name] by {
             let i = choose|i: int| 0 <= i < keys.len() && keys[i] == name;
             lemma_has(of, i);
         }

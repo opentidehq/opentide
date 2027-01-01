@@ -31,9 +31,13 @@ use crate::told::{there, true_when, worth};
 use crate::words::{DatePart, Depends, Fraction, Kind, Repeats};
 
 use super::expr::Ty;
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_no_bool;
 use super::given::{Named, field_in};
 #[cfg(verus_keep_ghost)]
 use super::given::{as_field, lemma_argument};
+#[cfg(verus_keep_ghost)]
+use super::meaning::numbers::no_bool;
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
     TimePart, nanos_of, part_of, part_value, query_zone, time_given, time_millis,
@@ -313,13 +317,13 @@ proof fn lemma_part_of(part: DatePart, millis: int, zone: Text)
 /// what is none.
 #[verus_spec(r =>
     ensures
-        forall|w: World, s: Scope, v: Value| #[trigger] worth(w, read, s, v) && !(v is List) && !(v is Map) ==> worth(w, r, s, nanos_of(v)),
+        forall|w: World, s: Scope, v: Value| #[trigger] worth(w, read, s, v) && !(v is List) && !(v is Map) && !(v is Bool) ==> worth(w, r, s, nanos_of(v)),
 )]
 fn nanos_term(read: Term) -> Term {
     let whole = whole_number(read);
     let r = as_a(whole, Kind::Time, Some(Duration(1_000_000)));
     proof! {
-        assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, read, s, v) && !(v is List) && !(v is Map) implies worth(w, r, s, nanos_of(v)) by {
+        assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, read, s, v) && !(v is List) && !(v is Map) && !(v is Bool) implies worth(w, r, s, nanos_of(v)) by {
             lemma_nanos(v);
         }
     }
@@ -529,7 +533,7 @@ impl Lowerer<'_> {
             Some(field) => field.at,
             None => call.at,
         };
-        let read = self.read(&name, cols, written).0;
+        let read = self.countable(&name, cols, written, call.at);
         proof_decl! { let ghost tested = read; }
         let time = term(&self.s, nanos_term(read), call.at);
         proof_decl! { let ghost nanos = time; }
@@ -561,7 +565,9 @@ impl Lowerer<'_> {
                     lemma_seen(self.place(*cols), q, w, s);
                     lemma_field_seen(self.place(*cols), q, w, s, name@);
                     let f = field(q, name@);
-                    assert(worth(w, tested, s, f));
+                    lemma_no_bool(f);
+                    assert(nanos_of(no_bool(f)) == nanos_of(f));
+                    assert(worth(w, tested, s, no_bool(f)));
                     assert(worth(w, nanos, s, nanos_of(f)));
                     assert(worth(w, copy, s, nanos_of(f)));
                     assert(true_when(w, when, s, there(nanos_of(f))));
