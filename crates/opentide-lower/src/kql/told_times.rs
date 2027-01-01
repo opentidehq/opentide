@@ -797,50 +797,116 @@ proof fn check_a_row_of_a_time_is_covered(q: Asked, ago: Expr, start: Expr)
     }
 }
 
-/// And with a number that the query writes, where its row computes: `startofday(ago(1d), 1)`.
-proof fn check_a_row_of_a_constant_is_covered(
-    q: Asked,
-    e: Expr,
-    c: Call,
-    ago: Expr,
-    n: Expr,
+/// Such a row of a time and a number that the query writes, where it computes.
+proof fn lemma_told_with(
+    rows: RowsSay,
+    name: Text,
     types: Seq<Type>,
     consts: Seq<Option<Value>>,
+    c: Option<Value>,
 )
     requires
+        types == seq![Type::Time, Type::Long] && consts == seq![None, c],
+        is_told(rows, name, types) && is_a_row(name) && computes(rows, name, 2),
+        row_for(rows, "function"@, name, 2)->0.takes == seq!["datetime"@, "long"@],
+    ensures
+        is_told_so(rows, name, types, consts),
+{
+    lemma_startofday(Seq::empty(), c);
+    let takes = row_for(rows, "function"@, name, 2)->0.takes;
+    assert forall|i: int| 0 <= i < consts.len() implies goes_as(
+        takes,
+        i,
+        types[i],
+        #[trigger] consts[i],
+    ) by {
+        assert(i == 0 || i == 1);
+    }
+}
+
+/// A call that a row says is covered where its arguments are.
+proof fn lemma_row_covers(q: Asked, e: Expr, name: Text, args: Seq<Expr>)
+    requires
         q.group is None,
-        e.says == Says::Call(c) && c.name@ == "startofday"@ && own_function(c) is None,
-        covered(q, ago) && covered(q, n),
-        c.args@ == seq![Argument::Of(ago), Argument::Of(n)],
-        types == meaning::argument_types(q, e) && consts == meaning::constants(q, c),
-        type_of(q, ago) == Type::Time && type_of(q, n) == Type::Long,
-        constant(q, ago) is None,
-        is_told(q.rows, "startofday"@, types),
-        is_a_row("startofday"@),
-        computes(q.rows, "startofday"@, types.len()),
-        row_for(q.rows, "function"@, "startofday"@, types.len())->0.takes == seq![
-            "datetime"@,
-            "long"@,
-        ],
+        is_call(e, name, args),
+        forall|i: int| 0 <= i < args.len() ==> covered(q, #[trigger] args[i]),
+        timed_by(name, args.map_values(|a: Expr| Argument::Of(a))) is None,
+        is_told_so(
+            q.rows,
+            name,
+            args.map_values(|a: Expr| type_of(q, a)),
+            args.map_values(|a: Expr| constant(q, a)),
+        ),
     ensures
         covered(q, e),
 {
-    let name = c.name@;
-    let takes = row_for(q.rows, "function"@, name, types.len())->0.takes;
-    lemma_startofday(c.args@, constant(q, n));
-    assert(c.args@[0] == Argument::Of(ago) && c.args@[1] == Argument::Of(n));
-    assert(is_told_so(q.rows, name, types, consts)) by {
-        assert(consts[0] == constant(q, ago) && consts[1] == constant(q, n));
-        assert(types[0] == Type::Time && types[1] == Type::Long);
-        assert forall|i: int| 0 <= i < consts.len() implies goes_as(
-            takes,
-            i,
-            types[i],
-            #[trigger] consts[i],
-        ) by {
-            assert(i == 0 || i == 1);
+    if let Says::Call(c) = e.says {
+        assert(c.args@ =~= args.map_values(|a: Expr| Argument::Of(a)));
+        assert(meaning::argument_types(q, e) =~= args.map_values(|a: Expr| type_of(q, a)));
+        assert(meaning::constants(q, c) =~= args.map_values(|a: Expr| constant(q, a)));
+        assert forall|i: int| 0 <= i < c.args@.len() implies (
+        #[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a)) by {
+            assert(covered(q, args[i]));
         }
     }
+}
+
+/// What two arguments are.
+proof fn lemma_what_two_are(q: Asked, a: Expr, b: Expr)
+    ensures
+        seq![a, b].map_values(|a: Expr| type_of(q, a)) == seq![type_of(q, a), type_of(q, b)],
+        seq![a, b].map_values(|a: Expr| constant(q, a)) == seq![constant(q, a), constant(q, b)],
+{
+    assert(seq![a, b].map_values(|a: Expr| type_of(q, a)) =~= seq![type_of(q, a), type_of(q, b)]);
+    assert(seq![a, b].map_values(|a: Expr| constant(q, a)) =~= seq![
+        constant(q, a),
+        constant(q, b),
+    ]);
+}
+
+/// Whether the row of `startofday` computes, of a time and a number.
+#[verifier::opaque]
+spec fn starts_days(rows: RowsSay) -> bool {
+    &&& is_told(rows, "startofday"@, seq![Type::Time, Type::Long])
+    &&& is_a_row("startofday"@) && computes(rows, "startofday"@, 2)
+    &&& row_for(rows, "function"@, "startofday"@, 2)->0.takes == seq!["datetime"@, "long"@]
+}
+
+/// Such a row says what `startofday` of a time and a number is.
+proof fn lemma_starts_days(q: Asked, ago: Expr, n: Expr)
+    requires
+        starts_days(q.rows),
+        type_of(q, ago) == Type::Time && type_of(q, n) == Type::Long,
+        constant(q, ago) is None,
+    ensures
+        timed_by("startofday"@, seq![ago, n].map_values(|a: Expr| Argument::Of(a))) is None,
+        is_told_so(
+            q.rows,
+            "startofday"@,
+            seq![ago, n].map_values(|a: Expr| type_of(q, a)),
+            seq![ago, n].map_values(|a: Expr| constant(q, a)),
+        ),
+{
+    reveal(starts_days);
+    let c = constant(q, n);
+    lemma_what_two_are(q, ago, n);
+    lemma_startofday(seq![ago, n].map_values(|a: Expr| Argument::Of(a)), c);
+    lemma_told_with(q.rows, "startofday"@, seq![Type::Time, Type::Long], seq![None, c], c);
+}
+
+/// And with a number that the query writes, where its row computes: `startofday(ago(1d), 1)`.
+proof fn check_a_row_of_a_constant_is_covered(q: Asked, ago: Expr, n: Expr, start: Expr)
+    requires
+        q.group is None && starts_days(q.rows),
+        covered(q, ago) && covered(q, n),
+        type_of(q, ago) == Type::Time && type_of(q, n) == Type::Long,
+        constant(q, ago) is None,
+        is_call(start, "startofday"@, seq![ago, n]),
+    ensures
+        covered(q, start),
+{
+    lemma_starts_days(q, ago, n);
+    lemma_row_covers(q, start, "startofday"@, seq![ago, n]);
 }
 
 } // verus!
