@@ -155,3 +155,117 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(made.contains(keys), "{made}");
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
+
+/// `summarize` is a group by its keys, whose rows it counts. Without a key there is one row, also
+/// of no rows.
+#[test]
+fn a_summarize_is_a_group_by_its_keys() {
+    let made = module("SigninLogs | summarize count() by AppId, who = tolower(UserId)");
+    for part in ["\"keys\":[[\"AppId\",{\"field\":\"AppId\"", "[\"who\",{"] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+    assert!(made.contains("\"missing_key\":\"same\""), "{made}");
+    assert!(made.contains("\"name\":\"count_\""), "{made}");
+    assert!(!made.contains("on_empty"), "{made}");
+    let made = module("SigninLogs | summarize n = count()");
+    assert!(made.contains("\"name\":\"n\""), "{made}");
+    assert!(made.contains("\"on_empty\":\"row\""), "{made}");
+}
+
+/// `countif` counts the rows that its test is true of, and no other aggregate has the test.
+#[test]
+fn a_countif_counts_where_its_test_is_true() {
+    let made =
+        module("SigninLogs | summarize all = count(), bad = countif(AppId == 'a') by UserId");
+    let bad = made.find("\"name\":\"bad\"").expect("a column");
+    let (all, bad) = made.split_at(bad);
+    assert!(!all.contains("\"where\""), "{all}");
+    assert!(
+        bad.contains("\"agg\":\"count\"") && bad.contains("\"where\""),
+        "{bad}"
+    );
+    // Of more than its test it is a box, as Kusto refuses it.
+    assert!(module("T | summarize n = countif(a == 1, 2)").contains("\"box\""));
+}
+
+/// Each of these aggregates is one of the module's, with its test and its limit, and who says so.
+#[test]
+fn an_aggregate_has_its_value_its_test_and_its_limit() {
+    let aggs = |asked: &str| {
+        let made = module(&format!("SigninLogs | summarize x = {asked}"));
+        let (_, aggs) = made.split_once("\"aggs\":").expect("a group");
+        aggs.to_owned()
+    };
+    for (asked, parts) in [
+        (
+            "dcount(AppId)",
+            &["\"agg\":\"distinct\"", "\"typical\":0.8"][..],
+        ),
+        ("count_distinct(AppId)", &["\"agg\":\"distinct\""]),
+        (
+            "make_set_if(AppId, UserId == 'a', 5)",
+            &[
+                "\"agg\":\"set\"",
+                "\"max\":5,",
+                "\"where\":{\"test\":{\"field\":\"UserId\"",
+            ],
+        ),
+        (
+            "make_list(AppId)",
+            &[
+                "\"agg\":\"list\"",
+                "\"max\":{\"value\":1048576,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "makelist(AppId)",
+            &[
+                "\"agg\":\"list\"",
+                "\"max\":{\"value\":128,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "makeset(AppId)",
+            &[
+                "\"agg\":\"set\"",
+                "\"max\":{\"value\":128,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "sumif(DurationMs, UserId == 'a')",
+            &[
+                "\"agg\":\"sum\"",
+                "\"empty\":0",
+                "\"where\":{\"test\":{\"field\":\"UserId\"",
+            ],
+        ),
+        (
+            "max(TimeGenerated)",
+            &["\"agg\":\"max\"", "\"field\":\"TimeGenerated\""],
+        ),
+    ] {
+        let made = aggs(asked);
+        for part in parts {
+            assert!(made.contains(part), "{asked}: {part}: {made}");
+        }
+    }
+    assert!(!aggs("count_distinct(AppId)").contains("estimate"));
+}
+
+/// Of a key, the least of no text is the empty text, which the stage makes after its group. It reads the
+/// least from an aggregate of its own, last in the group, that no one sees.
+#[test]
+fn the_least_text_is_made_after_the_group() {
+    let made = module("SigninLogs | summarize x = min(AppId), n = count() by UserId");
+    let (n, hidden) = (
+        made.find("\"name\":\"n\""),
+        made.find("\"name\":\"agg::1\""),
+    );
+    assert!(n.is_some() && n < hidden, "{made}");
+    for part in [
+        "\"set\":[[\"x\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"agg::1\"},{\"const\":\"\"}],\"at\":[27,37]}]]",
+        "\"drop\":[\"agg::1\"]",
+    ] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}

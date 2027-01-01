@@ -18,7 +18,8 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::meaning::tables::named::{
-    gives_many, is_made, item_row, items_at, items_of, made_at, made_rows, same_but_nulls,
+    gives_many, is_made, item_row, items_at, items_of, made_at, made_rows, refuses_items,
+    same_but_nulls,
 };
 use super::meaning::tables::rows::{
     Rows, exactly, in_any_order, in_order_of, names_of, only_columns, picks, refused, reorders,
@@ -665,6 +666,82 @@ proof fn lemma_made_same(
     assert(item_row(a, s, rows[i], vs) == item_row(b, s, rows[i], vs));
 }
 
+/// `where` goes along where it asks each row alone.
+proof fn lemma_where_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        commutes(q, has, s),
+        s.is matches Does::Where(e) && e is Some,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+{
+    lemma_blends_itself(refused());
+    if let Does::Where(Some(e)) = s.is {
+        let one = where_each(q, has, e);
+        lemma_rows_turn(one);
+        assert forall|rows: Seq<Record>| #[trigger]
+            where_at(q, has, e, rows) == where_at(q, may, e, rows) by {
+            assert forall|i: int| #[trigger]
+                at_row(q, has, rows, i) == at_row(q, may, rows, i) by {}
+            assert(where_at(q, has, e, rows) =~= where_at(q, may, e, rows));
+        }
+        assert(where_rows(q, has, e) =~= by_each(one));
+        assert(where_rows(q, may, e) =~= by_each(one));
+        lemma_then_along(has.may, may.may, by_each(one));
+    }
+}
+
+/// The rows that the two make. Said alone: to read all the stages there are is what costs.
+proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Extend || s.is is Project,
+        !gives_many(s),
+    ensures
+        step(q, t, s).given == t.given,
+        step(q, t, s).may == if refuses_items(t.columns, s) {
+            refused()
+        } else {
+            then(t.may, made_rows(q, t, s))
+        },
+{
+}
+
+/// `extend` and `project` go along where they ask each row alone.
+proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        commutes(q, has, s),
+        s.is is Extend || s.is is Project,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+{
+    lemma_blends_itself(refused());
+    let one = items_each(q, has, s);
+    lemma_rows_turn(one);
+    assert forall|rows: Seq<Record>| #[trigger]
+        made_at(q, has, s, rows) == made_at(q, may, s, rows) by {
+        let (x, y) = (made_at(q, has, s, rows), made_at(q, may, s, rows));
+        assert forall|i: int, g: Fate<Seq<Record>>| #[trigger] x(i, g) == y(i, g) by {
+            if x(i, g) {
+                lemma_made_same(q, has, may, s, rows, i, g);
+            }
+            if y(i, g) {
+                lemma_made_same(q, may, has, s, rows, i, g);
+            }
+        }
+        assert(x =~= y);
+    }
+    assert(made_rows(q, has, s) =~= by_each(one));
+    assert(made_rows(q, may, s) =~= by_each(one));
+    lemma_then_along(has.may, may.may, by_each(one));
+    lemma_step_makes(q, has, s);
+    lemma_step_makes(q, may, s);
+}
+
 /// `where`, `extend` and `project` go along where they ask each row alone.
 proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
@@ -676,41 +753,10 @@ proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
 {
-    lemma_blends_itself(refused());
-    match s.is {
-        Does::Where(Some(e)) => {
-            let one = where_each(q, has, e);
-            lemma_rows_turn(one);
-            assert forall|rows: Seq<Record>| #[trigger]
-                where_at(q, has, e, rows) == where_at(q, may, e, rows) by {
-                assert forall|i: int| #[trigger]
-                    at_row(q, has, rows, i) == at_row(q, may, rows, i) by {}
-                assert(where_at(q, has, e, rows) =~= where_at(q, may, e, rows));
-            }
-            assert(where_rows(q, has, e) =~= by_each(one));
-            assert(where_rows(q, may, e) =~= by_each(one));
-            lemma_then_along(has.may, may.may, by_each(one));
-        },
-        _ => {
-            let one = items_each(q, has, s);
-            lemma_rows_turn(one);
-            assert forall|rows: Seq<Record>| #[trigger]
-                made_at(q, has, s, rows) == made_at(q, may, s, rows) by {
-                let (x, y) = (made_at(q, has, s, rows), made_at(q, may, s, rows));
-                assert forall|i: int, g: Fate<Seq<Record>>| #[trigger] x(i, g) == y(i, g) by {
-                    if x(i, g) {
-                        lemma_made_same(q, has, may, s, rows, i, g);
-                    }
-                    if y(i, g) {
-                        lemma_made_same(q, may, has, s, rows, i, g);
-                    }
-                }
-                assert(x =~= y);
-            }
-            assert(made_rows(q, has, s) =~= by_each(one));
-            assert(made_rows(q, may, s) =~= by_each(one));
-            lemma_then_along(has.may, may.may, by_each(one));
-        },
+    if s.is is Where {
+        lemma_where_along(q, has, may, s);
+    } else {
+        lemma_made_along(q, has, may, s);
     }
 }
 

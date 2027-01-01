@@ -13,7 +13,7 @@ use opentide_semantics::keys::{Group, as_keys, with_ints};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, over};
-use opentide_semantics::words::{ListKey, MissingKey};
+use opentide_semantics::words::{ListKey, MissingKey, OnEmpty};
 use vstd::prelude::*;
 
 use super::gives;
@@ -23,6 +23,7 @@ use super::groups::{
 use super::plans::lemma_node;
 use super::rows::within;
 use super::windowed::ones;
+use crate::cql::flow::folds::lemma_group_node;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::{is_node, lemma_group_says, lemma_set, pairs_say, says_aggregate};
 use crate::made::{each_pair, pair, says_plan, says_term};
@@ -122,6 +123,67 @@ pub proof fn lemma_by_node(
             aggs[k],
             #[trigger] of[k],
         ) by {}
+    }
+}
+
+/// What a `group` without a key is read as: all rows are one group.
+pub proof fn lemma_no_key_node(
+    j: formal::Json,
+    input: formal::Json,
+    aggs: Seq<formal::Json>,
+    on: OnEmpty,
+    p: means::Plan,
+)
+    requires
+        is_node(
+            j,
+            "group"@,
+            seq![
+                ("input"@, input),
+                ("keys"@, formal::Json::List(Seq::empty())),
+                ("aggs"@, formal::Json::List(aggs)),
+                ("on_empty"@, on.formal()),
+            ],
+        ),
+        says_plan(j, p),
+    ensures
+        p matches means::Plan::Group { input: q, names, keys, aggs: of, max_groups, on_empty, .. }
+            && {
+            &&& says_plan(input, *q)
+            &&& names.len() == 0
+            &&& keys.terms.len() == 0
+            &&& keys.missing is None
+            &&& keys.list == means::Choice::Set(ListKey::Whole)
+            &&& of.len() == aggs.len()
+            &&& forall|k: int| 0 <= k < aggs.len() ==> says_aggregate(aggs[k], #[trigger] of[k])
+            &&& max_groups is None
+            &&& on_empty == Some(means::Choice::Set(on))
+        },
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("keys");
+    reveal_strlit("missing_key");
+    reveal_strlit("list_key");
+    reveal_strlit("aggs");
+    reveal_strlit("on_empty");
+    reveal_strlit("max_groups");
+    let members = seq![
+        ("input"@, input),
+        ("keys"@, formal::Json::List(Seq::empty())),
+        ("aggs"@, formal::Json::List(aggs)),
+        ("on_empty"@, on.formal()),
+    ];
+    lemma_node(j, "group"@, members);
+    assert(members[0].0 == "input"@ && members[1].0 == "keys"@ && members[2].0 == "aggs"@
+        && members[3].0 == "on_empty"@);
+    assert(get(j, "max_groups"@) is None);
+    assert(get(j, "list_key"@) is None);
+    assert(get(j, "missing_key"@) is None);
+    lemma_group_node(j, input, aggs, on.formal(), p);
+    lemma_group_says(j, p);
+    if let means::Plan::Group { on_empty, .. } = p {
+        lemma_set::<OnEmpty>(on, on_empty->0);
     }
 }
 
