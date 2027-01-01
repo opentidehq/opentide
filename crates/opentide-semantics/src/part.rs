@@ -4,6 +4,13 @@
 //! A plan, a predicate and a term hold others. `parts` lists the ones a part
 //! holds itself, each with what it stands under there ("Position"), and a
 //! [`Way`] goes from part to part by their numbers.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

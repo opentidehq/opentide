@@ -375,7 +375,7 @@ pub(in crate::spl) open spec fn command(
                     before,
                     after,
                 ),
-            plain::Does::Join(p, fields) => exists|sub: Flow| #[trigger]
+            plain::Does::Join(p, fields, _) => exists|sub: Flow| #[trigger]
                 a_table(sub) && ran(s, p, sub) && joined::join_command(
                     s,
                     of,

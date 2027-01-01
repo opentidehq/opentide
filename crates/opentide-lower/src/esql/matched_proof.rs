@@ -605,17 +605,24 @@ pub(super) open spec fn no_ip(raw: Value) -> bool {
 /// Whether the lowering reads a text as a network (`10.0.0.0/8`), as `std` reads one.
 pub uninterp spec fn network_text(s: Text) -> bool;
 
+/// Whether digits stand for more than the readings of a text and a number that a `long` or a
+/// `double` writes: a millisecond of the epoch beside a date (`1700000000000`), or the nearest
+/// double of a number past every `long`. Measured cases of `esql.json` hold those.
+pub uninterp spec fn past_readings(s: Text) -> bool;
+
 /// What a match of the text takes of a column whose type only the mapping says, beside what
 /// it takes of any (`read_as_meant`), where the lowering asks for the values that the text
 /// may stand for:
 ///
 /// - the text is no network to the meaning that it is not to the lowering;
+/// - it is no digits that stand for more (`past_readings`);
 /// - a number past a `long` and every `double`, which a module cannot write, is no value
 ///   of the column;
 /// - a time in the column is not what the engine finds for a text that is no date
 ///   (`indexedValueForSearch` is lenient in a match, so it finds nothing).
 pub(super) open spec fn agrees_direct(q: Asked, raw: Value, s: Text) -> bool {
     &&& read_as_meant(s)
+    &&& !past_readings(s)
     &&& !network_text(s) ==> !(opentide_semantics::address::read_network(s) matches Some(
         (_, _, Some(_)),
     ))
@@ -917,6 +924,7 @@ pub(super) open spec fn direct_made(
     phrase: bool,
 ) -> bool {
     ||| box_made(r, of, query, phrase)
+    ||| past_readings(s)
     ||| !network_text(s) && instant_in(s) is None && either_made(
         r,
         mapping_of(of),
@@ -1351,7 +1359,7 @@ pub(super) proof fn lemma_branch_unknown(
             assert(typed(q.cols, field));
         }
         assert(mapping_of(of) == id);
-        assert(read_as_meant(text) && meaning::dated(text) is None) by {
+        assert(read_as_meant(text) && meaning::dated(text) is None && !past_readings(text)) by {
             reveal(agrees_direct);
         }
         assert(stays_truth(w, r, at, either_said(w, id, v, text, phrase)));

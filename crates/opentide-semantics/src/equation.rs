@@ -280,6 +280,8 @@ broadcast proof fn apply_same(
     assert(f =~= g);
 }
 
+/// The table of a filter: the rows of its input that the condition holds for; an input that
+/// stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn filter_is(w: World, p: Plan, at: Scope)
@@ -301,6 +303,8 @@ pub proof fn filter_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of a map: the rows of its input, each with the columns that stay and those it sets;
+/// an input that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn map_is(w: World, p: Plan, at: Scope)
@@ -320,6 +324,8 @@ pub proof fn map_is(w: World, p: Plan, at: Scope)
     reveal(sets);
 }
 
+/// The table of a hop: the rows of its input set in the windows that hold their times. An input or
+/// origin that stops, stops it, and an origin that is no time gives no rows.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn hop_is(w: World, p: Plan, at: Scope)
@@ -360,6 +366,8 @@ pub proof fn hop_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of a group: the keys and aggregates of each group of its input's rows; an input
+/// that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn group_is(w: World, p: Plan, at: Scope)
@@ -387,6 +395,8 @@ pub proof fn group_is(w: World, p: Plan, at: Scope)
     reveal(aggs);
 }
 
+/// The table of a window: the rows of its input with aggregates over their frames; an input
+/// that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn window_is(w: World, p: Plan, at: Scope)
@@ -417,6 +427,8 @@ pub proof fn window_is(w: World, p: Plan, at: Scope)
     reveal(aggs);
 }
 
+/// The table of a session: the rows of its input placed in sessions; an input that stops,
+/// stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn session_is(w: World, p: Plan, at: Scope)
@@ -467,6 +479,8 @@ pub proof fn session_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of a scan: what its steps make of the rows of its input, which stops it if it
+/// stops; where a row stopped the input, a state that stops comes first.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn scan_is(w: World, p: Plan, at: Scope)
@@ -502,6 +516,8 @@ pub proof fn scan_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of a fill: the rows of its input, and one for each point that a combination of its
+/// keys has no row for; an input, `from` or `to` that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn fill_is(w: World, p: Plan, at: Scope)
@@ -535,6 +551,8 @@ pub proof fn fill_is(w: World, p: Plan, at: Scope)
     reveal(sets);
 }
 
+/// The table of a keep: the first rows of each group of its input; `past` says what more rows than
+/// that do. An input that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn keep_is(w: World, p: Plan, at: Scope)
@@ -561,6 +579,8 @@ pub proof fn keep_is(w: World, p: Plan, at: Scope)
     reveal(ordering);
 }
 
+/// The table of a path: the chains that the rows of its link make; a link that stops, stops
+/// it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn path_is(w: World, p: Plan, at: Scope)
@@ -594,6 +614,8 @@ pub proof fn path_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of an apply: the rows of its inner plan for each row of its input, joined to that
+/// row; an input that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn apply_is(w: World, p: Plan, at: Scope)
@@ -621,6 +643,8 @@ pub proof fn apply_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of an expand: the rows that each row of its input opens into; an input that
+/// stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn expand_is(w: World, p: Plan, at: Scope)
@@ -662,6 +686,7 @@ pub proof fn expand_is(w: World, p: Plan, at: Scope)
     }
 }
 
+/// The table of a union: the rows of all its inputs; an input that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn union_is(w: World, p: Plan, at: Scope)
@@ -677,6 +702,8 @@ pub proof fn union_is(w: World, p: Plan, at: Scope)
     reveal(tables);
 }
 
+/// The table of a join: what its two sides give when joined on their keys and condition; a
+/// side that stops, stops it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn join_is(w: World, p: Plan, at: Scope)
@@ -709,6 +736,7 @@ pub proof fn join_is(w: World, p: Plan, at: Scope)
 
 }
 
+/// The table of `values`: the rows written in it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn values_is(w: World, p: Plan, at: Scope)
@@ -726,6 +754,7 @@ pub proof fn values_is(w: World, p: Plan, at: Scope)
     reveal(written);
 }
 
+/// The table of a source: the events of its names that its clock and window reach.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn source_is(w: World, p: Plan, at: Scope)
@@ -744,6 +773,7 @@ pub proof fn source_is(w: World, p: Plan, at: Scope)
     reveal(reached);
 }
 
+/// The table of alerts: what a source named `alerts:` and the rule reaches.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn alerts_is(w: World, p: Plan, at: Scope)
@@ -762,6 +792,8 @@ pub proof fn alerts_is(w: World, p: Plan, at: Scope)
     reveal(reached);
 }
 
+/// The table of a reference: the rows the environment holds under its name, with no event
+/// behind them.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn reference_is(w: World, p: Plan, at: Scope)
@@ -775,6 +807,8 @@ pub proof fn reference_is(w: World, p: Plan, at: Scope)
     reveal(table);
 }
 
+/// The table of a ref: that of the plan it names, read from a scope of its own where it is
+/// read once; no rows where no depth is left or the module has no such plan.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn ref_is(w: World, p: Plan, at: Scope)
@@ -801,6 +835,8 @@ pub proof fn ref_is(w: World, p: Plan, at: Scope)
     reveal(table);
 }
 
+/// The table of a sequence: the occurrences of its steps; steps or an `until` that stop, stop
+/// it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn sequence_is(w: World, p: Plan, at: Scope)
@@ -824,6 +860,8 @@ pub proof fn sequence_is(w: World, p: Plan, at: Scope)
     reveal(ordering);
 }
 
+/// The table of a box: what its call answers over the tables of its inputs. An input that stops,
+/// stops it; with `rows: any`, where a row stopped the input, arguments that stop come first.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn box_is(w: World, p: Plan, at: Scope)
@@ -848,6 +886,7 @@ pub proof fn box_is(w: World, p: Plan, at: Scope)
     reveal(answered);
 }
 
+/// The table of a write is that of its input.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 pub proof fn write_is(w: World, p: Plan, at: Scope)

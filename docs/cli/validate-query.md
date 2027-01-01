@@ -68,7 +68,7 @@ A platform without a live check reports `supported: false`. See [Backtest](./bac
 | `--position <where>` | `search` (default) or `rule`: how to read a query file | offline |
 | `--queries <mode>` | Report rejected queries as `error` (default) or `warn` | offline |
 | `--strict` | Fail on warnings too | offline |
-| `--strategy <name>` | Only rules that a `PREVIEW` or `RELEASE` run deploys. Repeatable | live |
+| `--strategy <name>` | Only rules that a `PREVIEW` or `RELEASE` run deploys. Repeatable. An empty value is refused | live |
 | `--wide` | Ignore rule status, except `DISABLEMENT` and `DELETION` | live |
 | `--check-timeout <s>` | Seconds each query may wait on the tenant | live |
 
@@ -202,7 +202,7 @@ Each rule query goes to the tenants a deploy would send it to, with the tenant's
 | `microsoft_defender` | The same, and fails output that lacks the columns a detection needs |
 | `splunk` | `search/parser`, with macros and lookups. No search job runs |
 | `carbon_black_cloud` | `search_validation`. No process search runs |
-| `elastic` | A Kibana preview of the compiled rule. See [Elastic](../usage/platforms/elastic.md) |
+| `elastic` | A Kibana preview of the compiled rule, and Elasticsearch checks of its sources, among them that its exclusion filter runs there. See [Elastic](../usage/platforms/elastic.md#elastic-live-validation-and-deploy) |
 | `harfanglab` | A dry run of each Sigma rule's create. YARA rules are left out. See [HarfangLab](../usage/platforms/harfanglab.md) |
 | `graylog` | Graylog's query check |
 | `exabeam` | The filter, through Search |

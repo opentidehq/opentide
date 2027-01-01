@@ -2,6 +2,13 @@
 //!
 //! What this file names and does not define (`read_real`) is the trusted reader's of
 //! `opentide-real`.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

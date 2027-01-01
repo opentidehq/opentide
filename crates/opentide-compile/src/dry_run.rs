@@ -1162,7 +1162,7 @@ fn run_strategies(request: &Request, owned: &Owned) -> Result<RunStrategies, Box
             },
         )));
     }
-    if request.strategies.is_empty() {
+    if strategy::names_none(&request.strategies) {
         return Err(Box::new(Outcome::usage(
             STRATEGY_REQUIRED.to_owned(),
             Usage {

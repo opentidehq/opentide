@@ -294,8 +294,24 @@ pub open spec fn misses(w: World, p: Predicate, hit: Way, at: Scope) -> bool
             hit.skip(1),
             at,
         ),
-        Predicate::Some(x, name, p) | Predicate::Every(x, name, p) => hit.len() > 0 && hit[0] == 1
-            && (term(w, x, at.part(0)) matches Ok(v) && !(v is Missing) && exists|k: int|
+        // `Some` and `Every` say the same. In one arm, `x` and `name` are a choice between the two
+        // for the solver. No trigger can hold that, so the one below would be dropped.
+        Predicate::Some(x, name, p) => hit.len() > 0 && hit[0] == 1 && (term(
+            w,
+            x,
+            at.part(0),
+        ) matches Ok(v) && !(v is Missing) && exists|k: int|
+            0 <= k < listed(v).len() && misses(
+                w,
+                *p,
+                hit.skip(1),
+                #[trigger] at.part(1).element(k as nat, name, listed(v)[k]),
+            )),
+        Predicate::Every(x, name, p) => hit.len() > 0 && hit[0] == 1 && (term(
+            w,
+            x,
+            at.part(0),
+        ) matches Ok(v) && !(v is Missing) && exists|k: int|
             0 <= k < listed(v).len() && misses(
                 w,
                 *p,
