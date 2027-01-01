@@ -296,6 +296,53 @@ proof fn lemma_keyed(
     }
 }
 
+/// A name that does not start with the prefix is as it was in the event of any leaves.
+pub proof fn lemma_json_outside(
+    x: Event,
+    j: Json,
+    prefix: Text,
+    nulls: Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+    written: spec_fn(Json) -> Value,
+    name: Text,
+)
+    requires
+        !under(prefix, name),
+    ensures
+        ({
+            let leaves = json_leaves(j, Seq::empty());
+            let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+            json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)(name) == x(name)
+        }),
+{
+    let leaves = json_leaves(j, Seq::empty());
+    let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+    let to = assigns(x, j, prefix, nulls, exclude_empty, replaces, written);
+    assert(json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces) == assign_all(
+        x,
+        to,
+    )) by {
+        assert(Seq::new(
+            leaves.len(),
+            |i: int|
+                (
+                    prefix + leaves[i].0,
+                    json_put(
+                        x,
+                        prefix + leaves[i].0,
+                        leaves[i].1,
+                        values[i],
+                        nulls,
+                        exclude_empty,
+                        replaces,
+                    ),
+                ),
+        ) =~= to);
+    }
+    lemma_outside(x, j, prefix, nulls, exclude_empty, replaces, written, name);
+}
+
 /// `parseJson()` allows, of an event whose field reads as an object or an array with
 /// something in it, one event that keeps every name without the prefix and has in the
 /// prefix with a plain key what the member of that key writes.

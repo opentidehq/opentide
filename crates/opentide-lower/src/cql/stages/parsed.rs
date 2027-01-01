@@ -841,11 +841,16 @@ pub open spec fn json_gives(
 }
 
 /// `parseJson()`: "Parses data or a field as JSON, converting the data into named
-/// fields and arrays within the event" (functions-parsejson).
-pub open spec fn json_means(call: Call, stage: Stage) -> bool {
+/// fields and arrays within the event" (functions-parsejson). It is said as far as the
+/// names that the query writes and a later stage reads go, as [`kv_means`] is: which
+/// other fields an object's members make is not said.
+pub open spec fn json_means(query: Text, call: Call, stage: Stage) -> bool {
     json_args(call) matches Some((field, prefix, nulls, exclude_empty)) && exists|replaces: bool|
-        stage == #[trigger] each_zero_or_one(
-            json_gives(field, prefix, nulls, exclude_empty, replaces),
+        stage == on_named(
+            #[trigger] each_zero_or_one(
+                json_gives(field, prefix, nulls, exclude_empty, replaces),
+            ),
+            read_behind(query, call.at),
         )
 }
 
@@ -863,7 +868,7 @@ pub open spec fn parse_means(
     } else if call.name@ == "kvParse"@ {
         kv_means(query, call, stage)
     } else if call.name@ == "parseJson"@ {
-        json_means(call, stage)
+        json_means(query, call, stage)
     } else {
         false
     }
