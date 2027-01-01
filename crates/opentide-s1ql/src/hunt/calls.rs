@@ -175,8 +175,15 @@ impl Cx {
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn aggregate_kind(&self, name: &str, args: &[Part]) -> Option<Kind> {
         match name {
-            "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" | "min_by"
-            | "max_by" => args.first().and_then(|of| self.kind(of)),
+            // Of no value they are `NaN`. That of times is a time here, which is known to hold
+            // wherever every row has one.
+            "min" | "max" => match self.kind(args.first()?)? {
+                Kind::Sure => Some(Kind::Number),
+                kind => Some(kind),
+            },
+            "any" | "first" | "last" | "newest" | "oldest" | "min_by" | "max_by" => {
+                args.first().and_then(|of| self.kind(of))
+            }
             "any_true" | "all_true" => Some(Kind::Bool),
             "array_agg" | "array_agg_distinct" => Some(Kind::List),
             "count" | "estimate_distinct" => Some(Kind::Sure),

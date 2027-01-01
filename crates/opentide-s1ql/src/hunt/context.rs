@@ -217,7 +217,7 @@ pub(crate) struct Cx {
 }
 
 /// The most parts of an assigned value that another assignment of its `let` reads.
-const MOST_ASSIGNED: u32 = 24;
+const MOST_ASSIGNED: u32 = 32;
 
 impl Cx {
     pub(crate) fn rule() -> Self {
@@ -262,7 +262,7 @@ impl Cx {
         };
         // No page says whether a `let` reads what it has just assigned.
         let parts = parts_of(assigned);
-        if parts > MOST_ASSIGNED || levels.checked_sub(parts.saturating_add(2)).is_none() {
+        if parts > MOST_ASSIGNED || levels < parts.min(levels_of(assigned)).saturating_add(2) {
             return Says::Other(Form::Deep);
         }
         let read = Part { at, says: read };
@@ -705,6 +705,28 @@ fn shortcut_fields(name: &str) -> Vec<&'static str> {
             }
         })
         .collect()
+}
+
+/// How many levels of the module a small value is: what reading it costs, but that a choice
+/// and its test are counted as they are written.
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
+fn levels_of(of: &Part) -> u32 {
+    let most = |parts: &[Part]| parts.iter().map(levels_of).max().unwrap_or(0);
+    match &of.says {
+        Says::Choose(when, a, b) => {
+            let written = levels_of(when).max(levels_of(a)).saturating_add(3);
+            written.max(levels_of(b).saturating_add(1))
+        }
+        Says::Either(_, a, b) => levels_of(a).max(levels_of(b)).saturating_add(2),
+        Says::Compare(of, _, Against::Part(with)) => {
+            levels_of(of).max(levels_of(with)).saturating_add(4)
+        }
+        Says::Not(of) => levels_of(of).saturating_add(1),
+        Says::Call(f, _, args) => most(args).saturating_add(crate::reading::around(*f)),
+        Says::Column(..) | Says::Field(_) | Says::Literal(_) => 1,
+        // What else is written around its parts is counted by them.
+        _ => parts_of(of).saturating_mul(4),
+    }
 }
 
 /// How many parts a part is made of, itself one.

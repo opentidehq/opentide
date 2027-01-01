@@ -258,10 +258,17 @@ fn a_let_may_read_what_it_assigns_of_the_whole_table() {
         "| let a = overall_avg(x), d = x - a",
         "| let p = percent_of_total(x), d = p > 5",
         "| let p = running_percent(x), d = p > 5",
+        "| let p = percent_of_total(x * y), d = p > 5",
+        "| let a = overall_avg(x), d = (x - a) / a * 100",
     ] {
         let made = lets(query);
         assert!(!made.contains("Other"), "{made}");
     }
+    // One more level around it is too many, and is said in a `let` of its own.
+    let deep = "| let a = overall_avg(x), d = abs((x - a) / 2)";
+    assert!(lets(deep).contains("Other(Deep)"), "{}", lets(deep));
+    let apart = "| let a = overall_avg(x) | let d = abs((x - a) / 2)";
+    assert!(!lets(apart).contains("Other"), "{}", lets(apart));
 }
 
 /// The columns of the whole table that a command reads.
@@ -401,6 +408,8 @@ fn a_text_is_asked_for_where_one_may_be() {
         "| let n = a ? 1 : number(x) | let a = overall_sum(n)",
         "| group n = sum(x) by k | let a = overall_sum(n)",
         "| group n = avg(tgt.file.size) by k | let a = overall_sum(n)",
+        "| group n = max(tgt.file.size) by k | let a = overall_sum(n)",
+        "| top 5 n = min(tgt.file.size) by k | let a = overall_sum(n)",
         "| let n = overall_sum(x) | let a = overall_sum(n)",
         "| union (| let n = 1), (| let n = number(x)) | let a = overall_sum(n)",
     ] {
@@ -418,6 +427,7 @@ fn a_text_is_asked_for_where_one_may_be() {
         "| group n = estimate_distinct(x) by k | let a = percent_of_total(n)",
         "| group n = sum(tgt.file.size) by k | let a = running_percent(n)",
         "| let n = overall_sum(tgt.file.size) | let a = overall_sum(n)",
+        "| group n = any(tgt.file.size) by k | let a = overall_sum(n)",
         "| top 5 count() by k | let a = overall_sum(rank)",
         "| union (| let n = 1), (| let n = 2) | let a = overall_sum(n)",
     ] {

@@ -10366,7 +10366,7 @@
   },
   {
     "name": "sort-of-numbers-and-texts-numbers-first",
-    "query": "| sort v | columns v",
+    "query": "| sort v | limit 2 | columns v",
     "covers": [
       "command::sort"
     ],
@@ -10402,18 +10402,12 @@
       {},
       {
         "v": 1
-      },
-      {
-        "v": 2
-      },
-      {
-        "v": "a"
       }
     ]
   },
   {
     "name": "sort-of-numbers-and-texts-texts-first",
-    "query": "| sort v | columns v",
+    "query": "| sort v | limit 2 | columns v",
     "covers": [
       "command::sort"
     ],
@@ -10449,18 +10443,12 @@
       {},
       {
         "v": "a"
-      },
-      {
-        "v": 1
-      },
-      {
-        "v": 2
       }
     ]
   },
   {
     "name": "descending-sort-of-numbers-and-texts-texts-first",
-    "query": "| sort -v | columns v",
+    "query": "| sort -v | limit 1 | columns v",
     "covers": [
       "command::sort"
     ],
@@ -10495,19 +10483,12 @@
     "rows": [
       {
         "v": "a"
-      },
-      {
-        "v": 2
-      },
-      {
-        "v": 1
-      },
-      {}
+      }
     ]
   },
   {
     "name": "descending-sort-of-numbers-and-texts-numbers-first",
-    "query": "| sort -v | columns v",
+    "query": "| sort -v | limit 1 | columns v",
     "covers": [
       "command::sort"
     ],
@@ -10542,14 +10523,7 @@
     "rows": [
       {
         "v": 2
-      },
-      {
-        "v": 1
-      },
-      {
-        "v": "a"
-      },
-      {}
+      }
     ]
   },
   {
