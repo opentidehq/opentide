@@ -64,8 +64,7 @@ pub(super) open spec fn steps_ask(
 
 /// The same, whichever columns are said to hold no list. Nothing that is asked reads that.
 pub(super) open spec fn any_asks(t: Told, cols: Columns, fields: Seq<Field>, rows: Table) -> bool {
-    forall|f: Seq<bool>|
-        f.len() == fields.len() ==> #[trigger] steps_ask(t, cols, fields, f, rows)
+    forall|f: Seq<bool>| f.len() == fields.len() ==> #[trigger] steps_ask(t, cols, fields, f, rows)
 }
 
 /// What is asked before a row is read, whichever columns are said to hold no list.
@@ -109,18 +108,10 @@ pub(super) open spec fn holds_well(t: Told, cols: Columns, rows: Table) -> bool 
 
 /// Whether the flags are right: of rows of which the premises hold, no column that is said to
 /// hold no list holds one.
-pub(super) open spec fn says_flags(
-    start: Lower<'_>,
-    fields: Seq<Field>,
-    flags: Seq<bool>,
-) -> bool {
+pub(super) open spec fn says_flags(start: Lower<'_>, fields: Seq<Field>, flags: Seq<bool>) -> bool {
     forall|h: How, rows: Table|
-        eval_given(h, start, fields) && #[trigger] eval_asks(
-            h,
-            cols_of(start.env),
-            fields,
-            rows,
-        ) ==> eval_ok(h.t, cols_of(start.env), fields, flags, rows)
+        eval_given(h, start, fields) && #[trigger] eval_asks(h, cols_of(start.env), fields, rows)
+            ==> eval_ok(h.t, cols_of(start.env), fields, flags, rows)
 }
 
 /// The same of the first `i` fields, in the loop that goes over them.
@@ -141,14 +132,7 @@ pub(super) open spec fn inv_flags(
 }
 
 /// A row with a field set holds no list where none is said to be, and is tidy.
-proof fn lemma_field_single(
-    t: Told,
-    cols: Columns,
-    name: Text,
-    e: Expr,
-    flag: bool,
-    row: Record,
-)
+proof fn lemma_field_single(t: Told, cols: Columns, name: Text, e: Expr, flag: bool, row: Record)
     requires
         apart(cols),
         tidy_row(cols, row),
@@ -164,11 +148,12 @@ proof fn lemma_field_single(
     let v = value(asked(t, cols, row), e);
     lemma_field_apart(cols, name, e, flag);
     lemma_with_flat(row, doubled(name), v);
-    assert forall|s: Text| #[trigger] value_at(out, s) == if s == doubled(name) {
-        v
-    } else {
-        value_at(row, s)
-    } by {
+    assert forall|s: Text| #[trigger]
+        value_at(out, s) == if s == doubled(name) {
+            v
+        } else {
+            value_at(row, s)
+        } by {
         lemma_with_at(row, doubled(name), v, s);
     }
     assert forall|other: Text|
@@ -314,7 +299,10 @@ pub(super) proof fn lemma_flags_end(start: Lower<'_>, fields: Seq<Field>, flags:
             rows,
         ) by {
             let n = k as nat;
-            let (c, had) = (cols_at(t, cols, fields, flags, n), rows_at(t, cols, fields, flags, n, rows));
+            let (c, had) = (
+                cols_at(t, cols, fields, flags, n),
+                rows_at(t, cols, fields, flags, n, rows),
+            );
             let (after, out) = (
                 cols_at(t, cols, fields, flags, n + 1),
                 rows_at(t, cols, fields, flags, n + 1, rows),
@@ -416,13 +404,7 @@ pub(super) proof fn lemma_asks_given(
     ensures
         eval_static(h.t, cols_of(start.env), fields, flags),
         covers_eval(j, h, cols_of(start.env), fields, flags),
-        gives(
-            j,
-            h,
-            cols_of(start.env),
-            series,
-            well(h, cols_of(start.env), fields, may),
-        ),
+        gives(j, h, cols_of(start.env), series, well(h, cols_of(start.env), fields, may)),
 {
     hide(tidy_row);
     hide(any_asks);
