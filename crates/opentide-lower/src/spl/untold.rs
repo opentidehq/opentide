@@ -272,7 +272,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(362, &all);
+    at_least(365, &all);
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(46, &all);
+    at_least(47, &all);
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
