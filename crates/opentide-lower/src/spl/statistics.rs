@@ -217,13 +217,14 @@ impl Lowering<'_> {
             if !table.may_have(name) || names.is_empty() && made.always(name) {
                 continue;
             }
-            // A time beside what an event may have in that field stays a time: of the two
-            // together nothing could be counted.
-            let timed = made
-                .columns
-                .iter()
-                .any(|(n, column)| n == name && column.kind == Kind::Time);
-            if was.kind == Kind::Time || timed && !table.columns.contains_key(name) {
+            // A time keeps its old time. Beside anything else that an event may have in
+            // that field it stays a time too, but nothing could be counted of the two.
+            let times = || made.columns.iter().filter(|(n, _)| n == name);
+            let some_time = times().any(|(_, column)| column.kind == Kind::Time);
+            if was.kind == Kind::Time && times().all(|(_, column)| column.kind == Kind::Time) {
+                let old = table.read(name);
+                made.keep_old(name, old, was);
+            } else if was.kind == Kind::Time || some_time && !table.columns.contains_key(name) {
                 self.guess(at);
             } else {
                 made.keep_old(name, Term::field(&own(name), None), was);
