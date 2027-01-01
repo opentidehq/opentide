@@ -470,4 +470,75 @@ pub(super) proof fn lemma_put_zero_true(
     lemma_zero_filter(l, name, zero, of, bare, term, unmarked, filter.1, w, at, v);
 }
 
+/// The field that a test of a zero value reads: that of `present`, or of the test itself.
+pub(super) closed spec fn tested_field(j: formal::Json) -> Option<formal::Json> {
+    match get(j, "present"@) {
+        Some(of) => get(of, "field"@),
+        None => match get(j, "test"@) {
+            Some(of) => get(of, "field"@),
+            None => None,
+        },
+    }
+}
+
+/// Whether a test of a zero value reads the column of a placeholder.
+pub(super) closed spec fn names_column(said: Predicate, name: Text) -> bool {
+    tested_field(said.formal()) == Some(formal::Json::Str("$ph."@ + name))
+}
+
+/// The placeholder whose column a filter of a zero value reads.
+pub(super) open spec fn zero_name(said: Predicate) -> Text {
+    choose|name: Text| #[trigger] names_column(said, name)
+}
+
+/// So a filter that `zero_filters` put for a placeholder names that one and no other.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_zero_named(
+    l: Lowering,
+    name: Text,
+    filter: (Vec<usize>, Predicate),
+    said: Predicate,
+)
+    requires
+        is_zero_filter(l, name, filter),
+        said.formal() == filter.1.formal(),
+    ensures
+        zero_name(said) == name,
+{
+    letters!["present" "test" "op" "values" "missing" "field" "at" "via" "written" "from" "negated"];
+    let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
+    let (bare, column, unmarked) = choose|bare: Term, column: Term, unmarked: Predicate| #[trigger]
+        is_filter_of(l, name, zero, bare, column, unmarked, filter.1);
+    let marked = choose|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, filter.1);
+    let field = formal::Json::Str("$ph."@ + name);
+    assert(get(column.formal(), "field"@) == Some(field));
+    let (j, m, u) = (filter.1.formal(), marked.formal(), unmarked.formal());
+    assert(get(j, "present"@) == get(m, "present"@) && get(j, "test"@) == get(m, "test"@));
+    if zero is EnumOpen {
+        crate::made::lemma_one("present"@, column.formal());
+        assert(u is Object);
+        assert(get(m, "present"@) == get(u, "present"@));
+    } else {
+        let compared = choose|compared: Predicate| #[trigger]
+            is_other_than(l, zero, column, compared, unmarked);
+        let c = compared.formal();
+        reveal_with_fuel(opentide_semantics::canonical::member, 8);
+        assert(get(c, "present"@) is None);
+        assert(get(c, "test"@) == Some(column.formal()));
+        assert(c is Object);
+        assert(get(u, "present"@) == get(c, "present"@));
+        assert(get(u, "test"@) == get(c, "test"@));
+        assert(u is Object);
+        assert(get(m, "present"@) == get(u, "present"@));
+        assert(get(m, "test"@) == get(u, "test"@));
+    }
+    assert(names_column(said, name));
+    let other = zero_name(said);
+    assert(names_column(said, other));
+    let (a, b) = ("$ph."@ + name, "$ph."@ + other);
+    assert(a == b);
+    assert(name =~= a.subrange("$ph."@.len() as int, a.len() as int));
+    assert(other =~= b.subrange("$ph."@.len() as int, b.len() as int));
+}
+
 } // verus!
