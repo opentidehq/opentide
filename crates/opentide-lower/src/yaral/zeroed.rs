@@ -7,6 +7,12 @@
 //! just where what the placeholder holds for the choice of events is ([`lemma_zero_one_event`]),
 //! where the fields have one type and neither value is a list.
 //!
+//! Also the two clauses of `ordinary::zero_told`, with [`zero_hold`] for what a filter holds for:
+//! the filter that is put is true on a row just where that holds (`lemma_zero_row`), and that
+//! holds for a choice of events where what the placeholder holds there is no zero value
+//! (`lemma_zero_meant`). Asked for them are the query ([`zeros_plain`]) and the events
+//! ([`zeros_typed`]). Not proved: that each placeholder of `match` has a filter.
+//!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Tuple};
 use opentide_semantics::meaning::World;
@@ -15,18 +21,14 @@ use opentide_yaral::reading::{Kind, Part, Query};
 use vstd::prelude::*;
 
 use super::Lowering;
-use super::meaning::stages::events::Bound;
-use super::sifted::pairs_with;
-use super::own::zero_is;
-use crate::form::{Predicate, Value as _};
-use crate::told::{alike, gives, true_when};
-use super::linked::Chained;
 use super::fits::{fits, lemma_input_named, read_typing};
 use super::given::{Side, says_side, side_right};
 use super::handing::{lemma_given_own, lemma_side_defines, own_value};
+use super::linked::Chained;
 use super::meaning::asked::Typing;
 use super::meaning::fields::path_type;
 use super::meaning::stages::data::is_zero;
+use super::meaning::stages::events::Bound;
 use super::meaning::stages::events::{Ctx, Picks};
 use super::meaning::stages::groups::{filters_zero, from_function};
 use super::meaning::stages::reads::{match_by, parts_of, sides};
@@ -36,9 +38,11 @@ use super::ordinary::{
     own_ask, own_held, rows_fit, var_of, zero_told, zeros_right,
 };
 use super::own::names_only;
+use super::own::zero_is;
 use super::plans::{has_zero_filter, zeros_kept, zeros_put};
 use super::query::Events;
 use super::read_rows::{bare_row, row_is};
+use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
 use super::stood::{
     all_given, asks_zero, assigns, defined, defines, holds_of, is_line, is_test, keeps_case,
@@ -50,6 +54,8 @@ use super::zero::{
     is_typed, lemma_agree_zero, lemma_filter_names, lemma_put_zero_true, lemma_zero_is_named,
     lemma_zero_named, zero_name, zeros_listed,
 };
+use crate::form::{Predicate, Value as _};
+use crate::told::{alike, gives, true_when};
 
 verus! {
 
@@ -100,14 +106,7 @@ pub(super) proof fn lemma_sides_fields(
 
 /// What the line of column `c` gives of the event of `v` is a zero value of a type just where
 /// what the placeholder holds for the choice of events is, and that is of the type.
-pub(super) proof fn lemma_zero_one_event(
-    ctx: Ctx,
-    p: Picks,
-    v: Text,
-    y: Text,
-    c: int,
-    of: Typing,
-)
+pub(super) proof fn lemma_zero_one_event(ctx: Ctx, p: Picks, v: Text, y: Text, c: int, of: Typing)
     requires
         plain_lines(ctx.query),
         keeps_case(ctx),
@@ -140,9 +139,9 @@ pub(super) proof fn lemma_zero_one_event(
 /// Whether `match` of a query lists a placeholder.
 pub(super) open spec fn in_match(query: Query, y: Text) -> bool {
     exists|i: int|
-        0 <= i < match_by(query).len() && ((#[trigger] match_by(query)[i]).is matches Kind::Variable(
-            x,
-        ) && x@ == y)
+        0 <= i < match_by(query).len() && ((#[trigger] match_by(
+            query,
+        )[i]).is matches Kind::Variable(x) && x@ == y)
 }
 
 /// What a line that assigns reads of its variable.
@@ -205,14 +204,7 @@ pub(super) open spec fn zero_hold(m: Made, ctx: Ctx, i: int, v: Text, g: int, b:
 }
 
 /// The same of a choice of events: it holds where what the placeholder holds there is none.
-proof fn lemma_zero_meant(
-    ctx: Ctx,
-    p: Picks,
-    v: Text,
-    y: Text,
-    cols: Seq<int>,
-    g: int,
-)
+pub(super) proof fn lemma_zero_meant(ctx: Ctx, p: Picks, v: Text, y: Text, cols: Seq<int>, g: int)
     requires
         plain_lines(ctx.query),
         keeps_case(ctx),
@@ -269,12 +261,20 @@ proof fn lemma_has_event(ctx: Ctx, p: Picks, j: int, y: Text)
     assert(is_line(ctx.query, j));
     let read = super::meaning::stages::reads::uses(part, false);
     assert(super::meaning::stages::events::present(p, read));
-    let k = choose|k: int| 0 <= k < read.len() && (#[trigger] read[k]).var == path_of(ctx.query, j).of@;
+    let k = choose|k: int|
+        0 <= k < read.len() && (#[trigger] read[k]).var == path_of(ctx.query, j).of@;
 }
 
 /// The column of an input for a placeholder that stands on it.
 #[verifier::spinoff_prover]
-proof fn lemma_zero_column(m: Made, ctx: Ctx, i: int, f: super::fed::Fed, y: Text, found: super::Placeholder)
+proof fn lemma_zero_column(
+    m: Made,
+    ctx: Ctx,
+    i: int,
+    f: super::fed::Fed,
+    y: Text,
+    found: super::Placeholder,
+)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
@@ -283,7 +283,8 @@ proof fn lemma_zero_column(m: Made, ctx: Ctx, i: int, f: super::fed::Fed, y: Tex
         m.mid.placeholders.at(y) == Some(found),
         found.inputs@.contains(i as usize),
     ensures
-        exists|g: int| 0 <= g < cols_of(m, i).len() && #[trigger] defines(ctx.query, cols_of(m, i)[g], y),
+        exists|g: int|
+            0 <= g < cols_of(m, i).len() && #[trigger] defines(ctx.query, cols_of(m, i)[g], y),
 {
     super::named::lemma_at_there(m.mid.placeholders, y);
     let all = m.mid.placeholders.entries();
@@ -331,7 +332,7 @@ proof fn lemma_zero_column(m: Made, ctx: Ctx, i: int, f: super::fed::Fed, y: Tex
 /// its input just where what the line of that placeholder gives of the event is none.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-proof fn lemma_zero_row(
+pub(super) proof fn lemma_zero_row(
     m: Made,
     ctx: Ctx,
     l: Lowering,
@@ -381,8 +382,9 @@ proof fn lemma_zero_row(
     // The column of the placeholder, and the row that has all the columns.
     lemma_zero_column(m, ctx, i, f, y, found);
     let c0 = choose|c: int| 0 <= c < len && #[trigger] defines(ctx.query, cols[c], y);
-    assert forall|k: int| 0 <= k < len implies defined(line_at(ctx.query, #[trigger] cols[k]))
-        is Some by {
+    assert forall|k: int| 0 <= k < len implies defined(
+        line_at(ctx.query, #[trigger] cols[k]),
+    ) is Some by {
         lemma_col_named(m, ctx, i, f, k);
     }
     lemma_col_named(m, ctx, i, f, c0);
@@ -532,7 +534,10 @@ proof fn lemma_read_typed(
     lemma_input_named(l, path.of@);
     let i = super::fits::input_of(l, path.of@)->0;
     let source = l.inputs@[i].source;
-    assert(super::fits::comes_from(source, super::meaning::fields::seen(q, l.inputs@[i].var@).from));
+    assert(super::fits::comes_from(
+        source,
+        super::meaning::fields::seen(q, l.inputs@[i].var@).from,
+    ));
     let to = |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step);
     assert(path.steps@.map_values(to) =~= super::meaning::fields::steps_of(path));
     assert(below_root(path.steps@).map_values(to) =~= super::meaning::fields::rootless(
