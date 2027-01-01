@@ -62,6 +62,7 @@ pub open spec fn opening_in(w: World, p: means::Plan) -> Opening {
             missing: taken(w.env, missing),
             empty: taken(w.env, empty),
             maps: taken(w.env, maps),
+            most: None,
         }
     } else {
         arbitrary()
