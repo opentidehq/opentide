@@ -10,21 +10,21 @@
 //! [`lemma_group_node`]: super::group_told::lemma_group_node
 //! [`node_gave`]: super::group_told::node_gave
 //! [`rows_of`]: super::group_told::rows_of
+use opentide_s1ql::hunt::{Set, Window};
+use opentide_s1ql::reading::Part;
 use opentide_semantics::aggregate::{AggregateOf, aggregate, own_scope};
+use opentide_semantics::canonical::get;
 use opentide_semantics::env::{
     Crumb, Fate, Scope, Site, Stop, Table, Tuple, behind, both, each, each_row, is_order, picked,
     shuffled, taken, taken_if,
 };
-use opentide_semantics::canonical::get;
 use opentide_semantics::equation::group_is;
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
-use opentide_s1ql::hunt::{Set, Window};
-use opentide_s1ql::reading::Part;
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::keys::{
-    Group, Groups, KeyedBy, RowKey, as_keys, choices, different_keys, grouped_by, keys_of,
-    product, read_all, row_keys, those, with_ints,
+    Group, Groups, KeyedBy, RowKey, as_keys, choices, different_keys, grouped_by, keys_of, product,
+    read_all, row_keys, those, with_ints,
 };
 use opentide_semantics::meaning::{World, keyed, table as gives_table};
 use opentide_semantics::module as means;
@@ -47,9 +47,9 @@ use crate::told::{gives as gives_value_of, worth};
 
 use super::flows::{
     Hunting, Knows, Ordering, beside, carries, flow_of, found_at, hunted, is_map, is_ours,
-    is_plain, lemma_itself, lemma_map_makes, lemma_placed, lemma_then, lemma_widened_beside, widens,
-    windows_read, made_at, makes, mapped, mapped_by,
-    neat, neat_key, plain, rank_of, reads_written, starts,
+    is_plain, lemma_itself, lemma_map_makes, lemma_placed, lemma_then, lemma_widened_beside,
+    made_at, makes, mapped, mapped_by, neat, neat_key, plain, rank_of, reads_written, starts,
+    widens, windows_read,
 };
 use super::group_told::{
     aggs_named, aggs_say, all_groups, all_set, always_gives, fit_together, gave, gave_at,
@@ -61,8 +61,7 @@ use super::meaning::{Flow, Hunted, cell, on};
 use super::order_told::{lemma_cell_over, lemma_map_node, unread, values_set};
 use super::rows_told::{lemma_alike_over, lemma_kept_alike, lemma_same_rank, of_row};
 use crate::told::groups::{
-    are_rows, lemma_all_grouped, lemma_members, lemma_order_has, lemma_rows_keys, is_grouped,
-    rises,
+    are_rows, is_grouped, lemma_all_grouped, lemma_members, lemma_order_has, lemma_rows_keys, rises,
 };
 use crate::told::{gives as term_gives, lemma_each, lemma_each_one};
 
