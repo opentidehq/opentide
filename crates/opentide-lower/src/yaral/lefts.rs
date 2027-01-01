@@ -25,8 +25,8 @@ use opentide_semantics::words::Clash;
 use vstd::prelude::*;
 
 use super::absent_all::{
-    filled_row, gives_inside, is_filled, left_inside, left_joint, left_spine, lefts_inside,
-    lefts_told, stays_inside, zeros_worth,
+    gives_inside, is_filled, left_inside, left_joint, left_spine, lefts_inside, lefts_told,
+    stays_inside, zeros_worth,
 };
 use super::absent_rows::left_row;
 use super::by_window::{all_panes, each_is, lemma_input_inside, one_pane};
@@ -115,6 +115,12 @@ pub(super) open spec fn rows_with(
 /// The inputs before one that may be absent.
 pub(super) open spec fn before_it(e: Lefts, g: int) -> Seq<usize> {
     inputs_of(e.first, e.first.len() as int) + inputs_of(e.given, g)
+}
+
+/// Whether each zero value of an input that may be absent is worth what it says.
+pub(super) open spec fn zeros_told(w: World, e: Lefts, zero: spec_fn(int, int) -> Value) -> bool {
+    forall|g: int|
+        0 <= g < e.lasts.len() ==> zeros_worth(w, #[trigger] e.ones[g], |m: int| zero(g, m))
 }
 
 /// Whether the left joins are those that the lowering makes: each of an input that may be absent,
@@ -1064,8 +1070,7 @@ pub(super) proof fn lemma_lefts_told(
                 rows_with(e.first.len() as int, own, theirs, g),
                 start,
             ),
-        forall|g: int|
-            0 <= g < e.lasts.len() ==> zeros_worth(w, #[trigger] e.ones[g], |m: int| zero(g, m)),
+        zeros_told(w, e, zero),
     ensures
         lefts_told(
             w,
@@ -1418,8 +1423,7 @@ pub(super) proof fn lemma_lefts_inside(
                 rows_with(e.first.len() as int, own, theirs, g),
                 Value::Time(start),
             ),
-        forall|g: int|
-            0 <= g < e.lasts.len() ==> zeros_worth(w, #[trigger] e.ones[g], |m: int| zero(g, m)),
+        zeros_told(w, e, zero),
         forall|g: int|
             0 <= g < e.lasts.len() ==> gives_inside(
                 w,

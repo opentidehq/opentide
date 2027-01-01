@@ -48,7 +48,7 @@ use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
-use super::picked::{covers_picked, picked_by, picks_rows};
+use super::picked::{covers_picked, picked_by, picks_rows, shown_of};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
@@ -1017,7 +1017,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             items@,
         ),
         Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
-            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@))),
+            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
         Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
             known(from.columns@),
             x,

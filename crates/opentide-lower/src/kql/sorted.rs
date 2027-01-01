@@ -829,9 +829,10 @@ proof fn lemma_parses_same(
 {
     assert(on_row(q, a, rows[i]) == on_row(q, b, rows[i]));
     let parts = p.parts@;
+    let here = on_row(q, a, rows[i]);
     assert forall|of: Option<Seq<Text>>, out: Record| #[trigger]
-        with_pieces(q, a, parts, p.relaxed, rows[i], of, parts.len(), out) implies with_pieces(
-        q,
+        with_pieces(here, a, parts, p.relaxed, rows[i], of, parts.len(), out) implies with_pieces(
+        here,
         b,
         parts,
         p.relaxed,
@@ -840,13 +841,13 @@ proof fn lemma_parses_same(
         parts.len(),
         out,
     ) by {
-        lemma_pieces_same(q, a, b, parts, p.relaxed, rows[i], of, parts.len(), out);
+        lemma_pieces_same(here, a, b, parts, p.relaxed, rows[i], of, parts.len(), out);
     }
     if parse_at(q, a, p, e, rows)(i, g) {
         let one = on_row(q, a, rows[i]);
         let v = choose|v: Fate<Value>|
             converted(one, value(one, e), type_of(one, e), Type::Str)(v) && #[trigger] parses(
-                q,
+                one,
                 a,
                 p,
                 rows[i],
@@ -855,7 +856,7 @@ proof fn lemma_parses_same(
             );
         if v is Ok {
             lemma_text_same(
-                q,
+                one,
                 a,
                 b,
                 p,
@@ -867,7 +868,7 @@ proof fn lemma_parses_same(
                 g,
             );
         }
-        assert(parses(q, b, p, rows[i], v, g));
+        assert(parses(one, b, p, rows[i], v, g));
     }
 }
 

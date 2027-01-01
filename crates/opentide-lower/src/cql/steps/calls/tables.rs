@@ -319,9 +319,9 @@ impl Lowerer<'_> {
         self.shadow_table(call, at);
         self.box_call(call, flow, at);
         proof! {
-            let (rows, fields) = choose|rows: BoxRows, fields: Option<Set<Text>>|
-                flow.may() == behind(was, #[trigger] left_open(rows, fields));
-            let s = left_open(rows, fields);
+            let (name, rows, fields) = choose|name: Text, rows: BoxRows, fields: Option<Set<Text>>|
+                flow.may() == behind(was, #[trigger] left_open(name, rows, fields));
+            let s = left_open(name, rows, fields);
             assert(is_box(s));
             lemma_behind_closed(was, s);
         }

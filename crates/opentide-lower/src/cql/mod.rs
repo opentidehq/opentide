@@ -43,6 +43,7 @@ mod holding;
 mod included;
 mod join;
 mod json;
+mod keyed_all;
 mod keyed_test;
 mod matched;
 mod matches;

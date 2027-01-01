@@ -11,13 +11,40 @@ use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
 use crate::esql::value::stored;
-use crate::form::{Choice, Predicate, Term};
+use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{DropKeep, Maps, Truth};
 
 use super::elements::{ELEMENTS, field_at};
+use super::expr::Ty;
 use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer};
+
+/// What an event splits into: a list of the elements' values.
+const PIECES: &str = "$pieces";
+
+/// One of them.
+const PIECE: &str = "$piece";
+
+/// Its place.
+const PLACE: &str = "$place";
+
+/// Whether the event has any.
+const SPLIT: &str = "$split";
+
+/// What the column of an array of a JSON text is named before the name of the array.
+const JSON: &str = "$objects[";
+
+/// The column that a `parseJson()` gives a later `split()`: a list as long as the array in
+/// the JSON, where the fields of its elements do not say how many it has.
+fn json_objects(array: &str) -> String {
+    format!("{JSON}{array}]")
+}
+
+/// The array that such a column is of.
+pub(super) fn objects_of(column: &str) -> Option<&str> {
+    column.strip_prefix(JSON)?.strip_suffix(']')
+}
 
 impl Lowerer<'_> {
     /// A pipeline over one element, which goes by the name `var`.
@@ -168,77 +195,192 @@ impl Lowerer<'_> {
         if !call.only(&["field", "strip"])
             || call.flag("strip", false) != Some(false)
             || field.is_empty()
+            // A pattern has no way to write a `*` of a name.
+            || field.contains('*')
             // A field that is no name would be read as `_events`.
             || (call.get("field").is_some() && call.literal("field").is_none())
             || self.of_objects(&field)
         {
             return self.box_call(call, flow, at);
         }
-        let list = self.all_elements(&field, &flow.cols, at);
+        let before = flow.cols.clone();
         // A row without the array is one that the vendor says nothing of.
         let empty = Choice::open(
             &self.profile.unknown("split_empty"),
             DropKeep::Drop,
             DropKeep::Keep,
         );
-        let before = flow.cols.clone();
-        let fields = !before.lists.contains(&field);
-        if fields {
-            self.split_no_longer(flow, at, &field);
-        }
-        self.expanded(flow, at, &field, list, empty);
-        if fields {
-            self.without_elements(flow, at, &field);
-        } else {
+        let list = self.all_elements(&field, &before, at);
+        // `@id` has the event's identity with the place of the element.
+        let id = match before.made.contains("@id") {
+            _ if !self.mentions("@id") => None,
+            true => Some("@id"),
+            false => (!before.changed).then_some("$id"),
+        };
+        if before.lists.contains(&field) {
+            self.expanded(flow, at, &field, list, empty);
             // Its elements are the rows now.
             let gone = vec![listed(&field)];
             self.node(flow, at, |plan| plan.without(gone));
             flow.cols.no_list(&field);
+            if let Some(id) = id {
+                let place = self.at(Term::field("_index", None), at);
+                let id = self.id_of_piece(id, place, at);
+                self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
+            }
+        } else {
+            self.split_fields(flow, at, &field, list, empty, id);
         }
-        if !before.changed && !before.made.contains("@id") && self.mentions("@id") {
-            // Each has the event's identity with its place.
-            let id = self.at(Term::field("$id", None), at);
-            let index = self.at(Term::field("_index", None), at);
-            let parts = vec![id, self.at(Term::text("__"), at), index];
-            let id = self.at(Term::call("concat", parts), at);
-            self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
+        if id.is_some() {
             flow.cols.set("@id", false);
         }
     }
 
-    /// The module reads [`ELEMENTS`] fields of an array. An event that has one
-    /// more has rows that it does not say, so whether it keeps its place is the
-    /// vendor's.
-    fn split_no_longer(&mut self, flow: &mut Flow, at: ByteSpan, field: &str) {
-        let next = self.read(&field_at(field, ELEMENTS), &flow.cols, at).0;
-        let there = self.at(Predicate::present(next), at);
-        let absent = self.at(Predicate::not(there), at);
-        let why = self.profile.unknown("split_longer");
-        let every = self.at(Predicate::literal(Truth::True), at);
-        let read = self.at(Predicate::open(&why, every, absent), at);
-        self.node(flow, at, |plan| plan.filter(read));
+    /// The identity of an event of `split()`: "the @id field is split ... with the string
+    /// __ and the index number appended" (functions-split).
+    fn id_of_piece(&self, id: &str, place: Term, at: ByteSpan) -> Term {
+        let id = || self.at(Term::field(id, None), at);
+        let parts = vec![id(), self.at(Term::text("__"), at), place];
+        let of = self.at(Term::call("concat", parts), at);
+        let there = self.at(Predicate::present(id()), at);
+        self.at(Term::choose(vec![(there, of)], None), at)
     }
 
-    /// "It copies ALL fields, except the array that is split" (functions-split):
-    /// the fields of its elements are not in the rows it makes. An event that is
-    /// kept as it is, for want of the array, is one without `a[0]`, and keeps them.
-    ///
-    /// A field inside an element (`a[0].b`) cannot be listed, so a query that
-    /// names one is a box ([`Self::of_objects`]).
-    fn without_elements(&mut self, flow: &mut Flow, at: ByteSpan, field: &str) {
-        let first = stored(&field_at(field, 0));
-        let mut set = Vec::new();
-        // The first element last: the others ask whether it is there.
-        for k in (0..=ELEMENTS).rev() {
-            let name = stored(&field_at(field, k));
-            let one = self.at(Term::field(&first, None), at);
-            let split = self.at(Predicate::present(one), at);
-            let kept = self.at(Predicate::not(split), at);
-            let held = self.at(Term::field(&name, None), at);
-            let value = self.at(Term::choose(vec![(kept, held)], None), at);
-            set.push((name, value));
-        }
+    /// `split()` of an array that is a field for each element. The module has the values
+    /// of an event with `a[0]` and no more than [`ELEMENTS`] of them. An event without
+    /// `a[0]` may have elements that are objects, as the fields `a[0].b`, and a module
+    /// cannot ask whether a row has a field of an unknown name. What such an event, and
+    /// one with more elements, splits into is the vendor's: a list of each element's
+    /// value, or a null for an object. After a `parseJson()` the row does not have all
+    /// that the vendor would read, and the array of objects is that of the JSON.
+    fn split_fields(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        field: &str,
+        list: Term,
+        empty: Choice<DropKeep>,
+        id: Option<&str>,
+    ) {
+        let of = |of: &Self, name: &str| of.at(Term::field(name, None), at);
+        let there = |by: &Self, value: Term| by.at(Predicate::present(value), at);
+        let cols = flow.cols.clone();
+        let element = |by: &Self, k: u32| by.read(&field_at(field, k), &cols, at).0;
+        let first = there(self, element(self, 0));
+        let more = there(self, element(self, ELEMENTS));
+        let no_more = self.at(Predicate::not(more), at);
+        let plain = self.at(Predicate::all(vec![first, no_more]), at);
+        let json = (!flow.cols.open.is_empty()).then(|| json_objects(field));
+        let (pieces, split) = if let Some(json) = &json {
+            self.read_by_name(json, &flow.cols);
+            let size = self.at(Term::call("size", vec![of(self, json)]), at);
+            let objects = self.holds(size, Op::Gt, self.whole(0, at), at);
+            // What the event itself has more than are read is not in the module.
+            let longer = there(self, element(self, 0));
+            let unsaid = Term::any(&self.profile.unknown("split_longer"));
+            let cases = vec![
+                (objects.again(), of(self, json)),
+                (plain, list),
+                (longer.again(), self.at(unsaid, at)),
+            ];
+            // No list is an empty one: whether the event stays is `split_empty`.
+            let none = self.at(Term::call("list", Vec::new()), at);
+            let pieces = Term::choose(cases, Some(none));
+            (pieces, [objects, longer])
+        } else {
+            let asked = self.boxed_term(at, "split", Why::Unsupported, &flow.cols);
+            let size = self.at(Term::call("size", vec![asked.again()]), at);
+            let some = self.holds(size, Op::Gt, self.whole(0, at), at);
+            let pieces = Term::choose(vec![(plain.again(), list)], Some(asked));
+            (pieces, [plain, some])
+        };
+        // A column of a list of one null reads as the null, so what has pieces is said here.
+        let truth = |truth| self.at(Term::constant(Constant::Bool(truth)), at);
+        let split = Vec::from(split.map(|test| (test, truth(true))));
+        let split = Term::choose(split, Some(truth(false)));
+        let set = vec![
+            (PIECES.to_owned(), self.at(pieces, at)),
+            (SPLIT.to_owned(), self.at(split, at)),
+        ];
         self.node(flow, at, |plan| plan.map(set));
+        let pair = vec![(PIECES.to_owned(), PIECE.to_owned())];
+        self.node(flow, at, |plan| {
+            plan.expand(pair, DropKeep::Drop, empty, Maps::One)
+                .with("index", PLACE)
+        });
+
+        // An event that is kept as it is, for want of the array, keeps all its fields.
+        let if_split = |made: Option<Term>, old: Term| {
+            let none = || self.at(Term::constant(Constant::Missing), at);
+            let split = self.holds(of(self, SPLIT), Op::Eq(None), truth(true), at);
+            let made = made.unwrap_or_else(none);
+            self.at(Term::choose(vec![(split, made)], Some(old)), at)
+        };
+        let name = stored(field);
+        let mut set = Vec::new();
+        // The place and the identity of an element win over its value.
+        if field != "_index" && !(field == "@id" && id.is_some()) {
+            // An object has no value of its own, and then `a` is the event's.
+            let value = match &json {
+                Some(json) => self.piece_of_json(json, element, at),
+                None => of(self, PIECE),
+            };
+            let value = Term::call("coalesce", vec![value, of(self, &name)]);
+            set.push((name.clone(), self.at(value, at)));
+        }
+        let old = of(self, "_index");
+        let number = self.numeric(old.again(), Ty::Any, at);
+        let old = self.at(Term::call("coalesce", vec![number, old]), at);
+        let place = if_split(Some(of(self, PLACE)), old);
+        set.push(("_index".to_owned(), place));
+        if let Some(id) = id {
+            let made = self.id_of_piece(id, of(self, PLACE), at);
+            set.push(("@id".to_owned(), if_split(Some(made), of(self, id))));
+        }
+        for k in 0..=ELEMENTS {
+            let element = stored(&field_at(field, k));
+            let old = of(self, &element);
+            set.push((element, if_split(None, old)));
+        }
+        // "It copies ALL fields, except the array that is split" (functions-split): no field
+        // of an element stays, whatever its name, `a[0].b` and `a[17]` too.
+        let mut gone = [PIECES, PIECE, PLACE, SPLIT].map(str::to_owned).to_vec();
+        gone.extend(json);
+        let like = crate::form::list(vec![crate::form::text(&format!("{name}[*"))]);
+        self.node(flow, at, |plan| {
+            plan.replace(set, gone).with("drop_like", like)
+        });
+        flow.cols.set(field, false);
+        flow.cols.set("_index", true);
+        flow.cols.changed = true;
+    }
+
+    /// The value of a piece after a `parseJson()`: where the array has objects, its pieces
+    /// say how many there are, and the values are in the fields that the stage gave.
+    fn piece_of_json(
+        &self,
+        json: &str,
+        element: impl Fn(&Self, u32) -> Term,
+        at: ByteSpan,
+    ) -> Term {
+        let of = |name: &str| self.at(Term::field(name, None), at);
+        let mut cases: Vec<(Predicate, Term)> = (0..ELEMENTS)
+            .map(|k| {
+                let here = self.holds(of(PLACE), Op::Eq(None), self.whole(i64::from(k), at), at);
+                (here, element(self, k))
+            })
+            .collect();
+        let past = self.holds(
+            of(PLACE),
+            Op::Gt,
+            self.whole(i64::from(ELEMENTS) - 1, at),
+            at,
+        );
+        let unsaid = Term::any(&self.profile.unknown("split_longer"));
+        cases.push((past, self.at(unsaid, at)));
+        let value = self.at(Term::choose(cases, None), at);
+        let objects = self.at(Predicate::present(of(json)), at);
+        self.at(Term::choose(vec![(objects, value)], Some(of(PIECE))), at)
     }
 
     /// A row for each element of a list, which goes to a column.

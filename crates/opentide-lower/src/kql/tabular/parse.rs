@@ -10,32 +10,65 @@ use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::kql::captured::{
     Steps, are_steps, hidden, is_made_in_steps, is_parsed, is_simple, lemma_are_apart,
-    lemma_column_told, lemma_no_steps, lemma_parsed, lemma_set_more, sets_taken, tells_column,
-    walks_parse,
+    lemma_column_told, lemma_no_steps, lemma_parsed, lemma_set_more, lemma_sets_given, sets_given,
+    sets_taken, tells_column, walks_parse,
 };
 use crate::kql::convert;
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
+use crate::kql::meaning::Asked;
+#[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::shapes::set_columns;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::values::{as_written, asks, converted};
+#[cfg(verus_keep_ghost)]
+use crate::kql::own::constant_in;
 use crate::kql::parse::Written;
 #[cfg(verus_keep_ghost)]
 use crate::kql::parse::names_texts;
 #[cfg(verus_keep_ghost)]
-use crate::kql::patterned::{all_plain, lemma_again, lemma_few_names, named, tests_fit};
+use crate::kql::patterned::{
+    all_plain, covered_type, fate, kind_of, lemma_again, lemma_few_names, lemma_plain_types, named,
+    said_of, tests_fit,
+};
 use crate::kql::scalar::Row;
+#[cfg(verus_keep_ghost)]
+use crate::kql::scanned::{all_scannable, token_blind};
+#[cfg(verus_keep_ghost)]
+use crate::kql::sure::takes_typed;
+#[cfg(verus_keep_ghost)]
+use crate::kql::tabular::parse_typed::{
+    lemma_shaped, lemma_token_texts, lemma_typed_not_texts, of_shape, shape_of,
+};
 use crate::kql::tree::{Expr, Parse, Piece};
 use crate::kql::types::{Table, Type};
 use crate::kql::{Kql, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says};
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::may_be;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, worth_any};
 use crate::words::{BoxRows, Case, Depends, Dialect, OnFailure, Repeats, Span, Truth};
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Scope};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::lazy::{Bit, bit_text};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means_as;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 
 /// The column that says of each row whether its text has a match.
 #[verus_spec(r =>
     ensures
         r@ == hidden(),
 )]
-const fn mark() -> &'static str {
+pub(super) const fn mark() -> &'static str {
     "parse::fits"
 }
 
@@ -192,20 +225,19 @@ impl Scanned {
     fn shapes(&self, relaxed: bool) -> Option<(&'static str, &'static str)> {
         const WHOLE: &str = r"^(?:[-+]?[0-9]+|0[xX][0-9a-fA-F]+)$";
         match self.ty {
-            Type::Long => Some((r"^[-+]?[0-9]{1,18}$", WHOLE)),
-            Type::Int => Some((r"^[-+]?[0-9]{1,9}$", WHOLE)),
+            Type::Long | Type::Int => Some((plain_shape(self.ty), WHOLE)),
             Type::Real => Some((
-                r"^[-+]?([0-9]{1,15}|[0-9]{0,15}\.[0-9]{1,15})([eE]([-+][0-9]{1,2}|[0-9]{2}))?$",
+                plain_shape(self.ty),
                 r"^(?:[-+]?(?:(?:[0-9]*\.)?[0-9]+(?:[eE][-+0-9][0-9]+)?|[Ii][Nn][Ff]|[Nn][Aa][Nn])|0[xX][0-9a-fA-F]+)$",
             )),
             Type::Bool => Some((
-                r"^(?:[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[-+]?[0-9]{1,18})$",
+                plain_shape(self.ty),
                 r"^(?:[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[-+]?[0-9]+|0[xX][0-9a-fA-F]+)$",
             )),
             // In braces it is read before some texts and not before others, and a
             // relaxed one with them was not read at all: a box.
             Type::Guid => Some((
-                r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+                plain_shape(self.ty),
                 if relaxed { r"[0-9a-fA-F]{8}" } else { "^$" },
             )),
             Type::Str | Type::Time | Type::Span | Type::Dyn | Type::Unknown => None,
@@ -213,9 +245,32 @@ impl Scanned {
     }
 }
 
+/// The shape of a certain value of a type.
+#[verus_spec(r =>
+    ensures
+        covered_type(ty) ==> r@ == shape_of(ty),
+)]
+pub(super) fn plain_shape(ty: Type) -> &'static str {
+    match ty {
+        Type::Long => r"^[-+]?[0-9]{1,18}$",
+        Type::Int => r"^[-+]?[0-9]{1,9}$",
+        Type::Real => {
+            r"^[-+]?([0-9]{1,15}|[0-9]{0,15}\.[0-9]{1,15})([eE]([-+][0-9]{1,2}|[0-9]{2}))?$"
+        }
+        Type::Bool => r"^(?:[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[-+]?[0-9]{1,18})$",
+        Type::Guid => r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+        Type::Str | Type::Time | Type::Span | Type::Dyn | Type::Unknown => "",
+    }
+}
+
 /// All that Kusto could read as a value of a type where it stands: deliberately more than
 /// it reads (`0x` alone, `1e`, more digits than fit), so that a plain capture is Kusto's.
-fn token(ty: Type) -> &'static str {
+#[verus_spec(r =>
+    ensures
+        covered_type(ty) ==> "((?:"@ + r@ + "))"@ == bit_text(Bit::Token(kind_of(ty))),
+)]
+pub(super) fn token(ty: Type) -> &'static str {
+    proof! { lemma_token_texts(ty); }
     match ty {
         Type::Int | Type::Long => r"[-+]?(?:0[xX][0-9a-fA-F]*|[0-9]+)",
         Type::Real => {
@@ -338,24 +393,50 @@ fn certain(columns: &[Scanned], captures: &[Term]) -> Option<Predicate> {
 }
 
 /// Whether a text has a shape.
-fn shaped(text: Term, shape: &str) -> Predicate {
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, g: Fate<Value>| #[trigger] worth_any(w, text, at, fate(g))
+            && (g matches Ok(v) ==> v is Str) ==> may_be(w, r, at, of_shape(shape@, g)),
+)]
+pub(super) fn shaped(text: Term, shape: &str) -> Predicate {
+    proof_decl! { let ghost x = text; }
     let op = Op::Regex(Choice::of(Case::Exact), Dialect::Kusto, "", Span::Part);
-    Predicate::test(text, op, vec![Term::text(shape)], Truth::False)
+    let values = vec![Term::text(shape)];
+    proof_decl! { let ghost given = values@; }
+    let r = Predicate::test(text, op, values, Truth::False);
+    proof! {
+        reveal_strlit("");
+        assert forall|w: World, at: Scope, g: Fate<Value>| #[trigger] worth_any(w, x, at, fate(g))
+            && (g matches Ok(v) ==> v is Str) implies may_be(w, r, at, of_shape(shape@, g)) by {
+            lemma_shaped(w, r, x, op, given, at, g, shape@);
+        }
+    }
+    r
 }
 
 /// Whether the row of a `parse` has a match.
+#[verus_spec(r =>
+    ensures
+        forall|p: means_as::Predicate| #[trigger]
+            says(r.formal(), p) ==> p == means_as::Predicate::Truth(
+                means_as::Term::Field(hidden(), None),
+            ),
+)]
 pub(super) fn marked() -> Predicate {
     Predicate::truth(Term::field(mark(), None))
 }
 
 /// What is not certain of a row: whether it has a match, or what one of its columns gets.
-fn boxed(stage: &Parse, written: &Written, text: &Term, column: Option<&str>) -> Term {
+#[verus_spec]
+pub(super) fn boxed(stage: &Parse, written: &Written, text: &Term, column: Option<&str>) -> Term {
     let name = if stage.only { "parse-where" } else { "parse" };
     let mut args = vec![
         Argument::Of(Term::text(&written.text)),
         Argument::Of(text.again()),
     ];
-    args.extend(column.map(|column| Argument::Of(Term::text(column))));
+    if let Some(column) = column {
+        args.push(Argument::Of(Term::text(column)));
+    }
     let mut of = Boxed::new(name, Why::Unsupported, args);
     of.reads = Some(Depends::Args);
     of.same_answer = Some(Repeats::Always);
@@ -444,7 +525,7 @@ impl Kql<'_> {
         let r = self.unparsed(table, of, at);
         proof! {
             if of.of is Some && is_simple(*of) {
-                assert(written->Some_0.is_of(of.parts@));
+                assert(all_scannable(of.parts@));
                 lemma_are_apart(written->Some_0.columns@, of.parts@);
             }
             lemma_no_steps(k, from, *self, r, *of);
@@ -456,7 +537,8 @@ impl Kql<'_> {
     #[verus_spec(r =>
         requires
             of.of == Some(*column),
-            is_simple(*of) ==> written.is_of(of.parts@) && names_texts(written.columns@, of.parts@),
+            is_simple(*of) ==> names_texts(written.columns@, of.parts@),
+            is_simple(*of) && all_plain(of.parts@) ==> written.is_of(of.parts@),
         ensures
             walks_parse(*old(self), table, *final(self), r, *of),
     )]
@@ -472,6 +554,9 @@ impl Kql<'_> {
         proof_decl! { let ghost (test, sets) = (fits, set@); }
         let r = with_columns(table, of.only, fits, set, &written.columns);
         proof! {
+            if is_simple(*of) && all_plain(of.parts@) {
+                lemma_sets_given(self.s.follows().says().rows, sets, of.parts@, text);
+            }
             lemma_parsed(k, from, row0, *self, row1, *of, *column, was, text, test, sets, written.columns@, r);
         }
         r
@@ -482,6 +567,9 @@ impl Kql<'_> {
         ensures
             forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && 0 < parts.len() < i64::MAX && all_plain(parts)
                 && names_texts(of.columns@, parts) ==> tests_fit(parts, *text, r.0) && sets_taken(r.1@, parts, *text, named(parts).len() as int),
+            token_blind() && takes_typed(stage.parts@, stage.relaxed) && 0 < stage.parts@.len() < i64::MAX
+                && names_texts(of.columns@, stage.parts@) ==> tests_fit(stage.parts@, *text, r.0)
+                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text),
     )]
     fn columns_of(
         &self,
@@ -489,8 +577,21 @@ impl Kql<'_> {
         text: &Term,
         stage: &Parse,
     ) -> (Predicate, Vec<(String, Term)>) {
+        proof! {
+            assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && all_plain(parts)
+                && names_texts(of.columns@, parts) implies forall|i: int| 0 <= i < of.columns@.len() ==> (#[trigger] of.columns@[i]).1 == Type::Str by {
+                lemma_plain_types(parts);
+            }
+        }
+        proof! {
+            if takes_typed(stage.parts@, stage.relaxed) && names_texts(of.columns@, stage.parts@) {
+                lemma_typed_not_texts(stage.parts@, of.columns@);
+            }
+        }
         if are_texts(&of.columns) {
             (tested(of, text), texts(of, text))
+        } else if super::parse_typed::takes(&stage.parts, stage.relaxed) {
+            self.typed_taken(text, stage)
         } else {
             self.typed_columns(of, text, stage)
         }
@@ -584,8 +685,14 @@ impl Kql<'_> {
     }
 
     /// A captured text as a column of a type.
-    // unproved(pending #5243): as `typed_columns`
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            plainly(got.formal()),
+        ensures
+            forall|q: Asked, w: World, at: Scope, may: Comes|
+                q.rows == self.s.follows().says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, got, at, may)
+                    ==> worth_any(w, r, at, as_written(converted(q, may, Type::Str, ty), Type::Str, ty, constant_in(got))),
+    )]
     pub(super) fn read_as(&self, got: Term, ty: Type) -> Term {
         convert::converted(self.s.followed(), got, Type::Str, ty)
     }
@@ -607,9 +714,98 @@ impl Kql<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{are_apart, are_texts};
+
+    use super::{are_apart, are_texts, with_columns};
+    use crate::form::Term;
+    use crate::kql::parse::pattern;
+    use crate::kql::tabular::parse_typed::takes;
+    use crate::kql::tree::{Parse, Piece};
     use crate::kql::types::Type;
-    use crate::kql::{Dialect, lower};
+    use crate::kql::{Catalog, Dialect, Kql, lower, profile, read};
+    use crate::session::Session;
+
+    /// The pieces that the patterns of `both_ways_write_the_same` are of: `*`, the texts,
+    /// and a column of each type.
+    const TEXTS: [&str; 5] = ["a=", ";", " ", "é", "5"];
+    const TYPES: [Type; 5] = [Type::Str, Type::Long, Type::Real, Type::Guid, Type::Bool];
+
+    fn piece(of: usize, at: usize) -> Piece {
+        match of {
+            0 => Piece::Skip,
+            1..=5 => Piece::Text(TEXTS[of - 1].to_owned()),
+            _ => Piece::Column(format!("c{at}"), TYPES[of - 6], TYPES[of - 6]),
+        }
+    }
+
+    /// The test, the columns and the module of a stage, the new way or the old one.
+    fn written_by(stage: &Parse, old: bool) -> (String, Vec<(String, String)>, String) {
+        const SOURCE: &str = "datatable(s:string)['a=1']";
+        let mut session = Session::new(profile().unwrap(), SOURCE);
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, SOURCE);
+        let tree = read::query(&mut session, SOURCE, Dialect::Sentinel, &catalog).unwrap();
+        let mut kql = Kql::new(session, SOURCE, catalog, tree.names.clone());
+        let table = kql.tabular(&tree.body);
+        let written = pattern(&stage.parts).unwrap();
+        let text = Term::field("s", None);
+        let (fits, set) = if old {
+            kql.typed_columns(&written, &text, stage)
+        } else {
+            kql.typed_taken(&text, stage)
+        };
+        let condition = format!("{:?}", fits.draft());
+        let columns = set
+            .iter()
+            .map(|(name, term)| (name.clone(), format!("{:?}", term.draft())))
+            .collect();
+        let table = with_columns(table, stage.only, fits, set, &written.columns);
+        let module = kql.s.finish_boxing(table.plan).unwrap().module.write();
+        (condition, columns, module)
+    }
+
+    /// Every pattern of up to four pieces that is taken writes what the old way writes.
+    #[test]
+    fn both_ways_write_the_same() {
+        let kinds = 1 + TEXTS.len() + TYPES.len();
+        let mut compared = [0usize; 5];
+        let mut different = Vec::new();
+        for length in 1..=4u32 {
+            for number in 0..kinds.pow(length) {
+                let of: Vec<usize> = (0..length)
+                    .map(|at| number / kinds.pow(at) % kinds)
+                    .collect();
+                let parts: Vec<Piece> = of
+                    .iter()
+                    .enumerate()
+                    .map(|(at, of)| piece(*of, at))
+                    .collect();
+                if !takes(&parts, false) {
+                    continue;
+                }
+                for (count, kind) in compared.iter_mut().zip(6..) {
+                    *count += usize::from(of.contains(&kind));
+                }
+                let stage = Parse {
+                    only: number % 2 == 1,
+                    of: None,
+                    regex: false,
+                    relaxed: false,
+                    flags: String::new(),
+                    parts,
+                };
+                if written_by(&stage, false) != written_by(&stage, true) {
+                    different.push(of);
+                }
+            }
+        }
+        assert!(
+            different.is_empty(),
+            "{} differ, such as {:?}",
+            different.len(),
+            &different[..different.len().min(20)]
+        );
+        // A `string` column alone makes no typed pattern: its count is of those beside one.
+        assert!(compared.iter().all(|count| *count > 300), "{compared:?}");
+    }
 
     fn module(stage: &str) -> String {
         let query = format!("datatable(s:string)['a=1,b=2'] | {stage}");

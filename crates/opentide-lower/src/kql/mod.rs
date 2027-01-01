@@ -122,6 +122,8 @@ mod spread;
 mod staged;
 #[cfg(verus_keep_ghost)]
 mod starred;
+#[cfg(verus_keep_ghost)]
+mod sure;
 mod tabular;
 #[cfg(verus_keep_ghost)]
 mod tagged;

@@ -32,7 +32,7 @@ pub use super::super::parsed::{field_means, parse_means};
 #[cfg(verus_keep_ghost)]
 use super::super::{self as stages, Event, Events, rows};
 #[cfg(verus_keep_ghost)]
-use super::boxes::{any_events, left_open};
+use super::boxes::{all_box, left_open};
 #[cfg(verus_keep_ghost)]
 use super::columns::{
     assign_stage, default_stage, drop_stage, items_given, name_in, rename_stage, rows_asked,
@@ -53,9 +53,10 @@ verus! {
 
 // ---- Words the stages share
 /// Whether a stage is one that a box may be: it says nothing beyond what is known of
-/// its rows.
+/// its rows: what LogScale answered when it was asked for it.
 pub open spec fn is_box(stage: Stage) -> bool {
-    exists|rows: BoxRows, fields: Option<Set<Text>>| stage == #[trigger] left_open(rows, fields)
+    exists|name: Text, rows: BoxRows, fields: Option<Set<Text>>|
+        stage == #[trigger] left_open(name, rows, fields)
 }
 
 /// One stage, and then another.
@@ -200,7 +201,7 @@ pub open spec fn test_means(
         if forall|i: int| 0 <= i < of.len() ==> writable(before, (#[trigger] of[i]).0) {
             stage == captured(filtered, query, before, of)
         } else {
-            stage == any_events()
+            stage == all_box(call.name@)
         }
     }
 }
@@ -611,7 +612,7 @@ pub open spec fn shorthand_means(
             stage,
             after,
         ),
-        Called::Broken => stage == any_events(),
+        Called::Broken => stage == all_box("=~"@),
     }
 }
 

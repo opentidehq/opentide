@@ -43,8 +43,9 @@ use super::parts::children;
 use super::plans::ends_there;
 use super::shown::{is_variable, part_in};
 use super::started::{
-    is_of, joins_two, lemma_read_under, lemma_side_read, lines_assign, lines_name, match_names_one,
-    names_input, names_plain, reads_name, said_by, starts_plainly,
+    asks_each, is_of, joins_two, lemma_read_under, lemma_side_read, line_asks, lines_assign,
+    lines_name, match_names_one, names_input, names_plain, part_asks, reads_name, said_by,
+    starts_plainly,
 };
 use super::stood::{assigns, defined, defines, is_test, line_at, of_event, one_each, plain_lines};
 use opentide_semantics::value::Text;
@@ -715,6 +716,24 @@ pub(super) proof fn lemma_rule_denies(
     }
 }
 
+/// Its `condition` asks for each of the two events.
+proof fn lemma_rule_asks(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+    ensures
+        asks_each(query),
+{
+    lemma_rule_names(query, a, b, login, id, ip);
+    assert forall|v: Text| #[trigger] names_input(query, v) implies exists|k: int|
+        0 <= k < query.condition@.len() && line_asks(#[trigger] query.condition@[k], v) by {
+        if let Kind::And(of) = said(query.condition@[0]).is {
+            assert(part_asks(of@[0], a.of@));
+            assert(part_asks(of@[1], b.of@));
+        }
+        assert(line_asks(query.condition@[0], v));
+    }
+}
+
 /// The rule meets what the theorems ask of a query.
 pub(super) proof fn lemma_rule_asked(
     l: Lowering,
@@ -750,6 +769,7 @@ pub(super) proof fn lemma_rule_asked(
         in_turn(query.outcome@, 1),
         starts_plainly(query),
         joins_two(query),
+        asks_each(query),
         names_plain(query),
         match_by(query)[0].is is Variable,
 {
@@ -764,6 +784,7 @@ pub(super) proof fn lemma_rule_asked(
     lemma_rule_requires(query, a, b, login, id, ip);
     lemma_rule_covered(l, query, a, b, login, id, ip);
     lemma_rule_starts(query, a, b, login, id, ip);
+    lemma_rule_asks(query, a, b, login, id, ip);
 }
 
 } // verus!
