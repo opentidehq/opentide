@@ -28,8 +28,7 @@ use super::counted_rows::{
 use super::counted_said::{
     adds, asks_so, asks_told, columns_of, counts_always, grouped_cols, is_raw, is_said, is_timed,
     is_told, key_texts, keyed_groups, lemma_ask_told, lemma_out_row, lemma_read_amounts, may_read,
-    may_read_one,
-    most_values, reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
+    may_read_one, most_values, reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
 };
 use super::counted_shares::{as_share, few_enough, is_shared, lemma_share, share_given};
 use super::counted_spreads::as_spread;

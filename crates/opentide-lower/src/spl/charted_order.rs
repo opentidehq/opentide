@@ -87,7 +87,10 @@ proof fn lemma_total(k: spec_fn(int) -> Text)
         lemma_leq(k(i), k(i), k(i));
     }
     assert forall|i: int, j: int| #[trigger] r(i, j) && #[trigger] r(j, i) implies i == j by {}
-    assert forall|i: int, j: int, l: int| #[trigger] r(i, j) && #[trigger] r(j, l) implies r(i, l) by {
+    assert forall|i: int, j: int, l: int| #[trigger] r(i, j) && #[trigger] r(j, l) implies r(
+        i,
+        l,
+    ) by {
         lemma_leq(k(i), k(j), k(l));
         lemma_leq(k(j), k(l), k(i));
         lemma_leq(k(l), k(i), k(j));
@@ -122,8 +125,11 @@ pub(in crate::spl) proof fn lemma_chart_places(ks: Seq<Seq<Text>>) -> (p: Seq<in
         is_order(p, ks.len()),
         forall|i: int| 0 <= i < ks.len() ==> #[trigger] p.contains(i),
         forall|i: int, j: int|
-            0 <= i < j < ks.len() ==> !(groups_order(ks[#[trigger] p[i]], ks[#[trigger] p[j]], true)
-                is After),
+            0 <= i < j < ks.len() ==> !(groups_order(
+                ks[#[trigger] p[i]],
+                ks[#[trigger] p[j]],
+                true,
+            ) is After),
 {
     hide(leq);
     hide(groups_order);

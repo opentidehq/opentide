@@ -149,7 +149,6 @@ pub(in crate::spl) open spec fn chart_in_reach(
     &&& !chart_spoils(s, Flow { rows, cols }, asks)
 }
 
-
 /// The rows of a table in some places.
 pub(in crate::spl) open spec fn moved(f: Flow, p: Seq<int>) -> Flow {
     Flow { rows: p.map_values(|i: int| f.rows[i]), cols: f.cols }
@@ -207,12 +206,23 @@ proof fn lemma_reorder(
         let p = Seq::new(n, |i: int| i);
         assert(moved(after, p).rows =~= after.rows);
         assert(moved(after, p) == after);
-        assert(grouped_rows(s, cols, rows, cells, by, asks, How { all: false, once: false, chart: true }, moved(after, p)));
+        assert(grouped_rows(
+            s,
+            cols,
+            rows,
+            cells,
+            by,
+            asks,
+            How { all: false, once: false, chart: true },
+            moved(after, p),
+        ));
         p
     } else {
         let ks = choose|ks: Seq<Seq<Text>>| #[trigger]
-            all_groups(rows, cells, by.len(), false, ks) && ks.len() == after.rows.len() && (
-            forall|i: int, j: int|
+            all_groups(rows, cells, by.len(), false, ks) && ks.len() == after.rows.len() && (forall|
+                i: int,
+                j: int,
+            |
                 0 <= i < j < ks.len() ==> !(groups_order(
                     #[trigger] ks[i],
                     #[trigger] ks[j],
@@ -465,13 +475,7 @@ spec fn made_so(
 
 /// What the meaning says of a `chart` that is proved.
 #[verifier::spinoff_prover]
-proof fn lemma_chart_command(
-    s: Searched,
-    of: Stage,
-    counts: Counts,
-    before: Flow,
-    after: Flow,
-)
+proof fn lemma_chart_command(s: Searched, of: Stage, counts: Counts, before: Flow, after: Flow)
     requires
         of.does == Does::Counts(counts),
         told_chart(before.cols, of, counts),
@@ -618,7 +622,11 @@ proof fn lemma_chart_unordered(
         of.does == Does::Counts(counts),
         told_chart(cols, of, counts),
         reached(me.whole(), cols, of, may),
-        flows(me, sorted, groups_of(me.whole(), cols, chart_by(counts), all_asked(counts.items@), may)),
+        flows(
+            me,
+            sorted,
+            groups_of(me.whole(), cols, chart_by(counts), all_asked(counts.items@), may),
+        ),
         to == (Table { order: Running::Unknown, ..sorted }),
     ensures
         flows(me, to, given(me.whole(), of, false, may)),
@@ -632,7 +640,8 @@ proof fn lemma_chart_unordered(
     let more = given(whole, of, false, may);
     assert forall|g: Ground, f: Flow| #[trigger] less(g, f) && f.cols == cols2 implies exists|
         p: Seq<int>,
-    | is_order(p, f.rows.len()) && more(g, #[trigger] moved(f, p)) by {
+    |
+        is_order(p, f.rows.len()) && more(g, #[trigger] moved(f, p)) by {
         lemma_chart_given(whole, cols, of, counts, may, g, f);
     }
     lemma_unordered(me, sorted, to, less, more);
@@ -803,7 +812,14 @@ proof fn lemma_chart_flows(
         of.name@ == "chart"@,
         turns_known(from.order, all_asked(counts.items@)),
         to == (Table { order: Running::Unknown, ..sorted }),
-        me.elements() == Map::<Text, Text>::empty() ==> made_so(me, from, sorted, counts, keys, terms),
+        me.elements() == Map::<Text, Text>::empty() ==> made_so(
+            me,
+            from,
+            sorted,
+            counts,
+            keys,
+            terms,
+        ),
     ensures
         forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(
@@ -949,7 +965,14 @@ proof fn lemma_chart_carried(
         has_no_element(was),
         cut_free(me, was),
         to == (Table { order: Running::Unknown, ..sorted }),
-        me.elements() == Map::<Text, Text>::empty() ==> made_so(me, from, sorted, counts, keys, terms),
+        me.elements() == Map::<Text, Text>::empty() ==> made_so(
+            me,
+            from,
+            sorted,
+            counts,
+            keys,
+            terms,
+        ),
     ensures
         carries(was, from, me, to),
 {
