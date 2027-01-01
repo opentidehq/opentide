@@ -1,0 +1,1 @@
+- **`array:sort()` and `array:append()` keep the elements they do not write.** On an array held as fields, the CQL lowering lost the elements behind a gap and those past the 16th. It now sets the fields that a value lands on and leaves the others. Where an array has more elements than are read, the values are LogScale's.

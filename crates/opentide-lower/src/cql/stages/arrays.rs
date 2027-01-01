@@ -14,11 +14,15 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Stage as Written;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Asks, Call, Called, Filter, Given, Kind, Step};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::function::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -33,7 +37,8 @@ use super::super::flow::{Stage, each_by};
 use super::super::meaning::values::split_string_given;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{
-    self, DEPTH, Layout, args_of, argument, bound, is_filter, passes_condition, room, step_holds,
+    self, DEPTH, ELEMENTS, Layout, args_of, argument, bound, is_filter, list_column,
+    passes_condition, room, step_holds, unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
 use super::named::{on_named, query_name};
@@ -471,6 +476,24 @@ pub open spec fn append_args(call: Call) -> Option<(Text, Seq<Arg>)> {
     }
 }
 
+/// Whether an array that is held as fields has more elements than a module reads: no
+/// page has a limit, so what the function makes of it is LogScale's. An array that is
+/// one column is read whole.
+pub open spec fn longer_than_read(cols: Layout, x: Event, array: Text, to: Text) -> bool {
+    &&& !cols.lists.contains(list_column(array))
+    &&& !cols.lists.contains(list_column(to))
+    &&& forall|i: nat| i <= ELEMENTS ==> #[trigger] rows::has_element(x, array, i)
+}
+
+/// What is said of such an event: element `k` of the array written, for each place that
+/// is read, is item `k` of LogScale's answer, and every field that is no element of that
+/// array stays. Nothing is said of the elements further on.
+pub open spec fn as_a_whole(x: Event, y: Event, to: Text, answer: Value) -> bool {
+    &&& but_for_array(x, y, to)
+    &&& forall|k: nat|
+        k < ELEMENTS ==> y(#[trigger] nth(to, k)) == one(get(answer, Value::Int(k as int)))
+}
+
 /// What `array:append()` makes of one event ([`rows::array_append`]): each expression
 /// read of the event as it was.
 pub open spec fn append_does(
@@ -479,16 +502,21 @@ pub open spec fn append_does(
     depth: nat,
     array: Text,
     values: Seq<Arg>,
+    at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
         exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && rows::array_append(
-                rows_asked(g),
-                x,
-                array,
-                values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
-                y,
-            )
+            row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                as_a_whole(x, y, array, unsaid_value(q, "array:append"@, at))
+            } else {
+                rows::array_append(
+                    rows_asked(g),
+                    x,
+                    array,
+                    values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
+                    y,
+                )
+            }
 }
 
 /// `array:append()` as a stage.
@@ -499,9 +527,8 @@ pub open spec fn array_append_means(
     depth: nat,
     stage: Stage,
 ) -> bool {
-    append_args(call) matches Some((array, values)) && stage == each_by(
-        append_does(query, before, depth, array, values),
-    )
+    append_args(call) matches Some((array, values)) && exists|at: ByteSpan|
+        stage == #[trigger] each_by(append_does(query, before, depth, array, values, at))
 }
 
 // ---- array:sort()
@@ -553,11 +580,33 @@ pub open spec fn sort_args(call: Call) -> Option<(Text, bool, bool, Text)> {
 /// `array:sort()`: "sorts the elements of an array of values using the given sorting data
 /// type and order"; "if the target array has more entries than the source array, the
 /// array:sort() does not remove additional entries" ([`rows::array_sort`]).
-pub open spec fn array_sort_means(call: Call, stage: Stage) -> bool {
-    sort_args(call) matches Some((array, number, down, to)) && stage == each_by(
-        |g: Ground, x: Event, y: Event|
-            rows::array_sort(rows_asked(g), x, array, number, down, to, y),
-    )
+pub open spec fn array_sort_means(query: Text, before: Layout, call: Call, stage: Stage) -> bool {
+    sort_args(call) matches Some((array, number, down, to)) && exists|at: ByteSpan|
+        stage == #[trigger] each_by(sort_does(query, before, array, number, down, to, at))
+}
+
+/// What `array:sort()` makes of one event.
+pub open spec fn sort_does(
+    query: Text,
+    cols: Layout,
+    array: Text,
+    number: bool,
+    down: bool,
+    to: Text,
+    at: ByteSpan,
+) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event|
+        if longer_than_read(cols, x, array, to) {
+            exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && as_a_whole(
+                    x,
+                    y,
+                    to,
+                    unsaid_value(q, "array:sort"@, at),
+                )
+        } else {
+            rows::array_sort(rows_asked(g), x, array, number, down, to, y)
+        }
 }
 
 // ---- array:reduceAll() and array:reduceColumn()
@@ -818,7 +867,7 @@ pub open spec fn array_means(
     } else if name == "array:append"@ {
         array_append_means(query, before, call, depth, stage)
     } else if name == "array:sort"@ {
-        array_sort_means(call, stage)
+        array_sort_means(query, before, call, stage)
     } else if name == "array:reduceAll"@ {
         reduce_all_means(query, call, depth, stage, after)
     } else if name == "array:reduceColumn"@ {

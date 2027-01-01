@@ -25282,5 +25282,102 @@
     "y": "y"
    }
   ]
+ },
+ {
+  "name": "array:sort keeps an element behind a gap",
+  "query": "array:sort(\"a[]\") | w := a[0] | x := a[1] | z := a[3] | select([w, x, z])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "b",
+     "a[1]": "a",
+     "a[3]": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "w": "a",
+    "x": "b",
+    "z": "z"
+   }
+  ]
+ },
+ {
+  "name": "array:sort of more elements than are read is LogScale's",
+  "query": "array:sort(\"a[]\") | w := a[0] | y := a[16] | select([w, y])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "e00",
+     "a[1]": "e01",
+     "a[2]": "e02",
+     "a[3]": "e03",
+     "a[4]": "e04",
+     "a[5]": "e05",
+     "a[6]": "e06",
+     "a[7]": "e07",
+     "a[8]": "e08",
+     "a[9]": "e09",
+     "a[10]": "e10",
+     "a[11]": "e11",
+     "a[12]": "e12",
+     "a[13]": "e13",
+     "a[14]": "e14",
+     "a[15]": "e15",
+     "a[16]": "e16"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:sort": {
+     "else": [
+      "p",
+      "q"
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "w": "p",
+    "y": "e16"
+   }
+  ]
+ },
+ {
+  "name": "array:append writes from the first gap and keeps what it does not reach",
+  "query": "array:append(\"a[]\", values=[\"x\", \"y\", \"z\"]) | p := format(\"%s,%s,%s,%s,%s,%s\", field=[a[0], a[1], a[2], a[3], a[4], a[5]]) | select([p])",
+  "covers": [
+   "function::array:append"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "foo",
+     "a[1]": "bar",
+     "a[3]": "old",
+     "a[5]": "kept"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "p": "foo,bar,x,y,z,kept"
+   }
+  ]
  }
 ]
