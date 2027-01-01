@@ -364,6 +364,7 @@ pub(in crate::kql) proof fn lemma_chosen_apart(q: Asked, name: Text, of: Seq<Exp
         meaning::calls::conversion_target(name) is None,
         !super::told_calls::is_a_row(name),
         choice_named(name, of.len()) is Some,
+        !meaning::calls::is_parse_json(name),
 {
     lemma_apart(name, of.len());
 }
@@ -386,6 +387,7 @@ pub(in crate::kql) proof fn lemma_a_choice_fits(
     of: Seq<Expr>,
     choice: Choice,
     types: Seq<Type>,
+    consts: Seq<Option<Value>>,
 )
     requires
         choice_named(name, of.len()) == Some(choice),
@@ -816,21 +818,21 @@ pub(in crate::kql) proof fn lemma_coalesce_taken(q: Asked, of: Seq<Expr>)
 
 // ------------------------------------------------------------------ what is covered is met
 /// `name(of…)`, a function of KQL.
-spec fn is_call(e: Expr, name: Text, of: Seq<Expr>) -> bool {
+pub(in crate::kql) open spec fn is_call(e: Expr, name: Text, of: Seq<Expr>) -> bool {
     e.says matches Says::Call(c) && c.name@ == name && meaning::own_function(c) is None
         && c.args@.len() == of.len() && forall|i: int|
         0 <= i < of.len() ==> #[trigger] c.args@[i] == Argument::Of(of[i])
 }
 
 /// A column of a type, whose name needs no other in a module.
-spec fn is_column(q: Asked, e: Expr, ty: Type) -> bool {
+pub(in crate::kql) open spec fn is_column(q: Asked, e: Expr, ty: Type) -> bool {
     e.says matches Says::Name(name) && found(q.columns, name.text@) == Some(ty) && doubled(
         name.text@,
     ) == name.text@ && (ty == Type::Str ==> q.names.contains(name.text@))
 }
 
 /// A literal.
-spec fn is_literal(e: Expr, c: Constant, ty: Type) -> bool {
+pub(in crate::kql) open spec fn is_literal(e: Expr, c: Constant, ty: Type) -> bool {
     e.says matches Says::Literal(of) && of.value == Some((c, ty)) && crate::told::value_in(
         c,
     ) is Some

@@ -230,4 +230,28 @@ pub(in crate::kql) proof fn lemma_looked_means(a: Comes, ty: Type, name: Text, o
     }
 }
 
+/// The same of `a["name"]`.
+pub(in crate::kql) proof fn lemma_named_means(a: Comes, ty: Type, name: Text, out: Fate<Value>)
+    requires
+        loose(ty),
+        looked(a, name)(out),
+    ensures
+        values::indexed(a, ty, false, just(Value::Str(name)))(out),
+{
+    let first = choose|first: Fate<Value>| #[trigger]
+        a(first) && match first {
+            Ok(v) => just(property(one(v), name))(out),
+            Err(stop) => out == Err::<Value, Stop>(stop),
+        };
+    if let Ok(v) = first {
+        let alone = just(v);
+        assert(alone(Ok::<Value, Stop>(v)));
+        assert(looked(alone, name)(out));
+        lemma_looked_means(alone, ty, name, out);
+        let key = Ok::<Value, Stop>(Value::Str(name));
+        assert(just(Value::Str(name))(key));
+        assert(one(Value::Str(name)) == Value::Str(name));
+    }
+}
+
 } // verus!
