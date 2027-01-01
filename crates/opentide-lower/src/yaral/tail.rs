@@ -321,17 +321,22 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The input of a search of single events or entities, and the fields of it that the page
-    /// always returns. A join is not affected by `select`, the page says.
+    /// The input of a search of single events or entities, alone or joined to data tables, and the
+    /// fields of it that the page always returns. Of several events each field has the name of its
+    /// variable, and the page names none of them.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    fn mandatory(&self) -> &'static [&'static str] {
-        match self.inputs.as_slice() {
-            [one] if one.source == Source::Events => &["metadata.enrichment_state"],
-            [one] if one.source == Source::Graph => {
-                &["metadata.entity_type", "metadata.interval.start_time"]
+    fn mandatory(&self) -> (usize, &'static [&'static str]) {
+        let mut inputs = (self.inputs.iter().enumerate())
+            .filter(|(_, one)| !matches!(one.source, Source::Table(_)));
+        match (inputs.next(), inputs.next()) {
+            (Some((n, one)), None) if one.source == Source::Events => {
+                (n, &["metadata.enrichment_state"])
             }
-            _ => &[],
+            (Some((n, one)), None) if one.source == Source::Graph => {
+                (n, &["metadata.entity_type", "metadata.interval.start_time"])
+            }
+            _ => (0, &[]),
         }
     }
 
@@ -340,17 +345,18 @@ impl Lowering<'_, '_> {
     #[verus_verify(external_body)]
     fn keep_mandatory(&mut self, set: &mut Vec<(String, Term)>, at: ByteSpan) {
         let place = self.session.place(at);
-        for name in self.mandatory() {
+        let (input, kept) = self.mandatory();
+        for name in kept {
             if has_column(set, name) {
                 continue;
             }
             let column = format!("$whole.{name}");
-            let one = &mut self.inputs[0];
+            let one = &mut self.inputs[input];
             if one.source == Source::Graph {
                 one.table.insert((*name).to_owned());
             }
             one.set(0, &column, Term::field(name, None).at(place, &[]));
-            let value = self.named(0, &column, Ctx::Above).at(place, &[]);
+            let value = self.named(input, &column, Ctx::Above).at(place, &[]);
             set.push(((*name).to_owned(), value));
         }
     }
@@ -388,8 +394,9 @@ impl Lowering<'_, '_> {
                 .iter()
                 .map(|(input, name)| self.carried(*input, name)),
         );
-        let kept = self.mandatory();
-        names.retain(|name| !kept.contains(&name.as_str()));
+        let (input, kept) = self.mandatory();
+        let kept: Vec<String> = kept.iter().map(|name| self.carried(input, name)).collect();
+        names.retain(|name| !kept.contains(name));
         names
     }
 

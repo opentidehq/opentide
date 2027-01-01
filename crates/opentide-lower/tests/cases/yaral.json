@@ -18382,5 +18382,77 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "select keeps the enrichment state of an event beside a data table",
+  "query": "$e.principal.hostname = %t.host\nselect:\n  $e.principal.port",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.enrichment_state": "ENRICHED"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.port": 1,
+    "metadata.enrichment_state": "ENRICHED"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select keeps the type of an entity and the start of its interval",
+  "query": "graph.entity.hostname = \"h\"\nselect:\n  graph.entity.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "entity.port": 1,
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2026-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "entity.ip": [
+     "1",
+     "2"
+    ],
+    "metadata.entity_type": "ASSET",
+    "metadata.interval.start_time": "2026-01-01T00:00:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
