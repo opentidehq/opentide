@@ -348,7 +348,7 @@ pub(super) proof fn lemma_field_worth(q: Asked, part: Part, path: Path, depth: n
     requires
         part.is == Kind::Field(path),
         of_event(path),
-        depth < 2,
+        depth < super::meaning::depth_limit(),
         q.fields == Map::<_, Value>::empty(),
         !q.grouped,
         q.totals == Map::<_, Value>::empty(),
@@ -623,6 +623,25 @@ proof fn lemma_as_held(ctx: Ctx, p: Picks, i: int, x: Text)
         assert(known(h, named(part)));
         lemma_again(ctx, p, h, i, x);
     }
+}
+
+/// A placeholder that a line assigns holds a value.
+pub(super) proof fn lemma_held_there(ctx: Ctx, p: Picks, x: Text)
+    requires
+        plain_lines(ctx.query),
+        all_given(ctx, p),
+        assigns(ctx.query, x),
+    ensures
+        member_of(ctx, p).held.values.contains_key(x),
+        !(one(member_of(ctx, p).held.values[x]) is Missing),
+{
+    let h = member_of(ctx, p).held;
+    let n = ctx.query.events@.len();
+    let i = choose|i: int| #[trigger] defines(ctx.query, i, x);
+    lemma_bindings(ctx, p, n);
+    assert(h.values.contains_key(x));
+    let j = choose|j: int| 0 <= j < n && #[trigger] holds_of(ctx, p, h, x, j);
+    assert(defines(ctx.query, j, x));
 }
 
 // ---- What the lowering makes of the lines

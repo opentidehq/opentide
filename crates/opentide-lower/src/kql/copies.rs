@@ -20,6 +20,7 @@ use super::tabular::field_of;
 use super::tree::{
     Argument, Does, Expand, Expr, Gives, Item, Name, Of, Primary, Says, Source, Stage, Stands,
 };
+use super::types::{Table, Type};
 use crate::form::Term;
 
 /// What a stage gives a column.
@@ -118,6 +119,44 @@ impl Copies {
         }
     }
 
+    /// Of two tables beside each other, as a `join` puts them: the first `ours` of the
+    /// columns are the left's, and the others the right's, by their names after it.
+    /// `names` are the new names of the right's.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none(),
+    )]
+    pub(super) fn beside(
+        left: &Copies,
+        right: &Copies,
+        columns: &[(String, Type)],
+        ours: usize,
+        names: &[(String, String)],
+    ) -> Self {
+        let (of, lists, others) = parts_beside(left, right, columns, ours, names);
+        Self {
+            of,
+            lists,
+            others,
+            ..Self::none()
+        }
+    }
+
+    /// Of some tables under one another, as a `union` puts them: a column has its
+    /// lists where it has them in each table that may have it, and is no copy.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none(),
+    )]
+    pub(super) fn under(tables: &[Table]) -> Self {
+        let (lists, others) = parts_under(tables);
+        Self {
+            lists,
+            others,
+            ..Self::none()
+        }
+    }
+
     /// Says which columns the stages from here on make rows of.
     #[verus_spec(
         ensures
@@ -172,6 +211,19 @@ impl Copies {
     #[verus_verify(external_body)]
     fn keep_no_more(&mut self, name: &str) {
         self.kept.retain(|kept| kept != name);
+    }
+
+    /// [`Copies::forget`] of each column that a `union` named by its type.
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+    #[verus_verify(external_body)]
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
+    pub(super) fn forget_renamed(&mut self, renamed: &[(String, String)]) {
+        for (now, _) in renamed {
+            self.forget(now);
+        }
     }
 
     /// What columns set to these terms get. A hidden column is no source: the
@@ -257,7 +309,12 @@ impl Copies {
     /// Whether a list of one is told from its element in the column that has this
     /// one's value as it came.
     pub(super) fn has_list(&self, name: &str) -> bool {
-        self.lists != self.others.contains(self.source(name))
+        self.holds_list(self.source(name))
+    }
+
+    /// The same of the column's own value, copy or not.
+    fn holds_list(&self, name: &str) -> bool {
+        self.lists != self.others.contains(name)
     }
 
     /// Says whether a column has its lists.
@@ -292,6 +349,75 @@ impl Copies {
         self.kept.extend(held.iter().cloned());
         held
     }
+}
+
+/// The copies, the flag and the other columns of [`Copies::beside`].
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn parts_beside(
+    left: &Copies,
+    right: &Copies,
+    columns: &[(String, Type)],
+    ours: usize,
+    names: &[(String, String)],
+) -> (Vec<(String, String)>, bool, BTreeSet<String>) {
+    let now = |was: &str| {
+        let found = names.iter().find(|(old, _)| old == was);
+        found.map_or(was, |(_, new)| new).to_owned()
+    };
+    let was = |now: &str| {
+        let found = names.iter().find(|(_, new)| new == now);
+        found.map_or(now, |(old, _)| old).to_owned()
+    };
+    let (mine, theirs) = columns.split_at(ours);
+    let lists = left.lists && right.lists;
+    let mut others = BTreeSet::new();
+    // A column that no side is known to have has no list where either says so of it.
+    if lists {
+        others.extend(left.others.iter().cloned());
+        others.extend(right.others.iter().map(|name| now(name)));
+    }
+    for (name, _) in mine {
+        say(lists, &mut others, name, left.holds_list(name));
+    }
+    for (name, _) in theirs {
+        say(lists, &mut others, name, right.holds_list(&was(name)));
+    }
+    // A copy of the right's stays one where it and its source are both columns of
+    // its own after the `join`.
+    let stays = |name: &String| theirs.iter().any(|(one, _)| one == name);
+    let mut of = left.of.clone();
+    of.extend(
+        right
+            .of
+            .iter()
+            .map(|(copy, source)| (now(copy), now(source)))
+            .filter(|(copy, source)| stays(copy) && stays(source)),
+    );
+    (of, lists, others)
+}
+
+/// The flag and the other columns of [`Copies::under`].
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn parts_under(tables: &[Table]) -> (bool, BTreeSet<String>) {
+    let mut open = tables.iter().filter(|table| table.open).peekable();
+    let lists = open.peek().is_some() && open.all(|table| table.copies.lists);
+    let mut names = BTreeSet::new();
+    for table in tables {
+        names.extend(table.columns.iter().map(|(name, _)| name));
+        names.extend(&table.copies.others);
+    }
+    let mut others = BTreeSet::new();
+    for name in names {
+        let mut may = tables
+            .iter()
+            .filter(|table| table.open || table.columns.iter().any(|(one, _)| one == name))
+            .peekable();
+        let has = may.peek().is_some() && may.all(|table| table.copies.holds_list(name));
+        say(lists, &mut others, name, has);
+    }
+    (lists, others)
 }
 
 /// Says whether a column has its lists, where the others have them or not.
@@ -411,7 +537,8 @@ pub(super) fn wanted(stages: &[Stage]) -> Wanted {
     while i < stages.len() {
         if matches!(
             stages[i].is,
-            Does::Expand(Expand { copied: true, .. }) | Does::Apply(..)
+            Does::Expand(Expand { copied: true, .. })
+                | Does::Apply(Expand { copied: true, .. }, ..)
         ) {
             proof! { lemma_expands(stages@, i as int); }
             return Some(Rc::new(wanted_by(stages)));
@@ -475,13 +602,14 @@ fn named(mut of: &Expr) -> Option<&str> {
     }
 }
 
-/// Says of each `mv-expand` of a pipeline whether a list of it may be a copy of another column.
+/// Says of each `mv-expand` and `mv-apply` of a pipeline whether a list of it may be a copy of
+/// another column.
 /// Where none may, it reads the column itself, and no stage before it keeps one for it.
 pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
     for i in 0..stages.len() {
         let (before, rest) = stages.split_at_mut(i);
         if let Some(Stage {
-            is: Does::Expand(of),
+            is: Does::Expand(of) | Does::Apply(of, ..),
             ..
         }) = rest.first_mut()
         {
@@ -707,5 +835,158 @@ mod tests {
         assert!(matches!(made[1].1, Gets::Value));
         assert!(matches!(made[2].1, Gets::List));
         assert!(matches!(made[3].1, Gets::Value));
+    }
+
+    fn columns(names: &[&str]) -> Vec<(String, Type)> {
+        names.iter().map(|name| (text(name), Type::Dyn)).collect()
+    }
+
+    /// Of a table whose columns have their lists, or have none, as `lists` says, but for
+    /// those in `others`.
+    fn known(lists: bool, others: &[&str]) -> Copies {
+        Copies {
+            lists,
+            others: others.iter().map(|name| text(name)).collect(),
+            ..Copies::none()
+        }
+    }
+
+    fn lists_of(of: &Copies, names: &[&str]) -> Vec<bool> {
+        names.iter().map(|name| of.has_list(name)).collect()
+    }
+
+    /// Beside each other, each column keeps what is known of it, the right's by its new
+    /// name. Of a name that neither side is known to have, either may say that it has none.
+    #[test]
+    fn beside_each_other_a_column_keeps_its_list() {
+        let left = known(true, &["a", "x"]);
+        let right = known(true, &["b", "y", "z"]);
+        let names = [(text("b"), text("b1")), (text("z"), text("z1"))];
+        let after = columns(&["a", "b", "b1", "c"]);
+        let made = Copies::beside(&left, &right, &after, 2, &names);
+        let asked = ["a", "b", "b1", "c", "x", "y", "z1", "other"];
+        assert_eq!(
+            lists_of(&made, &asked),
+            [false, true, false, true, false, false, false, true]
+        );
+    }
+
+    /// Where one side says of the others that they have their lists and the other that
+    /// they have none, only a column that is known to have its list is said to.
+    #[test]
+    fn beside_a_table_of_which_nothing_is_known_only_a_known_column_has_its_list() {
+        let (source, none) = (known(true, &["a", "u"]), known(false, &["k", "v"]));
+        let names = [(text("k"), text("k1"))];
+        let after = columns(&["a", "b", "k1", "c"]);
+        let made = Copies::beside(&source, &none, &after, 2, &names);
+        let asked = ["a", "b", "k1", "c", "u", "v", "other"];
+        assert_eq!(
+            lists_of(&made, &asked),
+            [false, true, true, false, false, false, false]
+        );
+        let names = [(text("c"), text("c1"))];
+        let after = columns(&["k", "d", "a", "c1"]);
+        let made = Copies::beside(&none, &source, &after, 2, &names);
+        let asked = ["k", "d", "a", "c1", "u", "v", "other"];
+        assert_eq!(
+            lists_of(&made, &asked),
+            [true, false, false, true, false, false, false]
+        );
+    }
+
+    /// Beside each other, two tables of which nothing else is known say nothing of a column
+    /// that neither has any more.
+    #[test]
+    fn beside_each_other_a_column_that_is_gone_has_no_list() {
+        let (left, right) = (known(false, &["a", "x"]), known(false, &["b", "y"]));
+        let made = Copies::beside(&left, &right, &columns(&["a", "b"]), 1, &[]);
+        assert_eq!(
+            lists_of(&made, &["a", "b", "x", "y"]),
+            [true, true, false, false]
+        );
+    }
+
+    /// A copy stays one beside another table. One of the right's is renamed with its
+    /// source, and is none where it or its source is no column of the right's own.
+    #[test]
+    fn beside_each_other_a_copy_stays_with_its_source() {
+        let mut left = known(true, &["f"]);
+        left.of = vec![(text("f"), text("d"))];
+        let mut right = known(true, &["g", "h", "i"]);
+        right.of = vec![
+            (text("g"), text("e")),
+            // The source goes, as a key of `lookup` does.
+            (text("h"), text("k")),
+            // The copy goes.
+            (text("i"), text("e")),
+        ];
+        let names = [
+            (text("g"), text("g1")),
+            (text("e"), text("e1")),
+            (text("i"), text("key::i")),
+        ];
+        let after = columns(&["d", "f", "k", "g1", "e1", "h"]);
+        let made = Copies::beside(&left, &right, &after, 3, &names);
+        assert_eq!(made.of, [(text("f"), text("d")), (text("g1"), text("e1"))]);
+        assert_eq!(
+            lists_of(&made, &["f", "g1", "e1", "h"]),
+            [true, true, true, false]
+        );
+        assert!(made.kept.is_empty() && made.wanted.is_none());
+    }
+
+    fn table(names: &[&str], open: bool, copies: Copies) -> Table {
+        let plan = crate::form::Plan::values(Vec::new(), Vec::new());
+        let mut table = Table::new(plan, columns(names), open);
+        table.copies = copies;
+        table
+    }
+
+    /// Under one another, a column has its list where it has it in each table that may
+    /// have it: a closed one that does not know the column does not count, an open one
+    /// counts by what it says of the others.
+    #[test]
+    fn under_one_another_a_column_has_its_list_where_every_table_that_may_have_it_has() {
+        let closed = || {
+            [
+                table(&["a", "b", "c"], false, known(true, &["b", "gone"])),
+                table(&["a", "c", "d"], false, known(false, &["a", "d"])),
+            ]
+        };
+        let made = Copies::under(&closed());
+        let asked = ["a", "b", "c", "d", "gone", "other"];
+        assert_eq!(
+            lists_of(&made, &asked),
+            [true, false, false, true, false, false]
+        );
+
+        let [one, two] = closed();
+        let open = table(&[], true, known(true, &["d"]));
+        let made = Copies::under(&[one, two, open]);
+        assert_eq!(
+            lists_of(&made, &asked),
+            [true, false, false, false, true, true]
+        );
+
+        let two_open = [
+            table(&["a"], true, known(true, &[])),
+            table(&["b"], true, known(false, &["b"])),
+        ];
+        let made = Copies::under(&two_open);
+        assert_eq!(lists_of(&made, &["a", "b", "other"]), [false, true, false]);
+    }
+
+    /// A copy is none after a `union`, and has no list of its own. A column that the
+    /// `union` names anew has none either.
+    #[test]
+    fn under_one_another_no_column_is_a_copy() {
+        let mut copied = known(true, &["f"]);
+        copied.of = vec![(text("f"), text("d"))];
+        copied.kept = vec![text("k")];
+        let mut made = Copies::under(&[table(&["d", "f"], false, copied)]);
+        assert!(made.of.is_empty() && made.kept.is_empty() && made.wanted.is_none());
+        assert_eq!(lists_of(&made, &["d", "f"]), [true, false]);
+        made.forget_renamed(&[(text("d"), text("was"))]);
+        assert!(!made.has_list("d"));
     }
 }

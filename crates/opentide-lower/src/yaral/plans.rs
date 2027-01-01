@@ -70,6 +70,8 @@ use super::joins::{Apart, events_at, input_over, is_order, joined_apart_as, join
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::groups::allows_zero;
+#[cfg(verus_keep_ghost)]
 use super::own::zero_value;
 #[cfg(verus_keep_ghost)]
 use super::paired::{Link, spine};
@@ -90,6 +92,8 @@ use super::steps::{is_over, is_step, same_keys, set_members};
 #[cfg(verus_keep_ghost)]
 use super::stood::is_joined;
 use super::tail::{After, has_column, is_true};
+#[cfg(verus_keep_ghost)]
+use super::tail::{lemma_option_written, option_said};
 use super::variables::column_named;
 #[cfg(verus_keep_ghost)]
 use super::whole::{
@@ -111,11 +115,18 @@ use crate::told::{gives, worth};
 use crate::words::{BoxRows, MissingKey, OnEmpty, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{text::fold, words::Case};
 
 verus! {
 
-/// Whether `options` keeps what has a zero value.
-pub(super) uninterp spec fn zeros_kept(l: Lowering, query: Query) -> bool;
+/// Whether `options` keeps what has a zero value: the last value that it gives
+/// `allow_zero_values` is `true`, in any case of its letters. The meaning's `allows_zero` holds
+/// then; it takes any `true`, and no page says what two settings do (opentide#6025).
+pub(super) open spec fn zeros_kept(query: Query) -> bool {
+    option_said(query.options@, "allow_zero_values"@) matches Some(v) && fold(Case::Ascii, v.1@)
+        == "true"@
+}
 
 /// Whether a placeholder of `match` has a zero value that its filter compares with, or
 /// one that is a value at all.
@@ -218,7 +229,7 @@ pub(super) open spec fn zero_filters_of(
 ) -> bool {
     &&& forall|name: Seq<char>| #[trigger]
         l.keys.has(name) == exists|k: int| 0 <= k < keys.len() && (#[trigger] keys[k])@ == name
-    &&& if l.search || zeros_kept(l, query) || query.matched@.len() == 0 {
+    &&& if l.search || zeros_kept(query) || query.matched@.len() == 0 {
         tests.len() == 0 && by.len() == 0
     } else {
         filtered_to(l, keys, by, tests, keys.len() as int)
@@ -330,6 +341,18 @@ pub(super) open spec fn put_on(
 ) -> bool {
     &&& none_else(was, is, tests, n)
     &&& each_put(was, is, tests, n)
+}
+
+/// Whether the inputs have the filters of the zero values that `match` asks for
+/// ([`zero_filters_of`]), each on those that it stands on, and no other more.
+pub(super) open spec fn zeros_put(l: Lowering, query: Query, was: Events, is: Events) -> bool {
+    &&& query.matched@.len() == 0 ==> is == was
+    &&& query.matched@.len() > 0 ==> exists|
+        keys: Seq<String>,
+        by: Seq<int>,
+        tests: Seq<(Vec<usize>, Predicate)>,
+    | #[trigger]
+        zero_filters_of(l, query, keys, by, tests) && put_on(was, is, tests, tests.len() as int)
 }
 
 /// Whether a filter of an input is the one of a test that stands on it.
@@ -654,14 +677,22 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a query keeps what has a zero value.
-    // unproved(pending #5246): only the name of its answer is claimed
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r == zeros_kept(*self, *parts),
+            r == zeros_kept(*parts),
+            r ==> allows_zero(*parts),
     )]
     fn keeps_zeros(&self, parts: &Query) -> bool {
-        self.option(parts, "allow_zero_values").is_some_and(is_true)
+        let kept = match self.option(parts, "allow_zero_values") {
+            Some(value) => is_true(value),
+            None => false,
+        };
+        proof! {
+            if kept {
+                lemma_option_written(parts.options@, "allow_zero_values"@);
+            }
+        }
+        kept
     }
 }
 
@@ -932,7 +963,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             only_filters(events, r),
-            parts.matched@.len() == 0 ==> r == events,
+            zeros_put(*self, *parts, events, r),
     )]
     fn with_zeros<'p>(&self, parts: &Query, mut events: Events<'p>) -> Events<'p> {
         self.zero_filters(parts, &mut events);

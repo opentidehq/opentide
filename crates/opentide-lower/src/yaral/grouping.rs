@@ -193,6 +193,35 @@ pub(super) open spec fn are_keys(
     }
 }
 
+/// Whether the definition reads a term.
+pub(super) open spec fn is_said(t: Term) -> bool {
+    exists|x: means::Term| says_term(t.formal(), x)
+}
+
+/// Whether the definition reads each of some keys, as it does those of a plan that it reads.
+pub(super) open spec fn are_said(by: Seq<(String, Term)>) -> bool {
+    forall|k: int| 0 <= k < by.len() ==> is_said((#[trigger] by[k]).1)
+}
+
+/// The keys of a `group` that the definition reads are so.
+pub(super) proof fn lemma_said(
+    p: means::Plan,
+    from: formal::Json,
+    by: Seq<(String, Term)>,
+    of: Seq<Aggregate>,
+)
+    requires
+        is_group(p, from, by, of),
+    ensures
+        are_said(by),
+{
+    assert forall|k: int| 0 <= k < by.len() implies is_said((#[trigger] by[k]).1) by {
+        if let means::Plan::Group { keys, .. } = p {
+            assert(says_term(by[k].1.formal(), keys.terms[k]));
+        }
+    }
+}
+
 /// The node of a `group`, with a place or without one, is read as that.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_groups_by(
