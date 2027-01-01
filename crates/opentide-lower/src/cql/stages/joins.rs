@@ -484,6 +484,19 @@ pub open spec fn group_row(
             && under_key(row, made, of, fields)
 }
 
+/// Whether the event at `j` is the first with its key: each key is counted there.
+pub open spec fn first_with(events: Events, fields: Seq<Text>) -> spec_fn(int) -> bool {
+    |j: int|
+        keyed(events[j], fields) && forall|k: int|
+            0 <= k < j ==> !keys_meet(#[trigger] events[k], fields, events[j], fields)
+}
+
+/// Whether these places hold the first event of every key.
+pub open spec fn every_key(events: Events, fields: Seq<Text>, at: Seq<int>) -> bool {
+    forall|j: int|
+        0 <= j < events.len() && #[trigger] first_with(events, fields)(j) ==> at.contains(j)
+}
+
 /// One row for each key, of at most `limit` keys: "These limits apply to the number of join
 /// key values" (functions-selfjoin). No page says which keys are left out. The rows are the
 /// embedded `groupBy()`'s: where there are more keys than the limit, "each group may not have
@@ -495,20 +508,15 @@ pub open spec fn grouped(
     aggregate: spec_fn(Events, Event) -> bool,
     rows: Events,
 ) -> bool {
-    // Each key is counted at the first event that has it.
-    let first = |j: int|
-        keyed(events[j], fields) && forall|k: int|
-            0 <= k < j ==> !keys_meet(#[trigger] events[k], fields, events[j], fields);
     exists|at: Seq<int>|
         #![trigger at.len()]
-        takes(at, events.len(), first, no_better(), limit) && rows.len() == at.len() && forall|
-            i: int,
-        |
+        takes(at, events.len(), first_with(events, fields), no_better(), limit) && rows.len()
+            == at.len() && forall|i: int|
             0 <= i < at.len() ==> group_row(
                 events,
                 fields,
                 events[at[i]],
-                forall|j: int| 0 <= j < events.len() && #[trigger] first(j) ==> at.contains(j),
+                every_key(events, fields, at),
                 aggregate,
                 #[trigger] rows[i],
             )
@@ -1884,9 +1892,7 @@ mod sane {
         assert(read[0] == 0 && read.contains(0));
         assert(read_of(before, fields, a, true, read));
         assert(aggregate(at_places(before, read), one_field(count, Value::Int(1))));
-        let first = |j: int|
-            keyed(before[j], fields) && forall|k: int|
-                0 <= k < j ==> !keys_meet(#[trigger] before[k], fields, before[j], fields);
+        let first = first_with(before, fields);
         takes_the_one(first, no_better(), self_join_keys());
         assert(seq![0int].len() == 1);
         let rows = seq![row];
@@ -1907,8 +1913,7 @@ mod sane {
                         before,
                         fields,
                         before[at[i]],
-                        forall|j: int|
-                            0 <= j < before.len() && #[trigger] first(j) ==> at.contains(j),
+                        every_key(before, fields, at),
                         aggregate,
                         #[trigger] none[i],
                     );
