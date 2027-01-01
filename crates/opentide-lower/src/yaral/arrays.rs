@@ -3,8 +3,7 @@
 //!
 //! What is proved: each term is worth what the meaning gives, of a list of texts for
 //! `arrays.join_string`. For later (#5246): `arrays.length` of a path through several
-//! repeated fields, and `arrays.min`, which the module gives as the whole number or the
-//! text that it is and the meaning as a FLOAT.
+//! repeated fields, and `arrays.min`.
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]

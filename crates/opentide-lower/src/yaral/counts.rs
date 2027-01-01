@@ -439,8 +439,8 @@ pub proof fn lemma_count_told(
 
 // ---- What the lowering reads for `#name`
 /// The term that the lowering counts the different values of: the id of an input whose rows
-/// have one, or the column of a placeholder. None of a data table and of the entity graph, of
-/// whose rows it counts whether there are any.
+/// have one, or the column of a placeholder. None of a data table, whose rows it
+/// numbers, and of the entity graph, of whose rows it counts whether there are any.
 pub(super) open spec fn counts_term(l: Lowering, name: Text) -> Option<means::Term> {
     match counted_input(l, name) {
         Some(i) => if has_own(l.inputs@[i].source) {

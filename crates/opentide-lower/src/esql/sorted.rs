@@ -29,7 +29,8 @@ use super::compared_proof::held;
 use super::expr::{Lower, Rank, Stands, terms, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    all_proved, cols_of, extends, fits_64, keeps, mapping_of, typed, whole_literal, written_only,
+    all_proved, cols_of, extends, fits_64, keeps, keeps_all_but_carried, mapping_of, typed,
+    whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::keyed_proof::{
@@ -395,7 +396,7 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
     #[verus_spec(r =>
         ensures
-            keeps(*old(self), *final(self)),
+            keeps_all_but_carried(*old(self), *final(self)),
             final(pipe).most == old(pipe).most,
             carries(texts_in(final(self).carried@), final(pipe).turns()),
             sort_left(rest@, old(pipe).most, old(self).last_cut) ==> {
@@ -487,7 +488,7 @@ impl Lower<'_> {
             invariant
                 i <= keys@.len(),
                 flags.len() == i,
-                keeps(start, *self),
+                keeps_all_but_carried(start, *self),
                 start == *old(self),
                 pipe.most == old(pipe).most,
                 terms_give(start, set@, keys@.take(i as int), flags),

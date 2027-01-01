@@ -586,7 +586,8 @@ fn written_same(text: &str, of: &Expr, a: ByteSpan, b: ByteSpan) -> bool {
 
 /// Whether a `?` or `??` stands with no name or number after it. One in a string
 /// counts too.
-// unproved(pending #5242)
+// unproved(library): `str::find` and `str::trim_start_matches`. `written_same` alone reads
+// it, of which `same` claims nothing.
 fn has_anonymous(written: &str) -> bool {
     let mut rest = written;
     while let Some(at) = rest.find('?') {

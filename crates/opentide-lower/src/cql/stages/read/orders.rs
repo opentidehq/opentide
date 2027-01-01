@@ -337,13 +337,23 @@ pub open spec fn tabled_by(fields: Seq<Text>, by: Seq<rows::By>, limit: nat) -> 
         all_compared(by, before) ==> rows::table(rows_asked(g), before, fields, by, limit, after)
 }
 
+/// Whether the times of some events are values that a field of LogScale's may hold: a
+/// number of theirs is "a 64-bit signed integer" (functions-format) where it is whole.
+pub open spec fn held_times(events: Events) -> bool {
+    forall|i: int|
+        0 <= i < events.len() ==> {
+            &&& (#[trigger] events[i])("@timestamp"@) matches Value::Int(n) ==> fits(n)
+            &&& events[i]("@ingesttimestamp"@) matches Value::Int(n) ==> fits(n)
+        }
+}
+
 /// `head()` (`newest` false) and `tail()` (`newest` true): by "@timestamp ... If not
 /// available, the @ingesttimestamp field is used instead" (functions-tail), event by
 /// event, whatever the columns before them. Where an event has neither, "the search
 /// will report the error", and nothing is said ([`rows::all_timed`]).
 pub open spec fn ended(newest: bool, limit: nat) -> Stage {
     |g: Ground, before: Events, after: Events|
-        if newest {
+        held_times(before) ==> if newest {
             rows::tail(rows_asked(g), before, limit, after)
         } else {
             rows::head(rows_asked(g), before, limit, after)

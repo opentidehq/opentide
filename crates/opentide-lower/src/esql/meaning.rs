@@ -83,10 +83,6 @@
 //!   letter, which is right of each other `STATS`. Measured on 9.5.6: `STATS c = COUNT(*)
 //!   WHERE TO_LOWER(s) LIKE "k*"` does not count the Kelvin sign: for the Kelvin sign and
 //!   the long s.
-//! - A network of `CIDR_MATCH` that the query computes, of IPv6 and around addresses of
-//!   IPv4, or of IPv4 beside an event that writes `::ffff:10.0.0.1`: the engine finds the
-//!   address, and this file, which reads what is written, does not. Measured on 9.5.6:
-//!   `CIDR_MATCH(a, CONCAT("::/0", ""))` holds of `10.0.0.1`.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
 //!   one: for a null, under a `NOT`. (`EVAL f = false | WHERE TO_LOWER(s) IN
@@ -142,6 +138,10 @@
 //! - `+`, `-`, `*` and `/` of a `double` and a whole number past 2^53, which the
 //!   engine makes a `double` first: `-9007199254740992.0 - l` of `l` =
 //!   -9007199254740993 is 0.0, and here 1.0.
+//! - `AND` and `OR` beside a boolean column that holds a list: the engine gives null for
+//!   the whole (measured: `b OR n == 1` is null for `b` = [true, false] and `n` = 1), and
+//!   here the list alone is null, so the other side can still decide (#5961).
+//! - `MV_UNION(null, x)` takes the type of `x`, and here that of the null (#5961).
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.
@@ -265,6 +265,34 @@ pub uninterp spec fn row_written(of: Text, name: Text) -> bool;
 /// Whether that row is a `test`.
 pub uninterp spec fn row_is_test(of: Text, name: Text) -> bool;
 
+/// The row that says what a function gives whose first argument has this type: its own, but
+/// that `TO_LONG` and `TO_DOUBLE` of a column of dates count from 1970, which no row can tell
+/// from a value alone (a `date_nanos` counts in nanoseconds).
+pub open spec fn row_with(name: Text, first: Ty) -> (Text, Text) {
+    if first is Time && name == "to_long"@ {
+        ("operator"@, "to_long_date"@)
+    } else if first is Time && name == "to_double"@ {
+        ("operator"@, "to_double_date"@)
+    } else {
+        ("function"@, name)
+    }
+}
+
+/// What that row gives for these values. A proof that needs the row itself reveals it: every
+/// reading of a cast has it.
+#[verifier::opaque]
+pub open spec fn by_row_with(
+    e: Env,
+    own: Map<Text, Text>,
+    now: int,
+    name: Text,
+    first: Ty,
+    args: Seq<Value>,
+) -> Value {
+    let (of, row) = row_with(name, first);
+    by_row(e, own, now, of, row, args)
+}
+
 /// What a function or an operator gives whose row of the profile is a `term` or a
 /// `test`, for these values of its arguments: the row is the definition, read as
 /// [`crate::told::filled`] reads it.
@@ -285,7 +313,50 @@ pub open spec fn by_row(
 
 /// The type ECS gives a field; `Unknown` where ECS has no field of this name,
 /// and where it gives `date_nanos`.
-pub uninterp spec fn ecs_type(name: Text) -> Ty;
+#[verifier::opaque]
+pub open spec fn ecs_type(name: Text) -> Ty {
+    match ecs_word(name) {
+        Some(word) => mapping_type(word),
+        None => Ty::Unknown,
+    }
+}
+
+/// The type of Elasticsearch's mapping that ECS gives a field; `None` where it has no
+/// field of this name.
+pub uninterp spec fn ecs_word(name: Text) -> Option<Text>;
+
+/// The type of the language that a field with this type in the mapping has.
+#[verifier::opaque]
+pub open spec fn mapping_type(word: Text) -> Ty {
+    if word == "boolean"@ {
+        Ty::Bool
+    } else if word == "integer"@ || word == "short"@ || word == "byte"@ {
+        Ty::Int
+    } else if word == "long"@ || word == "unsigned_long"@ {
+        Ty::Long
+    } else if word == "double"@ || word == "float"@ || word == "half_float"@ || word
+        == "scaled_float"@ {
+        Ty::Double
+    } else if word == "keyword"@ || word == "constant_keyword"@ || word == "wildcard"@ || word
+        == "text"@ || word == "match_only_text"@ {
+        Ty::Text
+    } else if word == "date"@ {
+        Ty::Time
+    } else if word == "date_nanos"@ {
+        Ty::Unknown
+    } else if word == "ip"@ {
+        Ty::Ip
+    } else if word == "version"@ {
+        Ty::Version
+    } else if word == "dense_vector"@ {
+        Ty::Vector
+    } else if word == "aggregate_metric_double"@ || word == "exponential_histogram"@ || word
+        == "tdigest"@ {
+        Ty::Summary
+    } else {
+        Ty::Other
+    }
+}
 
 /// The instant, in nanoseconds since the epoch, that the engine reads a text as
 /// where it stands beside a date; `None` where it reads none.
@@ -2429,6 +2500,24 @@ pub open spec fn log(q: Asked, c: Call, args: Seq<Value>) -> Value {
     }
 }
 
+/// Whether an argument of `CIDR_MATCH` is a network that the query computes or reads. A list of
+/// several is none: the function gives null for it.
+pub open spec fn computed_network(of: Expr) -> bool {
+    match of.says {
+        Says::Null | Says::Text(_) => false,
+        Says::List(items) => items@.len() == 1,
+        _ => true,
+    }
+}
+
+/// Whether `CIDR_MATCH` has such a network, and then the engine is asked. An address of IPv4 and
+/// the one of IPv6 that it maps to are one to it, and so are their networks: `CIDR_MATCH(a,
+/// CONCAT("::/0", ""))` holds of `10.0.0.1`, and with `EVAL w = "10.0.0.0/8"`, `CIDR_MATCH(a, w)`
+/// of `::ffff:10.1.2.3`.
+pub open spec fn computes_network(args: Seq<Expr>) -> bool {
+    exists|i: int| 1 <= i < args.len() && computed_network(#[trigger] args[i])
+}
+
 /// The functions that round: `CEIL`, `FLOOR` and `ROUND`.
 pub open spec fn rounds(name: Text) -> bool {
     name == "ceil"@ || name == "floor"@ || name == "round"@
@@ -3133,8 +3222,8 @@ pub open spec fn mv_sort(q: Asked, c: Call, t: Ty, id: Text, args: Seq<Value>) -
         call_box(q, c, args)
     } else {
         match args[0] {
-            Value::List(items) => Value::List(
-                sorted(items, |a: Value, b: Value| keys(key(a), key(b))),
+            Value::List(items) => held(
+                Value::List(sorted(items, |a: Value, b: Value| keys(key(a), key(b)))),
             ),
             v => v,
         }
@@ -3260,7 +3349,11 @@ pub open spec fn called(
         // Each value is in the type of the call, as those of a `CASE` are.
         case_value(call_of(name, types), of_row(q, "function"@, name, args))
     } else if has_row(name) {
-        of_row(q, "function"@, name, args)
+        if name == "cidr_match"@ && computes_network(c.args@) {
+            call_box(q, c, args)
+        } else {
+            of_row(q, row_with(name, t).0, row_with(name, t).1, args)
+        }
     } else if name == "log"@ {
         log(q, c, args)
     } else if name == "greatest"@ || name == "least"@ {
@@ -3694,7 +3787,7 @@ pub open spec fn cast_value(q: Asked, of: Expr, v: Value) -> Value {
         Says::Cast(x, t) => {
             let function = cast_function(t@);
             if has_row(function) {
-                of_row(q, "function"@, function, seq![v])
+                held(by_row_with(q.env, q.own, q.now, function, type_of(q.cols, *x), seq![v]))
             } else if function == "to_dateperiod"@ || function == "to_timeduration"@ {
                 match span_of(of) {
                     Some(span) => span_value(span, written_words(*x)),

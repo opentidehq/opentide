@@ -559,19 +559,26 @@ pub fn uppercase(of: &str) -> String {
 }
 
 /// The type that ECS gives a field.
-// unproved(pending #5242)
+// unproved(library): the fields that ECS has.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(word) => meaning::ecs_word(name@) == Some(word@),
+            None => meaning::ecs_word(name@) is None,
+        },
+)]
 pub fn ecs_type(name: &str) -> Option<&'static str> {
     opentide_ecs::field(name).map(|field| field.type_name.as_str())
 }
 
 /// The type that ECS gives a field, unknown where it has none.
-// unproved(library): the fields that ECS has.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == meaning::ecs_type(name@),
 )]
 pub(super) fn ecs_ty(name: &str) -> Ty {
+    proof! { reveal(meaning::ecs_type); }
     match ecs_type(name) {
         Some(type_name) => Ty::mapped(type_name),
         None => Ty::Unknown,

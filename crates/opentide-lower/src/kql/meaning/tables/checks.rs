@@ -34,7 +34,7 @@ use super::rows::{
 #[cfg(verus_keep_ghost)]
 use super::{
     all_kept, as_kql_has, at_row, comes_before, counted, kept_row, query, range_count, source,
-    staged, step, tabled, taken, where_at, where_rows,
+    staged, step, tabled, taken, where_at, where_rows, workspace_columns,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::only;
@@ -70,7 +70,7 @@ proof fn lemma_some_fate(q: Asked, of: Query)
         exists|f: Fate<Seq<Record>>| #[trigger] query(q, of)(f),
 {
     if let Primary::Named(n) = of.body.source.is {
-        let rows = match (q.catalog)(n.text@) {
+        let rows = match workspace_columns(q, n.text@) {
             Some(columns) => events_of(q.events, n.text@).map_values(
                 |row: Record| as_kql_has(all_kept(q, columns), row),
             ),
@@ -396,6 +396,40 @@ proof fn lemma_default_kinds(j: super::super::super::tree::Join)
 {
 }
 
+/// No row matches one of a right side that has none.
+proof fn lemma_no_inner_row(left: Tabled, right: Tabled, pairs: Seq<(Text, Text)>, l: Record)
+    ensures
+        super::joined::inner_rows(left, right, pairs, true, seq![l], Seq::empty()) =~= Seq::<
+            Record,
+        >::empty(),
+{
+    let ls = seq![l];
+    let rs = Seq::<Record>::empty();
+    reveal_with_fuel(Seq::filter, 1);
+    reveal_with_fuel(Seq::flatten, 2);
+    let each = Seq::new(
+        ls.len(),
+        |i: int|
+            rs.filter(|r: Record| super::joined::matches(left, right, pairs, ls[i], r)).map_values(
+                |r: Record| super::joined::paired(left, right, pairs, true, Some(ls[i]), Some(r)),
+            ),
+    );
+    assert(each.len() == 1);
+    assert(each[0] =~= Seq::<Record>::empty());
+    assert(each =~= seq![Seq::<Record>::empty()]);
+    assert(seq![Seq::<Record>::empty()].drop_last() =~= Seq::<Seq<Record>>::empty());
+    assert(seq![Seq::<Record>::empty()].flatten() =~= Seq::<Record>::empty());
+}
+
+/// A left row then stands alone.
+proof fn lemma_left_row_alone(left: Tabled, right: Tabled, pairs: Seq<(Text, Text)>, l: Record)
+    ensures
+        super::joined::left_alone(left, right, pairs, seq![l], Seq::empty(), false) =~= seq![l],
+{
+    reveal_with_fuel(Seq::filter, 2);
+    assert(seq![l].drop_last() =~= Seq::<Record>::empty());
+}
+
 /// `lookup kind=inner` drops a left row that matches none, the default
 /// `leftouter` keeps it as it is.
 #[verifier::spinoff_prover]
@@ -415,30 +449,9 @@ proof fn lemma_unmatched_left_row(
     let ls = seq![l];
     let rs = Seq::<Record>::empty();
     let inner = super::joined::inner_rows(left, right, pairs, true, ls, rs);
-    assert(inner =~= Seq::<Record>::empty()) by {
-        reveal_with_fuel(Seq::filter, 1);
-        reveal_with_fuel(Seq::flatten, 2);
-        let each = Seq::new(
-            ls.len(),
-            |i: int|
-                rs.filter(
-                    |r: Record| super::joined::matches(left, right, pairs, ls[i], r),
-                ).map_values(
-                    |r: Record|
-                        super::joined::paired(left, right, pairs, true, Some(ls[i]), Some(r)),
-                ),
-        );
-        assert(each.len() == 1);
-        assert(each[0] =~= Seq::<Record>::empty());
-        assert(each =~= seq![Seq::<Record>::empty()]);
-        assert(seq![Seq::<Record>::empty()].drop_last() =~= Seq::<Seq<Record>>::empty());
-        assert(seq![Seq::<Record>::empty()].flatten() =~= Seq::<Record>::empty());
-    }
+    lemma_no_inner_row(left, right, pairs, l);
     let alone = super::joined::left_alone(left, right, pairs, ls, rs, false);
-    assert(alone =~= seq![l]) by {
-        reveal_with_fuel(Seq::filter, 2);
-        assert(seq![l].drop_last() =~= Seq::<Record>::empty());
-    }
+    lemma_left_row_alone(left, right, pairs, l);
     assert(super::joined::paired(left, right, pairs, true, Some(l), None) == l);
     assert(alone.map_values(
         |x: Record| super::joined::paired(left, right, pairs, true, Some(x), None),

@@ -251,6 +251,7 @@ impl Kql<'_> {
                 table.plan == was.plan,
                 table.open == was.open,
                 table.order == was.order,
+                table.split == was.split,
                 was.copies.keeps_none() ==> table.copies.keeps_none(),
                 known(table.columns@) == set_columns(known(was.columns@), known(columns@), i as nat),
             decreases columns@.len() - i,

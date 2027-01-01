@@ -49,7 +49,8 @@ python3 scripts/ci/nightly_mutants.py shard-args --plan mutants-plan \
 mapfile -t scope < "${RUNNER_TEMP}/mutants-scope.txt"
 
 # The functions Verus proves are not mutated by the tests' night: the proof is their check,
-# not a test (#4114, #4122), and the plan left them out of its count by the same arguments.
+# not a test (#4114, #4122), and the plan left them out of its count by the same patterns. A
+# shard passes those of its own packages: cargo-mutants compiles 10 MiB of them at most (#5958).
 # The spec-gap night takes exactly those and no others (`--re`), under `$CARGO` of the proof
 # and the tests in turn, called as cargo-mutants itself (the `cargo mutants` subcommand
 # would set `$CARGO` to cargo).
@@ -63,6 +64,7 @@ case "${kind}" in
   *) die "MUTANTS_KIND ${kind} is neither tests nor spec" ;;
 esac
 python3 scripts/ci/nightly_mutants.py exclude-args --diff mutants-plan/mutants.diff \
+  --plan mutants-plan --shard "${SHARD}" \
   ${select[@]+"${select[@]}"} > "${RUNNER_TEMP}/mutants-proved.txt" \
   || die "the proved functions could not be listed"
 mapfile -t proved < "${RUNNER_TEMP}/mutants-proved.txt"

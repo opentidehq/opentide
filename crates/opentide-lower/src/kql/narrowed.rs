@@ -720,6 +720,7 @@ pub(in crate::kql) open spec fn is_narrowed(
     &&& to.open == (from.open && !keep)
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& exists|names: Seq<String>| #[trigger]
         lists(names, of) && is_node(
             to.plan.formal(),

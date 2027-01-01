@@ -139,7 +139,8 @@ pub(super) open spec fn is_element(items: Seq<Value>, gets: bool) -> bool {
 
 /// What a function of arrays needs of an argument that is a field. One that it does not
 /// take as a list goes through no repeated field: the meaning has the list there too,
-/// where the lowering has one value of a copy.
+/// where the lowering has one value of a copy. What `arrays.contains` looks for is that value
+/// in the meaning too, and is left out here all the same.
 pub(super) open spec fn list_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, i: int) -> bool {
     match part.is {
         Kind::Call(call) if takes_list_of(call.name@) => {
@@ -209,7 +210,7 @@ pub(super) proof fn lemma_reads_alike(
                 == read_arg(q, children(part)[i], true, below) && said[i] == told_arg(
                 q,
                 children(part)[i],
-                true,
+                !(name == "arrays.contains"@ && i > 0),
                 below,
             ),
     ensures
@@ -228,6 +229,10 @@ pub(super) proof fn lemma_reads_alike(
             if is_list(q, path) {
                 let items = whole(q, path);
                 assert(takes_list_at(name, i));
+                assert("arrays.contains"@ != "arrays.concat"@) by {
+                    reveal_strlit("arrays.contains");
+                    reveal_strlit("arrays.concat");
+                }
                 if items.len() == 1 {
                     reveal_with_fuel(one, 2);
                     assert(listed(items[0]) =~= items);

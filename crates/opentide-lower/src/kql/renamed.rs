@@ -600,7 +600,7 @@ proof fn lemma_mapped_row(
 }
 
 /// Values that are all there are what they come to.
-proof fn lemma_all_there(vs: Seq<Fate<Value>>, values: Seq<Value>)
+pub(in crate::kql) proof fn lemma_all_there(vs: Seq<Fate<Value>>, values: Seq<Value>)
     requires
         vs.len() == values.len(),
         forall|i: int| 0 <= i < vs.len() ==> #[trigger] vs[i] == Ok::<Value, Stop>(values[i]),
@@ -716,6 +716,7 @@ pub(in crate::kql) open spec fn is_renamed(from: Table, to: Table, of: Pairs) ->
     &&& to.open == from.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& exists|set: Seq<(String, Term)>, drop: Seq<String>|
         #![trigger sets_names(set, of), goes(drop, of)]
         sets_names(set, of) && goes(drop, of) && is_node(

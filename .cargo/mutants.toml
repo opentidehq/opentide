@@ -77,8 +77,8 @@ exclude_globs = [
 ]
 # Proved functions are excluded too, but not here: a function carrying `#[verus_spec]` in a
 # verified crate (xtask/verus.toml) is read from the source and excluded by name, by
-# `scripts/ci/nightly_mutants.py exclude-args` (the nightly's plan and shards pass its
-# `--exclude-re`s), so the list never drifts. Its contract is checked by Verus, which a
+# `scripts/ci/nightly_mutants.py exclude-args` (the nightly's shards pass its
+# `--exclude-re`s, and its plan filters by them), so the list never drifts. Its contract is checked by Verus, which a
 # surviving mutant of its body would only repeat (the unit tests are not its oracle);
 # #4122 makes Verus that oracle. Code inside `verus!` is not mutated either (a macro).
 #
