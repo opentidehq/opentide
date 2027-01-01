@@ -537,6 +537,7 @@ impl Lower<'_> {
                 &&& final(pipe).most == Some(1u32)
                 &&& final(pipe).order == old(pipe).order
                 &&& final(self).text@ == old(self).text@
+                &&& extends(*old(self), *final(self))
                 &&& old(self).aggs is None ==> {
                     &&& final(self).aggs is None
                     &&& final(self).carried == old(self).carried

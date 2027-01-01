@@ -64,6 +64,7 @@ pub(super) open spec fn run_ready(t: Told, run: Run<'_>, of: Pipeline) -> bool {
         of_subquery(t, of),
         run.first,
         of,
+        run.been,
     )
 }
 
@@ -206,7 +207,7 @@ proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
     requires
         ran(run, of),
         run_ready(t, run, of),
-        of.steps@.len() > 0,
+        is_led(of),
         more.t == t,
         run.now.s.named().is_prefix_of(more.named),
     ensures
@@ -222,7 +223,7 @@ proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
     let own = of_subquery(t, of);
     let part = part_of(t, run, of);
     let n = of.steps@.len();
-    assert(all_ready(own, of.steps@, run.been, n) && is_for(own, run.first, of));
+    assert(all_ready(own, of.steps@, run.been, n) && is_for(own, run.first, of, run.been));
     let h = How { t: own, named: run.now.s.named() };
     let wide = How { t: own, named: more.named };
     assert(gives(run.r, h, part.cols, part.series, part.may));

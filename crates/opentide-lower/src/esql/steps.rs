@@ -1153,6 +1153,7 @@ proof fn lemma_leads_first(
         pipe.turns().len() == 0,
         been.len() == 1,
         after.text@ == first.text@,
+        extends(first, after),
         after.aggs is None,
         after.carried == first.carried,
         after.last_cut == first.last_cut,
@@ -1343,6 +1344,8 @@ impl Lower<'_> {
                             assert(events_ok(How { t, named: mid.s.named() }.t));
                         }
                     }
+                    broadcast use {lemma_extends_refl, lemma_extends_trans};
+                    assert(extends(first, mid));
                     lemma_leads_first(
                         first, first_most(begun.most, *of), *of, been, mid, *pipe, *self, bare, placed, eased.formal(),
                     );
