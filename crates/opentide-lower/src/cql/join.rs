@@ -143,22 +143,6 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| plan.filter(not));
     }
 
-    /// `selfJoinFilter()`: the events whose key has, for each clause, an event
-    /// that meets it. A negated one keeps the others.
-    pub(super) fn self_join_filter(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) {
-        if !call.only(&["field", "where", "prefilter"])
-            || !self.keys_filtered(call, flow, at, negated)
-        {
-            self.box_call(call, flow, at);
-        }
-    }
-
     /// `selfJoin()`: the events that `selfJoinFilter()` passes, grouped by the
     /// key with what `collect()` or `selectLast()` gives of the fields.
     pub(super) fn self_join(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {

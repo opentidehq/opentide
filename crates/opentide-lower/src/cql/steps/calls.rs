@@ -24,6 +24,9 @@ mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod self_filtered;
+#[cfg(verus_keep_ghost)]
+mod self_filtered_lemmas;
 mod sums;
 mod tables;
 mod ungrouped;
@@ -747,6 +750,7 @@ impl Lowerer<'_> {
         if !beyond_the_pages(&bound)
             && (self.unmatched_step(&bound, flow, at, written)
                 || self.join_call(&bound, flow, at, Some(written))
+                || self.self_filtered_call(&bound, flow, at, Some(written))
                 || self.negated_entry(&bound, flow, at, written))
         {
             proof! {
@@ -1025,6 +1029,7 @@ impl Lowerer<'_> {
             Family::Join => {
                 if !self.define_step(call, flow, at)
                     && !self.join_call(call, flow, at, None)
+                    && !self.self_filtered_call(call, flow, at, None)
                     && !self.matched_step(call, flow, at)
                     && !self.included_step(call, flow, at)
                 {
