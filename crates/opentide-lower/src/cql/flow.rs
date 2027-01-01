@@ -85,6 +85,8 @@ pub mod flags;
 #[cfg(verus_keep_ghost)]
 pub mod folds;
 #[cfg(verus_keep_ghost)]
+pub mod folds_collect;
+#[cfg(verus_keep_ghost)]
 pub mod folds_count;
 #[cfg(verus_keep_ghost)]
 pub mod folds_distinct;
