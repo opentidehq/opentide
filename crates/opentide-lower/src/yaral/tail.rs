@@ -6,7 +6,7 @@
 //!
 //! Verus: pending #5246
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -567,11 +567,7 @@ impl Lowering<'_, '_> {
         while i < of.len() {
             let e = &of[i];
             let written = self.column_name(e);
-            let path = if grouped {
-                None
-            } else {
-                self.container(e)
-            };
+            let path = if grouped { None } else { self.container(e) };
             let shown = match path {
                 Some((_, path)) => fields::written(&path.steps),
                 None => written.clone(),

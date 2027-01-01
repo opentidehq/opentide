@@ -155,6 +155,13 @@ pub(super) open spec fn listed(of: Seq<&BTreeSet<usize>>, set: BTreeSet<usize>) 
 
 /// Whether every member of one set is of the other.
 // The iterator of a set says that it ends only of a set as the library keeps one.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::while_let_on_iterator,
+        reason = "the invariant reads the iterator"
+    )
+)]
 #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
 #[verus_spec(r =>
     ensures
@@ -586,7 +593,7 @@ impl Lowering<'_, '_> {
     ensures
         sets_kept(needs@) ==> r == needs_both(needs@, one, other),
 )]
-fn needs_each(needs: &Vec<BTreeSet<usize>>, one: usize, other: usize) -> bool {
+fn needs_each(needs: &[BTreeSet<usize>], one: usize, other: usize) -> bool {
     proof! {
         broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
     }
@@ -645,6 +652,10 @@ impl Lowering<'_, '_> {
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The variables that two inputs have by conditions of their own.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus reads no let chains")
+    )]
     #[verus_spec(r =>
         ensures
             well_kept(*self) ==> {
