@@ -1,4 +1,5 @@
-//! The warnings of a proof run (#6103): each printed once, counted by crate, and held to none.
+//! The warnings of a proof run (#6103): counted by crate, and held to none. Each is printed once,
+//! but for the solver's, which are printed as they come.
 //!
 //! `-D warnings` does not do it: it refuses what rustc warns of and lets what Verus's own pass
 //! says go by, and no option refuses the note on a trigger that Verus chose itself. So the driver
@@ -7,8 +8,9 @@
 //! does not know) is shown and not held.
 //!
 //! The solver warns too, of a trigger it can't use and drops (`WARNING: (12,4): 'if' cannot be used
-//! in patterns.`). It names no file, only a line of what Verus sent it. Its place is the module
-//! that Verus named last, in the crate that cargo named last.
+//! in patterns.`). It names no file, only a line of what Verus sent it. So its place is that line,
+//! under the module that Verus named last, in the crate that cargo named last. The module is a hint:
+//! modules are proved side by side, and the definition with the trigger may be another module's.
 //!
 //! [`Reader`] takes the output line by line, says which lines to show, and keeps the places.
 //! [`judge`] holds each crate to none, but for the crates that `xtask/verus.toml`'s `[warnings]`
@@ -94,14 +96,18 @@ impl Reader {
             return show;
         }
         if let Some(name) = compiled(&text) {
-            name.clone_into(&mut self.now.0);
+            self.now = (name.to_owned(), String::new());
         } else if let Some(module) = text.strip_prefix(VERIFYING) {
             let module = module.split([',', ' ']).next().unwrap_or(module);
             module.clone_into(&mut self.now.1);
         } else if let Some((line, column, said)) = solver(&text) {
             let (name, module) = self.now.clone();
             self.places.entry(name).or_default().insert(Place {
-                file: format!("module {module}, in what the solver reads"),
+                file: if module.is_empty() {
+                    "in what the solver reads".to_owned()
+                } else {
+                    format!("near module {module}, in what the solver reads")
+                },
                 line,
                 column,
                 message: format!("the solver drops a trigger: {said}"),
@@ -504,7 +510,7 @@ WARNING: (77206,8): 'if' cannot be used in patterns.
         let (shown, places) = read(text);
         assert_eq!(shown, text);
         let place = |module: &str| Place {
-            file: format!("module {module}, in what the solver reads"),
+            file: format!("near module {module}, in what the solver reads"),
             line: 77206,
             column: 8,
             message: "the solver drops a trigger: 'if' cannot be used in patterns.".to_owned(),
