@@ -17964,5 +17964,95 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "two limit sections make the query a box",
+  "query": "principal.hostname = \"h\"\nlimit: 1\nlimit: 2",
+  "covers": [
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "The page has one `limit` section and does not say which of two counts.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral.limit": {
+     "else": []
+    }
+   }
+  },
+  "ids": [],
+  "quiet": true
+ },
+ {
+  "name": "two dedup sections make the query a box",
+  "query": "principal.hostname = \"h\"\ndedup: principal.ip\ndedup: principal.hostname",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "hand",
+  "source": "The page has one `dedup` section and does not say what two leave.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral.dedup": {
+     "else": []
+    }
+   }
+  },
+  "ids": [],
+  "quiet": true
+ },
+ {
+  "name": "an outcome line in parentheses makes the query a box",
+  "query": "principal.hostname = \"h\"\noutcome: ($n = 1)",
+  "covers": [
+   "section::outcome"
+  ],
+  "says": "hand",
+  "source": "The page's form of a line is `$variable = expression`, with no parentheses around it.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral.outcome": {
+     "else": []
+    }
+   }
+  },
+  "ids": [],
+  "quiet": true
  }
 ]
