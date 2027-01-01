@@ -531,7 +531,11 @@ impl Lowerer<'_> {
         }
         let collected = collected_at(columns.as_slice());
         let scratch = if collected.is_some() {
-            let scratch = self.name("values");
+            let sums = match collected {
+                Some(c) => matches!(&columns[c].of, Function::Sum(..)),
+                None => false,
+            };
+            let scratch = self.name(if sums { "sum" } else { "values" });
             if scratch.is_empty() || named_already(columns.as_slice(), scratch.as_str()) {
                 return false;
             }
@@ -642,12 +646,21 @@ impl Lowerer<'_> {
             let ghost mut gone_g: Seq<String> = Seq::empty();
         }
         if let Some(c) = collected {
-            let Function::Collected(field, separator) = &columns[c].of else {
-                proof! { assert(false); }
-                return false;
+            let (column, value) = match &columns[c].of {
+                Function::Collected(field, separator) => (
+                    stored(field.as_str()),
+                    self.together_term(scratch.as_str(), separator.as_str(), at),
+                ),
+                Function::Sum(_) => (
+                    stored(columns[c].name.as_str()),
+                    self.sum_shown(scratch.as_str(), columns[c].at),
+                ),
+                _ => {
+                    proof! { assert(false); }
+                    return false;
+                }
             };
-            let value = self.together_term(scratch.as_str(), separator.as_str(), at);
-            let set = vec![(stored(field.as_str()), value)];
+            let set = vec![(column, value)];
             proof! { set_g = set@; }
             let input = std::mem::replace(&mut flow.plan, Plan::named(""));
             let mapped = input.map(set);
@@ -708,11 +721,6 @@ impl Lowerer<'_> {
             if let Some(c) = collected {
                 let c = c as int;
                 let column = columns@[c];
-                let (field, separator) = collected_parts(column.of);
-                assert(column.name@ == field) by {
-                    lemma_columns_named(items, columns@);
-                    lemma_latest_names(layout, items, depth, columns@);
-                }
                 assert(grouped_names =~= made_names.update(c, scratch@));
                 assert((fields + grouped_names).no_duplicates()) by {
                     let (a, b) = (fields + grouped_names, fields + made_names);
@@ -732,8 +740,52 @@ impl Lowerer<'_> {
                     }
                 }
                 assert(made_names.contains(made_names[c]));
-                lemma_columns_apart(scratch@, field);
+                lemma_columns_apart(scratch@, made_names[c]);
                 assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+                if column.of is Sum {
+                    let f = match column.of {
+                        Function::Sum(f) => f@,
+                        _ => Seq::empty(),
+                    };
+                    assert(worth_of(column) == Worth::Sum(f));
+                    assert(said[c] == crate::cql::flow::folds_sum::says_sum(f));
+                    assert(grouped_saids[c] == crate::cql::flow::folds_sum::says_summed(f));
+                super::sums::lemma_summed_flows(
+                    node,
+                    placed_g,
+                    mapped_g,
+                    again_g,
+                    dropped_g,
+                    under,
+                    set_g,
+                    gone_g,
+                    plans,
+                    s,
+                    was.said@,
+                    t,
+                    fields,
+                    keyed,
+                    listed,
+                    grouped_names,
+                    grouped_saids,
+                    made_names,
+                    said,
+                    c,
+                    scratch@,
+                    made_names[c],
+                    f,
+                    limited,
+                    _most,
+                    inner,
+                    reading,
+                );
+                } else {
+                let (field, separator) = collected_parts(column.of);
+                assert(column.name@ == field) by {
+                    lemma_columns_named(items, columns@);
+                    lemma_latest_names(layout, items, depth, columns@);
+                }
+                    lemma_columns_apart(scratch@, field);
                 lemma_collected_flows(
                     node,
                     placed_g,
@@ -763,6 +815,7 @@ impl Lowerer<'_> {
                     inner,
                     reading,
                 );
+                }
                 lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
             } else {
                 assert(grouped_names =~= made_names);

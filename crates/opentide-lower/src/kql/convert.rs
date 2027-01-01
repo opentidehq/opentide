@@ -3,6 +3,8 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+use crate::kql::printed::{is_one, is_one_row};
 use opentide_core::duration::decimal_of;
 #[cfg(verus_keep_ghost)]
 use opentide_core::duration::decimal_text;
@@ -406,6 +408,7 @@ fn one_given(term: Term) -> Vec<Given> {
         plainly(term.formal()),
     ensures
         plainly(r.formal()),
+        from == to ==> r == term,
         no_constant(term.formal()) ==> no_constant(r.formal()),
         from == to || (from == Type::Int && to == Type::Long) ==> r == term,
         forall|q: Asked, w: World, at: Scope, may: Comes|
@@ -1835,11 +1838,19 @@ pub(super) fn custom(name: &str) -> Type {
 }
 
 /// A plan of one row without columns: what a `print` has below it.
+#[verus_spec(r =>
+    ensures
+        is_one_row(r),
+)]
 pub(super) fn one_row() -> Plan {
-    Plan::values(
-        vec!["$one".to_owned()],
-        vec![vec![Term::constant(Constant::Int(1))]],
-    )
+    let one = Term::constant(Constant::Int(1));
+    proof_decl! { let ghost term = one; }
+    let (names, rows) = (vec!["$one".to_owned()], vec![vec![one]]);
+    proof! {
+        assert(rows@[0]@ =~= seq![term]);
+        assert(is_one(names@, rows@, term));
+    }
+    Plan::values(names, rows)
 }
 
 /// A pattern without the `(?i)` before it.

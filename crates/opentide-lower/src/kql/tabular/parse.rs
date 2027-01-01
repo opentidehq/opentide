@@ -45,7 +45,7 @@ const fn mark() -> &'static str {
     ensures
         r == forall|a: int, b: int| 0 <= a < b < columns@.len() ==> (#[trigger] columns@[a]).0@ != (#[trigger] columns@[b]).0@,
 )]
-fn are_apart(columns: &[(String, Type)]) -> bool {
+pub(super) fn are_apart(columns: &[(String, Type)]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -100,7 +100,7 @@ fn are_texts(columns: &[(String, Type)]) -> bool {
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts) && n > 0
             ==> tells_column(parts, n - 1, *text, r),
 )]
-fn taken(of: &Written, n: i64, text: &Term) -> Term {
+pub(super) fn taken(of: &Written, n: i64, text: &Term) -> Term {
     let once = text.again();
     proof! { lemma_again(once, *text); }
     let got = crate::kql::parse::group(of, n, once);
@@ -170,7 +170,7 @@ fn texts(of: &Written, text: &Term) -> Vec<(String, Term)> {
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts)
             ==> tests_fit(parts, *text, r),
 )]
-fn tested(of: &Written, text: &Term) -> Predicate {
+pub(super) fn tested(of: &Written, text: &Term) -> Predicate {
     let once = text.again();
     proof! { lemma_again(once, *text); }
     crate::kql::parse::matches(of, once)
@@ -344,7 +344,7 @@ fn shaped(text: Term, shape: &str) -> Predicate {
 }
 
 /// Whether the row of a `parse` has a match.
-fn marked() -> Predicate {
+pub(super) fn marked() -> Predicate {
     Predicate::truth(Term::field(mark(), None))
 }
 
@@ -374,7 +374,7 @@ fn boxed(stage: &Parse, written: &Written, text: &Term, column: Option<&str>) ->
         table.copies.keeps_none() ==> r.copies.keeps_none(),
         r.split == table.split,
 )]
-fn with_columns(
+pub(super) fn with_columns(
     table: Table,
     only: bool,
     fits: Predicate,
@@ -425,7 +425,13 @@ impl Kql<'_> {
     )]
     pub(super) fn parsed(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
         proof_decl! { let ghost (k, from) = (*self, table); }
-        let written = crate::kql::parse::pattern(&of.parts, of.regex, &of.flags);
+        // Kusto refuses flags without `kind=regex`.
+        if of.regex || !crate::exabeam::glyphs::characters(&of.flags).is_empty() {
+            let r = self.parsed_by_regex(table, of, at);
+            proof! { lemma_no_steps(k, from, *self, r, *of); }
+            return r;
+        }
+        let written = crate::kql::parse::pattern(&of.parts);
         #[expect(
             clippy::collapsible_if,
             reason = "Verus has no `let` in a longer condition"
@@ -483,11 +489,10 @@ impl Kql<'_> {
         text: &Term,
         stage: &Parse,
     ) -> (Predicate, Vec<(String, Term)>) {
-        let fits = tested(of, text);
         if are_texts(&of.columns) {
-            (fits, texts(of, text))
+            (tested(of, text), texts(of, text))
         } else {
-            self.typed_columns(of, text, fits, stage)
+            self.typed_columns(of, text, stage)
         }
     }
 
@@ -502,12 +507,8 @@ impl Kql<'_> {
         &self,
         written: &Written,
         text: &Term,
-        fits: Predicate,
         stage: &Parse,
     ) -> (Predicate, Vec<(String, Term)>) {
-        if stage.regex {
-            return self.regex_columns(written, text, fits);
-        }
         let (scanned, columns) = scanning(written, &stage.parts, stage.relaxed);
         let captures: Vec<Term> = (1..)
             .zip(&columns)
@@ -582,41 +583,17 @@ impl Kql<'_> {
         (fits, set)
     }
 
-    /// The columns of `kind=regex`: where a value is not of its type, the row has no match.
-    // unproved(pending #5243): as `typed_columns`
-    #[verus_verify(external_body)]
-    fn regex_columns(
-        &self,
-        written: &Written,
-        text: &Term,
-        fits: Predicate,
-    ) -> (Predicate, Vec<(String, Term)>) {
-        let mut whole = vec![fits];
-        let mut set = Vec::new();
-        for (n, (name, ty)) in (1..).zip(&written.columns) {
-            if *ty == Type::Str {
-                set.push((name.clone(), taken(written, n, text)));
-                continue;
-            }
-            let got = crate::kql::parse::group(written, n, text.again());
-            let value = self.read_as(Term::call("trim", vec![got]), *ty);
-            whole.push(Predicate::present(value.again()));
-            set.push((name.clone(), Term::choose(vec![(marked(), value)], None)));
-        }
-        (Predicate::all(whole), set)
-    }
-
     /// A captured text as a column of a type.
     // unproved(pending #5243): as `typed_columns`
     #[verus_verify(external_body)]
-    fn read_as(&self, got: Term, ty: Type) -> Term {
+    pub(super) fn read_as(&self, got: Term, ty: Type) -> Term {
         convert::converted(self.s.followed(), got, Type::Str, ty)
     }
 
     /// The rows of a `parse` whose pattern nobody can write, or that has a name twice.
     // unproved(pending #5243): a box of a whole stage
     #[verus_verify(external_body)]
-    fn unparsed(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
+    pub(super) fn unparsed(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
         let name = if of.only { "parse-where" } else { "parse" };
         let mut table = self.unlowered(name, at, table, BoxRows::Each);
         for part in &of.parts {
@@ -671,7 +648,7 @@ mod tests {
         assert!(!strict.contains("\"node\":\"filter\"") && only.contains("\"node\":\"filter\""));
     }
 
-    /// What is not plain is a box, and one of the stage's name; `kind=regex` has none.
+    /// What is not plain is a box, and one of the stage's name.
     #[test]
     fn a_value_that_is_not_plain_is_a_box_of_the_row() {
         for (stage, name) in [

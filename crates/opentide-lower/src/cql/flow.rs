@@ -61,6 +61,8 @@ pub mod arrays;
 #[cfg(verus_keep_ghost)]
 pub mod boxes;
 #[cfg(verus_keep_ghost)]
+pub mod boxes_said;
+#[cfg(verus_keep_ghost)]
 pub mod branches;
 #[cfg(verus_keep_ghost)]
 pub mod bridge;
