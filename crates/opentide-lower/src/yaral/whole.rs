@@ -52,7 +52,7 @@ use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::linked::Chained;
 use super::meaning::stages::after::Found;
 use super::meaning::stages::events::{Ctx as Pages, Member};
-use super::meaning::stages::groups::{Group, Span};
+use super::meaning::stages::groups::{Group, Span, window_of};
 use super::page::{rows_fit, same_picked};
 use super::paired::{Link, spine};
 use super::plans::{
@@ -502,6 +502,7 @@ pub(super) proof fn lemma_whole_groups(
         says_plan(whole.mid, p),
         w.env == ctx.base.env,
         !is_by_events(ctx),
+        window_of(ctx.query) is Some ==> window is Some,
     ensures
         are_behind(j, whole.mid, whole.steps),
         are_steps(whole.then, whole.steps, false, whole.tail, whole.counted),
@@ -552,6 +553,9 @@ pub(super) proof fn lemma_whole_groups(
     hide(are_steps);
     hide(are_behind);
     hide(is_whole);
+    assert(window is Some ==> whole.bounds is Some) by {
+        reveal(is_whole);
+    }
     lemma_parts(whole, j, keys, window, outcomes, filters);
     lemma_gathered_groups(
         steps,

@@ -41,6 +41,7 @@ use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::plans::ends_there;
 use super::query::{Read, Rest, Root0, WindowKind, are_sorted, is_read, of_part, read_by};
 use super::shows::terms_of;
+use super::spelled::written_of_path;
 use super::stood::{
     assigns, defined, defines, is_joined, is_line, is_test, line_at, one_each, plain_lines,
 };
@@ -545,6 +546,30 @@ pub(super) open spec fn names_told(query: Query, names: Seq<(String, Option<&Par
             && #[trigger] is_named_by(query.matched@[c].by@[i], v) ==> has_name(names, v)
 }
 
+/// Whether the groups may have a thing that `match` lists under this name: a variable under its
+/// own, a field under its path or under its variable and its path.
+pub(super) open spec fn may_name(part: Part, v: Text) -> bool {
+    match part.is {
+        Kind::Variable(x) => v == x@,
+        Kind::Field(path) => v == written_of_path(path) || v == path.of@ + "."@ + written_of_path(
+            path,
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the one `match` of a query lists variables and fields alone, no two of which may have
+/// one name, as `$h` and `$e.principal.ip`. Of two things of one name the lowering keeps the first.
+pub(super) open spec fn names_apart(query: Query) -> bool {
+    &&& query.matched@.len() == 1
+    &&& forall|i: int|
+        0 <= i < query.matched@[0].by@.len() ==> (
+        #[trigger] query.matched@[0].by@[i]).is is Variable || query.matched@[0].by@[i].is is Field
+    &&& forall|i: int, j: int, v: Text|
+        0 <= i < j < query.matched@[0].by@.len() && #[trigger] may_name(query.matched@[0].by@[i], v)
+            ==> !#[trigger] may_name(query.matched@[0].by@[j], v)
+}
+
 /// Whether a part is a variable of this name.
 pub(super) open spec fn is_named_by(part: Part, v: Text) -> bool {
     part.is matches Kind::Variable(x) && x@ == v
@@ -579,6 +604,8 @@ pub(super) open spec fn names_first(
             ..before
         })
         &&& are_found(after.inputs@, query)
+        &&& before.matched@.len() == 0 && names_apart(query) ==> names.len()
+            == query.matched@[0].by@.len()
         &&& forall|v: Text| #[trigger]
             after.outcomes.has(v) ==> before.outcomes.has(v) || lines_assign(query.outcome@, v)
         &&& forall|k: int, v: Text|
@@ -667,6 +694,7 @@ pub(super) open spec fn is_new(l: Lowering) -> bool {
     &&& l.placeholders.entries().len() == 0
     &&& !l.rows
     &&& forall|v: Text| !#[trigger] l.outcomes.has(v)
+    &&& l.matched@.len() == 0
 }
 
 /// Whether the names of a query are told apart: what a line of `events` assigns is no event
@@ -826,6 +854,11 @@ pub(super) proof fn lemma_starts(
         after.optional == then.optional,
         btree_set_inv(&after.optional),
         after.profile == before.profile,
+        // So the keys of `match` are worth what it lists ([`keys_told`]).
+        keys_covered(then, read.names@),
+        proved_in(then),
+        !then.rows,
+        grows(then, Lowering { rows: false, ..after }),
 {
     hide(are_sorted);
     hide(covered);

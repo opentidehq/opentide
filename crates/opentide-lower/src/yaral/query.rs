@@ -53,8 +53,8 @@ use super::started::{
     all_differ, are_added, are_found, gives_name, groups_first, has_name, has_part, is_found,
     is_named_by, is_sourced, lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found,
     lemma_one_named, lemma_one_sourced, lemma_same_sourced, line_assigns, lines_assign,
-    lines_cross, lines_name, match_names_one, names_first, names_input, names_one, names_told,
-    nothing_later, one_names, parts_name, reads_name, said_by,
+    lines_cross, lines_name, match_names_one, may_name, names_apart, names_first, names_input,
+    names_one, names_told, nothing_later, one_names, parts_name, reads_name, said_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::whole::{
@@ -1174,6 +1174,7 @@ impl Lowering<'_, '_> {
                 0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
             *final(self) == (Lowering { matched: final(self).matched, ..*old(self) }),
             names_told(*parts, r@),
+            old(self).matched@.len() == 0 && names_apart(*parts) ==> r@.len() == parts.matched@[0].by@.len(),
             forall|i: int| 0 <= i < r@.len() ==> has_part(*parts, #[trigger] r@[i]),
             parts.matched@.len() > 0 && parts.matched@[0].by@.len() > 0
                 && parts.matched@[0].by@[0].is is Variable ==> r@.len() > 0,
@@ -1182,13 +1183,18 @@ impl Lowering<'_, '_> {
         not(verus_keep_ghost),
         expect(
             clippy::collapsible_if,
-            clippy::manual_map,
-            reason = "Verus reads no let chains, and follows a match further than a closure"
+            clippy::too_many_lines,
+            reason = "Verus reads no let chains, and most of the lines are the proof"
         )
     )]
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
         let mut fields = Self::match_fields(parts);
         self.matched.append(&mut fields);
+        proof_decl! { let ghost apart = old(self).matched@.len() == 0 && names_apart(*parts); }
+        proof! {
+            assert(old(self).matched@.len() == 0 ==> forall|i: int| 0 <= i < self.matched@.len()
+                ==> has_column_of(#[trigger] self.matched@[i]));
+        }
         let mut out: Vec<(String, Option<&Part>)> = Vec::new();
         let mut c = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1199,6 +1205,9 @@ impl Lowering<'_, '_> {
                 c > 0 && parts.matched@[0].by@.len() > 0 && parts.matched@[0].by@[0].is is Variable
                     ==> out@.len() > 0,
                 c == 0 ==> out@.len() == 0,
+                apart == (old(self).matched@.len() == 0 && names_apart(*parts)),
+                apart ==> forall|i: int| 0 <= i < self.matched@.len() ==> has_column_of(#[trigger] self.matched@[i]),
+                apart && c == 1 ==> out@.len() == parts.matched@[0].by@.len(),
                 forall|n: int, k: int, v: Text|
                     0 <= n < c && 0 <= k < parts.matched@[n].by@.len() && #[trigger] is_named_by(
                         parts.matched@[n].by@[k], v) ==> has_name(out@, v),
@@ -1221,6 +1230,10 @@ impl Lowering<'_, '_> {
                         ==> out@.len() > 0,
                     c == 0 && i > 0 && by@[0].is is Variable ==> out@.len() > 0,
                     i <= by@.len(),
+                    apart == (old(self).matched@.len() == 0 && names_apart(*parts)),
+                    apart ==> forall|i: int| 0 <= i < self.matched@.len() ==> has_column_of(#[trigger] self.matched@[i]),
+                    apart ==> out@.len() == i && forall|k: int| 0 <= k < i ==> may_name(
+                        #[trigger] by@[k], out@[k].0@),
                     forall|n: int, k: int, v: Text|
                         (0 <= n < c && 0 <= k < parts.matched@[n].by@.len() || n == c && 0 <= k < i)
                             && #[trigger] is_named_by(parts.matched@[n].by@[k], v) ==> has_name(out@, v),
@@ -1236,7 +1249,8 @@ impl Lowering<'_, '_> {
                     Kind::Variable(name) => Some((name.clone(), None)),
                     Kind::Field(path) => match self.grouped_by(path) {
                         Some(column) => Some((column.to_owned(), Some(field))),
-                        None => None,
+                        // `match_fields` has every field, so this is of none.
+                        None => Some((written_of(path), Some(field))),
                     },
                     _ => None,
                 };
@@ -1246,6 +1260,15 @@ impl Lowering<'_, '_> {
                         let one = *one;
                         assert(names_part(one, parts.matched@[c as int].by@[i as int]));
                         assert(has_part(*parts, one));
+                        if apart {
+                            assert(may_name(*field, one.0@));
+                            assert forall|k: int| 0 <= k < had.len() implies (#[trigger] had[k]).0@ != one.0@ by {
+                                assert(may_name(by@[k], had[k].0@));
+                                assert(!may_name(by@[i as int], had[k].0@));
+                            }
+                        }
+                    } else if apart {
+                        assert(parts.matched@[0].by@[i as int].is is Variable || parts.matched@[0].by@[i as int].is is Field);
                     }
                 }
                 if let Some(one) = found {
@@ -1271,33 +1294,92 @@ impl Lowering<'_, '_> {
         out
     }
 
-    /// The fields that `match` groups by, each with the column of the groups that has it.
-    // unproved(pending #5246): it walks a `BTreeSet` of pairs in its order, which Verus does not see
-    #[verus_verify(external_body)]
+    /// The fields that `match` groups by, each with the column of the groups that has it: its path,
+    /// after its event variable where `match` has the same path of another one too.
+    #[verus_spec(r =>
+        ensures
+            forall|i: int| 0 <= i < r@.len() ==> has_column_of(#[trigger] r@[i]),
+    )]
     fn match_fields(parts: &Query) -> Vec<Matched> {
-        let mut out = Vec::new();
-        let fields: BTreeSet<(&str, String)> = (parts.matched.iter())
-            .flat_map(|clause| &clause.by)
-            .filter_map(|field| match &field.is {
-                Kind::Field(path) => Some((path.of.as_str(), written_of(path))),
-                _ => None,
-            })
-            .collect();
-        for (of, path) in &fields {
-            let shared = fields.iter().filter(|(_, other)| other == path).count() > 1;
+        let fields = Self::field_paths(parts);
+        let mut out: Vec<Matched> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= fields@.len(),
+                forall|i: int| 0 <= i < out@.len() ==> has_column_of(#[trigger] out@[i]),
+            decreases fields@.len() - n,
+        ))]
+        while n < fields.len() {
+            let (of, path) = &fields[n];
+            let column = if !of.is_empty() && is_shared(&fields, n) {
+                let mut column = of.clone();
+                column.push('.');
+                column.push_str(path.as_str());
+                proof! {
+                    reveal_strlit(".");
+                    assert("."@ =~= seq!['.']);
+                    assert(column@ =~= of@ + "."@ + path@);
+                }
+                column
+            } else {
+                path.clone()
+            };
             out.push(Matched {
-                of: (*of).to_owned(),
+                of: of.clone(),
                 path: path.clone(),
-                column: if shared && !of.is_empty() {
-                    format!("{of}.{path}")
-                } else {
-                    path.clone()
-                },
+                column,
             });
+            n += 1;
         }
         out
     }
+
+    /// The fields that `match` lists, each once: its event variable and its path, in their order.
+    // unproved(pending #5246): it claims nothing; it walks a `BTreeSet` of pairs, which Verus does not see
+    #[verus_verify(external_body)]
+    fn field_paths(parts: &Query) -> Vec<(String, String)> {
+        let fields: BTreeSet<(String, String)> = (parts.matched.iter())
+            .flat_map(|clause| &clause.by)
+            .filter_map(|field| match &field.is {
+                Kind::Field(path) => Some((path.of.clone(), written_of(path))),
+                _ => None,
+            })
+            .collect();
+        fields.into_iter().collect()
+    }
 }
+
+/// Whether another of some fields has the path of this one.
+#[verus_spec(
+    requires
+        at < fields@.len(),
+)]
+fn is_shared(fields: &[(String, String)], at: usize) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= fields@.len(),
+            at < fields@.len(),
+        decreases fields@.len() - n,
+    ))]
+    while n < fields.len() {
+        if n != at && fields[n].1.as_str() == fields[at].1.as_str() {
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
+verus! {
+
+/// Whether the column of a field is its path, or its variable and its path.
+pub(super) open spec fn has_column_of(one: Matched) -> bool {
+    one.column@ == one.path@ || one.column@ == one.of@ + "."@ + one.path@
+}
+
+} // verus!
 
 /// Whether one of some names is this one.
 #[verus_spec(r =>

@@ -1161,7 +1161,7 @@ pub(super) open spec fn zeros_worth(w: World, one: Input, zero: spec_fn(int) -> 
 }
 
 /// A record with columns set that have a name each.
-proof fn lemma_over_named(row: Record, set: Record)
+pub(super) proof fn lemma_over_named(row: Record, set: Record)
     requires
         forall|i: int, k: int|
             0 <= i < k < set.len() ==> (#[trigger] set[i]).0 != (#[trigger] set[k]).0,

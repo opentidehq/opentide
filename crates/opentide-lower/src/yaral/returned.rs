@@ -19,8 +19,10 @@
 //! ([`reads_as`]).
 //!
 //! That lowering reads each variable of `outcome` and of `match` by its own name
-//! (`started::names_read`), so what is said of the columns is said of each of those. Nothing is said
-//! of `window_start`, `window_end` and the column of a field that `match` lists.
+//! (`started::names_read`), so what is said of the columns is said of each of those. The columns
+//! `window_start` and `window_end` are the ends of the window of the row's group
+//! (`found_groups::rows_ended`), where no line of `outcome` has one of those names. Of the column
+//! of a field that `match` lists it is said only that there is one (`started::names_first`).
 //!
 //! [`lemma_returned_events`] is the same of a rule without `match`. One more premise is of what the
 //! plan was made of ([`assembled_ungrouped`]): that the query did not group and that the lowering

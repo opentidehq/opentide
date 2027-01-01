@@ -26,7 +26,7 @@ use opentide_yaral::reading::{Kind, Line, Query};
 use vstd::prelude::*;
 
 use super::entire::{are_groups_in, are_groups_of, are_rows_of, orders};
-use super::found_groups::{are_kept, found_by};
+use super::found_groups::{are_kept, found_by, rows_ended};
 use super::group_row::in_turn;
 use super::grouped::{has_group, lemma_joins_group, lemma_new_group};
 use super::kept_once::{ids_by, is_once, those_met};
@@ -882,7 +882,9 @@ pub(super) open spec fn met_by(
 /// ([`met_by`]) are both: what the plan's columns have, row by row (`rows_fit`, which reads
 /// `Found::asked`), and, as the query shows them (`Found::columns`), what the meaning gives. It is
 /// one list of `found_of`, which makes the two of the same values: a row of a plan with `$n = 7`
-/// where the pages count 5 is none of them.
+/// where the pages count 5 is none of them. With a window in `match`, `window_start` and `window_end`
+/// of each row are the ends of the window of its group (`found_groups::rows_ended`), where no line of
+/// `outcome` has one of those names.
 pub(super) open spec fn rows_allowed(
     l: Lowering,
     ctx: Pages,
@@ -895,6 +897,7 @@ pub(super) open spec fn rows_allowed(
             &&& #[trigger] are_met(ctx, groups, totals)
             &&& rows_fit(l, Ctx::Grouped, w, at, out, met_by(ctx, groups, totals))
             &&& found_gives(ctx, met_by(ctx, groups, totals).map_values(|f: Found| shown(ctx, f)))
+            &&& rows_ended(ctx, out, met_by(ctx, groups, totals), groups, totals)
         }
 }
 
@@ -1008,6 +1011,7 @@ pub(super) proof fn lemma_rows_allowed(
     hide(found_of);
     hide(condition_met);
     hide(rows_fit);
+    hide(rows_ended);
     hide(calls_of);
     hide(is_total);
     let groups = choose|groups: Seq<Group>| #[trigger]
@@ -1035,6 +1039,7 @@ pub(super) proof fn lemma_rows_allowed(
                     |f: Found| condition_met(f.asked, ctx.query.condition@),
                 ),
             )
+            &&& rows_ended(ctx, out, met_by(ctx, groups, totals), groups, totals)
         };
     assert forall|n: int| 0 <= n < groups.len() implies totals_fit(
         ctx,
