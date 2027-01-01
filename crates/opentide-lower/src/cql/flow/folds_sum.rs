@@ -1,7 +1,9 @@
 //! What `sum()` of a field gives: the module casts each value to a real and adds them, the
 //! meaning adds the numbers that the values are.
 use opentide_semantics::aggregate::{sum, total};
-use opentide_semantics::number::{doublings, int_value, nearest, nearest_size, real_value, rounded};
+use opentide_semantics::number::{
+    doublings, int_value, nearest, nearest_size, real_value, rounded,
+};
 use opentide_semantics::value::{Value, key, scaled, two_to};
 use opentide_semantics::words::Half;
 use vstd::prelude::*;
@@ -189,12 +191,7 @@ proof fn lemma_scaled_parts(p: nat, r: int)
     };
     assert(size == power * whole + digits);
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(size, whole, power, digits);
-    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
-        size,
-        two_to(63) as int,
-        0,
-        size,
-    );
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(size, two_to(63) as int, 0, size);
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
         minus,
         two_to(63) as int,
@@ -485,9 +482,8 @@ proof fn lemma_cast_units(xs: Seq<Value>, ms: Seq<Value>)
     ensures
         -2 * magnitude(xs) <= added(ms, |v: Value| units(v)) <= 2 * magnitude(xs),
         (forall|i: int|
-            0 <= i < xs.len() ==> (#[trigger] xs[i] matches Value::Int(n) ==> abs(n) <= two_to(
-                53,
-            ))) ==> added(ms, |v: Value| units(v)) == added(xs, |v: Value| units(v)),
+            0 <= i < xs.len() ==> (#[trigger] xs[i] matches Value::Int(n) ==> abs(n) <= two_to(53)))
+            ==> added(ms, |v: Value| units(v)) == added(xs, |v: Value| units(v)),
     decreases xs.len(),
 {
     let u = |v: Value| units(v);
@@ -540,10 +536,11 @@ proof fn lemma_cast_units(xs: Seq<Value>, ms: Seq<Value>)
             },
         }
         if forall|i: int|
-            0 <= i < xs.len() ==> (#[trigger] xs[i] matches Value::Int(n) ==> abs(n) <= two_to(53)) {
-            assert forall|i: int| 0 <= i < less.len() implies (#[trigger] less[i] matches Value::Int(
-                n,
-            ) ==> abs(n) <= two_to(53)) by {
+            0 <= i < xs.len() ==> (#[trigger] xs[i] matches Value::Int(n) ==> abs(n) <= two_to(
+                53,
+            )) {
+            assert forall|i: int| 0 <= i < less.len() implies (
+            #[trigger] less[i] matches Value::Int(n) ==> abs(n) <= two_to(53)) by {
                 assert(less[i] == xs[i]);
             }
         }
@@ -632,8 +629,8 @@ pub(super) proof fn lemma_cast_total(xs: Seq<Value>, ms: Seq<Value>)
         forall|i: int| 0 <= i < xs.len() ==> held_number(#[trigger] xs[i]),
     ensures
         total(ms) is Real || total(ms) is Missing,
-        exists|x: Value| #[trigger] summed(xs, x) && key(x) == key(total(ms)) && (x is Missing
-            <==> total(ms) is Missing),
+        exists|x: Value| #[trigger]
+            summed(xs, x) && key(x) == key(total(ms)) && (x is Missing <==> total(ms) is Missing),
 {
     assert(two_to(53) == 0x20_0000_0000_0000) by (compute);
     assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
@@ -655,10 +652,8 @@ pub(super) proof fn lemma_cast_total(xs: Seq<Value>, ms: Seq<Value>)
     if exact_sums(xs) {
         let all = lemma_exact_parts(xs);
         assert(exact_limit() == two_to(53));
-        assert forall|i: int|
-            0 <= i < xs.len() implies (#[trigger] xs[i] matches Value::Int(m) ==> abs(m) <= two_to(
-            53,
-        )) by {
+        assert forall|i: int| 0 <= i < xs.len() implies (#[trigger] xs[i] matches Value::Int(m)
+            ==> abs(m) <= two_to(53)) by {
             assert(xs[i] is Int);
         }
         assert(read == all * unit);

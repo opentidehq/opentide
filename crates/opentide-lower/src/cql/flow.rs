@@ -103,9 +103,9 @@ pub mod folds_mean;
 #[cfg(verus_keep_ghost)]
 pub mod folds_noughts;
 #[cfg(verus_keep_ghost)]
-pub mod folds_sum;
-#[cfg(verus_keep_ghost)]
 pub mod folds_row;
+#[cfg(verus_keep_ghost)]
+pub mod folds_sum;
 #[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
