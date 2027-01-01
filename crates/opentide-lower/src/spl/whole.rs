@@ -436,6 +436,9 @@ proof fn lemma_next(
             assert forall|i: int| 0 <= i < n implies #[trigger] told_at(of, i) by {}
         }
         assert(told_at(of, n as int));
+        assert(!(stage.does is Append)) by {
+            reveal(super::staged::told_stage);
+        }
         assert(laid_to(of, n));
         lemma_runs_for(order_at(of, n), from.order, stage);
         lemma_order_more(order_at(of, n), order_kind(from.order), stage);
