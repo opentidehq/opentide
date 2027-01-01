@@ -4,6 +4,9 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use opentide_semantics::env::{Fate, Scope};
+use opentide_semantics::json as formal;
+use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
@@ -19,6 +22,7 @@ use super::meaning::{
 use super::tree::{Argument, Call, Expr, Function, Of, Primary, Says, Set, Sign, Stands};
 use crate::profile::RowsSay;
 use super::types::Type;
+use crate::fill::Given;
 
 verus! {
 
@@ -86,14 +90,6 @@ pub(in crate::kql) open spec fn rows_alike(
         )
 }
 
-/// Whether a row of the profile's own expression gives the same of both. Its
-/// terms are asked at a place with the asking's row, so this is not free: it is
-/// what the profile's expressions would have to show.
-pub(in crate::kql) open spec fn told_alike(a: Asked, b: Asked) -> bool {
-    forall|row: Rowed, args: Seq<Comes>| #[trigger]
-        values::expressed(a, row, args) == values::expressed(b, row, args)
-}
-
 /// Whether `a` and `b` are the same but for the columns that are not in `n`.
 pub(in crate::kql) open spec fn like_for(a: Asked, b: Asked, n: vstd::set::Set<Text>) -> bool {
     &&& a == Asked { row: a.row, columns: a.columns, group: a.group, around: a.around, ..b }
@@ -113,7 +109,6 @@ pub(in crate::kql) open spec fn like_for(a: Asked, b: Asked, n: vstd::set::Set<T
         (None, None) => true,
         _ => false,
     }
-    &&& told_alike(a, b)
 }
 
 proof fn lemma_outside(a: Asked, b: Asked, n: vstd::set::Set<Text>)
@@ -386,7 +381,49 @@ pub(in crate::kql) open spec fn same_world(a: Asked, b: Asked) -> bool {
     &&& a.own == b.own
     &&& a.rows == b.rows
     &&& a.now == b.now
-    &&& told_alike(a, b)
+}
+
+/// A row of the profile's own expression gives the same of both: it reads its arguments alone.
+pub(in crate::kql) proof fn lemma_expressed(a: Asked, b: Asked, row: Rowed, args: Seq<Comes>)
+    requires
+        a.env == b.env,
+        a.own == b.own,
+        a.now == b.now,
+    ensures
+        values::expressed(a, row, args) == values::expressed(b, row, args),
+{
+    let x = values::expressed(a, row, args);
+    let y = values::expressed(b, row, args);
+    assert forall|f: Fate<Value>| #[trigger] x(f) == y(f) by {
+        if x(f) {
+            lemma_told(a, b, row, args, f);
+        }
+        if y(f) {
+            lemma_told(b, a, row, args, f);
+        }
+    }
+    assert(x =~= y);
+}
+
+proof fn lemma_told(a: Asked, b: Asked, row: Rowed, args: Seq<Comes>, f: Fate<Value>)
+    requires
+        a.env == b.env,
+        a.own == b.own,
+        a.now == b.now,
+        values::expressed(a, row, args)(f),
+    ensures
+        values::expressed(b, row, args)(f),
+{
+    let (r, w, at, given, j) = choose|
+        r: Record,
+        w: World,
+        at: Scope,
+        given: Seq<Given>,
+        j: formal::Json,
+    | #[trigger]
+        values::filled_at(a, r, row.template->0, row.absent, args, w, at, given, j)
+            && values::row_outcome(row.test, w, at, j, f);
+    assert(values::filled_at(b, r, row.template->0, row.absent, args, w, at, given, j));
 }
 
 proof fn lemma_by_box(a: Asked, b: Asked, name: Text, args: Seq<Comes>)
@@ -406,7 +443,7 @@ proof fn lemma_by_row(a: Asked, b: Asked, kind: Text, name: Text, args: Seq<Come
 {
     lemma_by_box(a, b, name, args);
     if let Some(row) = row_for(a.rows, kind, name, args.len()) {
-        assert(values::expressed(a, row, args) == values::expressed(b, row, args));
+        lemma_expressed(a, b, row, args);
     }
 }
 
