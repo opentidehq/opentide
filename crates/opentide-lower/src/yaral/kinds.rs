@@ -511,32 +511,132 @@ pub(super) fn pattern_cased(pattern: &str) -> bool {
     false
 }
 
+verus! {
+
+/// Whether a key of a filled row leads to tests it is made of.
+pub(super) open spec fn made_of_tests(key: Seq<char>) -> bool {
+    key == "all"@ || key == "any"@ || key == "not"@ || key == "where"@
+}
+
+/// A filled row with `case` on the tests that take one: in each object that says `case`
+/// is `exact`, `case` stands under that name. What is under `all`, `any`, `not` and
+/// `where`, and each item of a list, has the same done to it; all else stays.
+pub(super) open spec fn with_case(j: formal::Json, case: formal::Json) -> formal::Json
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => formal::Json::Object(
+            Seq::new(
+                of.len(),
+                |i: int|
+                    if 0 <= i < of.len() {
+                        (
+                            of[i].0,
+                            if of[i].0 == "case"@ && get(j, "case"@) == Some(
+                                formal::Json::Str("exact"@),
+                            ) {
+                                case
+                            } else if made_of_tests(of[i].0) {
+                                with_case(of[i].1, case)
+                            } else {
+                                of[i].1
+                            },
+                        )
+                    } else {
+                        (Seq::empty(), formal::Json::Null)
+                    },
+            ),
+        ),
+        formal::Json::List(of) => formal::Json::List(
+            Seq::new(
+                of.len(),
+                |i: int|
+                    if 0 <= i < of.len() {
+                        with_case(of[i], case)
+                    } else {
+                        formal::Json::Null
+                    },
+            ),
+        ),
+        _ => j,
+    }
+}
+
+} // verus!
+
 /// Puts a case on the tests of a filled row that take one: those it is made
 /// of, and not those inside its values. A test that says itself which case it
 /// ignores keeps it.
+#[verus_spec(r =>
+    ensures
+        json(r) == with_case(json(of), json(*case)),
+    decreases json(of),
+)]
 pub(super) fn put_case(of: Json, case: &Json) -> Json {
-    let exact = matches!(under(&of, "case").map(|c| &c.kind), Some(Kind::Str(s)) if s == "exact");
+    proof! { lemma_json(of); }
+    let exact = match under(&of, "case") {
+        Some(c) => match &c.kind {
+            Kind::Str(s) => s.as_str() == "exact",
+            _ => false,
+        },
+        None => false,
+    };
+    proof_decl! { let ghost whole = json(of); }
     let Json { at, kind } = of;
     let kind = match kind {
-        Kind::Object(members) => Kind::Object(
-            members
-                .into_iter()
-                .map(|(key, value)| {
-                    let value = match key.as_str() {
-                        "case" if exact => copy(case),
-                        "all" | "any" | "not" | "where" => put_case(value, case),
-                        _ => value,
-                    };
-                    (key, value)
-                })
-                .collect(),
-        ),
+        Kind::Object(members) => {
+            let mut all: Vec<(String, Json)> = Vec::with_capacity(members.len());
+            proof_decl! { let ghost read = members@; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                invariant
+                    iter.seq() == read,
+                    all@.len() == iter.index(),
+                    whole == formal::Json::Object(members_of(read)),
+                    whole == json(of),
+                    exact == (get(whole, "case"@) == Some(formal::Json::Str("exact"@))),
+                    forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).0@ == read[k].0@
+                        && json(all@[k].1) == with_case(whole, json(*case))->Object_0[k].1,
+            ))]
+            for (key, value) in members {
+                proof! { assert(whole->Object_0[all@.len() as int].1 == json(value)); }
+                let name = key.as_str();
+                let value = if name == "case" && exact {
+                    copy(case)
+                } else if name == "all" || name == "any" || name == "not" || name == "where" {
+                    put_case(value, case)
+                } else {
+                    value
+                };
+                all.push((key, value));
+            }
+            Kind::Object(all)
+        }
         Kind::List(items) => {
-            Kind::List(items.into_iter().map(|item| put_case(item, case)).collect())
+            let mut all: Vec<Json> = Vec::with_capacity(items.len());
+            proof_decl! { let ghost read = items@; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                invariant
+                    iter.seq() == read,
+                    all@.len() == iter.index(),
+                    whole == listed(read),
+                    whole == json(of),
+                    forall|k: int| 0 <= k < all@.len() ==> json(#[trigger] all@[k]) == with_case(json(read[k]), json(*case)),
+            ))]
+            for item in items {
+                proof! { assert(whole->List_0[all@.len() as int] == json(item)); }
+                all.push(put_case(item, case));
+            }
+            Kind::List(all)
         }
         other => other,
     };
-    Json { at, kind }
+    let r = Json { at, kind };
+    proof! {
+        lemma_json(r);
+        assert(json(r) is Object ==> json(r)->Object_0 =~= with_case(whole, json(*case))->Object_0);
+        assert(json(r) is List ==> json(r)->List_0 =~= with_case(whole, json(*case))->List_0);
+    }
+    r
 }
 
 verus! {
