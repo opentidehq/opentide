@@ -339,7 +339,14 @@ proof fn lemma_written_event(g: Ground, query: Text, cols: Layout, text: Text)
 }
 
 /// A flow whose plan can be read may have given some events.
-proof fn lemma_some_events(w: World, at: Scope, j: formal::Json, names: Names, s: Shape, may: May)
+pub(super) proof fn lemma_some_events(
+    w: World,
+    at: Scope,
+    j: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+)
     requires
         flows(j, names, s, may),
         exists|p: means::Plan| #[trigger] says_plan(j, p),
@@ -457,7 +464,7 @@ proof fn lemma_created_flows(
     ensures
         r ==> exists|p: means::Plan| #[trigger] says_plan(plan.formal(), p),
 )]
-fn is_source(plan: &Plan) -> bool {
+pub(super) fn is_source(plan: &Plan) -> bool {
     let Is::Object(members) = &plan.draft().kind else {
         return false;
     };
