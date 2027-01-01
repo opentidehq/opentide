@@ -15,7 +15,12 @@ use opentide_semantics::env::{
     Crumb, Fate, Scope, Site, Stop, Table, Tuple, behind, both, each, each_row, is_order, picked,
     shuffled, taken, taken_if,
 };
+use opentide_semantics::canonical::get;
 use opentide_semantics::equation::group_is;
+use opentide_semantics::form;
+use opentide_semantics::json as formal;
+use opentide_s1ql::hunt::{Set, Window};
+use opentide_s1ql::reading::Part;
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::keys::{
     Group, Groups, KeyedBy, RowKey, as_keys, choices, different_keys, grouped_by, keys_of,
@@ -30,11 +35,31 @@ use opentide_semantics::value::{
 use opentide_semantics::words::{ListKey, MissingKey, OnEmpty, PastGroups};
 use vstd::prelude::*;
 
-use super::flows::plain;
-use super::group_told::{
-    aggs_named, all_groups, always_gives, gave, gave_at, group_holds, has_group, past_most,
-    same_keys,
+use super::super::meaning;
+use crate::form::{Aggregate, From, Term, Value as _};
+use crate::made::nodes::{
+    adds, by_whom, is_node, lemma_count, lemma_group_says, lemma_set, says_aggregate,
 };
+use crate::made::{dressed, each as written, each_pair, lemma_dressed_plan, says_plan, says_term};
+use crate::told::plans::{Names, ground, lemma_node};
+use crate::told::rows::set_on;
+use crate::told::{gives as gives_value_of, worth};
+
+use super::flows::{
+    Hunting, Knows, Ordering, beside, carries, flow_of, found_at, hunted, is_map, is_ours,
+    is_plain, lemma_itself, lemma_map_makes, lemma_placed, lemma_then, lemma_widened_beside, widens,
+    windows_read, made_at, makes, mapped, mapped_by,
+    neat, neat_key, plain, rank_of, reads_written, starts,
+};
+use super::group_told::{
+    aggs_named, aggs_say, all_groups, all_set, always_gives, fit_together, gave, gave_at,
+    group_holds, grouped_at, grouped_so, has_group, has_set, is_computed, is_kept, keys_read,
+    lemma_group_node, node_gave, past_most, same_keys, says_written, sets_values,
+};
+use super::meaning::rows::{set_names, widened};
+use super::meaning::{Flow, Hunted, cell, on};
+use super::order_told::{lemma_cell_over, lemma_map_node, unread, values_set};
+use super::rows_told::{lemma_alike_over, lemma_kept_alike, lemma_same_rank, of_row};
 use crate::told::groups::{
     are_rows, lemma_all_grouped, lemma_members, lemma_order_has, lemma_rows_keys, is_grouped,
     rises,
@@ -1235,6 +1260,918 @@ pub proof fn lemma_group_took(
     assert(gives_table(w, p, at) == Ok::<Table, Stop>(out));
     assert(node_took(w, names, values, aggs, most, rows, reps, subs, out));
     assert(gives_table(w, p, at) matches Ok(got) && got == out);
+}
+
+// ---- The columns set before the node
+/// The part of the query that a term of a column set before a node is the value of.
+pub open spec fn part_of(names: Names, of: Hunting, terms: Seq<Term>, term: Term) -> Part {
+    choose|x: Part| #[trigger]
+        reads_written(x) && (is_kept(names, of, terms, term, x) || is_computed(
+            names,
+            of,
+            terms,
+            term,
+            x,
+        ))
+}
+
+/// What that part is worth on a row.
+pub open spec fn set_value(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    term: Term,
+    w: World,
+    found: Seq<Value>,
+    row: Record,
+) -> Value {
+    let x = part_of(names, of, terms, term);
+    let q = on(hunted(ground(w), of), row, found);
+    if is_kept(names, of, terms, term, x) {
+        meaning::kept(q, x)
+    } else {
+        meaning::value(q, x)
+    }
+}
+
+/// The row with the columns set beside it.
+pub open spec fn row_set(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    set: Seq<(String, Term)>,
+    w: World,
+    found: Seq<Value>,
+    row: Record,
+) -> Record {
+    over(
+        row,
+        values_set(
+            set,
+            Seq::new(
+                set.len(),
+                |i: int| set_value(names, of, terms, set[i].1, w, found, row),
+            ),
+        ),
+    )
+}
+
+/// A name that starts with `$value` is one of the lowering's own.
+proof fn lemma_value_name(name: Text)
+    requires
+        starts(name, "$value"@),
+    ensures
+        is_ours(name),
+        name.len() > 0,
+        name[0] == '$',
+        !starts(name, "$keep"@),
+{
+    reveal_strlit("$value");
+    reveal_strlit("$time");
+    reveal_strlit("$table");
+    reveal_strlit("$agg");
+    reveal_strlit("$keep");
+    assert(name.take(6)[0] == name[0] && name.take(6)[1] == name[1]);
+    assert(name[0] == '$' && name[1] == 'v');
+    assert("$time"@[1] == 't' && "$table"@[1] == 't' && "$agg"@[1] == 'a' && "$keep"@[1] == 'k');
+    if starts(name, "$table"@) {
+        assert(name.take(6)[1] == "$table"@[1]);
+    }
+    if starts(name, "$agg"@) {
+        assert(name.take(4)[1] == name[1]);
+    }
+    if starts(name, "$keep"@) {
+        assert(name.take(5)[1] == name[1]);
+    }
+}
+
+/// Columns under `$value` names leave what a row stands by.
+proof fn lemma_values_rank(s: Hunted, k: Knows, row: Record, set: Record)
+    requires
+        neat(k),
+        forall|i: int| 0 <= i < set.len() ==> starts((#[trigger] set[i]).0, "$value"@),
+        forall|i: int| 0 <= i < set.len() ==> !(#[trigger] set[i]).0.contains('.'),
+    ensures
+        rank_of(s, k, over(row, set)) == rank_of(s, k, row),
+{
+    assert forall|name: Text| (is_plain(name) || (is_ours(name) && !name.contains('.') && !starts(
+        name,
+        "$value"@,
+    ))) implies #[trigger] unread(set, name) by {
+        assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).0 != name && forall|
+            at: int,
+        |
+            0 <= at < name.len() && name[at] == '.' ==> set[i].0 != #[trigger] name.take(at) by {
+            lemma_value_name(set[i].0);
+            if !is_plain(name) {
+                assert forall|at: int| 0 <= at < name.len() implies name[at] != '.' by {
+                    if name[at] == '.' {
+                        assert(name.contains('.'));
+                    }
+                }
+            } else {
+                assert forall|at: int| 0 <= at < name.len() && name[at] == '.' implies set[i].0
+                    != #[trigger] name.take(at) by {
+                    if at > 0 {
+                        assert(name.take(at)[0] == name[0]);
+                    }
+                }
+            }
+        }
+    }
+    if let Ordering::By(keys) = k.keys {
+        assert forall|i: int| 0 <= i < keys.len() implies cell(
+            over(row, set),
+            (#[trigger] keys[i]).0,
+        ) == cell(row, keys[i].0) by {
+            assert(neat_key(keys[i].0, i));
+            lemma_cell_over(row, set, keys[i].0);
+        }
+    }
+    if let Ordering::Grouped(keys) = k.keys {
+        assert forall|i: int| 0 <= i < keys.len() implies cell(
+            over(row, set),
+            (#[trigger] keys[i]).0,
+        ) == cell(row, keys[i].0) by {
+            assert(is_plain(keys[i].0));
+            lemma_cell_over(row, set, keys[i].0);
+        }
+    }
+    lemma_same_rank(s, k, over(row, set), row);
+}
+
+/// What the `map` of the columns set before a node makes of a table.
+pub open spec fn set_step(of: Hunting, k: Knows, set: Seq<(String, Term)>) -> spec_fn(
+    World,
+    Seq<Value>,
+    Table,
+    Table,
+) -> bool {
+    |w: World, found: Seq<Value>, rows: Table, out: Table|
+        beside(hunted(ground(w), of), k, k, rows, out) && all_set(w, set, out)
+}
+
+/// A term of a column set before a node is worth its value at a place.
+proof fn lemma_set_value(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    term: Term,
+    w: World,
+    here: Scope,
+    found: Seq<Value>,
+)
+    requires
+        says_written(names, of, terms, term),
+        carries(w, names),
+        plain(here),
+        found_at(w, terms, found),
+    ensures
+        worth(w, term, here, set_value(names, of, terms, term, w, found, here.row)),
+        reads_written(part_of(names, of, terms, term)),
+{
+    hide(meaning::kept);
+    hide(meaning::value);
+    hide(reads_written);
+    let x = part_of(names, of, terms, term);
+    assert(reads_written(x) && (is_kept(names, of, terms, term, x) || is_computed(
+        names,
+        of,
+        terms,
+        term,
+        x,
+    )));
+    let s = hunted(ground(w), of);
+    if is_kept(names, of, terms, term, x) {
+        assert(worth(w, term, here, meaning::kept(on(s, here.row, found), x)));
+    } else {
+        assert(worth(w, term, here, meaning::value(on(s, here.row, found), x)));
+    }
+}
+
+/// The value is the same of a row that has columns of the lowering's own beside.
+proof fn lemma_set_value_alike(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    term: Term,
+    w: World,
+    found: Seq<Value>,
+    row: Record,
+    added: Record,
+)
+    requires
+        reads_written(part_of(names, of, terms, term)),
+        forall|j: int| 0 <= j < added.len() ==> is_ours((#[trigger] added[j]).0),
+    ensures
+        set_value(names, of, terms, term, w, found, over(row, added)) == set_value(
+            names,
+            of,
+            terms,
+            term,
+            w,
+            found,
+            row,
+        ),
+{
+    hide(meaning::kept);
+    hide(reads_written);
+    let x = part_of(names, of, terms, term);
+    let q = on(hunted(ground(w), of), row, found);
+    lemma_alike_over(row, added);
+    lemma_kept_alike(q, over(row, added), x);
+    assert(of_row(q, over(row, added)) == on(hunted(ground(w), of), over(row, added), found));
+}
+
+/// One row of that `map`: the columns are beside, each is what its term is worth on the row itself,
+/// and the row stands by what it did.
+#[verifier::spinoff_prover]
+proof fn lemma_row_set(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    set: Seq<(String, Term)>,
+    w: World,
+    found: Seq<Value>,
+    row: Record,
+)
+    requires
+        neat(k),
+        sets_values(names, of, terms, set),
+        carries(w, names),
+        found_at(w, terms, found),
+    ensures
+        ({
+            let new = row_set(names, of, terms, set, w, found, row);
+            &&& has_set(w, set, new)
+            &&& rank_of(hunted(ground(w), of), k, new) == rank_of(hunted(ground(w), of), k, row)
+            &&& forall|name: Text| !is_ours(name) ==> #[trigger] value_at(new, name) == value_at(
+                row,
+                name,
+            )
+        }),
+{
+    hide(set_value);
+    hide(says_written);
+    hide(reads_written);
+    hide(found_at);
+    hide(carries);
+    let s = hunted(ground(w), of);
+    let values = Seq::new(set.len(), |i: int| set_value(names, of, terms, set[i].1, w, found, row));
+    let added = values_set(set, values);
+    let new = over(row, added);
+    assert forall|j: int| 0 <= j < added.len() implies is_ours((#[trigger] added[j]).0) && starts(
+        added[j].0,
+        "$value"@,
+    ) && !added[j].0.contains('.') by {
+        assert(starts(set[j].0@, "$value"@) && !set[j].0@.contains('.'));
+        lemma_value_name(set[j].0@);
+    }
+    lemma_values_rank(s, k, row, added);
+    assert forall|name: Text| !is_ours(name) implies #[trigger] value_at(new, name) == value_at(
+        row,
+        name,
+    ) by {
+        lemma_over(row, added, name);
+        lemma_listed(added, name);
+        if holds(added, name) {
+            let j = choose|j: int| 0 <= j < added.len() && (#[trigger] added[j]).0 == name;
+            assert(is_ours(added[j].0));
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < added.len() implies (#[trigger] added[i]).0 != (
+    #[trigger] added[j]).0 by {
+        assert(set[i].0@ != set[j].0@);
+    }
+    lemma_named(added);
+    assert forall|i: int, here: Scope|
+        #![trigger worth(w, set[i].1, here, value_at(new, set[i].0@))]
+        0 <= i < set.len() && plain(here) && here.row == new implies worth(
+        w,
+        set[i].1,
+        here,
+        value_at(new, set[i].0@),
+    ) by {
+        assert(added[i].0 == set[i].0@);
+        lemma_listed(added, set[i].0@);
+        lemma_over(row, added, set[i].0@);
+        assert(value_at(new, set[i].0@) == values[i]);
+        assert(says_written(names, of, terms, set[i].1));
+        lemma_set_value(names, of, terms, set[i].1, w, here, found);
+        lemma_set_value_alike(names, of, terms, set[i].1, w, found, row, added);
+    }
+}
+
+/// The `map` that sets them is read as one.
+#[verifier::spinoff_prover]
+proof fn lemma_values_map(
+    bare: formal::Json,
+    from: formal::Json,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    set: Seq<(String, Term)>,
+)
+    requires
+        sets_values(names, of, terms, set),
+        is_node(bare, "map"@, seq![("input"@, from), ("set"@, each_pair(set))]),
+    ensures
+        makes(
+            bare,
+            from,
+            names,
+            terms,
+            mapped_by(
+                |w: World, found: Seq<Value>, row: Record|
+                    row_set(names, of, terms, set, w, found, row),
+            ),
+        ),
+{
+    hide(set_value);
+    hide(says_written);
+    hide(reads_written);
+    let values = |w: World, found: Seq<Value>, row: Record|
+        Seq::new(set.len(), |i: int| set_value(names, of, terms, set[i].1, w, found, row));
+    let made = |w: World, found: Seq<Value>, row: Record|
+        row_set(names, of, terms, set, w, found, row);
+    assert forall|p: means::Plan| #[trigger] says_plan(bare, p) implies is_map(
+        p,
+        from,
+        names,
+        terms,
+        values,
+        made,
+    ) by {
+        lemma_map_node(bare, from, set, p);
+        let sets = p->Map_set;
+        assert forall|w: World, here: Scope, found: Seq<Value>, i: int|
+            carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= i
+                < sets.len() implies #[trigger] gives_value_of(
+            w,
+            sets[i].1,
+            here,
+            values(w, found, here.row)[i],
+        ) by {
+            assert(says_written(names, of, terms, set[i].1));
+            lemma_set_value(names, of, terms, set[i].1, w, here, found);
+            assert(says_term(set[i].1.formal(), sets[i].1));
+        }
+        assert forall|w: World, found: Seq<Value>, row: Record| #[trigger]
+            made(w, found, row) == set_on(
+                row,
+                sets,
+                p->Map_keep,
+                p->Map_drop,
+                values(w, found, row),
+            ) by {
+            crate::s1ql::powerquery::order_told::lemma_stays(row, p->Map_drop);
+            assert(Seq::new(sets.len(), |i: int| (sets[i].0, values(w, found, row)[i]))
+                =~= values_set(set, values(w, found, row)));
+        }
+    }
+    lemma_map_makes(bare, from, names, terms, values, made);
+}
+
+/// The rows of that `map` are the table's with the columns beside.
+#[verifier::spinoff_prover]
+proof fn lemma_values_rows(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    set: Seq<(String, Term)>,
+    w: World,
+    found: Seq<Value>,
+    rows: Table,
+    out: Table,
+)
+    requires
+        neat(k),
+        sets_values(names, of, terms, set),
+        carries(w, names),
+        found_at(w, terms, found),
+        out == mapped(rows, |row: Record| row_set(names, of, terms, set, w, found, row)),
+    ensures
+        beside(hunted(ground(w), of), k, k, rows, out),
+        all_set(w, set, out),
+{
+    hide(row_set);
+    hide(has_set);
+    hide(sets_values);
+    hide(found_at);
+    hide(carries);
+    hide(neat);
+    hide(rank_of);
+    let s = hunted(ground(w), of);
+    let (a, b) = (flow_of(s, k, rows), flow_of(s, k, out));
+    assert forall|i: int| 0 <= i < out.len() implies (#[trigger] b.rows[i]).rank == a.rows[i].rank
+        by {
+        lemma_row_set(names, of, terms, k, set, w, found, rows[i].row);
+    }
+    assert forall|i: int| 0 <= i < out.len() implies has_set(w, set, (#[trigger] out[i]).row) by {
+        lemma_row_set(names, of, terms, k, set, w, found, rows[i].row);
+    }
+    assert forall|i: int, name: Text|
+        0 <= i < out.len() && !is_ours(name) implies #[trigger] value_at(out[i].row, name)
+        == value_at(rows[i].row, name) by {
+        lemma_row_set(names, of, terms, k, set, w, found, rows[i].row);
+    }
+    assert(b == (Flow { rows: b.rows, ..a }));
+}
+
+/// The columns that a command sets before a node are beside those of the table, and each row has
+/// what their terms are worth on it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_values_set(
+    r: formal::Json,
+    from: formal::Json,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    set: Seq<(String, Term)>,
+)
+    requires
+        neat(k),
+        sets_values(names, of, terms, set),
+        set.len() == 0 ==> r == from,
+        set.len() > 0 ==> exists|bare: formal::Json| #[trigger]
+            dressed(r, bare) && is_node(
+                bare,
+                "map"@,
+                seq![("input"@, from), ("set"@, each_pair(set))],
+            ),
+    ensures
+        makes(r, from, names, terms, set_step(of, k, set)),
+{
+    hide(row_set);
+    hide(has_set);
+    hide(sets_values);
+    hide(neat);
+    hide(beside);
+    let does = set_step(of, k, set);
+    if set.len() == 0 {
+        assert forall|w: World, found: Seq<Value>, rows: Table| #[trigger]
+            does(w, found, rows, rows) by {
+            reveal(beside);
+            reveal(has_set);
+        }
+        lemma_itself(from, names, terms, does);
+        return ;
+    }
+    let bare = choose|bare: formal::Json| #[trigger]
+        dressed(r, bare) && is_node(bare, "map"@, seq![("input"@, from), ("set"@, each_pair(set))]);
+    let made = |w: World, found: Seq<Value>, row: Record|
+        row_set(names, of, terms, set, w, found, row);
+    lemma_values_map(bare, from, names, of, terms, set);
+    lemma_placed(r, bare, from, names, terms, mapped_by(made));
+    reveal(makes);
+    assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
+        carries(w, names) && plain(at) && says_plan(r, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, does) by {
+        assert(made_at(w, p, at, from, found, mapped_by(made)));
+        let (q, here) = choose|q: means::Plan, here: Scope| #[trigger]
+            says_plan(from, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(
+                rows,
+            ) ==> (gives_table(w, p, at) matches Ok(out) && mapped_by(made)(w, found, rows, out)));
+        if let Ok(rows) = gives_table(w, q, here) {
+            let out = gives_table(w, p, at)->Ok_0;
+            assert(out == mapped(
+                rows,
+                |row: Record| row_set(names, of, terms, set, w, found, row),
+            ));
+            lemma_values_rows(names, of, terms, k, set, w, found, rows, out);
+            assert(does(w, found, rows, out));
+        }
+        assert(says_plan(from, q) && gives_table(w, q, here) == gives_table(w, q, here));
+    }
+}
+
+// ---- The node as it is written
+/// The members of a `group` of these keys and aggregates, before its limit.
+pub open spec fn group_members(
+    from: formal::Json,
+    keys: Seq<(String, Term)>,
+    aggs: Seq<Aggregate>,
+) -> Seq<(Text, formal::Json)> {
+    if keys.len() == 0 {
+        seq![
+            ("input"@, from),
+            ("keys"@, each_pair(keys)),
+            ("aggs"@, written(aggs)),
+            ("on_empty"@, OnEmpty::None.formal()),
+        ]
+    } else {
+        seq![
+            ("input"@, from),
+            ("keys"@, each_pair(keys)),
+            ("missing_key"@, MissingKey::Same.formal()),
+            ("list_key"@, ListKey::Whole.formal()),
+            ("aggs"@, written(aggs)),
+        ]
+    }
+}
+
+/// Whether a plan is the `group` that the lowering writes of these.
+pub open spec fn is_grouping(
+    p: means::Plan,
+    from: formal::Json,
+    keys: Seq<(String, Term)>,
+    aggs: Seq<Aggregate>,
+    most: Option<u32>,
+) -> bool {
+    p matches means::Plan::Group { input, names, keys: of, aggs: ms, max_groups, past, on_empty }
+        && {
+        &&& says_plan(from, *input)
+        &&& names.len() == keys.len()
+        &&& of.terms.len() == keys.len()
+        &&& forall|k: int|
+            0 <= k < keys.len() ==> #[trigger] names[k] == keys[k].0@
+        &&& forall|k: int|
+            0 <= k < keys.len() ==> says_term(keys[k].1.formal(), #[trigger] of.terms[k])
+        &&& aggs_say(aggs, ms)
+        &&& keys.len() > 0 ==> of.missing == Some(means::Choice::Set(MissingKey::Same)) && of.list
+            == means::Choice::Set(ListKey::Whole)
+        &&& max_groups == match most {
+            Some(n) => Some(means::Choice::Set(n as nat)),
+            None => None,
+        }
+        &&& most is Some ==> past == Some(means::Choice::Set(PastGroups::Partial))
+        &&& on_empty matches Some(c) ==> c == means::Choice::Set(OnEmpty::None)
+    }
+}
+
+/// The words of a `group` differ.
+proof fn lemma_words()
+    ensures
+        ({
+            let all = seq![
+                "node"@,
+                "input"@,
+                "keys"@,
+                "aggs"@,
+                "on_empty"@,
+                "missing_key"@,
+                "list_key"@,
+                "max_groups"@,
+                "past"@,
+            ];
+            forall|i: int, j: int| 0 <= i < j < all.len() ==> #[trigger] all[i] != #[trigger] all[j]
+        }),
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("keys");
+    reveal_strlit("aggs");
+    reveal_strlit("on_empty");
+    reveal_strlit("missing_key");
+    reveal_strlit("list_key");
+    reveal_strlit("max_groups");
+    reveal_strlit("past");
+    assert("node"@[0] == 'n' && "keys"@[0] == 'k' && "aggs"@[0] == 'a' && "past"@[0] == 'p');
+}
+
+/// What the lowering writes is read as that `group`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_grouping(
+    plain_node: formal::Json,
+    bare: formal::Json,
+    from: formal::Json,
+    keys: Seq<(String, Term)>,
+    aggs: Seq<Aggregate>,
+    most: Option<u32>,
+    p: means::Plan,
+)
+    requires
+        is_node(plain_node, "group"@, group_members(from, keys, aggs)),
+        most matches Some(n) ==> adds(
+            plain_node,
+            bare,
+            seq![
+                ("max_groups"@, by_whom(n.formal(), From::Default)),
+                ("past"@, PastGroups::Partial.formal()),
+            ],
+        ),
+        most is None ==> bare == plain_node,
+        says_plan(bare, p),
+    ensures
+        is_grouping(p, from, keys, aggs, most),
+{
+    lemma_words();
+    let first = group_members(from, keys, aggs);
+    let limits = match most {
+        Some(n) => seq![
+            ("max_groups"@, by_whom(n.formal(), From::Default)),
+            ("past"@, PastGroups::Partial.formal()),
+        ],
+        None => Seq::empty(),
+    };
+    let members = first + limits;
+    assert(members =~= first || most is Some);
+    assert(is_node(bare, "group"@, members));
+    assert forall|i: int| 0 <= i < members.len() implies (#[trigger] members[i]).0 != "node"@ by {}
+    lemma_node(bare, "group"@, members);
+    assert forall|i: int| 0 <= i < members.len() implies get(bare, (#[trigger] members[i]).0)
+        == Some(members[i].1) by {
+        assert forall|n: int| i < n < members.len() implies (#[trigger] members[n]).0
+            != members[i].0 by {}
+    }
+    let at = first.len() as int;
+    assert(get(bare, "input"@) == Some(from)) by {
+        assert(members[0].0 == "input"@);
+    }
+    assert(get(bare, "keys"@) == Some(each_pair(keys))) by {
+        assert(members[1].0 == "keys"@);
+    }
+    assert(get(bare, "aggs"@) == Some(written(aggs))) by {
+        assert(members[if keys.len() == 0 {
+            2int
+        } else {
+            4int
+        }].0 == "aggs"@);
+    }
+    lemma_group_says(bare, p);
+    let names = p->Group_names;
+    let of = p->Group_keys;
+    let ms = p->Group_aggs;
+    let all = each_pair(keys)->List_0;
+    let pairs = names.zip_with(of.terms);
+    assert(all.len() == pairs.len());
+    assert forall|k: int| 0 <= k < keys.len() implies #[trigger] names[k] == keys[k].0@ by {
+        assert(all[k] == crate::made::pair(keys[k]));
+        assert(pairs[k] == (names[k], of.terms[k]));
+        assert(all[k]->List_0[0] == formal::Json::Str(names[k]));
+    }
+    assert forall|k: int| 0 <= k < keys.len() implies says_term(
+        keys[k].1.formal(),
+        #[trigger] of.terms[k],
+    ) by {
+        assert(all[k] == crate::made::pair(keys[k]));
+        assert(pairs[k] == (names[k], of.terms[k]));
+        assert(all[k]->List_0[1] == keys[k].1.formal());
+    }
+    assert(aggs_say(aggs, ms)) by {
+        let list = written(aggs)->List_0;
+        assert forall|i: int| 0 <= i < ms.len() implies says_aggregate(
+            (#[trigger] aggs[i]).formal(),
+            ms[i],
+        ) by {
+            assert(list[i] == aggs[i].formal());
+        }
+    }
+    if keys.len() > 0 {
+        assert(get(bare, "missing_key"@) == Some(MissingKey::Same.formal())) by {
+            assert(members[2].0 == "missing_key"@);
+        }
+        assert(get(bare, "list_key"@) == Some(ListKey::Whole.formal())) by {
+            assert(members[3].0 == "list_key"@);
+        }
+        assert(get(bare, "on_empty"@) is None);
+        lemma_set::<MissingKey>(MissingKey::Same, of.missing->0);
+        lemma_set::<ListKey>(ListKey::Whole, of.list);
+    } else {
+        assert(get(bare, "on_empty"@) == Some(OnEmpty::None.formal())) by {
+            assert(members[3].0 == "on_empty"@);
+        }
+        lemma_set::<OnEmpty>(OnEmpty::None, p->Group_on_empty->0);
+    }
+    if let Some(n) = most {
+        assert(get(bare, "max_groups"@) == Some(by_whom(n.formal(), From::Default))) by {
+            assert(members[at].0 == "max_groups"@);
+        }
+        assert(get(bare, "past"@) == Some(PastGroups::Partial.formal())) by {
+            assert(members[at + 1].0 == "past"@);
+        }
+        lemma_count(n, p->Group_max_groups->0);
+        assert(form::count(by_whom(n.formal(), From::Default)) == Some(p->Group_max_groups->0));
+        lemma_set::<PastGroups>(PastGroups::Partial, p->Group_past->0);
+    } else {
+        assert(get(bare, "max_groups"@) is None);
+    }
+}
+
+// ---- The plan up to the node
+/// The columns that a command sets, and the table that they are set in.
+pub open spec fn before_node(
+    of: Hunting,
+    windows: Seq<Window>,
+    k0: Knows,
+    k: Knows,
+    set: Seq<(String, Term)>,
+) -> spec_fn(World, Seq<Value>, Table, Table) -> bool {
+    |w: World, found: Seq<Value>, rows: Table, mid: Table|
+        {
+            let s = hunted(ground(w), of);
+            &&& widened(s, windows, found, flow_of(s, k0, rows), flow_of(s, k, mid))
+            &&& all_set(w, set, mid)
+        }
+}
+
+/// The windows of a command, and then the columns that it sets before a node.
+pub proof fn lemma_before_node(
+    mid: formal::Json,
+    wide: formal::Json,
+    from: formal::Json,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    windows: Seq<Window>,
+    k0: Knows,
+    k: Knows,
+    set: Seq<(String, Term)>,
+)
+    requires
+        makes(wide, from, names, terms, widens(of, windows, k0, k)),
+        windows_read(windows),
+        neat(k),
+        sets_values(names, of, terms, set),
+        set.len() == 0 ==> mid == wide,
+        set.len() > 0 ==> exists|bare: formal::Json| #[trigger]
+            dressed(mid, bare) && is_node(
+                bare,
+                "map"@,
+                seq![("input"@, wide), ("set"@, each_pair(set))],
+            ),
+    ensures
+        makes(mid, from, names, terms, before_node(of, windows, k0, k, set)),
+{
+    lemma_values_set(mid, wide, names, of, terms, k, set);
+    let (first, then, both) = (
+        widens(of, windows, k0, k),
+        set_step(of, k, set),
+        before_node(of, windows, k0, k, set),
+    );
+    assert forall|i: int| 0 <= i < windows.len() implies !is_ours(
+        (#[trigger] windows[i]).column@,
+    ) by {
+        assert(starts(windows[i].column@, "$table"@));
+    }
+    assert forall|w: World, found: Seq<Value>, rows: Table, some: Table, out: Table|
+        carries(w, names) && #[trigger] first(w, found, rows, some) && #[trigger] then(
+            w,
+            found,
+            some,
+            out,
+        ) implies both(w, found, rows, out) by {
+        let s = hunted(ground(w), of);
+        lemma_widened_beside(s, windows, found, k0, k, k, rows, some, out);
+    }
+    lemma_then(mid, wide, from, names, terms, first, then, both);
+}
+
+/// A `group` after the columns that it reads is [`grouped_so`].
+#[verifier::spinoff_prover]
+pub proof fn lemma_grouped_plan(
+    r: formal::Json,
+    plain_node: formal::Json,
+    bare: formal::Json,
+    mid: formal::Json,
+    from: formal::Json,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    windows: Seq<Window>,
+    by: Seq<Set>,
+    k0: Knows,
+    k: Knows,
+    keys: Seq<(String, Term)>,
+    set: Seq<(String, Term)>,
+    aggs: Seq<Aggregate>,
+    most: Option<u32>,
+)
+    requires
+        makes(mid, from, names, terms, before_node(of, windows, k0, k, set)),
+        dressed(r, bare),
+        is_node(plain_node, "group"@, group_members(mid, keys, aggs)),
+        most matches Some(n) ==> n > 1 && adds(
+            plain_node,
+            bare,
+            seq![
+                ("max_groups"@, by_whom(n.formal(), From::Default)),
+                ("past"@, PastGroups::Partial.formal()),
+            ],
+        ),
+        most is None ==> bare == plain_node,
+        keys.len() == by.len(),
+        forall|b: int| 0 <= b < by.len() ==> (#[trigger] keys[b]).0@ == by[b].name@,
+        forall|b: int, w: World, here: Scope, found: Seq<Value>|
+            0 <= b < by.len() && carries(w, names) && plain(here) && #[trigger] found_at(
+                w,
+                terms,
+                found,
+            ) ==> #[trigger] worth(
+                w,
+                keys[b].1,
+                here,
+                meaning::kept(on(hunted(ground(w), of), here.row, found), by[b].value),
+            ),
+        fit_together(names, terms, by, set, aggs),
+    ensures
+        makes(
+            r,
+            from,
+            names,
+            terms,
+            grouped_so(
+                of,
+                windows,
+                by,
+                k0,
+                k,
+                set,
+                aggs,
+                match most {
+                    Some(n) => Some(n as nat),
+                    None => None,
+                },
+            ),
+        ),
+{
+    let first = before_node(of, windows, k0, k, set);
+    let limit = match most {
+        Some(n) => Some(n as nat),
+        None => None::<nat>,
+    };
+    let does = grouped_so(of, windows, by, k0, k, set, aggs, limit);
+    reveal(makes);
+    assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
+        carries(w, names) && plain(at) && says_plan(r, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, does) by {
+        lemma_dressed_plan(r, bare, p);
+        lemma_grouping(plain_node, bare, mid, keys, aggs, most, p);
+        let input = *p->Group_input;
+        let below = at.part(0);
+        assert(plain(below));
+        assert(made_at(w, input, below, from, found, first));
+        let (q, here) = choose|q: means::Plan, here: Scope| #[trigger]
+            says_plan(from, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(
+                rows,
+            ) ==> (gives_table(w, input, below) matches Ok(out) && first(w, found, rows, out)));
+        if let Ok(rows) = gives_table(w, q, here) {
+            let table = gives_table(w, input, below)->Ok_0;
+            assert(first(w, found, rows, table));
+            let s = hunted(ground(w), of);
+            let ms = p->Group_aggs;
+            let keyed_by = p->Group_keys;
+            let columns = p->Group_names;
+            let values = keys_read(s, by, found);
+            assert(found_at(w, terms, found) && aggs_say(aggs, ms));
+            assert(columns =~= set_names(by));
+            assert forall|here: Scope, c: int|
+                plain(here) && 0 <= c < columns.len() implies #[trigger] term_gives(
+                w,
+                keyed_by.terms[c],
+                here,
+                values(here.row)[c],
+            ) by {
+                assert(worth(
+                    w,
+                    keys[c].1,
+                    here,
+                    meaning::kept(on(s, here.row, found), by[c].value),
+                ));
+                assert(says_term(keys[c].1.formal(), keyed_by.terms[c]));
+            }
+            assert forall|i: int| 0 <= i < ms.len() implies always_gives(
+                w,
+                #[trigger] ms[i],
+                table,
+            ) by {
+                assert(all_set(w, set, table));
+            }
+            lemma_group_node(w, p, at, values, limit);
+            let out = gives_table(w, p, at)->Ok_0;
+            let (reps, subs) = choose|reps: Seq<int>, subs: Seq<Seq<int>>| #[trigger]
+                node_gave(w, columns, values, ms, limit, table, reps, subs, out);
+            assert(grouped_at(
+                w,
+                of,
+                windows,
+                by,
+                k0,
+                k,
+                set,
+                aggs,
+                limit,
+                found,
+                rows,
+                out,
+                table,
+                ms,
+                reps,
+                subs,
+            ));
+            assert(does(w, found, rows, out));
+        }
+        assert(says_plan(from, q) && gives_table(w, q, here) == gives_table(w, q, here));
+    }
 }
 
 } // verus!
