@@ -1086,7 +1086,7 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
     fn may_key(&self, one: &Conjunct<'_>) -> bool {
-        let absent: Vec<_> = one.open(&self.optional).collect();
+        let absent = one.open(&self.optional);
         absent.is_empty() || matches!(absent[..], [set] if set.len() == 1)
     }
 
