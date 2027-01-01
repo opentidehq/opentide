@@ -55,6 +55,28 @@ cases:
                       case_insensitive: true
                 minimum_should_match: 1
         minimum_should_match: 1
+- name: is-no-letters
+  base: []
+  exclusions:
+  - name: update-server
+    match:
+    - field: custom.server_address
+      is: 10.0.0.7
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                custom.server_address:
+                  value: 10.0.0.7
+        minimum_should_match: 1
 - name: is-number
   base: []
   exclusions:

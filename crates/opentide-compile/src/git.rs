@@ -410,8 +410,41 @@ fn open_with(start: &Path, env: OsEnv<'_>) -> Result<Repo, GitError> {
     open_at(&top, git_dir)
 }
 
-/// Opens the checkout at `top` whose git directory is `git_dir`.
+/// Opens the checkout at `top` whose git directory is `git_dir`, refusing a
+/// repository in a format that is not read.
 fn open_at(top: &Path, git_dir: PathBuf) -> Result<Repo, GitError> {
+    if let Some(format) = unread_format(&git_dir) {
+        return Err(failed(format!(
+            "The git repository at {} uses {format}, which opentide cannot read: run in a clone \
+             that uses SHA-1 and the files reference format, or, on a command that takes --all, \
+             pass it to read every file without git",
+            dunce::simplified(top).display()
+        )));
+    }
+    open_any(top, git_dir)
+}
+
+/// The format of the repository `git_dir` belongs to that is not read: its
+/// references and objects would read as missing.
+fn unread_format(git_dir: &Path) -> Option<&'static str> {
+    let config = config(git_dir)?;
+    let is = |key: &str, value: &str| {
+        config
+            .string(key)
+            .is_some_and(|set| set.eq_ignore_ascii_case(value.as_bytes()))
+    };
+    if is("extensions.objectFormat", "sha256") {
+        Some("SHA-256 object names")
+    } else if is("extensions.refStorage", "reftable") {
+        Some("the reftable reference format")
+    } else {
+        None
+    }
+}
+
+/// [`open_at`] whatever the format: enough for what the checkout's symbolic
+/// references alone say.
+fn open_any(top: &Path, git_dir: PathBuf) -> Result<Repo, GitError> {
     // A linked worktree's git directory names the repository it shares.
     let common =
         match gix_discover::path::from_plain_file_relative_to_file(&git_dir.join("commondir")) {
@@ -1120,7 +1153,7 @@ fn push_base_override(repo: &Repo, env: Env<'_>) -> Result<Option<ObjectId>, Git
             )
         })
     })?;
-    let head = head_commit(repo)
+    let head = head_or_unborn(repo)?
         .ok_or_else(|| failed("The git repository has no commits yet".to_owned()))?;
     if merge_base(repo, base, head) != Some(base) {
         return Err(GitError::PushBase(format!(
@@ -1840,7 +1873,7 @@ pub fn folder_history(
     let (top, _) = discover_with(workspace, &os)
         .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
     let repo = open_with(workspace, &os)?;
-    let Some(head) = head_commit(&repo) else {
+    let Some(head) = head_or_unborn(&repo)? else {
         return Ok(None);
     };
     let top = std::fs::canonicalize(&top).unwrap_or(top);
@@ -2278,6 +2311,101 @@ pub fn left_out_files(
     Ok(files.into_iter().map(file).collect())
 }
 
+/// A workspace of the repository, as the checked-out commit holds it
+/// ([`committed_workspaces`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommittedWorkspace {
+    /// Its folder, in the checkout.
+    pub folder: PathBuf,
+    /// The same from the top level, with `/`; empty for the top level itself.
+    pub below: String,
+    /// Whether a committed file of its configuration, or of the parent
+    /// instance's, is not in the work tree.
+    pub configuration_missing: bool,
+}
+
+/// The workspaces of the repository of *start*, by what its checked-out
+/// commit holds, in path order: each folder with files under
+/// `.opentide/configurations/`, and each folder directly in one of those that
+/// holds `.opentide/` or `objects/` and so reads its parent's configuration.
+/// None outside a checkout, or before its first commit.
+///
+/// # Errors
+///
+/// The repository, its HEAD or a tree of the commit does not read.
+pub fn committed_workspaces(
+    start: &Path,
+    env: Env<'_>,
+) -> Result<Vec<CommittedWorkspace>, GitError> {
+    use gix_diff::tree::recorder::Change;
+    let os = os_env(env);
+    let Some(top) = work_tree_top(start, &os)? else {
+        return Ok(Vec::new());
+    };
+    let repo = open_with(start, &os)?;
+    let Some(head) = head_or_unborn(&repo)? else {
+        return Ok(Vec::new());
+    };
+    // Each folder with a configuration, and whether a file of it is missing.
+    let mut configured = std::collections::BTreeMap::<Vec<&[u8]>, bool>::new();
+    let mut marked = std::collections::BTreeSet::<Vec<&[u8]>>::new();
+    let changes = tree_changes(&repo, None, head)?;
+    for change in &changes {
+        let Change::Addition {
+            entry_mode, path, ..
+        } = change
+        else {
+            continue;
+        };
+        if entry_mode.is_tree() {
+            continue;
+        }
+        let parts: Vec<&[u8]> = path.split(|byte| *byte == b'/').collect();
+        for (at, part) in parts.iter().enumerate() {
+            let folder = &part[..];
+            if folder != b".opentide" && folder != b"objects" {
+                continue;
+            }
+            let workspace = parts[..at].to_vec();
+            // `.opentide` or its `configurations` may be a link or a submodule.
+            let holds = folder == b".opentide"
+                && parts
+                    .get(at + 1)
+                    .is_none_or(|next| *next == b"configurations");
+            if holds {
+                let missing = gix_path::from_byte_slice(path).map_or(true, |relative| {
+                    top.join(relative).symlink_metadata().is_err()
+                });
+                *configured.entry(workspace.clone()).or_default() |= missing;
+            }
+            marked.insert(workspace);
+        }
+    }
+    let mut workspaces = configured.clone();
+    for folder in marked {
+        if let Some((_, parent)) = folder.split_last()
+            && let Some(parent_missing) = configured.get(parent)
+        {
+            *workspaces.entry(folder).or_default() |= *parent_missing;
+        }
+    }
+    Ok(workspaces
+        .into_iter()
+        .map(|(parts, configuration_missing)| {
+            let below = String::from_utf8_lossy(&parts.join(&b'/')).into_owned();
+            let mut folder = top.clone();
+            for part in parts {
+                folder.push(gix_path::from_byte_slice(part).unwrap_or(Path::new("\u{fffd}")));
+            }
+            CommittedWorkspace {
+                folder,
+                below,
+                configuration_missing,
+            }
+        })
+        .collect())
+}
+
 /// The top level of the checkout *start* is in, its links resolved.
 ///
 /// # Errors
@@ -2574,7 +2702,7 @@ fn diff_range(
     let searched =
         set(env, variables.checkout).map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
     let repo = open_with(&searched, &os)?;
-    let head = head_commit(&repo);
+    let head = head_or_unborn(&repo)?;
     let tip_name = variables.trigger;
     let mut tip = Tip {
         latest: set(env, tip_name),
@@ -2665,7 +2793,7 @@ fn local_range(
         return Err(failed("A pull or merge request diff needs a CI run"));
     }
     let repo = open_with(workspace, os)?;
-    let Some(head) = head_commit(&repo) else {
+    let Some(head) = head_or_unborn(&repo)? else {
         return Ok(None);
     };
     // A root commit (no parent) added every file it holds.
@@ -2997,7 +3125,7 @@ pub fn changed_through_head(
             .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
         (open_with(workspace, &os)?, top)
     };
-    let head = head_commit(&repo).ok_or_else(|| {
+    let head = head_or_unborn(&repo)?.ok_or_else(|| {
         failed(format!(
             "The git repository at {} has no commits yet",
             dunce::simplified(&top).display()
@@ -3119,14 +3247,15 @@ pub fn split_rule_paths(changed: &[String], folder: &CheckoutFolder) -> (Vec<Str
 }
 
 /// Why a run outside CI read no changed file: HEAD names no commit yet
-/// (`no_commits_warning`). `None` in CI, outside a checkout, or once HEAD
-/// names a commit.
+/// (`no_commits_warning`). `None` in CI, outside a checkout, once HEAD names a
+/// commit, or when it cannot be read.
 pub fn no_commits_warning(workspace: &Path, env: Env<'_>, advice: &str) -> Option<String> {
     if ci(env) != Ci::Local {
         return None;
     }
     let repo = open_with(workspace, &os_env(env)).ok()?;
-    if head_commit(&repo).is_some() {
+    // A HEAD that does not read gets no note: the diff's read failed on it.
+    if !matches!(head_or_unborn(&repo), Ok(None)) {
         return None;
     }
     Some(format!(
@@ -3263,8 +3392,9 @@ pub struct Checkout {
 /// The checkout at or above `start`, found through `env`, or `None` when
 /// there is none (or it cannot be opened).
 pub fn checkout(start: &Path, env: OsEnv<'_>) -> Option<Checkout> {
-    let (top, _) = discover_with(start, env)?;
-    let repo = open_with(start, env).ok()?;
+    let (top, git_dir) = discover_with(start, env)?;
+    // The branches are symbolic references, which any format's files name.
+    let repo = open_any(&top, git_dir).ok()?;
     Some(Checkout {
         top,
         default_branch: remote_default_branch(&repo),
@@ -3708,7 +3838,7 @@ fn candidate_refs(repo: &Repo, git_dir: &Path) -> (Vec<String>, Option<String>) 
 /// one commit of one ref); a full clone compares with that upstream, else
 /// HEAD.
 fn baseline(repo: &Repo, git_dir: &Path) -> Result<ObjectId, GitError> {
-    let head = head_commit(repo).ok_or_else(|| failed(NO_GIT_MESSAGE))?;
+    let head = head_or_unborn(repo)?.ok_or_else(|| failed(NO_GIT_MESSAGE))?;
     let (candidates, last_resort) = candidate_refs(repo, git_dir);
     if repo.shallow
         && !candidates
@@ -4130,7 +4260,7 @@ fn changed_in_folders_against(
     base_of: &dyn Fn(&Repo, &Path) -> Result<ObjectId, GitError>,
 ) -> Result<Vec<ChangedFile>, GitError> {
     let (top, git_dir) = discover_with(workspace, env).ok_or_else(|| failed(NO_GIT_MESSAGE))?;
-    let repo = open_with(workspace, env).map_err(|_| failed(NO_GIT_MESSAGE))?;
+    let repo = open_with(workspace, env)?;
     let base = base_of(&repo, &git_dir)?;
     let top = dunce::canonicalize(&top).unwrap_or(top);
     let mut work = WorkTree::open(&top, &git_dir, env);

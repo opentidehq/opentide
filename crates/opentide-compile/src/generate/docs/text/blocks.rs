@@ -2503,7 +2503,7 @@ proof fn lemma_line_doc(line: Seq<u8>, op: Seq<int>, rest: Seq<u8>)
     }
     lemma_cont(x, rest, op2);
     // a span an open run begins
-    assert forall|n: int| n > 0 && open_has(op, n) implies after_ok(n, x + rest) by {
+    assert forall|n: int| n > 0 && #[trigger] open_has(op, n) implies after_ok(n, x + rest) by {
         assert(open_has(op2, n));
         assert(after_ok(n, rest));
         match close_end(x, 0, 0, n) {

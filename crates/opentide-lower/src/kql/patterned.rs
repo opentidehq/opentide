@@ -1135,6 +1135,85 @@ pub(in crate::kql) proof fn lemma_test_fits(
     lemma_wider_may_be(w, r, at, may, out);
 }
 
+/// Whether a predicate is true of a text in which the bits find something, sure or not.
+pub(in crate::kql) open spec fn reach_fits(parts: Seq<Piece>, text: Term, r: Predicate) -> bool {
+    forall|w: World, at: Scope, v: Value| #[trigger]
+        worth_any(w, text, at, fate(Ok(v))) && v is Str && (exists|o: Seq<Text>| #[trigger]
+            reaches(scan_bits(parts), is_closed(parts), meant(v), 0, o)) ==> may_be(
+            w,
+            r,
+            at,
+            truth(Ok(Truth::True)),
+        )
+}
+
+/// The test that the code makes is such a one.
+pub(in crate::kql) proof fn lemma_test_reaches(
+    w: World,
+    r: Predicate,
+    x: Term,
+    op: Op,
+    values: Seq<Term>,
+    at: Scope,
+    v: Value,
+    parts: Seq<Piece>,
+)
+    requires
+        op matches Op::Regex(case, dialect, flags, span) && case.formal() == Case::Exact.formal()
+            && dialect is Kusto && flags@.len() == 0 && span is Part,
+        compares(r.formal(), x.formal(), op, each(values), Truth::False.formal()),
+        values.len() == 1,
+        forall|y: means::Term| #[trigger]
+            says_term(values[0].formal(), y) ==> y == means::Term::Const(
+                Value::Str(pattern_of(parts)),
+            ),
+        v is Str,
+        exists|o: Seq<Text>| #[trigger] reaches(scan_bits(parts), is_closed(parts), meant(v), 0, o),
+        worth_any(w, x, at, fate(Ok(v))),
+    ensures
+        may_be(w, r, at, truth(Ok(Truth::True))),
+{
+    let is = fate(Ok(v));
+    let out = truth(Ok(Truth::True));
+    let pattern = Value::Str(pattern_of(parts));
+    let b = seq![just(pattern)];
+    let flags = match op {
+        Op::Regex(_, _, flags, _) => flags@,
+        _ => arbitrary(),
+    };
+    assert(flags =~= Seq::empty());
+    let how = means::Op::Regex(
+        means::Choice::Set(Dialect::Kusto),
+        Seq::empty(),
+        means::Choice::Set(Span::Part),
+    );
+    Dialect::Kusto.lemma_reads();
+    Span::Part.lemma_reads();
+    Case::Exact.lemma_reads();
+    assert(op_says(op, how) && case_says(op, means::Choice::Set(Case::Exact)));
+    lemma_text_worth(w, values[0], at, pattern_of(parts));
+    let p = usual_test(how, Case::Exact, Truth::False);
+    lemma_usual_test_may_be(w, r, x, op, values, Truth::False, how, Case::Exact, at, is, b);
+    let may = tried(w.env, w.module.tokenizers, p, is, b);
+    assert forall|t: Fate<Truth>| #[trigger] may(t) implies out(t) by {
+        let (g, fates) = choose|g: Fate<Value>, fates: Seq<Fate<Value>>|
+            #![trigger is(g), drawn(b, fates)]
+            is(g) && drawn(b, fates) && t == compared(
+                w.env,
+                w.module.tokenizers,
+                p,
+                g,
+                in_order(fates),
+            );
+        assert(b[0](fates[0]));
+        lemma_single(fates);
+        assert(in_order(fates) == Ok::<Seq<Value>, Stop>(seq![pattern]));
+        lemma_one_text(w, p, how, v->Str_0, pattern_of(parts));
+        lemma_matched(scan_bits(parts), is_closed(parts), Asks::Part, v->Str_0);
+    }
+    lemma_wider_may_be(w, r, at, may, out);
+}
+
 /// What an expression says of one text: nothing where Kusto does not take it.
 pub(in crate::kql) open spec fn said_of(pattern: Text, s: Text) -> Truth {
     match regex_matches(Dialect::Kusto, pattern, Seq::empty(), Case::Exact, Asks::Part, s) {
