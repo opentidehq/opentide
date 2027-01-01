@@ -91,7 +91,7 @@ pub(in crate::kql) open spec fn is_cast_of(
 }
 
 /// A column by its name comes to the element that it holds.
-proof fn lemma_held(field: Term, name: Text, w: World, at: Scope, el: Value)
+pub(in crate::kql) proof fn lemma_held(field: Term, name: Text, w: World, at: Scope, el: Value)
     requires
         forall|x: means_as::Term| #[trigger]
             says_term(field.formal(), x) ==> x == means_as::Term::Field(name, None),
