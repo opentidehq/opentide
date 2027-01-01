@@ -49,7 +49,9 @@ struct Ranked {
 impl Making<'_, '_> {
     /// What gives the values that each subquery of a command found: the column of
     /// a plan of its own, which is evaluated once.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): `finds` asks for one value wherever the term is read, which holds
+    // only if the module evaluates the shared plan once. `flows::carries` does not say that of
+    // the names in `Names::once`, so a run in which it does not is still one of the theorem.
     #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
@@ -95,7 +97,9 @@ impl Making<'_, '_> {
 
     /// `dataset 'name'` as the source: a table of the tenant. The module names
     /// the columns that the query reads of it.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): a `reference` drops the fields of a row that are missing, and
+    // `meaning::combine::dataset` wants the row as the table has it. The two differ for a
+    // record that says a name twice, the last time as missing.
     #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         ensures
