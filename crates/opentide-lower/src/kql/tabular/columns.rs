@@ -5,6 +5,7 @@
 
 use vstd::prelude::*;
 
+use super::grouped::percent_title;
 use super::union::fresh;
 use super::{Item, TABLE, reads};
 #[cfg(verus_keep_ghost)]
@@ -418,6 +419,7 @@ impl Kql<'_> {
     }
 
     /// The same of a call.
+    // unproved(pending #5243)
     fn call_title(&self, of: &Call, row: &Row<'_>) -> Option<String> {
         use opentide_kql::ColumnName;
         let name = of.name.as_str();
@@ -432,7 +434,7 @@ impl Kql<'_> {
                 let Some(Argument::Of(at)) = of.args.get(1) else {
                     return None;
                 };
-                let at = self.text(at.outer).replace('.', "_");
+                let at = percent_title(at, 1);
                 return Some(format!("percentile_{}_{at}", first.unwrap_or_default()));
             }
             return crate::kql::aggregate::aggregate_title(name, first);

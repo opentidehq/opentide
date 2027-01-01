@@ -398,6 +398,7 @@ impl Session<'_> {
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
             final(self).large() == old(self).large(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn plan(&mut self, name: &str, plan: Plan, once: bool) -> Plan {
         self.plans.push((name.to_owned(), plan.json()));
@@ -451,6 +452,7 @@ impl Session<'_> {
             final(self).call() == old(self).call(),
             final(self).follows() == old(self).follows(),
             final(self).large() == old(self).large(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn eased(&mut self, plan: Plan) -> Plan {
         if inputs(plan.draft()) < DEEP {

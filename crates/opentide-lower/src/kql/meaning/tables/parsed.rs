@@ -6,9 +6,15 @@
 //! measured, a match may begin anywhere ("`parse s with '10.' x`" of `10x5
 //! 10.7` gives `7`) and must end at the end ("`'k=' x ' end'`" of `k=1 end
 //! tail` gives none), but for a pattern with no column behind its last `*`:
-//! "`x 'a' * 'b'`" of `1a2b3` gives `1`, whatever follows the `b`. Of several, the one that begins first, then whose
-//! columns and `*`s are each as short as can be, the last column
-//! taking what is left: a regular expression's first match with lazy groups. A column of a
+//! "`x 'a' * 'b'`" of `1a2b3` gives `1`, whatever follows the `b`. As measured too, what
+//! stands behind a `string` column decides what it may be. The texts behind it, with no
+//! column or `*` between them, count as one text. Where that is made of spaces (U+0020,
+//! one or more, no other white space), the column's text ends in a character that is no
+//! space: "`x ' '`" of `a b ` gives `a b`, and has no match in `a  `. Where it begins with
+//! a space and has another character, the column's text has a character that is no space
+//! somewhere: "`x ' b=' z`" of `a  b=c` gives `x` the text `a `. Before any other text,
+//! and before a `*`, there is no condition. Of several matches, it is the one that begins first, then whose columns and
+//! `*`s are each as short as can be, the last column taking what is left. A column of a
 //! type reads its text as that type; where it can't, there is no match, or
 //! with `kind=relaxed` a null. With no match every column is null (a
 //! `string` is ""), and `parse-where` drops the row.
@@ -62,9 +68,63 @@ pub(in crate::kql) open spec fn covers_all(stops: bool, of: Text, text: Text) ->
     }
 }
 
+/// The texts from the piece at `i` on, up to the first piece that is none, as one.
+pub(in crate::kql) open spec fn texts_from(parts: Seq<Piece>, i: int) -> Text
+    decreases parts.len() - i,
+{
+    if 0 <= i < parts.len() {
+        match parts[i] {
+            Piece::Text(t) => t@ + texts_from(parts, i + 1),
+            _ => Seq::empty(),
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// Whether the piece at `i` is a `string` column.
+pub(in crate::kql) open spec fn is_string_column(parts: Seq<Piece>, i: int) -> bool {
+    0 <= i < parts.len() && (parts[i] matches Piece::Column(_, ty, _) && ty == Type::Str)
+}
+
+/// Whether a text is made of spaces (U+0020) alone, one or more.
+pub(in crate::kql) open spec fn is_spaces(of: Text) -> bool {
+    of.len() > 0 && forall|k: int| 0 <= k < of.len() ==> #[trigger] of[k] == ' '
+}
+
+/// Whether the text of the piece at `i` must end in a character that is no space: it is a
+/// `string` column before a text of spaces.
+pub(in crate::kql) open spec fn must_end_without_space(parts: Seq<Piece>, i: int) -> bool {
+    is_string_column(parts, i) && is_spaces(texts_from(parts, i + 1))
+}
+
+/// Whether it must have such a character: it is a `string` column before a text that begins
+/// with a space and has another character too.
+pub(in crate::kql) open spec fn must_have_no_space(parts: Seq<Piece>, i: int) -> bool {
+    let behind = texts_from(parts, i + 1);
+    is_string_column(parts, i) && behind.len() > 0 && behind[0] == ' ' && !is_spaces(behind)
+}
+
+/// Whether a text has a character that is no space (U+0020).
+pub(in crate::kql) open spec fn has_no_space_character(of: Text) -> bool {
+    exists|k: int| 0 <= k < of.len() && #[trigger] of[k] != ' '
+}
+
+/// Whether a text ends in a character that is no space (U+0020).
+pub(in crate::kql) open spec fn ends_in_no_space_character(of: Text) -> bool {
+    of.len() > 0 && of.last() != ' '
+}
+
+/// Whether the text of the piece at `i` is one that what stands behind it allows.
+pub(in crate::kql) open spec fn allowed_there(parts: Seq<Piece>, i: int, of: Text) -> bool {
+    &&& must_end_without_space(parts, i) ==> ends_in_no_space_character(of)
+    &&& must_have_no_space(parts, i) ==> has_no_space_character(of)
+}
+
 /// Whether a split of a text is one of a pattern: what comes before the
 /// match, then the text each piece stands for, which together are the text,
-/// or its start where the match may stop there.
+/// or its start where the match may stop there. A `string` column before a text that
+/// begins with a space stands only for what that text allows.
 pub(in crate::kql) open spec fn is_split(
     text: Text,
     parts: Seq<Piece>,
@@ -76,7 +136,7 @@ pub(in crate::kql) open spec fn is_split(
     &&& forall|i: int|
         0 <= i < parts.len() ==> match #[trigger] parts[i] {
             Piece::Text(t) => of[i] == t@,
-            _ => true,
+            _ => allowed_there(parts, i, of[i]),
         }
 }
 

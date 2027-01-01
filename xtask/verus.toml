@@ -292,7 +292,8 @@ unverified = [
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
 # minutes (#5567, #5770, #5896); the rest was one part until #5858, and `cql`, `kql`, `spl` and
 # `yaral` were one until they took 20, then two (#5927). `esql` took 23 minutes and is two: what
-# conditions and their operands come to has a part of its own, half of the work (#5242).
+# conditions and their operands come to has a part of its own, half of the work (#5242). `spl` took
+# 17 minutes and is two: its expressions have a part of their own (#5244).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -326,6 +327,7 @@ opentide-lower = [
     "esql::unsorted_proof",
     "esql::value",
   ],
+  ["spl::expression"],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
