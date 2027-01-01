@@ -749,7 +749,7 @@ impl Lowering<'_, '_> {
                     *expr,
                     own,
                 ) ==> worth(w, r, s, box_value(q, name@, *expr, own)),
-        decreases *expr, if own { 5nat } else { 0nat },
+        decreases *expr, if own { 5nat } else { 1nat },
     )]
     fn part_box(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx, own: bool) -> Term {
         let (args, told, missing) = self.part_args(expr, ctx, own);
