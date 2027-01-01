@@ -1,6 +1,4 @@
 //! The functions of many rows, and the counts `condition` makes.
-//!
-//! Verus: pending #5246
 
 use std::collections::BTreeSet;
 
@@ -73,6 +71,8 @@ use crate::form::under;
 use super::fits::{count_column, fits, grows, has_counted, lemma_fits_fewer, proved_in};
 use super::funcs::{ARGUMENTS, arguments, names_arguments};
 use super::kinds::aggregates;
+#[cfg(verus_keep_ghost)]
+use super::kinds::is_aggregate;
 use super::kinds::without_fields;
 #[cfg(verus_keep_ghost)]
 use super::lines::{is_bare, lemma_value_aside};
@@ -88,7 +88,10 @@ use super::needs::{lemma_every_grows, needs_one, reads_every};
 use super::parts::values_of;
 #[cfg(verus_keep_ghost)]
 use super::totals::lemma_names;
-use super::{Ctx, Lowering, NEST, walk};
+#[cfg(verus_keep_ghost)]
+use super::parts::{pointed, preorder};
+use super::parts::parts_of;
+use super::{Ctx, Lowering, NEST};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
     Predicate, Term, Why,
@@ -101,6 +104,10 @@ verus! {
 /// The percentile just past 50: the bits of `50.000_001`.
 pub(super) const PAST_HALF: u64 = 0x4049_0000_0863_7bd0;
 
+/// Whether a part is a call of a function of many rows.
+pub(super) open spec fn calls_many(part: Part) -> bool {
+    part.is matches Kind::Call(call) && is_aggregate(call.name@)
+}
 } // verus!
 /// The functions that make one value of many rows.
 pub(super) const AGGREGATES: &[&str] = &[
@@ -123,6 +130,7 @@ pub(super) const AGGREGATES: &[&str] = &[
     "window.stddev",
     "window.variance",
 ];
+
 
 /// The inputs of any of some sets.
 #[verus_spec(r =>
@@ -1652,11 +1660,34 @@ impl Lowering<'_, '_> {
         Some(r)
     }
 
-    /// Whether one is called anywhere in an expression.
-    // unproved(pending #5246): it claims nothing; `walk` is an iterator, and `AGGREGATES` differs from
-    // `outcomes::is_aggregate`, which has every `window.*`.
-    #[verus_verify(external_body)]
+    /// Whether one is called anywhere in an expression: by [`AGGREGATES`], which has not every
+    /// `window.*` that the meaning's `outcomes::is_aggregate` has.
+    #[verus_spec(r =>
+        ensures
+            r == exists|j: int| 0 <= j < preorder(*expr).len() && calls_many(#[trigger] preorder(*expr)[j]),
+    )]
     fn aggregates_among(expr: &Part) -> bool {
-        walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
+        let mut under = Vec::new();
+        parts_of(expr, &mut under);
+        proof! { assert(pointed(under@) =~= preorder(*expr)); }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= under@.len(),
+                pointed(under@) == preorder(*expr),
+                forall|m: int| 0 <= m < j ==> !calls_many(#[trigger] preorder(*expr)[m]),
+            decreases under@.len() - j,
+        ))]
+        while j < under.len() {
+            let part: &Part = under[j];
+            proof! { assert(preorder(*expr)[j as int] == *part); }
+            if let Kind::Call(call) = &part.is {
+                if aggregates(call.name.as_str()) {
+                    return true;
+                }
+            }
+            j += 1;
+        }
+        false
     }
 }
