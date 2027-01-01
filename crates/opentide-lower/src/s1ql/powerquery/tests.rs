@@ -664,3 +664,38 @@ fn an_oldest_of_a_table_without_the_time_is_a_box() {
     }
     assert!(boxes("| let m = n | group o = oldest(n)").is_empty());
 }
+
+/// The page's patterns have no escape and the definition's glob reads one, so each `\` of a
+/// `=:wildcard` key's pattern is doubled; what is no text is left as it is.
+#[test]
+fn a_backslash_of_a_lookup_pattern_is_itself() {
+    let made = lowered("| lookup c from t by a =:wildcard x");
+    for part in [
+        r#""call":"type_of""#,
+        r#""call":"split""#,
+        r#""call":"join""#,
+        r#""const":"\\\\""#,
+        r#""call":"coalesce""#,
+    ] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}
+
+/// A `lookup` writes the columns it takes in columns of its own first, which keep what they
+/// hold where a row finds none: they start as null, so that a second one does not read the
+/// values of the first.
+#[test]
+fn a_second_lookup_does_not_keep_the_values_of_the_first() {
+    let made = lowered("| lookup c from t by a = x | lookup d from u by b = y");
+    assert_eq!(made.matches(r#""const":null"#).count(), 2, "{made}");
+}
+
+/// A table that `savelookup` saved holds numbers, so an `=` key asks whether a number matches
+/// the text of its digits also where the event's value is known to be a text.
+#[test]
+fn an_equals_key_of_a_text_has_the_open_test() {
+    let made = lowered("| lookup c from t by a = lower(x)");
+    for part in ["lookup-key-type", r#""as":"string""#] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}

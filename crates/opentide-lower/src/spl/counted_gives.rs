@@ -5,25 +5,31 @@
 //! of theirs ([`lemma_counted`], [`lemma_distinct`], [`lemma_set_of`], [`lemma_gives_bag`]).
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_semantics::aggregate::aggregated;
+use opentide_semantics::aggregate::{aggregated, percentile_at};
 use opentide_semantics::env::Env;
 use opentide_semantics::function::{different, present};
 use opentide_semantics::module as means;
+use opentide_semantics::number::fraction;
 use opentide_semantics::value::{Record, Text, Value, key, keys, listed, one, texts};
+use opentide_semantics::words::Method;
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::{amount, unblanked};
 
 use super::counted_ends::{by_time, lemma_time_bag};
 use super::counted_rows::{a_text, flat, lemma_flat_bag};
 use super::counted_spreads::{is_spread, lemma_same_spread};
 use super::counted_sums::{
-    is_ready, lemma_numbers_bag, lemma_numbers_in, lemma_outer_bag, lemma_ready_items,
-    lemma_same_total, lemma_sum_bag,
+    is_ready, lemma_filter_bag, lemma_numbers_bag, lemma_numbers_in, lemma_outer_bag,
+    lemma_ready_items, lemma_same_total, lemma_sum_bag,
 };
 use super::meaning::Layout;
 use super::meaning::stages::Searched;
 use super::meaning::stages::rows::texts_held;
 use super::meaning::stages::statistics::{
-    Asked, Function, Of, gives, held_in, is_set, numbers_in, outer, read_of, texts_in, values_of,
+    Asked, Function, Of, exact_until, gives, held_in, in_size, is_set, numbers_in, outer, read_of,
+    same_number, texts_in, values_of,
 };
 use super::meaning::terms::text_of;
 use crate::told::repeated::{goes_up, is_of, up};
@@ -524,7 +530,7 @@ proof fn lemma_texts_flat(a: Seq<Value>)
 /// Whether an aggregate is one that reads no order of the rows.
 pub(in crate::spl) open spec fn is_unordered(f: Function) -> bool {
     f is Count || f is Distinct || f is Values || f is Sum || f is Mean || f is Least
-        || f is Greatest || is_spread(f) || by_time(f)
+        || f is Greatest || is_spread(f) || by_time(f) || f is Percentile
 }
 
 /// The values and the texts of the rows in another order.
@@ -599,6 +605,61 @@ pub(in crate::spl) proof fn lemma_ready_bag(
     lemma_ready_items(ask, held_in(s, cols, a, ask.of), held_in(s, cols, b, ask.of));
 }
 
+/// A percentile of the numbers of some values is one of them in any order.
+#[verifier::spinoff_prover]
+proof fn lemma_percentile_bag(x: Seq<Value>, y: Seq<Value>, p: Value, v: Value)
+    requires
+        x.to_multiset() == y.to_multiset(),
+        ({
+            let numbers = numbers_in(x.filter(unblanked()), false);
+            if numbers.len() == 0 {
+                v is Missing
+            } else if numbers.len() > exact_until() {
+                v is Int || v is Real
+            } else {
+                exists|sorted: Seq<Value>| #[trigger]
+                    in_size(numbers, sorted) && same_number(
+                        v,
+                        percentile_at(sorted, fraction(p), Method::Linear),
+                    )
+            }
+        }),
+    ensures
+        ({
+            let numbers = numbers_in(y.filter(unblanked()), false);
+            if numbers.len() == 0 {
+                v is Missing
+            } else if numbers.len() > exact_until() {
+                v is Int || v is Real
+            } else {
+                exists|sorted: Seq<Value>| #[trigger]
+                    in_size(numbers, sorted) && same_number(
+                        v,
+                        percentile_at(sorted, fraction(p), Method::Linear),
+                    )
+            }
+        }),
+{
+    hide(unblanked);
+    hide(percentile_at);
+    hide(fraction);
+    hide(amount);
+    hide(numbers_in);
+    lemma_filter_bag(x, y, unblanked());
+    let (x, y) = (x.filter(unblanked()), y.filter(unblanked()));
+    lemma_numbers_bag(x, y);
+    let (one, two) = (numbers_in(x, false), numbers_in(y, false));
+    lemma_same_items(one, two);
+    if 0 < one.len() <= exact_until() {
+        let sorted = choose|sorted: Seq<Value>| #[trigger]
+            in_size(one, sorted) && same_number(
+                v,
+                percentile_at(sorted, fraction(p), Method::Linear),
+            );
+        assert(in_size(two, sorted));
+    }
+}
+
 /// What it gives of some rows it gives of them in any order.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_gives_bag(
@@ -647,6 +708,8 @@ pub(in crate::spl) proof fn lemma_gives_bag(
             ),
             _ => {},
         }
+    } else if let Function::Percentile(p) = ask.function {
+        lemma_percentile_bag(x, y, p, v);
     } else if ask.function is Sum || ask.function is Mean {
         lemma_numbers_bag(x, y);
         lemma_same_items(numbers_in(x, false), numbers_in(y, false));

@@ -2,6 +2,25 @@
 //! gives one row, an empty list none, a bag one for each key") and the
 //! measured cases.
 //!
+//! The number that `with_itemindex` asks for goes under the name that the query writes, where
+//! no column has it once every list is set. Measured on Kusto, it else goes under the first of
+//! that name with 1, 2, … after it that no column has: of a table `(s, k)`,
+//! `with_itemindex=k x=split(s, ",")` gives `s, k, x, k1`. The column that had the name
+//! stays, and an `mv-apply`'s pipeline reads it under that name. Names are case-sensitive. Of a
+//! table whose columns are not all known, one that the query reads of the same rows before is a
+//! column too (`kql::shown`), unless its column goes since. The lowering goes by that, and this
+//! meaning by the columns that are known: no theorem covers a number of such a name
+//! (`kql::staged::hides_told`).
+//!
+//! No two lists have one column, as measured on Kusto. The first list of a name keeps it, and
+//! a later one of `mv-expand` writes that column again where the table has it, so the last one
+//! stays. Else it takes the first of the name with 1, 2, … after it that no column of the
+//! table, no list and not the number has, and a list of no name the first such `Column`.
+//! Each type goes with its own list.
+//! Of a table whose columns are not all known, one that the query reads before is a column too:
+//! the lowering goes by that, and this meaning, which has such a column only where its name
+//! says its type, does not. No theorem covers two lists of one name.
+//!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::super::tree::{Does, Expand, Gives, Item, Stage};
@@ -12,11 +31,13 @@ use super::super::values::{by_row, converted, type_name};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, kept_as, loose, value};
 #[cfg(verus_keep_ghost)]
+use super::joined::numbered;
+#[cfg(verus_keep_ghost)]
 use super::named::{fresh, name_by};
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    Rows, as_read, boxed, exactly, has_column, refused_table, row_by_row, set_column, set_value,
-    then, with_rows,
+    Rows, as_read, boxed, exactly, has_column, number_text, refused_table, row_by_row, set_column,
+    set_value, then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
 use super::shapes::{set_columns, shape_step};
@@ -52,6 +73,242 @@ pub(in crate::kql) open spec fn list_name(t: Tabled, it: Item) -> Option<Text> {
             None => Some(fresh(t.columns)),
         },
         _ => None,
+    }
+}
+
+/// The name of the column of the elements' numbers, over the columns that the table has once
+/// every list is set: the one that the query writes where none of them has it, else the first
+/// of it with 1, 2, … after it that none has, as the names of a `join` go.
+pub(in crate::kql) open spec fn index_name(columns: Seq<(Text, Type)>, index: Text) -> Text {
+    if !has_column(columns, index) {
+        index
+    } else {
+        numbered(columns, index, 1, columns.len() + 1)
+    }
+}
+
+/// Whether an item is named by nothing: neither by the query nor by itself.
+pub(in crate::kql) open spec fn is_unnamed(columns: Seq<(Text, Type)>, it: Item) -> bool {
+    match it.gives {
+        Gives::Unnamed(e) => name_by(columns, e) is None,
+        Gives::Several(..) => true,
+        _ => false,
+    }
+}
+
+/// What a list is written as or named by itself.
+pub(in crate::kql) open spec fn own_name(columns: Seq<(Text, Type)>, it: Item) -> Option<Text> {
+    match it.gives {
+        Gives::Named(name, _) => Some(name@),
+        Gives::Unnamed(e) => name_by(columns, e),
+        Gives::Several(..) => None,
+    }
+}
+
+pub(in crate::kql) open spec fn own_names(columns: Seq<(Text, Type)>, x: Expand) -> Seq<
+    Option<Text>,
+> {
+    x.lists@.map_values(|l: (Item, Option<Type>)| own_name(columns, l.0))
+}
+
+/// The names that no new one may be, as columns of any type: the table's, and after them
+/// each of these.
+pub(in crate::kql) open spec fn with_names(
+    columns: Seq<(Text, Type)>,
+    own: Seq<Option<Text>>,
+) -> Seq<(Text, Type)>
+    decreases own.len(),
+{
+    if own.len() == 0 {
+        columns
+    } else {
+        let before = with_names(columns, own.drop_last());
+        match own.last() {
+            Some(name) => before.push((name, Type::Dyn)),
+            None => before,
+        }
+    }
+}
+
+pub(in crate::kql) open spec fn taken_first(
+    columns: Seq<(Text, Type)>,
+    own: Seq<Option<Text>>,
+    index: Option<Text>,
+) -> Seq<(Text, Type)> {
+    match index {
+        Some(index) => with_names(columns, own).push((index, Type::Dyn)),
+        None => with_names(columns, own),
+    }
+}
+
+/// The names of the first `k` lists after the stage, and what no later name may be.
+/// `rewrites` is of `mv-expand`.
+pub(in crate::kql) open spec fn names_until(
+    columns: Seq<(Text, Type)>,
+    own: Seq<Option<Text>>,
+    index: Option<Text>,
+    rewrites: bool,
+    k: nat,
+) -> (Seq<Text>, Seq<(Text, Type)>)
+    decreases k,
+{
+    if k == 0 {
+        (Seq::empty(), taken_first(columns, own, index))
+    } else {
+        let (names, taken) = names_until(columns, own, index, rewrites, (k - 1) as nat);
+        let one = own[k - 1];
+        if one is Some && (!own.take(k - 1).contains(one) || rewrites && has_column(
+            columns,
+            one->0,
+        )) {
+            (names.push(one->0), taken)
+        } else {
+            let base = match one {
+                Some(name) => name,
+                None => "Column"@,
+            };
+            let new = numbered(taken, base, 1, taken.len() + 1);
+            (names.push(new), taken.push((new, Type::Dyn)))
+        }
+    }
+}
+
+/// What each list is named, as texts.
+pub(in crate::kql) open spec fn texts_of_own(own: Seq<Option<String>>) -> Seq<Option<Text>> {
+    own.map_values(
+        |name: Option<String>|
+            match name {
+                Some(name) => Some(name@),
+                None => None,
+            },
+    )
+}
+
+/// A name for each of the first `k` lists.
+pub(in crate::kql) proof fn lemma_names_until(
+    columns: Seq<(Text, Type)>,
+    own: Seq<Option<Text>>,
+    index: Option<Text>,
+    rewrites: bool,
+    k: nat,
+)
+    ensures
+        names_until(columns, own, index, rewrites, k).0.len() == k,
+    decreases k,
+{
+    if k > 0 {
+        lemma_names_until(columns, own, index, rewrites, (k - 1) as nat);
+    }
+}
+
+/// Of two lists written as `a` and no column, the later is `a1`, measured; where the table has
+/// `a`, `mv-expand` writes that column twice and `mv-apply` still makes `a1`.
+proof fn check_two_lists_of_one_name(a: Text)
+    ensures
+        names_until(Seq::empty(), seq![Some(a), Some(a)], None, true, 2).0 == seq![
+            a,
+            a + number_text(1),
+        ],
+        names_until(seq![(a, Type::Str)], seq![Some(a), Some(a)], None, true, 2).0 == seq![a, a],
+        names_until(seq![(a, Type::Str)], seq![Some(a), Some(a)], None, false, 2).0 == seq![
+            a,
+            a + number_text(1),
+        ],
+{
+    reveal_with_fuel(names_until, 3);
+    reveal_with_fuel(with_names, 3);
+    reveal_with_fuel(numbered, 2);
+    let own = seq![Some(a), Some(a)];
+    assert(own.take(0) =~= Seq::<Option<Text>>::empty());
+    assert(own.take(1) =~= seq![Some(a)]);
+    assert(own.take(1)[0] == Some(a));
+    assert(own.drop_last() =~= seq![Some(a)]);
+    assert(own.drop_last().drop_last() =~= Seq::<Option<Text>>::empty());
+    opentide_core::duration::lemma_decimal_text(1);
+    assert(number_text(1).len() > 0) by {
+        assert(opentide_core::duration::dec(Seq::<char>::empty()) == 0);
+    }
+    let second = a + number_text(1);
+    assert(second != a) by {
+        assert(second.len() > a.len());
+    }
+    assert(!has_column(seq![(a, Type::Dyn), (a, Type::Dyn)], second));
+    assert(seq![(a, Type::Str)][0].0 == a);
+    assert(!has_column(seq![(a, Type::Str), (a, Type::Dyn), (a, Type::Dyn)], second));
+    assert(Seq::<(Text, Type)>::empty().push((a, Type::Dyn)).push((a, Type::Dyn)) =~= seq![
+        (a, Type::Dyn),
+        (a, Type::Dyn),
+    ]);
+    assert(seq![(a, Type::Str)].push((a, Type::Dyn)).push((a, Type::Dyn)) =~= seq![
+        (a, Type::Str),
+        (a, Type::Dyn),
+        (a, Type::Dyn),
+    ]);
+}
+
+/// Whether each list has a name of its own: none is unnamed, and no two have one name. Opaque:
+/// most proofs take it as it is, and its quantifiers cost them much where it is open.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn names_once(columns: Seq<(Text, Type)>, x: Expand) -> bool {
+    &&& forall|k: int| 0 <= k < x.lists@.len() ==> !is_unnamed(columns, (#[trigger] x.lists@[k]).0)
+    &&& forall|j: int, k: int|
+        0 <= j < k < x.lists@.len() ==> own_name(columns, (#[trigger] x.lists@[j]).0) != own_name(
+            columns,
+            (#[trigger] x.lists@[k]).0,
+        )
+}
+
+/// A list under this name.
+pub(in crate::kql) open spec fn under_name(list: (Item, Option<Type>), name: Text) -> (
+    Item,
+    Option<Type>,
+) {
+    match list.0.gives {
+        Gives::Named(_, Some(e)) | Gives::Unnamed(e) => (
+            Item { gives: Gives::Named(text_named(name), Some(e)), ..list.0 },
+            list.1,
+        ),
+        _ => list,
+    }
+}
+
+/// The lists under the names that their columns get: the expand itself where each has a name
+/// of its own.
+pub(in crate::kql) open spec fn as_named(
+    columns: Seq<(Text, Type)>,
+    x: Expand,
+    rewrites: bool,
+) -> Expand {
+    if names_once(columns, x) {
+        x
+    } else {
+        let index = match x.index {
+            Some(index) => Some(index@),
+            None => None,
+        };
+        let names = names_until(columns, own_names(columns, x), index, rewrites, x.lists@.len()).0;
+        let lists = Seq::new(x.lists@.len(), |k: int| under_name(x.lists@[k], names[k]));
+        Expand { lists: choose|v: Vec<(Item, Option<Type>)>| v@ == lists, ..x }
+    }
+}
+
+/// A `String` that says this.
+pub(in crate::kql) open spec fn text_named(name: Text) -> String {
+    choose|s: String| s@ == name
+}
+
+/// The expand with its lists ([`as_named`]) and its number ([`index_name`]) under the names
+/// that their columns get: what the rows and the columns of a stage are said of.
+pub(in crate::kql) open spec fn placed(t: Tabled, x: Expand, rewrites: bool) -> Expand {
+    let named = as_named(t.columns, x, rewrites);
+    match named.index {
+        Some(index) => Expand {
+            index: Some(
+                text_named(index_name(listed_columns(t, named, named.lists@.len()), index@)),
+            ),
+            ..named
+        },
+        None => named,
     }
 }
 
@@ -304,7 +561,15 @@ pub(in crate::kql) open spec fn expands(
     decreases s, 1nat, 0nat,
 {
     expand_of(s) is Some && exists|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
-        list_values(q, t, s, row, vs) && #[trigger] expansion(q, t, expand_of(s)->0, row, vs, cs, g)
+        list_values(q, t, s, row, vs) && #[trigger] expansion(
+            q,
+            t,
+            placed(t, expand_of(s)->0, s.is is Expand),
+            row,
+            vs,
+            cs,
+            g,
+        )
 }
 
 /// Whether `g` is what the row with this number expands to.
@@ -336,7 +601,11 @@ pub(in crate::kql) open spec fn expanded(q: Asked, before: Tabled, s: Stage) -> 
         Some(x) => if well_listed(before, x) {
             let documented = then(before.may, expand_rows(q, before, s));
             Tabled {
-                columns: expanded_columns(before, x, x.lists@.len()),
+                columns: expanded_columns(
+                    before,
+                    placed(before, x, s.is is Expand),
+                    x.lists@.len(),
+                ),
                 may: if x.as_arrays {
                     // As measured, a module may leave `kind=array` to a box
                     // of the stage.
@@ -392,7 +661,7 @@ pub(in crate::kql) open spec fn stages_of(s: Stage) -> nat {
 /// to.
 pub(in crate::kql) open spec fn sub_table(before: Tabled, x: Expand, rows: Seq<Record>) -> Tabled {
     Tabled {
-        columns: expanded_columns(before, x, x.lists@.len()),
+        columns: expanded_columns(before, placed(before, x, false), x.lists@.len()),
         may: exactly(Ok(rows)),
         ..before
     }
@@ -511,7 +780,13 @@ pub(in crate::kql) open spec fn applies(
                     &&& g == match h {
                         Err(stop) => Err::<Seq<Record>, Stop>(stop),
                         Ok(made) => Ok::<Seq<Record>, Stop>(
-                            given_back(before, x, made_of, row, made),
+                            given_back(
+                                before,
+                                as_named(before.columns, x, false),
+                                made_of,
+                                row,
+                                made,
+                            ),
                         ),
                     }
                 },
@@ -559,7 +834,7 @@ pub(in crate::kql) open spec fn applied(q: Asked, before: Tabled, s: Stage) -> T
         Some(x) => if well_listed(before, x) {
             let shape = applied_stages(q, sub_table(before, x, Seq::empty()), s, stages_of(s));
             Tabled {
-                columns: applied_columns(before, x, shape),
+                columns: applied_columns(before, as_named(before.columns, x, false), shape),
                 open: before.open || shape.open,
                 // A column that a row lacks and one it has as missing are one to KQL, so the
                 // rows are as it reads them.

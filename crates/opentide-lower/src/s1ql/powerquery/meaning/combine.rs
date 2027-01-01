@@ -15,6 +15,8 @@ use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, folded};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, key, one, value_at};
@@ -66,7 +68,8 @@ pub open spec fn found_in(s: Hunted, column: Text, counted: bool, sub: Flow, r: 
 
 /// Whether these are the numbers of the rows that have a value there, each once, in any
 /// order. "`x in (subquery)` never matches an absent or null `x`, even when the inner itself
-/// yields a null key" (the reference): a null is not one of the values.
+/// yields a null key" (the reference): a null is not one of the values. "A list of one value
+/// is that value", so a list of one null is a null too.
 pub open spec fn those_found(
     s: Hunted,
     column: Text,
@@ -75,18 +78,15 @@ pub open spec fn those_found(
     which: Seq<int>,
 ) -> bool {
     &&& forall|k: int|
-        0 <= k < which.len() ==> 0 <= #[trigger] which[k] < sub.rows.len() && !(found_in(
-            s,
-            column,
-            counted,
-            sub,
-            which[k],
+        0 <= k < which.len() ==> 0 <= #[trigger] which[k] < sub.rows.len() && !(one(
+            found_in(s, column, counted, sub, which[k]),
         ) is Missing)
     &&& forall|k: int, l: int|
         0 <= k < l < which.len() ==> #[trigger] which[k] != #[trigger] which[l]
     &&& forall|r: int|
-        0 <= r < sub.rows.len() && !(#[trigger] found_in(s, column, counted, sub, r) is Missing)
-            ==> which.contains(r)
+        0 <= r < sub.rows.len() && !(one(
+            #[trigger] found_in(s, column, counted, sub, r),
+        ) is Missing) ==> which.contains(r)
 }
 
 /// Whether a list is what `in` may read of these rows: their values, one each. "A list of one
@@ -132,11 +132,12 @@ pub open spec fn holds_rows(after: Flow, rows: Seq<Record>, which: Seq<int>) -> 
     &&& is_order(which, rows.len())
     &&& after.rows.len() == rows.len()
     &&& forall|i: int|
-        0 <= i < after.rows.len() ==> alike((#[trigger] after.rows[i]).cols, rows[which[i]])
+        0 <= i < after.rows.len() ==> alike((#[trigger] after.rows[i]).cols, stored(rows[which[i]]))
 }
 
 /// `dataset 'name'`, of which the query reads these columns: "a reference to the table as the
-/// source". A new table with the rows of the table, all their columns; with no name, a box.
+/// source", whose rows have no column where a field is null. A new table with the rows of the
+/// table, all their columns; with no name, a box.
 pub open spec fn dataset(s: Hunted, name: Text, columns: Seq<String>, after: Flow) -> bool {
     if name.len() == 0 {
         boxed(after)
@@ -404,24 +405,23 @@ pub open spec fn printed(s: Hunted, v: Value) -> Value {
     )
 }
 
-/// What a key compares, where the two are read as texts. "A table of a CSV file holds texts, and
-/// no page says whether a number of an event matches the text of its digits": the second of the
-/// two is that it does. What is known to be a text needs no such answer.
-pub open spec fn read_as_texts(s: Hunted, text: bool) -> bool {
-    !text && second(s, "lookup-key-type"@)
+/// What a key compares, where the two are read as texts. "No page says whether a number matches
+/// the text of its digits": a table of a CSV file holds texts, and one that `savelookup` saved
+/// keeps its numbers. The second of the two is that it does.
+pub open spec fn read_as_texts(s: Hunted) -> bool {
+    second(s, "lookup-key-type"@)
 }
 
-/// Whether a value of the row equals one of the table: "a null matching a null".
-pub open spec fn same_key(s: Hunted, text: bool, event: Value, table: Value) -> bool {
-    if read_as_texts(s, text) {
-        key(printed(s, event)) == key(printed(s, table))
-    } else {
-        key(event) == key(table)
-    }
+/// Whether two values are equal and something: neither a null, nor a list that has nothing in
+/// it. No page says what a field of no values matches; here it matches nothing.
+pub open spec fn same_key(event: Value, table: Value) -> bool {
+    !(event is Missing) && event != Value::List(Seq::empty()) && key(event) == key(table)
 }
 
 /// Whether a text has a pattern: "`%` = zero or more characters, `_` = exactly one" (the
-/// reference). "A `%` or `_` in the event value is matched literally."
+/// reference). "A `%` or `_` in the event value is matched literally." The page names no
+/// character that takes their meaning from them: a `\` of the pattern is the character, as in
+/// `C:\Users\%`.
 pub open spec fn like(pattern: Text, text: Text) -> bool
     decreases pattern.len() + text.len(),
 {
@@ -437,40 +437,32 @@ pub open spec fn like(pattern: Text, text: Text) -> bool
     }
 }
 
-/// `=:wildcard`: "patterns are read only from the data-table value". A null matches a null.
+/// `=:wildcard`: "patterns are read only from the data-table value".
 pub open spec fn has_pattern(event: Value, table: Value) -> bool {
-    if event is Missing && table is Missing {
-        true
-    } else {
-        event matches Value::Str(text) && (table matches Value::Str(pattern) && like(pattern, text))
-    }
+    event matches Value::Str(text) && (table matches Value::Str(pattern) && like(pattern, text))
 }
 
-/// Whether a row of the table matches one key, whose value on the row at hand is `event`, and is
-/// known to be a `text`.
+/// Whether a row of the table matches one key, whose value on the row at hand is `event`.
 ///
-/// `=:anycase` is "exact case-insensitive" (the reference), by the folding that comparisons
-/// ignore case with. "No page says whether a =:wildcard key of a lookup ignores letter case":
-/// the second of the two is that it does, of the letters of ASCII. `=:cidr` is "subnet
-/// membership", and "an event value that is not an IP gives a null match".
-pub open spec fn key_matches(
-    s: Hunted,
-    how: How,
-    text: bool,
-    case: Case,
-    event: Value,
-    table: Value,
-) -> bool {
+/// A null matches a null: the reference says it of `join` ("a null matching a null"), and of a
+/// `lookup` no page says it or the contrary. `=:anycase` is "exact case-insensitive" (the
+/// reference), by the folding that comparisons ignore case with. "No page says whether a
+/// =:wildcard key of a lookup ignores letter case": the second of the two is that it does, of the
+/// letters of ASCII. `=:cidr` is "subnet membership", and "an event value that is not an IP gives
+/// a null match": so does one of several values. What has no text at all, as a list has none,
+/// matches no text, not even a null.
+pub open spec fn key_matches(s: Hunted, how: How, case: Case, event: Value, table: Value) -> bool {
     let (a, b) = (one(event), one(table));
-    let (x, y) = if read_as_texts(s, text) {
+    let (x, y) = if read_as_texts(s) {
         (printed(s, a), printed(s, b))
     } else {
         (a, b)
     };
+    let nulls = a is Missing && b is Missing;
     match how {
-        How::Exact => same_key(s, text, a, b),
-        How::Anycase => key(folded(case, x)) == key(folded(case, y)),
-        How::Wildcard => if second(s, "wildcard-key-case"@) {
+        How::Exact => nulls || same_key(x, y),
+        How::Anycase => nulls || same_key(folded(case, x), folded(case, y)),
+        How::Wildcard => nulls || if second(s, "wildcard-key-case"@) {
             has_pattern(folded(Case::Ascii, x), folded(Case::Ascii, y))
         } else {
             has_pattern(x, y)
@@ -492,30 +484,31 @@ pub open spec fn row_matches(
         0 <= i < by.len() ==> key_matches(
             s,
             (#[trigger] by[i]).how,
-            kind_of(by[i].value) == Some(Kind::Text),
             case_of(q, false),
             value(q, by[i].value),
             cell(table, by[i].column@),
         )
 }
 
-/// How long the prefix of a network is: an address without one is a network of itself.
+/// The bits of an address of IPv6, or of IPv4.
+pub open spec fn whole_prefix(six: bool) -> int {
+    if six {
+        128
+    } else {
+        32
+    }
+}
+
+/// How long the prefix of a network is: an address without one is a network of itself alone, as
+/// with a prefix of all its bits.
 pub open spec fn prefix_length(v: Value) -> int {
     match one(v) {
         Value::Str(text) => match read_network(text) {
             Some((_, _, Some(prefix))) => prefix as int,
-            Some((six, _, None)) => if six {
-                128
-            } else {
-                32
-            },
+            Some((six, _, None)) => whole_prefix(six),
             None => 0,
         },
-        Value::Ip(six, _) => if six {
-            128
-        } else {
-            32
-        },
+        Value::Ip(six, _) => whole_prefix(six),
         _ => 0,
     }
 }
@@ -527,8 +520,9 @@ pub open spec fn last_range(by: Seq<Key>, i: int) -> bool {
     &&& forall|j: int| i < j < by.len() ==> !((#[trigger] by[j]).how is Cidr)
 }
 
-/// Which of the `many` rows of a table a `lookup` takes. With no network key, the first that
-/// matches: "`lookup` returns the first row in file order" (the reference). With one, a match
+/// Which of the `many` rows of a table a `lookup` takes. With no network key, one that matches:
+/// "`lookup` returns the first row in file order" (the reference), but a table here is rows
+/// without an order, of which no one is the first. With a network key, a match
 /// whose prefix none is longer than: "the most specific prefix wins regardless of row order";
 /// among those of one length the engine picks.
 pub open spec fn takes(
@@ -540,17 +534,12 @@ pub open spec fn takes(
 ) -> bool {
     &&& 0 <= j < many
     &&& matches(j)
-    &&& forall|m: int|
-        0 <= m < many && #[trigger] matches(m) ==> if ranged {
-            prefix(m) <= prefix(j)
-        } else {
-            j <= m
-        }
+    &&& forall|m: int| 0 <= m < many && #[trigger] matches(m) && ranged ==> prefix(m) <= prefix(j)
 }
 
 /// Whether the row of this number of the table is the one that a row of the query takes.
 pub open spec fn taken_row(s: Hunted, of: Lookup, row: Record, found: Seq<Value>, j: int) -> bool {
-    let table = (s.env.references)(of.table@);
+    let table = (s.env.references)(of.table@).map_values(|row: Record| stored(row));
     let last = choose|i: int| #[trigger] last_range(of.by@, i);
     takes(
         |m: int| row_matches(s, of.by@, row, found, table[m]),
@@ -580,9 +569,8 @@ pub open spec fn taken_from(
         seen(name) ==> #[trigger] value_at(after, name) == if exists|i: int| #[trigger]
             takes_at(taken, name, i) {
             match from {
-                Some(row) => cell(
-                    row,
-                    taken[choose|i: int| #[trigger] takes_at(taken, name, i)].0@,
+                Some(row) => one(
+                    cell(row, taken[choose|i: int| #[trigger] takes_at(taken, name, i)].0@),
                 ),
                 None => Value::Missing,
             }
@@ -591,7 +579,7 @@ pub open spec fn taken_from(
         }
 }
 
-/// What a row of the query is after a `lookup`: "the first that matches every key, null where
+/// What a row of the query is after a `lookup`: a row "that matches every key, null where
 /// none does".
 pub open spec fn enriched(
     s: Hunted,
@@ -600,7 +588,7 @@ pub open spec fn enriched(
     before: Record,
     after: Record,
 ) -> bool {
-    let table = (s.env.references)(of.table@);
+    let table = (s.env.references)(of.table@).map_values(|row: Record| stored(row));
     ||| exists|j: int| #[trigger]
         taken_row(s, of, before, found, j) && taken_from(of.taken@, Some(table[j]), before, after)
     ||| (forall|j: int|
