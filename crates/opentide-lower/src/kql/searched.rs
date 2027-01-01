@@ -357,7 +357,7 @@ pub(super) fn on_text(
     if let Some(exact) = lowered_operator(op, &values) {
         proof_decl! { let ghost exact_op = exact; }
         proof_decl! { let ghost here = present; }
-        let term = tested_text(profile, tested, searched, &values);
+        let term = tested_text(profile, op, tested, searched, &values);
         proof_decl! { let ghost read = term; }
         let small = in_simple_lower_case(term);
         proof_decl! { let ghost small_read = small; }
@@ -436,7 +436,7 @@ pub(super) fn on_text(
         }
         Emptied::Left(values, or_empty) => (values, or_empty),
     };
-    let term = tested_text(profile, tested, searched, &values);
+    let term = tested_text(profile, op, tested, searched, &values);
     proof_decl! {
         let ghost read = term;
         let ghost needles = values@;
@@ -1052,11 +1052,22 @@ fn not_known(values: &[Term]) -> Vec<Term> {
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, tested.0, at, may)
                 ==> worth_any(w, r, at, as_written(value_converted(q, may, tested.1, Type::Str), tested.1, Type::Str, constant_in(tested.0))),
 )]
-fn tested_text(profile: &Profile, tested: (Term, Type), searched: bool, values: &[Term]) -> Term {
+fn tested_text(
+    profile: &Profile,
+    op: TextOp,
+    tested: (Term, Type),
+    searched: bool,
+    values: &[Term],
+) -> Term {
     let (term, ty) = tested;
     if ty.is_loose() && searched {
         let row = if all_plain(values) {
-            "dynamic::search"
+            // `has_cs` and its like read the JSON, the others each text in it.
+            if matches!(op, TextOp::Word(_, true)) {
+                "dynamic::search"
+            } else {
+                "dynamic::search::each"
+            }
         } else {
             "dynamic::search::other"
         };

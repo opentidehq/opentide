@@ -283,7 +283,7 @@ pub(in crate::kql) open spec fn read_loose(
     if looked is Equal || looked is Starts || looked is Ends {
         converted(q, x, Type::Dyn, Type::Str)
     } else if looked is Contains && letters_only(needle) {
-        either(by_row(q, "conversion"@, "dynamic::search"@, seq![x]), other)
+        either(by_row(q, "conversion"@, "dynamic::search::each"@, seq![x]), other)
     } else {
         other
     }
