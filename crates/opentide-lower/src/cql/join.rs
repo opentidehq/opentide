@@ -698,6 +698,29 @@ impl Lowerer<'_> {
         known.then_some((mode, rows, most))
     }
 
+    /// The fields of a `match()` as parameters, and the test of the columns against them.
+    fn keys_tested(
+        &mut self,
+        pairs: &[(&String, &String)],
+        cols: &Columns,
+        mode: &str,
+        ignore: bool,
+        at: ByteSpan,
+    ) -> (Vec<(String, Term)>, Predicate) {
+        let mut params = Vec::new();
+        let mut tests = Vec::new();
+        for (i, (field, column)) in pairs.iter().enumerate() {
+            let param = format!("key{i}");
+            params.push((param.clone(), self.read(field, cols, at).0));
+            tests.push(self.key_test(&param, column, mode, ignore, at));
+        }
+        let test = match tests.len() {
+            1 => tests.remove(0),
+            _ => self.at(Predicate::all(tests), at),
+        };
+        (params, test)
+    }
+
     fn matched(
         &mut self,
         call: &Call,
@@ -768,17 +791,8 @@ impl Lowerer<'_> {
             return false;
         };
 
-        let mut params = Vec::new();
-        let mut tests = Vec::new();
-        for (i, (field, column)) in fields.iter().zip(&columns).enumerate() {
-            let param = format!("key{i}");
-            params.push((param.clone(), self.read(field, &flow.cols, at).0));
-            tests.push(self.key_test(&param, column, &mode, ignore, at));
-        }
-        let test = match tests.len() {
-            1 => tests.remove(0),
-            _ => self.at(Predicate::all(tests), at),
-        };
+        let pairs: Vec<(&String, &String)> = fields.iter().zip(&columns).collect();
+        let (params, test) = self.keys_tested(&pairs, &flow.cols, &mode, ignore, at);
         // "The last matching row in the file" is used of exact matches, and the
         // rows of a table have no place. So where a key has more rows than are
         // taken, the columns they give are the box's.

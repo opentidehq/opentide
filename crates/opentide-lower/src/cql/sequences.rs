@@ -10,6 +10,7 @@
 
 use opentide_core::ByteSpan;
 
+use crate::esql::value::stored;
 use crate::form::{
     Agg, Aggregate, Constant, Duration, Frame, From, Json, Keys, Limit, Op, Order, Predicate, Term,
     int, list, object, text as text_of,
@@ -380,7 +381,7 @@ impl Lowerer<'_> {
                 Agg::Lead(read, distance)
             };
             let column = format!("{prefix}.{name}");
-            aggs.push(self.at(Aggregate::new(&column, of), at));
+            aggs.push(self.at(Aggregate::new(&stored(&column), of), at));
             columns.push((column, numeric));
         }
         if aggs.is_empty() {
