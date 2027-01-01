@@ -16,8 +16,8 @@ use super::convert::{self, custom, member, on_row, unset};
 use super::element::at_index;
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing, is_part,
-    is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
+    covered, goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing,
+    is_part, is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
     lemma_a_let, lemma_a_member, lemma_a_parameter, lemma_a_timed_call, lemma_a_word,
     lemma_an_element, lemma_as_term, lemma_as_test, lemma_chain, lemma_dynamic, lemma_every,
     lemma_first_term, lemma_in_a_list, lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level,
@@ -28,11 +28,11 @@ use super::frame::{
     tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
-use super::frame::{lemma_star_placed, lemma_starred, star_read, tells_starred};
+use super::frame::{lemma_star_apart, lemma_star_placed, lemma_starred, star_read, tells_starred};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{found, own_function};
+use super::meaning::{Asked, found, own_function};
 #[cfg(verus_keep_ghost)]
 use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
@@ -285,8 +285,14 @@ fn alone_in_search(of: &Expr, search: Option<bool>) -> Option<(&str, bool)> {
 /// A text looked for in the whole row.
 // unproved(pending #5243)
 #[verus_verify(external_body)]
-fn found_anywhere(s: &Session<'_>, text: &str, exact: bool, at: ByteSpan) -> Predicate {
-    searched::anywhere(s.profile, text, exact).at(at, s.via())
+fn found_anywhere(
+    s: &Session<'_>,
+    row: &Row<'_>,
+    text: &str,
+    exact: bool,
+    at: ByteSpan,
+) -> Predicate {
+    searched::anywhere(s.profile, text, exact, row.columns, row.open, row.side).at(at, s.via())
 }
 
 /// Whether a query may have a `decimal`.
@@ -627,7 +633,7 @@ impl Kql<'_> {
     pub(super) fn test(&mut self, of: &Expr, row: &mut Row<'_>) -> Predicate {
         let at = self.s.place(of.at);
         if let Some((text, exact)) = alone_in_search(of, row.search) {
-            return found_anywhere(&self.s, text, exact, at);
+            return found_anywhere(&self.s, row, text, exact, at);
         }
         let made = self.expr(of, row);
         proof_decl! { let ghost was = made; }
@@ -724,6 +730,13 @@ impl Kql<'_> {
                 }
                 None => Expressed::Test(Predicate::literal(Truth::Unknown)),
             },
+            // A row that the test of a whole row does not see as Kusto does.
+            Says::Compare(_, lhs, _)
+                if matches!(lhs.says, Says::Star) && !searched::is_told(row.columns, row.open) =>
+            {
+                proof! { lemma_star_apart(k, row0, *of); }
+                as_part(self.elsewhere(of, row))
+            }
             Says::Compare(..) => self.two_compared(of, row),
             Says::Between(..) => self.ranged(of, row),
             Says::Chain(..) => self.chain(of, row),
@@ -1570,13 +1583,14 @@ impl Kql<'_> {
             Says::Call(call) => self.call(call, row),
             Says::Scalar(body) => self.toscalar(of.at, body, row),
             Says::Star => Expressed::Value(Term::row(), Type::Dyn),
+            // `read` sends the comparisons of `*` here.
+            Says::Compare(written, lhs, rhs) => self.starred(of.at, written, lhs, rhs, row),
             Says::Unread(name) => self.lost(of.at, name),
             Says::Literal(_) => self.lost(of.at, "a literal"),
             // `read` reads these.
             Says::All(_)
             | Says::Any(_)
             | Says::Not(_)
-            | Says::Compare(..)
             | Says::Between(..)
             | Says::Chain(..)
             | Says::Plus(_)
@@ -1585,6 +1599,36 @@ impl Kql<'_> {
             | Says::Index(..)
             | Says::Dynamic(_)
             | Says::Name(_) => self.lost(of.at, "an expression"),
+        }
+    }
+
+    /// `* has b` and its like: a test of the columns of the row. A relation
+    /// that Kusto refuses of `*` is lowered as of any other term.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn starred(
+        &mut self,
+        at: ByteSpan,
+        written: &str,
+        lhs: &Expr,
+        rhs: &Expr,
+        row: &mut Row<'_>,
+    ) -> Expressed {
+        let left = self.term(lhs, row);
+        let right = self.term(rhs, row);
+        match searched::written_op(written) {
+            Some(op) if compared::relation(written, true).is_none() => {
+                let values = vec![right];
+                let profile = self.s.followed();
+                Expressed::Test(searched::starred(
+                    profile,
+                    op,
+                    written,
+                    left,
+                    (row.columns, row.open, row.side),
+                    values,
+                ))
+            }
+            _ => self.comparison(at, written, left, right),
         }
     }
 

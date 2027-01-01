@@ -91,7 +91,19 @@ proof fn lemma_reads_about(query: Query, p: Picks, i: int)
     } else {
         assert(is_test(query, i));
     }
-    if let Kind::Compare(a, sign, b, nocase) = part.is {
+    if defined(part) is None {
+        let path = compared(part)->Some_0;
+        assert(super::lone::own_line(part, path));
+        super::lone::lemma_own_uses(part, var);
+        if p.contains_key(var) {
+            assert forall|k: int| 0 <= k < read.len() implies p.contains_key(
+                (#[trigger] read[k]).var,
+            ) by {}
+        }
+        if present(p, read) {
+            assert(p.contains_key(read[0].var));
+        }
+    } else if let Kind::Compare(a, sign, b, nocase) = part.is {
         assert(read == uses(*a, false) + uses(*b, false));
         assert(named(part) == named(*a) + named(*b));
         match (a.is, b.is) {

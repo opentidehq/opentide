@@ -48,7 +48,7 @@ verus! {
 
 // Rows in another order ---------------------------------------------------------------
 /// Values that are the same but for their order are some order of each other.
-proof fn lemma_order_between(a: Seq<Value>, b: Seq<Value>) -> (p: Seq<int>)
+pub(crate) proof fn lemma_order_between(a: Seq<Value>, b: Seq<Value>) -> (p: Seq<int>)
     requires
         a.to_multiset() == b.to_multiset(),
     ensures

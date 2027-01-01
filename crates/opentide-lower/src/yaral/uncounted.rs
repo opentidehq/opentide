@@ -21,11 +21,12 @@ use super::Ctx;
 use super::Lowering;
 use super::allowed::{are_met, found_gives, met_by, rows_allowed};
 use super::fits::{fits, result_column};
+use super::found_groups::{ends_free, has_ends, is_row_of, is_row_of_some, rows_ended};
 use super::meaning::asked::Asked;
 use super::meaning::held;
 use super::meaning::stages::after::{Found, shown};
 use super::meaning::stages::events::Ctx as Pages;
-use super::meaning::stages::groups::Group;
+use super::meaning::stages::groups::{Group, Span, window_of};
 use super::page::rows_fit;
 use super::plans::{are_behind, are_steps};
 use super::shows::lemma_stays;
@@ -129,6 +130,24 @@ proof fn lemma_fits_uncounted(
     }
 }
 
+/// A row without the columns of the counts has the same ends of its window.
+#[verifier::spinoff_prover]
+proof fn lemma_ends_stay(row: Record, gone: Seq<Text>, span: Option<Span>)
+    requires
+        forall|k: int| 0 <= k < gone.len() ==> of_count(#[trigger] gone[k]),
+        has_ends(row, span),
+    ensures
+        has_ends(staying(row, None, just(gone)), span),
+{
+    reveal_strlit("window_start");
+    reveal_strlit("window_end");
+    assert(!gone.contains("window_start"@) && !gone.contains("window_end"@)) by {
+        assert("window_start"@[0] == 'w' && "window_end"@[0] == 'w');
+    }
+    lemma_stays(row, None, just(gone), "window_start"@);
+    lemma_stays(row, None, just(gone), "window_end"@);
+}
+
 /// The step that takes the columns of the counts away leaves rows that the meaning allows, where
 /// those below it are.
 #[verifier::spinoff_prover]
@@ -212,7 +231,7 @@ pub(super) proof fn lemma_counts_gone(
                 ) && found_gives(
                     ctx,
                     met_by(ctx, groups, totals).map_values(|f: Found| shown(ctx, f)),
-                );
+                ) && rows_ended(ctx, rows, met_by(ctx, groups, totals), groups, totals);
             let found = met_by(ctx, groups, totals);
             assert forall|i: int, here: Scope|
                 #![trigger fits(bare, Ctx::Grouped, found[i].asked, w, here)]
@@ -228,6 +247,31 @@ pub(super) proof fn lemma_counts_gone(
                 lemma_fits_uncounted(l, bare, found[i].asked, w, gone, s, here);
             }
             assert(rows_fit(bare, Ctx::Grouped, w, at, out, found));
+            assert(rows_ended(ctx, out, found, groups, totals)) by {
+                if window_of(ctx.query) is Some && ends_free(ctx.query) {
+                    assert forall|i: int|
+                        #![trigger found[i]]
+                        0 <= i < out.len() implies is_row_of_some(
+                        ctx,
+                        found[i],
+                        out[i].row,
+                        groups,
+                        totals,
+                    ) by {
+                        assert(is_row_of_some(ctx, found[i], rows[i].row, groups, totals));
+                        let n = choose|n: int|
+                            0 <= n < groups.len() && #[trigger] is_row_of(
+                                ctx,
+                                found[i],
+                                rows[i].row,
+                                groups[n],
+                                totals[n],
+                            );
+                        lemma_ends_stay(rows[i].row, gone, groups[n].key.span);
+                        assert(is_row_of(ctx, found[i], out[i].row, groups[n], totals[n]));
+                    }
+                }
+            }
         }
     }
     q

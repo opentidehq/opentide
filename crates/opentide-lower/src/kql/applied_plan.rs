@@ -14,27 +14,35 @@ use vstd::prelude::*;
 use super::Kql;
 use super::MOST_WORK;
 use super::applied_list::{lemma_listed_worth, lists_or_null};
+use super::applied_rows::{lemma_applied_stages, lemma_types, said_of};
 use super::applied_term::is_listed_term;
 use super::applied_where::{
-    check_where_covered, covers_apply, is_plain_where, lemma_applied_columns, lemma_covered_apply,
-    lemma_given_stays,
+    adds_only, check_where_covered, covers_apply, is_added, is_plain_where, lemma_applied_columns,
+    lemma_covered_apply, lemma_given_stays,
 };
 use super::computed::{
     as_list, hidden_columns, hides_as, lemma_as_list, list_value, listed_table, reads_hidden,
 };
 use super::computed_plan::{is_listed, lemma_listed_here};
+use super::extended::covers_extend;
 use super::extended::lemma_found_set;
 use super::frame::{had_room, holds as asks_a_bool};
 use super::meaning::tables::at_row;
 use super::meaning::tables::expanded::{
     applied, expand_at, expand_of, expand_rows, expanded, expands, expansion, list_values,
 };
+use super::meaning::tables::expanded::{
+    applied_columns, is_listed as in_lists, sub_table, well_listed,
+};
 use super::meaning::tables::expanded::{list_name, listed_columns};
+use super::meaning::tables::named::items_of;
 use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{has_column, set_column};
+use super::meaning::tables::shapes::{shape_applied, shape_step};
 use super::meaning::{Asked, Tabled, found, is_test, kept_as, plain, read};
 use super::sorted::order_is_read;
 use super::sourced::lemma_map_read;
+use super::sourced::names_of_query;
 use super::spread::{
     are_lists, covers_expand, disagree, held, held_table, is_list, is_spread_plan, lemma_expands,
     lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, some_lists, texts_there,
@@ -44,7 +52,7 @@ use super::staged::{
     covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, runs, sees, stands,
     walks_first, walks_stage_by, walks_stages, works,
 };
-use super::tree::{Does, Expand, Gives, Says, Stage};
+use super::tree::{Argument, Does, Expand, Expr, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
@@ -353,6 +361,38 @@ pub(in crate::kql) proof fn lemma_stages_ended(
     }
 }
 
+/// Whether the proof covers a stage of `mv-apply`'s pipeline: a `where` or an `extend`, as a
+/// stage of a query is. It is said apart from `covers_stage`, which so asks it of no other.
+pub(in crate::kql) open spec fn covers_added(q: Asked, t: Tabled, of: Stage) -> bool {
+    match of.is {
+        Does::Where(Some(e)) => covers_where(q, t, e),
+        Does::Extend(items) => covers_extend(q, t, items@),
+        _ => false,
+    }
+}
+
+/// The same of each stage, of the table that the ones before it make.
+pub(in crate::kql) open spec fn covers_adds(q: Asked, t: Tabled, of: Seq<Stage>) -> bool {
+    forall|i: int|
+        0 <= i < of.len() ==> covers_added(q, after_stages(q, t, of, i as nat), #[trigger] of[i])
+}
+
+/// Such stages are covered as the stages of a query.
+proof fn lemma_adds_covered(q: Asked, t: Tabled, of: Seq<Stage>)
+    requires
+        covers_adds(q, t, of),
+    ensures
+        covers_stages(q, t, of, of.len()),
+{
+    assert forall|i: int| 0 <= i < of.len() implies covers_stage(
+        q,
+        after_stages(q, t, of, i as nat),
+        #[trigger] of[i],
+    ) by {
+        assert(covers_added(q, after_stages(q, t, of, i as nat), of[i]));
+    }
+}
+
 /// Whether the proof covers an `mv-apply` that is expanded in its column: what the theorem of
 /// the meaning asks, what `mv-expand` of the list asks, and that the stages are covered over
 /// the rows that it makes.
@@ -361,23 +401,370 @@ pub(in crate::kql) open spec fn covers_applied_in_place(q: Asked, t: Tabled, s: 
     s.is matches Does::Apply(x, stages, _) && {
         &&& covers_apply(q, t, s)
         &&& covers_expand(q, t, x)
-        &&& covers_stages(q, expanded(q, t, s), stages@, stages@.len())
+        &&& covers_adds(q, expanded(q, t, s), stages@)
     }
 }
 
-/// What the walk of such an `mv-apply` promises: what it makes, the meaning allows.
-pub(in crate::kql) open spec fn walks_applied(
+/// What the proof covers of an `mv-apply`: what either expansion of its list asks. The lowering
+/// chooses by what it knows of the list and its copies, which nothing is asked of.
+pub(in crate::kql) open spec fn covers_applied(q: Asked, t: Tabled, s: Stage) -> bool {
+    covers_applied_in_place(q, t, s) && (s.is matches Does::Apply(x, _, _) && covers_applied_list(
+        q,
+        t,
+        x,
+    ))
+}
+
+/// A name of something that reads the rows around one.
+pub(in crate::kql) open spec fn reads_around_name(name: Text) -> bool {
+    name == "prev"@ || name == "next"@ || "row_"@.is_prefix_of(name)
+}
+
+/// Any name in the query, a column's too, may be of such a thing.
+pub(in crate::kql) open spec fn names_read_around(names: Set<Text>) -> bool {
+    exists|n: Text| #[trigger] names.contains(n) && reads_around_name(n)
+}
+
+/// Whether a condition holds a `*`, where `reads_all` of `tabular/columns.rs` looks.
+pub(in crate::kql) open spec fn holds_star(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Star => true,
+        Says::All(each) | Says::Any(each) => exists|i: int|
+            0 <= i < each@.len() && holds_star(#[trigger] each@[i]),
+        Says::Compare(_, a, b) => holds_star(*a) || holds_star(*b),
+        Says::Not(call) | Says::Call(call) => exists|i: int|
+            0 <= i < call.args@.len() && match #[trigger] call.args@[i] {
+                Argument::Of(e) => holds_star(e),
+                _ => false,
+            },
+        _ => false,
+    }
+}
+
+/// A `where` that holds a `*`, or an `extend` with an item that has no one name.
+pub(in crate::kql) open spec fn stage_reads_beyond(s: Stage) -> bool {
+    match s.is {
+        Does::Where(Some(of)) => holds_star(of),
+        Does::Extend(items) => exists|i: int|
+            0 <= i < items@.len() && !((#[trigger] items@[i]).gives is Named),
+        _ => false,
+    }
+}
+
+/// Whether something of such an `mv-apply` reads the elements around one or every column.
+pub(in crate::kql) open spec fn reads_beyond_row(names: Set<Text>, of: Seq<Stage>) -> bool {
+    names_read_around(names) || exists|i: int|
+        0 <= i < of.len() && stage_reads_beyond(#[trigger] of[i])
+}
+
+/// What the lists of an `mv-apply` make of a table's columns does not depend on its rows.
+pub(in crate::kql) proof fn lemma_same_lists(a: Tabled, b: Tabled, x: Expand)
+    requires
+        a.columns == b.columns,
+        a.open == b.open,
+        a.stored == b.stored,
+        a.given == b.given,
+    ensures
+        well_listed(a, x) == well_listed(b, x),
+        sub_table(a, x, Seq::empty()).columns == sub_table(b, x, Seq::empty()).columns,
+        forall|sub: Tabled| #[trigger] applied_columns(a, x, sub) == applied_columns(b, x, sub),
+{
+    assert forall|it: Item| #[trigger] list_name(a, it) == list_name(b, it) by {}
+    lemma_same_listed(a, b, x, x.lists@.len());
+    if well_listed(a, x) {
+        assert forall|k: int| 0 <= k < x.lists@.len() implies list_name(
+            b,
+            (#[trigger] x.lists@[k]).0,
+        ) is Some by {
+            assert(list_name(a, x.lists@[k].0) is Some);
+        }
+    }
+    if well_listed(b, x) {
+        assert forall|k: int| 0 <= k < x.lists@.len() implies list_name(
+            a,
+            (#[trigger] x.lists@[k]).0,
+        ) is Some by {
+            assert(list_name(b, x.lists@[k].0) is Some);
+        }
+    }
+    assert forall|sub: Tabled| #[trigger]
+        applied_columns(a, x, sub) == applied_columns(b, x, sub) by {
+        let one = |c: (Text, Type)| !in_lists(a, x, c.0) || has_column(sub.columns, c.0);
+        let other = |c: (Text, Type)| !in_lists(b, x, c.0) || has_column(sub.columns, c.0);
+        assert forall|c: (Text, Type)| #[trigger] one(c) == other(c) by {
+            assert forall|k: int| 0 <= k < x.lists@.len() implies list_name(
+                a,
+                (#[trigger] x.lists@[k]).0,
+            ) == list_name(b, x.lists@[k].0) by {}
+            assert(in_lists(a, x, c.0) == in_lists(b, x, c.0));
+        }
+        assert(one =~= other);
+    }
+}
+
+proof fn lemma_same_listed(a: Tabled, b: Tabled, x: Expand, k: nat)
+    requires
+        a.columns == b.columns,
+    ensures
+        listed_columns(a, x, k) == listed_columns(b, x, k),
+    decreases k,
+{
+    if 0 < k <= x.lists@.len() {
+        lemma_same_listed(a, b, x, (k - 1) as nat);
+        assert(list_name(a, x.lists@[k - 1].0) == list_name(b, x.lists@[k - 1].0));
+    }
+}
+
+/// The shape of an `mv-apply`'s pipeline is that of the walk of its stages.
+proof fn lemma_shape_walked(q: Asked, start: Tabled, s: Stage, of: Seq<Stage>, n: nat)
+    requires
+        s.is matches Does::Apply(_, stages, _) && stages@ == of,
+        adds_only(of),
+        n <= of.len(),
+    ensures
+        shape_applied(q, start, s, n) == said_of(
+            after_stages(q, start, of, n),
+            shape_applied(q, start, s, n).may,
+        ),
+    decreases n,
+{
+    lemma_given_stays(q, start, of, n);
+    if 0 < n {
+        let k = (n - 1) as nat;
+        lemma_shape_walked(q, start, s, of, k);
+        lemma_given_stays(q, start, of, k);
+        let st = of[n - 1];
+        assert(is_added(of[n - 1]));
+        if let Does::Extend(_) = st.is {
+            lemma_types(
+                q,
+                after_stages(q, start, of, k),
+                shape_applied(q, start, s, k),
+                st,
+                items_of(st).len(),
+            );
+        }
+        let (b, a) = (after_stages(q, start, of, k), shape_applied(q, start, s, k));
+        assert(a == said_of(b, a.may));
+        assert(shape_applied(q, start, s, n) == shape_step(q, a, st));
+        assert(after_stages(q, start, of, n) == after_stage(q, b, st));
+        assert(shape_step(q, a, st).columns == shape_step(q, b, st).columns);
+        assert(shape_step(q, a, st).open == shape_step(q, b, st).open);
+        assert(shape_step(q, a, st).stored == shape_step(q, b, st).stored);
+        assert(shape_step(q, a, st).given == after_stages(q, start, of, n).given);
+    }
+}
+
+/// The columns of covered stages are the same from two tables of the same columns, whatever
+/// else they say of themselves.
+proof fn lemma_shape_alike(q: Asked, start: Tabled, other: Tabled, s: Stage, of: Seq<Stage>, n: nat)
+    requires
+        s.is matches Does::Apply(_, stages, _) && stages@ == of,
+        adds_only(of),
+        n <= of.len(),
+        other.columns == start.columns,
+        other.open == start.open,
+        other.stored == start.stored,
+        other.given == start.given,
+    ensures
+        ({
+            let (a, c) = (shape_applied(q, other, s, n), shape_applied(q, start, s, n));
+            a.columns == c.columns && a.open == c.open && a.stored == c.stored && a.given == c.given
+        }),
+    decreases n,
+{
+    if 0 < n {
+        let k = (n - 1) as nat;
+        lemma_shape_alike(q, start, other, s, of, k);
+        lemma_shape_walked(q, start, s, of, k);
+        lemma_given_stays(q, start, of, k);
+        let st = of[n - 1];
+        assert(is_added(of[n - 1]));
+        let (b, a) = (after_stages(q, start, of, k), shape_applied(q, other, s, k));
+        let c = shape_applied(q, start, s, k);
+        if let Does::Extend(_) = st.is {
+            lemma_types(q, b, a, st, items_of(st).len());
+            lemma_types(q, b, c, st, items_of(st).len());
+        }
+        assert(shape_applied(q, other, s, n) == shape_step(q, a, st));
+        assert(shape_applied(q, start, s, n) == shape_step(q, c, st));
+    }
+}
+
+/// The columns after an `mv-apply` read of its pipeline the columns alone.
+proof fn lemma_columns_alike(t: Tabled, x: Expand, a: Tabled, c: Tabled)
+    requires
+        a.columns == c.columns,
+    ensures
+        applied_columns(t, x, a) == applied_columns(t, x, c),
+{
+    assert(applied_columns(t, x, a) =~= applied_columns(t, x, c));
+}
+
+/// What a covered `mv-apply` makes of a table's columns does not depend on its rows.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_apply_same(q: Asked, was: Tabled, before: Tabled, of: Stage)
+    requires
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+        covers_applied(q, before, of),
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, of), after_stage(q, before, of));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    hide(after_stage);
+    hide(applied);
+    hide(applied_columns);
+    let made = after_stage(q, before, of);
+    lemma_apply_stage(q, before, of);
+    reveal(covers_applied_in_place);
+    if let Does::Apply(x, stages, _) = of.is {
+        lemma_same_lists(was, before, x);
+        let (start, other) = (sub_table(before, x, Seq::empty()), sub_table(was, x, Seq::empty()));
+        lemma_shape_alike(q, start, other, of, stages@, stages@.len());
+        lemma_columns_alike(
+            before,
+            x,
+            shape_applied(q, other, of, stages@.len()),
+            shape_applied(q, start, of, stages@.len()),
+        );
+        let (now, then) = (shape_step(q, was, of), shape_step(q, before, of));
+        assert(now.columns == then.columns);
+        assert(now.open == then.open);
+        assert(now.stored == then.stored);
+        assert(now.given == then.given);
+        assert(then.columns == made.columns && then.open == made.open);
+    }
+}
+
+/// What a covered `mv-apply` is as a stage.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_apply_stage(q: Asked, t: Tabled, of: Stage)
+    requires
+        covers_applied(q, t, of),
+    ensures
+        after_stage(q, t, of) == applied(q, t, of),
+        shape_step(q, t, of).columns == applied(q, t, of).columns,
+        shape_step(q, t, of).open == applied(q, t, of).open,
+        shape_step(q, t, of).stored == t.stored,
+        shape_step(q, t, of).given == t.given,
+        after_stage(q, t, of).stored == t.stored,
+        after_stage(q, t, of).given == t.given,
+{
+    reveal(covers_applied_in_place);
+    if let Does::Apply(x, stages, _) = of.is {
+        let added = stages@;
+        let start = sub_table(t, x, Seq::empty());
+        assert forall|k: int| 0 <= k < added.len() implies !((#[trigger] added[k]).is is Sort) by {
+            assert(is_added(added[k]));
+        }
+        lemma_applied_stages(q, start, of, added.len());
+        lemma_shape_walked(q, start, of, added, added.len());
+    }
+}
+
+/// The choice's walk of a covered `mv-apply` is that of the stage.
+pub(in crate::kql) proof fn lemma_chosen_stage(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    made: Result<Table, Table>,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is is Apply,
+        walks_chosen(k.ordered, k, from, after, made, of),
+        made == Ok::<Table, Table>(to),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered == order_is_read(
+            q.names,
+        ) implies carries(k, from, after, to, q, t, after_stage(q, t, of)) by {
+        lemma_apply_stage(q, t, of);
+    }
+}
+
+/// Where the choice takes nothing, nothing is covered, and so nothing is claimed.
+pub(in crate::kql) proof fn lemma_chosen_none(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    left: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is is Apply,
+        walks_chosen(k.ordered, k, from, k, Err(left), of),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered == order_is_read(
+            q.names,
+        ) implies carries(k, from, after, to, q, t, after_stage(q, t, of)) by {
+        assert(at_work(k, from, q, t) && sees(q, w));
+    }
+}
+
+/// Of one that reads beyond its row nothing is claimed.
+pub(in crate::kql) proof fn lemma_beyond_open(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is matches Does::Apply(_, stages, _) && reads_beyond_row(
+            names_of_query(k.names),
+            stages@,
+        ),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
+}
+
+/// What the choice of a path promises: of every `mv-apply` that is covered it makes a table,
+/// and what that gives, the meaning allows.
+pub(in crate::kql) open spec fn walks_chosen(
     ordered: bool,
     before: Kql,
     from: Table,
     after: Kql,
-    to: Table,
+    made: Result<Table, Table>,
     s: Stage,
 ) -> bool {
     forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(before, from, q, t), sees(q, w)]
-        at_work(before, from, q, t) && sees(q, w) && covers_applied_in_place(q, t, s) && ordered
-            == order_is_read(q.names) ==> carries(before, from, after, to, q, t, applied(q, t, s))
+        at_work(before, from, q, t) && sees(q, w) && covers_applied(q, t, s) && ordered
+            == order_is_read(q.names) ==> (made matches Ok(to) && carries(
+            before,
+            from,
+            after,
+            to,
+            q,
+            t,
+            applied(q, t, s),
+        ))
 }
 
 /// A plan that gives what one meaning allows gives what a wider one does.
@@ -499,7 +886,13 @@ proof fn lemma_expands_by(
 }
 
 /// A covered `mv-apply` expands as `mv-expand` of its lists does.
-proof fn lemma_expands_alike(q: Asked, t: Tabled, x: Expand, s: Stage, other: Stage)
+pub(in crate::kql) proof fn lemma_expands_alike(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    s: Stage,
+    other: Stage,
+)
     requires
         s.is matches Does::Apply(of, _, _) && of == x,
         other.is == Does::Expand(x),
@@ -527,7 +920,7 @@ proof fn lemma_expands_alike(q: Asked, t: Tabled, x: Expand, s: Stage, other: St
 
 /// What the meaning says of the two stages, where the proof covers the `mv-apply`.
 #[verifier::spinoff_prover]
-proof fn lemma_applied_tables(
+pub(in crate::kql) proof fn lemma_applied_tables(
     q: Asked,
     t: Tabled,
     x: Expand,
@@ -562,6 +955,7 @@ proof fn lemma_applied_tables(
 {
     reveal(covers_applied_in_place);
     let u = expanded(q, t, s);
+    lemma_adds_covered(q, u, stages);
     lemma_expands_alike(q, t, x, s, expands);
     lemma_applied_columns(q, t, s);
     lemma_given_stays(q, u, stages, stages.len());
@@ -609,32 +1003,6 @@ proof fn lemma_carried_on(
     }
 }
 
-/// What the expansion's walk promises of one table.
-#[verifier::spinoff_prover]
-proof fn lemma_expansion_at(
-    ordered: bool,
-    k: Kql,
-    from: Table,
-    mid: Table,
-    expands: Stage,
-    q: Asked,
-    w: World,
-    t: Tabled,
-)
-    requires
-        walks_stage_by(ordered, k, from, k, mid, expands),
-        at_work(k, from, q, t),
-        sees(q, w),
-        covers_stage(q, t, expands),
-        ordered == order_is_read(q.names),
-    ensures
-        carries(k, from, k, mid, q, t, after_stage(q, t, expands)),
-{
-    hide(after_stage);
-    hide(covers_stage);
-    reveal(walks_stage_by);
-}
-
 /// What the stages' walk promises of one.
 #[verifier::spinoff_prover]
 proof fn lemma_stages_at(
@@ -666,9 +1034,9 @@ proof fn lemma_stages_at(
 {
 }
 
-/// The two walks at one table.
+/// The walk of either expansion and that of the stages, at one table.
 #[verifier::spinoff_prover]
-proof fn lemma_walked_at(
+pub(in crate::kql) proof fn lemma_applied_at(
     ordered: bool,
     k: Kql,
     from: Table,
@@ -686,7 +1054,7 @@ proof fn lemma_walked_at(
     requires
         s.is matches Does::Apply(of, then, _) && of == x && then@ == stages,
         expands.is == Does::Expand(x),
-        walks_stage_by(ordered, k, from, k, mid, expands),
+        carries(k, from, k, mid, q, t, expanded(q, t, s)),
         walks_stages(ordered, k, mid, after, to, stages),
         at_work(k, from, q, t),
         sees(q, w),
@@ -697,50 +1065,88 @@ proof fn lemma_walked_at(
 {
     lemma_applied_tables(q, t, x, stages, s, expands);
     let u = expanded(q, t, s);
-    lemma_expansion_at(ordered, k, from, mid, expands, q, w, t);
     let v = after_stages(q, u, stages, stages.len());
     lemma_stages_at(ordered, k, mid, after, to, stages, q, w, u);
     lemma_carried_on(k, from, mid, after, to, q, t, u, v, applied(q, t, s));
 }
 
-/// The expansion's walk and that of the stages are that of the `mv-apply`.
-pub(in crate::kql) proof fn lemma_applied_walk(
-    ordered: bool,
-    k: Kql,
-    from: Table,
-    mid: Table,
-    after: Kql,
-    to: Table,
-    x: Expand,
-    stages: Seq<Stage>,
-    s: Stage,
-    expands: Stage,
-)
+/// The same stage is covered whichever way its list is expanded, so that [`walks_chosen`] says
+/// something: over a table whose `l` holds null or a list that is not of one element, and that
+/// has nothing called as the column that the lowering may set the list in.
+proof fn check_a_plain_apply_is_covered(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
     requires
-        s.is matches Does::Apply(of, then, _) && of == x && then@ == stages,
-        expands.is == Does::Expand(x),
-        walks_stage_by(ordered, k, from, k, mid, expands),
-        walks_stages(ordered, k, mid, after, to, stages),
+        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && !x.copied && (
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing),
+        !has_column(t.columns, as_list(l)),
+        forall|rows: Seq<Record>, i: int|
+            (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
+                ==> lists_or_null(column(Value::Map(#[trigger] rows[i]), l)) && !holds(
+                rows[i],
+                as_list(l),
+            ),
     ensures
-        walks_applied(ordered, k, from, after, to, s),
+        covers_applied(q, t, s),
 {
-    assert forall|q: Asked, w: World, t: Tabled|
-        #![trigger at_work(k, from, q, t), sees(q, w)]
-        at_work(k, from, q, t) && sees(q, w) && covers_applied_in_place(q, t, s) && ordered
-            == order_is_read(q.names) implies carries(
-        k,
-        from,
-        after,
-        to,
-        q,
-        t,
-        applied(q, t, s),
-    ) by {
-        lemma_walked_at(ordered, k, from, mid, after, to, x, stages, s, expands, q, w, t);
+    check_a_plain_apply_is_covered_in_place(q, t, s, b, l);
+    reveal_with_fuel(found, 3);
+    if let Does::Apply(x, _, _) = s.is {
+        assert(list_of(x.lists@[0].0) == Some(l));
+        assert(found(t.columns, l) == Some(Type::Dyn));
+        assert(doubled(l) == l);
+        assert(covers_applied_list(q, t, x));
     }
 }
 
-/// `mv-apply l on (where b)` meets what [`walks_applied`] asks, so that it says something:
+/// `covers_stage` takes that `mv-apply`, so that the stage's walk says something of it: where
+/// nothing of it reads beyond its row, which is asked and, uninterpreted, shown of none.
+proof fn check_a_plain_apply_is_a_covered_stage(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+    requires
+        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && !x.copied && (
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing),
+        s.is matches Does::Apply(_, stages, _) && !reads_beyond_row(q.names, stages@),
+        !has_column(t.columns, as_list(l)),
+        forall|rows: Seq<Record>, i: int|
+            (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
+                ==> lists_or_null(column(Value::Map(#[trigger] rows[i]), l)) && !holds(
+                rows[i],
+                as_list(l),
+            ),
+    ensures
+        covers_stage(q, t, s),
+{
+    check_a_plain_apply_is_covered(q, t, s, b, l);
+}
+
+/// `T | mv-apply l on (where b)` is covered as a stage: that nothing reads beyond the row is
+/// proved of its names and its condition, and not asked.
+proof fn check_the_names_of_a_plain_apply_read_nothing(s: Stage)
+    requires
+        s.is matches Does::Apply(_, stages, _) && stages@.len() == 1 && (
+        stages@[0].is matches Does::Where(Some(e)) && e.says is Name),
+    ensures
+        s.is matches Does::Apply(_, stages, _) && !reads_beyond_row(
+            set!["T"@, "l"@, "b"@],
+            stages@,
+        ),
+{
+    reveal_strlit("T");
+    reveal_strlit("l");
+    reveal_strlit("b");
+    reveal_strlit("prev");
+    reveal_strlit("next");
+    reveal_strlit("row_");
+    assert forall|n: Text| #[trigger] set!["T"@, "l"@, "b"@].contains(n) implies !reads_around_name(
+        n,
+    ) by {
+        assert(n.len() == 1);
+    }
+}
+
+/// `mv-apply l on (where b)` meets what the expansion in place asks, so that it says something:
 /// `l` a column of lists as it came, `b` a `bool` beside it, whatever rows the table
 /// may have. What `where` asks of rows is met by any row that fits, an empty one
 /// among them, for it asks of the columns alone here.
@@ -785,8 +1191,8 @@ proof fn check_a_plain_apply_is_covered_in_place(q: Asked, t: Tabled, s: Stage, 
                 assert(t.columns[1].0 == l);
             }
         }
-        assert(covers_stages(q, u, of, of.len())) by {
-            assert forall|i: int| 0 <= i < of.len() implies covers_stage(
+        assert(covers_adds(q, u, of)) by {
+            assert forall|i: int| 0 <= i < of.len() implies covers_added(
                 q,
                 after_stages(q, u, of, i as nat),
                 #[trigger] of[i],

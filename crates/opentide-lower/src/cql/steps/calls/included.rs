@@ -4327,6 +4327,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost last = flow.plan.formal(); }
 
         proof_decl! { let ghost present = start.cols.kept().0; }
+        self.may_keep(&include, &flow.cols);
         set_included(&mut flow.cols, &include);
         proof! {
             let (file_, field_, column_) = (file@, texts_of(fields@), texts_of(columns@));

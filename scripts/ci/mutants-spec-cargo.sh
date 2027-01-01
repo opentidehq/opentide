@@ -46,9 +46,10 @@ if [ "${phase}" = test ]; then
   fi
   # The shard's compiler flags (a linker, lints) are for the tests' build; Verus builds with its
   # own driver and the pinned Rust (`cargo verus focus` unsets what it must).
+  # An unused argument in a mutant gives a warning, which is no verdict on its proof.
   proof=0
   env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
-    "${real}" run --locked --quiet --package xtask-verus -- "${packages[@]}" >&2 || proof=$?
+    "${real}" run --locked --quiet --package xtask-verus -- --allow-warnings "${packages[@]}" >&2 || proof=$?
   case "${proof}" in
     0) ;;
     1)

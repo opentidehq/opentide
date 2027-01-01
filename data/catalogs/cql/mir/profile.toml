@@ -175,7 +175,7 @@ reason = "The page says that the conversion is always unsigned, and not what a t
 
 [[open]]
 name = "split_longer"
-reason = "The module reads the first 16 elements of an array that is a field for each. split() after parseJson() gives a row for each element of a longer one of the JSON, and the values past the 16th are not in it. Nor is what it gives for a longer one that the event itself has."
+reason = "The module counts the first 16 elements of an array that is a field for each. What split() makes of a longer one is not in it."
 
 [[open]]
 name = "split_empty"
