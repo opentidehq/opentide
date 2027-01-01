@@ -356,7 +356,7 @@ impl Lower<'_> {
             r == old(self).env,
             *final(self) == (Lower { env: final(self).env, ..*old(self) }),
     )]
-    fn env_taken(&mut self) -> Env {
+    pub(super) fn env_taken(&mut self) -> Env {
         let none = Env {
             columns: Columns(Vec::new()),
             open: false,

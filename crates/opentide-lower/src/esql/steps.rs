@@ -1531,7 +1531,6 @@ proof fn lemma_leads_first(
 /// wherever the start's premise holds, and no `SORT` is before.
 pub(super) open spec fn is_given(first: Lower<'_>, pipe: Pipe, input: Json, start: Start) -> bool {
     &&& start.from == 0
-    &&& first.aggs is None
     &&& first.carried@.len() == 0
     &&& pipe.turns().len() == 0
     &&& pipe.most == start.most
@@ -1539,6 +1538,7 @@ pub(super) open spec fn is_given(first: Lower<'_>, pipe: Pipe, input: Json, star
     &&& forall|t: Told| #[trigger]
         is_for(t, first, start) ==> {
             let h = How { t, named: first.s.named() };
+            &&& first.aggs is None
             &&& (start.cols)(t, Seq::empty(), cols_of(first.env))
             &&& gives(
                 input,
@@ -1610,8 +1610,8 @@ impl Lower<'_> {
                 #[trigger] leads_by(
                     *old(self), source_start(*old(self), old(pipe).most, *of), of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
                 ),
-            input matches Some(p) ==> forall|start: Start| #[trigger]
-                is_given(*old(self), *old(pipe), p.formal(), start) ==> exists|been: Seq<Been<'_>>|
+            input is Some ==> forall|start: Start| #[trigger]
+                is_given(*old(self), *old(pipe), input->0.formal(), start) ==> exists|been: Seq<Been<'_>>|
                     #[trigger] leads_by(
                         *old(self), start, of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
                     ),
