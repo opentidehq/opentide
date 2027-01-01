@@ -382,7 +382,8 @@ impl Kql<'_> {
             match &stage.is {
                 // `*` finds nothing in the list itself, which stands beside the element.
                 Does::Where(Some(of)) if reads_all(of) => return false,
-                Does::Where(_) => {}
+                // That a list is asked for later changes no row.
+                Does::Where(_) | Does::Listed(_) => {}
                 // A column without a name takes `Column1`, whatever the row has.
                 Does::Extend(items) | Does::Project(items)
                     if !items.iter().all(|item| self.is_titled(item, table)) =>
