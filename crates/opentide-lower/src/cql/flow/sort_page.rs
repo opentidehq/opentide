@@ -232,7 +232,7 @@ proof fn lemma_real_number(v: Value, r: u64)
     }
 }
 
-proof fn lemma_two_to_positive(n: nat)
+pub(super) proof fn lemma_two_to_positive(n: nat)
     ensures
         two_to(n) > 0,
     decreases n,

@@ -33,7 +33,7 @@ use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates::{self, bare, numbers_of, shows};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::aggregates::{OneField, Reading, alone, one_field_gives, plain_in};
+use super::super::stages::read::aggregates::{OneField, Reading, alone, plain_in};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
@@ -46,6 +46,10 @@ use super::columns::{lemma_field_settled, settled};
 use super::folds::{Said, folded, grouped_row, read_from, says_at, says_of};
 #[cfg(verus_keep_ghost)]
 use super::folds_count::a_row_of_none;
+#[cfg(verus_keep_ghost)]
+use super::folds_list::{Worth, gives_by, said_by};
+#[cfg(verus_keep_ghost)]
+use super::folds_mean::{mean_or_none, says_mean};
 #[cfg(verus_keep_ghost)]
 use super::folds_row::{lemma_value_flows, one_column};
 #[cfg(verus_keep_ghost)]
@@ -540,7 +544,7 @@ pub(super) proof fn lemma_extreme_aggregate(
 
 /// What the meaning reads of the events, the numbers of a field, is what is present of the number
 /// that each is.
-proof fn lemma_numbers_of_present(m: Seq<Value>)
+pub(super) proof fn lemma_numbers_of_present(m: Seq<Value>)
     ensures
         m.filter(|v: Value| there(v)) == present(m),
     decreases m.len(),
@@ -796,18 +800,17 @@ pub open spec fn extreme_kind(g: bool) -> OneField {
     }
 }
 
-/// A grouping that gives the least or the greatest of the numbers of a field is a flow of
-/// the function's stage.
-pub(in crate::cql) proof fn lemma_extreme_flows(
+/// A grouping that gives the least, the greatest or the mean of the numbers of a field is a
+/// flow of the function's stage.
+pub(in crate::cql) proof fn lemma_number_flows(
     j: formal::Json,
     names: Names,
     s: Shape,
     may: May,
     t: Shape,
     reading: Reading,
-    f: Text,
+    w: Worth,
     name: Text,
-    g: bool,
 )
     requires
         folded(
@@ -816,26 +819,19 @@ pub(in crate::cql) proof fn lemma_extreme_flows(
             s,
             may,
             a_row_of_none(),
-            grouped_row(seq![column_of(name)], seq![says_extreme(f, g)]),
+            grouped_row(seq![column_of(name)], seq![said_by(w)]),
         ),
         name.len() > 0,
-        f.len() > 0,
+        !(w is Count),
         t.cols == one_column(name, true),
         t.by == by_keys(Seq::empty(), false),
         forall|g0: Ground, row: Record| #[trigger] (t.also)(g0, row),
         forall|q: Stated, before: Events, after: Events| #[trigger]
-            (reading.gives)(q, before, after) == one_field_gives(
-                extreme_kind(g),
-                q,
-                before,
-                f,
-                name,
-                after,
-            ),
+            (reading.gives)(q, before, after) == gives_by(w, q, before, name, after),
     ensures
         flows(j, names, t, behind(may, alone(reading))),
 {
-    let said = says_extreme(f, g);
+    let said = said_by(w);
     let of_none = a_row_of_none();
     assert forall|g0: Ground, read: Events, v: Value|
         #![trigger read_from(g0, s, read), said(g0.env, read, v)]
@@ -852,29 +848,61 @@ pub(in crate::cql) proof fn lemma_extreme_flows(
             shows(e, name, v) && e(name) == v ==> (reading.gives)(rows_asked(g0), read, seq![e])
     } by {
         let q = rows_asked(g0);
-        assert(a_number(v));
+        assert(a_number(v)) by {
+            match w {
+                Worth::Furthest(f, g) => {
+                    assert(says_extreme(f, g)(g0.env, read, v));
+                },
+                Worth::Mean(f) => {
+                    assert(says_mean(f)(g0.env, read, v));
+                },
+                Worth::Count(_) => {},
+            }
+        }
         assert(settled(v)) by {
             reveal_with_fuel(one, 2);
         }
         assert forall|e: Event| #[trigger] shows(e, name, v) && e(name) == v implies (
         reading.gives)(q, read, seq![e]) by {
             assert(seq![e][0] == e);
-            let x = extreme(numbers_of(read, f), g);
-            if plain_in(read, f) {
-                assert(key(v) == key(x));
-                if x is Missing {
-                    assert(v is Missing) by {
-                        assert(key(x) == Key::Missing);
+            match w {
+                Worth::Furthest(f, g) => {
+                    assert(says_extreme(f, g)(g0.env, read, v));
+                    let x = extreme(numbers_of(read, f), g);
+                    if plain_in(read, f) {
+                        assert(key(v) == key(x));
+                        if x is Missing {
+                            assert(v is Missing) by {
+                                assert(key(x) == Key::Missing);
+                            }
+                            assert(bare(e));
+                        } else {
+                            assert(shows(e, name, x));
+                        }
+                        if g {
+                            assert(aggregates::max(q, read, f, name, seq![e]));
+                        } else {
+                            assert(aggregates::min(q, read, f, name, seq![e]));
+                        }
                     }
-                    assert(bare(e));
-                } else {
-                    assert(shows(e, name, x));
-                }
-                if g {
-                    assert(aggregates::max(q, read, f, name, seq![e]));
-                } else {
-                    assert(aggregates::min(q, read, f, name, seq![e]));
-                }
+                },
+                Worth::Mean(f) => {
+                    assert(says_mean(f)(g0.env, read, v));
+                    if plain_in(read, f) {
+                        let xs = numbers_of(read, f);
+                        assert(v == mean_or_none(xs));
+                        if v is Missing {
+                            assert(bare(e));
+                        } else {
+                            assert(shows(e, name, v));
+                        }
+                        if xs.len() > 0 {
+                            assert(aggregates::averaged(xs, v));
+                        }
+                        assert(aggregates::avg(q, read, f, name, seq![e]));
+                    }
+                },
+                Worth::Count(_) => {},
             }
         }
     }
@@ -886,13 +914,23 @@ pub(in crate::cql) proof fn lemma_extreme_flows(
         let q = rows_asked(g0);
         let none = Seq::<Event>::empty();
         reveal(Seq::filter);
-        assert(numbers_of(none, f) =~= Seq::<Value>::empty());
-        reveal_with_fuel(extreme, 1);
-        assert(plain_in(none, f));
-        if g {
-            assert(aggregates::max(q, none, f, name, Seq::empty()));
-        } else {
-            assert(aggregates::min(q, none, f, name, Seq::empty()));
+        match w {
+            Worth::Furthest(f, g) => {
+                assert(numbers_of(none, f) =~= Seq::<Value>::empty());
+                reveal_with_fuel(extreme, 1);
+                assert(plain_in(none, f));
+                if g {
+                    assert(aggregates::max(q, none, f, name, Seq::empty()));
+                } else {
+                    assert(aggregates::min(q, none, f, name, Seq::empty()));
+                }
+            },
+            Worth::Mean(f) => {
+                assert(numbers_of(none, f) =~= Seq::<Value>::empty());
+                assert(plain_in(none, f));
+                assert(aggregates::avg(q, none, f, name, Seq::empty()));
+            },
+            Worth::Count(_) => {},
         }
     }
     lemma_value_flows(j, names, s, may, of_none, said, t, reading, name, true, false);

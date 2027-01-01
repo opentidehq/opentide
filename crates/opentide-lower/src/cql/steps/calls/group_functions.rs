@@ -1,5 +1,5 @@
 //! `groupBy()` by named fields with functions, `function=[count(), max(n)]` or one function
-//! other than the count of rows that `groups` has: `count(field)`, `min()` or `max()`, each
+//! other than the count of rows that `groups` has: `count(field)`, `min()`, `max()` or `avg()`, each
 //! under a name of its own that is none of the fields.
 //!
 //! It is one `group` node with an aggregate for each function, and
