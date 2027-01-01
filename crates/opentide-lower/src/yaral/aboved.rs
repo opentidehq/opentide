@@ -41,6 +41,8 @@ use super::ordinary::{Made as Lines, rows_fit};
 #[cfg(verus_keep_ghost)]
 use super::paired::vars_of;
 #[cfg(verus_keep_ghost)]
+use super::query::Window;
+#[cfg(verus_keep_ghost)]
 use super::row_keys::{is_of, read_matches, reads_match};
 #[cfg(verus_keep_ghost)]
 use super::ruled::{Given, inputs_stored, is_fed_joined};
@@ -52,8 +54,6 @@ use super::whole::{Joining, Made, Whole};
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Part, Window as Matched};
-#[cfg(verus_keep_ghost)]
-use super::query::Window;
 
 verus! {
 
@@ -97,7 +97,13 @@ pub(super) open spec fn rows_read(
         ) ==> {
             &&& placeholders_there(wide, asked_of(ctx, m), w, here)
             &&& forall|k: int|
-                0 <= k < by.len() ==> ready(l, super::Ctx::Above, asked_of(ctx, m), #[trigger] by[k], 0)
+                0 <= k < by.len() ==> ready(
+                    l,
+                    super::Ctx::Above,
+                    asked_of(ctx, m),
+                    #[trigger] by[k],
+                    0,
+                )
             &&& lists_names(ctx.query) || is_valued(ctx, span, m)
         }
 }
@@ -147,9 +153,8 @@ pub(super) proof fn lemma_joined_matches(
     assert(join.chain.len() == len && join.links.len() == len);
     assert(lines.was.inputs@.len() == len);
     let inputs = inputs_at(join.l, join.chain);
-    assert forall|a: int, b: int|
-        0 <= a < len && 0 <= b < len && a != b implies (#[trigger] join.chain[a]).0 != (
-    #[trigger] join.chain[b]).0 by {
+    assert forall|a: int, b: int| 0 <= a < len && 0 <= b < len && a != b implies (
+    #[trigger] join.chain[a]).0 != (#[trigger] join.chain[b]).0 by {
         assert(inputs[a].shown@ != inputs[b].shown@);
     }
     assert forall|a: int| 0 <= a < len implies #[trigger] place_given(
@@ -192,8 +197,15 @@ pub(super) proof fn lemma_joined_matches(
         }
     }
     let own = super::ruled::own_of(f, ctx, lines, join);
-    assert forall|here: Scope, span, mem| within(here, at) && #[trigger]
-        is_of(ctx, own, here.row, span, mem) implies reads_match(l, ctx, w, here, span, mem) by {
+    assert forall|here: Scope, span, mem|
+        within(here, at) && #[trigger] is_of(ctx, own, here.row, span, mem) implies reads_match(
+        l,
+        ctx,
+        w,
+        here,
+        span,
+        mem,
+    ) by {
         assert(own == own_in(ctx, vars, feds, f.panes));
         lemma_matched_fit(m, ctx, join.chain, vars, feds, f.panes, w, here, span, mem);
         lemma_fits_fewer(l, wide, super::Ctx::Above, asked_of(ctx, mem), w, here);
