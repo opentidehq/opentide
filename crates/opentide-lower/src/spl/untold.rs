@@ -247,14 +247,31 @@ fn at_least(least: usize, searches: &[String]) {
     );
 }
 
+/// The cases that begin with `tstats` and whose window Splunk refuses.
+const REFUSED: [&str; 5] = [
+    "tstats: white space behind a snap fails the search",
+    "tstats: an offset past 2038 fails the search",
+    "tstats: a start after an end of 0 fails the search",
+    "tstats: a last start after an end of 0 fails the search",
+    "tstats: the ends that count are after one another",
+];
+
 #[test]
 fn the_measured_cases() {
     let text = include_str!("../../tests/cases/spl.json");
     let cases: Vec<serde_json::Value> = serde_json::from_str(text).expect("a list of cases");
+    // Of a run whose window Splunk refuses, something is said where the search begins with
+    // `search`, and nothing where it begins with `tstats`.
     let all: Vec<String> = (cases.iter())
+        .filter(|case| {
+            let refused = case["name"]
+                .as_str()
+                .is_some_and(|name| REFUSED.contains(&name));
+            !refused
+        })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(363, &all);
+    at_least(358, &all);
 }
 
 #[test]
@@ -272,7 +289,8 @@ fn the_corpus() {
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
-/// each has a macro that nobody gave as a stage.
+/// each has a macro that nobody gave as a stage, and those that begin with `tstats` have another
+/// among its parts.
 #[test]
 fn the_detection_rules() {
     let all: Vec<String> = corpus_files::texts_in(&["conformance/external/spl"], "spl", 10)

@@ -1,6 +1,6 @@
 //! What is said of `top` and `rare` is said of some: `told_top` has a `top limit=0 showperc=f a by
-//! h`, a `top limit=3 showperc=f h by u`, and a `top h` and a `rare h` with their shares, over fields that the events may have. A
-//! definition there that is emptied fails this.
+//! h`, a `top limit=3 showperc=f h by u`, and a `top h` and a `rare h` with their shares, over fields
+//! that the events may have. A definition there that is emptied fails this.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]

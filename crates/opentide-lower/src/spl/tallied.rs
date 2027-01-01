@@ -6,7 +6,7 @@
 //! aggregates are proved for ([`tally_ready`]). The groups are those that `stats` is proved of.
 //! With `summariesonly=t` the events are some of those, which the host alone says.
 //!
-//! Left out of what is said, by name ([`told_tstats`]): a macro among its parts; a `from` that is
+//! Left out of what is said, by name ([`told_tstats`]): a macro among its parts, outside its `where`; a `from` that is
 //! no model, and a model whose name has a `*` or a `-`, or is empty; `fillnull_value`, `span` and a key
 //! `_time`, `prestats` and `append`; a subsearch among its terms; an aggregate that `stats` is not
 //! proved of, that `tstats` does not have, or that is said twice.
