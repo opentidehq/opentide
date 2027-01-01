@@ -48,11 +48,11 @@ use super::super::{
     May, Shape, asked, behind, changes, each_by, event_of, fit, flows, sits, sound,
 };
 #[cfg(verus_keep_ghost)]
-use super::appended_nodes::{keeps_visible, lemma_map_step, stepped};
+use super::appended_nodes::{keeps_visible, lemma_first_from, lemma_map_step, stepped};
 #[cfg(verus_keep_ghost)]
 use super::appended_stage::{
-    count_says, first_col, held_says, lemma_append_row, lemma_rows_flow, new_values, one_for_one,
-    place_says, places, same_new, written_col,
+    count_says, first_col, held_says, lemma_append_row, lemma_rows_flow, new_values, of_asked,
+    one_for_one, place_says, places, same_new, written_col,
 };
 
 verus! {
@@ -74,7 +74,9 @@ pub open spec fn counted_row(
     cols: super::super::super::meaning::Layout,
     row: Record,
 ) -> bool {
-    sound(g, query, cols, row) && value_at(row, first_col()) is Int
+    &&& sound(g, query, cols, row)
+    &&& value_at(row, first_col()) is Int
+    &&& 0 <= value_at(row, first_col())->Int_0 <= 17
 }
 
 /// A row behind the second: the values held are a list of strings, but where the array has
@@ -91,6 +93,10 @@ pub open spec fn held_row(
             value_at(row, written_col()),
         )[i] is List)
     &&& value_at(row, first_col()) != Value::Int(17) ==> value_at(row, written_col()) is List
+        && listed(value_at(row, written_col())).len() <= i64::MAX && forall|i: int|
+        0 <= i < listed(value_at(row, written_col())).len() ==> !(#[trigger] listed(
+            value_at(row, written_col()),
+        )[i] is Missing)
 }
 
 /// The term of the first node counts.
@@ -494,8 +500,7 @@ proof fn lemma_second_node(
         let a = before[i].row;
         let r = rows[i].row;
         assert(fit(g, s, a));
-        lemma_one_set(a, r, of1, first_col(), count_says(asked(g, query, cols, a), array));
-        lemma_counted(g, query, cols, a, r);
+        lemma_counted_again(g, query, cols, a, r, of1, array);
     }
     assert forall|w: World, here: Scope, k: int|
         #![trigger worth(w, of2[k].1, here, values(ground(w), here.row)[k])]
@@ -1011,6 +1016,7 @@ proof fn lemma_counted_again(
         counted_row(g, query, cols, r),
 {
     lemma_one_set(a, r, of1, first_col(), count_says(asked(g, query, cols, a), array));
+    lemma_first_from(of_asked(asked(g, query, cols, a)), array, 0);
     lemma_counted(g, query, cols, a, r);
 }
 
@@ -1149,6 +1155,7 @@ proof fn lemma_counted(
                 value_at(a, c)
             },
         value_at(r, first_col()) is Int,
+        0 <= value_at(r, first_col())->Int_0 <= 17,
     ensures
         counted_row(g, query, cols, r),
 {
@@ -1193,6 +1200,17 @@ proof fn lemma_held(
     assert(value_at(r, written_col()) == v);
     assert(q.env == g.env);
     assert(one_string(unsaid_value(q, "array:append"@, at)));
+    if value_at(a, first_col()) != Value::Int(17) {
+        let all = args.map_values(|x: Arg| super::super::super::meaning::arg_value(q, x, depth));
+        all.lemma_filter_len(|x: Value| super::super::super::stages::there(x));
+    }
+    assert forall|i: int|
+        0 <= i < listed(v).len() && value_at(a, first_col()) != Value::Int(17) implies !(
+    #[trigger] listed(v)[i] is Missing) by {
+        assert(listed(v) == new_values(q, args, depth));
+        let all = args.map_values(|x: Arg| super::super::super::meaning::arg_value(q, x, depth));
+        all.lemma_filter_pred(|x: Value| super::super::super::stages::there(x), i);
+    }
     assert forall|i: int| 0 <= i < listed(v).len() implies !(#[trigger] listed(v)[i] is List) by {
         if value_at(a, first_col()) != Value::Int(17) {
             assert(listed(v) == new_values(q, args, depth));
@@ -1204,7 +1222,36 @@ proof fn lemma_held(
     }
 }
 
+/// The fourth node takes the two columns.
+proof fn lemma_gone(r: Record, b: Record)
+    requires
+        is_behind(r, b, Seq::empty(), Seq::empty(), None, seq![written_col(), first_col()]),
+    ensures
+        forall|c: Text| #[trigger]
+            value_at(b, c) == if c == first_col() || c == written_col() {
+                Value::Missing
+            } else {
+                value_at(r, c)
+            },
+{
+    let gone = seq![written_col(), first_col()];
+    assert forall|c: Text| #[trigger]
+        value_at(b, c) == if c == first_col() || c == written_col() {
+            Value::Missing
+        } else {
+            value_at(r, c)
+        } by {
+        let set = Seq::<(String, Term)>::empty().map_values(|one: (String, Term)| one.0@);
+        assert(set =~= Seq::empty());
+        assert(value_at(b, c) == then_holds(r, set, Seq::empty(), None, gone, c));
+        reveal_with_fuel(last_of, 2);
+        assert(gone[0] == written_col() && gone[1] == first_col());
+        assert(gone.contains(c) <==> c == written_col() || c == first_col());
+    }
+}
+
 /// The four nodes of one row.
+#[verifier::spinoff_prover]
 proof fn lemma_append_one(
     g: Ground,
     names: Names,
@@ -1271,19 +1318,7 @@ proof fn lemma_append_one(
     lemma_one_set(r1, r2, of2, written_col(), held_of(asked(g, query, cols, r1), args, depth, at));
     let values = Seq::new(reach, |k: int| place_says(q2, array, k as nat));
     lemma_places_set(r2, r3, of3, array, reach, values);
-    assert forall|c: Text| #[trigger]
-        value_at(b, c) == if c == first_col() || c == written_col() {
-            Value::Missing
-        } else {
-            value_at(r3, c)
-        } by {
-        let set = Seq::<(String, Term)>::empty().map_values(|one: (String, Term)| one.0@);
-        assert(set =~= Seq::empty());
-        assert(value_at(b, c) == then_holds(r3, set, Seq::empty(), None, gone, c));
-        reveal_with_fuel(last_of, 2);
-        assert(gone[0] == written_col() && gone[1] == first_col());
-        assert(gone.contains(c) <==> c == written_col() || c == first_col());
-    }
+    lemma_gone(r3, b);
     assert(q0.env == g.env);
     assert(one_string(unsaid_value(q0, "array:append"@, at)));
     assert forall|i: int| 0 <= i < new_values(q0, args, depth).len() implies one_string(

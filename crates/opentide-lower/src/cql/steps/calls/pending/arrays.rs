@@ -176,6 +176,8 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn array_step_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        self.array_step(call, flow, at);
+        if !(call.name == "array:append" && self.append_fields(call, flow, at)) {
+            self.array_step(call, flow, at);
+        }
     }
 }
