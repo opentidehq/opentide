@@ -32,8 +32,7 @@ use super::sorted_proof::turned;
 use super::sources_proof::{
     events_ok, from_columns, from_may, is_indexed, is_one_row, is_plain, lemma_gives_from,
     lemma_gives_row, lemma_row_covers, made_of_row, metadata_of, one_row, plain_metadata,
-    row_start, says_ecs,
-    writes_rows,
+    row_start, says_ecs, writes_rows,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
