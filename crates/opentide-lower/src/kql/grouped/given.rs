@@ -713,7 +713,7 @@ proof fn lemma_kept_at(of: Seq<int>, a: spec_fn(int) -> bool, b: spec_fn(int) ->
 
 // ------------------------------------------------------------------ what it says of a group
 /// What an aggregate's value is at a row of a group; nothing where it counts the rows.
-pub(in crate::kql) closed spec fn read_at(q: Asked, t: Tabled, ask: Said, row: Record) -> Value {
+pub(in crate::kql) open spec fn read_at(q: Asked, t: Tabled, ask: Said, row: Record) -> Value {
     match ask.value {
         Some(x) => value_at(q, t, ask.which, x, row),
         None => Value::Missing,
@@ -729,13 +729,13 @@ pub(in crate::kql) closed spec fn kept_at(q: Asked, t: Tabled, ask: Said, row: R
 }
 
 /// Its outcomes at some rows.
-pub(in crate::kql) closed spec fn xs_of(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>) -> Seq<
+pub(in crate::kql) open spec fn xs_of(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>) -> Seq<
     Fate<Value>,
 > {
     Seq::new(rows.len(), |i: int| Ok::<Value, Stop>(read_at(q, t, ask, rows[i])))
 }
 
-pub(in crate::kql) closed spec fn ps_of(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>) -> Seq<
+pub(in crate::kql) open spec fn ps_of(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>) -> Seq<
     Fate<Truth>,
 > {
     Seq::new(
@@ -1216,7 +1216,7 @@ proof fn lemma_reads_none(
 }
 
 /// Its test at the rows, where it has one.
-pub(in crate::kql) closed spec fn told_ps(
+pub(in crate::kql) open spec fn told_ps(
     q: Asked,
     t: Tabled,
     ask: Said,
@@ -1506,6 +1506,13 @@ pub(super) proof fn lemma_asked_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Re
             )
         };
     lemma_aggregate_gives(q, t, e, in_order_of(rows, order), v);
+}
+
+/// What a percentile gives is the percentile of what it reads.
+pub(in crate::kql) proof fn lemma_gives_percentiles(q: Asked)
+    ensures
+        super::super::around::percentiles::gives_percentiles(q),
+{
 }
 
 } // verus!

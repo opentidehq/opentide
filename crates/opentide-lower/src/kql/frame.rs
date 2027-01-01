@@ -150,7 +150,7 @@ pub(in crate::kql) open spec fn asked(k: Kql, row: Row, q: Asked) -> bool {
         },
         q,
     )
-    &&& has_its_strings(q)
+    &&& q.group is None ==> has_its_strings(q)
     &&& given_values(k.given@, q.given)
 }
 
@@ -469,7 +469,8 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& compares(q, "<="@, *of, *high)
         },
         Says::Name(name) => match found(q.columns, name.text@) {
-            Some(ty) => doubled(name.text@) == name.text@ && (ty == Type::Str ==> q.names.contains(
+            // Kusto refuses a column outside an aggregate, a key's too.
+            Some(ty) => q.group is None && doubled(name.text@) == name.text@ && (ty == Type::Str ==> q.names.contains(
                 name.text@,
             )),
             None => match name.stands {
@@ -3101,6 +3102,7 @@ proof fn check_in_a_list(q: Asked, e: Expr, left: Expr, set: Set, one: Expr, c: 
             && *l == left && s == set,
         left.says matches Says::Name(name) && name.text@ == "User"@ && found(q.columns, "User"@)
             == Some(Type::Str) && q.names.contains("User"@),
+        q.group is None,
         has_its_strings(q),
         no_list(meaning::value(q, left), false),
         texts_only(meaning::value(q, left)),

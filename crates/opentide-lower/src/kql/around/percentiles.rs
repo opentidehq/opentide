@@ -11,8 +11,8 @@ use opentide_semantics::{aggregate::percentile, function::sorted};
 use vstd::prelude::*;
 
 use super::super::grouped::{
-    Beside, Said, argument_at, ask_kept, ask_own, ask_says, ask_ty, ask_xs, gives_of, percent_at,
-    result_type,
+    Beside, Said, argument_at, ask_says, gives_of, has_its_own, percent_at, reads_ty, result_type,
+    told_ps, xs_of,
 };
 use super::super::meaning::tables::grouped::{
     aggregate_type, estimated, first_type, in_order, keeps, kept_rows, member, of_group, places,
@@ -129,7 +129,7 @@ pub(in crate::kql) proof fn lemma_percentiles_types(
                 t,
                 keys,
                 e,
-            )[i] == result_type(Which::Percentile, ask_ty(q, t, percentile_said(c, i)->0)),
+            )[i] == result_type(Which::Percentile, reads_ty(q, t, percentile_said(c, i)->0)),
 {
     let at = of_group(q, t, Seq::empty());
     let ty = first_type(at, e);
@@ -139,7 +139,7 @@ pub(in crate::kql) proof fn lemma_percentiles_types(
             i,
         ) is Some implies aggregate_type("percentile"@, ty) == result_type(
         Which::Percentile,
-        ask_ty(q, t, percentile_said(c, i)->0),
+        reads_ty(q, t, percentile_said(c, i)->0),
     ) by {
         let x = argument_at(c, 0)->0;
         assert(c.args@[0] == Argument::Of(x));
@@ -172,7 +172,7 @@ pub(in crate::kql) open spec fn gives_percentiles(q: Asked) -> bool {
 
 /// What a percentile reads of some rows.
 spec fn read_of_rows(q: Asked, t: Tabled, of: Said, rows: Seq<Record>) -> Seq<Value> {
-    ask_xs(q, t, of, rows).map_values(|x: Fate<Value>| x->Ok_0)
+    xs_of(q, t, of, rows).map_values(|x: Fate<Value>| x->Ok_0)
 }
 
 /// Whether the rows may come in another order with another percentile to show for it: two of
@@ -183,7 +183,7 @@ pub(in crate::kql) open spec fn reads_apart(
     of: Said,
     rows: Seq<Record>,
 ) -> bool {
-    are_apart(ask_xs(q, t, of, rows).map_values(|x: Fate<Value>| x->Ok_0))
+    are_apart(xs_of(q, t, of, rows).map_values(|x: Fate<Value>| x->Ok_0))
 }
 
 proof fn lemma_filter_counts(a: Seq<Value>, f: spec_fn(Value) -> bool, x: Value)
@@ -282,7 +282,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
                 #[trigger] vals[i],
             ),
         forall|j: int|
-            0 <= j < rows.len() ==> ask_own(q, t, percentile_said(c, 0)->0, #[trigger] rows[j]),
+            0 <= j < rows.len() ==> has_its_own(q, t, percentile_said(c, 0)->0, #[trigger] rows[j]),
         any_order(t) ==> reads_apart(q, t, percentile_said(c, 0)->0, rows),
         gives_percentiles(q),
     ensures
@@ -292,7 +292,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
     let of = percentile_said(c, 0)->0;
     let n = rows.len();
     let at = of_group(q, t, rows);
-    let xs = ask_xs(q, t, of, rows);
+    let xs = xs_of(q, t, of, rows);
     let x = argument_at(c, 0)->0;
     assert(percentile_said(c, 0) is Some) by {
         let i = 0int;
@@ -304,7 +304,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
         assert forall|j: int| 0 <= j < n implies value(on_row(q, t, rows[j]), x)(
             #[trigger] xs[j],
         ) by {
-            assert(ask_own(q, t, of, rows[j]));
+            assert(has_its_own(q, t, of, rows[j]));
         }
         assert forall|j: int| 0 <= j < n implies #[trigger] member(at, rows[j]) == on_row(
             q,
@@ -332,22 +332,22 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
             is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
                 let turned = in_order_of(rows, order);
                 &&& forall|j: int|
-                    0 <= j < turned.len() ==> ask_own(q, t, mine, #[trigger] turned[j])
+                    0 <= j < turned.len() ==> has_its_own(q, t, mine, #[trigger] turned[j])
                 &&& gives_of(
                     q,
                     mine.which,
-                    ask_ty(q, t, mine),
-                    ask_kept(q, t, mine, turned).len(),
-                    present_at(ask_xs(q, t, mine, turned), ask_kept(q, t, mine, turned)),
+                    reads_ty(q, t, mine),
+                    kept_rows(turned.len(), told_ps(q, t, mine, turned)).len(),
+                    present_at(xs_of(q, t, mine, turned), kept_rows(turned.len(), told_ps(q, t, mine, turned))),
                     mine.most,
                     vals[i],
                 )
             };
         let turned = in_order_of(rows, order);
         let read = read_of_rows(q, t, mine, turned);
-        assert(ask_kept(q, t, mine, turned) == kept_rows(n, None));
-        assert(places(n).map_values(|j: int| ask_xs(q, t, mine, turned)[j]->Ok_0) =~= read);
-        let theirs = present_at(ask_xs(q, t, mine, turned), kept_rows(n, None));
+        assert(kept_rows(turned.len(), told_ps(q, t, mine, turned)) == kept_rows(n, None));
+        assert(places(n).map_values(|j: int| xs_of(q, t, mine, turned)[j]->Ok_0) =~= read);
+        let theirs = present_at(xs_of(q, t, mine, turned), kept_rows(n, None));
         assert(theirs == read.filter(there));
         assert(percentile_of(q, theirs, percent_at(c, i + 1)->0, vals[i]));
         if any_order(t) {
