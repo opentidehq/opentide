@@ -94,6 +94,8 @@ use super::columns::{carries, kept_pinned, now_names, renamed_pinned, says_all, 
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{named_turns, project_step, standing, texts_in, tidy};
 #[cfg(verus_keep_ghost)]
+use super::dedup::dedup_step;
+#[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{
     chained, cols_at, covers_eval, eval_given, eval_static, lemma_gives_dressed, lemma_gives_more,
     lemma_gives_named,
@@ -173,10 +175,10 @@ use super::unsorted_proof::events_mind_no_sort;
 use super::windowed_proof::inline_cols;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{From, Keys, Limit, Order, Plan, Term};
+use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, says_plan};
-use crate::words::{BoxRows, MissingKey};
+use crate::words::BoxRows;
 
 verus! {
 
@@ -281,6 +283,7 @@ pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
             of,
         ),
         Does::Join(join) => join.lookup is Some,
+        Does::Dedup => !l.env.open,
         _ => false,
     }
 }
@@ -387,7 +390,7 @@ pub(super) open spec fn cols_go(
     after: super::meaning::Columns,
 ) -> bool {
     match step.does {
-        Does::Where(_) | Does::Sort(_) | Does::Limit(..) => after == before,
+        Does::Where(_) | Does::Sort(_) | Does::Limit(..) | Does::Dedup => after == before,
         Does::Eval(of) => flags_fit(t, before, of@, way.flags) && after == cols_at(
             t,
             before,
@@ -444,6 +447,7 @@ pub(super) open spec fn led(may: spec_fn(Flow) -> bool, t: Told, step: Step, way
         } else {
             then(may, limit_by_step(t, c, keys@))
         },
+        Does::Dedup => then(may, dedup_step()),
         Does::Expand(e) => then(may, standing(expand_step(meaning::column_name(e)->0))),
         Does::Join(_) => then(may, lookup_step(t, way.look)),
         Does::Other(o) => if sets_columns(o) {
@@ -2427,6 +2431,15 @@ impl Lower<'_> {
                 }
                 r
             }
+            Does::Dedup if !self.env.open => {
+                let r = self.dedup(plan, step.at, pipe);
+                proof! {
+                    if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
+                        assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
+                    }
+                }
+                r
+            }
             Does::Stats(of) if self.counts_index(of, pipe) => {
                 self.carried.clear();
                 pipe.order.clear();
@@ -2613,8 +2626,8 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             final(self).aggs == old(self).aggs,
-            old(self).aggs is None ==> final(self).carried == old(self).carried,
-            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
+            final(self).carried == old(self).carried,
+            final(self).last_cut == old(self).last_cut,
             asks_whole(
                 old(self).text@, input.formal(), if of.is_inline { "inline stats"@ } else { "stats"@ },
                 of.gives@.map_values(|one: Field| one.at) + of.by@.map_values(|one: Field| one.at), BoxRows::Any, r.formal(),
@@ -2648,19 +2661,6 @@ impl Lower<'_> {
     fn command_open(&mut self, plan: Plan, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::Grok(of) => self.grok(plan, step.at, of),
-            Does::Dedup if !self.env.open => {
-                let mut columns: Vec<_> = self.env.columns.list().iter().map(|(_, c)| c).collect();
-                columns.sort_unstable_by(|a, b| a.stored.cmp(&b.stored));
-                let keys = columns
-                    .iter()
-                    .map(|c| Term::field(&c.stored, None))
-                    .collect();
-                plan.keep(
-                    Limit::by(From::Engine, 1),
-                    Keys::by(keys, MissingKey::Same),
-                    Order::default(),
-                )
-            }
             Does::Dedup => {
                 let set = Some(Vec::new());
                 self.boxed_stage(step.at, "dedup", Vec::new(), BoxRows::Some, vec![plan], set)

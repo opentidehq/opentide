@@ -152,9 +152,9 @@ pub(in crate::esql) open spec fn wide_said(
             g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
             put_all(Seq::empty(), titles(t, of.by@), g.values),
             one(shown(call_in(of.gives@[i].value), said[place[i]])),
-        ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
-            said[place[i]],
-        ) && (flags(call_in(of.gives@[i].value)) ==> said[place[i]] is Int)
+        ) && (one(said[place[i]]) is List ==> !gives_one(cols, call_in(of.gives@[i].value)))
+            && is_flat(said[place[i]]) && (flags(call_in(of.gives@[i].value))
+            ==> said[place[i]] is Int)
 }
 
 /// The groups of such a node, and what it gives for each.
@@ -373,7 +373,7 @@ proof fn lemma_wide_row(
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         key_row,
         one(shown(call_in(of.gives@[i].value), said[place[i]])),
-    ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+    ) && (one(said[place[i]]) is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
         said[place[i]],
     ) && (flags(call_in(of.gives@[i].value)) ==> said[place[i]] is Int) by {
         let n = place[i];
@@ -637,7 +637,7 @@ proof fn lemma_wide_mapped(
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         put_all(Seq::empty(), titles(t, of.by@), g.values),
         one(#[trigger] values[i]),
-    ) && (values[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+    ) && (one(values[i]) is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
         values[i],
     ) by {
         lemma_one_flat(said[place[i]]);

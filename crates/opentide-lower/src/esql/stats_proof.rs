@@ -8,6 +8,7 @@
 //! Only ghost code: a normal build has none of it.
 pub(super) mod ends;
 pub(super) mod tidied;
+pub(super) mod tops;
 
 use opentide_esql::reading::{Call, Expr, Field, Kind, Says, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, behind, taken};
@@ -27,6 +28,7 @@ use self::ends::{
     end_ok, ends, gives_one, is_last, lemma_agg_ends, lemma_ends_apart, named, pair_read, stamped,
 };
 use self::tidied::lemma_tidy_group;
+use self::tops::{is_top_of, lemma_agg_tops, lemma_top_written, tops};
 use super::chained_proof::tidy_flow;
 use super::columns_proof::{flat as is_flat, flat_row, tidy_row};
 use super::evaluated_proof::plain;
@@ -272,13 +274,13 @@ pub(super) open spec fn precision_in(t: Told, c: Call) -> int {
 pub(super) open spec fn reads_one(c: Call) -> bool {
     &&& c.name@ == "percentile"@ ==> c.args@.len() == 2 && is_percent(c.args@[1])
     &&& c.args@.len() == 1 || c.name@ == "percentile"@ || weighed(c) || c.args@.len() == 2
-        && differs(c) && is_precision(c.args@[1]) || named(c) && arg_proved(c.args@[1])
+        && differs(c) && is_precision(c.args@[1]) || named(c) && arg_proved(c.args@[1]) || tops(c)
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
-        || gathers(c) || varies(c) || splits(c) || flags(c) || ends(c))
+        || gathers(c) || varies(c) || splits(c) || flags(c) || ends(c) || tops(c))
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP`, `PERCENTILE` but by a whole number from 0 to 100,
+/// no whole number, `TOP` but of a number of values that the query writes, `PERCENTILE` but by a whole number from 0 to 100,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
 /// and with no condition of the field, `WEIGHTED_AVG` but by a constant, those that only the engine computes,
 /// and each of an expression that waits or that names no column.
@@ -383,6 +385,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
         &&& ranks(call_in(f.value)) ==> type_orders(ty)
+        &&& tops(call_in(f.value)) ==> type_ranked(ty)
         &&& adds(call_in(f.value)) || varies(call_in(f.value)) || splits(call_in(f.value))
             ==> type_added(
             ty,
@@ -435,7 +438,8 @@ pub(super) open spec fn arg_ok(
     &&& covered(asked(t, cols, row), false, x) && steady(asked(t, cols, row), plain(), x)
     &&& flat(v)
     &&& one(on(t, rows_cols(t, cols, of), keyed_row(t, cols, rows, of.by@, row), x)) == one(v)
-    &&& ranks(c) ==> forall|e: Value| #[trigger] listed(one(v)).contains(e) ==> as_sorted(e) == e
+    &&& ranks(c) || tops(c) ==> forall|e: Value| #[trigger]
+        listed(one(v)).contains(e) ==> as_sorted(e) == e
     &&& differs(c) ==> forall|e: Value| #[trigger]
         listed(one(v)).contains(e) ==> e != Value::Real(0x8000_0000_0000_0000u64)
     &&& adds(c) || varies(c) ==> forall|e: Value| #[trigger]
@@ -1347,6 +1351,7 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& flags(c) ==> a.agg is Count
     &&& means(c) ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
+    &&& tops(c) ==> is_top_of(c, a)
     &&& c.name@ == "variance"@ ==> a.agg == means::Agg::Variance(
         means::Choice::Set(Over::Population),
         means::Choice::Set(OfOne::Zero),
@@ -1865,6 +1870,7 @@ proof fn lemma_agg_folds(
         field_ready(t, cols, of, of.gives@[i]),
         !counts_rows(call_in(of.gives@[i].value)),
         !differs(call_in(of.gives@[i].value)) && !gathers(call_in(of.gives@[i].value)),
+        !tops(call_in(of.gives@[i].value)),
         !splits(call_in(of.gives@[i].value)),
         !ends(call_in(of.gives@[i].value)),
         forall|k: int|
@@ -2062,7 +2068,7 @@ proof fn lemma_end_call(
             read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
             one(v),
         ),
-        v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+        one(v) is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
         whole_value(v),
 {
@@ -2131,7 +2137,7 @@ proof fn lemma_agg_call(
             read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
             one(shown(call_in(of.gives@[i].value), v)),
         ),
-        v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+        one(v) is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
         whole_value(v),
         flags(call_in(of.gives@[i].value)) ==> v is Int,
@@ -2150,7 +2156,8 @@ proof fn lemma_agg_call(
     hide(has_aggregate);
     hide(typed);
     letters!["count" "min" "max" "present" "absent" "sum" "avg" "std_dev" "variance" "count_distinct" "median" "percentile"
-        "median_absolute_deviation" "values"];
+        "median_absolute_deviation" "values" "top" "sample"];
+    assert("top"@[0] == 't' && "sample"@[0] == 's' && "sample"@.len() == 6);
     assert("variance"@[0] == 'v' && "variance"@[2] == 'r' && "values"@[2] == 'l'
         && "variance"@.len() == 8 && "values"@.len() == 6 && "std_dev"@[0] == 's' && "present"@[0]
         == 'p' && "absent"@[0] == 'a');
@@ -2209,6 +2216,12 @@ proof fn lemma_agg_call(
         }
         if gathers(c) {
             lemma_agg_values(t, cols, of, rows, e, a, i, read, each, v);
+            assert(!row_free(x));
+            return;
+        }
+        if tops(c) {
+            lemma_agg_tops(t, cols, of, rows, e, a, i, read, each, v);
+            lemma_top_written(t, c);
             assert(!row_free(x));
             return;
         }
@@ -2287,7 +2300,7 @@ pub(super) proof fn lemma_field_is(
             key_row,
             one(shown(call_in(of.gives@[i].value), v)),
         ),
-        v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+        one(v) is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
         whole_value(v),
         flags(call_in(of.gives@[i].value)) ==> v is Int,
@@ -2568,7 +2581,7 @@ proof fn lemma_given_single(t: Told, cols: Columns, of: Stats, keys: Record, mor
             ),
         no_lists(keys),
         forall|k: int|
-            0 <= k < more.len() && (#[trigger] more[k]).1 is List ==> !over_single(
+            0 <= k < more.len() && one((#[trigger] more[k]).1) is List ==> !over_single(
                 rows_cols(t, cols, of),
                 of.gives@[k].value,
             ),
@@ -2606,7 +2619,7 @@ proof fn lemma_given_single(t: Told, cols: Columns, of: Stats, keys: Record, mor
             lemma_over_at(first, more, own, k);
             lemma_given_one(t, kc, gives, key_columns(t, cols, of.by@, true, none), k, name);
             assert(over_single(kc, gives[k].value));
-            assert(!(more[k].1 is List));
+            assert(!(one(more[k].1) is List));
         } else {
             let k = choose|k: int|
                 0 <= k < of.by@.len() && title(t, #[trigger] of.by@[k]) == Some(name);
@@ -2621,11 +2634,12 @@ proof fn lemma_given_single(t: Told, cols: Columns, of: Stats, keys: Record, mor
             lemma_keys(first, own);
             lemma_place(first, own);
             assert(!(opentide_semantics::value::value_at(first, own) is List));
+            assert(!(one(opentide_semantics::value::value_at(first, own)) is List));
         }
         lemma_keys(row, own);
         reveal(opentide_semantics::value::column);
         assert(opentide_semantics::value::holds(row, own));
-        assert(!(opentide_semantics::value::value_at(row, own) is List));
+        assert(!(one(opentide_semantics::value::value_at(row, own)) is List));
     }
 }
 
@@ -2986,7 +3000,7 @@ proof fn lemma_group_is(
         members,
         key_row,
         one(#[trigger] said[i]),
-    ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+    ) && (one(said[i]) is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
         said[i],
     ) by {
         assert(aggs[i].name == doubled(title(t, of.gives@[i])->Some_0));
@@ -3038,9 +3052,8 @@ pub(super) proof fn lemma_group_row(
                 g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
                 put_all(Seq::empty(), titles(t, of.by@), g.values),
                 one(#[trigger] said[i]),
-            ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
-                said[i],
-            ),
+            ) && (one(said[i]) is List ==> !gives_one(cols, call_in(of.gives@[i].value)))
+                && is_flat(said[i]),
         row.behind == behind(those(rows, g.rows)),
         row.row == over(
             over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])))),
@@ -3095,7 +3108,7 @@ pub(super) proof fn lemma_group_row(
         }
     }
     assert forall|i: int|
-        0 <= i < more.len() && (#[trigger] more[i]).1 is List implies !over_single(
+        0 <= i < more.len() && one((#[trigger] more[i]).1) is List implies !over_single(
         rows_cols(t, cols, of),
         of.gives@[i].value,
     ) by {

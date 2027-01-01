@@ -1286,16 +1286,37 @@ pub open spec fn sample_command(before: Flow, after: Flow) -> bool {
     &&& exists|places: Seq<int>| #[trigger] picks(before.rows, after.rows, places)
 }
 
+/// What `DEDUP` tells rows apart by: the value of each of these columns.
+pub open spec fn row_key(cols: Columns, names: Seq<Text>) -> spec_fn(Record) -> Seq<Value> {
+    |r: Record| names.map_values(|name: Text| one(column(Value::Map(r), stored(cols, name))))
+}
+
+/// Whether these are the names that the query knows, in some order.
+pub open spec fn lists_all(names: Seq<Text>, cols: Columns) -> bool {
+    &&& forall|i: int| 0 <= i < names.len() ==> cols.known.contains_key(#[trigger] names[i])
+    &&& forall|name: Text| #[trigger] cols.known.contains_key(name) ==> names.contains(name)
+}
+
 /// `DEDUP`: `LIMIT 1 BY` every column of the result, so the first of each in
-/// the order of the rows (`Dedup.java`).
+/// the order of the rows (`Dedup.java`). Where the query does not know every column, its
+/// columns are those that the row has.
 pub open spec fn dedup_command(before: Flow, after: Flow) -> bool {
     &&& after.cols == before.cols
     &&& after.series == before.series
-    &&& after.rows == limited_by(
-        before.rows,
-        |r: Record| seq![Value::Map(shown(before.cols, r))],
-        1,
-    )
+    &&& if before.cols.open {
+        after.rows == limited_by(
+            before.rows,
+            |r: Record| seq![Value::Map(shown(before.cols, r))],
+            1,
+        )
+    } else {
+        exists|names: Seq<Text>| #[trigger]
+            lists_all(names, before.cols) && after.rows == limited_by(
+                before.rows,
+                row_key(before.cols, names),
+                1,
+            )
+    }
 }
 
 // Aggregates -------------------------------------------------------------------------
@@ -1984,6 +2005,12 @@ pub open spec fn aggregate_single(cols: Columns, c: Call) -> bool {
     ||| name == "absent"@ || name == "min"@ || name == "max"@
     ||| (name == "first"@ || name == "last"@ || name == "earliest"@ || name == "latest"@)
         && c.args@.len() > 0 && single(cols, c.args@[0])
+    ||| name == "top"@ && (c.args@.len() == 2 || c.args@.len() == 3) && writes_one(c.args@[1])
+}
+
+/// Whether an expression is the number 1 as it is written: a `TOP` of one value gives no list.
+pub open spec fn writes_one(of: Expr) -> bool {
+    of.says matches Says::Number(s) && super::meaning::written_number(s@, false) == Value::Int(1)
 }
 
 /// The type of an expression over aggregates.

@@ -2639,6 +2639,36 @@ spec fn groups_said(
         }
 }
 
+/// The groups of a `STATS`.
+proof fn lemma_command_groups(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    before: Flow,
+    after: Flow,
+) -> (groups: Seq<Group>)
+    requires
+        stats_command(t, by, gives, before, after),
+        before.cols == cols,
+    ensures
+        stats_groups(t, cols, before.rows, by, gives, groups),
+        groups_said(t, cols, before.rows, by, gives, groups, after.rows),
+{
+    hide(stats_groups);
+    hide(group_values);
+    choose|groups: Seq<Group>| #[trigger]
+        stats_groups(t, cols, before.rows, by, gives, groups) && groups_said(
+            t,
+            cols,
+            before.rows,
+            by,
+            gives,
+            groups,
+            after.rows,
+        )
+}
+
 /// Whether these are the values of a group, and a row reads as theirs.
 spec fn group_good(
     t: Told,
@@ -2925,16 +2955,7 @@ proof fn lemma_over(
         reveal(split_read);
         lemma_over_tidy(t, cols, inner, after, flags, mid, end);
     }
-    let groups = choose|groups: Seq<Group>| #[trigger]
-        stats_groups(t, cols, before.rows, of.by@, inner.gives@, groups) && groups_said(
-            t,
-            cols,
-            before.rows,
-            of.by@,
-            inner.gives@,
-            groups,
-            bare.rows,
-        );
+    let groups = lemma_command_groups(t, cols, of.by@, inner.gives@, before, bare);
     let rows = lemma_table_over(
         t,
         cols,

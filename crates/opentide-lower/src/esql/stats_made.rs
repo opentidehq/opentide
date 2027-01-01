@@ -51,6 +51,7 @@ use super::fits::{
 use super::keyed_proof::own_key;
 #[cfg(verus_keep_ghost)]
 use super::meaning::type_of;
+use super::same::lowered;
 use super::sorted::end;
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, is_read, singles};
@@ -62,6 +63,8 @@ use super::stats_proof::among;
 use super::stats_proof::ends::{
     by_read, end_ok, ends, gives_one, is_last, lemma_ends_apart, named, stamped,
 };
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::tops::{is_top_of, top_count, top_falls, tops};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, flags, gathers, given_type,
@@ -85,8 +88,8 @@ use crate::form::{Constant, Op};
 use crate::made::constant_says;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
-    aggregate_json, aggregate_says, lemma_aggregate_says, lemma_order, lemma_order_key, lemma_set,
-    says_aggregate,
+    aggregate_json, aggregate_says, lemma_aggregate_says, lemma_count, lemma_order,
+    lemma_order_key, lemma_set, says_aggregate,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, put_in, says, says_term};
@@ -95,7 +98,7 @@ use crate::told::exact::{comes_to, may_be, only as exact};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::groups::each::{is_loose, is_ranked, pair_in, ranks_as, reads_as};
+use crate::told::groups::each::{is_loose, is_ranked, pair_in, ranks_as, reads_as, sorts_itself};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
@@ -147,7 +150,7 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
         let (cols, x) = (cols_of(rows.env), c.args@[0]);
         &&& typed(cols, x)
         &&& !(type_of(cols, x) is Vector || type_of(cols, x) is Summary)
-        &&& ranks(c) ==> type_ranked(type_of(cols, x))
+        &&& ranks(c) || tops(c) ==> type_ranked(type_of(cols, x))
         &&& adds(c) || varies(c) || splits(c) ==> type_added(type_of(cols, x))
         &&& named(c) ==> typed(cols, c.args@[1])
     }
@@ -206,6 +209,27 @@ pub(super) open spec fn written_end(l: Lower<'_>, of: Written, c: Call, stands: 
             by,
             is_last(c),
         ) && #[trigger] order_to(order, by, is_last(c)) && get(of, "order"@) == Some(order.formal())
+}
+
+/// Whether an aggregate is written as the list that a `TOP` stands for: in the order of its
+/// own values, those that are missing last, and of no more than it takes.
+pub(super) open spec fn written_top(of: Written, c: Call) -> bool {
+    &&& get(of, "max"@) == Some(Written::Int(top_count(c)))
+    &&& exists|order: Order| #[trigger]
+        order_up(order, top_falls(c)) && get(of, "order"@) == Some(order.formal())
+}
+
+/// Whether an order is that of the values themselves.
+pub(super) open spec fn order_up(order: Order, falls: bool) -> bool {
+    &&& order.0@.len() == 1
+    &&& forall|x: means::Term| #[trigger]
+        says_term(order.0@[0].0.formal(), x) ==> x == means::Term::Element("value"@)
+    &&& order.0@[0].1.formal() == (if falls {
+        Dir::Desc
+    } else {
+        Dir::Asc
+    }).formal()
+    &&& order.0@[0].2.formal() == Place::Last.formal()
 }
 
 /// Whether the aggregate that is read goes by that order.
@@ -364,7 +388,7 @@ pub(super) open spec fn reads_call(
 ) -> bool {
     forall|a: means::Aggregate| #[trigger]
         says_aggregate(of, a) ==> {
-            &&& a.name == name && agg_is(c, a) && (is_loose(a) || ends(c))
+            &&& a.name == name && agg_is(c, a) && (is_loose(a) || ends(c) || tops(c))
             &&& ends(c) ==> reads_end(l, a, c, stands)
             &&& match only {
                 Some(p) => a.condition matches Some(x) && says(p.formal(), x),
@@ -407,6 +431,8 @@ pub(super) open spec fn word_of(c: Call) -> Text {
         "distinct"@
     } else if gathers(c) {
         "set"@
+    } else if tops(c) {
+        "list"@
     } else if flags(c) {
         "count"@
     } else if c.name@ == "earliest"@ {
@@ -435,16 +461,14 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
         &&& get(of, "skip_missing"@) == Some(Written::Bool(false))
     } else {
         &&& x is Some ==> get(of, "elements"@) is Some
-        &&& get(of, "skip_missing"@) is None && get(of, "order"@) is None
+        &&& get(of, "skip_missing"@) is None && (get(of, "order"@) is None || word == "list"@)
     }
-    &&& get(of, "empty"@) == (if word == "set"@ {
+    &&& get(of, "empty"@) == (if word == "set"@ || word == "list"@ {
         Some(Written::Str("missing"@))
     } else {
         None
-    }) && get(of, "max"@) is None && (word != "distinct"@ && word != "percentile"@ ==> get(
-        of,
-        "estimate"@,
-    ) is None)
+    }) && (get(of, "max"@) is None || word == "list"@) && (word != "distinct"@ && word
+        != "percentile"@ ==> get(of, "estimate"@) is None)
     &&& word == "percentile"@ ==> {
         &&& get(of, "method"@) == Some(Method::Linear.formal())
         &&& get(of, "estimate"@) == Some(Written::Object(Seq::empty()))
@@ -647,6 +671,7 @@ pub(super) open spec fn written_call(
         None => None,
     }
     &&& ends(c) ==> written_end(l, of, c, stands)
+    &&& tops(c) ==> written_top(of, c)
     &&& splits(c) ==> get(of, "p"@) == Some(Written::Int(p_of(c)))
     &&& if counts_rows(c) {
         is_plain(of, name, word_of(c), None)
@@ -720,6 +745,12 @@ pub(super) proof fn lemma_written_renamed(
         assert(get(r, "order"@) == get(of, "order"@));
         assert(written_end(l, r, c, stands));
     }
+    if tops(c) {
+        let order = choose|order: Order| #[trigger]
+            order_up(order, top_falls(c)) && get(of, "order"@) == Some(order.formal());
+        assert(get(r, "order"@) == get(of, "order"@) && get(r, "max"@) == get(of, "max"@));
+        assert(written_top(r, c));
+    }
 }
 
 /// An option that is false is read as that.
@@ -785,6 +816,40 @@ proof fn lemma_end_says(l: Lower<'_>, of: Written, a: means::Aggregate, c: Call,
     assert(says_term(by.formal(), keys[0].by));
 }
 
+/// The order and the length that such a list is read with.
+#[verifier::spinoff_prover]
+proof fn lemma_top_says(of: Written, a: means::Aggregate, c: Call)
+    requires
+        tops(c),
+        written_top(of, c),
+        aggregate_says(of, a),
+        a.agg is List,
+        a.of is Some,
+        a.each,
+        get(of, "estimate"@) is None,
+    ensures
+        is_top_of(c, a),
+{
+    letters!["order" "max" "estimate"];
+    let order = choose|order: Order| #[trigger]
+        order_up(order, top_falls(c)) && get(of, "order"@) == Some(order.formal());
+    lemma_order(order, a.order->Some_0);
+    let keys = a.order->Some_0->Set_0;
+    lemma_order_key(order.0@[0], keys[0]);
+    lemma_set::<Dir>(
+        if top_falls(c) {
+            Dir::Desc
+        } else {
+            Dir::Asc
+        },
+        keys[0].dir,
+    );
+    lemma_set::<Place>(Place::Last, keys[0].missing);
+    let n = top_count(c) as u32;
+    assert(n.formal() == Written::Int(n as int));
+    lemma_count(n, a.max->Some_0);
+}
+
 /// The aggregate that such names say is the call's.
 proof fn lemma_plain_reads(
     before: Lower<'_>,
@@ -813,6 +878,7 @@ proof fn lemma_plain_reads(
         v is None <==> counts_rows(c),
         v matches Some(v) ==> of_rows(before, rows) && gives_expr(rows, v, c.args@[0], stands),
         ends(c) ==> written_end(before, of, c, stands),
+        tops(c) ==> written_top(of, c),
         splits(c) ==> get(of, "p"@) == Some(Written::Int(p_of(c))),
         get(of, "where"@) == match only {
             Some(p) => Some(p.formal()),
@@ -829,7 +895,8 @@ proof fn lemma_plain_reads(
     assert("median"@.len() == 6 && "median"@[0] == 'm' && "median"@[1] == 'e' && "percentile"@.len()
         == 10 && "percentile"@[0] == 'p' && "p"@.len() == 1);
     letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct" "values" "set" "missing"
-        "first" "last" "variance" "stdev" "std_dev" "over" "one"];
+        "first" "last" "variance" "stdev" "std_dev" "over" "one" "list"];
+    assert("list"@.len() == 4 && "list"@[1] == 'i' && "last"@[1] == 'a' && "list"@[0] == 'l');
     assert("stdev"@.len() == 5 && "stdev"@[0] == 's' && "std_dev"@.len() == 7 && "stdev"@[1] == 't'
         && "set"@[1] == 'e' && "count"@[0] == 'c');
     assert("variance"@[0] == 'v' && "variance"@.len() == 8 && "variance"@[1] == 'a' && "values"@[1]
@@ -842,7 +909,7 @@ proof fn lemma_plain_reads(
     assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "min"@[1]
         == 'i' && "max"@[1] == 'a');
     assert forall|a: means::Aggregate| #[trigger] says_aggregate(of, a) implies {
-        &&& a.name == name && agg_is(c, a) && (is_loose(a) || ends(c))
+        &&& a.name == name && agg_is(c, a) && (is_loose(a) || ends(c) || tops(c))
         &&& ends(c) ==> reads_end(before, a, c, stands)
         &&& match only {
             Some(p) => a.condition matches Some(x) && says(p.formal(), x),
@@ -864,8 +931,11 @@ proof fn lemma_plain_reads(
         if ends(c) {
             lemma_end_says(before, of, a, c, stands);
         }
+        if tops(c) {
+            lemma_top_says(of, a, c);
+        }
         assert(agg_is(c, a));
-        assert(is_loose(a) || ends(c));
+        assert(is_loose(a) || ends(c) || tops(c));
         if let Some(v) = v {
             assert(says_term(v.term.formal(), a.of->Some_0));
             assert(of_rows(before, rows) && gives_expr(rows, v, c.args@[0], stands));
@@ -1367,6 +1437,25 @@ pub(super) proof fn lemma_call_reads(
     if ends(c) {
         lemma_end_reads(l, stats, i, a, h, w, at, rows);
     }
+    if tops(c) {
+        assert(sorts_itself(w, a, at)) by {
+            assert forall|here: Scope, j: nat, x: Value|
+                #![trigger here.element(j, "value"@, x)]
+                within(here, at) implies term_gives(
+                w,
+                a.order->Some_0->Set_0[0].by,
+                here.element(j, "value"@, x),
+                x,
+            ) by {
+                lemma_plain_gives(
+                    w,
+                    means::Term::Element("value"@),
+                    here.element(j, "value"@, x),
+                    x,
+                );
+            }
+        }
+    }
     if let Some(x) = a.of {
         let (under, v) = choose|under: Lower<'_>, v: Val|
             of_rows(l, under) && #[trigger] says_term(v.term.formal(), x) && #[trigger] gives_expr(
@@ -1608,7 +1697,7 @@ proof fn lemma_wide_from(
     }
 }
 
-/// The same of [`adds_call`], for a `FIRST` and a `LAST`.
+/// The same of [`adds_call`].
 proof fn lemma_call_from(
     start: Lower<'_>,
     middle: Lower<'_>,
@@ -1619,7 +1708,7 @@ proof fn lemma_call_from(
 )
     requires
         start.aggs is Some,
-        ends(c),
+        !counts_rows(c),
         aggs_grow(start, middle, 0),
         middle.aggs->Some_0.made@ == start.aggs->Some_0.made@,
         adds_call(middle, after, r, c, stands),
@@ -1634,7 +1723,9 @@ proof fn lemma_call_from(
         of_rows(middle, rows) && #[trigger] is_plain(of, name, word_of(c), Some(v.term.formal()))
             && #[trigger] gives_expr(rows, v, c.args@[0], stands);
     assert(of_rows(middle, rows) == of_rows(start, rows));
-    lemma_end_rows(middle, start, of, c, stands);
+    if ends(c) {
+        lemma_end_rows(middle, start, of, c, stands);
+    }
     assert(written_call(start, of, name, start.aggs->Some_0.only, c, stands));
 }
 
@@ -1718,6 +1809,51 @@ fn percent_of(of: &Expr) -> Option<i64> {
     match number {
         Some(Read::Int(n @ 0..=100)) => Some(n),
         _ => None,
+    }
+}
+
+/// How many values a `TOP` takes, and whether it takes the greatest; none where the query
+/// does not write both, or writes an argument more.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the number is one from 1 to `u32::MAX`"
+)]
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|c: Call| #[trigger] tops(c) && c.args@ == args@
+            ==> (r matches Some(all) && all.0 as int == top_count(c) && all.1 == top_falls(c)),
+)]
+fn top_args(args: &[Expr]) -> Option<(u32, bool)> {
+    proof! {
+        reveal_strlit("asc");
+        reveal_strlit("desc");
+    }
+    if args.len() < 2 || args.len() > 3 {
+        return None;
+    }
+    let number = match &args[1].says {
+        Says::Number(s) => read_number(s),
+        _ => None,
+    };
+    let count = match number {
+        Some(Read::Int(n @ 1..=4_294_967_295)) => n as u32,
+        _ => return None,
+    };
+    if args.len() == 2 {
+        return Some((count, false));
+    }
+    let Says::Text(Some(order)) = &args[2].says else {
+        return None;
+    };
+    let order = lowered(order);
+    if order.as_str() == "desc" {
+        Some((count, true))
+    } else if order.as_str() == "asc" {
+        Some((count, false))
+    } else {
+        None
     }
 }
 
@@ -2380,6 +2516,94 @@ impl Lower<'_> {
         }
     }
 
+    /// `TOP`: the first values of the rows in the order of the values themselves.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+        ensures
+            keeps(*old(self), *final(self)),
+            old(self).aggs is Some ==> final(self).aggs is Some,
+            names_apart(old(self).aggs->Some_0.made@) ==> names_apart(final(self).aggs->Some_0.made@),
+            forall|x: means::Term| #[trigger] says_term(r.term.formal(), x)
+                ==> x == means::Term::Field(column_in(r.term)->Some_0, None),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && of.ty == type_of(cols_of(old(self).aggs->Some_0.env), c.args@[0])
+                    && is_ready(*old(self).aggs->Some_0, c) && of_rows(*old(self), rows)
+                    && gives_expr(rows, of, c.args@[0], stands)
+                    ==> adds_call(*old(self), *final(self), r, c, stands),
+    )]
+    fn top_of_rows(
+        &mut self,
+        of: Val,
+        count: u32,
+        falls: bool,
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        let _ = stands;
+        proof_decl! {
+            let ghost start = *self;
+            let ghost read_as = of;
+        }
+        proof! {
+            reveal_strlit("each");
+            letters!["name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing" "empty" "missing" "value"
+                "order" "estimate" "max" "set" "list" "distinct" "percentile" "variance" "stdev" "first" "last"];
+            assert("list"@.len() == 4 && "list"@[1] == 'i' && "last"@[1] == 'a' && "set"@.len() == 3 && "first"@.len() == 5
+                && "distinct"@.len() == 8 && "percentile"@.len() == 10 && "variance"@.len() == 8 && "stdev"@.len() == 5);
+        }
+        let place = self.s.place(at);
+        let dir = if falls { Dir::Desc } else { Dir::Asc };
+        let order = Order(vec![(
+            Term::element("value"),
+            Choice::of(dir),
+            Choice::of(Place::Last),
+        )]);
+        proof_decl! { let ghost order_as = order; }
+        proof! { assert(order_up(order_as, falls)); }
+        let ty = of.ty;
+        let agg = Agg::List(of.term);
+        let name = self.next_name();
+        proof! { lemma_written(name@, agg); }
+        let made = Aggregate::new(&name, agg)
+            .with("elements", "each")
+            .at(place, self.s.via())
+            .with("max", count)
+            .with("order", order)
+            .with("empty", "missing");
+        let term = self.add(&name, made);
+        let r = Val {
+            term,
+            ty,
+            one: count == 1,
+        };
+        proof! {
+            let (a, b) = (start.aggs->Some_0.made@, self.aggs->Some_0.made@);
+            lemma_apart_more(a, b, name@);
+            let x = read_as.term.formal();
+            assert forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && of.ty == type_of(cols_of(start.aggs->Some_0.env), c.args@[0])
+                    && is_ready(*start.aggs->Some_0, c) && of_rows(start, rows)
+                    && gives_expr(rows, read_as, c.args@[0], stands)
+                    implies adds_call(start, *self, r, c, stands) by {
+                lemma_ends_apart(c);
+                let of = b.last().formal();
+                assert(get(of, "order"@) == Some(order_as.formal()));
+                assert(get(of, "max"@) == Some(Written::Int(count as int)));
+                assert(written_top(of, c));
+                assert(word_of(c) == "list"@);
+                assert(is_plain(of, name@, word_of(c), Some(x)));
+                assert(written_call(start, of, name@, start.aggs->Some_0.only, c, stands));
+                assert(aggs_grow(start, *self, 1));
+            }
+        }
+        r
+    }
+
     /// The same for the arguments of the call, and the value of the first.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
@@ -2639,6 +2863,26 @@ impl Lower<'_> {
             }
             return r;
         }
+        if read && function == "top" && matches!(self.rank(&of), Rank::Own) {
+            if let Some((count, falls)) = top_args(args) {
+                let r = self.top_of_rows(of, count, falls, at, stands);
+                proof! {
+                    assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
+                        c.name@ == function@ && c.args@ == args@ && start.aggs is Some
+                        && is_ready(*start.aggs->Some_0, c) implies adds_call(start, *self, r, c, stands)
+                            && adds_wide(start, *self, r, c, stands) by {
+                        lemma_ends_apart(c);
+                        assert(reads_one(c) && !counts_rows(c));
+                        assert(tops(c));
+                        assert(of_rows(start, rows) && of_rows(middle, rows));
+                        assert(is_ready(*middle.aggs->Some_0, c));
+                        lemma_call_from(start, middle, *self, r, c, stands);
+                        lemma_call_wide(start, *self, r, c, stands);
+                    }
+                }
+                return r;
+            }
+        }
         if !read || !(counts || flag || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
@@ -2763,6 +3007,7 @@ impl Lower<'_> {
             || function@ == "sum"@  || function@ == "avg"@
             || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ || function@ == "std_dev"@ || function@ == "median"@ ==> r >= 1,
         function@ == "percentile"@ ==> r == 2,
+        function@ == "top"@ ==> r == 3,
         function@ == "count_distinct"@ || function@ == "weighted_avg"@ ==> r == 2,
         function@ == "first"@ || function@ == "last"@ ==> r == 2,
         function@ == "earliest"@ || function@ == "latest"@ ==> r >= 1,

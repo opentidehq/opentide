@@ -70,9 +70,11 @@ pub(in crate::esql) open spec fn by_read(t: Told, cols: Columns, c: Call, row: R
 }
 
 /// Whether an aggregate never gives a list: a `FIRST` and a `LAST` of a column that holds
-/// none, and each of the others but `VALUES`.
+/// none, a `TOP` of one value, and each of the others but `VALUES`.
 pub(in crate::esql) open spec fn gives_one(cols: Columns, c: Call) -> bool {
-    !gathers(c) && (ends(c) ==> single(cols, c.args@[0]))
+    &&& !gathers(c)
+    &&& super::tops::tops(c) ==> super::tops::top_count(c) == 1
+    &&& ends(c) ==> single(cols, c.args@[0])
 }
 
 /// What a `FIRST` reads of a row: its value, and what the row is ordered by.
@@ -113,10 +115,15 @@ pub(in crate::esql) open spec fn end_ok(
 pub(in crate::esql) proof fn lemma_ends_apart(c: Call)
     ensures
         ends(c) ==> !counts_rows(c) && c.name@ != "count"@ && !super::ranks(c) && !super::adds(c)
-            && !differs(c) && !gathers(c),
+            && !differs(c) && !gathers(c) && !super::tops::tops(c),
+        super::tops::tops(c) ==> !counts_rows(c) && !super::ranks(c) && !super::adds(c) && !differs(
+            c,
+        ) && !gathers(c) && !super::flags(c) && !super::varies(c) && !super::splits(c),
 {
     letters!["first" "last" "earliest" "latest" "count" "min" "max" "sum" "avg" "count_distinct"
-        "values" "variance"];
+        "values" "variance" "top" "std_dev" "present" "absent" "median" "percentile" "weighted_avg"];
+    assert("top"@[0] == 't' && "std_dev"@[0] == 's' && "present"@[0] == 'p' && "absent"@[0] == 'a'
+        && "median"@[0] == 'm' && "percentile"@[0] == 'p' && "weighted_avg"@[0] == 'w');
     assert("first"@[0] == 'f' && "last"@[0] == 'l' && "count"@[0] == 'c' && "min"@[0] == 'm'
         && "max"@[0] == 'm' && "sum"@[0] == 's' && "avg"@[0] == 'a' && "count_distinct"@[0] == 'c'
         && "values"@[0] == 'v' && "earliest"@[0] == 'e' && "latest"@[0] == 'l' && "latest"@[2]

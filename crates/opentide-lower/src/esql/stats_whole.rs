@@ -1542,7 +1542,9 @@ fn is_one_aggregate(of: &Expr) -> bool {
                             || call.name.as_str() == "percentile"
                             || call.name.as_str() == "weighted_avg"
                             || call.name.as_str() == "first"
-                            || call.name.as_str() == "last"))
+                            || call.name.as_str() == "last")
+                    || (call.args.len() == 2 || call.args.len() == 3)
+                        && call.name.as_str() == "top")
         }
         _ => false,
     }

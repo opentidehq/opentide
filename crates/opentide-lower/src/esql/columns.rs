@@ -299,8 +299,22 @@ pub(super) open spec fn columns_left(
     }
 }
 
+/// A column of the list is known.
+pub(super) proof fn lemma_listed_known(list: Seq<(String, Column)>, j: int)
+    requires
+        0 <= j < list.len(),
+    ensures
+        known_of(list).contains_key(list[j].0@),
+    decreases list.len(),
+{
+    if j > 0 {
+        assert(list.drop_first()[j - 1] == list[j]);
+        lemma_listed_known(list.drop_first(), j - 1);
+    }
+}
+
 /// A column that is known has a place in the list.
-proof fn lemma_has_place(list: Seq<(String, Column)>, name: Text)
+pub(super) proof fn lemma_has_place(list: Seq<(String, Column)>, name: Text)
     requires
         known_of(list).contains_key(name),
     ensures

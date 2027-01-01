@@ -643,9 +643,8 @@ impl Lower<'_> {
     /// and with the text of each of its parts.
     #[verus_spec(r =>
         ensures
+            *final(self) == *old(self),
             keeps(*old(self), *final(self)),
-            final(self).s == old(self).s,
-            final(self).aggs == old(self).aggs,
             asks_whole(old(self).text@, plan.formal(), called@, parts@, rows, r.formal()),
     )]
     pub(super) fn whole_boxed(

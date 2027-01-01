@@ -238,7 +238,7 @@ pub(super) open spec fn window_said(
 pub(super) open spec fn said_well(cols: Columns, c: Call, v: Value) -> bool {
     &&& flat(v)
     &&& whole_value(v)
-    &&& v is List ==> !gives_one(cols, c)
+    &&& one(v) is List ==> !gives_one(cols, c)
     &&& flags(c) ==> v is Int
 }
 

@@ -122,7 +122,7 @@ pub(super) open spec fn came_so(
     got: Flow,
 ) -> bool {
     match steps[i].does {
-        Does::Where(_) | Does::Sort(_) | Does::Limit(..) => got == meant,
+        Does::Where(_) | Does::Sort(_) | Does::Limit(..) | Does::Dedup => got == meant,
         Does::Stats(of) => if of.is_inline {
             inlined_like(meant, got)
         } else {
@@ -829,6 +829,12 @@ proof fn lemma_led_step(
                 choose|before: Flow| #[trigger]
                     known(before) && super::limited_proof::limit_by_step(t, c, keys@)(before, got)
             };
+            assert(step(t, of, i as int, before, got));
+            before
+        },
+        Does::Dedup => {
+            let before = choose|before: Flow| #[trigger]
+                known(before) && super::dedup::dedup_step()(before, got);
             assert(step(t, of, i as int, before, got));
             before
         },

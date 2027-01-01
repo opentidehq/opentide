@@ -563,7 +563,7 @@ impl Lower<'_> {
 /// Whether the documents of these indices are of ECS.
 // unproved(library): the patterns of ECS's indices are data of another crate
 #[verus_verify(external_body)]
-fn holds_ecs(indices: &[String]) -> bool {
+pub(super) fn holds_ecs(indices: &[String]) -> bool {
     !indices.is_empty() && opentide_ecs::indices_are_ecs(indices)
 }
 
