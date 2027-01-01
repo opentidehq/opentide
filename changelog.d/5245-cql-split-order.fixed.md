@@ -1,0 +1,1 @@
+- **CQL: a `head()` or `tail()` after `sort()` and `split()` no longer goes by the sort's order** ([#5245](https://github.com/opentidehq/opentide/issues/5245)): no page says what order the rows of `split()` stand in, so the events go by their times.

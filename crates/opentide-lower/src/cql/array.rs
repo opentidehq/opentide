@@ -175,6 +175,9 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         }
         let list = self.all_elements(&field, &flow.cols, at);
+        // No page says what order the rows of split() stand in (functions-split),
+        // so no later stage may go by one that a `sort()` gave before it.
+        flow.cols.unsorted();
         // A row without the array is one that the vendor says nothing of.
         let empty = Choice::open(
             &self.profile.unknown("split_empty"),
