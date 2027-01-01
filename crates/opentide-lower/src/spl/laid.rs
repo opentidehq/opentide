@@ -49,6 +49,8 @@ use super::plain::{Columns, Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
 use super::ranked_said::counts_all;
 #[cfg(verus_keep_ghost)]
+use super::ranked_share_said::{all_asks, part_asks};
+#[cfg(verus_keep_ghost)]
 use super::revalued::lined_column;
 #[cfg(verus_keep_ghost)]
 use super::spread_told::spread_cols;
@@ -104,6 +106,16 @@ pub(in crate::spl) open spec fn stats_layout(
     }
 }
 
+/// The columns after a `top` or a `rare` that shows the share: the values, their count and their
+/// share, which stands for a while as how many rows there are.
+pub(in crate::spl) open spec fn share_layout(cols: Layout, asks: Ranked) -> Layout {
+    stats_layout(
+        beside_cols(cols, Seq::empty(), all_asks(asks), 1),
+        asks.fields,
+        part_asks(asks),
+    )
+}
+
 /// The columns after a stage that [`lays_out`] names, where those before it are `cols`.
 pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
     match of.does {
@@ -135,7 +147,11 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
         Does::Bin(words) => set_layout(cols, into_of(of, words@), one_of(Kind::Time)),
         Does::Top(words) => {
             let asks = ranked(of, words@)->0;
-            stats_layout(cols, asks.by + asks.fields, seq![counts_all(asks, Seq::empty())])
+            if asks.has_percent {
+                share_layout(cols, asks)
+            } else {
+                stats_layout(cols, asks.by + asks.fields, seq![counts_all(asks, Seq::empty())])
+            }
         },
         Does::Counts(counts) => {
             let (by, all) = (texts_of(counts.by->0@), all_asked(counts.items@));

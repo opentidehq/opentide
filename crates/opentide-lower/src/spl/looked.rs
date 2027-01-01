@@ -119,7 +119,12 @@ verus! {
 
 // ---- What is known of the terms
 /// Whether a row is one that the terms are asked of.
-spec fn stands_on(me: Lowering, table: Table, w: World, here: Scope) -> bool {
+pub(in crate::spl) open spec fn stands_on(
+    me: Lowering,
+    table: Table,
+    w: World,
+    here: Scope,
+) -> bool {
     &&& me.elements() == Map::<Text, Text>::empty()
     &&& has_plans(w, names(me))
     &&& is_row(ground(w), me.whole(), cols_of(table), here.row)
@@ -149,7 +154,12 @@ spec fn are_params(
 }
 
 /// Whether a condition says that each of some fields has a value.
-spec fn asks_there(me: Lowering, table: Table, of: Predicate, fields: Seq<Text>) -> bool {
+pub(in crate::spl) open spec fn asks_there(
+    me: Lowering,
+    table: Table,
+    of: Predicate,
+    fields: Seq<Text>,
+) -> bool {
     forall|w: World, here: Scope| #[trigger]
         stands_on(me, table, w, here) ==> true_when(
             w,
@@ -468,7 +478,7 @@ fn params_of(me: &Lowering<'_>, table: &Table, keys: &[(String, String)]) -> Vec
 
 /// Whether each key has a value.
 #[verus_spec(r => ensures asks_there(*me, *table, r, seconds(keys@)))]
-fn all_there(me: &Lowering<'_>, table: &Table, keys: &[(String, String)]) -> Predicate {
+pub(super) fn all_there(me: &Lowering<'_>, table: &Table, keys: &[(String, String)]) -> Predicate {
     let mut tests: Vec<Predicate> = Vec::new();
     let mut i = 0;
     proof_decl! { let ghost fields = seconds(keys@); }

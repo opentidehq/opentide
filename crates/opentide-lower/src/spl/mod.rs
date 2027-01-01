@@ -115,10 +115,14 @@ mod pins;
 mod place;
 mod plain;
 mod ranked;
+mod ranked_each;
 #[cfg(verus_keep_ghost)]
 mod ranked_flow;
 #[cfg(verus_keep_ghost)]
 mod ranked_said;
+mod ranked_share;
+#[cfg(verus_keep_ghost)]
+mod ranked_share_said;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod refusals;
