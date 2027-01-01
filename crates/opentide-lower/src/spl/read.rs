@@ -10,9 +10,15 @@ use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
 use opentide_core::splunk_macros::Expanded;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trim_end;
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{self, unslashed};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms;
 use super::place::Places;
@@ -22,8 +28,14 @@ use super::plain::{
     Reads, Says, Search, Sign, Sort, SortKey, Source, Stage, Tested, Tstats, When, Word, WordKind,
     Writes,
 };
+#[cfg(verus_keep_ghost)]
+use super::spelled;
+use super::time::characters;
 use super::whole::Seen;
+use super::words::piece;
 use crate::seal::Connective;
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
 
 /// Bytes of the text that was read.
 type Range = (usize, usize);
@@ -415,18 +427,98 @@ fn called(of: &Node) -> Called {
 }
 
 /// A macro's call: its name between the backticks, and what it is given.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r.name@ == spelled::called_as(written@).0,
+        match r.given {
+            Some(given) => spelled::called_as(written@).1 == Some(given@),
+            None => spelled::called_as(written@).1 is None,
+        },
+)]
 fn call(written: &str) -> Called {
-    let inside = written.trim_matches('`');
-    let name = inside.split('(').next().unwrap_or(inside).trim();
-    let given = inside.split_once('(').map(|(_, given)| {
-        let given = given.trim_end();
-        given.strip_suffix(')').unwrap_or(given).to_owned()
-    });
-    Called {
-        name: name.to_owned(),
-        given,
+    let s = characters(written);
+    let mut from = 0;
+    proof! { assert(s@.skip(0) =~= s@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= s@.len(),
+            spelled::behind_ticks(s@.skip(from as int)) == spelled::behind_ticks(s@),
+        decreases s@.len() - from,
+    ))]
+    while from < s.len() && s[from] == '`' {
+        proof! { assert(s@.skip(from as int).skip(1) =~= s@.skip(from + 1)); }
+        from += 1;
     }
+    let mut to = s.len();
+    proof! { assert(s@.subrange(from as int, to as int) =~= s@.skip(from as int)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= to <= s@.len(),
+            spelled::before_ticks(s@.subrange(from as int, to as int))
+                == spelled::before_ticks(spelled::behind_ticks(s@)),
+        decreases to,
+    ))]
+    while to > from && s[to - 1] == '`' {
+        proof! { assert(s@.subrange(from as int, to as int).drop_last() =~= s@.subrange(from as int, to - 1)); }
+        to -= 1;
+    }
+    let paren = place_of(&s, from, to, '(');
+    let front = piece(s.as_slice(), from, paren);
+    let name = front.as_str().trim().to_owned();
+    proof_decl! { let ghost inside = s@.subrange(from as int, to as int); }
+    proof! {
+        assert(inside =~= spelled::before_ticks(spelled::behind_ticks(s@)));
+        assert(front@ =~= inside.take(paren - from));
+    }
+    let given = if paren < to {
+        let mut end = to;
+        proof! {
+            assert(inside.skip(paren - from + 1) =~= s@.subrange(paren + 1, to as int));
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                paren < end <= to <= s@.len(),
+                trim_end(s@.subrange(paren + 1, end as int)) == trim_end(s@.subrange(paren + 1, to as int)),
+            decreases end,
+        ))]
+        while end > paren + 1 && s[end - 1].is_whitespace() {
+            proof! { assert(s@.subrange(paren + 1, end as int).drop_last() =~= s@.subrange(paren + 1, end - 1)); }
+            end -= 1;
+        }
+        proof! { assert(trim_end(s@.subrange(paren + 1, end as int)) == s@.subrange(paren + 1, end as int)); }
+        if end > paren + 1 && s[end - 1] == ')' {
+            proof! { assert(s@.subrange(paren + 1, end as int).drop_last() =~= s@.subrange(paren + 1, end - 1)); }
+            end -= 1;
+        }
+        Some(piece(s.as_slice(), paren + 1, end))
+    } else {
+        None
+    };
+    Called { name, given }
+}
+
+/// Where a character first stands between two places, and else the second.
+#[verus_spec(r =>
+    requires
+        from <= to <= s@.len(),
+    ensures
+        from <= r <= to,
+        r == from + spelled::first_of(s@.subrange(from as int, to as int), c),
+)]
+fn place_of(s: &[char], from: usize, to: usize, c: char) -> usize {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= s@.len(),
+            from + spelled::first_of(s@.subrange(from as int, to as int), c)
+                == i + spelled::first_of(s@.subrange(i as int, to as int), c),
+        decreases to - i,
+    ))]
+    while i < to && s[i] != c {
+        proof! { assert(s@.subrange(i as int, to as int).skip(1) =~= s@.subrange(i + 1, to as int)); }
+        i += 1;
+    }
+    i
 }
 
 // ---- The expressions of `eval` and `where` ----
@@ -1326,28 +1418,76 @@ fn command(of: &Node) -> String {
 
 /// What a quoted word holds between its quotes, as it is written, and the
 /// quote; `None` for a word without.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((inside, quote)) => spelled::quoted_in(of@) == Some((inside@, quote)),
+            None => spelled::quoted_in(of@) is None,
+        },
+)]
 pub(super) fn quoted(of: &str) -> Option<(&str, char)> {
-    let quote = of.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    let inside = of.strip_prefix(quote)?;
-    Some((inside.strip_suffix(quote).unwrap_or(inside), quote))
+    let many = of.unicode_len();
+    if many == 0 {
+        return None;
+    }
+    let quote = of.get_char(0);
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let end = if many > 1 && of.get_char(many - 1) == quote {
+        many - 1
+    } else {
+        many
+    };
+    let inside = of.substring_char(1, end);
+    proof! {
+        if many > 1 && of@[many - 1] == quote {
+            assert(inside@ =~= of@.skip(1).drop_last());
+        } else {
+            assert(inside@ =~= of@.skip(1));
+        }
+    }
+    Some((inside, quote))
 }
 
 /// A string of `eval`, `where`, `rex` and `regex`: `\"` is a quote and `\\` a
 /// backslash; any other backslash stands for itself.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == unslashed(of@),
+)]
 pub(super) fn unescaped(of: &str) -> String {
-    let mut out = String::with_capacity(of.len());
-    let mut rest = of.chars().peekable();
-    while let Some(c) = rest.next() {
-        match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                out.push(next);
-                rest.next();
-            }
-            _ => out.push(c),
-        }
+    let s = characters(of);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! {
+        assert(s@.skip(0) =~= s@);
+        assert(out@ + unslashed(s@) =~= unslashed(s@));
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == of@,
+            out@ + unslashed(s@.skip(i as int)) == unslashed(of@),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        let two = s[i] == '\\' && i + 1 < s.len() && (s[i + 1] == '\\' || s[i + 1] == '"');
+        let (c, next) = if two {
+            (s[i + 1], i + 2)
+        } else {
+            (s[i], i + 1)
+        };
+        proof! {
+            let rest = s@.skip(i as int);
+            assert(rest.skip(next - i) =~= s@.skip(next as int));
+            assert(unslashed(rest) == seq![c] + unslashed(s@.skip(next as int)));
+            assert(out@.push(c) + unslashed(s@.skip(next as int)) =~= out@ + unslashed(rest));
+        }
+        out.push(c);
+        i = next;
+    }
+    proof! { assert(out@ =~= unslashed(of@)); }
     out
 }
 
@@ -1358,7 +1498,10 @@ fn name(of: &Node) -> String {
 }
 
 /// The name a text writes: without its double quotes.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::written(written@),
+)]
 pub(super) fn written_name(written: &str) -> String {
     match quoted(written) {
         Some((inside, '"')) => unescaped(inside),
@@ -1369,20 +1512,43 @@ pub(super) fn written_name(written: &str) -> String {
 /// The name or value that a word of a table command writes: a double quote is
 /// no part of it wherever it stands, `\"` is a quote and `\\` a backslash, and
 /// any other backslash stands for itself (measured).
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::bare(written@),
+)]
 fn argument_name(written: &str) -> String {
-    let mut out = String::with_capacity(written.len());
-    let mut rest = written.chars().peekable();
-    while let Some(c) = rest.next() {
-        match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                out.push(next);
-                rest.next();
-            }
-            ('"', _) => {}
-            _ => out.push(c),
-        }
+    let s = characters(written);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! {
+        assert(s@.skip(0) =~= s@);
+        assert(out@ + spelled::bare(s@) =~= spelled::bare(s@));
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == written@,
+            out@ + spelled::bare(s@.skip(i as int)) == spelled::bare(written@),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        let two = s[i] == '\\' && i + 1 < s.len() && (s[i + 1] == '\\' || s[i + 1] == '"');
+        let (c, next) = if two {
+            (s[i + 1], i + 2)
+        } else {
+            (s[i], i + 1)
+        };
+        proof! { assert(s@.skip(i as int).skip(next - i) =~= s@.skip(next as int)); }
+        if two || c != '"' {
+            proof! {
+                assert(out@.push(c) + spelled::bare(s@.skip(next as int))
+                    =~= out@ + spelled::bare(s@.skip(i as int)));
+            }
+            out.push(c);
+        }
+        i = next;
+    }
+    proof! { assert(out@ =~= spelled::bare(written@)); }
     out
 }
 
@@ -1417,29 +1583,66 @@ fn value(option: &Node) -> String {
 }
 
 /// What stands after the `=` of an option.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::written(spelled::equalled(written@)),
+)]
 fn after_sign(written: &str) -> String {
     let value = after_equals(written);
-    match quoted(&value) {
+    match quoted(value.as_str()) {
         Some((inside, '"')) => unescaped(inside),
         _ => value,
     }
 }
 
 /// What stands after the `=` of an option, as it is written.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::equalled(written@),
+)]
 fn after_equals(written: &str) -> String {
-    let value = written.split_once('=').map_or("", |(_, v)| v);
-    value.trim().to_owned()
+    let s = characters(written);
+    let at = place_of(&s, 0, s.len(), '=');
+    proof! { assert(s@.subrange(0, s@.len() as int) =~= s@); }
+    if at < s.len() {
+        let value = piece(s.as_slice(), at + 1, s.len());
+        proof! { assert(value@ =~= written@.skip(at + 1)); }
+        value.as_str().trim().to_owned()
+    } else {
+        String::new()
+    }
 }
 
-/// `t`, `true` and `1`, or `f`, `false` and `0`.
-// unproved(pending #5244)
+/// `t`, `true` and `1`, or `f`, `false` and `0`, in any case of `A` to `Z`. No character beside
+/// those has one of these letters as its small one, so this is also what Unicode's small letters
+/// of the value would say.
+#[verus_spec(r =>
+    ensures
+        r == rows::flag(fold(Case::Ascii, value@)),
+)]
 pub(super) fn flag(value: &str) -> Option<bool> {
-    match value.to_lowercase().as_str() {
-        "t" | "true" | "1" => Some(true),
-        "f" | "false" | "0" => Some(false),
-        _ => None,
+    let s = characters(value);
+    let mut small = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == value@,
+            small@ =~= fold(Case::Ascii, value@).take(i as int),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        small.push(s[i].to_ascii_lowercase());
+        i += 1;
+    }
+    proof! { assert(small@ =~= fold(Case::Ascii, value@)); }
+    let small = small.as_str();
+    if small == "t" || small == "true" || small == "1" {
+        Some(true)
+    } else if small == "f" || small == "false" || small == "0" {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -1646,10 +1849,16 @@ fn of_tstats(term: &Node) -> bool {
 }
 
 /// The value of a term that sets the window, without its quotes.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::timed_of(value@),
+)]
 fn timed(value: &str) -> String {
     let value = value.trim();
-    quoted(value).map_or(value, |(inside, _)| inside).to_owned()
+    match quoted(value) {
+        Some((inside, _)) => inside.to_owned(),
+        None => value.to_owned(),
+    }
 }
 
 /// The terms of a search as a condition, `NOT` before `OR` before `AND`, and
