@@ -309,3 +309,11 @@ fn a_lookup_by_several_fields_passes_each_one_and_tests_it_against_its_column() 
     }
     assert!(!module.contains("\"key2\""), "{module}");
 }
+
+#[test]
+fn a_lookup_says_who_asked_for_its_one_row() {
+    let stated = told("match(file=\"t.csv\", field=x, include=[b], nrows=1)");
+    assert!(stated.contains("\"n\":1,"), "{stated}");
+    let left_out = told("match(file=\"t.csv\", field=x, include=[b])");
+    assert!(left_out.contains("\"n\":{\"value\":1,"), "{left_out}");
+}

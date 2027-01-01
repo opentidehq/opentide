@@ -2,7 +2,7 @@
 //! names: the events that a row of the file has in the column, each with those columns.
 //!
 //! The page: "`include`: Columns to include in the events"; `nrows` is 1 and `strict` true,
-//! so the function "selects only the events that match a key in the file", and "will use the
+//! so the function (also with `nrows=1` written out) "selects only the events that match a key in the file", and "will use the
 //! last matching row in the file" (functions-match). The rows of a plan's reference have no
 //! places, so where more than one row meets an event the columns are LogScale's to answer
 //! (`match_event_counted`). The module takes the columns it holds a row's values in away
@@ -94,15 +94,16 @@ use super::super::super::unmatched_said::lemma_cell;
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
-use super::unmatched::{field_of, kind_of, lemma_first_row};
+use super::unmatched::{field_of, kind_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::lookup::lemma_reference;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
-    aggregate_json, is_node, lemma_aggregate_says, lemma_apply_says, lemma_filter_says,
-    lemma_frame, lemma_order, lemma_window_says, says_aggregate,
+    aggregate_json, is_node, lemma_aggregate_says, lemma_apply_says, lemma_count,
+    lemma_filter_says, lemma_frame, lemma_keep_says, lemma_order, lemma_window_says,
+    says_aggregate,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -2793,7 +2794,7 @@ proof fn lemma_keys_passed(
 // ----- The pages -----
 /// The parameters of the calls of this form.
 spec fn included_parameters() -> Seq<Text> {
-    seq!["file"@, "field"@, "column"@, "include"@, "strict"@, "mode"@, "ignoreCase"@]
+    seq!["file"@, "field"@, "column"@, "include"@, "strict"@, "mode"@, "ignoreCase"@, "nrows"@]
 }
 
 proof fn lemma_not_written(args: Seq<(Text, Arg)>, name: Text)
@@ -2868,6 +2869,7 @@ proof fn lemma_says_included(
         file.len() > 0,
         defined_table(query, file) is None,
         switch(args_of(call), "strict"@, true) == Some(strict),
+        argument(args_of(call), "nrows"@) matches Some(a) ==> spelled(a) == Some("1"@),
         super::usual_words::usual_words(args_of(call)),
     ensures
         join_means(
@@ -2881,7 +2883,7 @@ proof fn lemma_says_included(
 {
     reveal(super::usual_words::usual_words);
     let args = args_of(call);
-    let five = included_parameters();
+    let eight = included_parameters();
     reveal_strlit("file");
     reveal_strlit("field");
     reveal_strlit("column");
@@ -2893,6 +2895,10 @@ proof fn lemma_says_included(
     reveal_strlit("nrows");
     reveal_strlit("strict");
     reveal_strlit("asArray");
+    reveal_strlit("1");
+    reveal_with_fuel(super::super::super::stages::read::orders::counted, 3);
+    assert("1"@.drop_last() =~= Seq::<char>::empty());
+    assert(super::super::super::stages::read::orders::counted("1"@) == Some(1nat));
     reveal_strlit("join");
     reveal_strlit("match");
     reveal_strlit("selfJoin");
@@ -2906,14 +2912,14 @@ proof fn lemma_says_included(
     assert("match"@ != "selfJoinFilter"@) by {
         assert("match"@.len() != "selfJoinFilter"@.len());
     }
-    let others = seq!["table"@, "glob"@, "nrows"@, "asArray"@];
+    let others = seq!["table"@, "glob"@, "asArray"@];
     assert forall|k: int| 0 <= k < others.len() implies argument(
         args,
         #[trigger] others[k],
     ) is None by {
-        assert(!five.contains(others[k])) by {
-            assert forall|i: int| 0 <= i < five.len() implies five[i] != others[k] by {
-                assert(five[i].len() != others[k].len() || five[i][0] != others[k][0]);
+        assert(!eight.contains(others[k])) by {
+            assert forall|i: int| 0 <= i < eight.len() implies eight[i] != others[k] by {
+                assert(eight[i].len() != others[k].len() || eight[i][0] != others[k][0]);
             }
         }
         lemma_not_written(args, others[k]);
@@ -2921,7 +2927,6 @@ proof fn lemma_says_included(
     assert(argument(args, others[0]) is None);
     assert(argument(args, others[1]) is None);
     assert(argument(args, others[2]) is None);
-    assert(argument(args, others[3]) is None);
     let parameters = seq![
         "column"@,
         "field"@,
@@ -2937,11 +2942,11 @@ proof fn lemma_says_included(
     assert forall|k: int| 0 <= k < args.len() implies parameters.contains(
         (#[trigger] args[k]).0,
     ) by {
-        assert(five.contains(args[k].0));
-        let j = choose|j: int| 0 <= j < five.len() && five[j] == args[k].0;
-        assert(parameters[2] == five[0] && parameters[1] == five[1] && parameters[0] == five[2]
-            && parameters[6] == five[3] && parameters[9] == five[4] && parameters[7] == five[5]
-            && parameters[5] == five[6]);
+        assert(eight.contains(args[k].0));
+        let j = choose|j: int| 0 <= j < eight.len() && eight[j] == args[k].0;
+        assert(parameters[2] == eight[0] && parameters[1] == eight[1] && parameters[0] == eight[2]
+            && parameters[6] == eight[3] && parameters[9] == eight[4] && parameters[7] == eight[5]
+            && parameters[5] == eight[6] && parameters[8] == eight[7]);
     }
     assert(of_parameters(args, parameters));
     let rows = file_rows(file);
@@ -2951,6 +2956,65 @@ proof fn lemma_says_included(
 }
 
 // ----- What each node is read as -----
+/// A `keep` of one row, whether the query states the number or not.
+proof fn lemma_first_limited(
+    b: formal::Json,
+    input: formal::Json,
+    order: Order,
+    limit: formal::Json,
+    p: means::Plan,
+)
+    requires
+        limit == crate::made::nodes::by_whom(1u32.formal(), From::Default) || limit
+            == 1u32.formal(),
+        says_plan(b, p),
+        order.0@.len() == 0,
+        is_node(
+            b,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, limit),
+                ("per"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+    ensures
+        p matches means::Plan::Keep { input: q, n, per, order: said, ties, past } && says_plan(
+            input,
+            *q,
+        ) && n == means::Choice::Set(1nat) && per.terms.len() == 0 && said == means::Choice::Set(
+            Seq::<means::OrderKey>::empty(),
+        ) && ties == means::Choice::Set(opentide_semantics::words::KeepTies::Pick) && past
+            == means::Choice::Set(opentide_semantics::words::PastKeep::Cut),
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("n");
+    reveal_strlit("per");
+    reveal_strlit("order");
+    reveal_strlit("missing_key");
+    reveal_strlit("list_key");
+    reveal_strlit("ties");
+    reveal_strlit("past");
+    let of = seq![
+        ("input"@, input),
+        ("n"@, limit),
+        ("per"@, each(Seq::<Term>::empty())),
+        ("order"@, order.formal()),
+    ];
+    lemma_node(b, "keep"@, of);
+    assert(of[0].0 == "input"@ && of[1].0 == "n"@ && of[2].0 == "per"@ && of[3].0 == "order"@);
+    lemma_keep_says(b, p);
+    assert(opentide_semantics::canonical::get(b, "list_key"@) is None);
+    assert(opentide_semantics::canonical::get(b, "missing_key"@) is None);
+    assert(opentide_semantics::canonical::get(b, "ties"@) is None);
+    assert(opentide_semantics::canonical::get(b, "past"@) is None);
+    lemma_count(1u32, p->Keep_n);
+    lemma_order(order, p->Keep_order);
+    assert(p->Keep_order->Set_0 =~= Seq::<means::OrderKey>::empty());
+}
+
 /// A `window` of all rows with one count.
 #[verifier::spinoff_prover]
 proof fn lemma_counting_node(
@@ -3047,8 +3111,11 @@ proof fn lemma_takes(
     set: Seq<(String, Term)>,
     keep: Seq<String>,
     inc: Seq<Text>,
+    limit: formal::Json,
 )
     requires
+        limit == crate::made::nodes::by_whom(1u32.formal(), From::Default) || limit
+            == 1u32.formal(),
         says_plan(b_map, p),
         is_node(
             b_ref,
@@ -3081,7 +3148,7 @@ proof fn lemma_takes(
             "keep"@,
             seq![
                 ("input"@, j_window),
-                ("n"@, crate::made::nodes::by_whom(1u32.formal(), From::Default)),
+                ("n"@, limit),
                 ("per"@, each(Seq::<Term>::empty())),
                 ("order"@, order.formal()),
             ],
@@ -3101,7 +3168,7 @@ proof fn lemma_takes(
     assert(keep.map_values(|n: String| n@) =~= Seq::<Text>::empty());
     let kept_plan = *p->Map_input;
     assert(says_plan(b_keep, kept_plan));
-    lemma_first_row(b_keep, j_window, order, kept_plan);
+    lemma_first_limited(b_keep, j_window, order, limit, kept_plan);
     let window = *kept_plan->Keep_input;
     assert(says_plan(b_window, window));
     lemma_counting_node(b_window, j_filter, by, counted_, keys, window);
@@ -3634,6 +3701,7 @@ struct LookedUp<'a> {
     include: &'a [String],
     fields: &'a [String],
     strict: bool,
+    stated: bool,
 }
 
 #[verus_verify]
@@ -3859,7 +3927,7 @@ impl Lowerer<'_> {
             test
         };
         proof_decl! { let ghost cond = test; }
-        let inner = self.one_counted_of(of.file, of.column, of.include, test, at);
+        let inner = self.one_counted_of(of.file, of.column, of.include, test, at, of.stated);
         proof_decl! { let ghost taken_ = inner.formal(); }
         let applied = self.kept_keys(main, params, inner, of.strict, at);
         proof_decl! { let ghost j_apply = applied.formal(); }
@@ -3992,6 +4060,7 @@ impl Lowerer<'_> {
         includes: &[String],
         test: Predicate,
         at: ByteSpan,
+        stated: bool,
     ) -> Plan {
         proof_decl! { let ghost (cond, inc) = (test, texts_of(includes@)); }
         let mut held_columns: Vec<String> = Vec::new();
@@ -4102,13 +4171,19 @@ impl Lowerer<'_> {
 
         let order = Order(Vec::new());
         proof_decl! { let ghost no_keys = order; }
-        let first = numbered.keep(Limit::by(From::Default, 1), Keys::None, order);
+        let most = if stated {
+            Limit::stated(1u32)
+        } else {
+            Limit::by(From::Default, 1u32)
+        };
+        proof_decl! { let ghost limit = most.formal(); }
+        let first = numbered.keep(most, Keys::None, order);
         proof_decl! { let ghost b_keep = first.formal(); }
         proof! {
-            assert(seq![("input"@, j_window), ("n"@, crate::made::nodes::by_whom(1u32.formal(), From::Default)), ("per"@, each(Seq::<Term>::empty()))]
+            assert(seq![("input"@, j_window), ("n"@, limit), ("per"@, each(Seq::<Term>::empty()))]
                 + Seq::<(Seq<char>, formal::Json)>::empty() + seq![("order"@, no_keys.formal())] =~= seq![
                 ("input"@, j_window),
-                ("n"@, crate::made::nodes::by_whom(1u32.formal(), From::Default)),
+                ("n"@, limit),
                 ("per"@, each(Seq::<Term>::empty())),
                 ("order"@, no_keys.formal()),
             ]);
@@ -4126,7 +4201,7 @@ impl Lowerer<'_> {
                 #![trigger takes_one(w, p, cond, file@, inc), says_plan(taken_.formal(), p)]
                 says_plan(taken_.formal(), p) implies takes_one(w, p, cond, file@, inc) by {
                 assert(says_plan(b_map, p));
-                lemma_takes(w, p, cond, file@, columns_said, b_ref, j_ref, b_filter, j_filter, b_window, j_window, counted_json, listed_keys, by_said, b_keep, j_keep, no_keys, b_map, set_said, none_said, inc);
+                lemma_takes(w, p, cond, file@, columns_said, b_ref, j_ref, b_filter, j_filter, b_window, j_window, counted_json, listed_keys, by_said, b_keep, j_keep, no_keys, b_map, set_said, none_said, inc, limit);
             }
         }
         taken_
@@ -4167,6 +4242,7 @@ impl Lowerer<'_> {
             "strict",
             "mode",
             "ignoreCase",
+            "nrows",
         ];
         if call.name.as_str() != "match"
             || call.stray
@@ -4188,6 +4264,19 @@ impl Lowerer<'_> {
         }
         let Some(strict) = switched(call, "strict", true) else {
             return false;
+        };
+        let stated = match given(call, "nrows") {
+            None => false,
+            Some(n) => {
+                let Some(written) = text_written(n) else {
+                    return false;
+                };
+                proof! { reveal_strlit("1"); }
+                if written.as_str() != "1" {
+                    return false;
+                }
+                true
+            }
         };
         let Some(fields) = names_written(call, "field") else {
             return false;
@@ -4232,6 +4321,7 @@ impl Lowerer<'_> {
             include: &include,
             fields: &fields,
             strict,
+            stated,
         };
         flow.plan = self.looked_nodes(call, flow, main, &taken_, at);
         proof_decl! { let ghost last = flow.plan.formal(); }
@@ -4270,7 +4360,7 @@ impl Lowerer<'_> {
             assert(staged(*flow));
 
             // The stage is what the pages say of the call.
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "strict"@, "mode"@, "ignoreCase"@]);
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "strict"@, "mode"@, "ignoreCase"@, "nrows"@]);
             if argument(args_of(*call), "column"@) is None {
                 assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
                 assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
