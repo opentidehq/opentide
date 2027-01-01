@@ -21,7 +21,7 @@ use vstd::prelude::*;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Constant, Keys, Op, Plan, Term};
+use crate::form::{Agg, Aggregate, Constant, Keys, Op, Plan, Term, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads as _;
 use crate::placed;
@@ -47,16 +47,23 @@ use super::super::super::flow;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::groups::text_said;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::bridge::lemma_worth_there;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_count::says_all;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_distinct::{lemma_says_distinct, says_distinct};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{
-    Worth, all_read_as, columns_named, headed, lemma_in_list_row, lemma_list_columns,
-    lemma_list_flows, lemma_list_layout, own_names, reads_as_column, said_by, shown_all, stands,
-    typed,
+    Worth, all_read_as, columns_named, headed, is_cut, lemma_cut_of, lemma_in_list_row,
+    lemma_list_columns, lemma_list_flows, lemma_list_layout, lemma_more_run, lemma_no_run,
+    lemma_read_names, lemma_run, own_names, read_in, reads_as_column, reads_as_columns,
+    reads_as_latest, said_by, shown_all, stands, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::{
@@ -73,6 +80,8 @@ use super::super::super::meaning::{Layout, args_of, argument, column_of, items_o
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
+use super::super::super::read::{known_number, lemma_known_number};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
     Reading, alone, called_reading, columns_of, function_read, gathered, item_reading,
     list_reading, one_field_of, stats_of,
@@ -84,19 +93,23 @@ use super::super::super::stages::read::calls::{aggregate_means, is_box, stats_me
 use super::super::super::{Columns, DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
+use super::super::folds::count_written;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
 use super::super::written::{each_once, given, items_in, names_written};
 use super::latest::events_by_time;
+#[cfg(verus_keep_ghost)]
+use crate::cql::lemma_plans_vendors;
 
 /// What a function of a list is.
 #[verus_verify]
 pub(super) enum Function {
     /// `min()` or `max()` of a field: the greatest where the flag holds.
     Furthest(String, bool),
-    /// `count()`, of all events or of those with a field.
-    Count(Option<String>),
+    /// `count()`, of all events or of those with a field; where the flag holds, of the
+    /// different values of the field.
+    Count(Option<String>, bool),
     /// `avg()` of a field.
     Mean(String),
     /// `selectLast()` of one field, whose column has the field's name.
@@ -117,29 +130,40 @@ verus! {
 pub(super) open spec fn worth_of(column: Column) -> Worth {
     match column.of {
         Function::Furthest(field, greatest) => Worth::Furthest(field@, greatest),
-        Function::Count(of) => Worth::Count(written_of(of)),
+        Function::Count(of, distinct) => Worth::Count(written_of(of), distinct),
         Function::Mean(field) => Worth::Mean(field@),
         Function::Latest(field) => Worth::Latest(field@),
     }
+}
+
+/// Whether every field whose different values are counted is one whose text the key of the
+/// count is: no field that is known to hold a number.
+pub(super) open spec fn texts_told(columns: Seq<Column>, cols: Layout) -> bool {
+    forall|k: int|
+        #![trigger columns[k]]
+        0 <= k < columns.len() ==> (columns[k].of matches Function::Count(Some(f), true)
+            ==> !known_number(cols, f@))
 }
 
 /// Whether the fields that a function names are written.
 pub(super) open spec fn named(of: Function) -> bool {
     match of {
         Function::Furthest(field, _) => field@.len() > 0,
-        Function::Count(of) => of matches Some(field) ==> field@.len() > 0,
+        Function::Count(of, distinct) => (of matches Some(field) ==> field@.len() > 0) && (distinct
+            ==> of is Some),
         Function::Mean(field) => field@.len() > 0,
         Function::Latest(field) => field@.len() > 0,
     }
 }
 
-/// Whether an item of a list is read as the function that a column is of.
-pub(super) open spec fn written_as(item: Arg, column: Column) -> bool {
-    &&& column.name@.len() > 0
-    &&& named(column.of)
+/// Whether an item of a list is read as the function that writes these columns.
+pub(super) open spec fn written_as(item: Arg, columns: Seq<Column>) -> bool {
+    &&& columns.len() > 0
+    &&& forall|k: int|
+        0 <= k < columns.len() ==> (#[trigger] columns[k]).name@.len() > 0 && named(columns[k].of)
     &&& forall|cols: Layout, depth: nat|
         depth < DEPTH ==> (#[trigger] item_reading(cols, item, depth) matches Some(reading)
-            && reads_as_column(reading, column.name@, worth_of(column)))
+            && reads_as_columns(reading, names_of(columns), worths_of(columns)))
 }
 
 pub(super) open spec fn names_of(columns: Seq<Column>) -> Seq<Text> {
@@ -150,16 +174,45 @@ pub(super) open spec fn worths_of(columns: Seq<Column>) -> Seq<Worth> {
     columns.map_values(|one: Column| worth_of(one))
 }
 
+/// Whether the items of a list are the functions that write the runs of columns that these
+/// places cut.
+pub(super) open spec fn written_in(items: Seq<Arg>, columns: Seq<Column>, cuts: Seq<int>) -> bool {
+    &&& is_cut(cuts, items.len(), columns.len())
+    &&& forall|i: int|
+        #![trigger items[i]]
+        0 <= i < items.len() ==> written_as(items[i], columns.subrange(cuts[i], cuts[i + 1]))
+}
+
 /// Whether the items of a list are the functions that these columns are of.
 pub(super) open spec fn all_written(items: Seq<Arg>, columns: Seq<Column>) -> bool {
-    &&& columns.len() == items.len()
     &&& own_names(names_of(columns))
-    &&& forall|i: int| 0 <= i < columns.len() ==> written_as(items[i], #[trigger] columns[i])
+    &&& exists|cuts: Seq<int>| #[trigger] written_in(items, columns, cuts)
 }
 
 /// The readings of the items of a list.
 pub(super) open spec fn readings(cols: Layout, items: Seq<Arg>, depth: nat) -> Seq<Reading> {
     Seq::new(items.len(), |i: int| item_reading(cols, items[i], depth)->0)
+}
+
+/// Every column of a list names its fields.
+pub(super) proof fn lemma_columns_named(items: Seq<Arg>, columns: Seq<Column>)
+    requires
+        all_written(items, columns),
+    ensures
+        forall|k: int|
+            0 <= k < columns.len() ==> (#[trigger] columns[k]).name@.len() > 0 && named(
+                columns[k].of,
+            ),
+{
+    let cuts = choose|cuts: Seq<int>| #[trigger] written_in(items, columns, cuts);
+    assert forall|k: int| 0 <= k < columns.len() implies (#[trigger] columns[k]).name@.len() > 0
+        && named(columns[k].of) by {
+        let i = lemma_cut_of(cuts, items.len(), columns.len(), k);
+        lemma_run(cuts, items.len(), columns.len(), i);
+        let some = columns.subrange(cuts[i], cuts[i + 1]);
+        assert(written_as(items[i], some));
+        assert(some[k - cuts[i]] == columns[k]);
+    }
 }
 
 /// The readings of the items of a list are those of its columns.
@@ -179,20 +232,53 @@ pub(super) proof fn lemma_read_items(
         all_read_as(readings(cols, items, depth), names_of(columns), worths_of(columns)),
 {
     let of = readings(cols, items, depth);
+    let cuts = choose|cuts: Seq<int>| #[trigger] written_in(items, columns, cuts);
+    let (names, worths) = (names_of(columns), worths_of(columns));
     assert forall|i: int| #![trigger items[i]] 0 <= i < items.len() implies item_reading(
         cols,
         items[i],
         depth,
     ) is Some by {
-        assert(written_as(items[i], columns[i]));
+        assert(written_as(items[i], columns.subrange(cuts[i], cuts[i + 1])));
     }
-    assert forall|i: int| 0 <= i < names_of(columns).len() implies reads_as_column(
-        #[trigger] of[i],
-        names_of(columns)[i],
-        worths_of(columns)[i],
+    assert forall|i: int| #![trigger of[i]] 0 <= i < of.len() implies reads_as_columns(
+        of[i],
+        names.subrange(cuts[i], cuts[i + 1]),
+        worths.subrange(cuts[i], cuts[i + 1]),
     ) by {
-        assert(written_as(items[i], columns[i]));
+        lemma_run(cuts, items.len(), columns.len(), i);
+        let some = columns.subrange(cuts[i], cuts[i + 1]);
+        assert(written_as(items[i], some));
         assert(item_reading(cols, items[i], depth) is Some);
+        assert(names_of(some) =~= names.subrange(cuts[i], cuts[i + 1]));
+        assert(worths_of(some) =~= worths.subrange(cuts[i], cuts[i + 1]));
+    }
+    assert(read_in(of, names, worths, cuts));
+}
+
+/// The column of `selectLast()` has the name of its field.
+pub(super) proof fn lemma_latest_names(
+    cols: Layout,
+    items: Seq<Arg>,
+    depth: nat,
+    columns: Seq<Column>,
+)
+    requires
+        depth < DEPTH,
+        all_written(items, columns),
+    ensures
+        forall|k: int|
+            #![trigger columns[k]]
+            0 <= k < columns.len() ==> (columns[k].of matches Function::Latest(f)
+                ==> columns[k].name@ == f@),
+{
+    lemma_read_items(cols, items, depth, columns);
+    let (names, worths) = (names_of(columns), worths_of(columns));
+    lemma_read_names(readings(cols, items, depth), names, worths);
+    assert forall|k: int| #![trigger columns[k]] 0 <= k < columns.len() implies (
+    columns[k].of matches Function::Latest(f) ==> columns[k].name@ == f@) by {
+        assert(worths[k] == worth_of(columns[k]));
+        assert(names[k] == columns[k].name@);
     }
 }
 
@@ -260,12 +346,13 @@ proof fn lemma_called_stats(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, fu
 
 } // verus!
 
-/// The function that an item of a list is, where it is one that is proved here.
+/// The columns of the function that an item of a list is, where it is one that is proved
+/// here.
 #[verus_spec(r =>
     ensures
-        r matches Some(column) ==> written_as(*item, column),
+        r matches Some(columns) ==> written_as(*item, columns@),
 )]
-pub(super) fn column_asked(item: &Arg) -> Option<Column> {
+pub(super) fn columns_of_item(item: &Arg) -> Option<Vec<Column>> {
     let Given::Expr(x) = &item.is else {
         return None;
     };
@@ -275,19 +362,24 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
     if call.negated {
         return None;
     }
+    if call.name.as_str() == "selectLast" {
+        return latest_columns(item, call);
+    }
     let greatest = call.name.as_str() == "max";
     let (name, of) = if call.name.as_str() == "count" {
-        let (name, of) = count_asked(call)?;
-        (name, Function::Count(of))
+        match count_asked(call) {
+            Some((name, of)) => (name, Function::Count(of, false)),
+            None => {
+                let (name, of) = count_written(call, true)?;
+                (name, Function::Count(of, true))
+            }
+        }
     } else if greatest || call.name.as_str() == "min" {
         let (name, field) = extreme_asked(call, greatest)?;
         (name, Function::Furthest(field, greatest))
     } else if call.name.as_str() == "avg" {
         let (name, field) = mean_asked(call)?;
         (name, Function::Mean(field))
-    } else if call.name.as_str() == "selectLast" {
-        let field = latest_asked(call)?;
-        (field.clone(), Function::Latest(field))
     } else {
         return None;
     };
@@ -302,8 +394,6 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
         reveal_strlit("avg");
         reveal_strlit("min");
         reveal_strlit("max");
-        reveal_strlit("selectLast");
-        assert("selectLast"@.len() == 10);
         assert("count"@.len() == 5);
         assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("min"@[1] == 'i' && "max"@[1] == 'a');
@@ -316,27 +406,6 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
             assert(call.name@ != "count"@);
             assert(call.name@ != "min"@ && call.name@ != "max"@);
         }
-        if column.of is Latest {
-            assert(call.name@ == "selectLast"@);
-            assert(call.name@ != "count"@ && call.name@ != "avg"@);
-            assert(call.name@ != "min"@ && call.name@ != "max"@);
-            reveal_strlit("stats");
-            reveal_strlit("range");
-            reveal_strlit("stdDev");
-            reveal_strlit("percentile");
-            reveal_strlit("collect");
-            reveal_strlit("groupBy");
-            reveal_strlit("appendAggregation");
-            reveal_strlit("selectFromMax");
-            reveal_strlit("selectFromMin");
-            assert("selectLast"@[0] == 's' && "percentile"@[0] == 'p');
-            assert("selectLast"@[1] == 'e');
-            assert(call.name@ != "percentile"@ && call.name@ != "collect"@);
-            assert(one_field_of(call.name@) is None);
-            assert(column.of matches Function::Latest(f) ==> f@ == column.name@);
-            assert(fields_in(args_of(*call), "fields"@) == Some(seq![column.name@]));
-            assert(texts(seq![column.name@]) =~= seq![(column.name@, false)]);
-        }
         assert forall|cols: Layout, depth: nat| depth < DEPTH implies (#[trigger] item_reading(
             cols,
             *item,
@@ -346,7 +415,140 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
             reveal_with_fuel(called_reading, 2);
         }
     }
-    Some(column)
+    proof_decl! { let ghost one = column; }
+    let columns = vec![column];
+    proof! {
+        assert(columns@ =~= seq![one]);
+        assert(names_of(columns@) =~= seq![one.name@]);
+        assert(worths_of(columns@) =~= seq![worth_of(one)]);
+    }
+    Some(columns)
+}
+
+/// The columns of a call of `selectLast()`: one for each field that it names.
+#[verus_spec(r =>
+    requires
+        _item.is matches Given::Expr(x) && x.is matches Kind::Call(c) && c == *call,
+        !call.negated,
+        call.name@ == "selectLast"@,
+    ensures
+        r matches Some(columns) ==> written_as(*_item, columns@),
+)]
+fn latest_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
+    let fields = latest_fields(call)?;
+    let mut columns: Vec<Column> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= fields@.len(),
+            columns@.len() == i,
+            forall|k: int| 0 <= k < fields@.len() ==> (#[trigger] fields@[k])@.len() > 0,
+            forall|k: int|
+                0 <= k < i ==> (#[trigger] columns@[k]).name@ == fields@[k]@ && (columns@[k].of matches Function::Latest(
+                    f,
+                ) && f@ == fields@[k]@),
+        decreases fields@.len() - i,
+    ))]
+    while i < fields.len() {
+        let name = fields[i].clone();
+        let field = fields[i].clone();
+        columns.push(Column {
+            name,
+            of: Function::Latest(field),
+            at: call.at,
+        });
+        i += 1;
+    }
+    proof! {
+        reveal_strlit("count");
+        reveal_strlit("sum");
+        reveal_strlit("avg");
+        reveal_strlit("min");
+        reveal_strlit("max");
+        reveal_strlit("stats");
+        reveal_strlit("range");
+        reveal_strlit("stdDev");
+        reveal_strlit("percentile");
+        reveal_strlit("collect");
+        reveal_strlit("groupBy");
+        reveal_strlit("selectLast");
+        reveal_strlit("appendAggregation");
+        reveal_strlit("selectFromMax");
+        reveal_strlit("selectFromMin");
+        assert("selectLast"@.len() == 10);
+        assert("count"@.len() == 5);
+        assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm');
+        assert("selectLast"@[0] == 's' && "percentile"@[0] == 'p');
+        assert("selectLast"@[1] == 'e');
+        assert(call.name@ != "count"@ && call.name@ != "avg"@);
+        assert(call.name@ != "min"@ && call.name@ != "max"@);
+        assert(call.name@ != "percentile"@ && call.name@ != "collect"@);
+        assert(one_field_of(call.name@) is None);
+        let all = texts_of(fields@);
+        let (names, worths) = (names_of(columns@), worths_of(columns@));
+        assert(names =~= all);
+        assert(typed(names, worths) =~= texts(all));
+        assert forall|k: int| 0 <= k < names.len() implies #[trigger] worths[k] == Worth::Latest(
+            names[k],
+        ) by {
+            assert(worths[k] == worth_of(columns@[k]));
+        }
+        assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len()
+            > 0 && named(columns@[k].of) by {
+            assert(fields@[k]@.len() > 0);
+        }
+        assert forall|cols: Layout, depth: nat| depth < DEPTH implies (#[trigger] item_reading(
+            cols,
+            *_item,
+            depth,
+        ) matches Some(reading) && reads_as_columns(reading, names, worths)) by {
+            reveal_with_fuel(item_reading, 2);
+            reveal_with_fuel(called_reading, 2);
+            assert(item_reading(cols, *_item, depth) == select_last_read(args_of(*call), call.stray));
+            let reading = select_last_read(args_of(*call), call.stray)->Some_0;
+            assert(reads_as_latest(reading, names, worths));
+        }
+    }
+    Some(columns)
+}
+
+/// The fields of a call of `selectLast()` that names fields and nothing else.
+#[verus_spec(r =>
+    ensures
+        r matches Some(fields) ==> fields@.len() > 0 && (forall|k: int|
+            0 <= k < fields@.len() ==> (#[trigger] fields@[k])@.len() > 0) && fields_in(
+            args_of(*call),
+            "fields"@,
+        ) == Some(texts_of(fields@)) && only(args_of(*call), call.stray, seq!["fields"@]),
+)]
+fn latest_fields(call: &Call) -> Option<Vec<String>> {
+    let parameters = ["fields"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        reveal_strlit("fields");
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["fields"@]);
+    }
+    given(call, "fields")?;
+    let names = names_written(call, "fields")?;
+    if names.is_empty() {
+        return None;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@.len() > 0,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].is_empty() {
+            return None;
+        }
+        i += 1;
+    }
+    Some(names)
 }
 
 /// The field of a call of `selectLast()` that names one field and nothing else.
@@ -357,24 +559,12 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
         ) && only(args_of(*call), call.stray, seq!["fields"@]),
 )]
 pub(super) fn latest_asked(call: &Call) -> Option<String> {
-    let parameters = ["fields"];
-    if call.stray || !each_once(call, &parameters) {
-        return None;
-    }
-    proof! {
-        reveal_strlit("fields");
-        assert(parameters@.map_values(|one: &str| one@) =~= seq!["fields"@]);
-    }
-    given(call, "fields")?;
-    let mut names = names_written(call, "fields")?;
+    let mut names = latest_fields(call)?;
     if names.len() != 1 {
         return None;
     }
     proof_decl! { let ghost all = texts_of(names@); }
     let field = names.pop()?;
-    if field.is_empty() {
-        return None;
-    }
     proof! {
         assert(all =~= seq![field@]);
     }
@@ -416,7 +606,7 @@ pub(super) fn named_already(columns: &[Column], name: &str) -> bool {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some(columns) ==> columns@.len() >= 2 && all_written(items@, columns@),
+        r matches Some(columns) ==> all_written(items@, columns@),
 )]
 fn columns_asked(items: &[Arg]) -> Option<Vec<Column>> {
     if items.len() < 2 {
@@ -433,41 +623,126 @@ fn columns_asked(items: &[Arg]) -> Option<Vec<Column>> {
 )]
 pub(super) fn columns_read(items: &[Arg]) -> Option<Vec<Column>> {
     let mut columns: Vec<Column> = Vec::new();
+    proof_decl! { let ghost mut cuts: Seq<int> = seq![0int]; }
+    proof! { lemma_no_run(); }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= items@.len(),
-            columns@.len() == i,
             own_names(names_of(columns@)),
-            forall|k: int| 0 <= k < i ==> written_as(items@[k], #[trigger] columns@[k]),
+            is_cut(cuts, i as nat, columns@.len()),
+            forall|k: int|
+                #![trigger items@[k]]
+                0 <= k < i ==> written_as(items@[k], columns@.subrange(cuts[k], cuts[k + 1])),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
-        let column = column_asked(&items[i])?;
-        if named_already(columns.as_slice(), column.name.as_str()) {
-            return None;
-        }
-        proof_decl! { let ghost (was, one) = (columns@, column); }
-        columns.push(column);
+        let mut more = columns_of_item(&items[i])?;
+        proof_decl! { let ghost (before, run) = (columns@, more@); }
+        take_columns(&mut columns, &mut more)?;
         proof! {
-            assert(names_of(columns@) =~= names_of(was).push(one.name@));
-            assert forall|k: int| 0 <= k < i + 1 implies written_as(
+            let was = cuts;
+            assert(columns@.len() == before.len() + run.len() && run.len() > 0);
+            lemma_more_run(was, i as nat, before.len(), columns@.len());
+            cuts = was.push(columns@.len() as int);
+            assert(was.len() == i + 1 && was[i as int] == before.len()) by {
+                reveal_with_fuel(is_cut, 1);
+            }
+            assert forall|k: int| #![trigger items@[k]] 0 <= k < i + 1 implies written_as(
                 items@[k],
-                #[trigger] columns@[k],
+                columns@.subrange(cuts[k], cuts[k + 1]),
             ) by {
                 if k < i {
-                    assert(columns@[k] == was[k]);
+                    lemma_run(was, i as nat, before.len(), k);
+                    assert(cuts[k] == was[k] && cuts[k + 1] == was[k + 1]);
+                    assert(columns@.subrange(was[k], was[k + 1]) =~= before.subrange(
+                        was[k],
+                        was[k + 1],
+                    ));
+                } else {
+                    assert(columns@.subrange(cuts[k], cuts[k + 1]) =~= run);
                 }
-            }
-            assert forall|k: int| 0 <= k < names_of(columns@).len() implies (#[trigger] names_of(
-                columns@,
-            )[k]).len() > 0 by {
-                assert(written_as(items@[k], columns@[k]));
             }
         }
         i += 1;
     }
+    proof! { assert(written_in(items@, columns@, cuts)); }
     Some(columns)
+}
+
+/// Puts the columns of one function behind those of a list, where no name is there twice.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        own_names(names_of(old(columns)@)),
+        forall|k: int| 0 <= k < old(more)@.len() ==> (#[trigger] old(more)@[k]).name@.len() > 0,
+    ensures
+        r is Some ==> final(columns)@ == old(columns)@ + old(more)@ && own_names(
+            names_of(final(columns)@),
+        ),
+)]
+pub(super) fn take_columns(columns: &mut Vec<Column>, more: &mut Vec<Column>) -> Option<()> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= more@.len(),
+            more@ == old(more)@,
+            columns@ == old(columns)@,
+            own_names(names_of(columns@)),
+            forall|k: int| 0 <= k < i ==> !names_of(columns@).contains((#[trigger] more@[k]).name@),
+            forall|a: int, b: int|
+                0 <= a < i && 0 <= b < i && a != b ==> (#[trigger] more@[a]).name@ != (
+                #[trigger] more@[b]).name@,
+        decreases more@.len() - i,
+    ))]
+    while i < more.len() {
+        if named_already(columns.as_slice(), more[i].name.as_str()) {
+            return None;
+        }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= i < more@.len(),
+                forall|a: int| 0 <= a < k ==> (#[trigger] more@[a]).name@ != more@[i as int].name@,
+            decreases i - k,
+        ))]
+        while k < i {
+            if more[k].name == more[i].name {
+                return None;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    proof_decl! { let ghost (before, run) = (columns@, more@); }
+    columns.append(more);
+    proof! {
+        let names = names_of(columns@);
+        assert(names =~= names_of(before) + names_of(run));
+        assert forall|a: int, b: int|
+            0 <= a < names.len() && 0 <= b < names.len() && a != b implies names[a] != names[b] by {
+            let n = before.len() as int;
+            if a < n && b >= n {
+                assert(names_of(before).contains(names[a]));
+                assert(names[b] == run[b - n].name@);
+            } else if b < n && a >= n {
+                assert(names_of(before).contains(names[b]));
+                assert(names[a] == run[a - n].name@);
+            } else if a >= n {
+                assert(names[a] == run[a - n].name@ && names[b] == run[b - n].name@);
+            } else {
+                assert(names[a] == names_of(before)[a] && names[b] == names_of(before)[b]);
+            }
+        }
+        assert forall|k: int| 0 <= k < names.len() implies (#[trigger] names[k]).len() > 0 by {
+            if k < before.len() {
+                assert(names[k] == names_of(before)[k]);
+            } else {
+                assert(names[k] == run[k - before.len()].name@);
+            }
+        }
+    }
+    Some(())
 }
 
 /// Whether there is a `selectLast()` among the columns of a list.
@@ -508,7 +783,7 @@ pub(super) fn counts_among(columns: &[Column]) -> bool {
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Count(_) = &columns[i].of {
+        if let Function::Count(..) = &columns[i].of {
             proof! { assert(columns@[i as int].of is Count); }
             return true;
         }
@@ -620,6 +895,92 @@ impl Lowerer<'_> {
         r
     }
 
+    /// Whether the fields whose different values the columns count are all told apart by
+    /// their texts.
+    #[verus_spec(r =>
+        ensures
+            r ==> texts_told(columns@, cols.layout()),
+    )]
+    pub(super) fn counts_texts(&self, columns: &[Column], cols: &Columns, at: ByteSpan) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= columns@.len(),
+                forall|k: int|
+                    #![trigger columns@[k]]
+                    0 <= k < i ==> (columns@[k].of matches Function::Count(Some(f), true)
+                        ==> !known_number(cols.layout(), f@)),
+            decreases columns@.len() - i,
+        ))]
+        while i < columns.len() {
+            if let Function::Count(Some(field), true) = &columns[i].of {
+                let (_, numeric) = self.read(field.as_str(), cols, at);
+                proof! {
+                    let q = flow::asked(arbitrary(), self.query@, cols.layout(), Seq::empty());
+                    lemma_known_number(q, field@);
+                    assert(numeric == crate::cql::meaning::is_number(q, field@));
+                }
+                if numeric {
+                    return false;
+                }
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// The aggregate that is `count()` of the different values of a field, under the name of
+    /// its column, at its place: an estimate, as the vendor says it may be.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of@.len() > 0,
+            !known_number(cols.layout(), of@),
+        ensures
+            flow::folds::says_of(self.plans(), s, r.formal(), column_of(name@), says_distinct(of@)),
+            says_in(self.plans(), s, r.formal(), column_of(name@), says_distinct(of@)),
+    )]
+    pub(super) fn distinct_aggregate(
+        &self,
+        name: &str,
+        of: &str,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Aggregate {
+        let column = stored(name);
+        let read = self.key(of, cols, at);
+        proof_decl! { let ghost term = read; }
+        proof! {
+            lemma_plans_vendors(*self);
+            lemma_worth_there(self.plans(), self.query@, cols.layout(), term, text_said(of@));
+        }
+        let aggregate = Aggregate::new(&column, Agg::Distinct(read));
+        proof_decl! { let ghost bare = aggregate.formal(); }
+        // "For distinct values, estimates may be given" (functions-count).
+        let aggregate = aggregate.estimate(Some(("typical", int(2))));
+        proof_decl! { let ghost estimated = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(at), self.s.via());
+        proof! {
+            assert(column@ == column_of(name@));
+            let says = opentide_semantics::canonical::get(estimated, "estimate"@)->Some_0;
+            lemma_says_distinct(
+                self.plans(),
+                s,
+                aggregate.formal(),
+                estimated,
+                says,
+                column@,
+                of@,
+                term,
+            );
+        }
+        aggregate
+    }
+
     /// The aggregate of each column of a list, of rows with these columns.
     #[verus_spec(r =>
         with
@@ -633,6 +994,7 @@ impl Lowerer<'_> {
                 0 <= k < columns@.len() ==> (columns@[k].of matches Function::Latest(f) ==> columns@[k].name@
                     == f@ && !s.cols.made.contains(column_of("@timestamp"@))
                     && !s.cols.lists.contains(column_of("@timestamp"@))),
+            texts_told(columns@, s.cols),
         ensures
             r@.len() == columns@.len(),
             forall|k: int|
@@ -672,6 +1034,7 @@ impl Lowerer<'_> {
                     0 <= k < columns@.len() ==> (columns@[k].of matches Function::Latest(f) ==> columns@[k].name@
                         == f@ && !s.cols.made.contains(column_of("@timestamp"@))
                         && !s.cols.lists.contains(column_of("@timestamp"@))),
+                texts_told(columns@, s.cols),
                 forall|k: int|
                     0 <= k < i ==> flow::folds::says_of(
                         plans,
@@ -715,7 +1078,15 @@ impl Lowerer<'_> {
                     let made = self.latest_aggregate(field.as_str(), cols, column.at);
                     aggs.push(made);
                 }
-                Function::Count(of) => {
+                Function::Count(Some(field), true) => {
+                    proof! { assert(columns@[i as int].of is Count); }
+                    let name = column.name.as_str();
+                    proof_with! { Ghost(s) }
+                    let made = self.distinct_aggregate(name, field.as_str(), cols, column.at);
+                    aggs.push(made);
+                }
+                Function::Count(of, _) => {
+                    proof! { assert(column.of matches Function::Count(_, distinct) && (distinct ==> of is None)); }
                     let name = column.name.as_str();
                     proof_with! { Ghost(s) }
                     let made = self.count_aggregate(name, of.as_ref(), cols, column.at);
@@ -758,6 +1129,9 @@ impl Lowerer<'_> {
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
             return false;
         }
+        if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
+            return false;
+        }
         let counts = counts_among(columns.as_slice());
         // The count of all rows stands under a name that no query writes.
         let rows = if counts {
@@ -778,23 +1152,11 @@ impl Lowerer<'_> {
             let ghost worths = worths_of(columns@);
         }
         proof! {
-            assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
-                && named(columns@[k].of) by {
-                assert(written_as(items@[k], columns@[k]));
-            }
+            lemma_columns_named(items@, columns@);
         }
         proof! {
             lemma_read_items(cols_g, items@, self.depth as nat, columns@);
-            assert forall|k: int|
-                #![trigger columns@[k]]
-                0 <= k < columns@.len() implies (columns@[k].of matches Function::Latest(f)
-                    ==> columns@[k].name@ == f@) by {
-                assert(reads_as_column(
-                    readings(cols_g, items@, self.depth as nat)[k],
-                    names_of(columns@)[k],
-                    worths_of(columns@)[k],
-                ));
-            }
+            lemma_latest_names(cols_g, items@, self.depth as nat, columns@);
         }
         proof_with! { Ghost(s) }
         let mut aggs = self.column_aggregates(columns.as_slice(), &flow.cols);
@@ -847,7 +1209,7 @@ impl Lowerer<'_> {
             decreases columns@.len() - i,
         ))]
         while i < columns.len() {
-            if let Function::Count(_) = &columns[i].of {
+            if let Function::Count(..) = &columns[i].of {
                 let value = self.nought(columns[i].name.as_str(), rows.as_str(), at);
                 proof_decl! {
                     let ghost (was_at, was_set) = (counted_at, set@);
