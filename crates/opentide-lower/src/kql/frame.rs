@@ -38,7 +38,6 @@ use super::compared::{
 };
 use super::element::{finds_element, lemma_picked_means, picked};
 use super::found::{are_plain, found_says, found_texts, is_open_text, lemma_found_says};
-use super::grouped::only;
 use super::listed::{
     among_texts, are_texts, are_worth, come_as, is_list, list_of, texts_come, texts_written,
     written_as,
@@ -520,7 +519,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             let name = stand_name(type_of(q, e), c.at.start as nat);
             let v = column(Value::Map(q.row), name);
             &&& as_map(q.row).dom().contains(name)
-            &&& only(meaning::value(q, e), v)
+            &&& one(v) == v
             &&& meaning::value(q, e)(Ok::<Value, Stop>(v))
             &&& type_of(q, e) == Type::Str ==> !(v is Missing)
         },
