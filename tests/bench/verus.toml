@@ -25,6 +25,8 @@ slack = 100.0
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
 # in eighteen parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
 # `opentide-lower:1`, from two runs of 1 January 2027 with the jobs' swap, the longer of the two.
+# Parts 1, 7, 10, 16 and 17 have had these modules only since then: their times here and their budgets
+# below are estimates. `opentide-kql` and `opentide-semantics` are from the same runs.
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
 # time has clearly changed: a stale table puts a crate that grew into a shard that then hits the
