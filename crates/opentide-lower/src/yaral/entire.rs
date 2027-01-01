@@ -1222,6 +1222,7 @@ pub(super) open spec fn gives_detections(
             {
                 &&& #[trigger] says_plan(whole.from, source)
                 &&& #[trigger] within(there, at)
+                &&& table(w, source, there) is Err ==> table(w, p, at) is Err
                 &&& table(w, source, there) is Ok ==> (table(w, p, at) matches Ok(out) && exists|
                     groups: Seq<Group>,
                 | #[trigger]
@@ -1412,6 +1413,7 @@ pub(super) proof fn lemma_query_events(
         {
             &&& #[trigger] says_plan(whole.from, source)
             &&& #[trigger] within(there, at)
+            &&& table(w, source, there) is Err ==> table(w, p, at) is Err
             &&& table(w, source, there) is Ok ==> (table(w, p, at) matches Ok(out) && exists|
                 groups: Seq<Group>,
             | #[trigger]

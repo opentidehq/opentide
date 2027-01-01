@@ -1587,6 +1587,7 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
         within(r.1, at),
         r.2 is Some == (!of.l.search && has_copies(of.l)),
         r.2 matches Some(ids) ==> are_kept_ids(of.l, of.steps[0].0, ids),
+        table(w, r.0, r.1) is Err ==> table(w, p, at) is Err,
         table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && (exists|groups: Seq<Group>|
          #[trigger]
             are_groups_of(ctx, groups) && are_events_of(of.l, ctx, r.2, w, at, groups, out)) && ((
@@ -1606,6 +1607,7 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
         {
             &&& #[trigger] says_plan(of.from, source)
             &&& #[trigger] within(there, at)
+            &&& table(w, source, there) is Err ==> table(w, p, at) is Err
             &&& table(w, source, there) is Ok ==> (table(w, p, at) matches Ok(out) && exists|
                 groups: Seq<Group>,
             | #[trigger]

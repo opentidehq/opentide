@@ -17,9 +17,18 @@
 //! it has none. They are read by a lowering that reads the columns as the one that is left does
 //! ([`reads_as`]).
 //!
+//! [`lemma_returned_events`] is the same of a rule without `match`. One more premise is of what the
+//! plan was made of ([`assembled_ungrouped`]): that the query did not group and that the lowering
+//! behind `condition` counts nothing. `assemble` drops what is counted where it does not group, and
+//! the plan does not show it, so neither can be said of the lowering that is left. Both are what the
+//! code does for a rule without `match` whose `outcome` aggregates nothing, and neither is proved:
+//! `Lowering::aggregates` has no contract, nor does what lowers a part of `condition` say that it
+//! leaves the counts where it is not above a `group`. The premise asks for one thing that the plan
+//! was made of, so no choice makes it false.
+//!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Scope, Table};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
@@ -28,23 +37,30 @@ use opentide_yaral::reading::{Kind, Query, Window as Matched};
 use vstd::prelude::*;
 
 use super::Lowering;
-use super::allowed::{aggregates_alone, first_is_free, plain_rule, rows_allowed};
+use super::allowed::{
+    aggregates_alone, events_allowed, first_is_free, ids_apart, plain_rule, rows_allowed,
+};
 use super::clauses::timed_unsplit;
 use super::conditions::lines_covered;
+use super::entire::{all_alone, are_groups_of};
 use super::exists::denies_none;
 use super::fits::{input_grows, widens};
-use super::group_row::{lemma_before_on, lemma_steps_before};
+use super::group_row::{in_turn, lemma_before_on, lemma_steps_before};
 use super::joins::events_at;
+use super::kept_once::are_kept_ids;
 use super::lines::are_lines;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::events::Ctx as Pages;
-use super::meaning::stages::groups::{spans_of, window_of};
+use super::meaning::stages::groups::{Group, spans_of, window_of};
 use super::meaning::stages::reads::match_by;
 use super::ordinary::ordinary_lines;
-use super::plans::are_behind;
+use super::plans::{are_behind, has_copies};
 use super::query::{Read, assembled, assembled_by, is_read, read_by};
-use super::ruled::{is_asked, is_fed_so, lemma_asked_groups, lemma_rule_gives};
+use super::ruled::{
+    is_asked, is_asked_all, is_fed_all_so, is_fed_so, lemma_asked_groups, lemma_rule_events,
+    lemma_rule_gives,
+};
 use super::started::{
     asks_each, is_new, joins_some, lemma_groups, lemma_starts, names_plain, starts_plainly,
 };
@@ -52,7 +68,7 @@ use super::steps::{is_over, is_step, map_members, texts_of};
 use super::stood::plain_query;
 use super::tail::After;
 use super::tied::lemma_query_made;
-use super::whole::{Made, Whole, asks_a_value, is_whole, says_values};
+use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
 use super::zero::zeros_listed;
 use crate::made::says_plan;
 
@@ -264,6 +280,146 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
         assert(table(w, q, s) is Ok);
         assert(reads_as(made.last, end));
         assert(rows_allowed(made.last, ctx, w, at, out));
+    }
+}
+
+// ---- Without `match`
+/// What is asked of the query and of the pages it is read by: a rule without `match`, whose lines
+/// are of the kinds that are proved, whose `outcome` has no aggregate alone, whose `condition`
+/// asks for an event of each variable, and of whose events no two detections are the same (as where
+/// no field that it reads has several values).
+pub(super) open spec fn is_ordinary_events_rule(ctx: Pages) -> bool {
+    &&& plain_rule(ctx)
+    &&& plain_query(ctx)
+    &&& first_is_free(ctx)
+    &&& aggregates_alone(ctx.query)
+    &&& may_lack(ctx.query) == Set::<Text>::empty()
+    &&& asks_each(ctx.query)
+    &&& groups_read(ctx.query).len() == 0
+    &&& ordinary_lines(ctx.query)
+    &&& starts_plainly(ctx.query)
+    &&& joins_some(ctx.query)
+    &&& names_plain(ctx.query)
+    &&& lines_covered(ctx.query.condition@)
+    &&& ctx.query.matched@.len() == 0
+    &&& in_turn(ctx.query.outcome@, 0)
+    &&& all_alone(ctx)
+}
+
+/// Whether the plan was made without a `group`, and with nothing counted behind `condition`: what
+/// is not proved of the code for a rule without `match`.
+pub(super) open spec fn is_made_ungrouped<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    read: Read<'p>,
+) -> bool {
+    &&& assembled_by(before, end, of, made, j, query, read)
+    &&& !made.grouped
+    &&& made.last.counts@.len() == 0
+}
+
+/// `query::assembled`, of a plan that was made so.
+pub(super) open spec fn assembled_ungrouped<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    j: formal::Json,
+    query: Query,
+) -> bool {
+    exists|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
+        is_made_ungrouped(before, end, of, made, j, query, read)
+}
+
+/// The one premise of the source, as [`source_feeds`] (`ruled::is_fed_all_so`).
+pub(super) open spec fn source_feeds_events<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+) -> bool {
+    forall|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
+        is_made_ungrouped(before, end, of, made, j, ctx.query, read) ==> is_fed_all_so(
+            of,
+            made,
+            ctx,
+            w,
+            at,
+        )
+}
+
+/// Whether some rows are those of the detections of a rule without `match`, read by a lowering
+/// that reads the columns as the one that is left: one for each detection for which `condition` is
+/// met, or, where an event may be copied (`once`), one for each choice of the events' ids. Unless
+/// two detections have the same ids they are rows that the meaning allows.
+pub(super) open spec fn detections_of(
+    l: Lowering,
+    end: Lowering,
+    once: Option<Seq<int>>,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    out: Table,
+) -> bool {
+    &&& reads_as(l, end)
+    &&& once is Some == (!l.search && has_copies(l))
+    &&& once matches Some(ids) ==> exists|step: After| #[trigger] are_kept_ids(l, step, ids)
+    &&& exists|groups: Seq<Group>| #[trigger]
+        are_groups_of(ctx, groups) && are_events_of(l, ctx, once, w, at, groups, out)
+    &&& (once matches Some(ids) ==> ids_apart(l, ctx, ids)) ==> events_allowed(l, ctx, w, at, out)
+}
+
+/// The plan that `assemble` returns for an ordinary rule without `match` gives the rows of its
+/// detections ([`detections_of`]), if it has a table.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_returned_events<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    p: means::Plan,
+)
+    requires
+// What `assemble` ensures, and what is not proved of it.
+
+        assembled_ungrouped(before, end, j, ctx.query),
+        // The query and the lowering before.
+        is_ordinary_events_rule(ctx),
+        is_new(before),
+        are_lines(before, ctx.query.outcome@, false),
+        // The plan.
+        says_plan(j, p),
+        // The world.
+        source_feeds_events(before, end, j, ctx, w, at),
+    ensures
+        table(w, p, at) matches Ok(out) ==> exists|l: Lowering<'a, 's>, once: Option<Seq<int>>|
+         #[trigger]
+            detections_of(l, end, once, ctx, w, at, out),
+{
+    let query = ctx.query;
+    let (of, made, read) = choose|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
+        is_made_ungrouped(before, end, of, made, j, query, read);
+    let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
+        read_by(before, first, then, query, made.first, read);
+    lemma_starts(before, first, then, query, made.first, read);
+    assert(made.window is None);
+    assert(is_fed_all_so(of, made, ctx, w, at));
+    assert(is_asked_all(before, of, made, j, ctx, read, w, at));
+    let (q, s, once) = lemma_rule_events(before, of, made, j, ctx, read, w, at, p);
+    if let Ok(out) = table(w, p, at) {
+        assert(table(w, q, s) is Ok);
+        assert(end == (Lowering { session: end.session, ..of.l }));
+        assert(reads_as(of.l, end));
+        if once matches Some(ids) {
+            assert(are_kept_ids(of.l, of.steps[0].0, once->0));
+        }
+        assert(detections_of(of.l, end, once, ctx, w, at, out));
     }
 }
 
