@@ -1021,6 +1021,7 @@ impl<'a> Pass<'a> {
             O::UnionOperator(union) => self.union(union, Some(input), scope),
             O::MvExpandOperator(expand) => self.mv_expand(
                 MvParts {
+                    rewrites: true,
                     options: expand.mv_options(),
                     items: expand.mv_expand_items(),
                     limit: expand.limit(),
@@ -1273,6 +1274,7 @@ impl<'a> Pass<'a> {
     ) -> Schema {
         let mut out = self.mv_expand(
             MvParts {
+                rewrites: false,
                 options: apply.mv_options(),
                 items: apply.mv_expand_items(),
                 limit: apply.limit(),
@@ -2129,7 +2131,44 @@ impl<'a> Pass<'a> {
                 index = Some(value);
             }
         }
-        for item in parts.items {
+        // No two lists have one name, as Kusto names them: the first of a
+        // name keeps it, and a later one takes `x1`, `x2`, …, or, of
+        // `mv-expand`, writes the input's column of the name again.
+        let items: Vec<_> = parts.items.collect();
+        let mut taken: HashSet<String> = input.columns.iter().map(|c| c.name.clone()).collect();
+        for item in items.iter().filter_map(ast::MvExpandItem::column_item) {
+            match assignment(item.syntax()) {
+                Some((names, _)) => {
+                    taken.extend(
+                        names
+                            .iter()
+                            .map(|name| self.text(name.syntax()).to_string()),
+                    );
+                }
+                None => taken
+                    .extend(simple_ident(item.syntax()).map(|ident| self.text(&ident).to_string())),
+            }
+        }
+        taken.extend(
+            index
+                .as_ref()
+                .map(|value| self.text(value.syntax()).to_string()),
+        );
+        let mut listed = HashSet::default();
+        let mut next: HashMap<String, usize> = HashMap::new();
+        let mut list_name = |name: &str| {
+            if listed.insert(name.to_string()) || (parts.rewrites && input.has(name)) {
+                return name.to_string();
+            }
+            let n = next.entry(name.to_string()).or_insert(1);
+            while taken.contains(&format!("{name}{n}")) {
+                *n += 1;
+            }
+            let free = format!("{name}{n}");
+            taken.insert(free.clone());
+            free
+        };
+        for item in items {
             let to_type = item.r#type().map_or_else(
                 || "dynamic".into(),
                 |t| self.text(t.syntax()).trim().to_string(),
@@ -2144,7 +2183,7 @@ impl<'a> Pass<'a> {
                 for name in names {
                     let column = Column {
                         made_by: Some(made_by),
-                        ..Column::new(self.text(name.syntax()), Some(to_type.clone()))
+                        ..Column::new(list_name(self.text(name.syntax())), Some(to_type.clone()))
                     };
                     self.define(span(name.syntax()), &column);
                     out.set(column);
@@ -2153,8 +2192,8 @@ impl<'a> Pass<'a> {
                 self.expression(first.syntax(), Ctx::One(&input), scope, op_span, None);
                 match simple_ident(first.syntax()) {
                     Some(ident) => {
-                        let name = self.text(&ident);
-                        if let Some(column) = Arc::make_mut(&mut out.columns).get_mut(name) {
+                        let name = list_name(self.text(&ident));
+                        if let Some(column) = Arc::make_mut(&mut out.columns).get_mut(&name) {
                             column.type_name = Some(to_type.clone());
                             column.made_by = Some(made_by);
                         } else {
@@ -2574,6 +2613,8 @@ impl Pass<'_> {
 
 /// What `mv-expand` and `mv-apply` share: the options, the items and the limit.
 struct MvParts {
+    /// Whether a later list of a column's name writes that column: `mv-expand`.
+    rewrites: bool,
     options: AstChildren<ast::MvOption>,
     items: AstChildren<ast::MvExpandItem>,
     limit: Option<ast::Expr>,

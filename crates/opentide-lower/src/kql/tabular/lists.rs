@@ -435,6 +435,42 @@ pub(super) fn number_name(
     Some(free)
 }
 
+/// The name that each list of an `mv-expand` or an `mv-apply` has after the stage. `own` is
+/// what each list is written as or named by itself, if anything. The first list of a name
+/// keeps it. A later one writes the same column where the stage `rewrites` (`mv-expand`) and
+/// `columns`, the table's, have the name. Else it has the first of the name with 1, 2, …
+/// after it that no column, list or `index` has, and a list of no name the first such
+/// `Column`.
+pub(super) fn list_names(
+    columns: &[(String, Type)],
+    own: &[Option<String>],
+    index: Option<&String>,
+    rewrites: bool,
+) -> Vec<String> {
+    let none: &[(String, Type)] = &[];
+    let mut taken = names_of(columns, none);
+    for name in own.iter().flatten().chain(index) {
+        add(&mut taken, name);
+    }
+    let mut names = Vec::new();
+    for (n, one) in own.iter().enumerate() {
+        let name = match one {
+            Some(name)
+                if !own[..n].contains(one) || rewrites && type_in(columns, name).is_some() =>
+            {
+                name.clone()
+            }
+            _ => {
+                let new = first_free(one.as_deref().unwrap_or("Column"), &taken);
+                add(&mut taken, &new);
+                new
+            }
+        };
+        names.push(name);
+    }
+    names
+}
+
 /// A row for each element of these columns, and the number of each where the stage has a column
 /// for it, under `place` ([`number_name`]). Lists beside each other are read in step. A list of
 /// nothing gives no row, and a column that is not there one. Then each element that is asked as a
@@ -542,7 +578,7 @@ pub(super) fn spread(
 
 #[cfg(test)]
 mod tests {
-    use super::{Type, number_name};
+    use super::{Type, list_names, number_name};
 
     /// The name of the number that the query calls `index`, of a table of these columns with
     /// lists of these names.
@@ -556,6 +592,90 @@ mod tests {
             .map(|name| (String::new(), (*name).to_owned()))
             .collect();
         number_name(&columns, &lists, Some(&index.to_owned()))
+    }
+
+    #[test]
+    fn two_lists_have_one_name_only_where_the_table_has_it() {
+        // The columns, the lists' own names, the index, and the names of the lists of
+        // `mv-expand` and of `mv-apply`.
+        type Case = (
+            &'static [&'static str],
+            &'static [Option<&'static str>],
+            Option<&'static str>,
+            &'static [&'static str],
+            &'static [&'static str],
+        );
+        let cases: &[Case] = &[
+            (
+                &["a"],
+                &[Some("x"), Some("x")],
+                None,
+                &["x", "x1"],
+                &["x", "x1"],
+            ),
+            (
+                &["x"],
+                &[Some("x"), Some("x")],
+                None,
+                &["x", "x"],
+                &["x", "x1"],
+            ),
+            (
+                &["x1"],
+                &[Some("x"), Some("x")],
+                None,
+                &["x", "x2"],
+                &["x", "x2"],
+            ),
+            (
+                &[],
+                &[Some("x"), Some("x"), Some("x1")],
+                None,
+                &["x", "x2", "x1"],
+                &["x", "x2", "x1"],
+            ),
+            (
+                &[],
+                &[Some("x"), Some("x"), Some("x")],
+                None,
+                &["x", "x1", "x2"],
+                &["x", "x1", "x2"],
+            ),
+            (
+                &[],
+                &[Some("x"), Some("x")],
+                Some("x1"),
+                &["x", "x2"],
+                &["x", "x2"],
+            ),
+            (&[], &[Some("x"), Some("X")], None, &["x", "X"], &["x", "X"]),
+            (
+                &["Column1"],
+                &[None, None],
+                None,
+                &["Column2", "Column3"],
+                &["Column2", "Column3"],
+            ),
+            (
+                &[],
+                &[None, Some("Column1")],
+                None,
+                &["Column2", "Column1"],
+                &["Column2", "Column1"],
+            ),
+            (&[], &[None], Some("Column1"), &["Column2"], &["Column2"]),
+        ];
+        for &(columns, own, index, expanded, applied) in cases {
+            let columns: Vec<_> = columns
+                .iter()
+                .map(|name| ((*name).to_owned(), Type::Long))
+                .collect();
+            let own: Vec<_> = own.iter().map(|name| name.map(str::to_owned)).collect();
+            let index = index.map(str::to_owned);
+            let names = |rewrites| list_names(&columns, &own, index.as_ref(), rewrites);
+            assert_eq!(names(true), expanded, "mv-expand {columns:?} {own:?}");
+            assert_eq!(names(false), applied, "mv-apply {columns:?} {own:?}");
+        }
     }
 
     #[test]

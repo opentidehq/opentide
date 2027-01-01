@@ -867,6 +867,41 @@ fn the_number_of_an_mv_expand_takes_a_name_that_is_free() {
 }
 
 #[test]
+fn lists_of_one_name_are_named_as_kusto_names_them() {
+    let table = "datatable(s:string, x1:string, a:dynamic, b:dynamic)['a', 'b', 1, 2]";
+    for (query, columns) in [
+        (
+            "mv-expand x = a, x = b",
+            &["s", "x1", "a", "b", "x", "x2"][..],
+        ),
+        ("mv-expand s = a, s = b", &["s", "x1", "a", "b"]),
+        ("mv-expand a, a", &["s", "x1", "a", "b"]),
+        (
+            "mv-expand y = a, y = b, y1 = a",
+            &["s", "x1", "a", "b", "y", "y2", "y1"],
+        ),
+        ("mv-expand y = a, Y = b", &["s", "x1", "a", "b", "y", "Y"]),
+        (
+            "mv-expand with_itemindex=y y = a, y = b",
+            &["s", "x1", "a", "b", "y", "y1", "y2"],
+        ),
+        (
+            "mv-expand with_itemindex=y1 y = a, y = b",
+            &["s", "x1", "a", "b", "y", "y2", "y1"],
+        ),
+    ] {
+        assert_eq!(output(&format!("{table} | {query}")), columns, "{query}");
+    }
+    // `mv-apply` keeps both lists, also where the table has the name.
+    let applied = |rest: &str| column_errors(&format!("{table} | mv-apply {rest}"));
+    assert!(applied("s = a, s = b on (where s1 == 1) | where s1 == 1").is_empty());
+    assert!(applied("a, a on (where a1 == 1) | where a1 == 1").is_empty());
+    assert!(!applied("a, a on (where a2 == 1)").is_empty());
+    let expanded = column_errors(&format!("{table} | mv-expand a, a | where a1 == 1"));
+    assert_eq!(expanded.len(), 1);
+}
+
+#[test]
 fn hover_on_a_renamed_column_shows_its_new_name_and_type() {
     let src = "SigninLogs | project-rename User = UserPrincipalName | where User == 'x'";
     let md = hover_at(src, "User ==", 0);

@@ -5,8 +5,8 @@
 use super::applied::{applied_column, reads_around};
 use super::columns::{list_of, reads_all};
 use super::computed::as_hidden;
-use super::field_of;
-use super::lists::{element_as, number_name};
+use super::lists::{element_as, list_names, number_name};
+use super::{Item, field_of};
 use crate::esql::value::stored;
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::kql::applied_term::listed_column;
@@ -95,6 +95,35 @@ impl Kql<'_> {
         self.elements(table, of, "mv-expand", at).0
     }
 
+    /// What each list of `mv-expand` or `mv-apply` reads of a row, under the name that it
+    /// has after the stage ([`list_names`]), and the type that it asks for.
+    // unproved(pending #5243)
+    fn read_lists(
+        &mut self,
+        table: &Table,
+        of: &Expand,
+        rewrites: bool,
+    ) -> Vec<(Option<Item>, Option<Type>)> {
+        let mut own = Vec::new();
+        let mut read = Vec::new();
+        for (item, to) in &of.lists {
+            own.push(match &item.gives {
+                Gives::Named(name, _) => Some(name.clone()),
+                Gives::Unnamed(of) => self.title(of, &Row::of(table)),
+                Gives::Several(..) => None,
+            });
+            read.push((self.items([item], &mut Row::of(table)).pop(), *to));
+        }
+        let names = list_names(&table.columns, &own, of.index.as_ref(), rewrites);
+        for ((made, _), name) in read.iter_mut().zip(names) {
+            if let Some(made) = made {
+                made.plain &= made.name == name;
+                made.name = name;
+            }
+        }
+        read
+    }
+
     /// A row for each element of some columns, for the stage of this name, and the
     /// names that the elements and their number have; or a box for the stage, and no
     /// names.
@@ -124,10 +153,7 @@ impl Kql<'_> {
         let mut copies = std::mem::take(&mut table.copies);
         // And each is read of the row as it came: the type that one is given is that
         // of its elements, not of the list that another names.
-        let mut read = Vec::new();
-        for (item, to) in &of.lists {
-            read.push((self.items([item], &mut Row::of(&table)).pop(), *to));
-        }
+        let read = self.read_lists(&table, of, stage == "mv-expand");
         // One plain column of lists of a closed table: the expansion that is proved.
         if stage == "mv-apply"
             && let Some((Some(made), _)) = read.first()
@@ -142,11 +168,6 @@ impl Kql<'_> {
         }
         for (n, (made, to)) in read.into_iter().enumerate() {
             let Some(made) = made else { continue };
-            if stage == "mv-apply" && names.contains(&made.name) {
-                // Two lists of one name: no page says which one the name reads.
-                table.copies = copies;
-                return (self.unlowered(stage, at, table, BoxRows::Any), None);
-            }
             names.push(made.name.clone());
             // A column as the event has it: read as a value, a list of one is
             // its element, and a bag has a row for each of its keys. A copy of one
@@ -157,8 +178,8 @@ impl Kql<'_> {
             let from = if let Some(column) = column {
                 copies.source(column).to_owned()
             } else {
-                // `mv-apply` names it after its column, as the computed lists do: two lists
-                // of one name are a box above, so the name is its own.
+                // `mv-apply` names it after its column, as the computed lists do: each of
+                // its lists has a name of its own.
                 let hidden = if stage == "mv-apply" {
                     free_hidden(&table, &set, &made.name)
                 } else {
@@ -171,6 +192,8 @@ impl Kql<'_> {
             };
             expand.push((from, made.name.clone()));
             table.set(&made.name, Type::Dyn);
+            // The type of a list that a later one writes over goes with it.
+            then.retain(|(name, _)| *name != made.name);
             if let Some(to) = to
                 && !to.is_loose()
             {
@@ -346,13 +369,8 @@ impl Kql<'_> {
         let mut cells = Vec::new();
         let mut lists = Vec::new();
         let mut gone = Vec::new();
-        for (item, to) in &of.lists {
-            let mut made = self.items([item], &mut Row::of(&table));
-            let Some(made) = made.pop() else { continue };
-            if columns.iter().any(|(name, _)| *name == made.name) {
-                // Two lists of one name: no page says which one the name reads.
-                return self.unlowered("mv-apply", at, table, BoxRows::Any);
-            }
+        for (made, to) in self.read_lists(&table, of, false) {
+            let Some(made) = made else { continue };
             if table.find(&made.name).is_some() || made.plain {
                 gone.push(made.name.clone());
             }
@@ -360,7 +378,7 @@ impl Kql<'_> {
             cells.push(whole_list(Term::param(&param)));
             params.push((param, elements_of(made.term)));
             columns.push((made.name.clone(), Type::Dyn));
-            lists.push((made.name, *to));
+            lists.push((made.name, to));
         }
         let mentioned: Vec<&str> = written
             .iter()
