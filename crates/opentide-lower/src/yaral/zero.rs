@@ -15,7 +15,8 @@
 //!   something else.
 //!
 //! What is not proved: that the placeholder's zero value is the one of the type that the meaning
-//! gives it (`variables::held_with`), which `zero_is` asks for.
+//! gives it, which `zero_is` asks for. `variables::zeros_from` says that `kinds_of` takes it from
+//! a field assigned to the placeholder; the meaning takes the type of one line.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::get;

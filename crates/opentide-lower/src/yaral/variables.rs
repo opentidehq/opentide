@@ -947,7 +947,7 @@ fn all_open(sides: usize) -> BTreeSet<usize> {
 }
 
 /// Takes the first side to look at.
-// unproved(pending #5246): it claims nothing
+// unproved(library): `BTreeSet::pop_first` has no specification in Verus's standard library
 #[verus_verify(external_body)]
 fn first_open(open: &mut BTreeSet<usize>) -> Option<usize> {
     open.pop_first()
