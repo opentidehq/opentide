@@ -27,6 +27,7 @@ use super::fits::{cols_of, proved, typed, written_only};
 use super::meaning::{Columns, single, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
 use super::staged::{How, then};
+use super::staged::{is_read, singles};
 use super::stages::{
     Flow, Told, field_is, given_columns, group_values, in_any_order, inline_command, key_columns,
     keyed_row, of_its_groups, on, put_all, read_values, reordered, shaped, single_keys,
@@ -35,13 +36,14 @@ use super::stages::{
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
 use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::stats_proof::{
-    call_in, differs, estimates_ok, is_key, key_ready, key_values, lemma_field_is, lemma_groups,
-    reads_one, rendered, rows_cols, stats_ready, stats_row_ok,
+    among, call_in, differs, estimates_ok, is_key, key_ready, key_values, lemma_field_is,
+    lemma_groups, only_of, reads_one, rendered, rows_cols, stats_ready, stats_row_ok, value_of,
 };
-use super::stats_whole::wide::is_of_field;
+use super::stats_whole::wide::{is_of_field, lemma_wide_reads};
 use super::stats_whole::{
-    all_ready, covers_stats, kept_beside, keys_proved, lemma_ready_of, made_ready, quiet_keys,
-    types_kept,
+    all_ready, covers_stats, kept_beside, key_made, keys_made, keys_proved, lemma_key_reads,
+    lemma_ready_of, lemma_rows_key, made_ready, made_wide, quiet_keys, rows_ok, types_kept,
+    wide_so,
 };
 use super::value::doubled;
 use crate::form::{Aggregate, Frame, Order as SortBy, Term, Value as _};
@@ -1532,6 +1534,126 @@ pub(super) proof fn lemma_window_reads(
     ) by {
         assert(each(keys)->List_0[k] == keys[k].formal());
     }
+}
+
+/// The terms of the written nodes give what the lemmas above take, on rows as they came:
+/// each key term the key's value, and each aggregate is read as that of its field. Not said
+/// of rows that carry the columns of the aggregates, which the `map` reads its keys on.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+pub(super) proof fn lemma_window_terms(
+    before: Lower<'_>,
+    l: Lower<'_>,
+    of: Stats,
+    keys: Seq<(String, Term)>,
+    lists: bool,
+    made: Seq<Aggregate>,
+    terms: Seq<Json>,
+    partition: Seq<means::Term>,
+    aggs: Seq<means::Aggregate>,
+    h: How,
+    w: World,
+    at: Scope,
+    rows: Table,
+) -> (r: (Seq<int>, Seq<Option<spec_fn(Record) -> Value>>, Seq<Option<spec_fn(Record) -> bool>>))
+    requires
+        keys_made(before, of, keys, lists),
+        l.aggs matches Some(a) && a.env == before.env,
+        l.text@ == before.text@,
+        made_wide(l, made, terms, of.gives@),
+        terms.len() == of.gives@.len(),
+        partition.len() == keys.len(),
+        forall|k: int|
+            0 <= k < keys.len() ==> says_term(keys[k].1.formal(), #[trigger] partition[k]),
+        aggs.len() == made.len(),
+        forall|k: int| 0 <= k < made.len() ==> says_aggregate(made[k].formal(), #[trigger] aggs[k]),
+        is_read(h, w),
+        h.t.text == before.text@,
+        stats_ready(h.t, cols_of(before.env), of),
+        singles(h.t, cols_of(before.env), rows),
+        rows_ok(h.t, cols_of(before.env), of, rows),
+    ensures
+        r.1.len() == aggs.len(),
+        r.2.len() == aggs.len(),
+        r.0.len() == of.gives@.len(),
+        read_each(w, aggs, at, r.1, r.2, among(rows)),
+        forall|i: int|
+            0 <= i < r.0.len() ==> is_of_field(
+                h.t,
+                cols_of(before.env),
+                of,
+                aggs,
+                r.1,
+                r.2,
+                i,
+                #[trigger] r.0[i],
+            ),
+        forall|here: Scope, k: int|
+            within(here, at) && among(rows)(here.row) && 0 <= k < partition.len()
+                ==> #[trigger] term_gives(
+                w,
+                partition[k],
+                here,
+                key_values(h.t, cols_of(before.env), of.by@)(here.row)[k],
+            ),
+        !lists ==> forall|i: int, k: int|
+            #![trigger rows[i], of.by@[k]]
+            0 <= i < rows.len() && 0 <= k < of.by@.len() ==> !(on(
+                h.t,
+                cols_of(before.env),
+                rows[i].row,
+                of.by@[k].value,
+            ) is List),
+{
+    hide(is_read);
+    hide(stats_row_ok);
+    hide(wide_so);
+    hide(value_of);
+    hide(only_of);
+    reveal(made_wide);
+    let (t, cols) = (h.t, cols_of(before.env));
+    let (place, owner) = choose|place: Seq<int>, owner: Seq<int>| #[trigger]
+        wide_so(l, made, terms, of.gives@, place, owner);
+    let reads = Seq::new(
+        made.len(),
+        |k: int| value_of(t, cols, call_in(of.gives@[owner[k]].value)),
+    );
+    let onlys = Seq::new(made.len(), |k: int| only_of(t, cols, of.gives@[owner[k]]));
+    lemma_wide_reads(l, of, made, terms, place, owner, aggs, reads, onlys, h, w, at, rows);
+    assert(place.len() == of.gives@.len()) by {
+        reveal(wide_so);
+    }
+    assert forall|here: Scope, k: int|
+        within(here, at) && among(rows)(here.row) && 0 <= k
+            < partition.len() implies #[trigger] term_gives(
+        w,
+        partition[k],
+        here,
+        key_values(t, cols, of.by@)(here.row)[k],
+    ) by {
+        assert(key_made(before, keys[k], lists, of.by@[k]));
+        assert(key_ready(t, cols, of.by@[k]));
+        lemma_rows_key(t, cols, of, rows, k);
+        assert(says_term(keys[k].1.formal(), partition[k]));
+        lemma_key_reads(before, keys[k], lists, of.by@[k], h, w, partition[k], at, rows);
+    }
+    if !lists {
+        assert forall|i: int, k: int|
+            #![trigger rows[i], of.by@[k]]
+            0 <= i < rows.len() && 0 <= k < of.by@.len() implies !(on(
+            t,
+            cols,
+            rows[i].row,
+            of.by@[k].value,
+        ) is List) by {
+            assert(key_made(before, keys[k], lists, of.by@[k]));
+            assert(key_ready(t, cols, of.by@[k]));
+            lemma_rows_key(t, cols, of, rows, k);
+            assert(says_term(keys[k].1.formal(), partition[k]));
+            lemma_key_reads(before, keys[k], lists, of.by@[k], h, w, partition[k], at, rows);
+        }
+    }
+    (place, reads, onlys)
 }
 
 } // verus!

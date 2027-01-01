@@ -885,7 +885,7 @@ proof fn lemma_map_reads(
 /// engine.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
-proof fn lemma_wide_reads(
+pub(in crate::esql) proof fn lemma_wide_reads(
     l: Lower<'_>,
     of: Stats,
     made: Seq<Aggregate>,

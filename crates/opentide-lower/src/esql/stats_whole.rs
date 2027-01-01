@@ -830,7 +830,7 @@ pub(super) open spec fn parts_made(
 
 /// A key of the node is worth that of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_key_reads(
+pub(super) proof fn lemma_key_reads(
     before: Lower<'_>,
     one: (String, Term),
     lists: bool,
@@ -895,7 +895,7 @@ proof fn lemma_key_reads(
 }
 
 /// What the rows are asked for, for one key.
-proof fn lemma_rows_key(t: Told, cols: meaning::Columns, of: Stats, rows: Table, k: int)
+pub(super) proof fn lemma_rows_key(t: Told, cols: meaning::Columns, of: Stats, rows: Table, k: int)
     requires
         rows_ok(t, cols, of, rows),
         0 <= k < of.by@.len(),
