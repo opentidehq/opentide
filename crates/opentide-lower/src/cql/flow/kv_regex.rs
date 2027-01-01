@@ -154,7 +154,7 @@ pub open spec fn down(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat) -> S
     }
 }
 
-proof fn lemma_down_first(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat)
+pub proof fn lemma_down_first(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat)
     requires
         from <= end,
     ensures
@@ -210,7 +210,7 @@ proof fn lemma_first_of_each(of: Seq<State>, then: spec_fn(State) -> Seq<State>)
 }
 
 /// A class takes one character, or leads nowhere.
-proof fn lemma_one(k: Class, s: Text, st: State)
+pub proof fn lemma_one(k: Class, s: Text, st: State)
     ensures
         outcomes(one(k), s, st) == if st.at < s.len() && taken(k, s[st.at as int]) {
             seq![State { at: st.at + 1, groups: st.groups }]
@@ -221,7 +221,7 @@ proof fn lemma_one(k: Class, s: Text, st: State)
 }
 
 /// A class as often as it can, the longest first.
-proof fn lemma_greedy(k: Class, s: Text, once: bool, later: bool, st: State)
+pub proof fn lemma_greedy(k: Class, s: Text, once: bool, later: bool, st: State)
     requires
         st.at <= s.len(),
     ensures
@@ -266,7 +266,7 @@ pub proof fn lemma_run_end(s: Text, at: nat, k: Class)
 }
 
 /// A run that a class takes up to a character that it does not take.
-proof fn lemma_run_to(s: Text, at: nat, end: nat, k: Class)
+pub proof fn lemma_run_to(s: Text, at: nat, end: nat, k: Class)
     requires
         at <= end <= s.len(),
         forall|i: int| at <= i < end ==> taken(k, #[trigger] s[i]),
@@ -400,7 +400,7 @@ proof fn lemma_each_held(
 }
 
 /// The meaning's `run` ends at the first character that is not of the kind.
-proof fn lemma_run(s: Text, of: spec_fn(char) -> bool)
+pub proof fn lemma_run(s: Text, of: spec_fn(char) -> bool)
     ensures
         run(s, of) <= s.len(),
         forall|i: int| 0 <= i < run(s, of) ==> of(#[trigger] s[i]),
