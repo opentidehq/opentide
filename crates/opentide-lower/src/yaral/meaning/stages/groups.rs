@@ -33,9 +33,11 @@ use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{date, day_number};
+use opentide_semantics::text::{date, day_number, fold};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Text, Value, key, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Kind, Line, Part, Query, Window, WindowKind};
 use vstd::prelude::*;
@@ -459,11 +461,16 @@ pub open spec fn has_pivot(ctx: Ctx, g: Group) -> bool {
     }
 }
 
-/// Whether `options` has `allow_zero_values = true`.
+/// Whether `options` has `allow_zero_values = true`: "The valid values for `allow_zero_values`
+/// option are true and false (default)" (options syntax), and "Keywords are not case-sensitive"
+/// (expressions), so `TRUE` is that value too. A text in quotes is none of the two.
 pub open spec fn allows_zero(query: Query) -> bool {
     exists|i: int|
         0 <= i < query.options@.len() && (#[trigger] query.options@[i]).name@
-            == "allow_zero_values"@ && (query.options@[i].value matches Some(v) && v.1@ == "true"@)
+            == "allow_zero_values"@ && (query.options@[i].value matches Some(v) && fold(
+            Case::Ascii,
+            v.1@,
+        ) == "true"@)
 }
 
 /// Whether a placeholder is assigned what a function gives.
