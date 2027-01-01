@@ -139,8 +139,8 @@ pub(super) fn applied_column(
 }
 
 /// The pairs of the one list of an `mv-apply` that is expanded where it is, as `mv-expand`
-/// expands it: a `dynamic` column that has its lists, under its own name, with no number, no
-/// limit and no type.
+/// expands it: a `dynamic` column that has its lists, under its own name or a new one, with no
+/// number, no limit and no type.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -150,11 +150,10 @@ pub(super) fn direct_column(table: &Table, of: &Expand) -> Option<Vec<(String, S
     if of.lists.len() != 1 || of.lists[0].1.is_some() {
         return None;
     }
-    let Gives::Unnamed(Expr {
-        says: Says::Name(one),
-        ..
-    }) = &of.lists[0].0.gives
-    else {
+    let (Gives::Unnamed(e) | Gives::Named(_, Some(e))) = &of.lists[0].0.gives else {
+        return None;
+    };
+    let Says::Name(one) = &e.says else {
         return None;
     };
     let name = one.text.as_str();
@@ -625,8 +624,9 @@ mod tests {
         assert_eq!(taken(&table(&["d", "list::x"], false), &renamed("x")), None);
         assert_eq!(taken(&table(&["d"], true), &renamed("x")), None);
         assert_eq!(taken(&table(&["e"], false), &renamed("x")), None);
-        // Where it is, only a column under its own name is expanded.
-        assert!(direct_column(&plain, &renamed("x")).is_none());
+        // Where the column has its lists as they came, a new name changes nothing of that.
+        let pairs = direct_column(&plain, &renamed("x")).expect("the column as it is");
+        assert_eq!(pairs, [("d".to_owned(), "x".to_owned())]);
     }
 
     /// `prev`, `next` and the functions of `row_`, but a column of such a name as well.
