@@ -934,6 +934,7 @@ pub(super) proof fn lemma_query_groups(
     ensures
         says_plan(below, source.0),
         within(source.1, at),
+        table(w, source.0, source.1) is Err ==> table(w, p, at) is Err,
         table(w, source.0, source.1) matches Ok(rows) ==> forall|
             windows: Seq<Option<Span>>,
             members: Seq<Member>,
@@ -987,6 +988,10 @@ pub(super) proof fn lemma_query_groups(
     assert(says_plan(below, source.0)) by {
         reveal(is_group);
     }
+    assert(group is Group) by {
+        reveal(is_group);
+    }
+    lemma_group_fails(w, group, there);
     if let Ok(rows) = table(w, source.0, source.1) {
         assert forall|
             windows: Seq<Option<Span>>,
@@ -1039,6 +1044,16 @@ pub(super) proof fn lemma_query_groups(
         }
     }
     source
+}
+
+/// A `group` over what has no table has none.
+proof fn lemma_group_fails(w: World, group: means::Plan, at: Scope)
+    requires
+        group is Group,
+    ensures
+        table(w, *group->Group_input, at.part(0)) is Err ==> table(w, group, at) is Err,
+{
+    reveal(table);
 }
 
 /// The same of one way to take the joined rows.
@@ -1316,6 +1331,7 @@ pub(super) proof fn lemma_gathered_groups(
         are_keys(by_then, keys, window, r.0),
         says_plan(below, r.1),
         within(r.2, at),
+        table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,
         table(w, r.1, r.2) matches Ok(rows) ==> forall|
             windows: Seq<Option<Span>>,
             members: Seq<Member>,

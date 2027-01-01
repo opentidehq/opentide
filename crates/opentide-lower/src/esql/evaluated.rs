@@ -19,6 +19,11 @@ use super::expr::{Column, Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, keeps};
 #[cfg(verus_keep_ghost)]
+use super::flags_proof::{
+    inv_fit, inv_flags, lemma_fit_step, lemma_flags_end, lemma_flags_start, lemma_flags_step,
+    says_flags,
+};
+#[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, all_titled, title};
@@ -55,7 +60,7 @@ impl Lower<'_> {
             (final(self).aggs is None) == (old(self).aggs is None),
             extends(*old(self), *final(self)),
             old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
-            exists|flags: Seq<bool>| #![trigger flags.len()] flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+            exists|flags: Seq<bool>| #![trigger flags.len()] flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && inv_fit(*old(self), fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, *old(self), fields@) && #[trigger] eval_static(h.t, cols_of(old(self).env), fields@, flags) ==> cols_of(final(self).env) == cols_at(h.t, cols_of(old(self).env), fields@, flags, fields@.len())) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may), eval_static(h.t, cols_of(old(self).env), fields@, flags)]
                 eval_given(h, *old(self), fields@)
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
@@ -106,6 +111,13 @@ impl Lower<'_> {
                     assert((self.aggs is None) == (old(self).aggs is None));
                     let flags = Seq::new(fields@.len(), |j: int| false);
                     assert(flags.len() == fields@.len());
+                    assert(says_flags(start, fields@, flags)) by {
+                        assert forall|h: How| #[trigger] eval_given(h, start, fields@) implies false by {
+                            assert(all_titled(h.t, fields@));
+                            assert(title(h.t, fields@[i as int]) is Some);
+                        }
+                    }
+                    assert(inv_fit(start, fields@, flags, fields@.len()));
                     assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(input, h, cols_of(start.env), series, may), eval_static(h.t, cols_of(start.env), fields@, flags)]
                         eval_given(h, start, fields@) && gives(input, h, cols_of(start.env), series, may)
@@ -127,7 +139,10 @@ impl Lower<'_> {
             }
             i += 1;
         }
-        proof! { lemma_eval_start(start, input, fields@); }
+        proof! {
+            lemma_eval_start(start, input, fields@);
+            lemma_flags_start(start, fields@);
+        }
         proof_decl! { let ghost mut flags: Seq<bool> = Seq::empty(); }
         let place = self.s.place(at);
         let mut plan = plan;
@@ -143,6 +158,8 @@ impl Lower<'_> {
                 self.text@ == start.text@,
                 (self.aggs is None) == (start.aggs is None),
                 inv_cols(start, *self, fields@, flags, i as nat),
+                inv_flags(start, fields@, flags, i as nat),
+                inv_fit(start, fields@, flags, i as nat),
                 inv_gives(start, *self, input, plan.formal(), fields@, flags, i as nat),
             decreases fields@.len() - i,
         ))]
@@ -189,6 +206,8 @@ impl Lower<'_> {
                     implies named_by(t, fields@[i as int]) == label by {
                     assert(title(t, fields@[i as int]) is Some);
                 }
+                lemma_flags_step(start, before, read, fields@, flags, i as nat);
+                lemma_fit_step(start, before, read, fields@, flags, i as nat);
                 lemma_eval_step(
                     start, before, mid, *self, read, made, own_of, term_of, label, input, current,
                     node_of, placed_of, eased.formal(), fields@, flags, i as nat,
@@ -201,6 +220,7 @@ impl Lower<'_> {
         proof! {
             let n = fields@.len();
             assert(flags.take(n as int) =~= flags);
+            lemma_flags_end(start, fields@, flags);
         }
         plan
     }

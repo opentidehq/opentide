@@ -7,6 +7,8 @@
 //! ([`is_ranked`]).
 //!
 //! Only ghost code: a normal build has none of it.
+pub mod beside;
+
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{
     AggregateOf, Item, aggregate, aggregated, items_of, own_scope,

@@ -723,7 +723,7 @@ fn either(ty: Ty, other: Ty) -> Ty {
     ensures
         r == (a == b),
 )]
-fn same_ty(a: Ty, b: Ty) -> bool {
+pub(super) fn same_ty(a: Ty, b: Ty) -> bool {
     matches!(
         (a, b),
         (Ty::Unknown, Ty::Unknown)
