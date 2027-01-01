@@ -307,34 +307,6 @@ pub(in crate::kql) open spec fn walks_rounds(
         )
 }
 
-/// The `map` over the group gives what the expressions mean.
-pub(in crate::kql) proof fn lemma_rounds(
-    k: Kql,
-    from: Table,
-    mid: Kql,
-    few: Table,
-    row0: Row,
-    after: Kql,
-    row1: Row,
-    g: Rounding,
-    set: Seq<(String, Term)>,
-    gone: Seq<String>,
-    made: Seq<(Term, Type)>,
-    to: Table,
-)
-    requires
-        tells_rounds(g),
-        walks_sums(k, from, mid, few, g.sums),
-        is_grouped_row(row0, from, g),
-        walks_terms(mid, row0, after, row1, g.sets.map_values(|s: (Text, Expr)| s.1), made),
-        few.columns@.len() == sum_names(g.sums).len(),
-        is_rounded(few, to, g, set, gone, made),
-    ensures
-        walks_rounds(k, from, after, to, g),
-{
-    admit();
-}
-
 // ------------------------------------------------------------------ the stage is that
 /// Whether the columns that an item of the stage gives are these of the lowering's.
 pub(in crate::kql) open spec fn is_part(g: Rounding, it: Item, part: Seq<int>) -> bool {
