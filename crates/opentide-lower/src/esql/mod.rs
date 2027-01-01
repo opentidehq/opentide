@@ -112,6 +112,8 @@ mod texts;
 mod texts_proof;
 #[cfg(verus_keep_ghost)]
 mod turned_proof;
+#[cfg(verus_keep_ghost)]
+mod unsorted_proof;
 pub(crate) mod value;
 mod widened;
 
