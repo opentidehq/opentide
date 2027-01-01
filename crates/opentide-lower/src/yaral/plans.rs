@@ -83,6 +83,8 @@ use super::sifted::sets_turned;
 use super::sliding::far_end;
 use super::sorting::filtered_on;
 #[cfg(verus_keep_ghost)]
+use super::sorting::{lemma_times, times};
+#[cfg(verus_keep_ghost)]
 use super::steps::{is_over, is_step, same_keys, set_members};
 #[cfg(verus_keep_ghost)]
 use super::stood::is_joined;
@@ -317,6 +319,144 @@ pub(super) open spec fn only_filters(was: Events, is: Events) -> bool {
         0 <= k < was.filters@.len() ==> was.filters@[k]@.is_prefix_of(is.filters@[k]@)
 }
 
+/// Whether the filters that each input has more are those of the tests that stand on it, each
+/// there, and no other.
+pub(super) open spec fn put_on(
+    was: Events,
+    is: Events,
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+) -> bool {
+    &&& none_else(was, is, tests, n)
+    &&& each_put(was, is, tests, n)
+}
+
+/// Whether a filter of an input is the one of a test that stands on it.
+pub(super) open spec fn is_put(
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+    k: int,
+    filter: Predicate,
+) -> bool {
+    exists|j: int|
+        0 <= j < n && (#[trigger] tests[j]).0@.contains(k as usize) && filter.formal()
+            == tests[j].1.formal()
+}
+
+/// Whether each filter that an input has more is the one of a test that stands on it.
+pub(super) open spec fn none_else(
+    was: Events,
+    is: Events,
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+) -> bool {
+    forall|k: int, g: int|
+        #![trigger is.filters@[k]@[g]]
+        0 <= k < was.filters@.len() && was.filters@[k]@.len() <= g < is.filters@[k]@.len()
+            ==> is_put(tests, n, k, is.filters@[k]@[g])
+}
+
+/// Whether an input has among its filters from `from` on the test.
+pub(super) open spec fn has_filter(filters: Seq<Predicate>, from: int, test: Predicate) -> bool {
+    exists|g: int| from <= g < filters.len() && (#[trigger] filters[g]).formal() == test.formal()
+}
+
+/// Whether each test is among the filters of each input that it stands on.
+pub(super) open spec fn each_put(
+    was: Events,
+    is: Events,
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+) -> bool {
+    forall|j: int, k: int|
+        #![trigger tests[j].0@.contains(k as usize)]
+        0 <= j < n && 0 <= k < was.filters@.len() && tests[j].0@.contains(k as usize)
+            ==> has_filter(is.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1)
+}
+
+/// One test more, put on its inputs.
+proof fn lemma_put_on(
+    was: Events,
+    had: Events,
+    is: Events,
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+)
+    requires
+        0 <= n < tests.len(),
+        only_filters(was, had),
+        put_on(was, had, tests, n),
+        is.filters@.len() == had.filters@.len(),
+        was.filters@.len() <= usize::MAX,
+        forall|k: int|
+            #![trigger is.filters@[k]]
+            0 <= k < had.filters@.len() ==> {
+                &&& is.filters@[k]@.len() == had.filters@[k]@.len() + times(
+                    tests[n].0@,
+                    k,
+                    tests[n].0@.len() as int,
+                )
+                &&& had.filters@[k]@.is_prefix_of(is.filters@[k]@)
+                &&& forall|g: int|
+                    had.filters@[k]@.len() <= g < is.filters@[k]@.len() ==> (
+                    #[trigger] is.filters@[k]@[g]).formal() == tests[n].1.formal()
+            },
+    ensures
+        put_on(was, is, tests, n + 1),
+{
+    let on = tests[n].0@;
+    assert forall|k: int| 0 <= k < was.filters@.len() implies (#[trigger] times(
+        on,
+        k,
+        on.len() as int,
+    ) > 0 <==> on.contains(k as usize)) by {
+        lemma_times(on, k, on.len() as int);
+        if on.contains(k as usize) {
+            let m = choose|m: int| 0 <= m < on.len() && on[m] == k as usize;
+            assert(on[m] == k);
+        }
+        if exists|m: int| 0 <= m < on.len() && #[trigger] on[m] == k {
+            let m = choose|m: int| 0 <= m < on.len() && #[trigger] on[m] == k;
+            assert(on[m] == k as usize);
+        }
+    }
+    assert forall|k: int, g: int|
+        #![trigger is.filters@[k]@[g]]
+        0 <= k < was.filters@.len() && was.filters@[k]@.len() <= g
+            < is.filters@[k]@.len() implies is_put(tests, n + 1, k, is.filters@[k]@[g]) by {
+        assert(had.filters@[k]@.is_prefix_of(is.filters@[k]@));
+        assert(was.filters@[k]@.is_prefix_of(had.filters@[k]@));
+        if g < had.filters@[k]@.len() {
+            assert(is.filters@[k]@[g] == had.filters@[k]@[g]);
+            assert(is_put(tests, n, k, had.filters@[k]@[g]));
+        } else {
+            assert(times(on, k, on.len() as int) > 0);
+            assert(tests[n].0@.contains(k as usize));
+        }
+    }
+    assert forall|j: int, k: int|
+        #![trigger tests[j].0@.contains(k as usize)]
+        0 <= j < n + 1 && 0 <= k < was.filters@.len() && tests[j].0@.contains(
+            k as usize,
+        ) implies has_filter(is.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1) by {
+        assert(had.filters@[k]@.is_prefix_of(is.filters@[k]@));
+        assert(was.filters@[k]@.is_prefix_of(had.filters@[k]@));
+        if j < n {
+            assert(has_filter(had.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1));
+            let g = choose|g: int|
+                was.filters@[k]@.len() <= g < had.filters@[k]@.len() && (
+                #[trigger] had.filters@[k]@[g]).formal() == tests[j].1.formal();
+            assert(is.filters@[k]@[g] == had.filters@[k]@[g]);
+        } else {
+            assert(times(on, k, on.len() as int) > 0);
+            let g = had.filters@[k]@.len() as int;
+            assert(is.filters@[k]@[g].formal() == tests[n].1.formal());
+        }
+    }
+    assert(none_else(was, is, tests, n + 1));
+    assert(each_put(was, is, tests, n + 1));
+}
+
 } // verus!
 
 #[verus_verify]
@@ -326,6 +466,13 @@ impl Lowering<'_, '_> {
         ensures
             only_filters(*old(events), *final(events)),
             parts.matched@.len() == 0 ==> *final(events) == *old(events),
+            parts.matched@.len() > 0 ==> exists|keys: Seq<String>, by: Seq<int>, tests: Seq<(Vec<usize>, Predicate)>|
+                #[trigger] zero_filters_of(*self, *parts, keys, by, tests) && put_on(
+                    *old(events),
+                    *final(events),
+                    tests,
+                    tests.len() as int,
+                ),
     )]
     pub(super) fn zero_filters(&self, parts: &Query, events: &mut Events) {
         let tests = self.zero_tests(parts);
@@ -335,6 +482,7 @@ impl Lowering<'_, '_> {
                 n <= tests@.len(),
                 only_filters(*old(events), *events),
                 tests@.len() == 0 ==> *events == *old(events),
+                put_on(*old(events), *events, tests@, n as int),
             decreases tests@.len() - n,
         ))]
         while n < tests.len() {
@@ -349,6 +497,8 @@ impl Lowering<'_, '_> {
                     assert(before.filters@[k]@.is_prefix_of(events.filters@[k]@));
                     assert(old(events).filters@[k]@.is_prefix_of(before.filters@[k]@));
                 }
+                assert(old(events).filters@.len() == old(events).filters.len());
+                lemma_put_on(*old(events), before, *events, tests@, n as int);
             }
             n += 1;
         }
@@ -359,6 +509,8 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             parts.matched@.len() == 0 ==> r@.len() == 0,
+            parts.matched@.len() > 0 ==> exists|keys: Seq<String>, by: Seq<int>| #[trigger]
+                zero_filters_of(*self, *parts, keys, by, r@),
     )]
     fn zero_tests(&self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
         if parts.matched.is_empty() {
