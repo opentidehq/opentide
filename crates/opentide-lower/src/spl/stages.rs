@@ -11,11 +11,15 @@ use super::expression::cut_free;
 use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
+#[cfg(verus_keep_ghost)]
+use super::flows::{flows, lemma_goes_on_itself};
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::started::{made_may, made_so, whole_seconds};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
@@ -67,6 +71,7 @@ impl Lowering<'_> {
             told_stage(cols_of(table), *of) && stops_on(*of) && !first && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
             first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
+            first ==> made_so(*old(self), *final(self), r.table, *of),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {
@@ -135,6 +140,22 @@ impl Lowering<'_> {
                 },
             },
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
+            Does::Makeresults(false)
+                if first && of.name.as_str() == "makeresults" && of.options.is_empty() =>
+            {
+                let table = super::started::made_rows();
+                proof! {
+                    lemma_goes_on_itself(*self);
+                    let was = *self;
+                    if was.elements() == Map::empty() && whole_seconds(was.whole()) {
+                        assert(flows(was, table, made_may(was.whole(), *of)));
+                    }
+                }
+                return Made {
+                    table,
+                    left_out: None,
+                };
+            }
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),

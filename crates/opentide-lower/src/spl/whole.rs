@@ -16,8 +16,12 @@
 //! stops it, and each later stage's with it ([`refusal_said`], from [`super::stopped`]), where
 //! `stopped::stops_on` names each stage.
 //!
+//! Of a search that begins with `makeresults`, something is said where nothing stands after the
+//! command's name, for a run that starts at a whole second ([`super::started`]).
+//!
 //! Left out, by name:
-//! - a search that begins with neither `search` nor `tstats`, and one with a stage that
+//! - a search that begins with neither `search`, `tstats` nor a `makeresults` with nothing after
+//!   its name, and one with a stage that
 //!   `staged::told_stage` does not name;
 //! - a run whose window Splunk refuses, of a search that begins with `tstats`;
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
@@ -86,6 +90,8 @@ use super::staged::{
     given, in_reach, lemma_at, reached, stage_said, stands, table_in_reach, told_stage,
 };
 #[cfg(verus_keep_ghost)]
+use super::started::{made_may, made_so, told_made, whole_second, whole_seconds};
+#[cfg(verus_keep_ghost)]
 use super::stopped::{
     carries, has_no_element, lemma_carries_eased, lemma_carries_on, lemma_carries_placed,
     lemma_first_stops, lemma_last_stops, refusals, stops, stops_on,
@@ -119,6 +125,7 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
         match stage.does {
             Does::Search(Some(search)) => told_first(search),
             Does::Tstats(tstats) => told_tstats(stage, tstats),
+            Does::Makeresults(_) => told_made(stage),
             _ => false,
         }
     } else {
@@ -163,6 +170,7 @@ pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage)
     match of.does {
         Does::Search(Some(search)) => first_ready(g, whole, search),
         Does::Tstats(tstats) => tally_ready(g, whole, of, tstats),
+        Does::Makeresults(_) => whole_second(g),
         _ => true,
     }
 }
@@ -677,6 +685,64 @@ proof fn lemma_first_tallied(
     }
 }
 
+/// After a first stage that is a `makeresults`.
+#[verifier::spinoff_prover]
+proof fn lemma_first_made(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does is Makeresults,
+        clean(me) ==> made_so(was, me, table, of.stages@[0]),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(made_may);
+    hide(cols_of);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        assert(told_at(of, 0));
+        super::begun::lemma_starts_alone(was);
+        assert(whole_seconds(whole)) by {
+            assert forall|g: Ground| #[trigger] (whole.runs)(g) implies whole_second(g) by {
+                assert(ready(g, whole, of));
+            }
+        }
+        lemma_goes_on_same(me, was);
+        assert(flows(me, table, made_may(whole, stage)));
+        lemma_made_after(was, of, me, table);
+    }
+}
+
+/// What a `makeresults` may give is what the first stage of a search may give.
+#[verifier::spinoff_prover]
+proof fn lemma_made_after(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        me.whole() == was.whole(),
+        flows(me, table, made_may(was.whole(), of.stages@[0])),
+    ensures
+        flows(me, table, after(was.whole(), of, 1)),
+{
+    hide(command);
+    hide(run);
+    hide(rows_in);
+    hide(cols_of);
+    hide(asks_of);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    let (may, more) = (made_may(whole, stage), after(whole, of, 1));
+    assert forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols_of(table) && rows_in(g, whole, f) && (whole.runs)(
+            g,
+        ) implies more(g, f) by {
+        assert(command(asks_of(g, whole), stage, true, nothing(), f));
+        lemma_first_run(asks_of(g, whole), of, f);
+    }
+    lemma_known_runs(me, table, may, more);
+}
+
 /// After the first stage.
 proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     requires
@@ -694,11 +760,17 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             of.stages@[0],
             tstats,
         )),
+        clean(me) ==> made_so(was, me, table, of.stages@[0]),
     ensures
         walked(was, of, 1, me, table),
 {
     hide(tally_ready);
     hide(tallied_so);
+    hide(made_so);
+    if of.stages@[0].does is Makeresults {
+        lemma_first_made(was, of, me, table);
+        return;
+    }
     if let Does::Tstats(tstats) = of.stages@[0].does {
         lemma_first_tallied(was, of, me, table, tstats);
         return;
@@ -1503,6 +1575,7 @@ impl Lowering<'_> {
                 *stage,
                 tstats,
             )),
+            i == 0 ==> made_so(*old(self), *final(self), r.table, *stage),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage),
             i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage) && has_no_element(*old(self))

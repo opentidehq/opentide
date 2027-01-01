@@ -60,6 +60,8 @@ use super::spread_told::spread_cols;
 #[cfg(verus_keep_ghost)]
 use super::staged::runs_for;
 #[cfg(verus_keep_ghost)]
+use super::started::made_cols;
+#[cfg(verus_keep_ghost)]
 use super::table::{Clock, Kind, Running, Table, any_text, one_of};
 #[cfg(verus_keep_ghost)]
 use super::turned::turns;
@@ -349,6 +351,7 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
 /// `tstats`.
 pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
     match of.does {
+        Does::Makeresults(_) => made_cols(),
         Does::Tstats(tstats) => stats_layout(
             of_events(),
             texts_of(tstats.by->0@),
@@ -363,6 +366,8 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
 pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
     if of.does is Tstats {
         1
+    } else if of.does is Makeresults {
+        0
     } else {
         2
     }

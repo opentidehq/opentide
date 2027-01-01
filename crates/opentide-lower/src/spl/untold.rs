@@ -188,6 +188,11 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
                 all.push("`tstats` of a subsearch".to_owned());
             }
         }
+        Does::Makeresults(false)
+            if of.stages[0].name == "makeresults" && of.stages[0].options.is_empty() =>
+        {
+            kind = 0;
+        }
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
     let between = of.stages.len().saturating_sub(1).max(1);
@@ -273,7 +278,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(365, &all);
+    at_least(398, &all);
 }
 
 #[test]
@@ -287,7 +292,7 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(47, &all);
+    at_least(48, &all);
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:

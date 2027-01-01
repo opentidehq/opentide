@@ -84,6 +84,8 @@ mod covers_order;
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
 mod covers_refused;
+mod covers_starts;
+#[cfg(verus_keep_ghost)]
 mod covers_stats;
 #[cfg(verus_keep_ghost)]
 mod covers_tallied;
@@ -165,6 +167,7 @@ mod spread_told;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;
+mod started;
 mod statistics;
 #[cfg(verus_keep_ghost)]
 mod stopped;
