@@ -151,6 +151,8 @@ mod statistics;
 mod stopped;
 mod table;
 mod tallied;
+#[cfg(verus_keep_ghost)]
+mod tallied_fill;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
