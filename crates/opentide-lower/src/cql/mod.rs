@@ -175,7 +175,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     // A stage that adds all columns of a file was met. What the query reads of
     // them is known now, so it is lowered again with that.
     let files = match of.reads.into_reads() {
-        reads if reads.open.is_empty() => return done,
+        reads if reads.known() => return done,
         reads => reads.files(),
     };
     Lowerer::new(profile, query, &saved, Some(files)).read_query(&tree, &pipeline)

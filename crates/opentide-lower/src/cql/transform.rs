@@ -986,18 +986,19 @@ impl Lowerer<'_> {
         tied
     }
 
-    /// The number that a value is, exactly: a whole number that fits, else the
-    /// double. A bool is a text to LogScale, and so is no number.
+    /// Whether a value is a bool, which is a text to LogScale.
     #[verus_spec(r =>
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
         requires
             flow::worth_there(self.plans(), self.query@, cols, *read, says),
             sort_reads::settled_says(self.plans(), self.query@, cols, says),
         ensures
-            sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
-                |e: Env, v: Value| ways::number_key(v)),
+            forall|w: World, here: Scope|
+                has_plans(w, self.plans()) && #[trigger] sound(ground(w), self.query@, cols, here.row)
+                    ==> true_when(w, r, here,
+                        one(says(asked(ground(w), self.query@, cols, here.row))) is Bool),
     )]
-    pub(in crate::cql) fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
+    fn is_bool(&self, read: &Term, at: ByteSpan) -> Predicate {
         proof_decl! {
             let ghost (plans, query) = (self.plans(), self.query@);
             let ghost given = *read;
@@ -1020,6 +1021,52 @@ impl Lowerer<'_> {
         let boolean = index::test(kind, Op::Eq(None), names);
         proof_decl! { let ghost tested = boolean; }
         let boolean = placed::put(&self.s, boolean, at);
+        proof_decl! { let ghost boolean_of = boolean; }
+        proof! {
+            assert forall|p: means::Predicate| #[trigger] crate::made::says(boolean_of.formal(), p)
+                implies tests(p, kind_of, Op::Eq(None), seq![name_of]) by {
+                assert(crate::made::says(tested.formal(), p));
+            }
+            assert forall|w: World, here: Scope|
+                has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
+                    implies true_when(w, boolean_of, here,
+                        one(says(asked(ground(w), query, cols, here.row))) is Bool) by {
+                let v = says(asked(ground(w), query, cols, here.row));
+                assert(worth(w, given, here, v));
+                sort_number::lemma_type_worth(w, kind_first, given, here, v);
+                assert(worth(w, kind_of, here, type_said(v)));
+                assert(worth(w, name_of, here, Value::Str("bool"@))) by {
+                    assert forall|x: means::Term| #[trigger] says_term(name_of.formal(), x)
+                        implies gives(w, x, here, Value::Str("bool"@)) by {
+                        assert(says_term(name_first.formal(), x));
+                        lemma_plain_gives(w, x, here, Value::Str("bool"@));
+                    }
+                }
+                assert(one(v) == v);
+                sort_number::lemma_is_bool(w, boolean_of, kind_of, name_of, Op::Eq(None), here, v);
+            }
+        }
+        boolean
+    }
+
+    /// The number that a value is, exactly: a whole number that fits, else the
+    /// double. A bool is a text to LogScale, and so is no number.
+    #[verus_spec(r =>
+        with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
+        requires
+            flow::worth_there(self.plans(), self.query@, cols, *read, says),
+            sort_reads::settled_says(self.plans(), self.query@, cols, says),
+        ensures
+            sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
+                |e: Env, v: Value| ways::number_key(v)),
+    )]
+    pub(in crate::cql) fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
+        proof_decl! {
+            let ghost (plans, query) = (self.plans(), self.query@);
+            let ghost given = *read;
+        }
+        proof_with! { Ghost(cols), Ghost(says) }
+        let boolean = self.is_bool(read, at);
         let none = Term::constant(Constant::Missing);
         proof_decl! { let ghost none_first = none; }
         let none = placed::term(&self.s, none, at);
@@ -1061,28 +1108,6 @@ impl Lowerer<'_> {
                 assert(says_term(none_first.formal(), y));
                 lemma_constant_is(Constant::Missing, y->Const_0);
             }
-            assert forall|p: means::Predicate| #[trigger] crate::made::says(boolean_of.formal(), p)
-                implies tests(p, kind_of, Op::Eq(None), seq![name_of]) by {
-                assert(crate::made::says(tested.formal(), p));
-            }
-            assert forall|w: World, here: Scope|
-                has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
-                    implies true_when(w, boolean_of, here,
-                        one(says(asked(ground(w), query, cols, here.row))) is Bool) by {
-                let v = says(asked(ground(w), query, cols, here.row));
-                assert(worth(w, given, here, v));
-                sort_number::lemma_type_worth(w, kind_first, given, here, v);
-                assert(worth(w, kind_of, here, type_said(v)));
-                assert(worth(w, name_of, here, Value::Str("bool"@))) by {
-                    assert forall|x: means::Term| #[trigger] says_term(name_of.formal(), x)
-                        implies gives(w, x, here, Value::Str("bool"@)) by {
-                        assert(says_term(name_first.formal(), x));
-                        lemma_plain_gives(w, x, here, Value::Str("bool"@));
-                    }
-                }
-                assert(one(v) == v);
-                sort_number::lemma_is_bool(w, boolean_of, kind_of, name_of, Op::Eq(None), here, v);
-            }
             assert forall|w: World, here: Scope|
                 has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
                     implies worth(w, whole_of, here,
@@ -1094,6 +1119,58 @@ impl Lowerer<'_> {
             sort_reads::lemma_number_term(plans, query, cols, given, says, double_first, double_made, double_of);
             sort_number::lemma_number_choice(plans, query, cols, says, boolean_of, none_of, there_of,
                 whole_of, double_of, chosen_of, cases_of, made);
+        }
+        made
+    }
+
+    /// The number that a value is, as a double: what an aggregate adds, and a calculation
+    /// starts from. A bool is a text to LogScale, and so is no number.
+    #[verus_spec(r =>
+        with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
+        requires
+            flow::worth_there(self.plans(), self.query@, cols, *read, says),
+            sort_reads::settled_says(self.plans(), self.query@, cols, says),
+        ensures
+            sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
+                |e: Env, v: Value| ways::real_key(v)),
+    )]
+    pub(in crate::cql) fn real_of_key(&self, read: &Term, at: ByteSpan) -> Term {
+        proof_decl! {
+            let ghost (plans, query) = (self.plans(), self.query@);
+            let ghost given = *read;
+        }
+        proof_with! { Ghost(cols), Ghost(says) }
+        let boolean = self.is_bool(read, at);
+        let none = Term::constant(Constant::Missing);
+        proof_decl! { let ghost none_first = none; }
+        let none = placed::term(&self.s, none, at);
+        let args = vec![read.again()];
+        proof! {
+            assert(args@.len() == 1);
+            assert(args@[0].formal() == given.formal());
+            assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+        }
+        let double = Term::call("cast", args);
+        proof_decl! { let ghost double_first = double; }
+        let double = double.with("to", Cast::Real);
+        proof_decl! { let ghost double_made = double; }
+        let double = placed::term(&self.s, double, at);
+        proof_decl! { let ghost cases_of = seq![(boolean, none)]; }
+        proof_decl! { let ghost (boolean_of, none_of, double_of) = (boolean, none, double); }
+        let cases = vec![(boolean, none)];
+        proof! { assert(cases@ =~= cases_of); }
+        let chosen = Term::choose(cases, Some(double));
+        proof_decl! { let ghost chosen_of = chosen; }
+        let made = placed::term(&self.s, chosen, at);
+        proof! {
+            assert forall|y: means::Term| #[trigger] says_term(none_of.formal(), y) implies y
+                == means::Term::Const(Value::Missing) by {
+                assert(says_term(none_first.formal(), y));
+                lemma_constant_is(Constant::Missing, y->Const_0);
+            }
+            sort_reads::lemma_number_term(plans, query, cols, given, says, double_first, double_made, double_of);
+            sort_number::lemma_real_choice(plans, query, cols, says, boolean_of, none_of,
+                double_of, chosen_of, cases_of, made);
         }
         made
     }
