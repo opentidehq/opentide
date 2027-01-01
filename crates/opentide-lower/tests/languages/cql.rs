@@ -2347,6 +2347,15 @@ fn a_parsed_time_with_a_zone_takes_a_year_as_a_number_is_held() {
 }
 
 #[test]
+fn a_parsed_time_without_a_zone_is_no_time_unless_the_event_names_one() {
+    // "the timestamp will not be parsed" without `timezone` and `@timezone`; only the
+    // vendor reads the zone that the field names.
+    let lowered = module("ms := parseTimestamp(\"dd/MM/yyyy\", field=t)");
+    assert!(lowered.contains("@timezone"), "{lowered}");
+    assert!(!lowered.contains("parse_time"), "{lowered}");
+}
+
+#[test]
 fn the_letters_of_a_java_pattern_of_digits_are_read_as_java_has_them() {
     for (pattern, format) in [
         ("yyyy-MM-dd HH:mm:ss.SSS", "%Y-%m-%d %H:%M:%S.%3f"),
