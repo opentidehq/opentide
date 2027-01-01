@@ -48,7 +48,7 @@ use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type, type_in};
 #[cfg(verus_keep_ghost)]
-use super::worded::walks_word;
+use super::worded::{walks_typed, walks_word};
 #[cfg(verus_keep_ghost)]
 use super::wording::Wording;
 use super::{
@@ -938,12 +938,8 @@ impl Kql<'_> {
             proof! {
                 let (inner, term) = choose|inner: Expressed, term: Term| {
                     &&& r == Expressed::Value(term, to)
-                    &&& walks_word(k, row0, *self, *row, Wording::Extract,
-                        values_of(call.args@).take(3), inner)
-                    &&& inner matches Expressed::Value(t, _) ==> {
-                        &&& no_constant(t.formal()) ==> no_constant(term.formal())
-                        &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
-                    }
+                    &&& walks_typed(k, row0, *self, *row, values_of(call.args@).take(3), to,
+                        inner, term)
                 };
                 lemma_a_typed_extract(k, row0, *self, *row, *of, *call, to, inner, term);
             }
@@ -1630,8 +1626,8 @@ fn type_asked(call: &Call) -> Option<Type> {
     let Says::Name(name) = &named.says else {
         return None;
     };
-    let to = Type::named(name.text.as_str());
-    if matches!(to, Type::Dyn | Type::Unknown) {
+    let to = Type::asked(name.text.as_str());
+    if matches!(to, Type::Unknown) {
         return None;
     }
     Some(to)
