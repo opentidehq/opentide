@@ -1433,6 +1433,15 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
                 word_ready(l, ctx, q, part)
             } else if group_call(part) {
                 group_ready(l, ctx, q, call_of(part))
+            } else if funcs::vendor_call(part) {
+                forall|i: int|
+                    0 <= i < call_of(part).args@.len() ==> funcs::argument_ready(
+                        l,
+                        ctx,
+                        q,
+                        #[trigger] call_of(part).args@[i],
+                        depth + 1,
+                    )
             } else if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
@@ -1520,6 +1529,18 @@ pub(super) proof fn lemma_same_ready(
     }
     lemma_same_word(was, is, ctx, q, part);
     lemma_same_readable(was, is, ctx, q, part);
+    if funcs::vendor_call(part) {
+        let call = call_of(part);
+        assert forall|i: int| 0 <= i < call.args@.len() implies funcs::argument_ready(
+            is,
+            ctx,
+            q,
+            #[trigger] call.args@[i],
+            depth + 1,
+        ) == funcs::argument_ready(was, ctx, q, call.args@[i], depth + 1) by {
+            funcs::lemma_same_argument(was, is, ctx, q, call.args@[i], depth + 1);
+        }
+    }
     compare::lemma_same_sides(was, is, ctx, q, part, depth);
     each::lemma_same_list(was, is, ctx, q, part, depth);
     funcs::lemma_same_call_ready(was, is, ctx, q, part, depth);

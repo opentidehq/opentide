@@ -595,7 +595,14 @@ proof fn lemma_carry_add(
 
 /// A box whose arguments are worth these values has the vendor's answer for
 /// them.
-proof fn lemma_boxed_worth(w: World, q: Asked, at: Scope, of: Boxed, made: Term, values: Seq<Value>)
+pub(super) proof fn lemma_boxed_worth(
+    w: World,
+    q: Asked,
+    at: Scope,
+    of: Boxed,
+    made: Term,
+    values: Seq<Value>,
+)
     requires
         answers_boxes(q, w),
         forall|x: means::Term| #[trigger]

@@ -75,7 +75,7 @@ use super::meaning::{counted, value_in as meant};
 use super::needs::{lemma_every_grows, needs_one, reads_every};
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
-use super::parts::{lemma_preorder, pointed, preorder, values_of};
+use super::parts::{children, lemma_child_below, lemma_preorder, pointed, preorder, values_of};
 #[cfg(verus_keep_ghost)]
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST};
@@ -111,9 +111,8 @@ pub(super) open spec fn calls_many(part: Part) -> bool {
     part.is matches Kind::Call(call) && is_aggregate(call.name@)
 }
 
-} // verus!
 /// The functions that make one value of many rows.
-pub(super) const AGGREGATES: &[&str] = &[
+pub(super) const AGGREGATES: [&str; 18] = [
     "array",
     "array_distinct",
     "avg",
@@ -133,6 +132,13 @@ pub(super) const AGGREGATES: &[&str] = &[
     "window.stddev",
     "window.variance",
 ];
+
+/// Whether each of these arguments is a part below one.
+pub(super) open spec fn args_under(args: Seq<(Option<&str>, &Part)>, part: Part) -> bool {
+    forall|i: int| 0 <= i < args.len() ==> is_smaller_than(*(#[trigger] args[i]).1, part)
+}
+
+} // verus!
 
 /// The inputs of any of some sets.
 #[verus_spec(r =>
@@ -501,6 +507,10 @@ impl Lowering<'_, '_> {
     /// What the arguments of a function of many rows, at most four, are worth on a joined row:
     /// aggregates do not nest.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
+        requires
+            args_under(args@, of_call),
         ensures
             r@.len() == if args@.len() < 4 { args@.len() } else { 4 },
             final(self).aggregating == old(self).aggregating,
@@ -512,6 +522,7 @@ impl Lowering<'_, '_> {
                 Ctx::Above,
                 depth as nat + 1,
             ),
+        decreases of_call, 2nat, 0nat,
     )]
     fn aggregated(&mut self, args: &[(Option<&str>, &Part)], depth: u32) -> Vec<Term> {
         proof_decl! {
@@ -528,6 +539,7 @@ impl Lowering<'_, '_> {
                 i <= args@.len(),
                 i <= 4,
                 below == depth as nat + 1,
+                args_under(args@, of_call),
                 all == (depth < NEST && all_covered(args@, below) && proved_in(was)),
                 all ==> grows(was, *self),
                 all && i > 0 ==> gives_value(was, *self, out@[0], *args@[0].1, Ctx::Above, below),
@@ -577,6 +589,10 @@ impl Lowering<'_, '_> {
 
     /// The aggregate of a function of many rows, under a column, of every row of a group.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
+        requires
+            args_under(args@, of_call),
         ensures
             r matches Some(made) ==> depth < NEST && is_proved(name@) && all_covered(args@, depth as nat + 1)
                 ==> args@.len() > 0 && is_total_of(
@@ -593,6 +609,7 @@ impl Lowering<'_, '_> {
                 args@,
                 depth as nat + 1,
             ) ==> r is Some,
+        decreases of_call, 2nat, 1nat,
     )]
     fn total(
         &mut self,
@@ -602,6 +619,7 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
         depth: u32,
     ) -> Option<Aggregate> {
+        proof_with! { Ghost(of_call) }
         let values = self.aggregated(args, depth);
         proof_decl! { let ghost given = values@; }
         let flag = args.len() > 1 && matches!(args[1].1.is, Kind::Bool(_));
@@ -654,6 +672,7 @@ impl Lowering<'_, '_> {
     /// A function of many rows, which only `outcome` has.
     #[verus_spec(r =>
         requires
+            expr.is matches Kind::Call(of) && of == *call,
             depth < NEST,
             name@ == call.name@,
         ensures
@@ -672,6 +691,7 @@ impl Lowering<'_, '_> {
                     reads_every(*old(self), values_of(call.args@)[0]),
                 )
             },
+        decreases *expr, 3nat,
     )]
     pub(super) fn aggregate(&mut self, expr: &Part, name: &str, call: &Call, depth: u32) -> Term {
         proof_decl! {
@@ -686,6 +706,14 @@ impl Lowering<'_, '_> {
         }
         let args = arguments(call);
         proof! {
+            assert forall|i: int| 0 <= i < args@.len() implies is_smaller_than(
+                *(#[trigger] args@[i]).1,
+                *expr,
+            ) by {
+                assert(children(*expr)[i] == values_of(call.args@)[i]);
+                lemma_child_below(*expr, i);
+            }
+            assert(args_under(args@, *expr));
             if all {
                 reveal_with_fuel(values_of, 2);
                 assert(values_of(call.args@) =~= seq![of]);
@@ -696,11 +724,13 @@ impl Lowering<'_, '_> {
         // What is aggregated is read over the joined rows, and aggregates do
         // not nest: no other column is made on the way.
         let column = self.own_column();
+        proof_with! { Ghost(*expr) }
         let Some(total) = self.total(name, &args, column.as_str(), place, depth) else {
             return self.boxed_term(expr, "yaral", Why::Unsupported, Ctx::Above);
         };
         proof_decl! { let ghost (mid, bare) = (*self, total); }
         self.made = self.made.saturating_add(1);
+        proof_with! { Ghost(*expr) }
         let skips = self.ignoring_zeros(name, &args, place);
         let ignores = skips.is_some();
         proof_decl! { let ghost later = *self; }
@@ -745,7 +775,9 @@ impl Lowering<'_, '_> {
             || name == "earliest"
             || name == "latest"
         {
-            return self.total_read(name, &args, column.as_str(), ignores, place, depth);
+            proof_with! { Ghost(*expr) }
+            let r = self.total_read(name, &args, column.as_str(), ignores, place, depth);
+            return r;
         }
         Term::field(column.as_str(), None).at(place, self.session.via())
     }
@@ -1070,7 +1102,10 @@ impl Lowering<'_, '_> {
     /// it and the greatest, and `window.median` it or the other middle value, which is open
     /// (`median_pick`).
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
         requires
+            args_under(args@, of_call),
             depth < NEST,
         ensures
             name@ == "earliest"@ || name@ == "latest"@ ==> *final(self) == *old(self) && (
@@ -1102,6 +1137,7 @@ impl Lowering<'_, '_> {
                     depth as nat,
                 )
             },
+        decreases of_call, 2nat, 4nat,
     )]
     fn total_read(
         &mut self,
@@ -1116,8 +1152,10 @@ impl Lowering<'_, '_> {
         if name == "earliest" || name == "latest" {
             self.to_microseconds(column, place)
         } else if name == "window.range" {
+            proof_with! { Ghost(of_call) }
             self.range_read(args, column, ignores, place, depth)
         } else if name == "window.median" {
+            proof_with! { Ghost(of_call) }
             self.median_read(args, column, ignores, place, depth)
         } else {
             let made = Term::field(column, None);
@@ -1132,7 +1170,10 @@ impl Lowering<'_, '_> {
 
     /// `window.range` answers with the least and the greatest.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
         requires
+            args_under(args@, of_call),
             depth < NEST,
         ensures
             !makes_two(*old(self), "window.range"@, args@) ==> reads_alone(
@@ -1156,6 +1197,7 @@ impl Lowering<'_, '_> {
                     depth as nat,
                 )
             },
+        decreases of_call, 2nat, 3nat,
     )]
     fn range_read(
         &mut self,
@@ -1167,6 +1209,7 @@ impl Lowering<'_, '_> {
     ) -> Term {
         proof! { lemma_read_names(); }
         proof_decl! { let ghost was = *self; }
+        proof_with! { Ghost(of_call) }
         let greatest = self.greatest(args, place, depth);
         proof_decl! { let ghost widest = greatest; }
         let made = Term::field(column, None);
@@ -1200,7 +1243,10 @@ impl Lowering<'_, '_> {
 
     /// `window.median` answers with one of the two middle values.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
         requires
+            args_under(args@, of_call),
             depth < NEST,
         ensures
             !makes_two(*old(self), "window.median"@, args@) ==> reads_alone(
@@ -1224,6 +1270,7 @@ impl Lowering<'_, '_> {
                     depth as nat,
                 )
             },
+        decreases of_call, 2nat, 3nat,
     )]
     fn median_read(
         &mut self,
@@ -1239,6 +1286,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost bare = field; }
         let made = field.at(place, self.session.via());
         proof_decl! { let ghost first = made; }
+        proof_with! { Ghost(of_call) }
         let Some(upper) = self.upper_median(args, place, depth) else {
             let made = self.read_number(made, true, ignores, place);
             proof! { lemma_alone_read(bare, first, made, column@, true, ignores); }
@@ -1342,10 +1390,15 @@ impl Lowering<'_, '_> {
 
     /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
+        requires
+            args_under(args@, of_call),
         ensures
             r is Some == skips_zeros(name@, args@),
             final(self).aggregating == old(self).aggregating,
             args@.len() == 1 ==> r is None && *final(self) == *old(self),
+        decreases of_call, 2nat, 0nat,
     )]
     fn ignoring_zeros(
         &mut self,
@@ -1522,9 +1575,14 @@ impl Lowering<'_, '_> {
     /// as its condition, that the value is no zero to be skipped and that the row is none left
     /// out for an absent event, the two of which there are ([`is_second`]).
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
+        requires
+            args_under(args@, of_call),
         ensures
             final(self).aggregating == old(self).aggregating,
             is_second(*final(self), name@, args@, made.formal(), r.formal()),
+        decreases of_call, 2nat, 1nat,
     )]
     fn second_only(
         &mut self,
@@ -1534,6 +1592,7 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
     ) -> Aggregate {
         proof_decl! { let ghost base = made.formal(); }
+        proof_with! { Ghost(of_call) }
         let zeros = self.ignoring_zeros(name, args, place);
         let there = self.without_absent(name, args, &made, place);
         proof_decl! { let ghost (skip, left) = (zeros, there); }
@@ -1569,7 +1628,10 @@ impl Lowering<'_, '_> {
     /// of its own, of the greatest of the first argument over the rows that the first one
     /// reads. Nothing only without an argument or outside an aggregation.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
         requires
+            args_under(args@, of_call),
             depth < NEST,
         ensures
             args@.len() == 0 ==> r is None && *final(self) == *old(self),
@@ -1582,6 +1644,7 @@ impl Lowering<'_, '_> {
                 &&& r matches Some(term)
                 &&& adds_greatest(*old(self), *final(self), args@, term, all@.last().formal(), depth as nat)
             },
+        decreases of_call, 2nat, 2nat,
     )]
     fn greatest(
         &mut self,
@@ -1606,6 +1669,7 @@ impl Lowering<'_, '_> {
         let bare = Aggregate::new(&column, agg);
         let aggregate = bare.at(place, self.session.via());
         proof_decl! { let ghost base = aggregate.formal(); }
+        proof_with! { Ghost(of_call) }
         let aggregate = self.second_only("window.range", args, aggregate, place);
         proof_decl! { let ghost (last, had, two) = (aggregate, self.aggregating, *self); }
         self.aggregating.as_mut()?.push(aggregate);
@@ -1631,7 +1695,10 @@ impl Lowering<'_, '_> {
     /// aggregate more, the last, under a column of its own, over the rows that the first one
     /// reads. Nothing only without an argument or outside an aggregation.
     #[verus_spec(r =>
+        with
+            Ghost(of_call): Ghost<Part>,
         requires
+            args_under(args@, of_call),
             depth < NEST,
         ensures
             args@.len() == 0 ==> r is None && *final(self) == *old(self),
@@ -1644,6 +1711,7 @@ impl Lowering<'_, '_> {
                 &&& r matches Some(term)
                 &&& adds_upper_median(*old(self), *final(self), args@, term, all@.last().formal(), depth as nat)
             },
+        decreases of_call, 2nat, 2nat,
     )]
     fn upper_median(
         &mut self,
@@ -1674,6 +1742,7 @@ impl Lowering<'_, '_> {
         let bare = Aggregate::new(&column, agg);
         let aggregate = bare.at(place, self.session.via());
         proof_decl! { let ghost base = aggregate.formal(); }
+        proof_with! { Ghost(of_call) }
         let aggregate = self.second_only("window.median", args, aggregate, place);
         proof_decl! { let ghost (last, had, two) = (aggregate, self.aggregating, *self); }
         self.aggregating.as_mut()?.push(aggregate);
