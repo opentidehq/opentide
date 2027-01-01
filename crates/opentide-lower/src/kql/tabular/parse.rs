@@ -752,7 +752,13 @@ mod tests {
         let mut session = Session::new(profile().unwrap(), SOURCE);
         let catalog = Catalog::for_workspace(Dialect::Sentinel, SOURCE);
         let tree = read::query(&mut session, SOURCE, Dialect::Sentinel, &catalog).unwrap();
-        let mut kql = Kql::new(session, SOURCE, catalog, tree.names.clone());
+        let mut kql = Kql::new(
+            session,
+            SOURCE,
+            catalog,
+            tree.names.clone(),
+            tree.names.clone(),
+        );
         let table = kql.tabular(&tree.body);
         let written = pattern(&stage.parts).unwrap();
         let text = Term::field("s", None);

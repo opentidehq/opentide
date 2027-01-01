@@ -1893,7 +1893,7 @@ proof fn lemma_replace_made(
 }
 
 /// A cast to a type.
-proof fn lemma_cast_made(
+pub(super) proof fn lemma_cast_made(
     first: formal::Json,
     r: formal::Json,
     args: formal::Json,

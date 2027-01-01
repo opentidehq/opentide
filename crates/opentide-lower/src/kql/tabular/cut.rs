@@ -77,7 +77,7 @@ pub(super) fn counted(table: Table, name: &str) -> Table {
     ensures
         is_cut(table, r, n),
 )]
-fn first_of(table: Table, n: u32) -> Table {
+pub(in crate::kql) fn first_of(table: Table, n: u32) -> Table {
     let order = table.order();
     proof_decl! { let ghost (from, by) = (table.plan, order); }
     let plan = table.plan.keep(Limit::stated(n), Keys::None, order);

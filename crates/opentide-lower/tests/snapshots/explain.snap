@@ -31,6 +31,7 @@ rows of *
 set $table = $source
 where
   some column of the row's columns where (if type_of(column) is any of ["string", "list", "map"] then column as string has the word "word" (any case of a to z), else false)
+set $$table = $table
 
 ## T | where * !startswith 'svc-' and * has '4624'
 rows of T
