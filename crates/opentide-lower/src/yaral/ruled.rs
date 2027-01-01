@@ -10,13 +10,18 @@
 //!
 //! [`lemma_rule_events`] is the same of a rule without `match`: a row for each choice of events that
 //! meets `condition`, or one for each combination of the events' ids. It asks that no two joined
-//! rows have the same events (`entire::all_alone`), and no count (`#e`) in `condition`.
+//! rows have the same events (`entire::all_alone`), and no count (`#e`) in `condition`. It is of the
+//! plan that is returned, and where the ids of the events tell the detections apart its rows are ones
+//! that the meaning allows (`allowed::events_allowed`).
 //!
 //! [`lemma_rule_gives`] says it of the plan that is returned, in the meaning's own word: its rows
 //! are ones that `after::gives` allows (`yaral::allowed`), where no count (`#e`) stands in
-//! `condition`.
+//! `condition`. That is asked of what the lowering made (`of.counted`), not of the query.
 //!
-//! What stays a premise is of two kinds. Of the code: that the lowering is a new one ([`is_new`]),
+//! What stays a premise is of two kinds. Of the code: that the window of `match` is lowered and is
+//! no box (`made.window`, by `Lowering::keeps_windows`; its kind and length are proved to be the
+//! query's), that a query without `match` does not group (`!made.grouped`, by
+//! `Lowering::aggregates`), neither of which is proved, that the lowering is a new one ([`is_new`]),
 //! that no thing of `match` is one for which the joined rows are tested (`whole::says_values`), that
 //! it takes no event for one that may be absent (`joins::all_there`) and keeps its set of those as
 //! the standard library does (`btree_set_inv`), that the filters of the zero values are the right
@@ -25,7 +30,7 @@
 //! `entire::group_reads`): what the source gives, how large it is, and the types of the fields.
 //!
 //! What was one and is proved: no box for windows without events stands beside the groups of a
-//! rule that asks for an event (`exists::denies_none`), the columns of an input are of the
+//! rule that asks for an event (`exists::denies_none`, asked of tumbling windows alone), the columns of an input are of the
 //! placeholders that its lines give it, and no line gives one to two inputs; the lowering finds the
 //! inputs of the query and tells them apart by their names, its joins are plain, and it groups
 //! (`yaral::started`, which says what it asks of the names of the query).
@@ -42,7 +47,8 @@ use vstd::std_specs::btree::btree_set_inv;
 
 use super::Lowering;
 use super::allowed::{
-    aggregates_alone, first_is_free, lemma_rows_allowed, plain_rule, rows_allowed,
+    aggregates_alone, events_allowed, first_is_free, ids_apart, lemma_events_allowed,
+    lemma_rows_allowed, plain_rule, rows_allowed,
 };
 use super::by_window::all_panes;
 use super::chosen::all_picks;
@@ -373,18 +379,23 @@ proof fn lemma_joins_fed(
 }
 
 /// Where nothing stands over the rows, they are those of the plan that is returned.
-proof fn lemma_no_steps(of: Whole, j: formal::Json)
+proof fn lemma_no_steps(
+    of: Whole,
+    j: formal::Json,
+    mid: formal::Json,
+    steps: Seq<(After, ByteSpan)>,
+)
     requires
-        are_steps(of.then, of.steps, false, of.tail, of.counted),
-        are_behind(j, of.mid, of.steps),
+        are_steps(of.then, steps, false, of.tail, of.counted),
+        are_behind(j, mid, steps),
         of.tail.len() == 0,
         of.counted.len() == 0,
     ensures
-        j == of.mid,
+        j == mid,
 {
     let (kept, dropped) = choose|kept: Seq<(After, ByteSpan)>, dropped: Seq<(After, ByteSpan)>|
-        of.steps == #[trigger] (kept + of.tail + dropped) && kept.len() == 0 && dropped.len() == 0;
-    assert(of.steps.len() == 0);
+        steps == #[trigger] (kept + of.tail + dropped) && kept.len() == 0 && dropped.len() == 0;
+    assert(steps.len() == 0);
 }
 
 /// Whether an ordinary rule with a window is one of which the rows are proved: what `assemble`
@@ -417,8 +428,11 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& match_by(ctx.query).len() > 0
     &&& match_by(ctx.query)[0].is is Variable
     &&& are_lines(made.first, ctx.query.outcome@, true)
-    &&& lines_covered(ctx.query.condition@)
-    &&& denies_none(
+    &&& lines_covered(
+        ctx.query.condition@,
+    )
+    // No block without events is a group: only a tumbling window has those.
+    &&& asked.kind is Tumbling ==> denies_none(
         ctx.query,
     )
     // The lowering, where its code is not proved.
@@ -545,7 +559,6 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     lemma_joins_fed(of, made, steps, parts, f, ctx, w, asked, window, lines, join);
     assert(!of.beside) by {
         reveal(is_plan_of);
-        reveal(super::whole::is_whole);
     }
     assert(super::whole::is_whole(
         of,
@@ -611,6 +624,7 @@ proof fn lemma_asked_groups<'a, 's, 'p>(
     ensures
         made.grouped,
         of.tail.len() == 0,
+        made.window matches Some(w) && w.kind is Tumbling ==> asked.kind is Tumbling,
         super::whole::is_whole(of, j, Some(made.keys), made.window, made.outcomes, made.filters),
 {
     hide(starts_plainly);
@@ -677,7 +691,7 @@ pub(super) proof fn lemma_rule_gives<'a, 's, 'p>(
         of.mid,
         of.steps,
     ));
-    lemma_no_steps(of, j);
+    lemma_no_steps(of, j, of.mid, of.steps);
     let r = lemma_rule_rows(before, of, made, j, ctx, read, asked, window, w, at, p);
     if table(w, r.0, r.1) is Ok {
         lemma_rows_allowed(made.last, ctx, r.2, w, at, table(w, p, at)->Ok_0);
@@ -798,10 +812,11 @@ proof fn lemma_joins_fed_all(
     lemma_feds_made(ctx, lines, join, f.given);
 }
 
-/// The rows of an ordinary rule without `match` are those of its meaning.
+/// The rows of an ordinary rule without `match` are those of its meaning, and these steps stand over
+/// them.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
-pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
+proof fn lemma_rule_detections<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     of: Whole<'a, 's>,
     made: Made<'a, 's>,
@@ -850,6 +865,7 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
         are_behind(j, r.0, r.1),
         are_steps(of.then, r.1, false, of.tail, of.counted),
         of.tail.len() == 0,
+        of.counted.len() == 0,
         r.2 is Some == (!of.l.search && has_copies(of.l)),
         r.2 matches Some(ids) ==> are_kept_ids(of.l, of.steps[0].0, ids),
         forall|p: means::Plan| #[trigger]
@@ -925,6 +941,9 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
     assert(super::whole::is_whole(of, j, None, None, made.outcomes, made.filters)) by {
         reveal(is_plan_of);
     }
+    assert(of.counted.len() == 0) by {
+        reveal(super::whole::is_whole);
+    }
     lemma_query_events(
         steps,
         ctx,
@@ -945,6 +964,127 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
         f.zeros,
         at,
     )
+}
+
+/// The plan that is returned for an ordinary rule without `match` has the rows of its meaning: one
+/// for each detection for which `condition` is met, or, where a choice of events may have several
+/// joined rows, one for each choice of the events' ids (`r.2`). Where the ids tell the detections
+/// apart (`allowed::ids_apart`), they are ones that `after::gives` allows
+/// (`allowed::events_allowed`).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    w: World,
+    at: Scope,
+    p: means::Plan,
+) -> (r: (means::Plan, Scope, Option<Seq<int>>))
+    requires
+// What `assemble` gives.
+
+        is_plan_of(of, made, j, ctx.query),
+        has_joins(before, of, made, ctx.query, read),
+        // The query.
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        plain_query(ctx),
+        ordinary_lines(ctx.query),
+        window_of(ctx.query) is None,
+        in_turn(ctx.query.outcome@, 0),
+        plain_rule(ctx),
+        aggregates_alone(ctx.query),
+        first_is_free(ctx),
+        are_lines(made.first, ctx.query.outcome@, false),
+        lines_covered(ctx.query.condition@),
+        // The lowering, where its code is not proved.
+        all_there(made.last),
+        btree_set_inv(&made.first.optional),
+        joins_two(ctx.query),
+        names_plain(ctx.query),
+        !made.grouped,
+        made.window is None,
+        made.last.counts@.len() == 0,
+        is_new(before),
+        starts_plainly(ctx.query),
+        // The world.
+        all_alone(ctx),
+        forall|
+            steps: Steps<'a, 's>,
+            parts: Seq<Part>,
+            lines: Lines<'a, 's, 'p>,
+            join: Joining<'a, 's, 'p>,
+        | #[trigger]
+            are_tied(of, made, ctx.query, steps, parts, lines, join) ==> exists|f: Given|
+             #[trigger]
+                is_fed_all(f, ctx, w, at, of, steps, lines, join),
+        says_plan(j, p),
+    ensures
+        says_plan(of.from, r.0),
+        within(r.1, at),
+        r.2 is Some == (!of.l.search && has_copies(of.l)),
+        r.2 matches Some(ids) ==> are_kept_ids(of.l, of.steps[0].0, ids),
+        table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && (exists|groups: Seq<Group>|
+         #[trigger]
+            are_groups_of(ctx, groups) && are_events_of(of.l, ctx, r.2, w, at, groups, out)) && ((
+        r.2 matches Some(ids) ==> ids_apart(of.l, ctx, ids)) ==> events_allowed(
+            of.l,
+            ctx,
+            w,
+            at,
+            out,
+        ))),
+{
+    hide(is_plan_of);
+    hide(has_joins);
+    hide(joins_plainly);
+    hide(all_there);
+    hide(joins_two);
+    hide(names_plain);
+    hide(are_lines);
+    hide(lines_covered);
+    hide(ordinary_lines);
+    hide(starts_plainly);
+    hide(is_new);
+    hide(may_lack);
+    hide(are_steps);
+    hide(are_behind);
+    hide(are_events_of);
+    hide(are_kept_ids);
+    hide(are_groups_of);
+    hide(all_alone);
+    hide(has_copies);
+    hide(in_turn);
+    hide(plain_query);
+    hide(is_fed_all);
+    hide(are_tied);
+    hide(plain_rule);
+    hide(aggregates_alone);
+    hide(first_is_free);
+    hide(ids_apart);
+    hide(events_allowed);
+    let (mid, left, once) = lemma_rule_detections(before, of, made, j, ctx, read, w, at);
+    lemma_no_steps(of, j, mid, left);
+    let (source, there) = choose|source: means::Plan, there: Scope|
+        {
+            &&& #[trigger] says_plan(of.from, source)
+            &&& #[trigger] within(there, at)
+            &&& table(w, source, there) is Ok ==> (table(w, p, at) matches Ok(out) && exists|
+                groups: Seq<Group>,
+            | #[trigger]
+                are_groups_of(ctx, groups) && are_events_of(of.l, ctx, once, w, at, groups, out))
+        };
+    if table(w, source, there) is Ok && (once matches Some(ids) ==> ids_apart(of.l, ctx, ids)) {
+        let out = table(w, p, at)->Ok_0;
+        let groups = choose|groups: Seq<Group>| #[trigger]
+            are_groups_of(ctx, groups) && are_events_of(of.l, ctx, once, w, at, groups, out);
+        lemma_events_allowed(of.l, ctx, once, w, at, groups, out);
+    }
+    (source, there, once)
 }
 
 } // verus!

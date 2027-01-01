@@ -6,24 +6,35 @@
 //! (`is_in_order`). What is proved ([`lemma_groups_allowed`]): where what a group shows does not
 //! depend on which of its events stands first ([`first_is_free`]), the groups for which
 //! `condition` is met show rows that the meaning finds (`after::is_found`), and that `after::gives`
-//! allows, which is what `after::rule_gives` says of a rule ([`found_gives`]). [`lemma_rows_allowed`] says it of the rows of a plan.
+//! allows, which is what `after::rule_gives` says of a rule ([`found_gives`]).
+//!
+//! [`lemma_rows_allowed`] says it of the rows of a plan: the groups whose values its columns have are
+//! the groups that the meaning shows ([`rows_allowed`]), and what such a group shows for an outcome
+//! variable is the value that the column is held to ([`lemma_shows_asked`]).
+//! [`lemma_events_allowed`] says it of a query that does not group, where the ids of the events
+//! tell its detections apart ([`ids_apart`]).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
 use opentide_semantics::algebra::seqs::lemma_filter_permuted;
 use opentide_semantics::env::{Scope, Table, is_order};
+use opentide_semantics::kept_columns::lemma_with;
+use opentide_semantics::keys::those;
 use opentide_semantics::meaning::World;
-use opentide_semantics::value::Value;
-use opentide_yaral::reading::{Kind, Query};
+use opentide_semantics::value::{Key, Record, Text, Value, value_at, with};
+use opentide_yaral::reading::{Kind, Line, Query};
 use vstd::prelude::*;
 
 use super::entire::{are_groups_in, are_groups_of, are_rows_of, orders};
 use super::found_groups::{are_kept, found_by};
 use super::group_row::in_turn;
 use super::grouped::{has_group, lemma_joins_group, lemma_new_group};
+use super::kept_once::{ids_by, is_once, those_met};
 use super::lines::{assigned, is_bare};
+use super::meaning::asked::Asked;
 use super::meaning::stages::after::{
-    Found, Shown, found_of, gives, is_found, is_in_order, is_kept, kept_of, shown, sorts,
+    Found, Shown, end_shown, found_of, gives, group_asked, is_found, is_in_order, is_kept, kept_of,
+    match_columns, one_of_each, outcome_columns, shown, sorts,
 };
 use super::meaning::stages::conditions::condition_met;
 use super::meaning::stages::events::{Ctx as Pages, Member, joined};
@@ -31,11 +42,12 @@ use super::meaning::stages::groups::{
     Group, GroupKey, Span, grouped, groups_in, groups_of, has_pivot, keeps, key_of, spans,
     spans_of, window_of,
 };
-use super::meaning::stages::outcomes::{calls_of, is_total, totals_fit};
-use super::meaning::stages::reads::once;
+use super::meaning::stages::outcomes::{assign_all, assignment, calls_of, is_total, totals_fit};
+use super::meaning::stages::reads::{match_by, once};
 use super::page::rows_fit;
 use super::plans::ends_there;
 use super::shown::totals_allowed;
+use super::whole::are_events_of;
 use super::{Ctx, Lowering};
 
 verus! {
@@ -856,8 +868,21 @@ pub(super) open spec fn aggregates_alone(query: Query) -> bool {
             ) && is_bare(of))
 }
 
-/// Whether some rows of a plan are rows that the meaning allows: each column that is shown has,
-/// of each row, the value that the row in its place has.
+/// The rows of the pages for some groups for which the condition is met.
+pub(super) open spec fn met_by(
+    ctx: Pages,
+    groups: Seq<Group>,
+    totals: Seq<Map<ByteSpan, Value>>,
+) -> Seq<Found> {
+    found_by(ctx, groups, totals).filter(|f: Found| condition_met(f.asked, ctx.query.condition@))
+}
+
+/// Whether some rows of a plan are rows that the meaning allows. There are groups of the query,
+/// and values that the pages allow for their aggregates, of which the rows with the condition met
+/// ([`met_by`]) are both: what the plan's columns have, row by row (`rows_fit`, which reads
+/// `Found::asked`), and, as the query shows them (`Found::columns`), what the meaning gives. It is
+/// one list of `found_of`, which makes the two of the same values: a row of a plan with `$n = 7`
+/// where the pages count 5 is none of them.
 pub(super) open spec fn rows_allowed(
     l: Lowering,
     ctx: Pages,
@@ -865,11 +890,95 @@ pub(super) open spec fn rows_allowed(
     at: Scope,
     out: Table,
 ) -> bool {
-    exists|found: Seq<Found>| #[trigger]
-        rows_fit(l, Ctx::Grouped, w, at, out, found) && found_gives(
-            ctx,
-            found.map_values(|f: Found| shown(ctx, f)),
-        )
+    exists|groups: Seq<Group>, totals: Seq<Map<ByteSpan, Value>>|
+        {
+            &&& #[trigger] are_met(ctx, groups, totals)
+            &&& rows_fit(l, Ctx::Grouped, w, at, out, met_by(ctx, groups, totals))
+            &&& found_gives(ctx, met_by(ctx, groups, totals).map_values(|f: Found| shown(ctx, f)))
+        }
+}
+
+/// Whether these are the groups of a query, with a value that the pages allow for each aggregate.
+pub(super) open spec fn are_met(
+    ctx: Pages,
+    groups: Seq<Group>,
+    totals: Seq<Map<ByteSpan, Value>>,
+) -> bool {
+    &&& are_groups_of(ctx, groups)
+    &&& totals.len() == groups.len()
+    &&& forall|n: int|
+        0 <= n < groups.len() ==> totals_fit(ctx, (#[trigger] groups[n]).members, totals[n])
+}
+
+/// The columns of a row of the pages have for each outcome variable the value that the plan's
+/// column is held to (`Found::asked`), so what is shown is what the plan gives ([`rows_allowed`]).
+pub(super) proof fn lemma_shows_asked(ctx: Pages, g: Group, totals: Map<ByteSpan, Value>, k: int)
+    requires
+        0 <= k < ctx.query.outcome@.len(),
+        assignment(ctx.query.outcome@[k]) matches Some((x, _)) && x != "window_start"@ && x
+            != "window_end"@,
+    ensures
+        ({
+            let (found, x) = (
+                found_of(ctx, g, totals),
+                assignment(ctx.query.outcome@[k])->Some_0.0,
+            );
+            value_at(found.columns, x) == found.asked.held[x]
+        }),
+{
+    let lines = ctx.query.outcome@;
+    let x = assignment(lines[k])->Some_0.0;
+    let q = group_asked(ctx, g, totals);
+    let held = assign_all(q, lines);
+    let by = match_by(ctx.query);
+    let row = match_columns(by, g.values, by.len());
+    let grouped = outcome_columns(row, held, lines);
+    lemma_all_held(q, lines, k);
+    lemma_outcome_shown(row, held, lines, k);
+    if let Some(s) = g.key.span {
+        let first = with(grouped, "window_start"@, Value::Time(s.start));
+        lemma_with(grouped, "window_start"@, Value::Time(s.start), x);
+        lemma_with(first, "window_end"@, Value::Time(end_shown(ctx.base.env, s)), x);
+    }
+}
+
+/// Each line that assigns a variable gives it a value.
+proof fn lemma_all_held(q: Asked, lines: Seq<Line>, k: int)
+    requires
+        0 <= k < lines.len(),
+        assignment(lines[k]) is Some,
+    ensures
+        assign_all(q, lines).contains_key(assignment(lines[k])->Some_0.0),
+    decreases lines.len(),
+{
+    if k < lines.len() - 1 {
+        assert(lines.drop_last()[k] == lines[k]);
+        lemma_all_held(q, lines.drop_last(), k);
+    }
+}
+
+/// The column of each of them has the value that the variable is left with.
+proof fn lemma_outcome_shown(row: Record, held: Map<Text, Value>, lines: Seq<Line>, k: int)
+    requires
+        0 <= k < lines.len(),
+        assignment(lines[k]) is Some,
+        held.contains_key(assignment(lines[k])->Some_0.0),
+    ensures
+        value_at(outcome_columns(row, held, lines), assignment(lines[k])->Some_0.0)
+            == held[assignment(lines[k])->Some_0.0],
+    decreases lines.len(),
+{
+    let x = assignment(lines[k])->Some_0.0;
+    let before = outcome_columns(row, held, lines.drop_last());
+    if k < lines.len() - 1 {
+        assert(lines.drop_last()[k] == lines[k]);
+        lemma_outcome_shown(row, held, lines.drop_last(), k);
+    }
+    if let Some((y, _)) = assignment(lines.last()) {
+        if held.contains_key(y) {
+            lemma_with(before, y, held[y], x);
+        }
+    }
 }
 
 /// The rows of the groups of a query are rows that the meaning allows.
@@ -946,6 +1055,202 @@ pub(super) proof fn lemma_rows_allowed(
         }
     }
     lemma_groups_allowed(ctx, groups, totals);
+    assert(are_met(ctx, groups, totals));
+}
+
+// ---- The rows of a query that does not group
+/// Some things in another order.
+pub(super) open spec fn moved<A>(of: Seq<A>, at: Seq<int>) -> Seq<A> {
+    at.map_values(|i: int| of[i])
+}
+
+/// Whether the ids of the events tell the rows apart for which the condition is met: an event has
+/// an id, and no other has it. The lowering keeps one row for each choice of ids
+/// (`kept_once::is_once`), and the meaning one for each choice of events.
+pub(super) open spec fn ids_apart(l: Lowering, ctx: Pages, ids: Seq<int>) -> bool {
+    forall|groups: Seq<Group>| #[trigger]
+        are_groups_of(ctx, groups) ==> ids_by(l, ids, those_met(ctx, groups)).no_duplicates()
+}
+
+/// The same of a query that does not group ([`rows_allowed`]): what the plan's columns have and
+/// what the meaning gives are of one list, the detections for which the condition is met, in some
+/// order.
+pub(super) open spec fn events_allowed(
+    l: Lowering,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    out: Table,
+) -> bool {
+    exists|groups: Seq<Group>, to: Seq<int>|
+        {
+            let found = #[trigger] moved(those_met(ctx, groups), to);
+            &&& are_groups_of(ctx, groups)
+            &&& is_order(to, those_met(ctx, groups).len())
+            &&& rows_fit(l, Ctx::Above, w, at, out, found)
+            &&& found_gives(ctx, found.map_values(|f: Found| shown(ctx, f)))
+        }
+}
+
+/// What the meaning allows it allows in any order, where the query sorts nothing.
+proof fn lemma_gives_moved(ctx: Pages, rows: Seq<Shown>, to: Seq<int>)
+    requires
+        ends_there(ctx.query),
+        found_gives(ctx, rows),
+        is_order(to, rows.len()),
+    ensures
+        found_gives(ctx, moved(rows, to)),
+{
+    hide(shown);
+    let found = choose|found: Seq<Found>| #[trigger]
+        is_found(ctx, found) && rows == found.map_values(|f: Found| shown(ctx, f));
+    let after = moved(found, to);
+    assert(sorts(ctx.query).len() == 0) by {
+        assert(ctx.query.order@.map_values(|s: opentide_yaral::reading::Sorted| s.by@)
+            =~= Seq::empty());
+    }
+    assert(is_found(ctx, after)) by {
+        let (kept, once, ordered) = choose|kept: Seq<Found>, once: Seq<Found>, ordered: Seq<Found>|
+            {
+                &&& #[trigger] is_kept(ctx, kept)
+                &&& #[trigger] super::meaning::stages::after::is_deduped(ctx, kept, once)
+                &&& #[trigger] is_in_order(ctx, once, ordered)
+                &&& found == super::meaning::stages::after::limited(ordered, ctx.query.limit@)
+            };
+        assert(found == ordered);
+        assert(is_in_order(ctx, once, after)) by {
+            let by = sorts(ctx.query);
+            let parts = by.map_values(|s: (opentide_yaral::reading::Part, bool)| s.0);
+            let keys = once.map_values(|f: Found| super::meaning::stages::after::key_on(f, parts));
+            let down = by.map_values(|s: (opentide_yaral::reading::Part, bool)| s.1);
+            let was = choose|was: Seq<int>| #[trigger]
+                is_order(was, once.len()) && super::meaning::stages::after::is_sorted_by(
+                    keys,
+                    down,
+                    was,
+                ) && ordered == was.map_values(|i: int| once[i]);
+            let now = moved(was, to);
+            assert forall|i: int, j: int| 0 <= i < j < now.len() implies #[trigger] now[i]
+                != #[trigger] now[j] by {
+                assert(to[i] != to[j]);
+                assert(was[to[i]] != was[to[j]]);
+            }
+            assert(is_order(now, once.len()));
+            assert(super::meaning::stages::after::is_sorted_by(keys, down, now));
+            assert(after =~= now.map_values(|i: int| once[i]));
+        }
+        assert(after == super::meaning::stages::after::limited(after, ctx.query.limit@));
+    }
+    assert(moved(rows, to) =~= after.map_values(|f: Found| shown(ctx, f)));
+}
+
+/// One of each of some keys that differ is all of them.
+proof fn lemma_each_is_all(keys: Seq<Seq<Key>>, which: Seq<int>)
+    requires
+        keys.no_duplicates(),
+        one_of_each(keys, which),
+    ensures
+        is_order(which, keys.len()),
+{
+    let all = Seq::new(keys.len(), |i: int| i);
+    assert forall|i: int, j: int| 0 <= i < j < which.len() implies #[trigger] which[i]
+        != #[trigger] which[j] by {
+        assert(keys[which[i]] != keys[which[j]]);
+    }
+    assert(which.no_duplicates());
+    assert(all.no_duplicates());
+    which.unique_seq_to_set();
+    all.unique_seq_to_set();
+    assert(which.to_set() =~= all.to_set()) by {
+        assert forall|k: int| which.to_set().contains(k) implies all.to_set().contains(k) by {
+            let i = choose|i: int| 0 <= i < which.len() && which[i] == k;
+            assert(0 <= which[i] < keys.len());
+            assert(all[k] == k);
+        }
+        assert forall|k: int| all.to_set().contains(k) implies which.to_set().contains(k) by {
+            let i = choose|i: int| 0 <= i < all.len() && all[i] == k;
+            assert(super::meaning::stages::after::has_picked(keys, which, keys[k]));
+            let n = choose|n: int| 0 <= n < which.len() && keys[#[trigger] which[n]] == keys[k];
+            assert(which[n] == k);
+        }
+    }
+}
+
+/// The rows of a query that does not group are rows that the meaning allows.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_events_allowed(
+    l: Lowering,
+    ctx: Pages,
+    once: Option<Seq<int>>,
+    w: World,
+    at: Scope,
+    groups: Seq<Group>,
+    out: Table,
+)
+    requires
+        plain_rule(ctx),
+        first_is_free(ctx),
+        aggregates_alone(ctx.query),
+        in_turn(ctx.query.outcome@, 0),
+        are_groups_of(ctx, groups),
+        once matches Some(ids) ==> ids_apart(l, ctx, ids),
+        are_events_of(l, ctx, once, w, at, groups, out),
+    ensures
+        events_allowed(l, ctx, w, at, out),
+{
+    hide(first_is_free);
+    hide(are_groups_of);
+    hide(found_gives);
+    hide(shown);
+    hide(found_of);
+    hide(condition_met);
+    hide(rows_fit);
+    hide(calls_of);
+    hide(is_total);
+    let met = those_met(ctx, groups);
+    let none = Seq::new(groups.len(), |i: int| Map::<ByteSpan, Value>::empty());
+    assert(calls_of(ctx.query).len() == 0) by {
+        if calls_of(ctx.query).len() > 0 {
+            let call = calls_of(ctx.query)[0];
+            let k = choose|k: int|
+                #![trigger ctx.query.outcome@[k]]
+                0 <= k < ctx.query.outcome@.len() && (assigned(ctx.query.outcome@[k]) matches Some(
+                    (_, of),
+                ) && of.at == call.0 && of.is == Kind::Call(call.1) && is_bare(of));
+            assert(k < 0);
+        }
+    }
+    lemma_groups_allowed(ctx, groups, none);
+    let rows = met.map_values(|f: Found| shown(ctx, f));
+    assert(found_gives(ctx, rows));
+    let (to, after) = match once {
+        None => {
+            let to = Seq::new(met.len(), |i: int| i);
+            assert(moved(met, to) =~= met);
+            (to, met)
+        },
+        Some(ids) => {
+            let (less, after) = choose|less: Table, after: Seq<Found>| #[trigger]
+                is_once(l, ids, less, met, out, after) && rows_fit(
+                    l,
+                    Ctx::Above,
+                    w,
+                    at,
+                    out,
+                    after,
+                );
+            let keys = ids_by(l, ids, met);
+            let to = choose|to: Seq<int>| #[trigger]
+                one_of_each(keys, to) && out == those(less, to) && after == to.map_values(
+                    |i: int| met[i],
+                );
+            lemma_each_is_all(keys, to);
+            (to, after)
+        },
+    };
+    assert(after == moved(met, to));
+    lemma_gives_moved(ctx, rows, to);
+    assert(moved(rows, to) =~= after.map_values(|f: Found| shown(ctx, f)));
 }
 
 } // verus!

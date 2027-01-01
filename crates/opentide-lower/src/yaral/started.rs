@@ -784,6 +784,10 @@ pub(super) proof fn lemma_groups(before: Lowering, query: Query, after: Lowering
         match_by(query)[0].is is Variable,
     ensures
         read.grouped,
+        read.rest.window matches Some(w) ==> (window_of(query) matches Some(asked) && same_kind(
+            w.kind,
+            asked.kind,
+        )),
 {
     hide(grows);
     hide(are_sorted);
