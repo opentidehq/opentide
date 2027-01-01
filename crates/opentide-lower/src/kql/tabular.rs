@@ -66,6 +66,7 @@ mod distinct;
 mod expand;
 pub(super) mod grouped;
 mod join;
+mod keyed;
 mod lists;
 mod narrowed;
 mod parse;
@@ -364,6 +365,14 @@ impl Kql<'_> {
                 }
                 r
             }
+            Does::ParseKv(given) => {
+                let r = self.keyed(table, given, at);
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             Does::Extend(_) | Does::Project(_) | Does::Fewer(..) => {
                 let r = self.other_stage(of, table);
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
@@ -379,6 +388,7 @@ impl Kql<'_> {
             !(of.is is Extend),
             !(of.is is Project),
             !(of.is is Parse),
+            !(of.is is ParseKv),
             !(of.is is Fewer),
             !(of.is is Rename),
             !(of.is is Where),
@@ -590,9 +600,12 @@ impl Kql<'_> {
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Reorder | Does::Render | Does::Parse(_) => {
-                table
-            }
+            Does::Where(_)
+            | Does::Serialize
+            | Does::Reorder
+            | Does::Render
+            | Does::Parse(_)
+            | Does::ParseKv(_) => table,
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
                 let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));
@@ -622,15 +635,6 @@ impl Kql<'_> {
             Does::Join(join) => self.joined(table, join, at),
             Does::Expand(lists) => self.expanded_rows(table, lists, at),
             Does::Apply(lists, stages, names) => self.applied(table, lists, stages, names, at),
-            Does::ParseKv(given) => {
-                let names: Vec<String> = given.iter().map(|(n, _)| n.clone()).collect();
-                let mut table = self.unlowered("parse-kv", at, table, BoxRows::Each);
-                table.plan = table.plan.sets(names);
-                for (name, ty) in given {
-                    table.set(name, *ty);
-                }
-                self.never_missing(table)
-            }
             Does::Search(exact, predicate, called) => {
                 self.any_search_stage(table, predicate.as_ref(), *exact, called, at)
             }

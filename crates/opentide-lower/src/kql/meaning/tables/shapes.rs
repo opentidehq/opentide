@@ -711,10 +711,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             },
             None => refused_table(before),
         },
-        Does::ParseKv(columns) => Tabled {
-            columns: before.columns + columns_of(columns@),
-            ..before
-        },
+        Does::ParseKv(columns) => super::keyed::keyed_shape(before, columns_of(columns@)),
         Does::Search(..) => if has_column(before.columns, "$$table"@) {
             before
         } else {
