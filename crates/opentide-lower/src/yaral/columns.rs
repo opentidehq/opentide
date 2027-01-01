@@ -175,6 +175,7 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == *old(self),
             r matches Some((input, _)) ==> input < old(self).inputs@.len(),
+            !(expr.is is Field || expr.is is Column) ==> r is None,
             expr.is matches Kind::Field(path) ==> match r {
                 Some((input, typed)) => located(*old(self), path) == Some(
                     (input as int, all_said(typed.steps@)),

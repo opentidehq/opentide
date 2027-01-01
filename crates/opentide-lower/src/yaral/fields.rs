@@ -1268,12 +1268,70 @@ pub(super) fn written(steps: &[Step]) -> String {
 
 /// A column's name up to its first key, without the places in it: the path of
 /// the map or the repeated field that it is a part of.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@ == placeless(name@, false),
+)]
 pub(super) fn without_places(name: &str) -> String {
-    let path = name.split("[\"").next().unwrap_or_default();
-    let mut names = path.split('[');
-    let mut out = names.next().unwrap_or_default().to_owned();
-    for rest in names {
-        out.push_str(rest.split_once(']').map_or("", |(_, after)| after));
+    let n = name.unicode_len();
+    let mut out = String::from_str("");
+    let mut skipping = false;
+    let mut i = 0;
+    proof! {
+        reveal_strlit("");
+        assert(name@.subrange(0, n as int) =~= name@);
+        assert(out@ + placeless(name@, false) =~= placeless(name@, false));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            n == name@.len(),
+            placeless(name@, false) == out@ + placeless(name@.subrange(i as int, n as int), skipping),
+        invariant_except_break
+            true,
+        ensures
+            placeless(name@, false) == out@,
+        decreases n - i,
+    ))]
+    while i < n {
+        let c = name.get_char(i);
+        proof_decl! { let ghost rest = name@.subrange(i as int, n as int); }
+        proof! {
+            assert(rest.subrange(1, rest.len() as int) =~= name@.subrange(i + 1, n as int));
+            assert(rest[0] == c);
+        }
+        if c == '[' {
+            if i + 1 < n && name.get_char(i + 1) == '"' {
+                proof! {
+                    assert(rest[1] == '"');
+                    assert(out@ + Seq::<char>::empty() =~= out@);
+                }
+                break;
+            }
+            skipping = true;
+        } else if skipping {
+            skipping = c != ']';
+        } else {
+            proof_decl! { let ghost before = out@; }
+            out.push(c);
+            proof! {
+                assert(before + (seq![c] + placeless(name@.subrange(i + 1, n as int), false))
+                    =~= out@ + placeless(name@.subrange(i + 1, n as int), false));
+            }
+        }
+        i += 1;
+        proof! {
+            if i == n {
+                assert(name@.subrange(i as int, n as int) =~= Seq::<char>::empty());
+                assert(out@ + Seq::<char>::empty() =~= out@);
+            }
+        }
+    }
+    proof! {
+        if n == 0 {
+            assert(out@ =~= placeless(name@, false));
+        }
     }
     out
 }
@@ -1313,6 +1371,30 @@ fn glued(a: &str, b: &str, c: &str) -> String {
 }
 
 verus! {
+
+/// A column's name up to its first `["`, where each `[` and what follows it up to its `]`
+/// are left out, or all that follows it where no `]` does. `skipping` says that a `[` is open.
+pub(super) open spec fn placeless(name: Seq<char>, skipping: bool) -> Seq<char>
+    decreases name.len(),
+{
+    if name.len() == 0 || (name[0] == '[' && name.len() > 1 && name[1] == '"') {
+        Seq::empty()
+    } else {
+        let rest = name.subrange(1, name.len() as int);
+        if name[0] == '[' {
+            placeless(rest, true)
+        } else if skipping {
+            placeless(rest, name[0] != ']')
+        } else {
+            seq![name[0]] + placeless(rest, false)
+        }
+    }
+}
+
+/// Whether some texts have one.
+pub(super) open spec fn has_text(all: Seq<String>, text: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < all.len() && (#[trigger] all[k])@ == text
+}
 
 /// Whether a step is a repeated field of which no element is picked.
 pub(super) open spec fn is_a_list(step: Step) -> bool {
@@ -2578,13 +2660,30 @@ impl Input {
     /// The column of a map or a repeated field in the event itself, before
     /// anything is unnested: of a field below a repeated one, all its values.
     /// A map that is not there is left as it is.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            input_grows(*old(self), *final(self)),
+            final(self).sets(r@),
+            r@ == "$whole."@ + written_as(all_said(path.steps@)),
+    )]
     pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
-        let name = format!("$whole.{}", written(&path.steps));
+        let mut name = String::from_str("$whole.");
+        name.push_str(written(path.steps.as_slice()).as_str());
         let mut value = of_event(path, at);
         if path.repeats() {
             value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
         }
-        self.set(0, &name, value);
+        proof_decl! { let ghost before = *self; }
+        self.set(0, name.as_str(), value);
+        proof! {
+            assert forall|other: Seq<char>| #[trigger] has(before, other) implies has(*self, other) by {
+                if !(self.source is Stage) {
+                    assert(before.sets(other));
+                    assert(self.keeps(before));
+                }
+            }
+        }
         name
     }
 
@@ -3012,14 +3111,92 @@ impl Input {
     }
 
     /// The columns this input made, which a join has to carry.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            forall|name: Seq<char>| #[trigger]
+                self.sets(name) <==> exists|k: int| 0 <= k < r@.len() && (#[trigger] r@[k])@ == name,
+    )]
     pub(super) fn columns(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut seen = BTreeSet::new();
-        for (set, _) in &self.depths {
-            for (name, _) in set {
-                if seen.insert(name) {
-                    out.push(name.clone());
+        let mut out: Vec<String> = Vec::new();
+        let mut d = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                d <= self.depths@.len(),
+                forall|a: int, b: int|
+                    0 <= a < d && 0 <= b < self.depths@[a].0@.len() ==> has_text(
+                        out@,
+                        (#[trigger] self.depths@[a].0@[b]).0@,
+                    ),
+                forall|k: int| 0 <= k < out@.len() ==> self.sets((#[trigger] out@[k])@),
+            decreases self.depths@.len() - d,
+        ))]
+        while d < self.depths.len() {
+            let set = &self.depths[d].0;
+            let mut c = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    d < self.depths@.len(),
+                    *set == self.depths@[d as int].0,
+                    c <= set@.len(),
+                    forall|a: int, b: int|
+                        0 <= a < d && 0 <= b < self.depths@[a].0@.len() ==> has_text(
+                            out@,
+                            (#[trigger] self.depths@[a].0@[b]).0@,
+                        ),
+                    forall|b: int| 0 <= b < c ==> has_text(out@, (#[trigger] set@[b]).0@),
+                    forall|k: int| 0 <= k < out@.len() ==> self.sets((#[trigger] out@[k])@),
+                decreases set@.len() - c,
+            ))]
+            while c < set.len() {
+                let name = &set[c].0;
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= out@.len(),
+                        forall|k: int| 0 <= k < i ==> (#[trigger] out@[k])@ != name@,
+                    invariant_except_break
+                        true,
+                    ensures
+                        i <= out@.len(),
+                        i < out@.len() ==> out@[i as int]@ == name@,
+                        i == out@.len() ==> forall|k: int| 0 <= k < out@.len() ==> (#[trigger] out@[k])@ != name@,
+                    decreases out@.len() - i,
+                ))]
+                while i < out.len() {
+                    if out[i].as_str() == name.as_str() {
+                        break;
+                    }
+                    i += 1;
                 }
+                if i == out.len() {
+                    proof_decl! { let ghost before = out@; }
+                    out.push(name.clone());
+                    proof! {
+                        assert(out@[before.len() as int]@ == set@[c as int].0@);
+                        assert(self.depths@[d as int].0@[c as int].0@ == name@);
+                        assert forall|text: Seq<char>| #[trigger] has_text(before, text) implies has_text(out@, text) by {
+                            let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k])@ == text;
+                            assert(out@[k] == before[k]);
+                        }
+                    }
+                } else {
+                    proof! { assert(out@[i as int]@ == set@[c as int].0@); }
+                }
+                c += 1;
+            }
+            d += 1;
+        }
+        proof! {
+            assert forall|name: Seq<char>| #[trigger] self.sets(name) implies has_text(out@, name) by {
+                let (a, b) = choose|a: int, b: int|
+                    0 <= a < self.depths@.len() && 0 <= b < self.depths@[a].0@.len()
+                        && (#[trigger] self.depths@[a].0@[b]).0@ == name;
+                assert(has_text(out@, self.depths@[a].0@[b].0@));
+            }
+            assert forall|name: Seq<char>| has_text(out@, name) implies #[trigger] self.sets(name) by {
+                let k = choose|k: int| 0 <= k < out@.len() && (#[trigger] out@[k])@ == name;
+                assert(self.sets(out@[k]@));
             }
         }
         out
