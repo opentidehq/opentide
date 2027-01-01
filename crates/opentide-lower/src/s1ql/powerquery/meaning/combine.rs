@@ -580,9 +580,8 @@ pub open spec fn taken_from(
         seen(name) ==> #[trigger] value_at(after, name) == if exists|i: int| #[trigger]
             takes_at(taken, name, i) {
             match from {
-                Some(row) => cell(
-                    row,
-                    taken[choose|i: int| #[trigger] takes_at(taken, name, i)].0@,
+                Some(row) => one(
+                    cell(row, taken[choose|i: int| #[trigger] takes_at(taken, name, i)].0@),
                 ),
                 None => Value::Missing,
             }

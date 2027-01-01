@@ -887,11 +887,14 @@ pub open spec fn neat(of: Knows) -> bool {
 }
 
 /// Whether a name may be that of the key at `k` of an order. One of the lowering's has no dot
-/// and is no `$value`, which a command writes for itself, and a `$keep` has the number of its
-/// place: no key is copied over another.
+/// and is no `$value` or `$lookup`, which a command writes for itself, and a `$keep` has the
+/// number of its place: no key is copied over another.
 pub open spec fn neat_key(name: Text, k: int) -> bool {
     &&& is_ours(name) || is_plain(name)
-    &&& is_ours(name) ==> !name.contains('.') && !starts(name, "$value"@)
+    &&& is_ours(name) ==> !name.contains('.') && !starts(name, "$value"@) && !starts(
+        name,
+        "$lookup"@,
+    )
     &&& starts(name, "$keep"@) ==> name == nth_name("$keep"@, k as nat)
 }
 
@@ -947,6 +950,13 @@ pub proof fn lemma_made_name(what: Text, k: nat)
         assert("$value"@[1] == 'v');
         if starts(name, "$value"@) {
             assert(name.take(6)[1] == name[1]);
+        }
+    }
+    assert(!starts(name, "$lookup"@)) by {
+        reveal_strlit("$lookup");
+        assert("$lookup"@[1] == 'l');
+        if starts(name, "$lookup"@) {
+            assert(name.take(7)[1] == name[1]);
         }
     }
     if starts(name, "$keep"@) {

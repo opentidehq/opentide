@@ -15,6 +15,8 @@ mod groups_told;
 #[cfg(verus_keep_ghost)]
 mod lookup_arms_told;
 #[cfg(verus_keep_ghost)]
+mod lookup_body_told;
+#[cfg(verus_keep_ghost)]
 mod lookup_pattern_told;
 #[cfg(verus_keep_ghost)]
 mod lookup_read_told;

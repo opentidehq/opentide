@@ -41,8 +41,8 @@ use super::{Keys, Known, Making, Refused};
 use super::flows::{carries, hunted, lemma_asked, plain};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    after_knows, commands, flows, goes_on, has_all, hunting, knows, lemma_placed_flows, makes,
-    names_of, neat, new_table,
+    after_knows, commands, flows, gives_value, goes_on, has_all, hunting, is_plain, knows,
+    lemma_placed_flows, makes, names_of, neat, new_table,
 };
 #[cfg(verus_keep_ghost)]
 use super::found_told::{
@@ -51,6 +51,12 @@ use super::found_told::{
 #[cfg(verus_keep_ghost)]
 use super::lookup_arms_told::{
     lemma_key_anycase, lemma_key_cidr, lemma_key_either, lemma_key_glob, lemma_key_text,
+};
+#[cfg(verus_keep_ghost)]
+use super::lookup_body_told::{
+    hidden, key_told, lemma_key_told, lemma_lookup, meets_rows, lemma_meets_all,
+    lemma_meets_one, lemma_null,
+    lemma_usable_taken, longest, new_names, param, ranged_by, worth_missing,
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_pattern_told::{
@@ -76,7 +82,7 @@ use super::meaning::{Flow, cell, is_box, on, second};
 use super::meaning::combine::{prefix_length, printed, read_as_texts};
 use super::order::{carried_keys, has, numbered};
 #[cfg(verus_keep_ghost)]
-use super::order_told::lemma_field_read;
+use super::order_told::{lemma_count_set, lemma_field_read, reads_column};
 use super::rows::named_once;
 #[cfg(verus_keep_ghost)]
 use super::super::calls::{casting, lemma_cast_made};
@@ -101,6 +107,18 @@ struct Ranked {
     order: Order,
     /// Its columns, where those of its order are beside them.
     names: Option<Vec<String>>,
+}
+
+/// The columns that a `lookup` takes.
+#[verus_verify]
+struct Taken {
+    /// The hidden columns, emptied.
+    cleared: Vec<(String, Term)>,
+    /// The hidden columns, read from the table.
+    held: Vec<(String, Term)>,
+    /// The columns under their names, read from the hidden ones.
+    out: Vec<(String, Term)>,
+    names: Vec<String>,
 }
 
 #[verus_verify]
@@ -583,10 +601,181 @@ impl Making<'_, '_> {
         )
     }
 
+    /// What a `lookup` passes in of a row of the query, the test of a row of the table, and
+    /// its order.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            by@.len() > 0,
+        ensures
+            goes_on(*final(self), *old(self)),
+            r.0@.len() == by@.len(),
+            forall|k: int| 0 <= k < by@.len() ==> (#[trigger] r.0@[k]).0@ == param(k),
+            forall|k: int|
+                0 <= k < by@.len() ==> gives_value(*final(self), found@, (#[trigger] r.0@[k]).1,
+                    by@[k].value),
+            meets_rows(names_of(*final(self)), hunting(*final(self)), by@, r.1),
+            ranged_by(r.2, by@, by@.len() as int),
+    )]
+    fn lookup_keys(
+        &mut self,
+        by: &[Key],
+        found: &[Term],
+        at: ByteSpan,
+    ) -> (Vec<(String, Term)>, Predicate, Order) {
+        proof_decl! { let ghost (all_names, hunt) = (names_of(*self), hunting(*self)); }
+        let mut params: Vec<(String, Term)> = Vec::new();
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut order = Order(Vec::new());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by@.len(),
+                params@.len() == i,
+                tests@.len() == i,
+                goes_on(*self, *old(self)),
+                names_of(*self) == all_names,
+                hunting(*self) == hunt,
+                forall|k: int| 0 <= k < i ==> (#[trigger] params@[k]).0@ == param(k),
+                forall|k: int|
+                    0 <= k < i ==> gives_value(*self, found@, (#[trigger] params@[k]).1,
+                        by@[k].value),
+                forall|k: int|
+                    0 <= k < i ==> key_told(all_names, hunt, by@[k], param(k),
+                        #[trigger] tests@[k]),
+                ranged_by(order, by@, i as int),
+            decreases by@.len() - i,
+        ))]
+        while i < by.len() {
+            let key: &Key = &by[i];
+            let param = numbered("k", i);
+            proof_decl! { let ghost (was, before, tested) = (*self, params@, tests@); }
+            params.push((param.clone(), self.computed(&key.value, found)));
+            let is_string = matches!(kind_of(&key.value), Some(Kind::Text));
+            let test = self.key_test(&key.column, key.how, &param, is_string, at);
+            proof! {
+                assert forall|w: World, here: Scope, v: Value|
+                    #![trigger carries(w, all_names), here.params.contains_pair(param@, v)]
+                    carries(w, all_names) && plain(here) && here.params.contains_pair(param@, v)
+                        implies true_when(w, test, here, code_key(hunted(ground(w), hunt), key.how,
+                            is_string, case_of(on(hunted(ground(w), hunt), here.row,
+                            Seq::empty()), false), v, cell(here.row, key.column@))) by {
+                    assert(carries(w, names_of(*self)));
+                }
+                lemma_key_told(test, all_names, hunt, by@[i as int], param@, is_string);
+            }
+            tests.push(test);
+            if matches!(key.how, How::Cidr) {
+                order = self.longest_prefix(&key.column, at);
+                proof! { assert(longest(order, by@[i as int].column@)); }
+            }
+            proof! {
+                assert forall|k: int| 0 <= k < i + 1 implies gives_value(*self, found@,
+                    (#[trigger] params@[k]).1, by@[k].value) by {
+                    if k < i {
+                        assert(params@[k] == before[k]);
+                        assert(gives_value(was, found@, before[k].1, by@[k].value));
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost listed = tests@; }
+        let one = if tests.len() == 1 { tests.pop() } else { None };
+        let meets = match one {
+            Some(one) => {
+                proof! { lemma_meets_one(all_names, hunt, by@, one); }
+                one
+            }
+            None => {
+                let every = Predicate::all(tests);
+                proof_decl! { let ghost bare = every; }
+                let r = self.pred_at(every, at);
+                proof! { lemma_meets_all(all_names, hunt, by@, listed, bare, r); }
+                r
+            }
+        };
+        (params, meets, order)
+    }
+
+    /// The columns that a `lookup` takes, under hidden names and then their own.
+    #[verus_spec(r =>
+        ensures
+            r.names@.len() == taken@.len(),
+            r.cleared@.len() == taken@.len(),
+            r.held@.len() == taken@.len(),
+            r.out@.len() == taken@.len(),
+            forall|k: int| 0 <= k < taken@.len() ==> (#[trigger] r.names@[k])@ == taken@[k].1@,
+            forall|k: int|
+                0 <= k < taken@.len() ==> (#[trigger] r.cleared@[k]).0@ == hidden(k)
+                    && worth_missing(r.cleared@[k].1),
+            forall|k: int|
+                0 <= k < taken@.len() ==> (#[trigger] r.held@[k]).0@ == hidden(k)
+                    && reads_column(r.held@[k].1, taken@[k].0@),
+            forall|k: int|
+                0 <= k < taken@.len() ==> (#[trigger] r.out@[k]).0@ == taken@[k].1@
+                    && reads_column(r.out@[k].1, hidden(k)),
+    )]
+    fn taken_columns(&self, taken: &[(String, String)], at: ByteSpan) -> Taken {
+        let mut held: Vec<(String, Term)> = Vec::new();
+        let mut out: Vec<(String, Term)> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        // The hidden columns keep their values where a row of the query takes none or a null
+        // one, and a `lookup` before this one wrote the same names: they start as null.
+        let mut cleared: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= taken@.len(),
+                held@.len() == i,
+                out@.len() == i,
+                names@.len() == i,
+                cleared@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == taken@[k].1@,
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] cleared@[k]).0@ == hidden(k)
+                        && worth_missing(cleared@[k].1),
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] held@[k]).0@ == hidden(k)
+                        && reads_column(held@[k].1, taken@[k].0@),
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] out@[k]).0@ == taken@[k].1@
+                        && reads_column(out@[k].1, hidden(k)),
+            decreases taken@.len() - i,
+        ))]
+        while i < taken.len() {
+            let column = &taken[i].0;
+            let name = &taken[i].1;
+            let hidden = numbered("$lookup", i);
+            let null = Term::constant(Constant::Missing);
+            proof_decl! { let ghost bare_null = null; }
+            let null = self.term_at(null, at);
+            proof! { lemma_null(null, bare_null); }
+            cleared.push((hidden.clone(), null));
+            let field = Term::field(column, None);
+            proof_decl! { let ghost bare_held = field.formal(); }
+            let read = self.term_at(field, at);
+            proof! { lemma_field_read(read, bare_held, column@); }
+            held.push((hidden.clone(), read));
+            let field = Term::field(&hidden, None);
+            proof_decl! { let ghost bare_out = field.formal(); }
+            let read = self.term_at(field, at);
+            proof! { lemma_field_read(read, bare_out, hidden@); }
+            out.push((name.clone(), read));
+            names.push(name.clone());
+            i += 1;
+        }
+        Taken {
+            cleared,
+            held,
+            out,
+            names,
+        }
+    }
+
     /// `lookup a, b from table by key = value`: the columns of the first row of
     /// the table that matches, null where none does.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -619,75 +808,88 @@ impl Making<'_, '_> {
         found: &[Term],
     ) -> Result<Plan, Refused> {
         let at = stage.at;
-        let mut names = Vec::with_capacity(of.taken.len());
-        for (_, name) in &of.taken {
-            names.push(name.clone());
+        let mut names: Vec<String> = Vec::with_capacity(of.taken.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of.taken@.len(),
+                names@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == of.taken@[k].1@,
+            decreases of.taken@.len() - i,
+        ))]
+        while i < of.taken.len() {
+            names.push(of.taken[i].1.clone());
+            i += 1;
         }
+        proof! { assert(names@.map_values(|n: String| n@) =~= new_names(*of)); }
         if of.by.is_empty() || !named_once(&names) {
             return Err((plan, "lookup", Why::Unsupported));
         }
+        proof_decl! { let ghost (from, k) = (plan.formal(), knows(*known)); }
         let plan = self.windowed(plan, known, stage, found);
-        let mut columns = Vec::new();
-        for key in &of.by {
-            add(&mut columns, &key.column);
+        proof_decl! {
+            let ghost (wide, l) = (plan.formal(), knows(*known));
+            let ghost (all_names, hunt) = (names_of(*self), hunting(*self));
         }
-        for (column, _) in &of.taken {
-            add(&mut columns, column);
-        }
-        let mut params = Vec::new();
-        let mut tests = Vec::new();
-        let mut order = Order::default();
-        let mut i = 0;
-        while i < of.by.len() {
-            let key: &Key = &of.by[i];
-            let param = format!("k{i}");
-            params.push((param.clone(), self.computed(&key.value, found)));
-            let is_string = matches!(kind_of(&key.value), Some(Kind::Text));
-            tests.push(self.key_test(&key.column, key.how, &param, is_string, at));
-            if matches!(key.how, How::Cidr) {
-                order = self.longest_prefix(&key.column, at);
+        let columns = read_columns(&of.by, &of.taken);
+        let (params, meets, order) = self.lookup_keys(&of.by, found, at);
+        let Taken { cleared, held, out, names } = self.taken_columns(&of.taken, at);
+        proof_decl! { let ghost (emptied, taken_held, given) = (cleared@, held@, out@); }
+        proof! {
+            assert forall|j: int| 0 <= j < names@.len() implies is_plain((#[trigger] names@[j])@)
+                by {
+                lemma_usable_taken(*of, j);
             }
-            i += 1;
         }
-        let one = if tests.len() == 1 { tests.pop() } else { None };
-        let meets = match one {
-            Some(one) => one,
-            None => self.pred_at(Predicate::all(tests), at),
-        };
-        let mut held = Vec::new();
-        let mut out = Vec::new();
-        let mut names = Vec::new();
-        // The hidden columns keep their values where a row of the query takes none or a null
-        // one, and a `lookup` before this one wrote the same names: they start as null.
-        let mut cleared = Vec::new();
-        let mut i = 0;
-        while i < of.taken.len() {
-            let (column, name) = &of.taken[i];
-            let hidden = numbered("$lookup", i);
-            let null = Term::constant(Constant::Missing);
-            cleared.push((hidden.clone(), self.term_at(null, at)));
-            held.push((hidden.clone(), self.term_at(Term::field(column, None), at)));
-            out.push((name.clone(), self.term_at(Term::field(&hidden, None), at)));
-            names.push(name.clone());
-            i += 1;
+        let plan = self.shield(plan, known, &names, at);
+        proof_decl! { let ghost (shielded, m) = (plan.formal(), knows(*known)); }
+        let made = plan.map(cleared);
+        proof_decl! { let ghost cleared_bare = made.formal(); }
+        let plan = made.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost (cleared_j, listed_columns) = (plan.formal(), columns@); }
+        let node = Plan::reference(&of.table, columns);
+        proof_decl! { let ghost ref_bare = node.formal(); }
+        let node = node.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost (ref_j, passing) = (node.formal(), meets); }
+        let node = node.filter(meets);
+        proof_decl! { let ghost filt_bare = node.formal(); }
+        let node = node.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost (filt_j, ordered) = (node.formal(), order); }
+        let most = Limit::by(From::Engine, 1);
+        proof_decl! { let ghost count = most.formal(); }
+        let node = node.keep(most, Per::None, order);
+        proof_decl! { let ghost keep_bare = node.formal(); }
+        proof! {
+            let none_of = Seq::<Term>::empty();
+            assert(Per::<Term>::None.of() =~= none_of);
+            assert(Per::<Term>::None.options() =~= Seq::empty());
+            assert(seq![("input"@, filt_j), ("n"@, count), ("per"@, made::each(none_of))]
+                + Seq::empty() + seq![("order"@, ordered.formal())] =~= seq![("input"@, filt_j),
+                ("n"@, count), ("per"@, made::each(none_of)), ("order"@, ordered.formal())]);
         }
-        let plan = self
-            .shield(plan, known, &names, at)
-            .map(cleared)
-            .at(self.session.place(at), self.session.via());
-        let row = Plan::reference(&of.table, columns)
-            .at(self.session.place(at), self.session.via())
-            .filter(meets)
-            .at(self.session.place(at), self.session.via())
-            .keep(Limit::by(From::Engine, 1), Per::None, order)
-            .at(self.session.place(at), self.session.via())
-            .project(held, Vec::new())
-            .at(self.session.place(at), self.session.via());
-        Ok(plan
-            .apply(params, row, true)
-            .at(self.session.place(at), self.session.via())
-            .map(out)
-            .at(self.session.place(at), self.session.via()))
+        let node = node.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost keep_j = node.formal(); }
+        let empty: Vec<String> = Vec::new();
+        proof_decl! { let ghost none = empty@; }
+        let node = node.project(held, empty);
+        proof_decl! { let ghost proj_bare = node.formal(); }
+        let row = node.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost (proj_j, passed) = (row.formal(), params@); }
+        let node = plan.apply(params, row, true);
+        proof_decl! { let ghost app_bare = node.formal(); }
+        let node = node.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost app_j = node.formal(); }
+        let node = node.map(out);
+        proof_decl! { let ghost out_bare = node.formal(); }
+        let r = node.at(self.session.place(at), self.session.via());
+        proof! {
+            lemma_count_set(1, From::Engine, count);
+            lemma_lookup(r.formal(), out_bare, app_j, app_bare, cleared_j, cleared_bare,
+                shielded, wide, from, all_names, found@, hunt, *stage, *of, k, l, m, names@,
+                listed_columns, passed, passing, ordered, emptied, taken_held, given, none, count,
+                ref_bare, ref_j, filt_bare, filt_j, keep_bare, keep_j, proj_bare, proj_j);
+        }
+        Ok(r)
     }
 
     /// Whether a row of the table is one for the value, which may be known to be
@@ -1311,6 +1513,33 @@ impl Making<'_, '_> {
         }
         r
     }
+}
+
+/// The columns of the table that a `lookup` reads.
+#[verus_verify]
+fn read_columns(by: &[Key], taken: &[(String, String)]) -> Vec<String> {
+    let mut columns: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= by@.len(),
+        decreases by@.len() - i,
+    ))]
+    while i < by.len() {
+        add(&mut columns, &by[i].column);
+        i += 1;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= taken@.len(),
+        decreases taken@.len() - i,
+    ))]
+    while i < taken.len() {
+        add(&mut columns, &taken[i].0);
+        i += 1;
+    }
+    columns
 }
 
 /// Adds a name that is not yet there.
