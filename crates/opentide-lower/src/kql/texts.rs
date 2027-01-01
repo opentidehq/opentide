@@ -57,7 +57,8 @@ use opentide_semantics::words::{NoMatch, TextUnit};
 use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
 use vstd::prelude::*;
 
-use super::convert::{converted, is_exact, member, text_of, whole_of, without_flag};
+use super::as_list::keeps_its_lists;
+use super::convert::{converted, member, text_of, whole_of, without_flag};
 use super::element::nth;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
@@ -300,7 +301,7 @@ pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
     }
     // A column that has a list of one reads as its element, so of a column
     // nothing tells that it is no list.
-    if !is_exact(of.draft()) || surely_list(&of) {
+    if !keeps_its_lists(of.draft()) || surely_list(&of) {
         return Some(Term::call("slice", vec![of, from, count]));
     }
     // A list's text begins with a bracket, and a text's with a quote.

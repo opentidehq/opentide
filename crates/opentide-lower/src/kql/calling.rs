@@ -20,7 +20,7 @@ use super::frame::is_part;
 #[cfg(verus_keep_ghost)]
 use super::meaning::own_function;
 use super::parted;
-use super::scalar::{Expressed, Row, as_part, unlabelled};
+use super::scalar::{Expressed, Row, as_part, reads_stored, unlabelled};
 use super::texts;
 use super::told_times::{self, Timed};
 use super::tree::{Argument, Body, Call, Expr, Function, Of, Parameter, Stands, Tabular};
@@ -187,7 +187,11 @@ impl Kql<'_> {
         if args.len() != 1 {
             return None;
         }
-        let (term, ty) = self.term(args[0], row);
+        let (term, ty) = if row.find_dyn(args[0]) {
+            self.stored(args[0], row)
+        } else {
+            self.term(args[0], row)
+        };
         let test = calls::is_empty(self.s.profile, term, ty, negated);
         Some(Expressed::Test(test))
     }
@@ -197,7 +201,7 @@ impl Kql<'_> {
         if args.len() != 1 {
             return None;
         }
-        let (term, ty) = self.term(args[0], row);
+        let (term, ty) = self.stored(args[0], row);
         let test = calls::is_null(self.s.profile, term, ty, negated);
         Some(Expressed::Test(test))
     }
@@ -251,12 +255,12 @@ impl Kql<'_> {
         let mut i = 0;
         while i + 1 < args.len() {
             let when = self.test(args[i], row);
-            let (then, ty) = self.term(args[i + 1], row);
+            let (then, ty) = self.stored(args[i + 1], row);
             cases.push((when, then));
             types.push(ty);
             i += 2;
         }
-        let (last, ty) = self.term(args[args.len() - 1], row);
+        let (last, ty) = self.stored(args[args.len() - 1], row);
         types.push(ty);
         let (made, ty) = calls::chosen(self.s.profile, cases, last, &types);
         Some(Expressed::Value(made, ty))
@@ -268,19 +272,19 @@ impl Kql<'_> {
             return None;
         }
         let when = self.test(args[0], row);
-        let (then, a) = self.term(args[1], row);
-        let (other, b) = self.term(args[2], row);
+        let (then, a) = self.stored(args[1], row);
+        let (other, b) = self.stored(args[2], row);
         let (made, ty) = calls::chosen(self.s.profile, vec![(when, then)], other, &[a, b]);
         Some(Expressed::Value(made, ty))
     }
 
-    /// The terms of expressions, with their types.
+    /// The terms of expressions whose lists may be asked for, with their types.
     fn terms(&mut self, of: &[&Expr], row: &mut Row<'_>) -> (Vec<Term>, Vec<Type>) {
         let mut terms = Vec::with_capacity(of.len());
         let mut types = Vec::with_capacity(of.len());
         let mut i = 0;
         while i < of.len() {
-            let (term, ty) = self.term(of[i], row);
+            let (term, ty) = self.stored(of[i], row);
             terms.push(term);
             types.push(ty);
             i += 1;
@@ -416,7 +420,8 @@ impl Kql<'_> {
         if args.len() != 3 {
             return None;
         }
-        let of = self.typed(args[0], Type::Dyn, row);
+        let (of, ty) = self.stored(args[0], row);
+        let of = self.converted(of, ty, Type::Dyn);
         let from = self.typed(args[1], Type::Long, row);
         let to = self.typed(args[2], Type::Long, row);
         value(texts::array_slice(of, from, &to), Type::Dyn)
@@ -587,7 +592,7 @@ impl Kql<'_> {
         while i + 1 < args.len() {
             let key = self.typed(args[i], Type::Str, row);
             parts.push(texts::bag_key(&mut names, &key)?);
-            let (value, ty) = self.term(args[i + 1], row);
+            let (value, ty) = self.stored(args[i + 1], row);
             parts.push(texts::as_json(self.s.profile, value, ty));
             i += 2;
         }
@@ -606,7 +611,7 @@ impl Kql<'_> {
             if i > 0 {
                 parts.push(Term::text(","));
             }
-            let (value, ty) = self.term(args[i], row);
+            let (value, ty) = self.stored(args[i], row);
             parts.push(texts::as_json(self.s.profile, value, ty));
             i += 1;
         }
@@ -638,6 +643,7 @@ impl Kql<'_> {
     // unproved(pending #5243)
     fn passed(
         &mut self,
+        name: &str,
         args: &[&Expr],
         takes: &[String],
         tests: &[usize],
@@ -651,7 +657,11 @@ impl Kql<'_> {
                 passed.push(rows::tested(self.test(args[n], row)));
                 types.push(Type::Bool);
             } else {
-                let (term, ty) = self.term(args[n], row);
+                let (term, ty) = if reads_stored(name, n) {
+                    self.stored(args[n], row)
+                } else {
+                    self.term(args[n], row)
+                };
                 let to = calls::passed_as(takes, n, ty);
                 passed.push(rows::given(self.converted(term, ty, to)));
                 types.push(to);
@@ -671,7 +681,7 @@ impl Kql<'_> {
             None => &[],
         };
         let tests = tests_of(found);
-        let (passed, types) = self.passed(args, takes, &tests, row);
+        let (passed, types) = self.passed(name, args, takes, &tests, row);
         let gives = calls::given_type(gives_of(found), &types, tests.len());
         let is_test = match found {
             Some(of) => matches!(of.lowers, Lowers::Test(_)),
@@ -1019,6 +1029,7 @@ impl Kql<'_> {
             windows: None,
             aggregates: None,
             search: None,
+            copies: row.copies,
         };
         proof_decl! { let ghost (k, row0) = (*self, from); }
         let (term, got) = self.term(of, &mut from);

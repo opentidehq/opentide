@@ -124,7 +124,9 @@ impl Kql<'_> {
         // of its elements, not of the list that another names.
         let mut read = Vec::new();
         for (item, to) in &of.lists {
-            read.push((self.items([item], &mut Row::of(&table)).pop(), *to));
+            let mut row = Row::of(&table);
+            row.copies = Some(&copies);
+            read.push((self.items([item], &mut row).pop(), *to));
         }
         // One plain column of lists of a closed table: the expansion that is proved.
         if stage == "mv-apply"

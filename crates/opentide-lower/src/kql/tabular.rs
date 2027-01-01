@@ -97,6 +97,7 @@ pub(super) const TABLE: &str = "$table";
 pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
     under(of, "field")
+        .or(under(of, "held"))
         .filter(|_| under(of, "of").is_none())
         .and_then(as_text)
 }

@@ -21,7 +21,7 @@ use super::tree::{
     Argument, Does, Expand, Expr, Gives, Item, Name, Of, Primary, Says, Source, Stage, Stands,
 };
 use super::types::{Table, Type};
-use crate::form::Term;
+use crate::form::{Term, under};
 
 /// What a stage gives a column.
 #[verus_verify]
@@ -233,9 +233,13 @@ impl Copies {
     pub(super) fn made(&self, set: &[(String, Term)]) -> Vec<(String, Gets)> {
         set.iter()
             .map(|(name, term)| {
+                // A column set to another as the row has it has the lists itself.
+                let held = under(term.draft(), "held").is_some();
                 let gets = match field_of(term).map(|of| self.source(of)) {
-                    Some(source) if !source.contains("::") => Gets::Copy(source.to_owned()),
-                    None if is_exact(term.draft()) => Gets::List,
+                    Some(source) if !held && !source.contains("::") => {
+                        Gets::Copy(source.to_owned())
+                    }
+                    _ if is_exact(term.draft()) => Gets::List,
                     _ => Gets::Value,
                 };
                 (name.clone(), gets)

@@ -1546,6 +1546,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 )]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
+        || under(term.draft(), "held").is_some()
         || under(term.draft(), "const").is_some()
         || under(term.draft(), "row").is_some()
 }
@@ -1643,6 +1644,9 @@ pub(super) fn elements_of(of: Term) -> Term {
 /// part of a value gives it as it is, and a column does not.
 #[verus_verify(external_body)]
 pub(super) fn is_exact(of: &Json) -> bool {
+    if under(of, "held").is_some() {
+        return true;
+    }
     if let Some(cases) = under(of, "choose") {
         return cases_are_exact(cases) && else_is_exact(of);
     }

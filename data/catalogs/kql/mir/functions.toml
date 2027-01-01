@@ -555,9 +555,9 @@ of = "function"
 names = ["strcat_array"]
 takes = ["dynamic", "string"]
 gives = "string"
-term = '{"call": "coalesce", "args": [{"call": "join", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "each", "do": {"call": "coalesce", "args": [{"call": "cast", "args": [{"element": "each"}], "to": "string"}, {"const": ""}]}}, {"arg": 1}]}, {"const": ""}]}'
+term = '{"call": "coalesce", "args": [{"call": "join", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "each", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "each"}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}, {"const": "real"}], "missing": false}, {"call": "coalesce", "args": [{"box": "tostring", "args": [{"element": "each"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}, {"const": ""}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"element": "each"}], "to": "string"}, {"const": ""}]}}}, {"arg": 1}]}, {"const": ""}]}'
 status = "measured"
-source = "Asked: a null is \"\""
+source = "Asked: a null is \"\", a list or a bag its JSON, and 1.0 is `1.0`, which no core function writes"
 
 [[row]]
 of = "function"
@@ -801,43 +801,43 @@ takes = ["dynamic"]
 gives = "long"
 term = '{"call": "size", "args": [{"arg": 0}]}'
 status = "measured"
-source = "Asked: null for what is no list. A module does not tell a list of one from its value, so what is no list counts as one"
+source = "Asked: null for what is no list. A column does not tell a list of one from its value where it is not read as the row has it; of any other value that is no list there is none"
 
 [[row]]
 of = "function"
 names = ["array_concat"]
 takes = ["dynamic"]
 gives = "dynamic"
-term = '{"call": "list_concat", "args": [{"args": 0}]}'
+term = '{"choose": [[{"some": {"call": "list", "args": [{"args": 0}]}, "as": "arg", "where": {"some": {"call": "slice", "args": [{"element": "arg"}, {"const": 0}]}, "as": "one", "where": {"not": {"present": {"element": "one"}, "empty_list": true}}}}, {"call": "parse_json", "args": [{"call": "concat", "args": [{"const": "["}, {"call": "join", "args": [{"call": "list_filter", "args": [{"call": "list_map", "args": [{"call": "list", "args": [{"args": 0}]}], "as": "arg", "do": {"call": "substring", "args": [{"call": "to_json", "args": [{"call": "slice", "args": [{"element": "arg"}, {"const": 0}]}]}, {"const": 1}, {"call": "subtract", "args": [{"call": "length", "args": [{"call": "to_json", "args": [{"call": "slice", "args": [{"element": "arg"}, {"const": 0}]}]}], "unit": "char"}, {"const": 2}]}], "unit": "char"}}], "as": "part", "where": {"not": {"test": {"element": "part"}, "op": "eq", "values": [{"const": ""}], "missing": false}}}, {"const": ","}]}, {"const": "]"}]}]}]], "else": {"call": "list_concat", "args": [{"args": 0}]}}'
 status = "measured"
-source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/array-concat-function"
+source = "Asked: what is no list counts as `[]`, the nulls of the lists are kept, and null columns together are `[]`. Where a list has a null the module joins the texts of the lists, for its own join passes a null over; a time in such a list is a text then. A column does not tell a list of one from its value where it is not read as the row has it. Not so: nulls that are no column, as `dynamic(null)` twice, are null in Kusto and `[]` here. https://learn.microsoft.com/kusto/query/array-concat-function"
 
 [[row]]
 of = "function"
 names = ["array_index_of::2"]
 takes = ["dynamic", "any"]
 gives = "long"
-term = '{"choose": [[{"present": {"arg": 1}, "empty_list": true}, {"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_concat", "args": [{"arg": 0}]}, {"arg": 1}]}, {"const": -1}]}]]}]]}'
+term = '{"choose": [[{"present": {"arg": 1}, "empty_list": true}, {"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_map", "args": [{"call": "slice", "args": [{"arg": 0}, {"const": 0}]}], "as": "each", "do": {"choose": [[{"any": [{"not": {"present": {"element": "each"}, "empty_list": true}}, {"test": {"call": "type_of", "args": [{"element": "each"}]}, "op": "eq", "values": [{"const": "list"}], "missing": false}]}, {"const": {}}]], "else": {"element": "each"}}}, {"arg": 1}]}, {"const": -1}]}]]}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "map"}], "missing": false}, {"const": -1}]]}'
 status = "measured"
-source = "Asked: -1 where it is not, and null where the list or the value looked for is null"
+source = "Asked: -1 where it is not, also in what is no list, and null where the list or the value looked for is null; of what is no list it is -1 for a null too. A null of the list has its place, and a list inside one is no element that is found. A column does not tell a list of one from its value where it is not read as the row has it. Not so: Kusto gives -1 for a null looked for in a list of texts alone"
 
 [[row]]
 of = "function"
 names = ["set_has_element"]
 takes = ["dynamic", "any"]
 gives = "bool"
-term = '{"choose": [[{"present": {"arg": 0}, "empty_list": true}, {"bool": {"test": {"arg": 0}, "op": "eq", "values": [{"arg": 1}], "missing": false}}]]}'
+term = '{"choose": [[{"all": [{"present": {"arg": 0}, "empty_list": true}, {"present": {"arg": 1}, "empty_list": true}]}, {"bool": {"present": {"call": "index_of", "args": [{"call": "list_map", "args": [{"call": "slice", "args": [{"arg": 0}, {"const": 0}]}], "as": "each", "do": {"choose": [[{"any": [{"not": {"present": {"element": "each"}, "empty_list": true}}, {"test": {"call": "type_of", "args": [{"element": "each"}]}, "op": "eq", "values": [{"const": "list"}], "missing": false}]}, {"const": {}}]], "else": {"element": "each"}}}, {"arg": 1}]}}}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "map"}], "missing": false}, {"const": false}]]}'
 status = "measured"
-source = "Asked: letter case and type count, and of null it is null"
+source = "Asked: letter case and type count, false of what is no list and of a list inside one, null where the list or the value looked for is null; of what is no list it is false for a null too. Not so: Kusto gives false for a null looked for in a list of texts alone"
 
 [[row]]
 of = "function"
 names = ["set_union"]
 takes = ["dynamic"]
 gives = "dynamic"
-term = '{"call": "list_distinct", "args": [{"call": "list_concat", "args": [{"args": 0}]}]}'
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list", "args": [{"args": 0}]}]}, "op": "gt", "values": [{"const": 0}], "missing": false}, {"call": "list_distinct", "args": [{"call": "list_concat", "args": [{"args": 0}]}]}]]}'
 status = "measured"
-source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/set-union-function"
+source = "Asked: what is no list counts as `[]`, a null of a list is no element of the union, and it is null only where every argument is. A column does not tell a list of one from its value where it is not read as the row has it. https://learn.microsoft.com/kusto/query/set-union-function"
 
 [[row]]
 of = "function"
