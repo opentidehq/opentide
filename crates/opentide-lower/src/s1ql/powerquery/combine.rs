@@ -18,7 +18,8 @@ use opentide_semantics::value::{self, Text, Value, one};
 use opentide_semantics::words::Kind as Type;
 use vstd::prelude::*;
 use crate::form::{
-    Agg, Aggregate, Choice, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term, Why, under,
+    Agg, Aggregate, Choice, Constant, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term,
+    Why, under,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -656,16 +657,24 @@ impl Making<'_, '_> {
         let mut held = Vec::new();
         let mut out = Vec::new();
         let mut names = Vec::new();
+        // The hidden columns keep their values where a row of the query takes none or a null
+        // one, and a `lookup` before this one wrote the same names: they start as null.
+        let mut cleared = Vec::new();
         let mut i = 0;
         while i < of.taken.len() {
             let (column, name) = &of.taken[i];
             let hidden = numbered("$lookup", i);
+            let null = Term::constant(Constant::Missing);
+            cleared.push((hidden.clone(), self.term_at(null, at)));
             held.push((hidden.clone(), self.term_at(Term::field(column, None), at)));
             out.push((name.clone(), self.term_at(Term::field(&hidden, None), at)));
             names.push(name.clone());
             i += 1;
         }
-        let plan = self.shield(plan, known, &names, at);
+        let plan = self
+            .shield(plan, known, &names, at)
+            .map(cleared)
+            .at(self.session.place(at), self.session.via());
         let row = Plan::reference(&of.table, columns)
             .at(self.session.place(at), self.session.via())
             .filter(meets)
@@ -1214,7 +1223,7 @@ impl Making<'_, '_> {
         let call = Term::call("split", of);
         proof_decl! { let ghost split_made = call; }
         let parts = self.term_at(call, at);
-        let number = Term::constant(crate::form::Constant::Int(1));
+        let number = Term::constant(Constant::Int(1));
         proof_decl! { let ghost bare_one = number; }
         let one = self.term_at(number, at);
         proof_decl! { let ghost (parts_term, one_term) = (parts, one); }
@@ -1231,7 +1240,7 @@ impl Making<'_, '_> {
         let bits = call.with("to", "int");
         proof_decl! { let ghost int_made = bits; }
         let bits = self.term_at(bits, at);
-        let number = Term::constant(crate::form::Constant::Int(128));
+        let number = Term::constant(Constant::Int(128));
         proof_decl! { let ghost bare_all = number; }
         let all = self.term_at(number, at);
         proof_decl! { let ghost (number_term, all_term) = (bits, all); }
@@ -1263,7 +1272,7 @@ impl Making<'_, '_> {
                 lemma_split_comes(w.env, range);
                 lemma_called_worth(w, parts_term, split_made, split_args, means::Function::Split,
                     here, seq![range, Value::Str("/"@)], parts);
-                lemma_constant_worth(w, crate::form::Constant::Int(1), bare_one, here);
+                lemma_constant_worth(w, Constant::Int(1), bare_one, here);
                 lemma_dressed_worth(w, one_term, bare_one, here, Value::Int(1));
                 assert forall|x: means::Term| #[trigger] says_term(get_made.formal(), x)
                     implies (x matches means::Term::Call(g, xs, false) && terms_say(
@@ -1285,7 +1294,7 @@ impl Making<'_, '_> {
                 lemma_int_comes(w.env, second_part);
                 lemma_called_worth(w, number_term, int_made, int_args, cast_int, here,
                     seq![second_part], number_of(range));
-                lemma_constant_worth(w, crate::form::Constant::Int(128), bare_all, here);
+                lemma_constant_worth(w, Constant::Int(128), bare_all, here);
                 lemma_dressed_worth(w, all_term, bare_all, here, Value::Int(128));
                 let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
                 assert forall|x: means::Term| #[trigger] says_term(last_made.formal(), x)

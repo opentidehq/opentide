@@ -677,3 +677,12 @@ fn a_backslash_of_a_lookup_pattern_is_itself() {
         assert!(made.contains(part), "{part}: {made}");
     }
 }
+
+/// A `lookup` writes the columns it takes in columns of its own first, which keep what they
+/// hold where a row finds none: they start as null, so that a second one does not read the
+/// values of the first.
+#[test]
+fn a_second_lookup_does_not_keep_the_values_of_the_first() {
+    let made = lowered("| lookup c from t by a = x | lookup d from u by b = y");
+    assert_eq!(made.matches(r#""const":null"#).count(), 2, "{made}");
+}
