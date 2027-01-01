@@ -12,13 +12,13 @@ use crate::words::{
 };
 
 use super::super::kind::{Kind, kind_of};
-use super::order::{carried_keys, has, numbered};
-use super::rows::named_once;
-use super::{Keys, Known, Making, Refused};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, flows, goes_on, hunting, knows, makes, names_of, neat, new_table,
 };
+use super::order::{carried_keys, has, numbered};
+use super::rows::named_once;
+use super::{Keys, Known, Making, Refused};
 use vstd::prelude::*;
 
 /// The different values a subquery gives before SentinelOne tests them with a

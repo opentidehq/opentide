@@ -10,20 +10,21 @@
 //! Only ghost code: a normal build has none of it.
 use opentide_s1ql::hunt::{Flag, Piece};
 use opentide_s1ql::reading::{Against, Part, Says};
-use opentide_semantics::demand::{Columns, lemma_column, lemma_place, near, read_from, same_in,
-    stems};
+use opentide_semantics::demand::{
+    Columns, lemma_column, lemma_place, near, read_from, same_in, stems,
+};
 use opentide_semantics::env::{Scope, Table as Tuples, Tuple};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::{lemma_left, lemma_listed, lemma_over};
-use opentide_semantics::records::lemma_texts;
 use opentide_semantics::meaning::{World, visible};
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::{names_it, staying};
+use opentide_semantics::records::lemma_texts;
 use opentide_semantics::text::{decimal, digit};
 use opentide_semantics::value::{
-    Order, Record, Text, Value, below, column, holds as has_name, own, over, place,
-    texts, value_at, with,
+    Order, Record, Text, Value, below, column, holds as has_name, over, own, place, texts,
+    value_at, with,
 };
 use opentide_semantics::words::{Dialect, DropKeep, Maps, NoMatch};
 use opentide_semantics::written::lemma_decimal;

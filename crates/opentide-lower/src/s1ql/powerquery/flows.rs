@@ -21,7 +21,9 @@
 use opentide_s1ql::hunt::{self, Does, Stage, Window};
 use opentide_s1ql::reading::{Against, Part, Says};
 use opentide_semantics::demand::read_from;
-use opentide_semantics::env::{Ask, Crumb, Env, Fate, RunId, Scope, Site, Table as Tuples, Tuple, is_order};
+use opentide_semantics::env::{
+    Ask, Crumb, Env, Fate, RunId, Scope, Site, Table as Tuples, Tuple, is_order,
+};
 use opentide_semantics::equation::ref_is;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table as gives_table};

@@ -1,67 +1,67 @@
 //! What the proofs of `order.rs` and of the commands of `rows.rs` that order rows are made of.
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_mir::json;
 use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{Env, Fate, Scope, Table as Tuples, Tuple, is_order, taken};
 use opentide_semantics::form;
 use opentide_semantics::function::{call, function, type_name};
-use opentide_semantics::spelled::inner_of;
-use opentide_semantics::text::fold;
 use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::lemma_over;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::staying;
+use opentide_semantics::spelled::inner_of;
+use opentide_semantics::text::fold;
 use opentide_semantics::value::{
     Record, Text, Value, column, holds, listed, one, over, place, value_at,
 };
 use opentide_semantics::words::{Dir, Place};
 use opentide_semantics::written::lemma_decimal;
-use opentide_mir::json;
 use vstd::prelude::*;
 
 use super::super::kind::Kind;
+use super::super::meaning::core;
 use super::Keys;
 use super::flows::{
     Hunting, Knows, Ordering, beside, carried, carries, flow_of, hunted, is_map, is_ours,
     lemma_itself, lemma_made_less, lemma_made_name, lemma_map_makes, lemma_placed, makes, mapped,
     mapped_by, neat, neat_key, nth_name, put_in_order, puts_beside, rank_of, starts, ways_of,
 };
+use super::flows::{after_knows, does_so, lemma_then, made_at, orders};
 use super::meaning::rows::rank_value;
 use super::meaning::{
     Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, second, seen,
 };
-use super::flows::{after_knows, does_so, lemma_then, made_at, orders};
-use crate::made::nodes::{by_whom, lemma_keep_says};
-use crate::form::From;
-use crate::told::first_in;
-use crate::told::rows::{is_sorted, lemma_keep_sorted_on, stands, within};
-use opentide_semantics::keys::as_keys;
-use opentide_semantics::meaning::table as gives_table;
-use opentide_s1ql::hunt::Does;
 use crate::called::{
     lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
 };
-use crate::form::{Json, Op, Order, Predicate, Term, Unknown};
+use crate::form::From;
 use crate::form::Value as _;
+use crate::form::{Json, Op, Order, Predicate, Term, Unknown};
+use crate::made::nodes::{by_whom, lemma_keep_says};
 use crate::made::nodes::{is_node, lemma_map_says, lemma_order, lemma_order_key, says_order};
+use crate::made::says_plan;
 use crate::made::{
     Reads as _, call_json, cases_say, compares, dressed, each, each_pair, lemma_dressed,
     lemma_dressed_term, lemma_usual, open_json, put_in, says, says_function, says_term, terms_say,
 };
-use crate::told::plans::{Names, ground, lemma_node};
-use crate::told::rows::{directions, set_on};
 use crate::told::algebra::lemma_choose_gives;
 use crate::told::fields::lemma_open_option;
+use crate::told::first_in;
+use crate::told::plans::{Names, ground, lemma_node};
+use crate::told::rows::{directions, set_on};
+use crate::told::rows::{is_sorted, lemma_keep_sorted_on, stands, within};
+use crate::told::second as told_second;
 use crate::told::{
     alike, gives, lemma_known, lemma_plain_gives, lemma_test_tells, lemma_type_gives, meets, tells,
     true_when, type_said, usual, worth,
 };
-use opentide_semantics::canonical::get;
-use crate::made::says_plan;
-use crate::told::second as told_second;
 use crate::words::{Case, Truth};
-use super::super::meaning::core;
+use opentide_s1ql::hunt::Does;
+use opentide_semantics::canonical::get;
+use opentide_semantics::keys::as_keys;
+use opentide_semantics::meaning::table as gives_table;
 
 verus! {
 

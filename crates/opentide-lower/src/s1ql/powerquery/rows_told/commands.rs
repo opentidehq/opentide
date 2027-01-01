@@ -7,32 +7,29 @@ use opentide_semantics::env::{Scope, Table as Tuples, Tuple, is_order};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::value::{
-    Record, Text, Value, lemma_one_is_settled, listed, one, value_at,
-};
+use opentide_semantics::value::{Record, Text, Value, lemma_one_is_settled, listed, one, value_at};
 use opentide_semantics::words::{DropKeep, Maps};
 use vstd::prelude::*;
 
 use super::super::super::kind::Kind;
 use super::super::super::meaning;
 use super::super::flows::{
-    Hunting, Knows, Ordering, after_knows, beside, carried, carries, commands, does_so, found_at,
-    hunted, hunting, is_ours, is_plain, keeps_order, lemma_commands,
-    lemma_made_less, lemma_placed, lemma_then, lemma_widened_beside, makes, mapped, mapped_by,
-    names_of, neat, neat_key, nth_name, one_command, plain, puts_beside, rank_of, read_name,
-        reads_written,
-    row_of, flow_of, starts, widens, windows_read, ways_of,
+    Hunting, Knows, Ordering, after_knows, beside, carried, carries, commands, does_so, flow_of,
+    found_at, hunted, hunting, is_ours, is_plain, keeps_order, lemma_commands, lemma_made_less,
+    lemma_placed, lemma_then, lemma_widened_beside, makes, mapped, mapped_by, names_of, neat,
+    neat_key, nth_name, one_command, plain, puts_beside, rank_of, read_name, reads_written, row_of,
+    starts, ways_of, widens, windows_read,
 };
+use super::super::meaning::rows::{
+    assigned, assigned_row, assigned_rows, assigned_value, captured_at, column_names, columns,
+    columns_row, columns_rows, elements_of, every_element, expands, gives_row, group_at,
+    has_unsaid, is_expanded, parsed, parsed_row, parsed_rows, rank_value, set_names, sort_rank,
+    sort_ways, sorted, sorted_row, sorted_rows, takes, unusable, widened,
+};
+use super::super::meaning::{Flow, Hunted, Row, a_table, alike, cell, is_box, on, second, seen};
 use super::super::order_told::{
     copies_key, holds_key, keeps_key, key_seen, lemma_rank_settled, stays,
 };
-use super::super::meaning::rows::{
-    assigned, assigned_rows, assigned_row, assigned_value, column_names, columns,
-    columns_row, columns_rows, elements_of, every_element, expands, gives_row, group_at,
-    has_unsaid, is_expanded, parsed, parsed_row, parsed_rows, set_names, sort_rank, sort_ways,
-    sorted, sorted_row, sorted_rows, rank_value, captured_at, takes, unusable, widened,
-};
-use super::super::meaning::{Flow, Hunted, Row, a_table, alike, cell, is_box, on, second, seen};
 use super::super::windows_told::lemma_beside_itself;
 use super::super::{Keys, Known, Making};
 use super::{

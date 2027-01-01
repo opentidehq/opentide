@@ -11,15 +11,15 @@
 use opentide_s1ql::hunt::{Whole, Window};
 use opentide_s1ql::reading::{Against, Part, Says};
 use opentide_semantics::aggregate::{
-    AggregateOf, Item, Sort, aggregate, aggregated, items_of, mean, own_scope, sort_of, sum, summed,
-    total,
+    AggregateOf, Item, Sort, aggregate, aggregated, items_of, mean, own_scope, sort_of, sum,
+    summed, total,
 };
+use opentide_semantics::canonical::get;
 use opentide_semantics::env::{
     Crumb, Env, Fate, Scope, Site, Stop, Table as Tuples, Tuple, each, each_row, is_order, picked,
     shuffled,
 };
 use opentide_semantics::function::{extreme, present, sorted};
-use opentide_semantics::canonical::get;
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::{By, Group, Groups, KeyedBy, Placed, as_keys, grouped_by, ordered};
 use opentide_semantics::meaning::{World, table as gives_table, term};

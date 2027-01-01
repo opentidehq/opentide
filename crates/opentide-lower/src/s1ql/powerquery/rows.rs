@@ -2,47 +2,28 @@
 //! `columns`, `let`, `sort`, `limit` and `parse`, and what an expression reads of the
 //! whole table.
 
-use opentide_core::ByteSpan;
-use opentide_s1ql::hunt::{Flag, Piece, Set, Stage, Whole, Window};
+use super::super::kind::kind_of;
+use super::super::lists::groups;
+use super::super::{aside, inside};
 #[cfg(verus_keep_ghost)]
-use opentide_s1ql::hunt::Does;
-use opentide_s1ql::reading::{Part, Says};
+use super::super::{meaning, parts_of};
 #[cfg(verus_keep_ghost)]
-use opentide_s1ql::reading::Against;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Table as Tuples};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
-use vstd::prelude::*;
-use crate::form::{Agg, Aggregate, Frame, From, Keys as Per, Limit, Plan, Predicate, Term, Why, int};
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
-use crate::made::{dressed, each_pair};
-#[cfg(verus_keep_ghost)]
-use crate::made::nodes::is_node;
-#[cfg(verus_keep_ghost)]
-use crate::told::{true_when, worth};
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::ground;
-use crate::words::{DropKeep, Maps};
-use super::{Known, Making, Refused};
+use super::capture_told::{lemma_captured, lemma_short};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    Knows, after_knows, carries, commands, does_so, flow_of, found_at, gives_kept, gives_value, goes_on,
-    hunted, hunting, is_plain, keeps_order, knows, lemma_asked, lemma_commands, lemma_filtered,
-    lemma_itself, lemma_made_less, lemma_placed, lemma_then, makes, may_be_put, meets, names_of, neat, nth_name,
-    plain, put_in_order, puts_beside, reads_written, starts, widens, windows_read,
+    Knows, after_knows, carries, commands, does_so, flow_of, found_at, gives_kept, gives_value,
+    goes_on, hunted, hunting, is_plain, keeps_order, knows, lemma_asked, lemma_commands,
+    lemma_filtered, lemma_itself, lemma_made_less, lemma_placed, lemma_then, makes, may_be_put,
+    meets, names_of, neat, nth_name, plain, put_in_order, puts_beside, reads_written, starts,
+    widens, windows_read,
 };
-#[cfg(verus_keep_ghost)]
-use super::meaning::{Flow, cell, is_box, on};
 #[cfg(verus_keep_ghost)]
 use super::meaning::rows::{
     column_names, group_at, groups_before, has_unsaid, is_expanded, mentions, reads_window,
     set_names, unusable,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Flow, cell, is_box, on};
 use super::order::{has, numbered, size};
 #[cfg(verus_keep_ghost)]
 use super::order_told::{
@@ -50,25 +31,47 @@ use super::order_told::{
     lemma_kept_in_order, lemma_limit, reads_column,
 };
 #[cfg(verus_keep_ghost)]
-use super::capture_told::{lemma_captured, lemma_short};
+use super::rows_told::commands::{
+    assigned_term, fields_of, lemma_assign, lemma_columns, lemma_parse, lemma_parsed_one,
+    lemma_parsed_open, lemma_parsed_placed, lemma_sort, lemma_sort_step, lemma_usable, open_as,
+    parsed_term, picked, sort_made,
+};
 #[cfg(verus_keep_ghost)]
 use super::rows_told::{
     at_most, capture_of, column_places, column_with, format_with, lemma_column_places,
     lemma_groups_bound, lemma_groups_grow, opening, piece_name,
 };
 #[cfg(verus_keep_ghost)]
-use super::rows_told::commands::{
-    assigned_term, fields_of, lemma_assign, lemma_columns, lemma_parse, lemma_parsed_one,
-    lemma_parsed_open, lemma_parsed_placed, lemma_sort, lemma_sort_step, lemma_usable, open_as,
-    parsed_term, picked, sort_made,
-};
-use super::super::{aside, inside};
-#[cfg(verus_keep_ghost)]
-use super::super::{meaning, parts_of};
-use super::super::kind::kind_of;
-use super::super::lists::groups;
-#[cfg(verus_keep_ghost)]
 use super::windows_told::*;
+use super::{Known, Making, Refused};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{
+    Agg, Aggregate, Frame, From, Keys as Per, Limit, Plan, Predicate, Term, Why, int,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, each_pair};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::ground;
+#[cfg(verus_keep_ghost)]
+use crate::told::{true_when, worth};
+use crate::words::{DropKeep, Maps};
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::hunt::Does;
+use opentide_s1ql::hunt::{Flag, Piece, Set, Stage, Whole, Window};
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::reading::Against;
+use opentide_s1ql::reading::{Part, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Table as Tuples};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use vstd::prelude::*;
 
 /// The most rows a query gives, whatever its `limit`.
 #[verus_verify]
@@ -218,6 +221,7 @@ pub(super) fn captured(pieces: &[Piece]) -> Vec<String> {
         forall|j: int|
             0 <= j < r.1@.len() ==> (#[trigger] r.1@[j]).1 <= i64::MAX,
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 pub(super) fn pattern(of: &[Piece], second: bool) -> (String, Vec<(String, usize)>) {
     let mut out = String::new();
     let mut fields: Vec<(String, usize)> = Vec::new();
@@ -383,6 +387,7 @@ fn unsaid(of: &[Piece]) -> bool {
                 j,
             ) ==> r@[j] < r@[k],
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 fn levels(windows: &[Window]) -> Vec<usize> {
     let mut levels: Vec<usize> = Vec::with_capacity(windows.len());
     let mut k = 0;
@@ -436,7 +441,7 @@ fn levels(windows: &[Window]) -> Vec<usize> {
                         ),
             decreases load(open@),
         ))]
-        while open.len() > 0 {
+        while !open.is_empty() {
             proof_decl! { let ghost before = open@; }
             if let Some(next) = open.pop() {
                 proof_decl! { let ghost rest = open@; }
@@ -643,6 +648,7 @@ impl Making<'_, '_> {
                 widens(hunting(*final(self)), stage.windows@, knows(*old(known)),
                     knows(*final(known)))),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn windowed(
         &mut self,
         plan: Plan,
@@ -765,6 +771,16 @@ impl Making<'_, '_> {
             while i < stage.windows.len() {
                 let window = &stage.windows[i];
                 proof! { lemma_waiting_step(levels@, level as int, i as int, levels@.len()); }
+                proof! {
+                    if levels@[i as int] != level {
+                    lemma_picked_same(
+                        windows, levels@, level, false, i as int, whole_batch, whole_ids,
+                    );
+                    lemma_picked_same(
+                        windows, levels@, level, true, i as int, run_batch, run_ids,
+                    );
+                    }
+                }
                 if levels[i] == level {
                     left = left.saturating_sub(1);
                     match self.table_wide(window, found) {
@@ -820,15 +836,6 @@ impl Making<'_, '_> {
                             let of = self.box_term(&window.name, Why::Unsupported, at);
                             unread.push((window.column.clone(), of));
                         }
-                    }
-                } else {
-                    proof! {
-                        lemma_picked_same(
-                            windows, levels@, level, false, i as int, whole_batch, whole_ids,
-                        );
-                        lemma_picked_same(
-                            windows, levels@, level, true, i as int, run_batch, run_ids,
-                        );
                     }
                 }
                 i += 1;
@@ -1517,6 +1524,7 @@ impl Making<'_, '_> {
                 },
             },
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn parse(
         &mut self,
         plan: Plan,

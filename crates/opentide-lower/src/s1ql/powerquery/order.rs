@@ -403,8 +403,7 @@ impl Making<'_, '_> {
         let r = if known.sorted {
             self.order_of(keys)
         } else {
-            let mut made: Vec<(Term, Choice<Dir>, Choice<Place>)> =
-                Vec::with_capacity(keys.len());
+            let mut made: Vec<(Term, Choice<Dir>, Choice<Place>)> = Vec::with_capacity(keys.len());
             #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
                 invariant
                     iter.seq() == given,
@@ -469,6 +468,7 @@ impl Making<'_, '_> {
                 #[trigger] makes(r.formal(), plan.formal(), names_of(*self), terms,
                 puts_beside(hunting(*self), knows(*old(known)), knows(*final(known)))),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn ordered(&self, plan: Plan, known: &mut Known, at: ByteSpan) -> Plan {
         proof_decl! {
             let ghost (from, k, names, of) =
@@ -612,6 +612,7 @@ impl Making<'_, '_> {
                 #[trigger] makes(r.formal(), plan.formal(), names_of(*self), terms,
                 puts_beside(hunting(*self), knows(*old(known)), knows(*final(known)))),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn shield(
         &self,
         plan: Plan,
@@ -863,6 +864,7 @@ impl Making<'_, '_> {
                 final(keep)@.skip(old(keep)@.len() as int),
             ),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn carried(
         &self,
         known: &Known,

@@ -13,13 +13,6 @@ use opentide_semantics::value::{Text, Value};
 use opentide_semantics::words::{Case, Dialect, NoMatch, Word as _};
 use vstd::prelude::*;
 
-use crate::called::{lemma_called, lemma_calls, lemma_option};
-use crate::form::{Term, Value as _};
-use crate::made::{
-    Reads as _, call_json, dressed, each, lemma_dressed_term, put_in, says_term, terms_say,
-};
-use crate::told::plans::ground;
-use crate::told::worth;
 use super::super::calls::{comes, lemma_comes};
 use super::super::lists::lemma_capture_core;
 use super::super::meaning::{self, Asked, case_of, core};
@@ -28,6 +21,13 @@ use super::Making;
 use super::flows::{carries, hunted, hunting, lemma_asked, names, names_of};
 use super::meaning::on;
 use super::rows_told::capture_of;
+use crate::called::{lemma_called, lemma_calls, lemma_option};
+use crate::form::{Term, Value as _};
+use crate::made::{
+    Reads as _, call_json, dressed, each, lemma_dressed_term, put_in, says_term, terms_say,
+};
+use crate::told::plans::ground;
+use crate::told::worth;
 
 verus! {
 

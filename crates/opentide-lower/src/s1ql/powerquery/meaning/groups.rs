@@ -41,9 +41,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::super::super::kind::Kind;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{
-    core, holds, kept, kind_of, maybe_nan, value, written_number,
-};
+use super::super::super::meaning::{core, holds, kept, kind_of, maybe_nan, value, written_number};
 #[cfg(verus_keep_ghost)]
 use super::rows::{set_names, unusable};
 #[cfg(verus_keep_ghost)]

@@ -569,6 +569,13 @@ fn a_name_of_the_modules_own_is_a_box() {
     assert_eq!(boxes("| sort a | let \"$sort0\" = b | limit 5"), ["let"]);
 }
 
+/// An order by `a.b` is kept also where a command sets `a`, under which `a.b` is read.
+#[test]
+fn an_order_is_kept_where_a_command_sets_what_it_is_read_under() {
+    let made = lowered("| group n = count() by a.b = x | let a = 1 | limit 5");
+    assert!(made.contains("\"order\":[{\"by\":{\"field\":\"$"), "{made}");
+}
+
 /// So is a `top` whose columns are not told apart, also from the `rank` that it gives.
 #[test]
 fn a_top_with_two_columns_of_one_name_is_a_box() {

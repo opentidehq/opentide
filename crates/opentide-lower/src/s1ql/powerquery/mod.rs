@@ -21,44 +21,40 @@ mod tests;
 #[cfg(verus_keep_ghost)]
 mod windows_told;
 
-use opentide_core::ByteSpan;
-use opentide_s1ql::hunt::{Does, Hunt, Stage, Start};
-use vstd::prelude::*;
-
-use crate::form::{Argument, Boxed, From, Keys as Per, Limit, Plan, Predicate, Term, Why};
-use crate::session::{Lowered, Refused as NotLowered, Session};
-use crate::words::{BoxRows, Dir};
-
 use super::kind::{Kind, kind_of};
 use super::{SOURCE, place};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Argument, Boxed, From, Keys as Per, Limit, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{
-    dressed, each, lemma_dressed_plainly, lemma_dressed_term, says_term,
-};
+use crate::made::{dressed, each, lemma_dressed_plainly, lemma_dressed_term, says_term};
+use crate::session::{Lowered, Refused as NotLowered, Session};
 #[cfg(verus_keep_ghost)]
 use crate::session::{is_named, refers};
+use crate::words::{BoxRows, Dir};
 #[cfg(verus_keep_ghost)]
 use flows::{
-    Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting, knows,
-    lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names, names_of, neat,
-    neat_key, new_table, nth_name, session_of,
+    Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting,
+    knows, lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names,
+    names_of, neat, neat_key, new_table, nth_name, session_of,
 };
 #[cfg(verus_keep_ghost)]
 use meaning::rows::set_names;
 #[cfg(verus_keep_ghost)]
 use meaning::{Flow, Hunted, is_nested, lemma_none_yet, limits, says_how_many};
+use opentide_core::ByteSpan;
+use opentide_s1ql::hunt::{Does, Hunt, Stage, Start};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+use order::{carried_keys, has};
 #[cfg(verus_keep_ghost)]
 use order_told::{
     firsts, lemma_count_set, lemma_defined, lemma_kept_in_order, lemma_named, lemma_union, named,
     ordering_of,
 };
-use order::{carried_keys, has};
+use vstd::prelude::*;
 
 /// The rows a query with no `limit` and no `group` gives.
 #[verus_verify]
@@ -211,6 +207,7 @@ impl Known {
     ensures
         knows(r) == after_knows(knows(known), stage.does),
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 pub(super) fn after(known: Known, stage: &Stage) -> Known {
     let mut known = known;
     proof_decl! { let ghost was = knows(known); }
@@ -343,8 +340,7 @@ pub(super) fn module<'q>(
     hunt: &Hunt,
 ) -> Result<Lowered, NotLowered> {
     let main = plan(&mut session, query, hunt);
-    let r = session.finish_boxing(main);
-    r
+    session.finish_boxing(main)
 }
 
 /// The plan of a hunt, in a session that has the plans it refers to.
@@ -379,11 +375,9 @@ fn limited(stages: &[Stage]) -> bool {
                 proof! { assert(limits(stages@[i as int])); }
                 return true;
             }
-            Does::Unread(of) => {
-                if of.name == "limit" || of.name == "group" || of.name == "top" {
-                    proof! { assert(limits(stages@[i as int])); }
-                    return true;
-                }
+            Does::Unread(of) if of.name == "limit" || of.name == "group" || of.name == "top" => {
+                proof! { assert(limits(stages@[i as int])); }
+                return true;
             }
             _ => {}
         }
@@ -473,8 +467,7 @@ impl<'q> Making<'_, 'q> {
         known.opaque();
         let inputs = vec![plan];
         let node = Plan::boxed(boxed, inputs, BoxRows::Any);
-        let r = node.at(self.session.place(at), self.session.via());
-        r
+        node.at(self.session.place(at), self.session.via())
     }
 
     /// Rows that no table gives: any rows.
@@ -485,8 +478,7 @@ impl<'q> Making<'_, 'q> {
         let boxed = Boxed::new(name, why, vec![arg]);
         let inputs: Vec<Plan> = Vec::new();
         let node = Plan::boxed(boxed, inputs, BoxRows::Any);
-        let r = node.at(self.session.place(at), self.session.via());
-        r
+        node.at(self.session.place(at), self.session.via())
     }
 
     /// A plan under a name of its own, which is evaluated once.
@@ -510,13 +502,11 @@ impl<'q> Making<'_, 'q> {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
         // One that is inside of too many gives any rows, all of them.
-        if let Start::Unread(of, _) = &hunt.start {
-            if of.name == "nesting" {
-                let mut known = Known::events();
-                known.opaque();
-                let plan = self.boxed_source("nesting", Why::Unsupported, hunt.at);
-                return (plan, known);
-            }
+        if matches!(&hunt.start, Start::Unread(of, _) if of.name == "nesting") {
+            let mut known = Known::events();
+            known.opaque();
+            let plan = self.boxed_source("nesting", Why::Unsupported, hunt.at);
+            return (plan, known);
         }
         let (mut plan, mut known) = self.start(&hunt.start);
         let mut i = 0;
@@ -534,7 +524,6 @@ impl<'q> Making<'_, 'q> {
             let first = Limit::by(From::Default, MOST_ROWS);
             let node = plan.keep(first, Per::None, order);
             plan = node.at(self.session.place(at), self.session.via());
-        } else {
         }
         (plan, known)
     }
@@ -564,14 +553,12 @@ impl<'q> Making<'_, 'q> {
             Start::Union(at, queries) => self.union(source, &mut known, queries, *at),
             Start::Unread(of, at) => {
                 let why = why(of.closed);
-                let plan = if of.name == "datasource" {
+                if of.name == "datasource" {
                     known.opaque();
                     self.boxed_source(of.name, why, *at)
                 } else {
-                    let plan = self.boxed_stage(source, &mut known, of.name, why, *at);
-                    plan
-                };
-                plan
+                    self.boxed_stage(source, &mut known, of.name, why, *at)
+                }
             }
         };
         let plan = self.session.eased(plan);
