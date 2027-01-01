@@ -1611,6 +1611,61 @@ proof fn check_a_count_by_a_column_is_covered(
     assert(covers_groups(q, t, keys, aggs));
 }
 
+/// `summarize m = avg(n) by n` is covered, of a column of whole numbers, and so is each other
+/// aggregate of it that has no test.
+proof fn check_a_mean_by_a_column_is_covered(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    it: Item,
+    by: Item,
+    e: Expr,
+    x: Expr,
+    row: Record,
+)
+    requires
+        fits_row(q, t, row),
+        any_order(t),
+        column(Value::Map(row), "n"@) is Int,
+        s.is matches Does::Summarize(aggs, keys) && aggs@ == seq![it] && keys@ == seq![by],
+        it.gives matches Gives::Named(name, Some(value)) && name@ == "m"@ && value == e,
+        tested(e) is None,
+        read_of(e) == Some(x),
+        said(e)->0.which is Percentile ==> guesses_no_null(q.env),
+        by.gives == Gives::Unnamed(x),
+        x.says matches Says::Name(name) && name.text@ == "n"@ && name.stands is Nothing,
+        t.columns == seq![("n"@, Type::Long)],
+        t.stored == Map::<Text, Text>::empty(),
+        forall|rows: Seq<Record>, i: int|
+            #![trigger rows[i], (t.may)(Ok(rows))]
+            (t.may)(Ok(rows)) && 0 <= i < rows.len() ==> column(Value::Map(rows[i]), "n"@) is Int,
+    ensures
+        covers_stage(q, t, s),
+{
+    reveal_strlit("n");
+    reveal_strlit("m");
+    let (keys, aggs) = (seq![by], seq![it]);
+    let shape = on_row(q, t, Seq::empty());
+    assert(t.columns[0] == ("n"@, Type::Long));
+    assert(all_names(keys, aggs) =~= seq!["n"@, "m"@]);
+    lemma_n_is_one(q, t, row, x);
+    lemma_n_is_read(q, t, row, said(e)->0.which, x);
+    assert(covers_row(on_row(q, t, row), shape, keys, aggs));
+    assert forall|rows: Seq<Record>, i: int|
+        (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i
+            < rows.len() implies #[trigger] covers_row(
+        on_row(q, t, rows[i]),
+        shape,
+        keys,
+        aggs,
+    ) by {
+        assert(column(Value::Map(rows[i]), "n"@) is Int);
+        lemma_n_is_one(q, t, rows[i], x);
+        lemma_n_is_read(q, t, rows[i], said(e)->0.which, x);
+    }
+    assert(covers_groups(q, t, keys, aggs));
+}
+
 /// A whole number is no list and no `real`.
 proof fn lemma_whole_is_one(v: Value)
     requires

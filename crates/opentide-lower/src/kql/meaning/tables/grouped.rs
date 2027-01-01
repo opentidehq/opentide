@@ -13,7 +13,9 @@
 //! - Past 64 bits a `long` sum wraps round in Kusto, where a module may give
 //!   null: both are allowed.
 //! - `dcount` and the percentiles are estimates: the exact value is allowed,
-//!   and what the environment estimates of it.
+//!   and what the environment estimates of it. Kusto takes a fraction's rank as
+//!   a double (`percentile(i, 0.8)` of 125 values is the first, not the
+//!   second).
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -341,6 +343,8 @@ pub(in crate::kql) open spec fn one_value(
             either(just(t), just(added(values)))
         } else {
             // Known difference (#5624): a module gives null past 64 bits, where KQL wraps round.
+            // It counts a length of time in nanoseconds and KQL in 100 of them, so a sum past
+            // 106,751 days is null, where KQL still has it.
             match (t, whole_sum(values)) {
                 (Value::Missing, Some(whole)) => either(just(t), just(Value::Int(wrapped(whole)))),
                 _ => just(t),
@@ -348,7 +352,8 @@ pub(in crate::kql) open spec fn one_value(
         }
     } else if name == "avg"@ || name == "avgif"@ {
         // Known difference (#5624): a module rounds the exact mean once, and that of times and
-        // lengths of time to a nanosecond, where Kusto adds doubles and cuts to 100 nanoseconds.
+        // lengths of time to a nanosecond, where Kusto adds doubles, which may come to an
+        // infinity, and cuts to 100 nanoseconds.
         just(
             if values.len() > 0 {
                 mean(values)
@@ -387,7 +392,8 @@ pub(in crate::kql) open spec fn one_value(
             Over::Sample
         };
         // Of none and of one it is 0, as measured. Known difference (#5624): a module rounds the
-        // root of the exact variance once, and gives 0 past the greatest double.
+        // root of the exact variance once, and gives 0 past the greatest double, where Kusto gives
+        // NaN.
         just(
             or_zero(
                 if values.len() == 0 {
@@ -743,8 +749,8 @@ pub(in crate::kql) open spec fn in_a_name(c: char) -> char {
 }
 
 /// The digits of a percentile in the name of its column, as measured: `50` of `50` and of
-/// `0x32`, `90_5` of `90.5`, `2e_1` of `2e-1`. One that is no `long` and no `real` has its
-/// argument's number: `arg_1` of `int(50)` and of `40+10`.
+/// `0x32`, `90_5` of `90.5`, `2e_1` of `2e-1`, `5` of `real(5)`. One that is no `long` and no
+/// `real` has its argument's number: `arg_1` of `int(50)`, `decimal(50)` and `40+10`.
 pub(in crate::kql) open spec fn percent_name(c: Call, i: int) -> Text {
     if 0 <= i < c.args@.len() {
         match c.args@[i] {
@@ -775,7 +781,11 @@ pub(in crate::kql) open spec fn percent_text(a: Expr, i: int) -> Text {
             } else {
                 "arg_"@ + number_text(i as nat)
             },
-            Some((Constant::Real(_), _)) => l.key@.map_values(|c: char| in_a_name(c)),
+            Some((Constant::Real(_), _)) => if l.key@.len() > 0 {
+                l.key@.map_values(|c: char| in_a_name(c))
+            } else {
+                "arg_"@ + number_text(i as nat)
+            },
             _ => "arg_"@ + number_text(i as nat),
         },
         _ => "arg_"@ + number_text(i as nat),

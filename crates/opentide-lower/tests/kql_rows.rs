@@ -511,3 +511,15 @@ fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
     }
     assert!(!made.contains("agg::"), "{made}");
 }
+
+/// The mean of no number is NaN, which no constant writes: a box says so, and never a number. A
+/// mean of times is null there, and needs none.
+#[test]
+fn the_mean_of_no_number_is_a_box_that_says_so() {
+    let made = module("SigninLogs | summarize x = avg(strlen(AppId)) by UserId");
+    let says = r#"{"field":"x"},"op":"eq","values":[{"const":"nothing"}]"#;
+    assert!(made.contains(says), "{made}");
+    assert!(made.contains(r#""box":"the mean of no value""#), "{made}");
+    let times = module("SigninLogs | summarize x = avg(TimeGenerated) by UserId");
+    assert!(!times.contains("the mean of no value"), "{times}");
+}

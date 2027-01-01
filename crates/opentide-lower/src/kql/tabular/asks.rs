@@ -578,8 +578,8 @@ impl More {
         }
     }
 
-    /// An aggregate of a value whose type asks for more: a text, where there is none, is `""`,
-    /// a value of no known type is read as a number, and a list has the order of its rows.
+    /// An aggregate of a value whose type asks for more: one of no known
+    /// type is read as a number where that is what it takes, and a list has the order of its rows.
     // unproved(pending #5243)
     #[verus_verify(external_body)]
     pub(in crate::kql) fn shaped(

@@ -1,4 +1,4 @@
-//! `summarize` whose items say the names of their columns, with the aggregates that are
+//! `summarize` whose keys say the names of their columns, with the aggregates that are
 //! covered: the walk that is proved (#5243). What the proof is said of is in `kql::grouped`.
 //!
 //! Verus: pending #5243
@@ -189,6 +189,9 @@ pub(in crate::kql) fn percent_title(of: &Expr, at: u32) -> String {
             Err(_) => by_place(at),
         },
         Some((Constant::Real(_), _)) => {
+            if literal.key.is_empty() {
+                return by_place(at);
+            }
             let mut out = String::new();
             proof_decl! { let ghost all = literal.key@; }
             proof! { assert(out@ =~= all.take(0).map_values(|c: char| in_a_name(c))); }
@@ -357,7 +360,7 @@ fn has(names: &[String], name: &str) -> bool {
     false
 }
 
-/// Whether the walk that is proved takes a `summarize` with these items: each says the name of
+/// Whether the walk that is proved takes a `summarize` with these items: each has a name for
 /// its column, no two the same, and each aggregate is one that is covered.
 #[verus_spec(r =>
     ensures

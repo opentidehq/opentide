@@ -127,6 +127,21 @@ fn token_span(token: &SyntaxToken) -> ByteSpan {
     ByteSpan::new(at.start().into(), at.end().into())
 }
 
+/// What a literal is called by in the name of a column: of `real(5)` what the parentheses hold.
+/// A `decimal` has no such name, as measured.
+fn key_of(token: &SyntaxToken) -> String {
+    if token.kind() != SyntaxKind::TYPED_LITERAL {
+        return name_of(token);
+    }
+    let Some((name, rest)) = token.text().split_once('(') else {
+        return name_of(token);
+    };
+    if name.trim() == "decimal" {
+        return String::new();
+    }
+    rest.trim_end_matches(')').trim().to_owned()
+}
+
 /// The name a token writes: `['my col']` is `my col`.
 fn name_of(token: &SyntaxToken) -> String {
     let text = token.text();
@@ -287,7 +302,7 @@ fn sign(token: &SyntaxToken) -> Sign {
 fn literal_of(of: &ast::Literal) -> tree::Literal {
     tree::Literal {
         value: literal::constant(of),
-        key: of.value().map(|t| name_of(&t)).unwrap_or_default(),
+        key: of.value().map(|t| key_of(&t)).unwrap_or_default(),
         strings: literal::strings(of),
     }
 }

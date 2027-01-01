@@ -68,8 +68,9 @@
 //!   or KQL's, which adds one double after another and may come to an infinity
 //!   (`tables::grouped::one_value`);
 //! - `avg`, `stdev` and `variance` are the exact ones rounded once, where KQL
-//!   adds doubles and rounds a variance to ten digits after the point
-//!   (`tables::grouped::one_value`);
+//!   adds doubles, past the greatest of them too, and rounds a variance to ten
+//!   digits after the point; a sum of lengths of time past 106,751 days is null,
+//!   where KQL still has it (`tables::grouped::one_value`);
 //! - KQL's `==` and `!=` with an `int` on the left read a `long` or a `dynamic`
 //!   at the right by its low 32 bits (`int(5) == 4294967301` is true), where a
 //!   module may compare the whole number (`values::compared`); `in` beside an

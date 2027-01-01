@@ -423,7 +423,7 @@ impl Kql<'_> {
     }
 }
 
-/// A sum, a list, a set, the least or the greatest of a value, as an aggregate under this name,
+/// Any aggregate of a value but for those that count, as an aggregate under this name,
 /// and what it is read as.
 // unproved(pending #5243)
 pub(super) fn made_of(
