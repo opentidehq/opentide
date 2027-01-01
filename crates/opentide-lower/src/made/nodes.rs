@@ -1576,7 +1576,7 @@ proof fn lemma_agg_members(name: Seq<char>, of: Agg)
 }
 
 /// Which aggregate a word with no option of its own is.
-proof fn lemma_agg_plain(j: formal::Json, a: means::Agg, word: Seq<char>)
+pub proof fn lemma_agg_plain(j: formal::Json, a: means::Agg, word: Seq<char>)
     requires
         form::agg(j) == Some(a),
         get(j, "agg"@) == Some(formal::Json::Str(word)),

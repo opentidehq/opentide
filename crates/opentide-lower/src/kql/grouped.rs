@@ -76,7 +76,11 @@ pub(in crate::kql) use ended::{
     Tail, ends_one, ends_so, lemma_ends_with, lemma_ends_without, rest_made,
 };
 use given::*;
+pub(in crate::kql) use rows::{as_fates, keys_one, lemma_grouping, lemma_members, members_of};
 use told::*;
+pub(in crate::kql) use told::{
+    is_good, key_values, lemma_given, lemma_key_given, lemma_key_value, lemma_keys_mean,
+};
 
 verus! {
 
@@ -408,7 +412,7 @@ proof fn lemma_named_alone(t: Tabled, it: Item)
 }
 
 /// Lists of one each, joined, are what each holds.
-proof fn lemma_flat_ones<T>(of: Seq<Seq<T>>, all: Seq<T>)
+pub(in crate::kql) proof fn lemma_flat_ones<T>(of: Seq<Seq<T>>, all: Seq<T>)
     requires
         of.len() == all.len(),
         forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] == seq![all[i]],
@@ -430,7 +434,7 @@ proof fn lemma_flat_ones<T>(of: Seq<Seq<T>>, all: Seq<T>)
 }
 
 /// What holds of each value of some lists holds of all of them joined.
-proof fn lemma_flat_ok<T>(of: Seq<Seq<Fate<T>>>)
+pub(in crate::kql) proof fn lemma_flat_ok<T>(of: Seq<Seq<Fate<T>>>)
     requires
         forall|i: int, j: int|
             0 <= i < of.len() && 0 <= j < of[i].len() ==> (#[trigger] of[i][j]) is Ok,
@@ -812,7 +816,7 @@ proof fn lemma_step_is(q: Asked, t: Tabled, s: Stage)
 {
 }
 
-proof fn lemma_shape_is(q: Asked, t: Tabled, s: Stage)
+pub(in crate::kql) proof fn lemma_shape_is(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
         keyed_plainly(s),
@@ -825,7 +829,7 @@ proof fn lemma_shape_is(q: Asked, t: Tabled, s: Stage)
 }
 
 /// The same of the stage's table, by the names and the columns that the meaning gives it.
-proof fn lemma_after_is(q: Asked, t: Tabled, s: Stage)
+pub(in crate::kql) proof fn lemma_after_is(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
         keyed_plainly(s),
@@ -1504,6 +1508,9 @@ pub(in crate::kql) proof fn lemma_groups(
         t,
         after_stage(q, t, s),
     ) by {
+        if super::picked::covers_picked(q, t, keys, items) {
+            super::picked::lemma_told_picks_none(keys, items);
+        }
         assert(covers_groups(q, t, keys, items));
         lemma_groups_carry(
             k,

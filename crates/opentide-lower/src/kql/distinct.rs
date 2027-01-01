@@ -10,6 +10,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use opentide_semantics::env::{Fate, Scope, Stop, Table as Tuples, as_map, each_row};
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::{as_keys, with_ints};
@@ -643,7 +644,7 @@ pub(in crate::kql) open spec fn is_distinct(
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
-    &&& from.split@.len() == 0 ==> to.split@.len() == 0
+    &&& typed_split(from.split@) ==> typed_split(to.split@)
     &&& exists|keys: Seq<(String, Term)>| #[trigger]
         keys_are(keys, columns) && is_node(
             to.plan.formal(),

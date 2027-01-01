@@ -50,7 +50,7 @@ macro_rules! letters {
             name,
         ),
 )]
-fn names_of(left: &[(String, Type)], right: &[(String, Type)]) -> BTreeSet<String> {
+pub(super) fn names_of(left: &[(String, Type)], right: &[(String, Type)]) -> BTreeSet<String> {
     left.iter()
         .chain(right)
         .map(|(name, _)| name.clone())
@@ -64,7 +64,7 @@ fn names_of(left: &[(String, Type)], right: &[(String, Type)]) -> BTreeSet<Strin
     ensures
         names_of_query(*final(names)) == names_of_query(*old(names)).insert(name@),
 )]
-fn add(names: &mut BTreeSet<String>, name: &str) {
+pub(super) fn add(names: &mut BTreeSet<String>, name: &str) {
     names.insert(name.to_owned());
 }
 
@@ -100,7 +100,7 @@ fn as_hidden(name: &str) -> String {
     ensures
         r@ == numbered(columns, name@, 1, columns.len() + 1),
 ))]
-fn first_free(name: &str, taken: &BTreeSet<String>) -> String {
+pub(super) fn first_free(name: &str, taken: &BTreeSet<String>) -> String {
     let mut n: u128 = 1;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

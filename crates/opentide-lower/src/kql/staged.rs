@@ -38,18 +38,22 @@ use super::frame::{
 use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
+use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
+use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
+use super::picked::{covers_picked, picked_by, picks_rows};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
 use super::spread::{are_lists, covers_expand};
+use super::tabular::picked::can_pick;
 use super::topped::covers_top;
 use super::tree::{Does, Expr, Item, Stage};
 use super::types::{Table, Type};
@@ -579,8 +583,35 @@ pub(in crate::kql) proof fn lemma_where_goes_on(
 }
 
 // ------------------------------------------------------------------ what a stage promises
+/// Whether each of the names that a table keeps for a `union` looks as one that a `union` gave.
+pub(in crate::kql) open spec fn typed_split(split: Seq<(String, String)>) -> bool {
+    forall|i: int| 0 <= i < split.len() ==> is_typed((#[trigger] split[i]).0@)
+}
+
+/// Whether a name looks as one that a `union` gives a column of several types. A column of the
+/// query's with such a name is not told from one of those.
+pub(in crate::kql) open spec fn is_typed(name: Text) -> bool {
+    exists|ty: Type| #[trigger] looks_typed(name, ty)
+}
+
+/// Whether a name is one that a `union` may give a column of this type: "`a_long`", or with a
+/// number where some table had that already, "`a_long1`".
+pub(in crate::kql) open spec fn looks_typed(name: Text, ty: Type) -> bool {
+    exists|of: Text, number: Option<nat>| name == #[trigger] typed_as(of, ty, number)
+}
+
+/// The name of a column for one of several types.
+pub(in crate::kql) open spec fn typed_as(of: Text, ty: Type, number: Option<nat>) -> Text {
+    let plain = of + "_"@ + type_name(ty);
+    match number {
+        Some(n) => plain + number_text(n),
+        None => plain,
+    }
+}
+
 /// Whether the lowering reads a table as the meaning does: the same rows of the profile, the
 /// same columns, none under another name and none that is there for a copy or an order alone.
+/// Of the names that it keeps for a `union`, each looks as one that a `union` gave.
 pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Tabled) -> bool {
     &&& q.rows == k.s.follows().says().rows
     &&& t.columns == known(table.columns@)
@@ -588,7 +619,7 @@ pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Table
     &&& t.stored == Map::<Text, Text>::empty()
     &&& table.copies.keeps_none()
     &&& table.order@.len() == 0
-    &&& table.split@.len() == 0
+    &&& typed_split(table.split@)
     &&& all_apart(k.s.named())
     &&& given_everywhere(k.given@, t.given, q)
     &&& knows(k, q)
@@ -700,7 +731,12 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
     decreases of,
 {
     match of.is {
-        Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@),
+        Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@) || covers_picked(
+            q,
+            t,
+            keys@,
+            aggs@,
+        ),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
@@ -970,7 +1006,8 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             star,
             items@,
         ),
-        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@),
+        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
+            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@))),
         Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
             known(from.columns@),
             x,
@@ -1075,7 +1112,7 @@ pub(in crate::kql) proof fn lemma_eased(
         to.open == bare.open,
         to.copies == bare.copies,
         to.order == bare.order,
-        bare.split@.len() == 0 ==> to.split@.len() == 0,
+        typed_split(bare.split@) ==> typed_split(to.split@),
         done.s.follows() == after.s.follows(),
         after.s.large().len() >= done.s.large().len(),
         after.work >= done.work,

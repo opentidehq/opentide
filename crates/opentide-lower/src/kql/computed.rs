@@ -1419,6 +1419,7 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 /// the query asks and no column of the lowering's own. No proof says so yet of what is asked
 /// where there are several lists, a type or a limit: that a `split` of a text is never a stop,
 /// and that the conversion of an element may always come to a value.
+#[verifier::spinoff_prover]
 proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     requires
         !x.copied && !x.as_arrays && x.limit is None && x.index is None,
@@ -1456,6 +1457,7 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
 }
 
 /// Its values are covered at any row.
+#[verifier::spinoff_prover]
 proof fn check_a_written_values(q: Asked, t: Tabled, x: Expand, e: Expr, row: Record)
     requires
         x.lists@.len() == 1,
@@ -1468,6 +1470,7 @@ proof fn check_a_written_values(q: Asked, t: Tabled, x: Expand, e: Expr, row: Re
 }
 
 /// Such a list means the same on any row.
+#[verifier::spinoff_prover]
 proof fn check_a_written_list(q: Asked, e: Expr)
     requires
         e.says matches Says::Dynamic(c) && super::frame::is_json(c),
@@ -1478,6 +1481,7 @@ proof fn check_a_written_list(q: Asked, e: Expr)
 }
 
 /// And so is the stage over its column.
+#[verifier::spinoff_prover]
 proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
     requires
         x.copied == false && x.as_arrays == false && x.limit is None && x.index is None,

@@ -86,7 +86,11 @@ pub(super) open spec fn has_text(v: Value) -> bool {
 
 /// What a function of one text gives of a value: of each value of a list, or nothing for
 /// one.
-pub(super) open spec fn per_each(lists: bool, v: Value, f: spec_fn(Text) -> Value) -> Value {
+pub(in crate::spl) open spec fn per_each(
+    lists: bool,
+    v: Value,
+    f: spec_fn(Text) -> Value,
+) -> Value {
     match v {
         Value::List(items) => if lists {
             Value::List(items.map_values(|x: Value| f(text_at(x))))
@@ -978,7 +982,7 @@ pub(super) fn without(of: Term, chars: &str, start: bool, end: bool) -> Term {
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && in_order(v)
             ==> worth(w, r, at, per_each(true, v, |s: Text| Value::Str(s))),
 )]
-fn as_texts(of: Term) -> Term {
+pub(in crate::spl) fn as_texts(of: Term) -> Term {
     let args = vec![of];
     proof! { assert(args@ =~= seq![of]); }
     let first = Term::call("cast", args);
