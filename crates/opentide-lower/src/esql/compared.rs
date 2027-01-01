@@ -8,6 +8,8 @@ use std::net::Ipv4Addr;
 use opentide_esql::reading::{Compare, Expr};
 
 #[cfg(verus_keep_ghost)]
+use super::among_proof::one_casing;
+#[cfg(verus_keep_ghost)]
 use super::compared_proof::{
     all_tested_as, asked, boolean_word, compared_any, equal_premise, equal_truth, held, held_each,
     is_finer, lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
@@ -78,6 +80,9 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             compare_of(*expr, operator, *left, *right) && proved(*expr)
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+            // Of a casing and a text, whatever it stands beside is not asked.
+            compare_of(*expr, operator, *left, *right) && one_casing(*expr) && !stands.several
                 ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]

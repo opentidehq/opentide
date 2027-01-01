@@ -1578,6 +1578,10 @@ fn is_base(n: f64) -> bool {
 
 /// One `unsigned_long` less another: null below zero
 /// (`unsignedLongSubtractExact` in `NumericUtils.java`).
+///
+/// The theorem needs nothing of it: `meaning` has no `unsigned_long`, which it takes for
+/// a `long` (its head says so), so a chain that has one waits (`waits`), and
+/// `lemma_no_unsigned` shows that no chain that is proved comes here.
 // unproved(pending #5242)
 #[verus_verify(external_body)]
 fn unsigned_difference(left: Val, right: Val) -> Term {

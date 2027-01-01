@@ -9,8 +9,9 @@
 //! reads.
 //!
 //! An expression that is asked of the engine with the whole row would also be asked with
-//! the columns that the sort put its keys in. [`minds_no_sort`] and [`fields_mind_no_sort`]
-//! are the premise that it is not.
+//! the columns that the sort put its keys in. It is not: the engine is shown none of the
+//! module's own columns, and none is read (`unsorted_proof`). What is left of it is a
+//! premise on the text of a `KQL` or a `QSTR` ([`events_mind_no_sort`]).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Expr, Field};
@@ -32,12 +33,14 @@ use super::columns_proof::{
 use super::evaluated_proof::{
     chained, cols_at, field_cols, field_row, field_step, field_tuple, named_by,
 };
+use super::fits::proved;
 use super::meaning::{Columns, stored, value};
 use super::sorted_proof::{
     Turns, allowed, in_turn, sort_column, turn_values, turned, unsorted, ways,
 };
 use super::staged::{How, gives, gives_so, is_read, keeps_row, keeps_tuple, then, where_step};
 use super::stages::{Flow, Told, asked, of_events};
+use super::unsorted_proof::{events_mind_no_sort, lemma_same_kept, lemma_same_value};
 use super::value::doubled;
 use crate::made::says_plan;
 use crate::told::rows::{is_sorted, stands};
@@ -554,11 +557,32 @@ proof fn lemma_filter_all<T>(of: Seq<T>, f: spec_fn(T) -> bool)
     }
 }
 
-/// Whether a condition keeps a row whether or not the columns of a sort are in it: true
-/// of every condition of which the engine is not asked with the whole row.
-pub(super) open spec fn minds_no_sort(t: Told, cols: Columns, cond: Expr) -> bool {
-    forall|row: Record| #[trigger]
-        keeps_row(t, cols, cond, row) == keeps_row(t, cols, cond, unsorted(row))
+/// Whether a condition keeps a row whether or not the columns of a sort are in it.
+spec fn minds_no_sort(t: Told, cols: Columns, cond: Expr) -> bool {
+    forall|row: Record|
+        tidy_row(cols, row) ==> #[trigger] keeps_row(t, cols, cond, row) == keeps_row(
+            t,
+            cols,
+            cond,
+            unsorted(row),
+        )
+}
+
+/// So does every condition in which nothing waits.
+proof fn lemma_minds_no_sort(t: Told, cols: Columns, cond: Expr)
+    requires
+        apart(cols),
+        proved(cond),
+        events_mind_no_sort(t, cols, cond),
+    ensures
+        minds_no_sort(t, cols, cond),
+{
+    hide(super::meaning::kept);
+    hide(proved);
+    assert forall|row: Record| tidy_row(cols, row) implies #[trigger] keeps_row(t, cols, cond, row)
+        == keeps_row(t, cols, cond, unsorted(row)) by {
+        lemma_same_kept(t, cols, cond, row);
+    }
 }
 
 /// The rows that `WHERE` keeps, in an order that the keys allow, are those it keeps of
@@ -573,6 +597,7 @@ proof fn lemma_where_order(
 ) -> (whole: Seq<int>)
     requires
         minds_no_sort(t, cols, cond),
+        forall|i: int| 0 <= i < rows.len() ==> tidy_row(cols, (#[trigger] rows[i]).row),
         allowed(by, rows.filter(keeps_tuple(t, cols, cond)), found),
     ensures
         allowed(by, rows, whole),
@@ -583,6 +608,7 @@ proof fn lemma_where_order(
     hide(stands);
     hide(keeps_row);
     hide(unsorted);
+    hide(tidy_row);
     let f = keeps_tuple(t, cols, cond);
     let out = rows.filter(f);
     let at = places_kept(rows, f);
@@ -631,6 +657,7 @@ proof fn lemma_where_order(
         made(whole[i]),
     ) by {
         assert(0 <= whole[i] < rows.len());
+        assert(tidy_row(cols, rows[whole[i]].row));
         assert(keeps_row(t, cols, cond, rows[whole[i]].row) == keeps_row(
             t,
             cols,
@@ -668,11 +695,13 @@ pub(super) proof fn lemma_where_turned(
     requires
         gives(node, h, cols, series, then(tidied(turned(by, may), cols), where_step(h.t, cond))),
         apart(cols),
-        minds_no_sort(h.t, cols, cond),
+        proved(cond),
+        events_mind_no_sort(h.t, cols, cond),
     ensures
         gives(node, h, cols, series, turned(by, then(may, where_step(h.t, cond)))),
         tidy(node, h, cols),
 {
+    lemma_minds_no_sort(h.t, cols, cond);
     let step = where_step(h.t, cond);
     let had = then(tidied(turned(by, may), cols), step);
     let f = keeps_tuple(h.t, cols, cond);
@@ -742,10 +771,63 @@ pub(super) open spec fn stood(
     }
 }
 
+/// Whether the value of an expression is one that a column of Elasticsearch holds, for each
+/// row that Elasticsearch can have.
+pub(super) open spec fn gives_flat(t: Told, cols: Columns, e: Expr) -> bool {
+    forall|row: Record| tidy_row(cols, row) ==> flat(#[trigger] value(asked(t, cols, row), e))
+}
+
+/// What an `EVAL` behind a sort asks of each of its fields, with the columns that it reads.
+pub(super) open spec fn fields_flat(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+) -> bool {
+    forall|k: int|
+        0 <= k < fields.len() ==> {
+            let e = (#[trigger] fields[k]).value;
+            let read = cols_at(t, cols, fields, flags, k as nat);
+            proved(e) && gives_flat(t, read, e) && events_mind_no_sort(t, read, e)
+        }
+}
+
+/// So each reads the same whether or not the columns of a sort are in the row.
+proof fn lemma_fields_mind_no_sort(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq<bool>)
+    requires
+        apart(cols),
+        fields_flat(t, cols, fields, flags),
+    ensures
+        fields_mind_no_sort(t, cols, fields, flags),
+{
+    hide(proved);
+    hide(value);
+    hide(tidy_row);
+    hide(cols_at);
+    assert forall|k: int| 0 <= k < fields.len() implies value_minds_no_sort(
+        t,
+        cols_at(t, cols, fields, flags, k as nat),
+        (#[trigger] fields[k]).value,
+    ) by {
+        let e = fields[k].value;
+        let read = cols_at(t, cols, fields, flags, k as nat);
+        lemma_cols_apart(t, cols, fields, flags, k as nat);
+        assert forall|row: Record| tidy_row(read, row) implies #[trigger] value(
+            asked(t, read, row),
+            e,
+        ) == value(asked(t, read, unsorted(row)), e) && flat(value(asked(t, read, row), e)) by {
+            assert(flat_row(row)) by {
+                reveal(tidy_row);
+            }
+            lemma_same_value(t, read, e, row);
+        }
+    }
+}
+
 /// Whether the value of an expression is one that a column of Elasticsearch holds, and
 /// is the same whether or not the columns of a sort are in the row, for each row that
 /// Elasticsearch can have.
-pub(super) open spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> bool {
+spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> bool {
     forall|row: Record|
         tidy_row(cols, row) ==> #[trigger] value(asked(t, cols, row), e) == value(
             asked(t, cols, unsorted(row)),
@@ -754,12 +836,7 @@ pub(super) open spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> 
 }
 
 /// The same of each field of an `EVAL`, with the columns that it reads.
-pub(super) open spec fn fields_mind_no_sort(
-    t: Told,
-    cols: Columns,
-    fields: Seq<Field>,
-    flags: Seq<bool>,
-) -> bool {
+spec fn fields_mind_no_sort(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq<bool>) -> bool {
     forall|k: int|
         0 <= k < fields.len() ==> value_minds_no_sort(
             t,
@@ -1092,7 +1169,7 @@ pub(super) proof fn lemma_eval_turned(
         apart(cols),
         named_turns(by),
         flags.len() == fields.len(),
-        fields_mind_no_sort(h.t, cols, fields, flags),
+        fields_flat(h.t, cols, fields, flags),
     ensures
         gives(
             node,
@@ -1103,6 +1180,7 @@ pub(super) proof fn lemma_eval_turned(
         ),
         tidy(node, h, cols_at(h.t, cols, fields, flags, fields.len())),
 {
+    lemma_fields_mind_no_sort(h.t, cols, fields, flags);
     let n = fields.len();
     let after = cols_at(h.t, cols, fields, flags, n);
     let had = chained(tidied(turned(by, may), cols), h.t, fields, flags, n);

@@ -1,18 +1,21 @@
 //! A crate whose proof takes longer than a job of CI, proved in parts (`[parts]` of
 //! `xtask/verus.toml`).
 //!
-//! A part is a set of the crate's top-level modules that one `cargo xtask verify -p <crate> --part
-//! N` proves, and nothing else of the crate: Verus reads the other modules and proves them not. The
-//! pin lists the modules of every part but the last. The last proves the crate's root and every
-//! module the others do not name, so that a module added to the crate is proved without a line in
-//! the pin, and never twice.
+//! A part is a set of the crate's modules that one `cargo xtask verify -p <crate> --part N` proves,
+//! and nothing else of the crate: Verus reads the other modules and proves them not. The pin lists
+//! the modules of every part but the last. An entry is a top-level module (`esql`) or one inside it
+//! (`esql::dates`), and takes what is below it. Each module is in the part of the closest entry at
+//! or above it ([`owner`]): `esql::dates` leaves the part that lists `esql`, and everything else
+//! of `esql` stays there. The last part proves the crate's root and every module with no entry at
+//! or above it. So a module added to the crate, or to a module that is split, is proved without a
+//! line in the pin, and never twice.
 //!
 //! Verus knows a module only if it holds a proof (`verus!`, `#[verus_spec]` or `#[verus_verify]`,
 //! [`scope::has_proof`]): `--verify-module esql` is an error where `esql/mod.rs` holds none, though
-//! `esql::dates` does. A part therefore names each module of its top-level modules that holds a
+//! `esql::dates` does. A part therefore names each of its modules that holds a
 //! proof, one by one (`--verify-only-module`), found from the sources the way the scope gate
 //! finds them, and the crate's whole proof is the union of its parts by construction: a module that
-//! holds a proof is in the part of its top-level module.
+//! holds a proof has one owner, or the last part has it.
 //!
 //! A part's work and time are those of its modules, and its budget (`tests/bench/verus.toml`) is
 //! under the name [`unit()`] gives: `opentide-lower:1`. A run of the whole crate is held to the sum of
@@ -118,33 +121,51 @@ pub fn proved(src: &str, sources: &[Source]) -> Proved {
     proved
 }
 
+/// The top-level module of a module's path: `esql` of `esql::stats_whole::wide`.
+fn top_of(path: &str) -> &str {
+    path.split_once("::").map_or(path, |(top, _)| top)
+}
+
+/// Whether `module` is the module of `entry` or one below it.
+fn within(module: &str, entry: &str) -> bool {
+    module
+        .strip_prefix(entry)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}
+
+/// The part (from 0) that `listed` gives `module` to: the one of the longest entry that is the
+/// module or above it. `None` is the last part's.
+pub fn owner(listed: &[Vec<String>], module: &str) -> Option<usize> {
+    listed
+        .iter()
+        .enumerate()
+        .flat_map(|(index, entries)| entries.iter().map(move |entry| (index, entry)))
+        .filter(|(_, entry)| within(module, entry))
+        .max_by_key(|(_, entry)| entry.len())
+        .map(|(index, _)| index)
+}
+
 /// What each part of a crate proves, when the pin lists `listed` for all but the last, the crate
 /// declares `declared` and holds the `proved` proofs.
 pub fn selections(listed: &[Vec<String>], declared: &[String], proved: &Proved) -> Vec<Selection> {
-    let named: BTreeSet<&str> = listed.iter().flatten().map(String::as_str).collect();
-    let of = |tops: &mut dyn Iterator<Item = &str>| {
-        let mut modules: Vec<String> = tops
-            .filter_map(|top| proved.modules.get(top))
-            .flatten()
-            .cloned()
-            .collect();
-        modules.sort();
-        modules
-    };
-    let mut parts: Vec<Selection> = listed
-        .iter()
-        .map(|tops| Selection {
-            modules: of(&mut tops.iter().map(String::as_str)),
-            root: false,
+    let mut parts: Vec<Selection> = (0..=listed.len())
+        .map(|index| Selection {
+            modules: Vec::new(),
+            root: index == listed.len() && proved.root,
         })
         .collect();
-    parts.push(Selection {
-        modules: of(&mut declared
-            .iter()
-            .map(String::as_str)
-            .filter(|top| !named.contains(top))),
-        root: proved.root,
-    });
+    let modules = proved
+        .modules
+        .iter()
+        .filter(|(top, _)| declared.contains(top))
+        .flat_map(|(_, modules)| modules);
+    for module in modules {
+        let index = owner(listed, module).unwrap_or(listed.len());
+        parts[index].modules.push(module.clone());
+    }
+    for part in &mut parts {
+        part.modules.sort();
+    }
     parts
 }
 
@@ -163,20 +184,30 @@ pub fn problems(
         ));
     }
     let mut seen = BTreeSet::new();
-    for (index, tops) in listed.iter().enumerate() {
+    for (index, entries) in listed.iter().enumerate() {
         let number = index + 1;
-        if tops.is_empty() {
+        if entries.is_empty() {
             problems.push(format!(
                 "{krate}: part {number} lists no module (the last part proves the others)"
             ));
         }
-        for top in tops {
-            if !declared.contains(top) {
+        for entry in entries {
+            let top = top_of(entry);
+            if !declared.iter().any(|module| module == top) {
                 problems.push(format!(
-                    "{krate}: part {number} lists `{top}`, which src/lib.rs declares no module of"
+                    "{krate}: part {number} lists `{entry}`, which src/lib.rs declares no module of"
                 ));
-            } else if !seen.insert(top) {
-                problems.push(format!("{krate}: `{top}` is in two parts"));
+            } else if entry != top
+                && !proved
+                    .modules
+                    .get(top)
+                    .is_some_and(|modules| modules.iter().any(|module| within(module, entry)))
+            {
+                problems.push(format!(
+                    "{krate}: part {number} lists `{entry}`, and no module at or below it holds a proof"
+                ));
+            } else if !seen.insert(entry) {
+                problems.push(format!("{krate}: `{entry}` is in two parts"));
             }
         }
     }
@@ -361,6 +392,8 @@ mod tests {
             vec![names(&["a"])],
             vec![names(&["b", "c"])],
             vec![names(&["a"]), names(&["c"])],
+            vec![names(&["a"]), names(&["a::x", "c::deep"])],
+            vec![names(&["a::x"]), names(&["a::y"])],
         ] {
             let parts = selections(&listed, &declared, &found);
             let mut all: Vec<&String> = parts.iter().flat_map(|part| &part.modules).collect();
@@ -368,6 +401,106 @@ mod tests {
             let mut wanted: Vec<&String> = found.modules.values().flatten().collect();
             wanted.sort();
             assert_eq!(all, wanted, "{listed:?}");
+        }
+    }
+
+    #[test]
+    fn a_module_inside_one_is_a_part_and_what_is_left_of_it_stays() {
+        let declared = names(&["a", "b", "c"]);
+        let found = proved(SRC, &sources());
+        let modules = |listed: &[Vec<String>]| -> Vec<Vec<String>> {
+            selections(listed, &declared, &found)
+                .into_iter()
+                .map(|part| part.modules)
+                .collect()
+        };
+        // Whatever the order of the parts, the closest entry has the module.
+        assert_eq!(
+            modules(&[names(&["a"]), names(&["a::y", "b"])]),
+            [
+                names(&["a::x"]),
+                names(&["a::y", "b"]),
+                names(&["c", "c::deep"])
+            ]
+        );
+        assert_eq!(
+            modules(&[names(&["a::y", "b"]), names(&["a"])]),
+            [
+                names(&["a::y", "b"]),
+                names(&["a::x"]),
+                names(&["c", "c::deep"])
+            ]
+        );
+        // Where no part lists the module above, the rest of it is the last part's.
+        assert_eq!(
+            modules(&[names(&["c::deep"])]),
+            [names(&["c::deep"]), names(&["a::x", "a::y", "b", "c"])]
+        );
+    }
+
+    #[test]
+    fn an_entry_takes_what_is_below_it_and_no_module_that_starts_alike() {
+        let listed = [names(&["a"]), names(&["a::x", "a::z::in"])];
+        for (module, part) in [
+            ("a", Some(0)),
+            ("a::x", Some(1)),
+            ("a::x::deep", Some(1)),
+            ("a::x_proof", Some(0)),
+            ("a::z", Some(0)),
+            ("a::z::in::side", Some(1)),
+            ("ab", None),
+            ("x", None),
+        ] {
+            assert_eq!(owner(&listed, module), part, "{module}");
+        }
+    }
+
+    /// The parts this workspace's pin lists, over this workspace's sources: what the jobs of CI
+    /// prove together is each crate, once.
+    #[test]
+    fn the_pins_parts_prove_each_module_once_and_a_module_added_later_too() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pin = Pin::read(&root).unwrap();
+        assert!(!pin.parts.is_empty());
+        for (krate, listed) in &pin.parts {
+            let (mut declared, mut found) = read_crate(&root, krate).unwrap();
+            assert_eq!(
+                problems(krate, listed, &declared, &found),
+                Vec::<String>::new()
+            );
+            // A module of a new name beside and below every module there is, and a new top one.
+            let there: Vec<String> = found.modules.values().flatten().cloned().collect();
+            for module in there {
+                let top = top_of(&module).to_owned();
+                let beside = module
+                    .rsplit_once("::")
+                    .map(|(above, _)| format!("{above}::added_later"));
+                let below = format!("{module}::added_later");
+                let all = found.modules.get_mut(&top).unwrap();
+                all.extend(beside.into_iter().chain([below]));
+                all.sort();
+                all.dedup();
+            }
+            declared.push("added_later".to_owned());
+            found
+                .modules
+                .insert("added_later".to_owned(), names(&["added_later"]));
+            let parts = selections(listed, &declared, &found);
+            assert_eq!(parts.len(), count(&pin, krate));
+            let mut proved_by: Vec<&String> = parts.iter().flat_map(|part| &part.modules).collect();
+            proved_by.sort();
+            let mut wanted: Vec<&String> = found.modules.values().flatten().collect();
+            wanted.sort();
+            assert_eq!(
+                proved_by, wanted,
+                "{krate}: each module in exactly one part"
+            );
+            let last = parts.last().unwrap();
+            assert!(last.modules.contains(&"added_later".to_owned()));
+            assert_eq!(
+                parts.iter().filter(|part| part.root).count(),
+                usize::from(found.root)
+            );
         }
     }
 
@@ -406,8 +539,27 @@ mod tests {
             ]
         );
         assert_eq!(
-            check(&[names(&["a"]), names(&["a"])]),
+            check(&[names(&["a", "b"]), names(&["a"])]),
             ["k: `a` is in two parts"]
+        );
+        // A module inside one: once, and only where a proof is.
+        assert!(check(&[names(&["a"]), names(&["a::x"])]).is_empty());
+        assert_eq!(
+            check(&[names(&["a::x", "b"]), names(&["a::x"])]),
+            ["k: `a::x` is in two parts"]
+        );
+        assert_eq!(
+            check(&[names(&["a", "a::z"])]),
+            ["k: part 1 lists `a::z`, and no module at or below it holds a proof"]
+        );
+        assert_eq!(
+            check(&[names(&["a", "z::x"])]),
+            ["k: part 1 lists `z::x`, which src/lib.rs declares no module of"]
+        );
+        // Every proof of `a` is another part's.
+        assert_eq!(
+            check(&[names(&["a"]), names(&["a::x", "a::y"])]),
+            ["k: part 1 holds no proof: move a module to it, or list one part fewer"]
         );
         assert_eq!(
             check(&[names(&["a"]), Vec::new()]),
