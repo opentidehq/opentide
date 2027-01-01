@@ -1,31 +1,40 @@
 //! The lines that say something of the event of one variable alone.
 //!
 //! Such a line compares a field of one event variable with a literal or a regular expression by
-//! `=` or `!=`, or is `or` or `not` of such ([`reads_only`], [`own_line`]). What it says is the
+//! `=` or `!=`, is a call of a function that the profile defines by a row, or is `or` or `not` of such ([`reads_only`], [`own_line`]). What it says is the
 //! same whatever the other events are ([`lemma_own_holds`]).
 //!
 //! Ghost only.
 
-use opentide_semantics::value::{Text, Value};
-use opentide_yaral::reading::{Kind, Part, Path, Sign};
+use opentide_semantics::value::{Text, Value, one};
+use opentide_yaral::reading::{Argument, Call, Kind, Part, Path, Sign};
 use vstd::prelude::*;
 
 use super::boxed::told_each;
 use super::expr::plain_literal;
 use super::marked::names_in;
-use super::meaning::asked::{Asked, Typing};
+use super::meaning::asked::{Asked, Defined, Typing, defined};
 use super::meaning::fields::{field_value, path_type, seen};
 use super::meaning::stages::events::{Bound, Ctx, Held, Picks, asked_at};
 use super::meaning::stages::reads::{Use, named, sides, uses, variables};
 use super::meaning::{
     atom, case_of_sides, eaches, eaches_of, grouped_side, holds, leaf, literal_found, pattern_of,
-    same, tested, told, typing, value_in,
+    same, tested, told, told_argument, told_arguments, typing, value_in,
 };
-use super::parts::{children, lemma_child_below, lemma_preorder, preorder, preorders};
+use super::parts::{children, lemma_child_below, lemma_preorder, preorder, preorders, values_of};
 use super::sorting::line_covered;
 use super::stood::{lemma_field_worth, of_event};
 
 verus! {
+
+/// Whether the profile defines a function by a value or a test.
+pub(super) open spec fn has_row(name: Text) -> bool {
+    match defined(name) {
+        Some(Defined::Value(_)) => true,
+        Some(Defined::Test(_)) => true,
+        _ => false,
+    }
+}
 
 /// Whether a part, for all but the parts in it, reads nothing but the event of a variable.
 pub(super) open spec fn node_reads(part: Part, v: Text) -> bool {
@@ -35,6 +44,9 @@ pub(super) open spec fn node_reads(part: Part, v: Text) -> bool {
         Kind::Or(_) | Kind::Not(_) => true,
         Kind::Compare(a, sign, b, _) => a.is is Field && plain_literal(*b) && (sign is Eq
             || sign is Ne),
+        Kind::Call(call) => call.name@ != "group"@ && !"arrays."@.is_prefix_of(call.name@)
+            && has_row(call.name@) && forall|i: int|
+            0 <= i < call.args@.len() ==> (#[trigger] call.args@[i]).value is Some,
         _ => false,
     }
 }
@@ -113,7 +125,7 @@ proof fn lemma_under_read(part: Part, v: Text, n: nat)
 
 /// Whether a line is a test of the event of a field's variable alone, of a kind that is proved.
 pub(super) open spec fn own_line(part: Part, path: Path) -> bool {
-    &&& part.is is Compare || part.is is Or || part.is is Not
+    &&& part.is is Compare || part.is is Or || part.is is Not || part.is is Call
     &&& reads_only(part, path.of@)
     &&& uses(part, false).len() > 0
     &&& exists|k: int|
@@ -131,67 +143,124 @@ pub(super) open spec fn field_of(part: Part) -> Option<Path> {
     }
 }
 
+/// The argument of a call is among the parts right under it.
+proof fn lemma_argument_reads(part: Part, v: Text, i: int)
+    requires
+        reads_only(part, v),
+        part.is matches Kind::Call(call) && 0 <= i < call.args@.len(),
+    ensures
+        part.is matches Kind::Call(call) && (call.args@[i].value matches Some(of) && reads_only(
+            of,
+            v,
+        ) && is_smaller_than(of, part)),
+{
+    let call = match part.is {
+        Kind::Call(call) => call,
+        _ => arbitrary(),
+    };
+    assert(call.args@[i].value is Some);
+    lemma_values_have(call.args@, i);
+    let k = choose|k: int|
+        0 <= k < values_of(call.args@).len() && values_of(call.args@)[k] == call.args@[i].value->0;
+    lemma_child_reads(part, v, k);
+}
+
+proof fn lemma_values_have(args: Seq<Argument>, i: int)
+    requires
+        0 <= i < args.len(),
+        args[i].value is Some,
+    ensures
+        exists|k: int| 0 <= k < values_of(args).len() && values_of(args)[k] == args[i].value->0,
+    decreases args.len(),
+{
+    let rest = args.drop_last();
+    let all = values_of(args);
+    if i < args.len() - 1 {
+        lemma_values_have(rest, i);
+        let k = choose|k: int|
+            0 <= k < values_of(rest).len() && values_of(rest)[k] == rest[i].value->0;
+        assert(all[k] == values_of(rest)[k]);
+    } else {
+        assert(all[all.len() - 1] == args[i].value->0);
+    }
+}
+
 /// A test reads its variable, names no placeholder and assigns none.
 pub(super) proof fn lemma_own_uses(part: Part, v: Text)
     requires
         reads_only(part, v),
-        part.is is Compare || part.is is Or || part.is is Not,
+        part.is is Compare || part.is is Or || part.is is Not || part.is is Call,
     ensures
         forall|k: int|
             0 <= k < uses(part, false).len() ==> (#[trigger] uses(part, false)[k]).var == v,
         named(part) =~= Seq::empty(),
         sides(part) =~= Seq::empty(),
+{
+    lemma_reads_uses(part, v, false);
+    if let Kind::Compare(a, sign, b, _) = part.is {
+        assert(children(part)[0] == *a && children(part)[1] == *b);
+    }
+}
+
+proof fn lemma_reads_uses(part: Part, v: Text, listed: bool)
+    requires
+        reads_only(part, v),
+    ensures
+        all_of(uses(part, listed), v),
+        named(part) =~= Seq::empty(),
     decreases part,
 {
     match part.is {
-        Kind::Compare(a, sign, b, _) => {
+        Kind::Compare(a, _, b, _) => {
             assert(children(part)[0] == *a && children(part)[1] == *b);
             lemma_child_reads(part, v, 0);
             lemma_child_reads(part, v, 1);
-            assert(uses(*a, false).len() == 1 && uses(*a, false)[0].var == v);
-            assert(uses(*b, false) =~= Seq::empty());
-            assert(named(*a) =~= Seq::empty());
-            assert(named(*b) =~= Seq::empty());
+            lemma_reads_uses(*a, v, listed);
+            lemma_reads_uses(*b, v, listed);
         },
         Kind::Not(of) => {
             assert(children(part)[0] == *of);
             lemma_child_reads(part, v, 0);
-            if of.is is Compare || of.is is Or || of.is is Not {
-                lemma_own_uses(*of, v);
-            } else {
-                lemma_leaf_uses(*of, v);
-            }
+            lemma_reads_uses(*of, v, listed);
         },
         Kind::Or(parts) => {
             assert forall|i: int| 0 <= i < parts@.len() implies all_of(
-                uses(#[trigger] parts@[i], false),
+                uses(#[trigger] parts@[i], listed),
                 v,
             ) && named(parts@[i]) == Seq::<Text>::empty() by {
                 lemma_child_reads(part, v, i);
-                let of = parts@[i];
-                if of.is is Compare || of.is is Or || of.is is Not {
-                    lemma_own_uses(of, v);
-                    assert(named(of) =~= Seq::<Text>::empty());
-                } else {
-                    lemma_leaf_uses(of, v);
-                    assert(named(of) =~= Seq::<Text>::empty());
-                }
+                lemma_reads_uses(parts@[i], v, listed);
+                assert(named(parts@[i]) =~= Seq::<Text>::empty());
             }
-            lemma_or_uses(parts@, v);
+            lemma_or_uses(parts@, v, listed);
+        },
+        Kind::Call(call) => {
+            assert forall|i: int| 0 <= i < call.args@.len() implies all_of(
+                uses(
+                    (#[trigger] call.args@[i]).value->0,
+                    listed || (super::meaning::stages::reads::takes_lists(call.name@)
+                        && call.args@[i].value->0.is is Field),
+                ),
+                v,
+            ) && named(call.args@[i].value->0) == Seq::<Text>::empty()
+                && call.args@[i].value is Some by {
+                lemma_argument_reads(part, v, i);
+                let of = call.args@[i].value->0;
+                lemma_reads_uses(
+                    of,
+                    v,
+                    listed || (super::meaning::stages::reads::takes_lists(call.name@)
+                        && of.is is Field),
+                );
+                assert(named(of) =~= Seq::<Text>::empty());
+            }
+            broadcast use {lemma_flat_var, lemma_flat_empty};
+
+            assert(all_of(uses(part, listed), v));
+            assert(named(part) =~= Seq::empty());
         },
         _ => {},
     }
-}
-
-proof fn lemma_leaf_uses(part: Part, v: Text)
-    requires
-        reads_only(part, v),
-        !(part.is is Compare || part.is is Or || part.is is Not),
-    ensures
-        forall|k: int|
-            0 <= k < uses(part, false).len() ==> (#[trigger] uses(part, false)[k]).var == v,
-        named(part) =~= Seq::empty(),
-{
 }
 
 spec fn all_of(read: Seq<Use>, v: Text) -> bool {
@@ -243,18 +312,18 @@ broadcast proof fn lemma_flat_empty<A>(each: Seq<Seq<A>>)
     }
 }
 
-proof fn lemma_or_uses(parts: Seq<Part>, v: Text)
+proof fn lemma_or_uses(parts: Seq<Part>, v: Text, listed: bool)
     requires
         forall|i: int|
-            0 <= i < parts.len() ==> all_of(uses(#[trigger] parts[i], false), v) && named(parts[i])
+            0 <= i < parts.len() ==> all_of(uses(#[trigger] parts[i], listed), v) && named(parts[i])
                 == Seq::<Text>::empty(),
     ensures
-        all_of(super::meaning::stages::reads::uses_list(parts, false), v),
+        all_of(super::meaning::stages::reads::uses_list(parts, listed), v),
         super::meaning::stages::reads::named_list(parts) =~= Seq::empty(),
 {
     broadcast use {lemma_flat_var, lemma_flat_empty};
 
-    assert(all_of(super::meaning::stages::reads::uses_list(parts, false), v));
+    assert(all_of(super::meaning::stages::reads::uses_list(parts, listed), v));
     assert(super::meaning::stages::reads::named_list(parts) =~= Seq::empty());
 }
 
@@ -321,6 +390,19 @@ proof fn lemma_own_told(q: Asked, u: Asked, part: Part, v: Text)
             lemma_own_told(q, u, *a, v);
             lemma_own_told(q, u, *b, v);
         },
+        Kind::Call(call) => {
+            assert forall|i: int| 0 <= i < call.args@.len() implies #[trigger] told_arguments(
+                q,
+                call,
+            )[i] == told_arguments(u, call)[i] by {
+                lemma_argument_reads(part, v, i);
+                let of = call.args@[i].value->0;
+                lemma_own_told(q, u, of, v);
+                assert(told_argument(q, call, of) == told(q, of));
+                assert(told_argument(u, call, of) == told(u, of));
+            }
+            assert(told_arguments(q, call) =~= told_arguments(u, call));
+        },
         _ => {},
     }
 }
@@ -354,26 +436,306 @@ proof fn lemma_listed(q: Asked, parts: Seq<Part>)
     assert(super::meaning::told_list(q, parts) =~= told_each(q, parts));
 }
 
-/// A field or a literal has one value to both.
+/// Such a part has one value to both, and holds of both or of neither.
 #[verifier::spinoff_prover]
-proof fn lemma_own_value(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
+proof fn lemma_same_value(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
     requires
         alike(q, u, v),
         reads_only(part, v),
-        !(part.is is Compare || part.is is Or || part.is is Not),
+    ensures
+        holds(q, part, depth) == holds(u, part, depth),
+        value_in(q, part, depth, None) == value_in(u, part, depth, None),
+        typing(q, part) == typing(u, part),
+    decreases part, 2nat,
+{
+    lemma_own_told(q, u, part, v);
+    match part.is {
+        Kind::Field(path) => {
+            lemma_field_same(q, u, part, path, v, depth);
+        },
+        Kind::Compare(_, _, _, _) => {
+            lemma_boolean_value(q, part, depth);
+            lemma_boolean_value(u, part, depth);
+            if depth < super::meaning::depth_limit() {
+                lemma_own_compare(q, u, part, v, depth);
+            } else {
+                lemma_past(q, part, depth);
+                lemma_past(u, part, depth);
+            }
+        },
+        Kind::Not(of) => {
+            lemma_boolean_value(q, part, depth);
+            lemma_boolean_value(u, part, depth);
+            if depth < super::meaning::depth_limit() {
+                assert(children(part)[0] == *of);
+                lemma_child_reads(part, v, 0);
+                lemma_same_value(q, u, *of, v, depth + 1);
+            } else {
+                lemma_past(q, part, depth);
+                lemma_past(u, part, depth);
+            }
+        },
+        Kind::Or(parts) => {
+            lemma_boolean_value(q, part, depth);
+            lemma_boolean_value(u, part, depth);
+            if depth < super::meaning::depth_limit() {
+                assert forall|i: int| 0 <= i < parts@.len() implies holds(q, parts@[i], depth + 1)
+                    == holds(u, #[trigger] parts@[i], depth + 1) by {
+                    lemma_child_reads(part, v, i);
+                    lemma_same_value(q, u, parts@[i], v, depth + 1);
+                }
+            } else {
+                lemma_past(q, part, depth);
+                lemma_past(u, part, depth);
+            }
+        },
+        Kind::Call(_) => {
+            lemma_own_call(q, u, part, v, depth);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_boolean_value(q: Asked, part: Part, depth: nat)
+    requires
+        super::meaning::is_boolean(part.is),
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+    ensures
+        value_in(q, part, depth, None) == Value::Bool(holds(q, part, depth)),
+{
+}
+
+proof fn lemma_past(q: Asked, part: Part, depth: nat)
+    requires
+        depth >= super::meaning::depth_limit(),
+    ensures
+        holds(q, part, depth) == super::meaning::box_holds(q, part),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_field_same(q: Asked, u: Asked, part: Part, path: Path, v: Text, depth: nat)
+    requires
+        alike(q, u, v),
+        part.is == Kind::Field(path),
+        of_event(path),
+        path.of@ == v,
+        told(q, part) == told(u, part),
     ensures
         holds(q, part, depth) == holds(u, part, depth),
         value_in(q, part, depth, None) == value_in(u, part, depth, None),
         typing(q, part) == typing(u, part),
 {
     hide(told);
+    assert(!super::meaning::bare_beside_events(q, path));
+    assert(!super::meaning::bare_beside_events(u, path));
+    assert(field_value(q, path) == field_value(u, path));
+    assert(path_type(q, path) == path_type(u, path));
+}
+
+/// A call of a function that the profile defines by a row.
+#[verifier::spinoff_prover]
+proof fn lemma_own_call(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
+    requires
+        alike(q, u, v),
+        reads_only(part, v),
+        part.is is Call,
+    ensures
+        holds(q, part, depth) == holds(u, part, depth),
+        value_in(q, part, depth, None) == value_in(u, part, depth, None),
+    decreases part, 1nat,
+{
+    let call = match part.is {
+        Kind::Call(call) => call,
+        _ => arbitrary(),
+    };
     lemma_own_told(q, u, part, v);
-    if let Kind::Field(path) = part.is {
-        assert(!super::meaning::bare_beside_events(q, path));
-        assert(!super::meaning::bare_beside_events(u, path));
-        assert(field_value(q, path) == field_value(u, path));
-        assert(path_type(q, path) == path_type(u, path));
+    let a = givens(q, part, call, depth);
+    let b = givens(u, part, call, depth);
+    assert forall|i: int| 0 <= i < call.args@.len() implies #[trigger] a[i] == b[i] by {
+        lemma_argument_reads(part, v, i);
+        let of = call.args@[i].value->0;
+        lemma_same_value(q, u, of, v, depth + 1);
+        lemma_given(q, part, call, i, depth);
+        lemma_given(u, part, call, i, depth);
     }
+    assert(a =~= b);
+    let unknown = super::meaning::boxed_at(q, part, None);
+    assert(unknown == super::meaning::boxed_at(u, part, None));
+    lemma_value_alike(q, u, call, a, unknown);
+    lemma_called(q, part, depth);
+    lemma_called(u, part, depth);
+    lemma_leaf_call(q, part, depth);
+    lemma_leaf_call(u, part, depth);
+    lemma_called_is(q, part, depth);
+    lemma_called_is(u, part, depth);
+    assert(eaches_of(part).len() == 0) by {
+        lemma_no_eaches(part, v);
+    }
+    if depth < super::meaning::depth_limit() {
+        lemma_holds_tested(q, part, depth);
+        lemma_holds_tested(u, part, depth);
+        lemma_tested_atom(q, part, depth);
+        lemma_tested_atom(u, part, depth);
+        lemma_call_atom(q, part, depth);
+        lemma_call_atom(u, part, depth);
+    } else {
+        lemma_past(q, part, depth);
+        lemma_past(u, part, depth);
+    }
+}
+
+proof fn lemma_given(q: Asked, part: Part, call: Call, i: int, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        0 <= i < call.args@.len(),
+        call.args@[i].value matches Some(of) && !(of.is is Word),
+        !"arrays."@.is_prefix_of(call.name@),
+    ensures
+        super::meaning::given(q, part, call, i, depth, None) == value_in(
+            q,
+            call.args@[i].value->0,
+            depth + 1,
+            None,
+        ),
+{
+}
+
+/// What such a call is as a value.
+#[verifier::spinoff_prover]
+proof fn lemma_called(q: Asked, part: Part, depth: nat)
+    requires
+        part.is is Call,
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+    ensures
+        value_in(q, part, depth, None) == if depth >= super::meaning::depth_limit() {
+            super::meaning::boxed_at(q, part, None)
+        } else {
+            leaf(q, part, depth, None)
+        },
+{
+    hide(super::meaning::functions::call_value);
+    hide(super::meaning::boxed_at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_leaf_call(q: Asked, part: Part, depth: nat)
+    requires
+        part.is is Call,
+    ensures
+        leaf(q, part, depth, None) == super::meaning::called(q, part, depth, None),
+{
+    hide(super::meaning::functions::call_value);
+    hide(super::meaning::boxed_at);
+}
+
+/// The values that a call's arguments give.
+spec fn givens(q: Asked, part: Part, call: Call, depth: nat) -> Seq<Value> {
+    Seq::new(call.args@.len(), |i: int| super::meaning::given(q, part, call, i, depth, None))
+}
+
+/// A list of those values gives what the named one does.
+broadcast proof fn lemma_named_givens(
+    q: Asked,
+    part: Part,
+    call: Call,
+    depth: nat,
+    read: Seq<Value>,
+    unknown: Value,
+)
+    requires
+        read.len() == call.args@.len(),
+        forall|i: int|
+            0 <= i < read.len() ==> #[trigger] read[i] == super::meaning::given(
+                q,
+                part,
+                call,
+                i,
+                depth,
+                None,
+            ),
+    ensures
+        #![trigger super::meaning::functions::call_value(q, call, read, unknown), givens(q, part, call, depth)]
+        super::meaning::functions::call_value(q, call, read, unknown)
+            == super::meaning::functions::call_value(
+            q,
+            call,
+            givens(q, part, call, depth),
+            unknown,
+        ),
+{
+    assert(read =~= givens(q, part, call, depth));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_called_is(q: Asked, part: Part, depth: nat)
+    requires
+        part.is is Call,
+    ensures
+        part.is matches Kind::Call(call) && super::meaning::called(q, part, depth, None)
+            == if call.args@.len() > 32 {
+            super::meaning::boxed_at(q, part, None)
+        } else {
+            super::meaning::functions::call_value(
+                q,
+                call,
+                givens(q, part, call, depth),
+                super::meaning::boxed_at(q, part, None),
+            )
+        },
+{
+    hide(super::meaning::functions::call_value);
+    hide(super::meaning::boxed_at);
+    broadcast use lemma_named_givens;
+
+    if let Kind::Call(call) = part.is {
+        assert(givens(q, part, call, depth).len() == call.args@.len());
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_call_atom(q: Asked, part: Part, depth: nat)
+    requires
+        part.is is Call,
+    ensures
+        atom(q, part, depth, None) == (one(leaf(q, part, depth, None)) == Value::Bool(true)),
+{
+}
+
+proof fn lemma_no_eaches(part: Part, v: Text)
+    requires
+        reads_only(part, v),
+    ensures
+        eaches(part) =~= Seq::empty(),
+        part.is is Call ==> eaches_of(part) =~= Seq::empty(),
+    decreases part,
+{
+    if let Kind::Call(call) = part.is {
+        assert forall|i: int| 0 <= i < call.args@.len() implies eaches(
+            (#[trigger] call.args@[i]).value->0,
+        ) == Seq::<Part>::empty() && call.args@[i].value is Some by {
+            lemma_argument_reads(part, v, i);
+            lemma_no_eaches(call.args@[i].value->0, v);
+        }
+        broadcast use lemma_flat_empty;
+
+        assert(eaches(part) =~= Seq::empty());
+    }
+}
+
+/// What a call of a function with a row gives reads nothing of the events but its arguments.
+#[verifier::spinoff_prover]
+proof fn lemma_value_alike(q: Asked, u: Asked, call: Call, args: Seq<Value>, unknown: Value)
+    requires
+        u == (Asked { of: u.of, held: u.held, typed: u.typed, ..q }),
+        has_row(call.name@),
+    ensures
+        super::meaning::functions::call_value(q, call, args, unknown)
+            == super::meaning::functions::call_value(u, call, args, unknown),
+{
+    hide(super::meaning::functions::coded);
+    hide(super::meaning::functions::vendor_told);
+    hide(super::meaning::literal_found);
 }
 
 /// What `=` or `!=` of a field and a literal or a regular expression is.
@@ -394,11 +756,11 @@ spec fn verdict(q: Asked, a: Part, sign: Sign, b: Part, nocase: bool, depth: nat
     }
 }
 
-/// A comparison holds where it does as a test.
+/// A comparison or a call holds where it does as a test.
 #[verifier::spinoff_prover]
 proof fn lemma_holds_tested(q: Asked, part: Part, depth: nat)
     requires
-        part.is is Compare,
+        part.is is Compare || part.is is Call,
         depth < super::meaning::depth_limit(),
     ensures
         holds(q, part, depth) == tested(q, part, depth),
@@ -479,6 +841,7 @@ proof fn lemma_own_compare(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
         depth < super::meaning::depth_limit(),
     ensures
         holds(q, part, depth) == holds(u, part, depth),
+    decreases part, 1nat,
 {
     hide(holds);
     hide(value_in);
@@ -489,14 +852,13 @@ proof fn lemma_own_compare(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
         assert(children(part)[0] == *a && children(part)[1] == *b);
         lemma_child_reads(part, v, 0);
         lemma_child_reads(part, v, 1);
-        lemma_own_value(q, u, *a, v, depth + 1);
-        lemma_own_value(q, u, *b, v, depth + 1);
+        lemma_same_value(q, u, *a, v, depth + 1);
+        lemma_same_value(q, u, *b, v, depth + 1);
     }
 }
 
 /// So a line says of the choice what it says of the event of its variable.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 pub(super) proof fn lemma_own_holds(
     ctx: Ctx,
     p: Picks,
@@ -509,7 +871,6 @@ pub(super) proof fn lemma_own_holds(
 )
     requires
         reads_only(part, v),
-        part.is is Compare || part.is is Or || part.is is Not,
         p.contains_key(v),
         r.contains_key(v),
         p[v] == r[v],
@@ -519,43 +880,13 @@ pub(super) proof fn lemma_own_holds(
             part,
             depth,
         ),
-    decreases part,
 {
+    hide(holds);
     let q = asked_at(ctx, p, Map::empty(), h);
     let u = asked_at(ctx, r, Map::empty(), g);
     super::handing::lemma_seen_own(ctx, variables(ctx.query), p, r, v);
     assert(seen(q, v) == seen(u, v));
-    if depth >= super::meaning::depth_limit() {
-        lemma_own_told(q, u, part, v);
-    } else {
-        match part.is {
-            Kind::Compare(_, _, _, _) => {
-                lemma_own_compare(q, u, part, v, depth);
-            },
-            Kind::Not(of) => {
-                assert(children(part)[0] == *of);
-                lemma_child_reads(part, v, 0);
-                if of.is is Compare || of.is is Or || of.is is Not {
-                    lemma_own_holds(ctx, p, h, r, g, *of, v, depth + 1);
-                } else {
-                    lemma_own_value(q, u, *of, v, depth + 1);
-                }
-            },
-            Kind::Or(parts) => {
-                assert forall|i: int| 0 <= i < parts@.len() implies holds(q, parts@[i], depth + 1)
-                    == holds(u, #[trigger] parts@[i], depth + 1) by {
-                    lemma_child_reads(part, v, i);
-                    let of = parts@[i];
-                    if of.is is Compare || of.is is Or || of.is is Not {
-                        lemma_own_holds(ctx, p, h, r, g, of, v, depth + 1);
-                    } else {
-                        lemma_own_value(q, u, of, v, depth + 1);
-                    }
-                }
-            },
-            _ => {},
-        }
-    }
+    lemma_same_value(q, u, part, v, depth);
 }
 
 } // verus!
