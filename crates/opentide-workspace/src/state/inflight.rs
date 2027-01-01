@@ -33,9 +33,9 @@ pub use named::{
 };
 
 use super::shard::{
-    ExternalId, Shard, StateError, canonical, json_kind, json_stem, normalise_external_id,
+    ExternalId, Shard, StateError, canonical, gone, json_kind, json_stem, normalise_external_id,
     not_a_uuid, ordered_keys, ordered_platforms, pretty_state, read_tenants, shard_entries,
-    shard_name, shard_stem, surely_absent, tenant_key,
+    shard_name, shard_names, shard_stem, surely_absent, tenant_key,
 };
 use super::stores_ids;
 use super::sysdig::{self, SysdigBinding};
@@ -730,23 +730,26 @@ impl DeploymentRecord {
                 ),
             ));
         }
-        if !(entries.contains(&name) && fs.is_file(&path)) {
-            // As a shard: absent only when nothing is there.
-            surely_absent(fs, &dir, &path)?;
-            return Ok(Self {
-                path,
-                object_uuid: canonical,
-                platforms: IndexMap::new(),
-                sysdig: Map::new(),
-                changes: IndexMap::new(),
-                displaced: IndexMap::new(),
-                duplicates: IndexMap::new(),
-                joined: IndexMap::new(),
-                extra: Map::new(),
-                exists: false,
-            });
+        if entries.contains(&name) && fs.is_file(&path) {
+            let read = Self::from_file(fs, &path, Some(&canonical));
+            if read.is_ok() || !gone(fs, &path) {
+                return read;
+            }
         }
-        Self::from_file(fs, &path, Some(&canonical))
+        // As a shard: absent only when nothing is there.
+        surely_absent(fs, &dir, &path)?;
+        Ok(Self {
+            path,
+            object_uuid: canonical,
+            platforms: IndexMap::new(),
+            sysdig: Map::new(),
+            changes: IndexMap::new(),
+            displaced: IndexMap::new(),
+            duplicates: IndexMap::new(),
+            joined: IndexMap::new(),
+            extra: Map::new(),
+            exists: false,
+        })
     }
 
     /// Parses one record file.
@@ -1658,14 +1661,17 @@ pub struct RecordBinding {
 #[must_use]
 pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBinding>, Vec<String>) {
     let dir = record_dir(workspace);
-    let mut names = shard_entries(fs, &dir);
-    names.sort_unstable();
     let mut ids = Vec::new();
     let mut unusable = Vec::new();
-    // No folder, no records; one that cannot be listed holds unknown ones.
-    if fs.read_dir(&dir).is_err() && !matches!(fs.kind_if_present(&dir), Ok(None)) {
-        unusable.push(dir.to_string_lossy().into_owned());
-    }
+    let mut names = match fs.read_dir_if_present(&dir) {
+        Ok(entries) => shard_names(entries.unwrap_or_default()),
+        // One that cannot be listed holds unknown records.
+        Err(_) => {
+            unusable.push(dir.to_string_lossy().into_owned());
+            Vec::new()
+        }
+    };
+    names.sort_unstable();
     for name in names {
         let path = dir.join(&name);
         if !fs.is_file(&path) {
@@ -1676,7 +1682,10 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
             continue;
         }
         let Ok(record) = DeploymentRecord::from_file(fs, &path, None) else {
-            unusable.push(name);
+            // One another tenant's delete removed since the listing binds nothing.
+            if !gone(fs, &path) {
+                unusable.push(name);
+            }
             continue;
         };
         for (platform, tenants) in &record.platforms {
