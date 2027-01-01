@@ -17,7 +17,8 @@ use vstd::prelude::*;
 use super::expr::Lower;
 use super::fits::cols_of;
 use super::meaning::Columns;
-use super::staged::How;
+use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
+use super::staged::{How, then};
 use super::stages::{
     Flow, Told, field_is, group_values, in_any_order, inline_command, key_columns, keyed_row,
     of_its_groups, on, put_all, read_values, reordered, shaped, stats_groups, titles,
@@ -35,6 +36,7 @@ use crate::told::groups::each::beside::{is_beside, is_of_groups};
 use crate::told::groups::each::is_told;
 use crate::told::groups::{counted, has_key, is_grouped, keys_by};
 use crate::told::rows::set_on;
+use crate::told::rows::stands;
 use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
 
@@ -461,6 +463,68 @@ pub(super) proof fn lemma_window_mapped(
                 }
             }
         }
+    }
+}
+
+/// The order of the rows that a `SORT` before put them in. A window gives its rows in any
+/// order, `p`, and neither it nor the `map` after it touches the columns of the keys: so an
+/// order that those allow of the rows given is one they allow of the rows that came in, and
+/// `may`, which holds of the rows in each such order, holds of the rows the command is said of.
+pub(super) proof fn lemma_window_turned(
+    turns: Turns,
+    may: spec_fn(Flow) -> bool,
+    step: spec_fn(Flow, Flow) -> bool,
+    before: Flow,
+    after: Flow,
+    p: Seq<int>,
+)
+    requires
+        turned(turns, may)(before),
+        is_order(p, before.rows.len()),
+        after.rows.len() == before.rows.len(),
+        forall|k: int|
+            0 <= k < after.rows.len() ==> turn_values(turns)((#[trigger] after.rows[k]).row)
+                == turn_values(turns)(before.rows[p[k]].row),
+        forall|f: Seq<int>| #[trigger]
+            is_order(f, after.rows.len()) ==> step(
+                Flow {
+                    rows: in_turn(before.rows, Seq::new(f.len(), |k: int| p[f[k]])),
+                    ..before
+                },
+                Flow { rows: in_turn(after.rows, f), ..after },
+            ),
+    ensures
+        turned(turns, then(may, step))(after),
+{
+    assert forall|f: Seq<int>| #[trigger] allowed(turns, after.rows, f) implies then(may, step)(
+        Flow { rows: in_turn(after.rows, f), ..after },
+    ) by {
+        let n = before.rows.len();
+        let g = Seq::new(f.len(), |k: int| p[f[k]]);
+        assert(is_order(g, n)) by {
+            assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] g[i] != #[trigger] g[j] by {
+                assert(f[i] != f[j]);
+                if f[i] < f[j] {
+                    assert(p[f[i]] != p[f[j]]);
+                } else {
+                    assert(p[f[j]] != p[f[i]]);
+                }
+            }
+        }
+        assert forall|i: int, j: int| #![trigger g[i], g[j]] 0 <= i < j < g.len() implies !(stands(
+            ways(turns),
+            as_keys(turn_values(turns)(before.rows[g[i]].row)),
+            as_keys(turn_values(turns)(before.rows[g[j]].row)),
+            ways(turns).len(),
+        ) is After) by {
+            let (a, b) = (f[i], f[j]);
+            assert(turn_values(turns)(after.rows[a].row) == turn_values(turns)(before.rows[p[a]].row));
+            assert(turn_values(turns)(after.rows[b].row) == turn_values(turns)(before.rows[p[b]].row));
+        }
+        assert(allowed(turns, before.rows, g));
+        let was = Flow { rows: in_turn(before.rows, g), ..before };
+        assert(may(was));
+        assert(step(was, Flow { rows: in_turn(after.rows, f), ..after }));
     }
 }
 
