@@ -204,6 +204,9 @@ pub enum Function {
     IsEmpty,
     /// `isblank(x)`.
     IsBlank,
+    /// Whether a value is a text, `NaN` too. No query writes it: a hunt asks it where no page
+    /// says what comes of a text.
+    IsText,
     /// `net_ip(x)`.
     IsIp,
     /// `net_ipv4(x)`.

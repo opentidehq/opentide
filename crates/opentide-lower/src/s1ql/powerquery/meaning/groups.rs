@@ -7,9 +7,10 @@
 //! # Where no page says
 //!
 //! - The profile's open names decide, each with its first candidate first here:
-//!   "null-order" (a null before, or after), "null-as-end" (`first`, `last`, `oldest`
-//!   and `newest` pass over a null, or count it), "percentile-method" (the nearest rank, or
-//!   between the two values) and "one-value-stdev" (`NaN`, or 0).
+//!   "null-order" and "null-order-descending" (a null before, or after), "null-as-end"
+//!   (`first`, `last`, `oldest` and `newest` pass over a null, or count it),
+//!   "percentile-method" (the nearest rank, or between the two values) and "one-value-stdev"
+//!   (`NaN`, or 0).
 //! - A value that is no number, no text and no null (`true`, a list of several) is left
 //!   out of `sum`, `avg`, a percentile and `stddev`. `min` and `max` put it in the order of
 //!   all values.
@@ -43,7 +44,7 @@ use super::super::super::kind::Kind;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{core, holds, kept, kind_of, maybe_nan, value, written_number};
 #[cfg(verus_keep_ghost)]
-use super::rows::{set_names, unusable};
+use super::rows::{null_place, set_names, unusable};
 #[cfg(verus_keep_ghost)]
 use super::{Flow, Hunted, Row, cell, keys_of, on, second, seen};
 #[cfg(verus_keep_ghost)]
@@ -760,15 +761,6 @@ pub open spec fn outer_row(
         seen(name) && !is_named(of.names@, name) ==> #[trigger] value_at(row, name) is Missing
 }
 
-/// Where a null stands in an order that no page says: "null-order".
-pub open spec fn null_place(s: Hunted) -> Place {
-    if second(s, "null-order"@) {
-        Place::Last
-    } else {
-        Place::First
-    }
-}
-
 /// What a row of a `group` stands by: "its rows in the order of its by fields".
 pub open spec fn group_rank(s: Hunted, by: Seq<Set>, row: Record) -> Seq<Value> {
     Seq::new(
@@ -831,9 +823,9 @@ pub open spec fn grouped(s: Hunted, of: Group, found: Seq<Value>, wide: Flow, af
 }
 
 // ---- top
-/// The order of the scores: the greatest first, a null by "null-order".
+/// The order of the scores: the greatest first, a null by "null-order-descending".
 pub open spec fn score_ways(s: Hunted) -> Seq<(Dir, Place)> {
-    seq![(Dir::Desc, null_place(s))]
+    seq![(Dir::Desc, null_place(s, Dir::Desc))]
 }
 
 /// Whether a score comes before another.

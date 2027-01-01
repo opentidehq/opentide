@@ -10,8 +10,6 @@ use super::charted::{chart_by, chart_in_reach};
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
-use super::covers_chain::lemma_count_reached;
-#[cfg(verus_keep_ghost)]
 use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
 use super::counted_hours::times_stand;
@@ -24,15 +22,17 @@ use super::counted_shares::lemma_two_shares;
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::is_told_test;
 #[cfg(verus_keep_ghost)]
-use super::expression::told_covered;
+use super::covers_chain::lemma_count_reached;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::{Flow, Searched};
+use super::expression::told_covered;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
     Asked, Function, Of, Span, all_asked, function, names_of, said_again, time_span,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::{Flow, Searched};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{Unit, nanos, unit};
 #[cfg(verus_keep_ghost)]

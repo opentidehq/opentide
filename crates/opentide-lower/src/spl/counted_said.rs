@@ -18,6 +18,8 @@ use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself, lemma_shown,
     lemma_time_names, lemma_written,
 };
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::small_numbers;
 use super::counted_ends::{
     as_ended, by_time, end_column, end_well, has_time, lemma_ended_told, reads_ends,
 };
@@ -31,10 +33,6 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
 };
-#[cfg(verus_keep_ghost)]
-use super::counted_amounts::small_numbers;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::unblanked;
 use super::counted_shares::is_shared;
 use super::counted_spreads::{as_spread, is_spread, lemma_spread};
 use super::counted_sums::{
@@ -46,6 +44,8 @@ use super::counted_turns::{by_order, by_turn, is_turned};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
 use super::meaning::stages::rows::{at as at_name, field_of, shown};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
     Asked, Function, How, Of, all_groups, asks_honest, cells_of, gives as gives_of, grouped,
     groups_layout, groups_order, has_all, has_keys, held_in, keys_said, known_read, members,

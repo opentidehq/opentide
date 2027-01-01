@@ -1,6 +1,5 @@
 //! The commands.
 
-use super::mixed::charted_last;
 use super::assigned::all_whole;
 #[cfg(verus_keep_ghost)]
 use super::assigned::{
@@ -537,8 +536,8 @@ impl Lowering<'_> {
                 if parts.len() < 2 || !of.options.is_empty() || !parts.iter().all(may) {
                     return Err(table);
                 }
-                let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
-                union(tables, true)
+                let tables = parts.iter().flatten().map(|p| self.pipeline(p, true));
+                union(tables.collect(), true)
             }
             // Only of a column of times, which is its seconds before the rows
             // are opened: a row without the field then has an empty text there.
@@ -777,8 +776,7 @@ impl Lowering<'_> {
     fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         match &of.does {
             Does::Append(Some(pipeline)) if of.options.is_empty() => {
-                let inner = self.pipeline(pipeline);
-                let inner = charted_last(pipeline, inner);
+                let inner = self.pipeline(pipeline, true);
                 self.slow();
                 let order = inner.running(self.session.profile);
                 let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
@@ -809,8 +807,7 @@ impl Lowering<'_> {
             // Without a name, every field that both have; Splunk refuses one that is there twice.
             return Err(table);
         }
-        let inner = self.pipeline(pipeline);
-        let inner = charted_last(pipeline, inner);
+        let inner = self.pipeline(pipeline, true);
         self.slow();
         Ok(self.partnered(table, inner, names, later, how))
     }

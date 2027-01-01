@@ -873,6 +873,21 @@ pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
     }
 }
 
+/// `splitString()` without an `index`: the list of the parts, read as
+/// [`split_string_given`] reads them. An event without the field gives `Missing`.
+pub open spec fn split_string_parts(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
+    match (written_of(args, "by"@), field_value(q, args, "field"@, "@rawstring"@)) {
+        (Some(by), Some(v)) => match plain_text(by) {
+            Some(plain) => match as_text(v) {
+                None => Some(Value::Missing),
+                Some(s) => split_of(split(s, plain), None),
+            },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
 // ---- getField, beta:param, now, start, end
 /// `getField()` (functions-getfield): "the column a literal names". "It takes
 /// expressions as input", so a bare `getField(a)` reads the field whose name

@@ -222,7 +222,7 @@ def term(g: Gen, scope: Scope, kind: str, depth: int) -> dict:
         return {"run": g.pick(["now", "start", "end"])}
     if other == "row" and kind in ("int", "num", "any"):
         # The text gives the values of a row no order, so only their number goes into a value.
-        return {"call": "size", "args": [{"row": "values"}]}
+        return {"call": "size", "args": [{"row": g.pick(["values", "columns"])}]}
     name = g.pick(OF_KIND.get(kind) or list(FUNCTIONS))
     return call(g, scope, name, depth - 1)
 
@@ -919,8 +919,9 @@ def test(g: Gen, scope: Scope, depth: int) -> dict:
             if g.chance(0.25):
                 case = folding(g)
     if g.chance(0.02) and op != "cidr":
-        # A search that names no field: "a list of every value in the row's columns".
-        out["test"] = {"row": "values"}
+        # A search that names no field: "a list of every value in the row's columns", or one "with
+        # the value of each of the row's columns as the row has it".
+        out["test"] = {"row": g.pick(["values", "columns"])}
         kind = "list"
     if values and g.chance(0.04):
         values[0] = {"const": g.of_kind("list")}
@@ -946,7 +947,7 @@ def test(g: Gen, scope: Scope, depth: int) -> dict:
             out["values"] = [timely(v) for v in values]
     one_of(g, out, "match", ["any", "all"], 0.3)
     # Compared as one value, the row's values would show their order.
-    how = ["any", "all"] if out["test"] == {"row": "values"} else ["any", "all", "single", "whole"]
+    how = ["any", "all"] if "row" in out["test"] else ["any", "all", "single", "whole"]
     one_of(g, out, "elements", how, 0.4 if kind == "list" else 0.15)
     one_of(g, out, "negated", [True, False], 0.3)
     out["missing"] = g.option(g.pick([True, False, "unknown"]), [True, False, "unknown"])

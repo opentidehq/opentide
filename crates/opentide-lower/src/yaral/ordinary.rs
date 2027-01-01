@@ -33,7 +33,8 @@
 //! Also the other lines about one event alone ([`super::lone`]): a comparison with a regular
 //! expression, `in` a list or a column, a call of a function that the profile defines by a row, and
 //! `and`, `or` and `not` of such. Of those, [`lemma_lines_ready`] gives that the lowering reads
-//! `or` and `not` of comparisons with a literal about one field ([`literal_tree`]), not the others.
+//! `or` and `not` of comparisons with a literal ([`literal_tree`]), of one field or of several of one
+//! event, not the others.
 //!
 //! Left out: a line that compares the fields of two events, or orders them; one that names a
 //! placeholder and is no definition; and one that calls a function of no row, `group` or one of
@@ -79,10 +80,11 @@ use super::matched::matched;
 use super::meaning::asked::Asked;
 use super::meaning::fields::{field_value, path_type, seen};
 use super::meaning::stages::conditions::may_lack;
-use super::meaning::stages::copies::groups_read;
+use super::meaning::stages::copies::{Copy, copies_of, groups_read, unnested};
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{
-    Bound, Ctx, Held, Picks, asked_at, asked_of, joined, none_held,
+    Bound, Ctx, Held, Picks, asked_at, asked_of, excluded, joined, none_held, options, rows_of,
+    source_of,
 };
 use super::meaning::stages::groups::{Span, keeps, nanos, spans_of};
 use super::meaning::stages::reads::variables;
@@ -135,21 +137,32 @@ pub(super) open spec fn literal_compared(part: Part) -> Option<Path> {
     }
 }
 
-/// Whether a line is such a comparison without `nocase`, or `and`, `or` or `not` of such about one
-/// field, none deeper than the lowering reads: the tests that [`lemma_lines_ready`] knows it to
-/// read. The field is one value of `Path` in all of them: that a field which is written twice gives
-/// equal ones is not shown (pending #5246).
-pub(super) open spec fn literal_tree(part: Part, path: Path, depth: nat) -> bool
+/// Whether a line is such a comparison without `nocase`, or `and`, `or` or `not` of such, none
+/// deeper than the lowering reads: the tests that [`lemma_lines_ready`] knows it to read.
+pub(super) open spec fn literal_tree(part: Part, depth: nat) -> bool
     decreases part,
 {
     &&& depth + 1 < depth_limit()
     &&& if part.is is And || part.is is Or || part.is is Not {
         forall|i: int|
             0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
-                ==> literal_tree(#[trigger] children(part)[i], path, depth + 1)
+                ==> literal_tree(#[trigger] children(part)[i], depth + 1)
     } else {
-        literal_compared(part) == Some(path) && (part.is matches Kind::Compare(_, _, _, nocase)
+        literal_compared(part) is Some && (part.is matches Kind::Compare(_, _, _, nocase)
             && !nocase)
+    }
+}
+
+/// Whether the field of each comparison with a literal in a line is read, each by its own path.
+pub(super) open spec fn leaves_read(l: Lowering, i: int, q: Asked, part: Part) -> bool
+    decreases part,
+{
+    if part.is is And || part.is is Or || part.is is Not {
+        forall|k: int|
+            0 <= k < children(part).len() && is_smaller_than(children(part)[k], part)
+                ==> leaves_read(l, i, q, #[trigger] children(part)[k])
+    } else {
+        literal_compared(part) matches Some(path) ==> path_read(l, i, q, path)
     }
 }
 
@@ -161,11 +174,10 @@ pub(super) open spec fn ordinary_lines(query: Query) -> bool {
 /// Whether each line that is no definition compares one field with a literal.
 pub(super) open spec fn literal_lines(query: Query) -> bool {
     forall|i: int| #[trigger]
-        is_test(query, i) ==> (compared(line_at(query, i)) matches Some(path) && literal_tree(
+        is_test(query, i) ==> compared(line_at(query, i)) is Some && literal_tree(
             line_at(query, i),
-            path,
             0,
-        ))
+        )
 }
 
 /// Such a line is one of the wider kind.
@@ -267,7 +279,7 @@ pub(super) open spec fn own_ask(
 }
 
 /// Each placeholder there holds what one of the lines gives, and that of each line is there.
-proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
+pub(super) proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
     requires
         0 <= n <= cols.len(),
         forall|k: int|
@@ -280,7 +292,14 @@ proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
         forall|x: Text| #[trigger]
             own_held(ctx, v, b, cols, n).values.contains_key(x) ==> exists|k: int|
                 0 <= k < n && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                    && own_held(ctx, v, b, cols, n).values[x] == own_value(ctx, v, b, cols[k]),
+                    && own_held(ctx, v, b, cols, n).values[x] == own_value(ctx, v, b, cols[k])
+                    && own_held(ctx, v, b, cols, n).typed.contains_key(x) && own_held(
+                    ctx,
+                    v,
+                    b,
+                    cols,
+                    n,
+                ).typed[x] == type_by(ctx, only(v, b), cols[k]),
     decreases n,
 {
     if n > 0 {
@@ -290,14 +309,20 @@ proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
         let y = defined(line_at(ctx.query, cols[n - 1]))->Some_0.0;
         assert forall|x: Text| #[trigger] all.values.contains_key(x) implies exists|k: int|
             0 <= k < n && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                && all.values[x] == own_value(ctx, v, b, cols[k]) by {
+                && all.values[x] == own_value(ctx, v, b, cols[k]) && all.typed.contains_key(x)
+                && all.typed[x] == type_by(ctx, only(v, b), cols[k]) by {
             if x == y {
                 assert(all.values[x] == own_value(ctx, v, b, cols[n - 1]));
             } else {
                 assert(less.values.contains_key(x));
                 let k = choose|k: int|
                     0 <= k < n - 1 && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                        && less.values[x] == own_value(ctx, v, b, cols[k]);
+                        && less.values[x] == own_value(ctx, v, b, cols[k])
+                        && less.typed.contains_key(x) && less.typed[x] == type_by(
+                        ctx,
+                        only(v, b),
+                        cols[k],
+                    );
                 assert(all.values[x] == own_value(ctx, v, b, cols[k]));
             }
         }
@@ -427,8 +452,112 @@ pub(super) open spec fn zero_told(ctx: Ctx, v: Text, f: Fed, g: int, y: Text) ->
             (f.hold)(g, b),
         )
     &&& forall|p: Picks| #[trigger]
-        all_given(ctx, p) && p.contains_key(v) && one_value(ctx, p, y) ==> (f.hold)(g, p[v])
-            == !zero_held(member_of(ctx, p).held, y)
+        all_given(ctx, p) && p.contains_key(v) && is_choice(ctx, p) && one_value(ctx, p, y) ==> (
+        f.hold)(g, p[v]) == !zero_held(member_of(ctx, p).held, y)
+}
+
+/// Whether each variable that has something in `p` has one of its source's events and copies.
+pub(super) open spec fn is_choice(ctx: Ctx, p: Picks) -> bool {
+    forall|v: Text| #[trigger] p.dom().contains(v) ==> options_of(ctx, any_row())(v).contains(p[v])
+}
+
+/// What lists have together is what one of them has.
+pub(super) proof fn lemma_in_flat<T>(lists: Seq<Seq<T>>, x: T)
+    ensures
+        lists.flatten().contains(x) <==> exists|n: int|
+            0 <= n < lists.len() && (#[trigger] lists[n]).contains(x),
+    decreases lists.len(),
+{
+    if lists.len() > 0 {
+        let rest = lists.drop_first();
+        lemma_in_flat(rest, x);
+        let (a, b) = (lists.first(), rest.flatten());
+        assert(lists.flatten() == a + b);
+        if a.contains(x) {
+            let i = a.index_of(x);
+            assert((a + b)[i] == x);
+            assert(lists[0].contains(x));
+        }
+        if b.contains(x) {
+            let i = b.index_of(x);
+            assert((a + b)[a.len() + i] == x);
+            let n = choose|n: int| 0 <= n < rest.len() && (#[trigger] rest[n]).contains(x);
+            assert(lists[n + 1] == rest[n]);
+        }
+        if (a + b).contains(x) {
+            let i = (a + b).index_of(x);
+            if i < a.len() {
+                assert(a[i] == x);
+            } else {
+                assert(b[i - a.len()] == x);
+            }
+        }
+        if exists|n: int| 0 <= n < lists.len() && (#[trigger] lists[n]).contains(x) {
+            let n = choose|n: int| 0 <= n < lists.len() && (#[trigger] lists[n]).contains(x);
+            if n > 0 {
+                assert(rest[n - 1] == lists[n]);
+            }
+        }
+    }
+}
+
+/// An event and copy that is one of those that are kept is one of all.
+pub(super) proof fn lemma_options_wider(
+    ctx: Ctx,
+    v: Text,
+    keep: spec_fn(Text, Source) -> bool,
+    b: Bound,
+)
+    requires
+        options_of(ctx, keep)(v).contains(b),
+    ensures
+        options_of(ctx, any_row())(v).contains(b),
+{
+    let rows = rows_of(ctx, v);
+    let of = |kept: spec_fn(Text, Source) -> bool|
+        Seq::new(
+            rows.len(),
+            |i: int|
+                if kept(v, rows[i]) {
+                    copies_of(source_of(ctx, v), rows[i].record, unnested(ctx.query, v)).filter(
+                        |c: Copy| !excluded(ctx, v, rows[i].record, c),
+                    ).map_values(|c: Copy| Bound { row: i as nat, copy: c })
+                } else {
+                    Seq::empty()
+                },
+        );
+    let (some, all) = (of(keep), of(any_row()));
+    assert(options(ctx, v, keep) =~= some.flatten());
+    assert(options(ctx, v, any_row()) =~= all.flatten());
+    lemma_in_flat(some, b);
+    lemma_in_flat(all, b);
+    let n = choose|n: int| 0 <= n < some.len() && (#[trigger] some[n]).contains(b);
+    assert(any_row()(v, rows[n]));
+    assert(all[n] == some[n]);
+}
+
+/// So each way to give every variable one of them is a choice.
+pub(super) proof fn lemma_picked_choice(
+    ctx: Ctx,
+    vars: Seq<Text>,
+    keep: spec_fn(Text, Source) -> bool,
+    k: int,
+)
+    requires
+        0 <= k < all_picks(vars, options_of(ctx, keep)).len(),
+    ensures
+        is_choice(ctx, all_picks(vars, options_of(ctx, keep))[k]),
+{
+    let of = options_of(ctx, keep);
+    let q = all_picks(vars, of)[k];
+    lemma_picks_named(vars, of, k);
+    assert forall|v: Text| #[trigger] q.dom().contains(v) implies options_of(ctx, any_row())(
+        v,
+    ).contains(q[v]) by {
+        assert(vars.to_set().contains(v));
+        assert(vars.contains(v));
+        lemma_options_wider(ctx, v, keep, q[v]);
+    }
 }
 
 /// Where no zero value is asked for, nothing is to be said of them.
@@ -499,7 +628,7 @@ pub(super) open spec fn lines_ready(m: Made, ctx: Ctx, i: int, r: Reads) -> bool
 
 /// A line that gives an input a placeholder, or is a filter of one: of a field of its variable.
 #[verifier::spinoff_prover]
-proof fn lemma_step_line(m: Made, query: Query, k: int)
+pub(super) proof fn lemma_step_line(m: Made, query: Query, k: int)
     requires
         made_right(m, query),
         plain_lines(query),
@@ -789,7 +918,7 @@ pub(super) open spec fn joins_all(
 }
 
 /// The column of each line is named by its placeholder.
-proof fn lemma_col_named(m: Made, ctx: Ctx, i: int, f: Fed, k: int)
+pub(super) proof fn lemma_col_named(m: Made, ctx: Ctx, i: int, f: Fed, k: int)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
@@ -1122,7 +1251,7 @@ proof fn lemma_handed_has(
 }
 
 /// The filters of an input are those of `definitions` and then the sorted lines.
-proof fn lemma_sorted_sizes(m: Made)
+pub(super) proof fn lemma_sorted_sizes(m: Made)
     requires
         defined_by(m.was, m.mid, m.is, m.lines, m.none, m.had, m.sides, m.steps, m.by),
         is_bare(m.was, m.none),
@@ -1288,6 +1417,7 @@ proof fn lemma_zero_says(
     requires
         zeros_right(m, ctx, chain, vars, feds, zeros),
         all_given(ctx, p),
+        is_choice(ctx, p),
         0 <= a < chain.len(),
         p.contains_key(vars[a]),
         m.by.filters[chain[a].0 as int].len() <= m.now.filters@[chain[a].0 as int]@.len() <= g
@@ -1338,6 +1468,7 @@ pub(super) proof fn lemma_handed(
         zeros_right(m, ctx, chain, vars, feds, zeros),
         x.held == held_of(l, feds),
         all_given(ctx, p),
+        is_choice(ctx, p),
         forall|a: int| 0 <= a < vars.len() ==> p.contains_key(#[trigger] vars[a]),
     ensures
         handed(l, m.last, ctx, chain, vars, feds, x, lines_from(m, l, chain, zeros), p),
@@ -1412,7 +1543,7 @@ pub(super) proof fn lemma_handed(
 }
 
 /// The inputs are as many before and after `definitions`, each with its lists.
-proof fn lemma_same_sizes(m: Made)
+pub(super) proof fn lemma_same_sizes(m: Made)
     requires
         defined_by(m.was, m.mid, m.is, m.lines, m.none, m.had, m.sides, m.steps, m.by),
         steps_covered(m.mid, m.lines, m.sides, m.steps),
@@ -1677,6 +1808,7 @@ pub(super) proof fn lemma_all_handed(
     hide(held_of);
     hide(all_picks);
     hide(lines_from);
+    hide(is_choice);
     let every = all_picks(vars, options_of(ctx, keep));
     let of = lines_from(m, l, chain, zeros);
     assert forall|q: Picks| #[trigger] every.contains(q) implies all_given(ctx, q) && handed(
@@ -1696,6 +1828,7 @@ pub(super) proof fn lemma_all_handed(
             assert(vars.to_set().contains(vars[a]));
             assert(q.dom().contains(vars[a]));
         }
+        lemma_picked_choice(ctx, vars, keep, k);
         lemma_handed(m, ctx, l, chain, vars, feds, zeros, x, q);
     }
 }
@@ -2064,7 +2197,12 @@ pub(super) open spec fn paths_read(m: Made, ctx: Ctx, i: int, r: Reads) -> bool 
                 path,
             ),
             None => compared(line_at(ctx.query, e)) matches Some(path) && (path.of@ == v
-                ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path)),
+                ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path) && leaves_read(
+                m.l,
+                i,
+                own_ask(ctx, v, b, cols, n),
+                line_at(ctx.query, e),
+            )),
         }
 }
 
@@ -2225,10 +2363,10 @@ proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: P
 }
 
 /// So is a test of them.
-proof fn lemma_tree_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path, depth: nat)
+proof fn lemma_tree_ready(l: Lowering, i: int, q: Asked, part: Part, depth: nat)
     requires
-        literal_tree(part, path, depth),
-        path_read(l, i, q, path),
+        literal_tree(part, depth),
+        leaves_read(l, i, q, part),
         !l.search,
         q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
         q.fields == Map::<_, Value>::empty(),
@@ -2244,7 +2382,7 @@ proof fn lemma_tree_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path,
                 children(part)[k],
                 part,
             ) implies test_ready(l, here, q, #[trigger] children(part)[k], depth + 1) by {
-            lemma_tree_ready(l, i, q, children(part)[k], path, depth + 1);
+            lemma_tree_ready(l, i, q, children(part)[k], depth + 1);
         }
         assert(super::listed::array_ready(l, here, q, part, depth)) by {
             reveal(super::listed::array_ready);
@@ -2253,6 +2391,7 @@ proof fn lemma_tree_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path,
             reveal(super::funcs::call_ready);
         }
     } else {
+        let path = literal_compared(part)->Some_0;
         lemma_compared_ready(l, i, q, part, path, depth);
     }
 }
@@ -2404,7 +2543,7 @@ proof fn lemma_filter_read(m: Made, ctx: Ctx, i: int, r: Reads, t: Tuple, b: Bou
     let q = own_ask(ctx, v, b, cols, cols.len() as int);
     let path = compared(line_at(ctx.query, e))->Some_0;
     assert(path_read(m.l, i, q, path));
-    lemma_tree_ready(m.l, i, q, line_at(ctx.query, e), path, 0);
+    lemma_tree_ready(m.l, i, q, line_at(ctx.query, e), 0);
 }
 
 /// What the theorems ask of the lowering's reading of the lines ([`lines_ready`]), from what is
@@ -2725,7 +2864,7 @@ pub(super) proof fn lemma_login_rule(
     lemma_literal_own(line_at(query, 2), c);
     assert forall|i: int| #[trigger] is_test(query, i) implies compared(line_at(query, i)) == Some(
         c,
-    ) && literal_tree(line_at(query, i), c, 0) by {
+    ) && literal_tree(line_at(query, i), 0) by {
         assert(i == 2);
     }
     assert(finds_inputs(l, query));

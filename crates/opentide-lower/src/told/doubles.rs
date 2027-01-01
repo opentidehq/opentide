@@ -478,6 +478,23 @@ proof fn lemma_nearest_whole(k: nat, d: nat)
     assert(1 * x == x);
 }
 
+/// A whole number below 2^53 is, as a double, that number exactly, also as a fraction.
+pub(crate) proof fn lemma_whole_double(k: nat, d: nat)
+    requires
+        k < two_to(53),
+        d > 0,
+    ensures
+        nearest((k * d) as int, d as int) is Some,
+        scaled(nearest((k * d) as int, d as int)->0) == k * two_to(1074),
+{
+    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
+    lemma_nearest_whole(k, d);
+    lemma_small(k);
+    assert(k * d >= 0) by (nonlinear_arith);
+    lemma_scaled(nearest((k * d) as int, d as int)->0);
+}
+
 /// A time of whole seconds is, as a double, that number of them exactly.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_whole_seconds(n: int)

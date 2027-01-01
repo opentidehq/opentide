@@ -408,7 +408,8 @@ pub open spec fn expands(sets: Seq<Set>, expand: Seq<String>) -> bool {
 }
 
 /// Whether the row at `a` gives a row for the element at `e`. Without `expand` each row gives one.
-/// Several expanded columns are read side by side, so there are as many as the longest has.
+/// Several expanded columns would be read side by side, as many as the longest has. No page says
+/// so, and the reader refuses a `let` with two `expand()`.
 pub open spec fn gives_row(
     s: Hunted,
     sets: Seq<Set>,
@@ -557,24 +558,37 @@ pub open spec fn rank_value(s: Hunted, kind: Option<Kind>, v: Value) -> Value {
     }
 }
 
+/// Where a null stands in an order that no page says: "null-order", and for a descending key
+/// "null-order-descending", so that a null may be the least or the greatest too.
+pub open spec fn null_place(s: Hunted, dir: Dir) -> Place {
+    if second(
+        s,
+        if dir is Desc {
+            "null-order-descending"@
+        } else {
+            "null-order"@
+        },
+    ) {
+        Place::Last
+    } else {
+        Place::First
+    }
+}
+
 /// How each key of a `sort` is ordered: "ascending unless a key has -", and "where it [a null]
-/// stands in a sort is open" (`null-order`: first, else last).
+/// stands in a sort is open" (`null_place`).
 pub open spec fn sort_ways(s: Hunted, keys: Seq<(Part, bool)>) -> Seq<(Dir, Place)> {
     Seq::new(
         keys.len(),
         |k: int|
-            (
-                if keys[k].1 {
+            {
+                let dir = if keys[k].1 {
                     Dir::Desc
                 } else {
                     Dir::Asc
-                },
-                if second(s, "null-order"@) {
-                    Place::Last
-                } else {
-                    Place::First
-                },
-            ),
+                };
+                (dir, null_place(s, dir))
+            },
     )
 }
 

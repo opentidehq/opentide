@@ -22,8 +22,8 @@ use super::counted_range::lemma_range_bag;
 use super::counted_rows::{a_text, flat, lemma_flat_bag};
 use super::counted_spreads::{is_spread, lemma_same_spread};
 use super::counted_sums::{
-    is_ready, lemma_numbers_bag, lemma_filter_bag, lemma_numbers_in, lemma_outer_bag, lemma_ready_items,
-    lemma_same_total, lemma_sum_bag,
+    is_ready, lemma_filter_bag, lemma_numbers_bag, lemma_numbers_in, lemma_outer_bag,
+    lemma_ready_items, lemma_same_total, lemma_sum_bag,
 };
 use super::meaning::Layout;
 use super::meaning::stages::Searched;
