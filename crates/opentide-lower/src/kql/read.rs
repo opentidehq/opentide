@@ -152,6 +152,7 @@ fn name_of(token: &SyntaxToken) -> String {
 }
 
 /// The same as the query has it: of a table, a function, a key or an `as`, which are no columns.
+// unproved(pending #5243)
 fn written(token: &SyntaxToken) -> String {
     let text = token.text();
     let inner = text
@@ -388,6 +389,7 @@ impl Reader<'_> {
     }
 
     /// The name of a table: one of the workspace has the name that the query writes.
+    // unproved(pending #5243)
     fn table_name(&self, token: &SyntaxToken, at: ByteSpan) -> tree::Name {
         let mut name = self.name(token, at);
         if matches!(name.stands, Stands::Nothing) {

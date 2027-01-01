@@ -54,8 +54,7 @@
 //! - a null may not be `in` a table's `dynamic(null)`, where Kusto gives null
 //!   (`texts::equals_member`);
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
-//!   (`calls::parsed`); a text in JSON that names a key twice, or holds a number past the
-//!   greatest double, stays a text (`calls::parsed`), where KQL reads it;
+//!   (`calls::parsed`);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
 //!   `arithmetic` rows of the profile say: null is allowed where the sum of
 //!   some run of consecutive terms of a sum of whole numbers leaves 64 bits,

@@ -9,6 +9,7 @@ use vstd::prelude::*;
 
 use super::printed::print_names;
 use super::{Item, SEARCHED};
+use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument as BoxArgument, Boxed, Constant, Plan, Term, Why};
@@ -1363,7 +1364,7 @@ impl Kql<'_> {
             _ => None,
         };
         match (name, first) {
-            ("table", Some(table)) => self.table_named(&table, at, of.reach.find(&table)),
+            ("table", Some(table)) => self.table_named(&table, at, of.reach.find(&stored(&table))),
             ("_GetWatchlist", Some(alias)) => {
                 // Its columns are the tenant's: any name here that is nothing else.
                 let columns: Vec<String> = self

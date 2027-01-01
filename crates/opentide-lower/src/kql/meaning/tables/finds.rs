@@ -561,6 +561,13 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
             let leg = named_table(q, name);
             let tag = search_tag(sr);
             let called = search_name(sr.finds, name, (n - 1) as nat);
+            // As measured, a table that has a `$table` keeps it in a `search` (#6120).
+            let keeps = !sr.finds && found(leg.columns, tag) == Some(Type::Str);
+            let named = if keeps {
+                None
+            } else {
+                Some((tag, called))
+            };
             let all = shapes::shape_searched(q, s, sr.tables@.len());
             let asked = Tabled { columns: all.columns, open: all.open, stored: all.stored, ..leg };
             let kept = match sr.asks {
@@ -573,7 +580,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 stored: before.stored.union_prefer_right(leg.stored),
                 may: |f: Fate<Seq<Record>>|
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                        joined::both_rows(before.may, kept, a, b, f, Some((tag, called))),
+                        joined::both_rows(before.may, kept, a, b, f, named),
                 given: q.given,
                 untold: before.untold || leg.untold,
             }

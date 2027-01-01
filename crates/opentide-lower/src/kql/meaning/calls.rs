@@ -903,6 +903,19 @@ pub(in crate::kql) open spec fn at_path(text: Text, steps: Seq<Value>) -> Comes 
     }
 }
 
+/// The same in what the row that opens a text says: of one that a module does not read (a key
+/// twice, a number past the greatest double) what the engine is asked (#6159).
+pub(in crate::kql) open spec fn at_path_by_row(q: Asked, text: Comes, steps: Seq<Value>) -> Comes {
+    bind(
+        by_row(q, "conversion"@, "string::json"@, seq![text]),
+        |v: Value|
+            mapped(
+                readings(walked(just(v), steps), Type::Dyn, false, false),
+                |at: Value| path_text(at),
+            ),
+    )
+}
+
 // ------------------------------------------------------------------ trims and arrays
 /// Without one match of the pattern at the start, as measured.
 pub(in crate::kql) open spec fn without_start(pattern: Text, s: Text) -> Option<Text> {
@@ -1385,7 +1398,10 @@ pub(in crate::kql) open spec fn builtin(
                 path.drop_first(),
             ) is Some {
                 let steps = path_steps(path.drop_first())->0;
-                let found = bind(text(1), |s: Value| at_path(text_of(s), steps));
+                let found = either(
+                    bind(text(1), |s: Value| at_path(text_of(s), steps)),
+                    at_path_by_row(q, text(1), steps),
+                );
                 let typed_found = if n == 3 && to == Type::Dyn {
                     // As measured, a text there is read too: `{"a":"{}"}` gives a bag.
                     parsed(q, found, Type::Str, false)

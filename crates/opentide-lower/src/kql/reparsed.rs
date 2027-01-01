@@ -392,7 +392,8 @@ pub(super) fn read(profile: &Profile, term: Term) -> Term {
     one_by(profile, "function", "parse_json", term)
 }
 
-/// What `extract_json` follows its path in: nothing of a text that is no JSON.
+/// What `extract_json` follows its path in: of a text that a module does not read nothing, or what
+/// the engine is asked.
 #[verus_spec(r =>
     requires
         plainly(term.formal()),
