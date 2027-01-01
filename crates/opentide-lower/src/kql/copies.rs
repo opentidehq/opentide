@@ -521,7 +521,7 @@ fn parts_under(tables: &[Table]) -> (bool, BTreeSet<String>) {
 }
 
 /// The columns of [`Copies::beside`] that have their own list alone.
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+// unproved(pending #5243): which columns have their own list alone; nothing is claimed of it
 #[verus_verify(external_body)]
 fn top_beside(
     left: &Copies,
@@ -542,20 +542,20 @@ fn top_beside(
 }
 
 /// The columns of [`Copies::under`] that have their own list alone: in any of the tables.
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+// unproved(pending #5243): which columns have their own list alone; nothing is claimed of it
 #[verus_verify(external_body)]
 fn top_under(tables: &[Table]) -> BTreeSet<String> {
     let all = tables.iter().flat_map(|table| table.copies.top.iter());
     all.cloned().collect()
 }
 
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+// unproved(pending #5243): which columns have their own list alone; nothing is claimed of it
 #[verus_verify(external_body)]
 fn note_top(top: &mut BTreeSet<String>, name: &str) {
     top.insert(name.to_owned());
 }
 
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+// unproved(pending #5243): which columns have their own list alone; nothing is claimed of it
 #[verus_verify(external_body)]
 fn note_named(top: &mut BTreeSet<String>, name: &str, of: &[String]) {
     if of.iter().any(|one| one == name) {

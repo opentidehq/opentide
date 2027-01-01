@@ -2043,7 +2043,8 @@ fn holds_lists(row: &Row<'_>, name: &str, ty: Type, within: bool) -> bool {
 }
 
 /// Whether the column of a name has its lists as they came: `within` its elements too.
-// unproved(no-decision): what is known of a column's lists, of which nothing is claimed
+// unproved(pending #5243): `Copies` claims nothing of which columns have their lists; the meaning
+// allows both readings of a column, so the cases hold this choice
 #[verus_verify(external_body)]
 fn lists_known(row: &Row<'_>, name: &str, within: bool) -> bool {
     row.copies.is_some_and(|of| {

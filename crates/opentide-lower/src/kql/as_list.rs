@@ -513,8 +513,8 @@ fn told_apart(of: Term, kind: Unlisted) -> Term {
 /// constant, a box and what cuts a text have what they have. What passes values on keeps its
 /// lists where each value that it passes on does, and so does what is parsed from the text of
 /// values: the text of one that has lost a list has lost it too.
-// unproved(no-promise): which of two lowerings is written, each proved against what the meaning
-// allows of any value
+// unproved(pending #5243): the meaning allows a value that is no list, and a list of one, to be
+// read either way, so the cases hold this choice and no proof does
 #[verus_verify(external_body)]
 pub(super) fn keeps_its_lists(of: &Json) -> bool {
     if ["held", "const", "box", "element"]
@@ -576,8 +576,8 @@ pub(super) fn keeps_its_lists(of: &Json) -> bool {
 
 /// Whether the text that a term gives writes each list of what it was made of: a `to_json` of
 /// a value that keeps its lists, or texts put together of such.
-// unproved(no-promise): which of two lowerings is written, each proved against what the meaning
-// allows of any value
+// unproved(pending #5243): the meaning allows a value that is no list, and a list of one, to be
+// read either way, so the cases hold this choice and no proof does
 #[verus_verify(external_body)]
 fn writes_its_lists(of: &Json) -> bool {
     if under(of, "field").is_some() {
