@@ -439,6 +439,11 @@ impl Lowering<'_, '_> {
             Some(window) => Some((self.timed_first(), window)),
             None => None,
         };
+        let plan = if grouped && !self.optional.is_empty() {
+            self.with_match_events(parts, plan, group_at)
+        } else {
+            plan
+        };
         proof! {
             of.l = *self;
             of.from = plan.formal();
@@ -964,9 +969,7 @@ impl Lowering<'_, '_> {
             self.bound_keys(first, window, &mut keys);
         }
         if !keys.is_empty() {
-            // "For a match variable value to be returned, at least one event must exist that
-            // contains the value."
-            grouped_by(plan, keys, MissingKey::Drop, aggs, at)
+            grouped_by(plan, keys, MissingKey::Same, aggs, at)
         } else if self.search {
             let on_empty = Choice::open(
                 &self.profile.unknown("empty_search"),

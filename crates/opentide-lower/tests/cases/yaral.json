@@ -18325,5 +18325,62 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a field of match that an event lacks is a group of its own",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $n = count(metadata.id)",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; a match variable needs an event, and this one is there; its field stays missing",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "",
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity without a type is a group",
+  "query": "$e.metadata.event_type = \"A\"\n$e.principal.hostname = $h\n$g.graph.entity.hostname = $h\nmatch:\n  $g.graph.metadata.entity_type\noutcome:\n  $n = count_distinct($e.metadata.id)",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; a match variable needs an event, and this one is there; its field stays missing",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "n": 1
+   }
+  ],
+  "quiet": true
  }
 ]

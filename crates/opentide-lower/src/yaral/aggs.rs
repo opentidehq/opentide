@@ -23,7 +23,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::{Call, Kind, Part};
+use opentide_yaral::reading::{Call, Kind, Part, Query};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -62,7 +62,7 @@ use super::parts::values_of;
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order, Plan,
     Predicate, Term, Why,
 };
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
@@ -857,6 +857,26 @@ impl Lowering<'_, '_> {
         call.args.len() <= ARGUMENTS
             && !names_arguments(call)
             && self.profile.row("function", call.name.as_str()).is_some()
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The joined rows that have an event for each thing of `match`: "For a match variable value to
+    /// be returned, at least one event must exist that contains the value." One whose event is
+    /// there and has no such field groups by the missing value.
+    // unproved(pending #5246): it claims nothing: the proof of a group is of the rows that it has
+    #[verus_verify(external_body)]
+    pub(super) fn with_match_events(&self, parts: &Query, plan: Plan, place: ByteSpan) -> Plan {
+        let by = parts.matched.iter().flat_map(|clause| &clause.by);
+        let needs: Vec<BTreeSet<usize>> = by
+            .filter(|one| matches!(one.is, Kind::Variable(_) | Kind::Field(_)))
+            .flat_map(|one| self.needs_of(one))
+            .collect();
+        match self.all_there(&needs, place) {
+            Some(there) => plan.filter(there).at(place, &[]),
+            None => plan,
+        }
     }
 }
 
