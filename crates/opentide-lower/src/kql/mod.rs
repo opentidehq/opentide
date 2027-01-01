@@ -35,6 +35,10 @@ mod choosing;
 #[cfg(verus_keep_ghost)]
 mod chosen_values;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod computed;
+#[cfg(verus_keep_ghost)]
+mod computed_plan;
 mod convert;
 mod copies;
 #[cfg(verus_keep_ghost)]
@@ -55,7 +59,11 @@ mod found;
 mod frame;
 #[cfg(verus_keep_ghost)]
 mod grouped;
+#[cfg(verus_keep_ghost)]
+mod hidden;
 mod kinds;
+#[cfg(verus_keep_ghost)]
+mod limited;
 #[cfg(verus_keep_ghost)]
 mod listed;
 mod literal;

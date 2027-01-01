@@ -441,7 +441,9 @@ impl Table {
     // unproved(pending #5244)
     pub(super) fn running(&self, profile: &Profile) -> Choice<Order> {
         match &self.order {
-            Running::By(keys) => Choice::of(ordered(keys.iter().map(|(t, d)| (t.again(), *d)))),
+            Running::By(keys) => {
+                Choice::of(ordered(keys.iter().map(|(t, d)| (t.again(), *d)).collect()))
+            }
             Running::Unknown => Choice::any(&profile.unknown("order")),
         }
     }
@@ -450,7 +452,9 @@ impl Table {
     // unproved(pending #5244)
     pub(super) fn backwards(&self, profile: &Profile) -> Choice<Order> {
         match &self.order {
-            Running::By(keys) => Choice::of(ordered(keys.iter().map(|(t, d)| (t.again(), !*d)))),
+            Running::By(keys) => Choice::of(ordered(
+                keys.iter().map(|(t, d)| (t.again(), !*d)).collect(),
+            )),
             Running::Unknown => Choice::any(&profile.unknown("order")),
         }
     }
@@ -477,17 +481,45 @@ pub(super) fn own(name: &str) -> String {
     stored(name)
 }
 
-/// An order with what lacks a key last.
-// unproved(pending #5244)
-pub(super) fn ordered(keys: impl Iterator<Item = (Term, bool)>) -> Order {
-    Order(
-        keys.map(|(by, down)| {
-            let dir = if down { Dir::Desc } else { Dir::Asc };
-            (by, Choice::of(dir), Choice::of(Place::Last))
-        })
-        .collect(),
-    )
+/// An order with what lacks a key last; the second of a key is whether it goes down.
+#[verus_spec(r =>
+    ensures
+        r.0@.len() == keys@.len(),
+        forall|i: int| 0 <= i < keys@.len() ==> #[trigger] in_order(r.0@[i], keys@[i]),
+)]
+pub(super) fn ordered(keys: Vec<(Term, bool)>) -> Order {
+    let mut out: Vec<(Term, Choice<Dir>, Choice<Place>)> = Vec::new();
+    proof_decl! { let ghost all = keys@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            out@.len() == iter.index(),
+            forall|i: int| 0 <= i < out@.len() ==> #[trigger] in_order(out@[i], all[i]),
+    ))]
+    for (by, down) in keys {
+        let dir = if down { Dir::Desc } else { Dir::Asc };
+        out.push((by, Choice::of(dir), Choice::of(Place::Last)));
+    }
+    Order(out)
 }
+
+verus! {
+
+/// Whether a key of an order is this one, with what lacks it last.
+pub(super) open spec fn in_order(
+    made: (Term, Choice<Dir>, Choice<Place>),
+    key: (Term, bool),
+) -> bool {
+    &&& made.0 == key.0
+    &&& made.1.formal() == (if key.1 {
+        Dir::Desc
+    } else {
+        Dir::Asc
+    }).formal()
+    &&& made.2.formal() == Place::Last.formal()
+}
+
+} // verus!
 
 /// A whole number.
 #[verus_spec(r =>
@@ -503,13 +535,6 @@ pub(super) fn whole(of: i64) -> Term {
         }
     }
     r
-}
-
-/// A list, or nothing where it has no element: Splunk has no empty list.
-// unproved(pending #5244)
-pub(super) fn full(list: Term) -> Term {
-    let there = crate::form::Predicate::present(list.again());
-    Term::choose(vec![(there, list)], None)
 }
 
 /// One element of a list, from its end where the number is negative.

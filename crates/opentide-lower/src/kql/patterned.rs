@@ -583,7 +583,7 @@ pub(in crate::kql) open spec fn truth(t: Fate<Truth>) -> May {
 /// What the first group and those after it take, `""` where nothing matches.
 pub(in crate::kql) open spec fn taken(parts: Seq<Piece>, k: int, s: Text) -> Text {
     match regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         pattern_of(parts),
         Seq::empty(),
         Case::Exact,
@@ -716,7 +716,7 @@ pub(in crate::kql) proof fn lemma_test_fits(
         parts.len() > 0,
         all_plain(parts),
         op matches Op::Regex(case, dialect, flags, span) && case.formal() == Case::Exact.formal()
-            && dialect is Re2 && flags@.len() == 0 && span is Part,
+            && dialect is Kusto && flags@.len() == 0 && span is Part,
         compares(r.formal(), x.formal(), op, each(values), Truth::False.formal()),
         values.len() == 1,
         forall|y: means::Term| #[trigger]
@@ -738,11 +738,11 @@ pub(in crate::kql) proof fn lemma_test_fits(
     };
     assert(flags =~= Seq::empty());
     let how = means::Op::Regex(
-        means::Choice::Set(Dialect::Re2),
+        means::Choice::Set(Dialect::Kusto),
         Seq::empty(),
         means::Choice::Set(Span::Part),
     );
-    Dialect::Re2.lemma_reads();
+    Dialect::Kusto.lemma_reads();
     Span::Part.lemma_reads();
     Case::Exact.lemma_reads();
     assert(op_says(op, how) && case_says(op, means::Choice::Set(Case::Exact)));
@@ -770,9 +770,9 @@ pub(in crate::kql) proof fn lemma_test_fits(
     lemma_wider_may_be(w, r, at, may, out);
 }
 
-/// What an expression says of one text: nothing where RE2 does not take it.
+/// What an expression says of one text: nothing where Kusto does not take it.
 spec fn said_of(pattern: Text, s: Text) -> Truth {
-    match regex_matches(Dialect::Re2, pattern, Seq::empty(), Case::Exact, Asks::Part, s) {
+    match regex_matches(Dialect::Kusto, pattern, Seq::empty(), Case::Exact, Asks::Part, s) {
         Some(all) => if all.len() > 0 {
             Truth::True
         } else {
@@ -786,7 +786,7 @@ proof fn lemma_one_compared(w: World, p: means::Test, how: means::Op, s: Text, p
     requires
         p == usual_test(how, Case::Exact, Truth::False),
         how == means::Op::Regex(
-            means::Choice::Set(Dialect::Re2),
+            means::Choice::Set(Dialect::Kusto),
             Seq::empty(),
             means::Choice::Set(Span::Part),
         ),
@@ -812,7 +812,7 @@ proof fn lemma_one_compared(w: World, p: means::Test, how: means::Op, s: Text, p
 proof fn lemma_on_texts(e: Env, own: Map<Text, Text>, how: means::Op, s: Text, pattern: Text)
     requires
         how == means::Op::Regex(
-            means::Choice::Set(Dialect::Re2),
+            means::Choice::Set(Dialect::Kusto),
             Seq::empty(),
             means::Choice::Set(Span::Part),
         ),
@@ -820,7 +820,7 @@ proof fn lemma_on_texts(e: Env, own: Map<Text, Text>, how: means::Op, s: Text, p
         on_texts(e, own, how, Case::Exact, s, pattern) == said_of(pattern, s),
 {
     reveal(on_texts);
-    assert(env::taken(e, means::Choice::Set(Dialect::Re2)) == Dialect::Re2);
+    assert(env::taken(e, means::Choice::Set(Dialect::Kusto)) == Dialect::Kusto);
     assert(env::taken(e, means::Choice::Set(Span::Part)) == Span::Part);
 }
 
@@ -829,7 +829,7 @@ proof fn lemma_one_text(w: World, p: means::Test, how: means::Op, s: Text, patte
     requires
         p == usual_test(how, Case::Exact, Truth::False),
         how == means::Op::Regex(
-            means::Choice::Set(Dialect::Re2),
+            means::Choice::Set(Dialect::Kusto),
             Seq::empty(),
             means::Choice::Set(Span::Part),
         ),
@@ -870,7 +870,7 @@ proof fn lemma_found(
         v is Str,
         p == usual_test(how, Case::Exact, Truth::False),
         how == means::Op::Regex(
-            means::Choice::Set(Dialect::Re2),
+            means::Choice::Set(Dialect::Kusto),
             Seq::empty(),
             means::Choice::Set(Span::Part),
         ),
@@ -923,10 +923,10 @@ pub(in crate::kql) proof fn lemma_tests(parts: Seq<Piece>, s: Text, relaxed: boo
     requires
         parts.len() > 0,
         all_plain(parts),
-        !(asks is Whole),
+        asks is Part || asks is First,
     ensures
         regex_matches(
-            Dialect::Re2,
+            Dialect::Kusto,
             pattern_of(parts),
             Seq::empty(),
             Case::Exact,
@@ -968,7 +968,7 @@ pub(in crate::kql) proof fn lemma_captures(parts: Seq<Piece>, s: Text, relaxed: 
         has_match(s, parts, relaxed),
     ensures
         regex_matches(
-            Dialect::Re2,
+            Dialect::Kusto,
             pattern_of(parts),
             Seq::empty(),
             Case::Exact,
@@ -981,7 +981,7 @@ pub(in crate::kql) proof fn lemma_captures(parts: Seq<Piece>, s: Text, relaxed: 
     lemma_tests(parts, s, relaxed, Asks::First);
     lemma_captured(bits, closed, s);
     let all = regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         pattern_of(parts),
         Seq::empty(),
         Case::Exact,

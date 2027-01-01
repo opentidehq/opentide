@@ -48,16 +48,20 @@ impl Kql<'_> {
         let mut names: Vec<String> = Vec::new();
         // Every list is read before any of them is replaced.
         let mut copies = std::mem::take(&mut table.copies);
-        for (n, (item, to)) in of.lists.iter().enumerate() {
-            let mut made = self.items([item], &mut Row::of(&table));
-            let Some(made) = made.pop() else { continue };
+        // And each is read of the row as it came: the type that one is given is that
+        // of its elements, not of the list that another names.
+        let mut read = Vec::new();
+        for (item, to) in &of.lists {
+            read.push((self.items([item], &mut Row::of(&table)).pop(), *to));
+        }
+        for (n, (made, to)) in read.into_iter().enumerate() {
+            let Some(made) = made else { continue };
             if stage == "mv-apply" && names.contains(&made.name) {
                 // Two lists of one name: no page says which one the name reads.
                 table.copies = copies;
                 return (self.unlowered(stage, at, table, BoxRows::Any), None);
             }
             names.push(made.name.clone());
-            let to = *to;
             // A column as the event has it: read as a value, a list of one is
             // its element, and a bag has a row for each of its keys. A copy of one
             // was read as a value, so what it copies is asked.
@@ -111,7 +115,7 @@ impl Kql<'_> {
                     Term::field(name, None),
                     crate::form::Op::Lt,
                     vec![Term::constant(Constant::Int(most))],
-                    // What no list was in is one row.
+                    // What no list gave an element is one row, with the number 0.
                     crate::words::Truth::True,
                 )),
                 _ => plan,
