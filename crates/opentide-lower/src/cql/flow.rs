@@ -113,6 +113,8 @@ pub mod joins;
 #[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
+pub mod json_prefixed;
+#[cfg(verus_keep_ghost)]
 pub mod json_top;
 #[cfg(verus_keep_ghost)]
 pub mod keeps;

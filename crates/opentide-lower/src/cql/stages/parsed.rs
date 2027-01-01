@@ -780,11 +780,20 @@ pub open spec fn json_args(call: Call) -> Option<(Text, Text, rows::Nulls, bool)
     }
 }
 
+/// Whether a member of the whole object has an empty name. The members under it would
+/// be named as members of the whole object are ([`member_path`]), and no page says what
+/// `parseJson()` writes for it.
+pub open spec fn nameless(j: Json) -> bool {
+    j matches Json::Object(members) && exists|i: int|
+        0 <= i < members.len() && (#[trigger] members[i]).0.len() == 0
+}
+
 /// What `parseJson()` makes of one event. An event without the field gives nothing to
-/// go by. A text that is no JSON object or array that RFC 8259 reads, or names a member
-/// twice, is the vendor's: "The page says that parseJson() gives no event or one for
-/// each, and not whether a text that is not JSON is what gives none" (the profile's
-/// `json_invalid`), and no page says how lenient its reader is.
+/// go by. A text that is no JSON object or array that RFC 8259 reads, names a member
+/// twice, or is an object with a member of an empty name ([`nameless`]), is the
+/// vendor's: "The page says that parseJson() gives no event or one for each, and not
+/// whether a text that is not JSON is what gives none" (the profile's `json_invalid`),
+/// and no page says how lenient its reader is.
 pub open spec fn json_gives(
     field: Text,
     prefix: Text,
@@ -799,7 +808,7 @@ pub open spec fn json_gives(
                 as_is_or_none(x, y)
             } else {
                 match read_json(s) {
-                    Some(j) => if parses(j) && (j is Object || j is List) {
+                    Some(j) => if parses(j) && (j is Object || j is List) && !nameless(j) {
                         let leaves = json_leaves(j, Seq::empty());
                         exists|values: Seq<Value>|
                             #![trigger json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)]
