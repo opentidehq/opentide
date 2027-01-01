@@ -106,6 +106,20 @@ pub(crate) fn field_value(of: &Vec<(String, Value)>, name: &str) -> Value {
     again(one(&column_of_row(of, characters(name).as_slice())))
 }
 
+/// The value of a held column: the column of the name, as it stands.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == formal::column(Means::Map(record_of(*of)), name@),
+)]
+pub(crate) fn held_value(of: &Vec<(String, Value)>, name: &str) -> Value {
+    proof! { reveal(formal::column); }
+    if let Some(i) = find_text(of, name) {
+        proof! { assert(record_of(*of)[i as int].1 == value_of(of@[i as int].1)); }
+        return again(&of[i].1);
+    }
+    column_of_row(of, characters(name).as_slice())
+}
+
 /// The value of a row's own column.
 #[verus_spec(r =>
     ensures

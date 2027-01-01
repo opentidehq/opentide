@@ -614,7 +614,7 @@ fn plain(of: &Json) -> String {
             .collect();
         all.join(by)
     };
-    if let Some(name) = word(of, "field") {
+    if let Some(name) = word(of, "field").or(word(of, "held")) {
         let side = word(of, "of")
             .map(|side| format!("{side}."))
             .unwrap_or_default();

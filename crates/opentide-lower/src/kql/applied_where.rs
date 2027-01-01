@@ -651,8 +651,111 @@ proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<
     }
 }
 
+/// The tables of its stages have the columns of the list's, whatever their rows.
+#[verifier::spinoff_prover]
+proof fn lemma_where_tables(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && stages@.len() == 1 && {
+            let here = table_of(q, t, x, stages@, 0);
+            here.columns == set_column(t.columns, new, Type::Dyn) && here.stored == t.stored
+        },
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let listed = set_column(t.columns, new, Type::Dyn);
+        lemma_beside_columns(t, s, b, l, new);
+        assert(well_listed(t, x));
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
+        assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == listed by {}
+        assert(table_of(q, t, x, stages@, 0) == sub_table(t, x, Seq::empty()));
+    }
+}
+
+/// Its condition does not ask which rows there are.
+#[verifier::spinoff_prover]
+proof fn lemma_where_alone(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && alone(q, t, x, stages@),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        lemma_where_tables(q, t, s, b, l, new);
+        reveal(alone);
+        assert forall|
+            k: int,
+            m1: Rows,
+            m2: Rows,
+            a: Seq<Record>,
+            i: int,
+            c: Seq<Record>,
+            j: int,
+            g: Fate<Seq<Record>>,
+        |
+            0 <= k < of.len() && 0 <= i < a.len() && 0 <= j < c.len() && a[i] == c[j] implies (
+        #[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m1), of[k])(a)(i, g)) == (
+        #[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m2), of[k])(c)(j, g)) by {
+            let here = table_of(q, t, x, of, 0);
+            lemma_plain_test(q, t, said_of(here, m1), s, b, l, new, a, i, g);
+            lemma_plain_test(q, t, said_of(here, m2), s, b, l, new, c, j, g);
+        }
+    }
+}
+
+/// Its condition never turns the rule off.
+#[verifier::spinoff_prover]
+proof fn lemma_where_quiet(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && quiet(q, t, x, stages@),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        lemma_where_tables(q, t, s, b, l, new);
+        reveal(quiet);
+        assert forall|k: int, a: Seq<Record>, i: int, g: Fate<Seq<Record>>|
+            0 <= k < of.len() && 0 <= i < a.len() && #[trigger] stage_at(
+                q,
+                table_of(q, t, x, of, k as nat),
+                of[k],
+            )(a)(i, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
+            lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
+        }
+    }
+}
+
+/// Its condition says something of each row.
+#[verifier::spinoff_prover]
+proof fn lemma_where_lively(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && lively(q, t, x, stages@),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        lemma_where_tables(q, t, s, b, l, new);
+        reveal(lively);
+        assert forall|k: int, a: Seq<Record>, i: int|
+            0 <= k < of.len() && 0 <= i < a.len() implies #[trigger] has_at(
+            stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a),
+            i,
+        ) by {
+            let g = keeps(b, a[i]);
+            lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
+            assert(stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a)(i, g));
+        }
+    }
+}
+
 /// Such a stage meets what `fits` asks, whatever columns its rows lack: what the
 /// theorem says is said of something.
+#[verifier::spinoff_prover]
 proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
     requires
         is_where_beside(t, s, b, l, new),
@@ -673,52 +776,9 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: 
         assert(plain_stages(q, t, x, of)) by {
             reveal(plain_stages);
         }
-        assert(alone(q, t, x, of)) by {
-            reveal(alone);
-            assert forall|
-                k: int,
-                m1: Rows,
-                m2: Rows,
-                a: Seq<Record>,
-                i: int,
-                c: Seq<Record>,
-                j: int,
-                g: Fate<Seq<Record>>,
-            |
-                0 <= k < of.len() && 0 <= i < a.len() && 0 <= j < c.len() && a[i] == c[j] implies (
-            #[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m1), of[k])(a)(i, g))
-                == (#[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m2), of[k])(c)(
-                j,
-                g,
-            )) by {
-                let here = table_of(q, t, x, of, 0);
-                lemma_plain_test(q, t, said_of(here, m1), s, b, l, new, a, i, g);
-                lemma_plain_test(q, t, said_of(here, m2), s, b, l, new, c, j, g);
-            }
-        }
-        assert(quiet(q, t, x, of)) by {
-            reveal(quiet);
-            assert forall|k: int, a: Seq<Record>, i: int, g: Fate<Seq<Record>>|
-                0 <= k < of.len() && 0 <= i < a.len() && #[trigger] stage_at(
-                    q,
-                    table_of(q, t, x, of, k as nat),
-                    of[k],
-                )(a)(i, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
-                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
-            }
-        }
-        assert(lively(q, t, x, of)) by {
-            reveal(lively);
-            assert forall|k: int, a: Seq<Record>, i: int|
-                0 <= k < of.len() && 0 <= i < a.len() implies #[trigger] has_at(
-                stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a),
-                i,
-            ) by {
-                let g = keeps(b, a[i]);
-                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
-                assert(stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a)(i, g));
-            }
-        }
+        lemma_where_alone(q, t, s, b, l, new);
+        lemma_where_quiet(q, t, s, b, l, new);
+        lemma_where_lively(q, t, s, b, l, new);
         assert(quiet_lists(q, t, s)) by {
             reveal(quiet_lists);
             assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger]
