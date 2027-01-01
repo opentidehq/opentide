@@ -377,6 +377,12 @@ pub open spec fn read_rows(
     members.filter(|i: int| meets(s, when, found, f.rows[i].cols))
 }
 
+/// Whether an aggregate is allowed of every table of which this is known, so that it is what the
+/// meaning says, and no answer of the engine's.
+pub open spec fn is_allowed(k: Knows, of: hunt::Agg) -> bool {
+    forall|s: Hunted, rows: Tuples| allowed(#[trigger] flow_of(s, k, rows), of)
+}
+
 /// Whether the module's aggregates and the term after them are an aggregate of the query, in one
 /// run: each gives a value, and what the column becomes is what the meaning allows of the rows.
 pub open spec fn says_agg(

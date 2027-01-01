@@ -2,10 +2,10 @@
 //! picks one value in that order, of which [`lemma_said_end`] says what [`drafted`] does.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_s1ql::hunt;
+use opentide_s1ql::hunt::{self, Gives};
 use opentide_s1ql::reading::Part;
 use opentide_semantics::canonical::{get, has_key};
-use opentide_semantics::env::{Env, Scope, taken};
+use opentide_semantics::env::{Env, Scope, Table as Tuples, taken};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
@@ -17,11 +17,12 @@ use vstd::prelude::*;
 use super::agg_numbers_told::{is_draft, lemma_where};
 use super::agg_picked_told::picks;
 use super::flows::{
-    self, Knows, carries, found_at, gives_kept, hunted, hunting, names_of, orders, plain,
+    self, Knows, Ordering, carries, flow_of, found_at, gives_kept, hunted, hunting, names_of,
+    orders, plain, ways_of,
 };
 use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
 use super::meaning::groups::time_ways;
-use super::meaning::{cell, second};
+use super::meaning::{Hunted, cell, second};
 use super::order_told::{asked_ways, reads_column};
 use super::said_told::{any_row, copied, end_rank, end_ways, lemma_said_end, met, takes_end};
 use super::{Making, meaning};
@@ -383,6 +384,7 @@ proof fn lemma_one_end(
 )
     requires
         takes_end(agg.gives, x, last, timed),
+        super::group_told::is_allowed(k, agg),
         conditions_are(me, terms, conditions, agg.when@),
         gives_kept(me, terms, value, x),
         stands_by(me, order, k, timed),
@@ -476,6 +478,27 @@ proof fn lemma_one_end(
     lemma_said_end(w, s, k, agg, found, m, keys, x, last, timed);
 }
 
+/// A `first` and a `last` are said of a table that a `sort` by a key has passed, an `oldest` and a
+/// `newest` of the events.
+pub proof fn lemma_ends_allowed(k: Knows, of: hunt::Agg)
+    requires
+        match of.gives {
+            Gives::First(_) | Gives::Last(_) => k.sorted && (k.keys matches Ordering::By(keys)
+                && keys.len() > 0),
+            Gives::Oldest(_) | Gives::Newest(_) => !k.capped && !k.fresh,
+            _ => false,
+        },
+    ensures
+        super::group_told::is_allowed(k, of),
+{
+    assert forall|s: Hunted, rows: Tuples| super::meaning::groups::allowed(
+        #[trigger] flow_of(s, k, rows),
+        of,
+    ) by {
+        assert(k.keys matches Ordering::By(keys) ==> ways_of(s, k).len() == keys.len());
+    }
+}
+
 /// The one aggregate that a `first` or a `last` in the order of a table, and an `oldest` or a
 /// `newest`, puts is what [`drafted`] says.
 #[verifier::spinoff_prover]
@@ -501,6 +524,7 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
 )
     requires
         takes_end(agg.gives, x, last, timed),
+        super::group_told::is_allowed(k, agg),
         conditions_are(me, terms, conditions, agg.when@),
         gives_kept(me, terms, value, x),
         stands_by(me, order, k, timed),

@@ -478,6 +478,7 @@ pub proof fn lemma_said_end(
 )
     requires
         takes_end(of.gives, x, last, timed),
+        super::group_told::is_allowed(k, of),
         m.name == of.column@,
         if last {
             m.agg is Last
@@ -534,6 +535,7 @@ pub proof fn lemma_said_end(
             v,
         )) by {
         let v = value_at(row, of.column@);
+        assert(allowed(flow_of(s, k, rows), of));
         assert(gave(w, ms[0], rows, members, value_at(row, ms[0].name)));
         let (turn, here) = choose|turn: Site, here: Scope| #[trigger]
             gave_at(w, ms[0], rows, members, turn, here, v);

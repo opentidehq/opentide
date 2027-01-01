@@ -962,6 +962,9 @@ pub proof fn lemma_drafted_sure(
         }
     }
     super::agg_numbers_told::lemma_draft_exact(aggs[0].formal(), name, draft, conditions);
+    assert(super::group_told::is_allowed(k, agg)) by {
+        reveal(draws);
+    }
     lemma_drafted_one(names, of, terms, k, agg, n, set, aggs, term, name);
 }
 
@@ -1088,6 +1091,9 @@ pub proof fn lemma_drafted_unsure(
         reveal(draws);
     }
     super::agg_numbers_told::lemma_draft_exact(aggs[0].formal(), name, draft, conditions);
+    assert(super::group_told::is_allowed(k, agg)) by {
+        reveal(draws);
+    }
     assert forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
         #![trigger found_at(w, terms, found), aggs_say(aggs, ms)]
         carries(w, names) && found_at(w, terms, found) && aggs_say(aggs, ms) implies {
@@ -1237,6 +1243,7 @@ pub proof fn lemma_drafted_unsure(
             lemma_chosen(w, term, count, name, none_is_nan, row);
             reveal(number_says);
             reveal(shown_or_text);
+            assert(allowed(flow_of(s, k, rows), agg));
             let r = shown_or_text(c, one(v), none_is_nan);
             assert(becomes(w, Some(term), name, row, r));
         }

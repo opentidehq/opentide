@@ -1289,6 +1289,7 @@ pub proof fn lemma_drafted_one(
     name: Text,
 )
     requires
+        super::group_told::is_allowed(k, agg),
         set.len() <= 1,
         set.len() == 1 ==> set[0].0@ == nth_name("$value"@, n) && says_written(
             names,
@@ -1368,6 +1369,7 @@ pub proof fn lemma_drafted_one(
             )) by {
             assert(gave(w, ms[0], rows, members, value_at(row, ms[0].name)));
             assert(comes_to(w, s, k, agg, found, rows, members, row, term));
+            assert(allowed(flow_of(s, k, rows), agg));
         }
     }
 }

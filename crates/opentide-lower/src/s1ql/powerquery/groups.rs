@@ -32,7 +32,7 @@ use super::distinct_told::{
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
-use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by};
+use super::ends_told::{lemma_ends_allowed, lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     Hunting, Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on,
@@ -2245,6 +2245,9 @@ impl Making<'_, '_> {
             return Some(made);
         }
         let order = self.order(known, of.at);
+        proof! {
+            assert(knows(*known).keys is By && knows(*known).keys->By_0.len() > 0);
+        }
         self.ordered_end(of, x, first, order, n, known, conditions, found, aggs);
         None
     }
@@ -2281,6 +2284,7 @@ impl Making<'_, '_> {
             conditions_are(*old(self), found@, conditions@, of.when@),
             of.gives == (if first { Gives::First(*x) } else { Gives::Last(*x) }),
             knows(*known).sorted,
+            knows(*known).keys matches Ordering::By(keys) && keys.len() > 0,
             orders(order, names_of(*old(self)), hunting(*old(self)), knows(*known)),
         ensures
             goes_on(*final(self), *old(self)),
@@ -2325,6 +2329,7 @@ impl Making<'_, '_> {
         self.push(aggs, agg, of);
         proof! {
             lemma_stands_by(*self, by, knows(*known));
+            lemma_ends_allowed(knows(*known), *of);
             lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !first, false, taken,
                 by, gives, by.formal(), read, why, drawn, whole, before, aggs@);
         }
@@ -2404,6 +2409,7 @@ impl Making<'_, '_> {
         proof! {
             assert(names_of(*self) == names && hunting(*self) == hunt);
             assert(stands_by(*self, by, knows(*known), true));
+            lemma_ends_allowed(knows(*known), *of);
             lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !oldest, true, taken,
                 by, gives, by.formal(), read, why, drawn, whole, before, aggs@);
         }
