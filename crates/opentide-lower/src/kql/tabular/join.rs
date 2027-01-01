@@ -15,6 +15,7 @@ use crate::kql::Kql;
 use crate::kql::MOST_WORK;
 #[cfg(verus_keep_ghost)]
 use crate::kql::abreast::{is_abreast, is_one, is_side_by_side};
+use crate::kql::copies::Copies;
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
@@ -414,13 +415,22 @@ impl Kql<'_> {
             return left;
         }
         let (pairs, same) = keys;
+        let ours = left.columns.len();
         let made = beside(left.columns, right.columns, &same, looks_up);
         proof_decl! { let ghost (named, went) = (made.names@, made.gone@); }
+        let copies = Copies::beside(
+            &left.copies,
+            &right.copies,
+            &made.columns,
+            ours,
+            &made.names,
+        );
         let plan = side_by_side(by, left.plan, right.plan, pairs, made.names, made.gone);
         // A text of the right is known to be there by its own name, which the query may not
         // say: of `… | where a1 == ""` only the new one.
         proof_decl! { let ghost c = plan.formal(); }
-        let r = self.never_missing(Table::new(plan, made.columns, false));
+        let mut r = self.never_missing(Table::new(plan, made.columns, false));
+        r.copies = copies;
         proof! {
             assert(is_side_by_side(
                 c, kind, left.plan.formal(), right.plan.formal(), keys.0@, named, went,
@@ -505,12 +515,14 @@ impl Kql<'_> {
             }
             columns
         };
+        let mine = with_keys(&left, &mut same.iter().map(|(l, _)| l));
+        let ours = mine.len();
         let Beside {
             mut columns,
             mut names,
             gone,
         } = beside(
-            with_keys(&left, &mut same.iter().map(|(l, _)| l)),
+            mine,
             with_keys(&right, &mut same.iter().map(|(_, r)| r)),
             &same,
             looks_up,
@@ -533,8 +545,11 @@ impl Kql<'_> {
             }
         }
         let open = left.open || right.open;
+        let copies = Copies::beside(&left.copies, &right.copies, &columns, ours, &names);
         let plan = side_by_side((join, one), left.plan, right.plan, pairs, names, gone);
-        self.never_missing(Table::new(plan, columns, open))
+        let mut r = self.never_missing(Table::new(plan, columns, open));
+        r.copies = copies;
+        r
     }
 
     /// The columns a condition of a join compares. `false` where it is none.
