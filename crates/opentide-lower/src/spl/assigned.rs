@@ -18,8 +18,6 @@ use opentide_semantics::meaning::{World, visible};
 use opentide_semantics::value::{Record, Text, Value, one};
 
 #[cfg(verus_keep_ghost)]
-use super::stopped::{carries, lemma_carries_eased, lemma_carries_placed, lemma_carries_put};
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::alike::{alike, lemma_alike_told};
@@ -67,6 +65,8 @@ use super::plain::Assigned;
 use super::plain::{Does, Expr, Join, Says, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, lemma_at, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_eased, lemma_carries_placed, lemma_carries_put};
 #[cfg(verus_keep_ghost)]
 use super::table::{Column, Table};
 #[cfg(verus_keep_ghost)]

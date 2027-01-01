@@ -52,7 +52,9 @@ use super::plain::{Asked, Asks, Compare, Does, Expr, Given, Pipeline, Says, Sear
 #[cfg(verus_keep_ghost)]
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
-use super::whole::{first_within, follows, fresh, later_within, ready, told_any, told_at, told_walk, told_whole};
+use super::whole::{
+    first_within, follows, fresh, later_within, ready, told_any, told_at, told_walk, told_whole,
+};
 #[cfg(verus_keep_ghost)]
 use super::windowed::reader_marks;
 #[cfg(verus_keep_ghost)]

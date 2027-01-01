@@ -32,8 +32,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::beside_rows::{
     beside_cols, beside_column, either, is_always, is_written, told_beside, told_eventstats,
 };
@@ -79,6 +77,8 @@ use super::plain::Does;
 use super::plain::{Counts, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own, read_column};

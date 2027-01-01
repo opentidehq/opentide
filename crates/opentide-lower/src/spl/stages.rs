@@ -2,14 +2,12 @@
 
 use super::assigned::all_whole;
 #[cfg(verus_keep_ghost)]
-use super::expression::cut_free;
-#[cfg(verus_keep_ghost)]
-use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
-#[cfg(verus_keep_ghost)]
 use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
 };
 use super::columns::Columns;
+#[cfg(verus_keep_ghost)]
+use super::expression::cut_free;
 use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
@@ -18,6 +16,8 @@ use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
 use super::unioned::union;
 use super::{Lowering, Made, plan};

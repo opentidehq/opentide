@@ -21,8 +21,6 @@ use opentide_semantics::value::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::assigned::has_char;
 #[cfg(verus_keep_ghost)]
@@ -68,6 +66,8 @@ use super::plain::Stage;
 use super::renamed::lemma_known_held;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own};

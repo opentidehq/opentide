@@ -19,8 +19,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::cells::{is_plain_row, lemma_reads_itself};
 use super::expression::choose::or_else;
 use super::expression::is;
@@ -46,6 +44,8 @@ use super::spread_told::{
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Clock, Column, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
 use super::table::{keys_of, runs_by};

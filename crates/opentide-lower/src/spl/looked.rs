@@ -30,8 +30,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::cells::{cell, lemma_reads_itself};
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
@@ -86,6 +84,8 @@ use super::plain::Does;
 use super::plain::{Lookup, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own, read_column};

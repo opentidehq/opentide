@@ -25,8 +25,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::{carries, has_no_element};
-#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 use super::counted::{among, counted, is_name};
 #[cfg(verus_keep_ghost)]
@@ -65,6 +63,8 @@ use super::ranked_flow::{cut_names, is_cut, lemma_picked_flow, picked_of};
 use super::ranked_said::{counts_all, is_counted, lemma_ranking, picks};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
 #[cfg(verus_keep_ghost)]
 use super::table::reads;
 use super::table::{Running, Table, own, read_column};

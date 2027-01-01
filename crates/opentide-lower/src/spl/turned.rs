@@ -28,8 +28,6 @@ use opentide_semantics::words::MissingKey;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::Made;
 #[cfg(verus_keep_ghost)]
@@ -57,6 +55,8 @@ use super::plain::Does;
 use super::plain::{Cut, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Running, Table};
 #[cfg(verus_keep_ghost)]
 use super::table::{keys_of, runs_by};

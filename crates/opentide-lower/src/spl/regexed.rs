@@ -20,8 +20,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::expression::as_splunk_holds;
 use super::expression::lines::tested;
 #[cfg(verus_keep_ghost)]
@@ -44,6 +42,8 @@ use super::plain::Tested;
 use super::plain::{Does, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::Table;
 use super::time::characters;
 use super::words::piece;

@@ -60,13 +60,13 @@ use super::meaning::stages::{
 use super::plain::Search;
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
-use super::stopped::{
-    carries, has_no_element, lemma_carries_eased, lemma_carries_on, lemma_carries_placed, lemma_first_stops,
-    lemma_last_stops, refusals, stops, stops_on,
-};
-#[cfg(verus_keep_ghost)]
 use super::staged::{
     given, in_reach, lemma_at, reached, runs_for, stage_said, stands, table_in_reach, told_stage,
+};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{
+    carries, has_no_element, lemma_carries_eased, lemma_carries_on, lemma_carries_placed,
+    lemma_first_stops, lemma_last_stops, refusals, stops, stops_on,
 };
 use super::table::Table;
 #[cfg(verus_keep_ghost)]

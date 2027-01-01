@@ -19,8 +19,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::asked::{asked_holds, heard_asked, no_rows, part_said};
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
@@ -43,6 +41,8 @@ use super::plain::Search;
 use super::plain::{Does, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::Table;
 use crate::form::Predicate;
 #[cfg(verus_keep_ghost)]

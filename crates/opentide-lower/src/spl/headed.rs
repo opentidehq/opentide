@@ -19,8 +19,6 @@ use opentide_semantics::words::MissingKey;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::cells::lemma_same_self;
@@ -37,6 +35,8 @@ use super::plain::Does;
 use super::plain::{Cut, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::Table;

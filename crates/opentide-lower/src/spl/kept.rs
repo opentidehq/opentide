@@ -24,8 +24,6 @@ use opentide_semantics::value::{Record, Text, Value, column as column_at, one, o
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::stopped::{carries, lemma_carries_placed, lemma_carries_through};
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::Made;
 #[cfg(verus_keep_ghost)]
@@ -77,6 +75,8 @@ use super::pins::{key_names, pinned};
 use super::plain::{Does, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_placed, lemma_carries_through};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 #[cfg(verus_keep_ghost)]

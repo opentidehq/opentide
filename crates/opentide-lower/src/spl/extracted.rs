@@ -36,8 +36,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_put, lemma_reads_itself,
     lemma_same_row, lemma_written,
@@ -106,6 +104,8 @@ use super::regexed::unslash;
 use super::renamed::lemma_known_held;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own};

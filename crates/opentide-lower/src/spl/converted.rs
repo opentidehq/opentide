@@ -24,8 +24,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::cells::{cell, lemma_one_twice};
 #[cfg(verus_keep_ghost)]
 use super::expression::Val;
@@ -62,6 +60,8 @@ use super::revalued::is_written;
 use super::revalued::{lemma_field_alike, lemma_revalued, revalued, worth_of};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Column, Kind, Table, moment};
 use super::time::characters;
 #[cfg(verus_keep_ghost)]

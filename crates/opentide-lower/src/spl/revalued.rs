@@ -29,8 +29,6 @@ use vstd::prelude::*;
 use super::Lowering;
 use super::assigned::has_char;
 #[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::assigned::lemma_put_alike;
 #[cfg(verus_keep_ghost)]
 use super::cells::{
@@ -78,6 +76,8 @@ use super::plain::{Makemv, Stage};
 use super::renamed::lemma_known_held;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Column, Kind, Table};
 #[cfg(verus_keep_ghost)]
 use crate::called::texts;

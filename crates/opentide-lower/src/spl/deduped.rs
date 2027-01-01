@@ -26,10 +26,6 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use crate::form::Chosen as _;
-#[cfg(verus_keep_ghost)]
-use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
 use super::firsts::{counts, first_each, keeps, lemma_first_each_told, whole_key};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
@@ -56,9 +52,13 @@ use super::sorted::{
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Running, Table};
 #[cfg(verus_keep_ghost)]
 use super::table::{keys_of, runs_by};
+#[cfg(verus_keep_ghost)]
+use crate::form::Chosen as _;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Keys, Term};

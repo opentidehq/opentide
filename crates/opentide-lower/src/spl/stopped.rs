@@ -37,9 +37,9 @@ use super::table::{Column, Table};
 #[cfg(verus_keep_ghost)]
 use super::windowed::fails;
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
 use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
     is_node, lemma_apply_says, lemma_expand_says, lemma_keep_says, lemma_window_says,

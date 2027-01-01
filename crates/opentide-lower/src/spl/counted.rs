@@ -44,8 +44,6 @@ use super::Lowering;
 use super::assigned::has_char;
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
-use super::stopped::{carries, has_no_element};
-#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 use super::counted_amounts::amounts;
 #[cfg(verus_keep_ghost)]
@@ -97,6 +95,8 @@ use super::plain::Does;
 use super::plain::{At, Counts, Expr, Item, Reads, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
 use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
