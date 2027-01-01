@@ -73,6 +73,8 @@ use super::fits::{cols_of, extends, whole_literal};
 #[cfg(verus_keep_ghost)]
 use super::fits_call::agrees_call_types;
 #[cfg(verus_keep_ghost)]
+use super::forked::{is_forked, kept_behind};
+#[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
 use super::looked::{is_one_name, names_of};
@@ -119,6 +121,10 @@ use super::steps::{
     Been, Way, all_ready, begins, first_most, has_been, has_grown, is_begun, is_for, is_sayable,
     is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, pinned, starts,
     stirred,
+};
+#[cfg(verus_keep_ghost)]
+use super::steps::{
+    Parts, Start, fork_branches, fork_start, forked_from, leads_by, leads_forked, one_fork,
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{cols_go, is_ready, source_of, source_series, source_start};
@@ -458,47 +464,64 @@ proof fn lemma_limit_by_most(t: Told, count: Expr, by: Seq<Expr>, before: Flow, 
     }
 }
 
-/// The first `n` commands give no more rows than the lowering counts.
-proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told, n: nat, k: nat)
+/// The first `n` commands of a walk give no more rows than the lowering counts, where its start
+/// gives no more than it says.
+proof fn lemma_most(
+    first: Lower<'_>,
+    start: Start,
+    steps: Seq<Step>,
+    been: Seq<Been<'_>>,
+    t: Told,
+    n: nat,
+    k: nat,
+)
     requires
-        1 <= k <= n,
-        all_ready(t, 1, of.steps@, been, n),
-        is_for(t, first, source_start(first, None, of)),
-        forall|i: nat|
-            1 <= i < n ==> #[trigger] has_been(
-                first,
-                source_start(first, None, of),
-                of.steps@,
-                been,
-                i,
-            ),
+        start.from <= k <= n,
+        all_ready(t, start.from, steps, been, n),
+        is_for(t, first, start),
+        forall|i: nat| start.from <= i < n ==> #[trigger] has_been(first, start, steps, been, i),
+        start.most matches Some(m) ==> at_most_rows(begins(t, start, been), m as nat),
     ensures
-        most_by(first_most(None, of), 1, of.steps@, k) matches Some(m) ==> at_most_rows(
-            led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, k),
+        most_by(start.most, start.from, steps, k) matches Some(m) ==> at_most_rows(
+            led_by(begins(t, start, been), start.from, t, steps, been, k),
             m as nat,
         ),
     decreases k,
 {
-    let steps = of.steps@;
-    let most = first_most(None, of);
-    let start = begins(t, source_start(first, None, of), been);
-    if k <= 1 {
-        if let Does::Row(fields) = steps[0].does {
-            let flags = been[0].way.flags;
-            let one = super::sources_proof::row_start();
-            assert(at_most_rows(one, 1));
-            lemma_fields_most(one, t, fields@, flags, fields@.len(), 1);
-        }
-    } else {
+    if k > start.from {
+        let from = start.from;
         let i = (k - 1) as nat;
-        lemma_most(first, of, been, t, n, i);
-        assert(has_been(first, source_start(first, None, of), of.steps@, been, i));
-        assert(all_ready(t, 1, steps, been, i));
+        lemma_most(first, start, steps, been, t, n, i);
+        assert(has_been(first, start, steps, been, i));
+        assert(all_ready(t, from, steps, been, i));
         let now = been[i as int];
         assert(one_ready(t, steps, now, i as int));
-        assert(is_way(first, source_start(first, None, of), of.steps@, now, i));
-        let had = led_by(start, 1, t, steps, been, i);
-        lemma_most_led(now.l, had, t, steps[i as int], now.way, most_by(most, 1, steps, i));
+        assert(is_way(first, start, steps, now, i));
+        let had = led_by(begins(t, start, been), from, t, steps, been, i);
+        lemma_most_led(
+            now.l,
+            had,
+            t,
+            steps[i as int],
+            now.way,
+            most_by(start.most, from, steps, i),
+        );
+    }
+}
+
+/// A source gives no more rows than it says.
+proof fn lemma_source_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told)
+    ensures
+        source_start(first, None, of).most matches Some(m) ==> at_most_rows(
+            begins(t, source_start(first, None, of), been),
+            m as nat,
+        ),
+{
+    if let Does::Row(fields) = of.steps@[0].does {
+        let flags = been[0].way.flags;
+        let one = super::sources_proof::row_start();
+        assert(at_most_rows(one, 1));
+        lemma_fields_most(one, t, fields@, flags, fields@.len(), 1);
     }
 }
 
@@ -584,6 +607,67 @@ pub(super) open spec fn answers(
         }
 }
 
+/// [`answers`] for a query with a `FORK` at command `k`: `parts` is how the walk before it and
+/// the `FORK` came to be, and `been` is the walk behind it ([`fork_start`]), whose first `k + 1`
+/// entries are padding.
+pub(super) open spec fn answers_forked(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    k: nat,
+    parts: Parts<'_>,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+) -> bool {
+    let n = of.steps@.len();
+    let start = fork_start(first, None, of, k, parts);
+    &&& k < n
+    &&& been.len() == n
+    &&& leads_by(
+        first,
+        source_start(first, None, of),
+        of.steps@,
+        parts.been,
+        k,
+        parts.mid,
+        parts.pipe,
+        parts.input,
+    )
+    &&& is_forked(
+        forked_from(parts),
+        fork_branches(of.steps@[k as int].does),
+        parts.runs,
+        parts.after,
+        parts.made,
+    )
+    &&& forall|i: nat|
+        start.from <= i < n ==> #[trigger] has_been(parts.after, start, of.steps@, been, i)
+    &&& forall|i: nat|
+        start.from <= i < n ==> #[trigger] has_grown(parts.after, start, of.steps@, been, i, now)
+    &&& forall|t: Told| #[trigger]
+        all_ready(t, start.from, of.steps@, been, n) && is_for(t, parts.after, start) ==> {
+            let h = How { t, named: now.s.named() };
+            &&& is_steady(now, turns)
+            &&& pinned(t, start, of.steps@, been, n, cols_of(now.env))
+            &&& gives(
+                r,
+                h,
+                cols_of(now.env),
+                false,
+                turned(
+                    turns,
+                    then(
+                        led_by(begins(t, start, been), start.from, t, of.steps@, been, n),
+                        first_step(cut),
+                    ),
+                ),
+            )
+            &&& tidy(r, h, cols_of(now.env))
+        }
+}
+
 } // verus!
 
 #[verus_verify]
@@ -591,6 +675,11 @@ impl Lower<'_> {
     /// The commands of a query and the cut that ends it.
     #[verus_spec(r =>
         ensures
+            is_begun(*old(self), query.main) && is_ordered(query.main) ==> forall|k: int| #[trigger]
+                one_fork(query.main.steps@, k) ==> exists|parts: Parts<'_>, been: Seq<Been<'_>>, turns: Turns| #[trigger] answers_forked(
+                    *old(self), query.main, last_cut(context, query.is_limited, super::stages::series_stats(query.main.steps@)) as int, k as nat, parts, been, turns,
+                    *final(self), r.formal(),
+                ),
             is_begun(*old(self), query.main) && is_ordered(query.main)
                 ==> exists|been: Seq<Been<'_>>, turns: Turns| #[trigger] answers(
                     *old(self), query.main, last_cut(context, query.is_limited, super::stages::series_stats(query.main.steps@)) as int, been, turns,
@@ -633,7 +722,8 @@ impl Lower<'_> {
                     )
                     &&& tidy(r.formal(), h, cols_of(self.env))
                 } by {
-                    lemma_most(first, of, been, t, n, n);
+                    lemma_source_most(first, of, been, t);
+                    lemma_most(first, source_start(first, None, of), of.steps@, been, t, n, n);
                     let h = How { t, named: mid.s.named() };
                     let more = How { t, named: self.s.named() };
                             let may = led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, n);
@@ -650,6 +740,43 @@ impl Lower<'_> {
                     }
                 }
                 assert(answers(first, of, cut, been, had.turns(), *self, r.formal()));
+                assert forall|k: int| #[trigger] one_fork(of.steps@, k) implies exists|parts: Parts<'_>, been: Seq<Been<'_>>, turns: Turns| #[trigger] answers_forked(
+                    first, of, cut, k as nat, parts, been, turns, *self, r.formal(),
+                ) by {
+                    let (parts, been) = choose|parts: Parts<'_>, been: Seq<Been<'_>>| #[trigger] leads_forked(
+                        first, None, of, k as nat, parts, been, n, mid, had, made,
+                    );
+                    let start = fork_start(first, None, of, k as nat, parts);
+                    assert forall|t: Told| #[trigger]
+                        all_ready(t, start.from, of.steps@, been, n) && is_for(t, parts.after, start) implies {
+                        let h = How { t, named: self.s.named() };
+                        &&& is_steady(*self, had.turns())
+                        &&& pinned(t, start, of.steps@, been, n, cols_of(self.env))
+                        &&& gives(
+                            r.formal(), h, cols_of(self.env), false,
+                            turned(had.turns(), then(led_by(begins(t, start, been), start.from, t, of.steps@, been, n), first_step(cut))),
+                        )
+                        &&& tidy(r.formal(), h, cols_of(self.env))
+                    } by {
+                        lemma_most(parts.after, start, of.steps@, been, t, n, n);
+                        let h = How { t, named: mid.s.named() };
+                        let more = How { t, named: self.s.named() };
+                        let may = led_by(begins(t, start, been), start.from, t, of.steps@, been, n);
+                        assert(!is_serial(false, start.from, of.steps@, n as int));
+                        assert(kept_behind(forked_from(parts), parts.after));
+                        assert(gives(made, h, cols_of(mid.env), false, turned(had.turns(), may)));
+                        super::steps::lemma_more(
+                            r.formal(), h, more, cols_of(mid.env), false, turned(had.turns(), then(may, first_step(cut))),
+                        );
+                    }
+                    assert forall|i: nat| start.from <= i < n implies #[trigger] has_grown(parts.after, start, of.steps@, been, i, *self) by {
+                        assert(has_grown(parts.after, start, of.steps@, been, i, mid));
+                        assert forall|a: Lower<'_>| #[trigger] extends(a, mid) implies extends(a, *self) by {
+                            super::fits::lemma_extends_trans(a, mid, *self);
+                        }
+                    }
+                    assert(answers_forked(first, of, cut, k as nat, parts, been, had.turns(), *self, r.formal()));
+                }
             }
         }
         r
