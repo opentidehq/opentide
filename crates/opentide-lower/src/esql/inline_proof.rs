@@ -1,16 +1,17 @@
 //! What an `INLINE STATS` of which no key is a list gives: the statement that
 //! [`Lower::inline_window`](super::expr::Lower::inline_window) owes, and what it asks. Not proved
-//! yet: `one_window`, which it calls, is trusted with it, and nothing proved calls either.
+//! yet: `one_window`, which it calls, is trusted with it, and nothing proved calls either. The
+//! lemmas here are its parts.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5242
 use opentide_esql::reading::{Field, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, is_order, taken};
-use opentide_semantics::meaning::{World, table};
 use opentide_semantics::function::present;
 use opentide_semantics::json::Json;
 use opentide_semantics::keys::{Group, as_keys};
+use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{
     Order, Record, Text, Value, in_order, listed, one, over, texts, value_at, with,
@@ -27,14 +28,15 @@ use super::meaning::{Columns, single, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
 use super::staged::{How, then};
 use super::stages::{
-    Flow, Told, field_is, group_values, in_any_order, inline_command, key_columns, keyed_row,
-    of_its_groups, on, put_all, read_values, given_columns, single_keys, reordered, shaped, stats_groups, titles,
+    Flow, Told, field_is, given_columns, group_values, in_any_order, inline_command, key_columns,
+    keyed_row, of_its_groups, on, put_all, read_values, reordered, shaped, single_keys,
+    stats_groups, titles,
 };
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
 use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::stats_proof::{
-    call_in, differs, estimates_ok, is_key, key_values, lemma_field_is, lemma_groups, rendered,
-    stats_ready, stats_row_ok, key_ready, rows_cols, reads_one,
+    call_in, differs, estimates_ok, is_key, key_ready, key_values, lemma_field_is, lemma_groups,
+    reads_one, rendered, rows_cols, stats_ready, stats_row_ok,
 };
 use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{
@@ -42,21 +44,32 @@ use super::stats_whole::{
     types_kept,
 };
 use super::value::doubled;
+use crate::form::{Aggregate, Frame, Order as SortBy, Term, Value as _};
+use crate::made::nodes::{
+    is_node, lemma_frame, lemma_map_says, lemma_order, lemma_set, lemma_window_says, says_aggregate,
+};
+use crate::made::{dressed, each, each_pair, lemma_dressed_plan, says_plan, says_term};
 use crate::told::applied::{lemma_staying_dropped, less};
-use crate::told::groups::each::beside::{is_of_group, lemma_told_turned, lemma_window_each};
-use crate::told::groups::each::read_each;
 use crate::told::gives as term_gives;
-use crate::told::rows::{lemma_map_on, within};
 use crate::told::groups::each::beside::{is_beside, is_of_groups};
+use crate::told::groups::each::beside::{is_of_group, lemma_told_turned, lemma_window_each};
 use crate::told::groups::each::is_told;
+use crate::told::groups::each::read_each;
 use crate::told::groups::each::{is_exactly, pairs_of, read_of};
 use crate::told::groups::{counted, has_key, is_grouped, keys_by};
 use crate::told::groups::{in_a_group, rises};
 use crate::told::orders::lemma_turned_back;
+use crate::told::plans::lemma_node;
 use crate::told::rows::set_on;
 use crate::told::rows::stands;
+use crate::told::rows::{lemma_map_on, within};
 use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
+use opentide_semantics::canonical::get;
+
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
 
 verus! {
 
@@ -1378,6 +1391,147 @@ pub(super) proof fn lemma_window_columns(
     }
     assert(types_kept(cols, kc, of.gives@));
     lemma_single_grouped(t, cols, of.by@, cols);
+}
+
+/// What the written `window` and the `map` above it are read as: a window over all the rows
+/// of a partition by these keys, a null like another, with no order, then a `map` that sets
+/// these terms and drops these columns.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_window_reads(
+    window: Json,
+    placed: Json,
+    mapped: Json,
+    r: Json,
+    input: Json,
+    keys: Seq<Term>,
+    options: Seq<(Text, Json)>,
+    order: SortBy,
+    aggs: Seq<Aggregate>,
+    set: Seq<(String, Term)>,
+    drop: Seq<String>,
+    p: means::Plan,
+)
+    requires
+        options == if keys.len() == 0 {
+            Seq::<(Text, Json)>::empty()
+        } else {
+            seq![("missing_key"@, MissingKey::Same.formal())]
+        },
+        order.0@.len() == 0,
+        is_node(
+            window,
+            "window"@,
+            seq![("input"@, input), ("partition"@, each(keys))] + options + seq![
+                ("order"@, order.formal()),
+            ] + seq![("frame"@, Frame::All.formal())] + seq![("aggs"@, each(aggs))],
+        ),
+        dressed(placed, window),
+        is_node(
+            mapped,
+            "map"@,
+            seq![("input"@, placed), ("set"@, each_pair(set)), ("drop"@, each(drop))],
+        ),
+        dressed(r, mapped),
+        says_plan(r, p),
+    ensures
+        p matches means::Plan::Map { input: over, set: sets, keep, drop: gone } && keep is None
+            && gone.like.len() == 0 && gone.names == drop.map_values(|n: String| n@) && sets.len()
+            == set.len() && (forall|i: int|
+            0 <= i < set.len() ==> (#[trigger] sets[i]).0 == set[i].0@ && says_term(
+                set[i].1.formal(),
+                sets[i].1,
+            )) && (*over matches means::Plan::Window {
+            input: below,
+            partition,
+            order: by,
+            frame,
+            before,
+            after,
+            aggs: made,
+        } && {
+            &&& says_plan(input, *below)
+            &&& partition.terms.len() == keys.len()
+            &&& forall|k: int|
+                0 <= k < keys.len() ==> says_term(keys[k].formal(), #[trigger] partition.terms[k])
+            &&& keys.len() == 0 ==> partition.missing is None
+            &&& keys.len() > 0 ==> partition.missing == Some(means::Choice::Set(MissingKey::Same))
+            &&& partition.list == means::Choice::Set(ListKey::Whole)
+            &&& by == means::Choice::Set(Seq::<means::OrderKey>::empty())
+            &&& frame is All && before is None && after is None
+            &&& made.len() == aggs.len()
+            &&& forall|i: int|
+                0 <= i < aggs.len() ==> says_aggregate(aggs[i].formal(), #[trigger] made[i])
+        }),
+{
+    letters!["node" "map" "input" "set" "keep" "keep_like" "drop" "drop_like" "window" "partition"
+        "order" "frame" "aggs" "missing_key" "list_key" "reset"];
+    lemma_dressed_plan(r, mapped, p);
+    let top = seq![("input"@, placed), ("set"@, each_pair(set)), ("drop"@, each(drop))];
+    lemma_node(mapped, "map"@, top);
+    assert(top[0].0 == "input"@ && top[1].0 == "set"@ && top[2].0 == "drop"@);
+    assert(get(mapped, "keep"@) is None);
+    assert(get(mapped, "keep_like"@) is None);
+    assert(get(mapped, "drop_like"@) is None);
+    lemma_map_says(mapped, p);
+    let sets = p->Map_set;
+    assert(each_pair(set)->List_0.len() == set.len());
+    assert forall|i: int| 0 <= i < set.len() implies (#[trigger] sets[i]).0 == set[i].0@
+        && says_term(set[i].1.formal(), sets[i].1) by {
+        assert(each_pair(set)->List_0[i] == crate::made::pair(set[i]));
+    }
+    if let Some(names) = opentide_semantics::form::names(each(drop)) {
+        assert forall|i: int| 0 <= i < drop.len() implies names[i] == #[trigger] drop[i]@ by {
+            assert(each(drop)->List_0[i] == drop[i].formal());
+        }
+        assert(names =~= drop.map_values(|n: String| n@));
+    }
+    let over = *p->Map_input;
+    lemma_dressed_plan(placed, window, over);
+    let head = seq![("input"@, input), ("partition"@, each(keys))];
+    let tail = seq![
+        ("order"@, order.formal()),
+        ("frame"@, Frame::All.formal()),
+        ("aggs"@, each(aggs)),
+    ];
+    let members = head + options + tail;
+    assert(members =~= head + options + seq![("order"@, order.formal())] + seq![
+        ("frame"@, Frame::All.formal()),
+    ] + seq![("aggs"@, each(aggs))]);
+    lemma_node(window, "window"@, members);
+    let n = options.len() as int;
+    assert(members[0].0 == "input"@ && members[1].0 == "partition"@);
+    assert(members[2 + n].0 == "order"@ && members[3 + n].0 == "frame"@ && members[4 + n].0
+        == "aggs"@);
+    assert(get(window, "list_key"@) is None);
+    assert(get(window, "reset"@) is None);
+    if keys.len() == 0 {
+        assert(get(window, "missing_key"@) is None);
+    } else {
+        assert(members[2].0 == "missing_key"@);
+    }
+    lemma_window_says(window, over);
+    lemma_frame(Frame::All, over->Window_frame);
+    lemma_order(order, over->Window_order);
+    assert(over->Window_order->Set_0 =~= Seq::<means::OrderKey>::empty());
+    if keys.len() > 0 {
+        lemma_set::<MissingKey>(MissingKey::Same, over->Window_partition.missing->0);
+    }
+    let made = over->Window_aggs;
+    assert(each(aggs)->List_0.len() == aggs.len());
+    assert forall|i: int| 0 <= i < aggs.len() implies says_aggregate(
+        aggs[i].formal(),
+        #[trigger] made[i],
+    ) by {
+        assert(each(aggs)->List_0[i] == aggs[i].formal());
+    }
+    let terms = over->Window_partition.terms;
+    assert(each(keys)->List_0.len() == keys.len());
+    assert forall|k: int| 0 <= k < keys.len() implies says_term(
+        keys[k].formal(),
+        #[trigger] terms[k],
+    ) by {
+        assert(each(keys)->List_0[k] == keys[k].formal());
+    }
 }
 
 } // verus!
