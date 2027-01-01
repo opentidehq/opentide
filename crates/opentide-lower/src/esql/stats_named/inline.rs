@@ -3,8 +3,12 @@
 //! Where a key may be a list, a row is in a group for each of its values. The `STATS` of the
 //! same fields ([`Lower::split_stats`]) gives the groups, and each row takes those whose keys
 //! are among its own.
+//!
+//! Verus: pending #5242
 #[cfg(verus_keep_ghost)]
 mod found;
+#[cfg(verus_keep_ghost)]
+mod given;
 #[cfg(verus_keep_ghost)]
 mod looked;
 

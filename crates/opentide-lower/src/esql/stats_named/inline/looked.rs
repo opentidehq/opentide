@@ -27,9 +27,7 @@ use super::super::super::stages::{
     read_values, row_keys_of, stats_groups, titles,
 };
 use super::super::super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
-use super::super::super::stats_proof::{
-    is_categorize, is_key, names_differ, names_once, rendered,
-};
+use super::super::super::stats_proof::{is_categorize, is_key, names_differ, names_once, rendered};
 use super::super::super::value::doubled;
 use super::found::{
     at_name, has_these, is_among, is_found, lemma_places_agree, meets_all, places_of, values_at,
@@ -100,8 +98,9 @@ proof fn lemma_key_met(values: Seq<Value>, k: Seq<Value>)
                     #[trigger] choices(values[c], ListKey::Each)[i],
                 ) == key(k[c]);
         let w = Seq::new(k.len(), |c: int| choices(values[c], ListKey::Each)[pick(c)]);
-        assert forall|c: int| 0 <= c < w.len() implies columns[c].contains(#[trigger] w[c])
-            && key(w[c]) == key(k[c]) by {
+        assert forall|c: int| 0 <= c < w.len() implies columns[c].contains(#[trigger] w[c]) && key(
+            w[c],
+        ) == key(k[c]) by {
             assert(is_among(k[c], values[c]));
             assert(columns[c][pick(c)] == w[c]);
         }
@@ -182,7 +181,7 @@ pub(super) proof fn lemma_titles(t: Told, of: Stats)
 }
 
 /// What a row of a `STATS` reads under the name of a key and of an aggregate.
-proof fn lemma_group_reads(
+pub(super) proof fn lemma_group_reads(
     t: Told,
     of: Stats,
     values: Seq<Value>,
@@ -196,11 +195,7 @@ proof fn lemma_group_reads(
         flat_row(row),
         reads_alike(
             row,
-            put_all(
-                put_all(Seq::empty(), titles(t, of.by@), values),
-                titles(t, of.gives@),
-                said,
-            ),
+            put_all(put_all(Seq::empty(), titles(t, of.by@), values), titles(t, of.gives@), said),
             titles(t, of.by@),
         ),
     ensures
@@ -208,9 +203,9 @@ proof fn lemma_group_reads(
             0 <= k < of.by@.len() ==> #[trigger] at_name(stored_all(titles(t, of.by@))[k])(row)
                 == one(with_ints(values[k])),
         forall|k: int|
-            0 <= k < of.gives@.len() ==> #[trigger] at_name(
-                stored_all(titles(t, of.gives@))[k],
-            )(row) == one(said[k]),
+            0 <= k < of.gives@.len() ==> #[trigger] at_name(stored_all(titles(t, of.gives@))[k])(
+                row,
+            ) == one(said[k]),
 {
     lemma_titles(t, of);
     let (by, gives) = (titles(t, of.by@), titles(t, of.gives@));
@@ -233,9 +228,9 @@ proof fn lemma_group_reads(
         assert(!holds(bare, s) ==> value_at(bare, s) is Missing);
         assert(one(value_at(row, s)) == one(with_ints(values[k])));
     }
-    assert forall|k: int| 0 <= k < of.gives@.len() implies #[trigger] at_name(
-        stored_all(gives)[k],
-    )(row) == one(said[k]) by {
+    assert forall|k: int| 0 <= k < of.gives@.len() implies #[trigger] at_name(stored_all(gives)[k])(
+        row,
+    ) == one(said[k]) by {
         let s = doubled(gives[k]);
         assert(stored_all(gives)[k] == s);
         lemma_put_all_at(none, by, values, s);
@@ -253,7 +248,14 @@ proof fn lemma_group_reads(
 }
 
 /// A group has a value for each key.
-proof fn lemma_group_keys(t: Told, cols: Columns, rows: Table, of: Stats, groups: Seq<Group>, g: int)
+pub(super) proof fn lemma_group_keys(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    of: Stats,
+    groups: Seq<Group>,
+    g: int,
+)
     requires
         of.by@.len() > 0,
         stats_groups(t, cols, rows, of.by@, of.gives@, groups),
@@ -276,7 +278,7 @@ proof fn lemma_group_keys(t: Told, cols: Columns, rows: Table, of: Stats, groups
 }
 
 /// What a key is on a row, which is no `CATEGORIZE`.
-proof fn lemma_key_terms(t: Told, cols: Columns, rows: Table, of: Stats, row: Record)
+pub(super) proof fn lemma_key_terms(t: Told, cols: Columns, rows: Table, of: Stats, row: Record)
     requires
         well_named(t, of),
     ensures
@@ -381,7 +383,7 @@ proof fn lemma_among_key(a: Value, b: Value, v: Value)
 }
 
 /// The places of the groups of a row.
-proof fn lemma_places(
+pub(super) proof fn lemma_places(
     t: Told,
     cols: Columns,
     rows: Table,
@@ -397,11 +399,8 @@ proof fn lemma_places(
         are_those(t, cols, rows, of, groups, said, given),
         0 <= i < rows.len(),
     ensures
-        places_of(
-            given,
-            stored_all(titles(t, of.by@)),
-            key_values(t, cols, of.by@, rows[i].row),
-        ) == Seq::new(groups.len(), |g: int| g).filter(|g: int| groups[g].rows.contains(i)),
+        places_of(given, stored_all(titles(t, of.by@)), key_values(t, cols, of.by@, rows[i].row))
+            == Seq::new(groups.len(), |g: int| g).filter(|g: int| groups[g].rows.contains(i)),
 {
     let names = stored_all(titles(t, of.by@));
     let own = key_values(t, cols, of.by@, rows[i].row);
@@ -438,10 +437,9 @@ proof fn lemma_read_alike(a: Seq<Value>, b: Seq<Value>)
 }
 
 /// What a filter keeps is among what it had.
-proof fn lemma_filtered_within(s: Seq<int>, pred: spec_fn(int) -> bool)
+pub(super) proof fn lemma_filtered_within(s: Seq<int>, pred: spec_fn(int) -> bool)
     ensures
-        forall|i: int|
-            0 <= i < s.filter(pred).len() ==> s.contains(#[trigger] s.filter(pred)[i]),
+        forall|i: int| 0 <= i < s.filter(pred).len() ==> s.contains(#[trigger] s.filter(pred)[i]),
     decreases s.len(),
 {
     reveal(Seq::filter);
@@ -462,7 +460,7 @@ proof fn lemma_filtered_within(s: Seq<int>, pred: spec_fn(int) -> bool)
 }
 
 /// What a row finds under the name of an aggregate is what the meaning has of its groups.
-proof fn lemma_of_groups(
+pub(super) proof fn lemma_of_groups(
     t: Told,
     cols: Columns,
     rows: Table,
@@ -620,8 +618,7 @@ pub(super) proof fn lemma_based_at(
     s: Text,
 )
     requires
-        forall|i: int, j: int|
-            0 <= i < j < keys.len() ==> #[trigger] keys[i] != #[trigger] keys[j],
+        forall|i: int, j: int| 0 <= i < j < keys.len() ==> #[trigger] keys[i] != #[trigger] keys[j],
         set.len() == keys.len(),
         forall|k: int| 0 <= k < keys.len() ==> (#[trigger] set[k]).0 == keys[k],
         drop.names == names && drop.like.len() == 0,
@@ -682,10 +679,7 @@ pub(super) proof fn lemma_row_reads(
                 set_on(row, set, None, drop, key_values(t, cols, of.by@, row)),
                 over(
                     over(Seq::empty(), Seq::empty()),
-                    Seq::new(
-                        found.len(),
-                        |k: int| (stored_all(titles(t, of.gives@))[k], found[k]),
-                    ),
+                    Seq::new(found.len(), |k: int| (stored_all(titles(t, of.gives@))[k], found[k])),
                 ),
             ),
             put_all(keyed_row(t, cols, rows, of.by@, row), titles(t, of.gives@), values),
@@ -710,13 +704,13 @@ pub(super) proof fn lemma_row_reads(
         != #[trigger] names[j] by {
         lemma_doubled_one(gives[i], gives[j]);
     }
-    assert forall|i: int, j: int| 0 <= i < keys.len() && 0 <= j < names.len() implies #[trigger]
-        keys[i] != #[trigger] names[j] by {
+    assert forall|i: int, j: int|
+        0 <= i < keys.len() && 0 <= j < names.len() implies #[trigger] keys[i]
+        != #[trigger] names[j] by {
         lemma_doubled_one(by[i], gives[j]);
     }
-    assert forall|s: Text| #[trigger] one(value_at(merged(base, more), s)) == one(
-        value_at(rendered(meant, Seq::empty()), s),
-    ) by {
+    assert forall|s: Text| #[trigger]
+        one(value_at(merged(base, more), s)) == one(value_at(rendered(meant, Seq::empty()), s)) by {
         lemma_rendered_at(meant, Seq::empty(), s);
         assert(!is_key(Seq::empty(), s));
         lemma_pair_columns(base, more, Clash::Right, s);
