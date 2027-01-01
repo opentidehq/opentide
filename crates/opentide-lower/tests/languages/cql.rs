@@ -1014,6 +1014,7 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
     for (query, columns) in [
         ("groupBy(u, function=max(n))", &["_max"][..]),
         ("groupBy(u, function=count(f))", &["_count"]),
+        ("groupBy(u, function=avg(n))", &["_avg"]),
         (
             "groupBy(u, function=[count(), max(n)])",
             &["_count", "_max"],
