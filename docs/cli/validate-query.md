@@ -202,7 +202,7 @@ Each rule query goes to the tenants a deploy would send it to, with the tenant's
 | `microsoft_defender` | The same, and fails output that lacks the columns a detection needs |
 | `splunk` | `search/parser`, with macros and lookups. No search job runs |
 | `carbon_black_cloud` | `search_validation`. No process search runs |
-| `elastic` | A Kibana preview of the compiled rule. See [Elastic](../usage/platforms/elastic.md) |
+| `elastic` | A Kibana preview of the compiled rule, and Elasticsearch checks of its sources, among them that its exclusion filter runs there. See [Elastic](../usage/platforms/elastic.md#elastic-live-validation-and-deploy) |
 | `harfanglab` | A dry run of each Sigma rule's create. YARA rules are left out. See [HarfangLab](../usage/platforms/harfanglab.md) |
 | `graylog` | Graylog's query check |
 | `exabeam` | The filter, through Search |
