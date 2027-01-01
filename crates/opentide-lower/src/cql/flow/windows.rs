@@ -131,7 +131,7 @@ pub proof fn lemma_span_bound(xs: Seq<means::Term>, n: int, start: bool)
         time_or_missing(edge_of(ground(w), Some(n), own_edge(w, start))),
     ) by {
         lemma_span_moves(w, xs, at, n * 1_000_000);
-        lemma_span_value(w.run.end, n * 1_000_000);
+        lemma_span_value(w.run.end->Some_0, n * 1_000_000);
     }
     assert forall|w: World, at: Scope| #[trigger] has_value(w, x, at) by {
         lemma_span_moves(w, xs, at, n * 1_000_000);
@@ -160,19 +160,17 @@ proof fn lemma_span_moves(w: World, xs: Seq<means::Term>, at: Scope, by: int)
 }
 
 /// So long before an end in range is a time that 64 bits hold.
-proof fn lemma_span_value(end: Option<int>, by: int)
+proof fn lemma_span_value(end: int, by: int)
     requires
-        end matches Some(t) ==> 0 <= t && fits(t),
+        0 <= end,
+        fits(end),
         0 < by,
         fits(by),
     ensures
-        crate::told::moves(false, time_or_missing(end), Value::Duration(by)) == time_or_missing(
-            match end {
-                Some(t) => Some(t - by),
-                None => None,
-            },
-        ),
+        crate::told::moves(false, Value::Time(end), Value::Duration(by)) == Value::Time(end - by),
 {
+    assert(-1 * by == -by) by (nonlinear_arith);
+    assert(fits(end - by));
 }
 
 /// Events alike field by field are in a window or not together.
