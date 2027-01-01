@@ -1710,7 +1710,10 @@ pub(super) open spec fn exact(of: formal::Json) -> bool
             None => true,
         },
         None => match get(of, "call"@) {
-            None => get(of, "held"@) is Some || get(of, "const"@) is Some || get(of, "box"@) is Some,
+            None => get(of, "held"@) is Some || get(of, "const"@) is Some || get(
+                of,
+                "box"@,
+            ) is Some,
             Some(formal::Json::Str(name)) => keeps_lists(name) || (name == "coalesce"@ && match get(
                 of,
                 "args"@,
