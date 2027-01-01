@@ -11,7 +11,8 @@
 //! the filter that is put is true on a row just where that holds (`lemma_zero_row`), and that
 //! holds for a choice of events where what the placeholder holds there is no zero value
 //! (`lemma_zero_meant`). Asked for them are the query ([`zeros_plain`]) and the events
-//! ([`zeros_typed`]). Not proved: that each placeholder of `match` has a filter.
+//! ([`zeros_typed`]), of the choices that a rule has ([`is_choice`]) only; `match` lists no field.
+//! Not proved: that each placeholder of `match` has a filter.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Tuple};
@@ -21,44 +22,45 @@ use opentide_yaral::reading::{Kind, Part, Query};
 use vstd::prelude::*;
 
 use super::Lowering;
+use super::event_rows::laid;
+use super::fed::{input_right, source_told};
 use super::fits::{fits, lemma_input_named, read_typing};
 use super::given::{Side, says_side, side_right};
-use super::fed::{input_right, source_told};
 use super::handing::{lemma_given_own, lemma_side_defines, own_value};
 use super::laid::{layout_of, lemma_input_meant, message_at};
-use super::meaning::stages::copies::{Copy, copies_of, unnested};
-use super::members::options_of;
-use super::event_rows::laid;
-use super::node_rows::{copies_by, made_as};
-use super::read_rows::{Reads, all_bounds, lemma_options, made_for, made_of};
-use super::windowed::any_row;
 use super::linked::Chained;
 use super::meaning::asked::Typing;
 use super::meaning::fields::path_type;
+use super::meaning::stages::copies::{Copy, copies_of, unnested};
 use super::meaning::stages::data::{Source, is_zero};
 use super::meaning::stages::events::Bound;
 use super::meaning::stages::events::{Ctx, Picks, events_of};
 use super::meaning::stages::groups::{filters_zero, from_function};
 use super::meaning::stages::reads::{match_by, parts_of, sides, variables};
 use super::members::member_of;
+use super::members::options_of;
+use super::node_rows::{copies_by, made_as};
 use super::ordinary::{
-    Made, cols_of, fed_of, is_choice, lemma_col_named, lemma_in_flat, lemma_options_wider, lemma_own_held, lemma_step_line, made_right, only,
-    own_ask, own_held, rows_fit, var_of, zero_told, zeros_right,
+    Made, cols_of, fed_of, is_choice, lemma_col_named, lemma_in_flat, lemma_options_wider,
+    lemma_own_held, lemma_step_line, made_right, only, own_ask, own_held, rows_fit, var_of,
+    zero_told, zeros_right,
 };
 use super::own::names_only;
 use super::own::zero_is;
 use super::plans::{has_zero_filter, zeros_kept, zeros_put};
 use super::query::Events;
+use super::read_rows::{Reads, all_bounds, lemma_options, made_for, made_of};
 use super::read_rows::{bare_row, row_is};
 use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
 use super::started::{in_match, lists_fields};
 use super::stood::{
-    all_given, asks_zero, bare_ask, assigns, defined, defines, holds_of, is_line, is_test, keeps_case,
-    lemma_defined, lemma_lines_hold, line_at, one_value, plain_lines, sorts_query, type_by,
-    zero_held,
+    all_given, asks_zero, assigns, bare_ask, defined, defines, holds_of, is_line, is_test,
+    keeps_case, lemma_defined, lemma_lines_hold, line_at, one_value, plain_lines, sorts_query,
+    type_by, zero_held,
 };
 use super::variables::{all_fields, from_side, read_below, zeros_known};
+use super::windowed::any_row;
 use super::zero::{
     is_typed, lemma_agree_zero, lemma_filter_names, lemma_put_zero_true, lemma_zero_is_named,
     lemma_zero_named, zero_name, zeros_listed,
@@ -183,9 +185,7 @@ pub(super) open spec fn zeros_plain(ctx: Ctx) -> bool {
 
 /// A line of a placeholder of `match`, with a choice of events to type it by.
 pub(super) open spec fn typed_line(ctx: Ctx, p: Picks, a: int, y: Text) -> bool {
-    defines(ctx.query, a, y) && in_match(ctx.query, y) && p.contains_key(
-        path_of(ctx.query, a).of@,
-    )
+    defines(ctx.query, a, y) && in_match(ctx.query, y) && p.contains_key(path_of(ctx.query, a).of@)
 }
 
 /// What is asked of the events: a field of a placeholder of `match` has a value of the type that
@@ -569,10 +569,8 @@ proof fn lemma_row_choice(
     let l = layout_of(r.input);
     assert(made_for(r, bare, e, b.copy));
     let i = choose|i: int|
-        0 <= i < made_of(r, e).len() && i < copies_by(l, e.row).len() && #[trigger] made_of(
-            r,
-            e,
-        )[i] == bare && copies_by(l, e.row)[i] == b.copy;
+        0 <= i < made_of(r, e).len() && i < copies_by(l, e.row).len() && #[trigger] made_of(r, e)[i]
+            == bare && copies_by(l, e.row)[i] == b.copy;
     assert(l.of == message_at(r.input.source) && laid(l) && made_as(r.input.depths@, l));
     lemma_input_meant(r.input, r.came, read, e.row);
     assert(copies_by(l, e.row).contains(b.copy));

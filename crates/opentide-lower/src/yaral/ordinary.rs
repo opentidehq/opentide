@@ -83,8 +83,8 @@ use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::{Copy, copies_of, groups_read, unnested};
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{
-    Bound, Ctx, Held, Picks, asked_at, asked_of, excluded, joined, none_held, options,
-    rows_of, source_of,
+    Bound, Ctx, Held, Picks, asked_at, asked_of, excluded, joined, none_held, options, rows_of,
+    source_of,
 };
 use super::meaning::stages::groups::{Span, keeps, nanos, spans_of};
 use super::meaning::stages::reads::variables;
