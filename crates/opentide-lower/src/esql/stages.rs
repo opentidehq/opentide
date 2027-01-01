@@ -3242,19 +3242,26 @@ pub open spec fn newest_first(before: Table, after: Table) -> bool {
     )
 }
 
-/// The end of a query: the order a `TS` is given where no `LIMIT` comes first,
-/// the `LIMIT` a run puts after it, the limit every query is given, and no
-/// hidden column.
-pub open spec fn ended(t: Told, of: Query, put: Option<nat>, last: Flow, after: Flow) -> bool {
+/// How many rows the end of a query keeps: as many as the `LIMIT` that a run puts after it
+/// says, and never more than the limit that every query is given.
+pub open spec fn cut_at(of: Query, put: Option<nat>) -> int {
     let most = most_rows(series_stats(of.main.steps@), of.is_limited || put is Some);
-    let cut = match put {
+    match put {
         Some(n) => if n < most {
             n as int
         } else {
             most
         },
         None => most,
-    };
+    }
+}
+
+/// The end of a query: the order a `TS` is given where no `LIMIT` comes first,
+/// the cut that a run and the engine put after it ([`cut_at`]), and no hidden column.
+///
+/// The cut has a name of its own, as a trigger with an `||` in it never fires.
+pub open spec fn ended(t: Told, of: Query, put: Option<nat>, last: Flow, after: Flow) -> bool {
+    let cut = cut_at(of, put);
     exists|arranged: Table|
         #![trigger taken_first(arranged, cut)]
         {

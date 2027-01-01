@@ -9,10 +9,11 @@
 //! but for which columns of a join's index a later command names, and the `SORT`s that it leaves
 //! out ([`is_left`]).
 //!
-//! Proved are each command ([`lemma_led_step`]) and the source ([`lemma_started`]). Pending in
-//! #5242: that [`led_by`](super::steps::led_by) is [`run_so`], by induction with these two, and
-//! that `answers` is then [`query_so`]. Until then a mistake in `led` is noticed, and one in the
-//! end of a query is not.
+//! [`lemma_led_step`] proves each command, [`lemma_started`] the source, [`lemma_run`] the
+//! commands one after another, by induction over them, and [`lemma_cut_last`] the end. The
+//! theorem is `whole::lemma_answers_meant`: a mistake in `led`, or in the cut at the end of a
+//! query, is noticed there. Of a query with a `FORK`
+//! ([`answers_forked`](super::whole::answers_forked)) this is pending in #5242.
 //!
 //! The loosening stands between any two commands, so this does not say that one run of `stages`
 //! gives the rows: each command is that of `stages`, of rows that look like those that the one
@@ -36,17 +37,20 @@ use super::looked::{is_look_of, names_of};
 use super::looked_proof::looks_as;
 use super::meaning::{Columns, single, stored, value};
 use super::renamed_proof::lemma_put_at;
-use super::sorted_proof::{in_turn, turned};
+use super::sorted::last_cut;
+use super::sorted_proof::{first_step, in_turn, turned};
+use super::staged::then;
 use super::stages::{
     Flow, Told, all_titled, asked, closed, ended, eval_command, evaled, last_named, nothing,
-    of_events, orders_in, put, rearranged, step, title, titles,
+    of_events, put, rearranged, series_stats, step, taken_first, title, titles, without_hidden,
 };
 use super::stats_named;
 use super::stats_over_proof::over_alike;
 use super::stats_proof::alike_rows;
 use super::steps::{
-    Been, Way, as_known, begins, computes, first_most, is_begun, is_for, is_left, is_sayable,
-    joined_so, led, most_by, pinned, source_start, stirred,
+    Been, Way, all_ready, as_known, begins, cols_go, computes, first_most, has_been, is_begun,
+    is_for, is_left, is_ready, is_sayable, is_way, joined_so, led, led_by, most_by, one_ready,
+    pinned, source_start, stirred,
 };
 use super::value::doubled;
 
@@ -226,8 +230,8 @@ pub(super) open spec fn run_so(
     if n <= 1 {
         started(t, of, got)
     } else {
-        exists|before: Flow| #[trigger]
-            run_so(t, names, of, (n - 1) as nat, most, before) && stepped(
+        exists|before: Flow|
+            run_so(t, names, of, (n - 1) as nat, most, before) && #[trigger] stepped(
                 t,
                 names,
                 of,
@@ -243,18 +247,14 @@ pub(super) open spec fn run_so(
 /// columns are taken from it: [`query`](super::stages::query), of one without `SET`, with
 /// [`run_so`] for its commands.
 pub(super) open spec fn query_so(t: Told, of: Query, context: super::Context, got: Flow) -> bool {
-    let most = super::sorted::last_cut(
-        context,
-        of.is_limited,
-        super::stages::series_stats(of.main.steps@),
-    );
+    let most = last_cut(context, of.is_limited, series_stats(of.main.steps@));
     exists|last: Flow| #[trigger]
         run_so(t, of.names@, of.main, of.main.steps@.len(), most, last) && ended(
             t,
             of,
             put_by(context),
             last,
-            Flow { rows: super::stages::without_hidden(got.cols, got.rows), ..got },
+            Flow { rows: without_hidden(got.cols, got.rows), ..got },
         )
 }
 
@@ -264,6 +264,38 @@ pub(super) open spec fn put_by(context: super::Context) -> Option<nat> {
         Some(n) => Some(n as nat),
         None => None,
     }
+}
+
+/// The first rows of what the commands give, as many as the last cut takes, end a query.
+pub(super) proof fn lemma_ends(
+    t: Told,
+    of: Query,
+    context: super::Context,
+    most: u32,
+    last: Flow,
+    got: Flow,
+)
+    requires
+        !t.newest,
+        most == last_cut(context, of.is_limited, series_stats(of.main.steps@)),
+        got == (Flow { rows: taken_first(last.rows, most as int), ..last }),
+    ensures
+        ended(
+            t,
+            of,
+            put_by(context),
+            last,
+            Flow { rows: without_hidden(got.cols, got.rows), ..got },
+        ),
+{
+    hide(series_stats);
+    hide(without_hidden);
+    hide(taken_first);
+    hide(super::stages::first_cut);
+    hide(super::stages::on_the_clock);
+    hide(super::stages::newest_first);
+    assert(super::stages::cut_at(of, put_by(context)) == most as int);
+    assert(taken_first(last.rows, most as int) == got.rows);
 }
 
 // Each command ------------------------------------------------------------------------------
@@ -510,7 +542,7 @@ proof fn lemma_stats_meant(
 /// Each command: what [`led`] allows is what `stages` says of a table that may come before it,
 /// up to [`came_so`]. `is_sayable` says which commands.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_led_step(
+proof fn lemma_led_step(
     may: spec_fn(Flow) -> bool,
     t: Told,
     names: Seq<String>,
@@ -697,7 +729,7 @@ proof fn lemma_standing_step(
 
 // The commands, one after another --------------------------------------------------------
 /// The source of a query gives what `stages` says of it.
-pub(super) proof fn lemma_started(
+proof fn lemma_started(
     first: Lower<'_>,
     of: Pipeline,
     been: Seq<Been<'_>>,
@@ -747,7 +779,7 @@ pub(super) proof fn lemma_started(
 }
 
 /// A `SORT` that is left out for a last cut is so for a greater one.
-pub(super) proof fn lemma_left_more(rest: Seq<Step>, most: Option<u32>, a: u32, b: u32)
+proof fn lemma_left_more(rest: Seq<Step>, most: Option<u32>, a: u32, b: u32)
     requires
         a <= b,
         super::sorts_proof::sort_left(rest, most, a),
@@ -755,10 +787,594 @@ pub(super) proof fn lemma_left_more(rest: Seq<Step>, most: Option<u32>, a: u32, 
         super::sorts_proof::sort_left(rest, most, b),
     decreases rest.len(),
 {
-    if rest.len() > 0 && !(rest[0].does is Sort || rest[0].does is Stats || rest[0].does is Fork
-        || rest[0].does is Join) {
+    let read = rest.len() > 0 && match rest[0].does {
+        Does::Limit(..) | Does::Expand(_) | Does::Sort(_) | Does::Fork(_) | Does::Join(_) => true,
+        Does::Stats(of) => !of.is_inline,
+        _ => false,
+    };
+    if rest.len() > 0 && !read {
         lemma_left_more(rest.skip(1), most, a, b);
     }
+}
+
+/// What holds before command `i` of a walk whose commands are ready.
+proof fn lemma_stood_by(
+    first: Lower<'_>,
+    start: super::steps::Start,
+    steps: Seq<Step>,
+    been: Seq<Been<'_>>,
+    t: Told,
+    i: nat,
+)
+    requires
+        i < steps.len(),
+        is_for(t, first, start),
+        all_ready(t, start.from, steps, been, i),
+        has_been(first, start, steps, been, i),
+    ensures
+        been[i as int].l.text@ == first.text@,
+        apart(cols_of(been[i as int].l.env)),
+        pinned(t, start, steps, been, i, cols_of(been[i as int].l.env)),
+        is_sayable(been[i as int].l, steps[i as int].does) ==> is_way(
+            first,
+            start,
+            steps,
+            been[i as int],
+            i,
+        ),
+{
+    hide(is_way);
+    hide(pinned);
+    hide(led_by);
+    hide(all_ready);
+    hide(is_for);
+    hide(is_sayable);
+    hide(apart);
+    hide(begins);
+    hide(super::steps::is_serial);
+    hide(super::steps::is_steady);
+    hide(super::fits::extends);
+    reveal(super::columns_proof::tidy);
+}
+
+/// Commands that are ready are so up to any of them, and that one is.
+proof fn lemma_ready_to(t: Told, from: nat, steps: Seq<Step>, been: Seq<Been<'_>>, i: nat, n: nat)
+    requires
+        from <= i < n,
+        all_ready(t, from, steps, been, n),
+    ensures
+        all_ready(t, from, steps, been, i),
+        one_ready(t, steps, been[i as int], i as int),
+{
+    hide(one_ready);
+    assert(one_ready(t, steps, been[i as int], i as int));
+}
+
+/// A command that is ready is one that is proved, the fields it sets have names, and a join
+/// lists its columns.
+proof fn lemma_ready_says(t: Told, steps: Seq<Step>, one: Been<'_>, i: int)
+    requires
+        one_ready(t, steps, one, i),
+        !(steps[i].does is Row),
+    ensures
+        is_sayable(one.l, steps[i].does),
+        titled(t, steps[i].does),
+        steps[i].does is Join ==> one.way.listed,
+{
+    hide(is_sayable);
+    hide(all_titled);
+}
+
+/// The columns that an `EVAL` leaves are those of its flags.
+proof fn lemma_go_flags(t: Told, l: Lower<'_>, step: Step, way: Way, after: Columns)
+    requires
+        cols_go(t, step, way, cols_of(l.env), after),
+    ensures
+        step.does matches Does::Eval(fields) ==> flags_fit(t, cols_of(l.env), fields@, way.flags),
+{
+    hide(flags_fit);
+}
+
+/// A command that is ready is one that is proved.
+proof fn lemma_ready_sayable(t: Told, steps: Seq<Step>, one: Been<'_>, i: int)
+    requires
+        one_ready(t, steps, one, i),
+    ensures
+        is_sayable(one.l, steps[i].does),
+{
+    hide(is_sayable);
+    hide(is_ready);
+}
+
+/// Before the first command the theorem speaks of what the source gives.
+proof fn lemma_led_first(
+    start: spec_fn(Flow) -> bool,
+    t: Told,
+    steps: Seq<Step>,
+    been: Seq<Been<'_>>,
+    got: Flow,
+)
+    requires
+        led_by(start, 1, t, steps, been, 1)(got),
+    ensures
+        start(got),
+{
+}
+
+/// What the lowering decides of a `SORT` that it leaves out is what the query says.
+proof fn lemma_way_left(first: Lower<'_>, of: Pipeline, one: Been<'_>, cut: u32, i: nat)
+    requires
+        first.last_cut <= cut,
+        is_way(first, source_start(first, None, of), of.steps@, one, i),
+    ensures
+        one.way.left ==> sort_unread(of, i, cut),
+{
+    hide(joined_so);
+    hide(most_by);
+    hide(first_most);
+    hide(super::sorts_proof::sort_left);
+    hide(stats_named::kept_so);
+    if one.way.left {
+        lemma_left_more(
+            of.steps@.skip((i + 1) as int),
+            most_by(first_most(None, of), 1, of.steps@, i),
+            first.last_cut,
+            cut,
+        );
+    }
+}
+
+/// What the lowering decides of a join and of a `STATS` is what the query says.
+proof fn lemma_way_read(
+    first: Lower<'_>,
+    start: super::steps::Start,
+    steps: Seq<Step>,
+    one: Been<'_>,
+    i: nat,
+)
+    requires
+        is_way(first, start, steps, one, i),
+    ensures
+        joined_so(
+            first.text@,
+            first.names@,
+            steps[i as int].does,
+            steps.skip((i + 1) as int),
+            one.way,
+        ),
+        steps[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
+            first.text@,
+            stats,
+            one.way.kept,
+        ),
+{
+    hide(joined_so);
+    hide(most_by);
+    hide(is_left);
+    hide(stats_named::kept_so);
+}
+
+/// What the lowering decides of command `i` is what the query says, where the commands up to it
+/// are ready.
+proof fn lemma_decided(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    after: Columns,
+    cut: u32,
+    i: nat,
+)
+    requires
+        first.last_cut <= cut,
+        t.text == first.text@,
+        1 <= i < of.steps@.len(),
+        !(of.steps@[i as int].does is Row),
+        one_ready(t, of.steps@, been[i as int], i as int),
+        been[i as int].l.text@ == first.text@,
+        apart(cols_of(been[i as int].l.env)),
+        is_way(first, source_start(first, None, of), of.steps@, been[i as int], i),
+        cols_go(t, of.steps@[i as int], been[i as int].way, cols_of(been[i as int].l.env), after),
+    ensures
+        decided(t, first.names@, of, i, cut, been[i as int].l, been[i as int].way),
+        titled(t, of.steps@[i as int].does),
+{
+    hide(is_way);
+    hide(one_ready);
+    hide(source_start);
+    hide(is_sayable);
+    hide(joined_so);
+    hide(apart);
+    hide(flags_fit);
+    hide(sort_unread);
+    hide(cols_go);
+    hide(titled);
+    hide(stats_named::kept_so);
+    let one = been[i as int];
+    lemma_ready_says(t, of.steps@, one, i as int);
+    lemma_way_left(first, of, one, cut, i);
+    lemma_way_read(first, source_start(first, None, of), of.steps@, one, i);
+    lemma_go_flags(t, one.l, of.steps@[i as int], one.way, after);
+}
+
+/// What the theorem speaks of after `n` commands is what it says of the last of them.
+proof fn lemma_led_last(
+    start: spec_fn(Flow) -> bool,
+    t: Told,
+    steps: Seq<Step>,
+    been: Seq<Been<'_>>,
+    n: nat,
+    got: Flow,
+)
+    requires
+        1 < n,
+        led_by(start, 1, t, steps, been, n)(got),
+    ensures
+        led(
+            as_known(led_by(start, 1, t, steps, been, (n - 1) as nat), been[n - 1].l),
+            t,
+            steps[n - 1],
+            been[n - 1].way,
+        )(got),
+{
+    hide(led);
+    hide(as_known);
+}
+
+/// A row that the theorem speaks of after command `i` is one that `stages` gives of a table that
+/// it speaks of before it, up to [`came_so`].
+proof fn lemma_last_step(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cols: Columns,
+    cut: u32,
+    i: nat,
+    got: Flow,
+) -> (before: Flow)
+    requires
+        !t.newest,
+        first.last_cut <= cut,
+        t.text == first.text@,
+        1 <= i < of.steps@.len(),
+        one_ready(t, of.steps@, been[i as int], i as int),
+        been[i as int].l.text@ == first.text@,
+        apart(cols_of(been[i as int].l.env)),
+        is_way(first, source_start(first, None, of), of.steps@, been[i as int], i),
+        cols_go(t, of.steps@[i as int], been[i as int].way, cols_of(been[i as int].l.env), cols),
+        led_by(
+            begins(t, source_start(first, None, of), been),
+            1,
+            t,
+            of.steps@,
+            been,
+            (i + 1) as nat,
+        )(got),
+    ensures
+        led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, i)(before),
+        stepped(t, first.names@, of, i, cut, before, got),
+{
+    hide(stepped);
+    hide(is_ready);
+    hide(source_start);
+    hide(led);
+    hide(led_by);
+    hide(decided);
+    hide(titled);
+    hide(is_way);
+    hide(begins);
+    hide(cols_go);
+    hide(apart);
+    let one = been[i as int];
+    let begun = begins(t, source_start(first, None, of), been);
+    assert(!(of.steps@[i as int].does is Row)) by {
+        reveal(is_sayable);
+    }
+    lemma_decided(first, of, been, t, cols, cut, i);
+    lemma_led_last(begun, t, of.steps@, been, (i + 1) as nat, got);
+    let had = led_by(begun, 1, t, of.steps@, been, i);
+    lemma_led_step(had, t, first.names@, of, i, cut, one.l, one.way, got)
+}
+
+/// One command more of a run.
+proof fn lemma_run_more(
+    t: Told,
+    names: Seq<String>,
+    of: Pipeline,
+    n: nat,
+    most: u32,
+    before: Flow,
+    got: Flow,
+)
+    requires
+        1 < n,
+        run_so(t, names, of, (n - 1) as nat, most, before),
+        stepped(t, names, of, (n - 1) as nat, most, before, got),
+    ensures
+        run_so(t, names, of, n, most, got),
+{
+    hide(started);
+    hide(stepped);
+}
+
+/// The columns after a command are those that it leaves.
+proof fn lemma_pinned_last(
+    t: Told,
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    n: nat,
+    cols: Columns,
+)
+    requires
+        1 < n,
+        pinned(t, source_start(first, None, of), of.steps@, been, n, cols),
+    ensures
+        cols_go(t, of.steps@[n - 1], been[n - 1].way, cols_of(been[n - 1].l.env), cols),
+{
+    hide(cols_go);
+}
+
+/// What the theorem of a whole query asks, for an engine and a text that it speaks of: each
+/// command is ready, and the lowering before each is as [`has_been`] says.
+pub(super) open spec fn walks(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cut: u32,
+) -> bool {
+    &&& is_begun(first, of)
+    &&& !t.newest
+    &&& first.last_cut <= cut
+    &&& is_for(t, first, source_start(first, None, of))
+    &&& all_ready(t, 1, of.steps@, been, of.steps@.len())
+    &&& forall|i: nat|
+        1 <= i < of.steps@.len() ==> #[trigger] has_been(
+            first,
+            source_start(first, None, of),
+            of.steps@,
+            been,
+            i,
+        )
+}
+
+/// What holds of command `i` of such a walk.
+proof fn lemma_walked(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cut: u32,
+    i: nat,
+)
+    requires
+        walks(first, of, been, t, cut),
+        1 <= i < of.steps@.len(),
+    ensures
+        !t.newest,
+        first.last_cut <= cut,
+        t.text == first.text@,
+        one_ready(t, of.steps@, been[i as int], i as int),
+        been[i as int].l.text@ == first.text@,
+        apart(cols_of(been[i as int].l.env)),
+        pinned(t, source_start(first, None, of), of.steps@, been, i, cols_of(been[i as int].l.env)),
+        is_way(first, source_start(first, None, of), of.steps@, been[i as int], i),
+{
+    hide(is_sayable);
+    hide(source_start);
+    hide(one_ready);
+    hide(has_been);
+    hide(all_ready);
+    hide(is_way);
+    hide(is_for);
+    hide(is_begun);
+    hide(pinned);
+    hide(apart);
+    let start = source_start(first, None, of);
+    assert(start.from == 1) by {
+        reveal(source_start);
+    }
+    assert(t.text == first.text@) by {
+        reveal(is_for);
+    }
+    assert(has_been(first, start, of.steps@, been, i));
+    lemma_ready_to(t, 1, of.steps@, been, i, of.steps@.len());
+    lemma_ready_sayable(t, of.steps@, been[i as int], i as int);
+    lemma_stood_by(first, start, of.steps@, been, t, i);
+}
+
+/// From what the theorem speaks of after `n` commands to what it speaks of before the last of
+/// them.
+proof fn lemma_run_back(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cols: Columns,
+    cut: u32,
+    n: nat,
+    got: Flow,
+) -> (before: Flow)
+    requires
+        walks(first, of, been, t, cut),
+        1 < n <= of.steps@.len(),
+        pinned(t, source_start(first, None, of), of.steps@, been, n, cols),
+        led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, n)(got),
+    ensures
+        pinned(
+            t,
+            source_start(first, None, of),
+            of.steps@,
+            been,
+            (n - 1) as nat,
+            cols_of(been[n - 1].l.env),
+        ),
+        led_by(
+            begins(t, source_start(first, None, of), been),
+            1,
+            t,
+            of.steps@,
+            been,
+            (n - 1) as nat,
+        )(before),
+        stepped(t, first.names@, of, (n - 1) as nat, cut, before, got),
+{
+    hide(walks);
+    hide(stepped);
+    hide(source_start);
+    hide(one_ready);
+    hide(is_way);
+    hide(begins);
+    hide(pinned);
+    hide(led_by);
+    hide(cols_go);
+    hide(apart);
+    let i = (n - 1) as nat;
+    lemma_walked(first, of, been, t, cut, i);
+    lemma_pinned_last(t, first, of, been, n, cols);
+    lemma_last_step(first, of, been, t, cols, cut, i, got)
+}
+
+/// What the theorem speaks of behind the source is what `stages` says of it.
+proof fn lemma_run_first(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cols: Columns,
+    cut: u32,
+    got: Flow,
+)
+    requires
+        walks(first, of, been, t, cut),
+        pinned(t, source_start(first, None, of), of.steps@, been, 1, cols),
+        led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, 1)(got),
+    ensures
+        run_so(t, first.names@, of, 1, cut, got),
+{
+    hide(started);
+    hide(source_start);
+    hide(has_been);
+    hide(all_ready);
+    hide(is_for);
+    hide(is_begun);
+    hide(begins);
+    hide(pinned);
+    hide(led_by);
+    lemma_led_first(begins(t, source_start(first, None, of), been), t, of.steps@, been, got);
+    lemma_started(first, of, been, t, cols, got);
+}
+
+/// What the theorem speaks of after the first `n` commands is what `stages` says of them one
+/// after another, up to [`came_so`].
+///
+/// `cols` are the columns after them, and `cut` is the last cut: the lowering leaves out a
+/// `SORT` for no greater one.
+pub(super) proof fn lemma_run(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cols: Columns,
+    cut: u32,
+    n: nat,
+    got: Flow,
+)
+    requires
+        walks(first, of, been, t, cut),
+        1 <= n <= of.steps@.len(),
+        pinned(t, source_start(first, None, of), of.steps@, been, n, cols),
+        led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, n)(got),
+    ensures
+        run_so(t, first.names@, of, n, cut, got),
+    decreases n,
+{
+    hide(walks);
+    hide(run_so);
+    hide(stepped);
+    hide(source_start);
+    hide(begins);
+    hide(pinned);
+    hide(led_by);
+    if n == 1 {
+        lemma_run_first(first, of, been, t, cols, cut, got);
+    } else {
+        let i = (n - 1) as nat;
+        let before = lemma_run_back(first, of, been, t, cols, cut, n, got);
+        lemma_run(first, of, been, t, cols_of(been[i as int].l.env), cut, i, before);
+        lemma_run_more(t, first.names@, of, n, cut, before, got);
+    }
+}
+
+/// What the last cut leaves of what the commands give is what a query gives.
+pub(super) proof fn lemma_cut_last(
+    first: Lower<'_>,
+    of: Query,
+    context: super::Context,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cols: Columns,
+    got: Flow,
+)
+    requires
+        walks(
+            first,
+            of.main,
+            been,
+            t,
+            last_cut(context, of.is_limited, series_stats(of.main.steps@)),
+        ),
+        of.main.steps@.len() >= 1,
+        !t.newest,
+        pinned(
+            t,
+            source_start(first, None, of.main),
+            of.main.steps@,
+            been,
+            of.main.steps@.len(),
+            cols,
+        ),
+        first.names@ == of.names@,
+        then(
+            led_by(
+                begins(t, source_start(first, None, of.main), been),
+                1,
+                t,
+                of.main.steps@,
+                been,
+                of.main.steps@.len(),
+            ),
+            first_step(last_cut(context, of.is_limited, series_stats(of.main.steps@)) as int),
+        )(got),
+    ensures
+        query_so(t, of, context, got),
+{
+    hide(led_by);
+    hide(walks);
+    hide(begins);
+    hide(source_start);
+    hide(pinned);
+    hide(run_so);
+    hide(ended);
+    hide(last_cut);
+    hide(series_stats);
+    hide(without_hidden);
+    hide(taken_first);
+    let n = of.main.steps@.len();
+    let most = last_cut(context, of.is_limited, series_stats(of.main.steps@));
+    let may = led_by(
+        begins(t, source_start(first, None, of.main), been),
+        1,
+        t,
+        of.main.steps@,
+        been,
+        n,
+    );
+    let last = choose|last: Flow| #[trigger] may(last) && first_step(most as int)(last, got);
+    lemma_run(first, of.main, been, t, cols, most, n, last);
+    lemma_ends(t, of, context, most, last, got);
 }
 
 } // verus!
