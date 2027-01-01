@@ -589,6 +589,9 @@ term_reads! {
     lemma_field_of(name: Seq<char>, side: Seq<char>)
         ["field" (formal::Json::Str(name)), "of" (formal::Json::Str(side))] []
         |x| { x == means::Term::Field(name, Some(side)) };
+    /// A column read as it stands, by its name.
+    lemma_held(name: Seq<char>) ["held" (formal::Json::Str(name))] ["held" "of"]
+        |x| { x == means::Term::Held(name, None) };
     /// A constant without a type is the value its JSON is.
     lemma_constant(of: formal::Json) ["const" (of)] ["type"]
         |x| { x == means::Term::Const(formal::value_of(of)) };
