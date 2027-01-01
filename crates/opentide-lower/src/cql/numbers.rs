@@ -30,8 +30,7 @@ use crate::placed::{both, not, present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
 
-use crate::form::{Choice, Constant, Json, Op, Predicate, Term, Why};
-use crate::profile::Given;
+use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{Case, Depends, Dialect, Repeats, Span, Truth};
 
 use super::expr::Ty;
@@ -579,31 +578,6 @@ impl Lowerer<'_> {
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// A function that the profile writes as one expression.
-    pub(super) fn row_value(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        let row = self.profile.row("function", &call.name)?;
-        let primary = call
-            .function()
-            .and_then(opentide_cql::catalog::Function::unnamed_parameter)
-            .map(|p| p.name.clone())
-            .filter(|name| name != "as");
-        let names: Vec<&str> = primary.iter().map(String::as_str).chain(["as"]).collect();
-        if !call.only(&names) {
-            return None;
-        }
-        let mut given = Vec::new();
-        if let Some(primary) = &primary {
-            // A list of one field is that field. More than one is for a row
-            // that reads them all, or it does not fill.
-            for value in call.get(primary)?.elements() {
-                let term = self.field_or_value(&value, cols, primary);
-                given.push(Given { term, test: None });
-            }
-        }
-        let filled: Json = row.fill(&given)?;
-        Some((self.at(Term::from_json(filled), call.at), Ty::Num))
     }
 
     /// `geography:distance()`: the haversine formula, on a sphere of the radius
