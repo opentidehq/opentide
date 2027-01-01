@@ -1,7 +1,7 @@
 //! What `mv-apply` makes of a pipeline of `where` alone (#5243): it gives back each row that the
 //! pipeline kept, where each row of the table has each of its columns, and the columns are
-//! those after the stages. [`check_where_fits`] shows a plain example that meets what
-//! [`fits`] asks.
+//! those after the stages. [`check_where_fits`] shows that a plain example, also under a
+//! new name, meets what [`fits`] asks.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -16,6 +16,7 @@ use super::applied_rows::{
     lively, plain_stages, quiet, quiet_lists, run, said_of, stage_at, table_of,
 };
 use super::applied_sparse::{dotless, lemma_gives_back, plain_columns};
+use super::extended::item_value;
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, cells_at, elements, expanded, expanded_row, expands,
     expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
@@ -481,6 +482,92 @@ pub(in crate::kql) open spec fn is_plain_where(t: Tabled, s: Stage, b: Text, l: 
     }
 }
 
+/// `mv-apply` of one value of a row as `new`, on `(where b)`, over the same two columns: `new` is
+/// the name of the lists, or a third one.
+pub(in crate::kql) open spec fn is_where_beside(
+    t: Tabled,
+    s: Stage,
+    b: Text,
+    l: Text,
+    new: Text,
+) -> bool {
+    s.is matches Does::Apply(x, stages, _) && {
+        &&& !x.as_arrays && x.index is None && x.limit is None
+        &&& x.lists@.len() == 1 && x.lists@[0].1 is None
+        &&& x.lists@[0].0.gives is Unnamed || (x.lists@[0].0.gives matches Gives::Named(_, Some(_)))
+        &&& list_name(t, x.lists@[0].0) == Some(new)
+        &&& stages@.len() == 1
+        &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
+            == b
+        &&& b != l && kept_as(Map::empty(), b) == b && b != new
+        &&& kept_as(Map::empty(), l) == l && kept_as(Map::empty(), new) == new
+        &&& dotless(b) && dotless(l) && dotless(new)
+        &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
+        &&& t.stored == Map::<Text, Text>::empty() && !t.open
+    }
+}
+
+/// Whether the value of its list turns the rule off at no row.
+pub(in crate::kql) open spec fn stays_on(q: Asked, t: Tabled, s: Stage) -> bool {
+    s.is matches Does::Apply(x, _, _) && forall|row: Record, f: Fate<Value>| #[trigger]
+        value(on_row(q, t, row), item_value(x.lists@[0].0))(f) ==> f != Err::<Value, Stop>(
+            Stop::Off,
+        )
+}
+
+/// The columns over the elements: those of the table, and `new` where it is a third name.
+pub(in crate::kql) proof fn lemma_beside_columns(t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        ({
+            let listed = set_column(t.columns, new, Type::Dyn);
+            &&& listed == if new == l {
+                t.columns
+            } else {
+                t.columns.push((new, Type::Dyn))
+            }
+            &&& found(listed, b) == Some(Type::Bool)
+            &&& apart(t.columns)
+            &&& plain_columns(listed)
+            &&& s.is matches Does::Apply(x, _, _) && listed_columns(t, x, x.lists@.len()) == listed
+        }),
+{
+    let listed = set_column(t.columns, new, Type::Dyn);
+    assert(t.columns[0].0 == b && t.columns[1].0 == l);
+    if new == l {
+        assert(listed =~= t.columns);
+    } else {
+        assert forall|i: int| 0 <= i < t.columns.len() implies (#[trigger] t.columns[i]).0
+            != new by {}
+        assert(listed =~= t.columns.push((new, Type::Dyn)));
+    }
+    reveal_with_fuel(found, 4);
+    if let Does::Apply(x, _, _) = s.is {
+        reveal_with_fuel(listed_columns, 2);
+    }
+}
+
+/// The plain example is one, and its value, a column by its name, stops nothing.
+proof fn lemma_plain_is_beside(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+    requires
+        is_plain_where(t, s, b, l),
+    ensures
+        is_where_beside(t, s, b, l, l),
+        stays_on(q, t, s),
+{
+    if let Does::Apply(x, _, _) = s.is {
+        reveal_with_fuel(found, 3);
+        assert(list_name(t, x.lists@[0].0) == Some(l));
+        if let Gives::Unnamed(e) = x.lists@[0].0.gives {
+            assert forall|row: Record, f: Fate<Value>| #[trigger]
+                value(on_row(q, t, row), e)(f) implies f != Err::<Value, Stop>(Stop::Off) by {
+                assert(found(on_row(q, t, row).columns, l) == Some(Type::Dyn));
+            }
+        }
+    }
+}
+
 /// What the `where` of the example keeps of a row.
 spec fn keeps(b: Text, row: Record) -> Fate<Seq<Record>> {
     match as_truth(Ok::<Value, Stop>(one(column(Value::Map(row), b)))) {
@@ -497,13 +584,14 @@ proof fn lemma_plain_test(
     s: Stage,
     b: Text,
     l: Text,
+    new: Text,
     a: Seq<Record>,
     i: int,
     g: Fate<Seq<Record>>,
 )
     requires
-        is_plain_where(t, s, b, l),
-        at.columns == t.columns,
+        is_where_beside(t, s, b, l, new),
+        at.columns == set_column(t.columns, new, Type::Dyn),
         at.stored == t.stored,
         0 <= i < a.len(),
     ensures
@@ -513,6 +601,7 @@ proof fn lemma_plain_test(
     if let Does::Apply(_, stages, _) = s.is {
         if let Does::Where(Some(e)) = stages@[0].is {
             let here = at_row(q, at, a, i);
+            lemma_beside_columns(t, s, b, l, new);
             assert(found(here.columns, b) == Some(Type::Bool));
             let said = Ok::<Value, Stop>(one(column(Value::Map(a[i]), b)));
             assert forall|f: Fate<Value>| #[trigger] value(here, e)(f) == (f == said) by {}
@@ -526,72 +615,55 @@ proof fn lemma_plain_test(
     }
 }
 
-/// The parts of one row's expansion are rows with the list replaced, and nothing stops.
-proof fn lemma_plain_lists(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    b: Text,
-    l: Text,
-    row: Record,
-    g: Fate<Seq<Record>>,
-)
+/// No row's expansion turns the rule off, where the value of the list does not.
+proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<Seq<Record>>)
     requires
-        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && x.limit is None && x.lists@.len() == 1
+            && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
+        x.lists@[0].0.gives matches Gives::Named(_, Some(_)))),
+        stays_on(q, t, s),
         expands(q, t, s, row, g),
     ensures
-        g matches Ok(r) && all_are(r, |m: Record| listed_of(row, l, m)),
+        g != Err::<Seq<Record>, Stop>(Stop::Off),
 {
-    let p = |m: Record| listed_of(row, l, m);
     if let Does::Apply(x, ..) = s.is {
         let (vs, cs) = choose|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
             list_values(q, t, s, row, vs) && #[trigger] expansion(q, t, x, row, vs, cs, g);
-        if let Gives::Unnamed(e) = x.lists@[0].0.gives {
-            let here = on_row(q, t, row);
-            reveal_with_fuel(found, 3);
-            assert(found(here.columns, l) == Some(Type::Dyn));
-            assert(value(here, e)(vs[0]));
-            assert(vs[0] is Ok);
+        assert(value(on_row(q, t, row), item_value(x.lists@[0].0))(vs[0]));
+        if vs[0] is Ok {
+            let lists = Seq::new(1, |k: int| elements(vs[k]->Ok_0, x.as_arrays));
+            let many = longest(lists, None);
+            let f = rows_expanded(t, x, row, cs, 1);
+            assert forall|j: int| 0 <= j < many implies (#[trigger] f(j)) is Ok && (f(j) matches Ok(
+                r,
+            ) ==> all_are(r, |m: Record| true)) by {
+                assert(cs[0][j] is Ok);
+                let cells = cells_at(cs, j, 1);
+                assert(cells[0] == cs[0][j]);
+                reveal_with_fuel(each, 2);
+                assert(in_order_values(cells) is Ok);
+            }
+            lemma_each_all(many, f, |m: Record| true);
+            assert(g == each_row(many, f));
         }
-        let lists = Seq::new(1, |k: int| elements(vs[k]->Ok_0, x.as_arrays));
-        let many = longest(lists, None);
-        let f = rows_expanded(t, x, row, cs, 1);
-        assert forall|j: int| 0 <= j < many implies (#[trigger] f(j)) is Ok && (f(j) matches Ok(s)
-            ==> all_are(s, p)) by {
-            assert(cs[0][j] is Ok);
-            let cells = cells_at(cs, j, 1);
-            assert(cells[0] == cs[0][j]);
-            reveal_with_fuel(each, 2);
-            assert(in_order_values(cells) is Ok);
-            reveal_with_fuel(listed_row, 2);
-            let v = cs[0][j]->Ok_0;
-            assert(expanded_row(t, x, row, cs, j, 1) == with(row, l, v));
-            assert(listed_of(row, l, with(row, l, v)));
-        }
-        lemma_each_all(many, f, p);
-        assert(g == each_row(many, f));
     }
 }
 
-/// The plain example meets what `fits` asks, whatever columns its rows lack: what the
+/// Such a stage meets what `fits` asks, whatever columns its rows lack: what the
 /// theorem says is said of something.
-proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
     requires
-        is_plain_where(t, s, b, l),
+        is_where_beside(t, s, b, l, new),
+        stays_on(q, t, s),
     ensures
         fits(q, t, s),
 {
     if let Does::Apply(x, stages, _) = s.is {
         let of = stages@;
-        reveal_with_fuel(found, 3);
+        let listed = set_column(t.columns, new, Type::Dyn);
+        lemma_beside_columns(t, s, b, l, new);
         assert(well_listed(t, x));
-        assert(list_name(t, x.lists@[0].0) == Some(l));
-        assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == t.columns by {
-            reveal_with_fuel(listed_columns, 2);
-            assert(set_column(t.columns, l, Type::Dyn) =~= t.columns) by {
-                assert(t.columns[1].0 == l);
-            }
-        }
+        assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == listed by {}
         assert(table_of(q, t, x, of, 0) == sub_table(t, x, Seq::empty()));
         assert(plain_stages(q, t, x, of)) by {
             reveal(plain_stages);
@@ -615,8 +687,8 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
                 g,
             )) by {
                 let here = table_of(q, t, x, of, 0);
-                lemma_plain_test(q, t, said_of(here, m1), s, b, l, a, i, g);
-                lemma_plain_test(q, t, said_of(here, m2), s, b, l, c, j, g);
+                lemma_plain_test(q, t, said_of(here, m1), s, b, l, new, a, i, g);
+                lemma_plain_test(q, t, said_of(here, m2), s, b, l, new, c, j, g);
             }
         }
         assert(quiet(q, t, x, of)) by {
@@ -627,7 +699,7 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
                     table_of(q, t, x, of, k as nat),
                     of[k],
                 )(a)(i, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
-                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, a, i, g);
+                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
             }
         }
         assert(lively(q, t, x, of)) by {
@@ -638,7 +710,7 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
                 i,
             ) by {
                 let g = keeps(b, a[i]);
-                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, a, i, g);
+                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
                 assert(stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a)(i, g));
             }
         }
@@ -646,7 +718,7 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
             reveal(quiet_lists);
             assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger]
                 expands(q, t, s, row, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
-                lemma_plain_lists(q, t, s, b, l, row, g);
+                lemma_beside_lists(q, t, s, row, g);
             }
         }
         assert(adds_only(of)) by {
@@ -654,9 +726,39 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
         }
         assert(plain_columns(table_of(q, t, x, of, 1).columns)) by {
             assert(of[0].is matches Does::Where(Some(_)));
-            assert(table_of(q, t, x, of, 1).columns == t.columns);
+            assert(table_of(q, t, x, of, 1).columns == listed);
         }
         lemma_gives_back(q, t, s);
+    }
+}
+
+/// Such a stage is covered.
+pub(in crate::kql) proof fn check_where_beside_covered(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    b: Text,
+    l: Text,
+    new: Text,
+)
+    requires
+        is_where_beside(t, s, b, l, new),
+        stays_on(q, t, s),
+    ensures
+        covers_apply(q, t, s),
+{
+    check_where_fits(q, t, s, b, l, new);
+    lemma_beside_columns(t, s, b, l, new);
+    if let Does::Apply(x, stages, _) = s.is {
+        assert(adds_only(stages@)) by {
+            assert forall|k: int| 0 <= k < stages@.len() implies is_added(
+                #[trigger] stages@[k],
+            ) by {}
+        }
+        assert(table_of(q, t, x, stages@, 1).columns == set_column(t.columns, new, Type::Dyn)) by {
+            reveal_with_fuel(after_stages, 2);
+            assert(stages@[0].is matches Does::Where(Some(_)));
+        }
     }
 }
 
@@ -667,22 +769,8 @@ pub(in crate::kql) proof fn check_where_covered(q: Asked, t: Tabled, s: Stage, b
     ensures
         covers_apply(q, t, s),
 {
-    check_where_fits(q, t, s, b, l);
-    if let Does::Apply(x, stages, _) = s.is {
-        assert(adds_only(stages@)) by {
-            assert forall|k: int| 0 <= k < stages@.len() implies is_added(
-                #[trigger] stages@[k],
-            ) by {}
-        }
-        assert(table_of(q, t, x, stages@, 1).columns == t.columns) by {
-            reveal_with_fuel(listed_columns, 2);
-            reveal_with_fuel(after_stages, 2);
-            assert(stages@[0].is matches Does::Where(Some(_)));
-            assert(set_column(t.columns, l, Type::Dyn) =~= t.columns) by {
-                assert(t.columns[1].0 == l);
-            }
-        }
-    }
+    lemma_plain_is_beside(q, t, s, b, l);
+    check_where_beside_covered(q, t, s, b, l, l);
 }
 
 } // verus!
