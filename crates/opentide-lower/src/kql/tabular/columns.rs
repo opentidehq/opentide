@@ -766,7 +766,7 @@ impl Kql<'_> {
         let name = call.name.as_str();
         if call.stands.function().is_some() {
             let table = Self::unordered(table);
-            return self.table_function(name, at, &call.args, Some(table), &call.stands);
+            return self.table_function(name, at, call, Some(table));
         }
         let enriches = name == "FileProfile";
         let mut given = Vec::new();

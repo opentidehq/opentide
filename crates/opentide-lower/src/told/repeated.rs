@@ -335,7 +335,7 @@ proof fn lemma_joins_none(
 }
 
 /// One more row, of each of its keys.
-proof fn lemma_joins_all(
+pub(super) proof fn lemma_joins_all(
     before: Groups,
     of: spec_fn(Seq<Key>) -> Seq<int>,
     good: spec_fn(Seq<Value>) -> bool,
@@ -669,7 +669,7 @@ proof fn lemma_items_all(
 }
 
 /// What each value of a row gives, where each gives one.
-proof fn lemma_each_item(f: spec_fn(int) -> Fate<Seq<Item>>, all: Seq<Item>, n: nat)
+pub(super) proof fn lemma_each_item(f: spec_fn(int) -> Fate<Seq<Item>>, all: Seq<Item>, n: nat)
     requires
         n <= all.len(),
         forall|j: int|
@@ -718,9 +718,12 @@ proof fn lemma_each_rows(
 }
 
 /// What an aggregate reads of a row, as `items_of` has it.
-spec fn items_step(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> spec_fn(int) -> Fate<
-    Seq<Item>,
-> {
+pub(super) open spec fn items_step(
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    at: Scope,
+) -> spec_fn(int) -> Fate<Seq<Item>> {
     |k: int|
         {
             let here = at.on(rows[k] as nat, table[rows[k]].row);
@@ -742,9 +745,12 @@ spec fn items_step(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> s
 }
 
 /// The item of one value.
-spec fn item_step(order: Option<Seq<By>>, here: Scope, values: Seq<Value>, row: int) -> spec_fn(
-    int,
-) -> Fate<Seq<Item>> {
+pub(super) open spec fn item_step(
+    order: Option<Seq<By>>,
+    here: Scope,
+    values: Seq<Value>,
+    row: int,
+) -> spec_fn(int) -> Fate<Seq<Item>> {
     |j: int|
         match order {
             None => Ok(seq![Item { value: values[j], row, place: Seq::empty() }]),
@@ -756,7 +762,7 @@ spec fn item_step(order: Option<Seq<By>>, here: Scope, values: Seq<Value>, row: 
 }
 
 /// `items_of`, by its steps.
-proof fn lemma_items_steps(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope)
+pub(super) proof fn lemma_items_steps(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope)
     ensures
         items_of(a, table, rows, at) == each_row(rows.len(), items_step(a, table, rows, at)),
 {

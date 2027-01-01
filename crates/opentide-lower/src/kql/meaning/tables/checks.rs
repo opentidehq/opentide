@@ -40,6 +40,7 @@ use super::{
 use crate::told::exact::only;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, each_row, is_order};
+use opentide_semantics::number::fraction;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -488,6 +489,8 @@ proof fn lemma_range()
         range_count(Value::Int(1), Value::Int(5), Value::Int(1)) == 5,
         range_count(Value::Int(5), Value::Int(1), Value::Int(1)) == 0,
 {
+    assert(fraction(Value::Int(1)) == (1int, 1int) && fraction(Value::Int(2)) == (2int, 1int)
+        && fraction(Value::Int(5)) == (5int, 1int));
 }
 
 // ------------------------------------------------------------------ order

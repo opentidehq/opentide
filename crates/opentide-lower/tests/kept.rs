@@ -1876,3 +1876,41 @@ fn spl_boxes_what_brings_no_rows() {
         assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
     }
 }
+
+/// Splunk runs an `append` of streamed events as one search, and counts all of 60,000 events of its
+/// subsearch. In every other search it takes the first 50,000 rows.
+#[test]
+fn spl_takes_every_event_of_a_streamed_append() {
+    for (query, cut) in [
+        ("index=a | append [search index=b] | stats count", false),
+        (
+            "index=a | eval x=1 | append [search index=b | append [search index=c]]",
+            false,
+        ),
+        ("index=a | append [search index=b | head 5]", true),
+        ("index=a | sort 0 h | append [search index=b]", true),
+        ("index=a | stats count | append [search index=b]", true),
+    ] {
+        let module = lower("spl", query).module.write();
+        assert_eq!(module.contains("50000"), cut, "{query}: {module}");
+    }
+}
+
+/// Splunk reads a column of a subsearch whose name is no field as its own words, so which rows such
+/// a subsearch keeps is left to it. Any other column is a field, also one whose name has a `$`.
+#[test]
+fn spl_leaves_columns_that_are_no_fields_to_splunk() {
+    for (column, boxed) in [
+        ("h", false),
+        ("$h", false),
+        ("_x", false),
+        ("savedsearch", true),
+        ("tag::h", true),
+        ("query", true),
+        ("earliest", true),
+    ] {
+        let query = format!("index=a [search index=b | eval \"{column}\"=1 | table \"{column}\"]");
+        let module = lower("spl", &query).module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
+    }
+}

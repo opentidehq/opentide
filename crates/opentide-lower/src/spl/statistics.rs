@@ -128,7 +128,7 @@ impl Lowering<'_> {
         Table::of(plan, columns, order)
     }
 
-    // unproved(pending #5244): what `counted` leaves: aggregates that read an order, percentiles and spreads
+    // unproved(pending #5244): what `counted` leaves: `first`, `last` and `list` read a running order whose ties each node picks for itself, `range` and the percentiles need a `map` after the group, and a `chart` stands in an order of its own
     pub(super) fn stats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let name = of.name.as_str();
         let Does::Counts(counts) = &of.does else {
@@ -138,13 +138,13 @@ impl Lowering<'_> {
             return Err(table);
         };
         if name == "chart" {
-            // One field makes the rows; a second one makes columns.
+            // One field makes the rows; a second one makes columns. Without one there is one row.
             match counts.over.as_slice() {
                 [] => {}
                 [Some(one)] => names.insert(0, one.clone()),
                 _ => return Err(table),
             }
-            if names.len() != 1 {
+            if names.len() > 1 {
                 return Err(table);
             }
         }
@@ -164,7 +164,7 @@ impl Lowering<'_> {
         Ok(after)
     }
 
-    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
+    // unproved(pending #5244): what `beside` leaves: options, and the aggregates that `counted` leaves
     pub(super) fn eventstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -182,7 +182,7 @@ impl Lowering<'_> {
     }
 
     /// Aggregates beside each row. A row without a key has none.
-    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
+    // unproved(pending #5244): `streamstats` has no proof, and `beside` has the one of `eventstats`
     fn windowed(
         &mut self,
         names: &[String],
@@ -195,24 +195,29 @@ impl Lowering<'_> {
             .iter()
             .map(|name| key(&self.field(name, &table)))
             .collect();
+        let mut made = made;
+        let written: Vec<String> = made.columns.iter().map(|(n, _)| n.clone()).collect();
+        let mut table = super::pins::pinned(table, &written);
         let order = match frame {
             Frame::All => super::search::any_order(),
             Frame::Rows(..) => table.running(self.session.profile),
         };
-        let mut made = made;
-        let mut table = table;
-        let written: Vec<String> = made.columns.iter().map(|(n, _)| n.clone()).collect();
         for name in &written {
             let was = table.column(name);
             // A row without a key, and an aggregate of nothing, leave the field as it was.
-            if was.kind == Kind::Time || names.is_empty() && made.always(name) {
+            if !table.may_have(name) || names.is_empty() && made.always(name) {
                 continue;
             }
-            if table.columns.contains_key(name) {
-                made.keep_old(name, Term::field(&own(name), None), was);
-            } else if !table.closed {
-                // An event may have a field of that name.
+            // A time beside what an event may have in that field stays a time: of the two
+            // together nothing could be counted.
+            let timed = made
+                .columns
+                .iter()
+                .any(|(n, column)| n == name && column.kind == Kind::Time);
+            if was.kind == Kind::Time || timed && !table.columns.contains_key(name) {
                 self.guess(at);
+            } else {
+                made.keep_old(name, Term::field(&own(name), None), was);
             }
         }
         for (name, column) in &made.columns {
@@ -230,7 +235,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows up to one
+    // unproved(pending #5244): rows that tie in the running order are put in order by each node for itself, so the rows up to one are not those of the table
     pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -278,7 +283,7 @@ impl Lowering<'_> {
         clippy::too_many_lines,
         reason = "the options, the counts and their columns"
     )]
-    // unproved(pending #5244): a window of all rows, then groups cut to the first of each
+    // unproved(pending #5244): what `ranked` leaves: the share is of a window whose key is a whole list, where Splunk has each of its values, and nothing is proved of the first rows of each `by`
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
@@ -358,9 +363,9 @@ impl Lowering<'_> {
             ],
             OnEmpty::None,
         );
-        // The greatest value is first among those as frequent.
+        // Among those as frequent the greatest value is first in `top`, the least in `rare`.
         let mut order = vec![(hits(), top)];
-        order.extend(names.iter().map(|n| (read(n), true)));
+        order.extend(names.iter().map(|n| (read(n), top)));
         let running = super::table::ordered(order);
         let plan = match limit {
             Some(limit) => plan.keep(

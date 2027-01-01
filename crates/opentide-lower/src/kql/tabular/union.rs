@@ -771,6 +771,7 @@ impl Kql<'_> {
     #[verus_spec(
         ensures
             final(self).s == old(self).s,
+            final(self).given == old(self).given,
             final(self).work >= old(self).work,
     )]
     fn mixed_union(&mut self, of: &Union, tables: Vec<Table>, first: bool) -> Table {

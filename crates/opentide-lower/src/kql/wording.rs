@@ -14,7 +14,7 @@ use super::compared::lemma_const_str;
 use super::convert::{converted, text_of, whole_of};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, had_room, is_part, lemma_settled_value, means_term, reads_alike, values_of,
+    asked, covered, is_part, lemma_settled_value, means_term, reads_alike, ready, values_of,
     walks_terms,
 };
 #[cfg(verus_keep_ghost)]
@@ -1010,7 +1010,7 @@ proof fn lemma_word_made(
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) implies {
         &&& super::frame::goes_on(k, after)
         &&& row1 == row0
-        &&& had_room(k, after) && fits_word(
+        &&& ready(q, k, after) && fits_word(
             q,
             word,
             values_said(q, of),
@@ -1025,8 +1025,8 @@ proof fn lemma_word_made(
         ))
     } by {
         assert(super::frame::goes_on(k, k1));
-        if had_room(k, after) {
-            assert(had_room(k, k1));
+        if ready(q, k, after) {
+            assert(ready(q, k, k1));
             let vs = values_said(q, of);
             let cs = constants_said(q, of);
             assert forall|i: int| 0 <= i < vs.len() implies (cs[i] matches Some(one)

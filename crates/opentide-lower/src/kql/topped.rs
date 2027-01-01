@@ -29,7 +29,7 @@ use super::cut::{
     is_cut, keeps_so_many, lemma_first_rows, lemma_written_count, orders_by, written_count,
 };
 use super::extended::lemma_one_fate;
-use super::frame::{asked, covered, goes_on, had_room, means_term, walks_term};
+use super::frame::{asked, covered, goes_on, had_room, lemma_given_here, means_term, walks_term};
 use super::meaning::tables::rows::{exactly, in_order_of, reorders, then};
 use super::meaning::tables::{
     after, comes_before, count_of, first_stop, in_keys_order, in_sorted_order, is_null, key_at,
@@ -764,6 +764,7 @@ proof fn lemma_gives_key(
         ) implies value(on_row(q, t, row), e)(term(w, x, here.part(0))) by {
         let mine = on_row(q, t, row);
         lemma_fits(q, t, row);
+        lemma_given_here(k.given@, t.given, q, row);
         assert(asked(k, row0, mine));
         assert(asks(mine, w, here));
         assert(means_term(made, mine, w, here, e));
@@ -795,6 +796,7 @@ proof fn lemma_top_goes_on(
     let row = choose|row: Record| #[trigger] fits_row(q, t, row) && covered(on_row(q, t, row), e);
     let one = on_row(q, t, row);
     lemma_fits(q, t, row);
+    lemma_given_here(k.given@, t.given, q, row);
     assert(asked(k, row0, one));
     let here = Scope {
         row,
