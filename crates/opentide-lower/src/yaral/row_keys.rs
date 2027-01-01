@@ -7,8 +7,10 @@
 //! (`started::keys_told`, [`lemma_keys_first`]), where no two things of `match` may have one name
 //! (`started::names_apart`). What stays a premise is of a joined row alone ([`reads_match`]): it
 //! fits what the pages ask of its events, the parts of `match` are [`ready`] to be read of them, and
-//! those have a value of each field or call that `match` lists itself. That they have one of each placeholder is proved by `yaral::match_held`, and that
-//! the ends of the window are under the columns that the keys read them from by `yaral::own_ends`.
+//! those have a value of each field or call that `match` lists itself. Of rows of several inputs
+//! `yaral::aboved` proves the first of these from what each input's rows fit. That they have one of
+//! each placeholder is proved by `yaral::match_held`, and that the ends of the window are under the
+//! columns that the keys read them from by `yaral::own_ends`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Table, Tuple};

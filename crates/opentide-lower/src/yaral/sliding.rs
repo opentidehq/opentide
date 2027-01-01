@@ -52,7 +52,7 @@ use crate::words::Truth;
                 beside(sign, t, b),
             ),
 )]
-fn on_side(time: &Term, op: Op, bound: &Term, at: ByteSpan) -> Predicate {
+pub(super) fn on_side(time: &Term, op: Op, bound: &Term, at: ByteSpan) -> Predicate {
     let values = vec![bound.again()];
     proof_decl! { let ghost of = values@; }
     let bare = Predicate::test(time.again(), op, values, Truth::False);
@@ -255,7 +255,7 @@ pub(super) fn slides(
 verus! {
 
 /// Whether a time is on that side of another.
-spec fn beside(sign: Sign, t: int, b: int) -> bool {
+pub(super) open spec fn beside(sign: Sign, t: int, b: int) -> bool {
     match sign {
         Sign::Ge => b <= t,
         Sign::Gt => b < t,
