@@ -784,7 +784,7 @@ proof fn lemma_has_all(
 }
 
 /// The name of a field is one of the record.
-proof fn lemma_there(r: Record, i: int)
+pub(in crate::spl) proof fn lemma_there(r: Record, i: int)
     requires
         0 <= i < r.len(),
     ensures

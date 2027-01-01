@@ -48,6 +48,7 @@ use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
+use super::picked::beside::{can_pick_beside, covers_beside, picks_beside};
 use super::picked::{covers_picked, picked_by, picks_rows, shown_of};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
@@ -744,7 +745,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             t,
             keys@,
             aggs@,
-        ),
+        ) || covers_beside(q, t, keys@, aggs@),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Search(exact, Some(e)) => super::found_alone::covers_searched(q, t, exact, e),
         Does::Extend(items) => covers_extend(q, t, items@),
@@ -1017,7 +1018,13 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             items@,
         ),
         Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
-            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
+            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@)))
+            && !(picks_beside(keys@, aggs@) && can_pick_beside(
+            from.open,
+            known(from.columns@),
+            keys@,
+            aggs@,
+        )),
         Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
             known(from.columns@),
             x,
@@ -1314,7 +1321,7 @@ pub(in crate::kql) proof fn lemma_past_room(
 pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
-        Does::Apply(..) => true,
+        Does::Apply(x, ..) => x.copied,
         _ => false,
     }
 }

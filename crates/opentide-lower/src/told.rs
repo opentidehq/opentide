@@ -124,6 +124,8 @@ pub mod orders;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]
+pub mod partitioned;
+#[cfg(verus_keep_ghost)]
 pub mod parts;
 #[cfg(verus_keep_ghost)]
 pub mod passing;

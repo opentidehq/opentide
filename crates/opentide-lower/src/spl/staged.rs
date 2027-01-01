@@ -62,10 +62,11 @@ use super::looked_said::{lookup_in_reach, told_lookup};
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
-use super::meaning::stages::statistics::all_asked;
+use super::meaning::stages::statistics::{all_asked, ranked};
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::ranked::told_top;
+use super::ranked_share_said::shares_fit;
 use super::regexed::told_regex;
 use super::renamed::told_rename;
 use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
@@ -155,11 +156,13 @@ pub(in crate::spl) open spec fn table_in_reach(
     of: Stage,
     rows: Seq<Record>,
 ) -> bool {
-    of.does matches Does::Counts(counts) ==> if of.name@ == "eventstats"@ {
+    &&& of.does matches Does::Counts(counts) ==> if of.name@ == "eventstats"@ {
         beside_in_reach(s, cols, counts, rows)
     } else {
         stats_in_reach(s, cols, counts, rows)
     }
+    &&& of.does matches Does::Top(words) ==> (ranked(of, words@) matches Some(asks)
+        ==> asks.has_percent ==> shares_fit(s, cols, asks, rows))
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage

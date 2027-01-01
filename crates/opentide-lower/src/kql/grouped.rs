@@ -75,8 +75,11 @@ use ended::*;
 pub(in crate::kql) use ended::{
     Tail, ends_one, ends_so, lemma_ends_with, lemma_ends_without, rest_made,
 };
+pub(in crate::kql) use given::lemma_said_of;
 use given::*;
-pub(in crate::kql) use rows::{as_fates, keys_one, lemma_grouping, lemma_members, members_of};
+pub(in crate::kql) use rows::{
+    as_fates, keys_one, lemma_aggregate_at, lemma_grouping, lemma_members, may_say, members_of,
+};
 use told::*;
 pub(in crate::kql) use told::{
     is_good, key_values, lemma_given, lemma_key_given, lemma_key_value, lemma_keys_mean,
@@ -390,7 +393,7 @@ proof fn lemma_plain_name(t: Tabled, c: Call)
 }
 
 /// An aggregate that is covered is one of KQL's that gives one column.
-proof fn lemma_named_alone(t: Tabled, it: Item)
+pub(in crate::kql) proof fn lemma_named_alone(t: Tabled, it: Item)
     requires
         aggregate_name(it) is Some,
     ensures
@@ -546,14 +549,14 @@ proof fn lemma_one_type(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr, c: Call)
 }
 
 /// Whether an item gives one value, with a name or without.
-spec fn has_a_value(it: Item) -> bool {
+pub(in crate::kql) open spec fn has_a_value(it: Item) -> bool {
     match it.gives {
         Gives::Named(_, Some(_)) | Gives::Unnamed(_) => true,
         _ => false,
     }
 }
 
-proof fn lemma_has_a_value(it: Item)
+pub(in crate::kql) proof fn lemma_has_a_value(it: Item)
     requires
         aggregate_name(it) is Some,
     ensures
@@ -563,7 +566,7 @@ proof fn lemma_has_a_value(it: Item)
 
 /// The types of the aggregates are those of the ones before and its own.
 #[verifier::spinoff_prover]
-proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
+pub(in crate::kql) proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
     requires
         s.is is Summarize,
         0 < n <= aggregates_of(s).len(),
@@ -593,7 +596,7 @@ proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
     }
 }
 
-proof fn lemma_types_given(q: Asked, t: Tabled, keys: Seq<Item>, it: Item)
+pub(in crate::kql) proof fn lemma_types_given(q: Asked, t: Tabled, keys: Seq<Item>, it: Item)
     requires
         aggregate_name(it) is Some,
     ensures
@@ -1342,7 +1345,14 @@ proof fn lemma_groups_go_on(
 }
 
 /// An aggregate that is covered has a value of a type that suits it.
-proof fn lemma_suits(made: Made, one: Asked, shape: Asked, w: World, here: Scope, it: Item)
+pub(in crate::kql) proof fn lemma_suits(
+    made: Made,
+    one: Asked,
+    shape: Asked,
+    w: World,
+    here: Scope,
+    it: Item,
+)
     requires
         aggregate_name(it) is Some,
         is_whole(made, item_value(it)),
@@ -1511,6 +1521,9 @@ pub(in crate::kql) proof fn lemma_groups(
         if super::picked::covers_picked(q, t, keys, items) {
             super::picked::lemma_told_picks_none(keys, items);
         }
+        if super::picked::beside::covers_beside(q, t, keys, items) {
+            super::picked::beside::lemma_told_beside_none(keys, items);
+        }
         assert(covers_groups(q, t, keys, items));
         lemma_groups_carry(
             k,
@@ -1536,14 +1549,14 @@ pub(in crate::kql) proof fn lemma_groups(
 }
 
 /// Whether an expression is `count()`, the aggregate.
-spec fn counts(e: Expr) -> bool {
+pub(in crate::kql) open spec fn counts(e: Expr) -> bool {
     e.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 0 && own_function(
         c,
     ) is None
 }
 
 /// It counts the rows, in the column `count_`.
-proof fn lemma_counts_is(e: Expr)
+pub(in crate::kql) proof fn lemma_counts_is(e: Expr)
     requires
         counts(e),
     ensures
