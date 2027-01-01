@@ -8,9 +8,10 @@
 //! branch, the first whose filters the row meets. Where the branches then only assign,
 //! one filter keeps the rows that some branch takes, and each assignment of each branch
 //! is a `map` over them, which sets its field on the rows of that branch and leaves it on
-//! every other: the input is read once. Where every branch has a filter before its first
-//! assignment and no filter names a group, that form is lowered and proved in
-//! `steps/calls/branches/chosen.rs`, and `one_reading` here writes it for the rest.
+//! every other: the input is read once. That form is lowered and proved in
+//! `steps/calls/branches/chosen.rs`; `one_reading` here writes it where a filter names a
+//! group, and where a branch with no filter begins with a value that is neither a literal
+//! nor a field.
 //!
 //! With any other stage, each branch is a plan of its own over the rows with its number:
 //! its stages are lowered one after another, so that a value reads what the stages before

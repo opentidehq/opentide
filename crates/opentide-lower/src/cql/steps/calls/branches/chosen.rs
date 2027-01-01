@@ -1,14 +1,21 @@
-//! `case { }` whose branches are filters and then assignments, whatever the assignments
-//! read: the form that `branch.rs` writes as `one_reading`, proved.
+//! `case { }` and `match { }` whose branches are filters and then assignments, whatever the
+//! assignments read: the form that `branch.rs` writes as `one_reading`, proved.
 //!
 //! One filter keeps the events that some branch takes, a `map` writes the number of each
 //! row's branch into `$case`, and one `map` for each assignment of each branch sets its
 //! field on the rows of that branch and leaves it on every other. A value is lowered over
 //! the columns that the assignments before it leave, so it reads what they set.
 //!
-//! Every branch has a filter before its first assignment. Where one does not, as where a
-//! value is not read as a value, the flow is left as it was.
+//! A branch with no filter of its own, as one of `match` that has only a guard, reads its
+//! first value of exactly the event of the statement: that value is a literal or a field,
+//! which is the same of any two rows of one event. Another value there, a function say, may
+//! tell such rows apart, as a box of one is given every column. Where a branch is not of the
+//! form, or a value is not read as a value, the flow is left as it was.
 // A glob: as in the module above.
+#[cfg(verus_keep_ghost)]
+use super::super::super::super::stages::read::branches::{guard_test, match_guards};
+#[cfg(verus_keep_ghost)]
+use super::super::super::super::stages::read::columns::name_in;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::form::{Constant, Op, Term};
@@ -30,13 +37,21 @@ use opentide_semantics::env::Env;
 use opentide_semantics::value::one;
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::super::flow::is_row;
+#[cfg(verus_keep_ghost)]
 use super::super::super::super::flow::sets::or_else;
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::flow::turns::{
     Turns, lemma_turns_map, lemma_turns_start, turns_from,
 };
 #[cfg(verus_keep_ghost)]
+use super::super::super::super::stages::read::branches::guarding;
+#[cfg(verus_keep_ghost)]
+use super::copies::{lemma_source, source};
+#[cfg(verus_keep_ghost)]
 use super::moves::*;
+#[cfg(verus_keep_ghost)]
+use super::{lemma_literal, literal};
 
 verus! {
 
@@ -53,16 +68,47 @@ spec fn assigned(step: Step, depth: nat) -> (Text, flow::Says) {
     }
 }
 
-/// A branch whose first `from` stages filter, and whose others assign.
-spec fn moves_of(steps: Seq<Step>, from: int, depth: nat, tests: Seq<Stage>, test: Test) -> Moves {
-    Moves {
-        tests,
-        test,
-        to: Seq::new((steps.len() - from) as nat, |i: int| assigned(steps[from + i], depth)),
+/// What the assignments behind the first `from` stages are.
+spec fn sets_of(steps: Seq<Step>, from: int, depth: nat) -> Sets {
+    Seq::new((steps.len() - from) as nat, |i: int| assigned(steps[from + i], depth))
+}
+
+/// Whether the value of an assignment is of the fields of the event alone: a literal, or a
+/// field.
+spec fn of_fields(step: Step) -> bool {
+    step.is matches Written::Assign(a) && (literal(*a.value) || source(*a.value) is Some)
+}
+
+/// Such a value is the same of any two rows whose events are alike.
+proof fn lemma_fields_only(expr: Expr, depth: nat)
+    requires
+        literal(expr) || source(expr) is Some,
+        depth < DEPTH,
+    ensures
+        fields_only(value_says(expr, depth)),
+{
+    let says = value_says(expr, depth);
+    assert forall|g: Ground, a: Asked, b: Asked, x: Event, y: Event|
+        #![trigger is_row(g, a, x), is_row(g, b, y)]
+        is_row(g, a, x) && is_row(g, b, y) && alike(x, y) implies says(a) == says(b) by {
+        if literal(expr) {
+            lemma_literal(expr, depth);
+            let stead = |q: Asked| meaning::value(q, expr, depth);
+            assert(stead(a) == stead(b));
+        } else {
+            let name = source(expr)->0;
+            lemma_source(expr, depth);
+            let copied = |q: Asked| meaning::value(q, expr, depth);
+            assert(copied(a) == field(a, name));
+            assert(copied(b) == field(b, name));
+            assert(x(name) == field(a, name));
+            assert(y(name) == field(b, name));
+        }
     }
 }
 
-/// What is known of a branch once its filters are read.
+/// What is known of a branch once its guard and its filters are read: `test` picks the rows
+/// that it takes.
 spec fn read_ok(
     names: Names,
     query: Text,
@@ -71,17 +117,47 @@ spec fn read_ok(
     pipeline: Pipeline,
     from: int,
     test: Predicate,
-    tests: Seq<Stage>,
-    says: Test,
+    one: Moves,
 ) -> bool {
-    &&& 0 < from <= pipeline.steps@.len()
+    &&& 0 <= from <= pipeline.steps@.len()
+    &&& 0 < pipeline.steps@.len()
+    &&& from == 0 ==> of_fields(pipeline.steps@[0])
     &&& forall|i: int|
         from <= i < pipeline.steps@.len() ==> (#[trigger] pipeline.steps@[i]).is is Assign
     &&& forall|i: int| 0 <= i < from ==> per_event(#[trigger] pipeline.steps@[i])
-    &&& tests.len() == from
-    &&& true_there(names, query, cols, test, says)
-    &&& reads_chain(step_means(query, depth), cols, pipeline.steps@.take(from), tests, cols)
-    &&& gives_for(query, cols, tests, says, unchanged(), |g: Ground| true)
+    &&& one.tests.len() == from
+    &&& one.to == sets_of(pipeline.steps@, from, depth)
+    &&& true_there(names, query, cols, test, entered(one))
+    &&& reads_chain(step_means(query, depth), cols, pipeline.steps@.take(from), one.tests, cols)
+    &&& gives_for(query, cols, one.tests, one.test, unchanged(), |g: Ground| true)
+}
+
+/// A branch with no stage of a filter reads its first value of the event itself.
+proof fn lemma_opens(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    pipeline: Pipeline,
+    from: int,
+    test: Predicate,
+    one: Moves,
+)
+    requires
+        read_ok(names, query, cols, depth, pipeline, from, test, one),
+        depth < DEPTH,
+    ensures
+        opens(one),
+{
+    if one.tests.len() == 0 && one.to.len() > 0 {
+        let step = pipeline.steps@[0];
+        let a = match step.is {
+            Written::Assign(a) => a,
+            _ => arbitrary(),
+        };
+        lemma_fields_only(*a.value, depth);
+        assert(one.to[0] == assigned(step, depth));
+    }
 }
 
 /// Whether the assignment at a stage was read as its name and value.
@@ -100,11 +176,10 @@ proof fn lemma_branch_reads(
     steps: Seq<Step>,
     from: int,
     tests: Seq<Stage>,
-    test: Test,
     n: int,
 )
     requires
-        0 < from <= steps.len(),
+        0 <= from <= steps.len(),
         tests.len() == from,
         forall|i: int| from <= i < steps.len() ==> assign_read(#[trigger] steps[i], depth),
         reads_chain(step_means(query, depth), cols, steps.take(from), tests, cols),
@@ -114,18 +189,18 @@ proof fn lemma_branch_reads(
             step_means(query, depth),
             cols,
             steps.take(from + n),
-            tests + set_stages(moves_of(steps, from, depth, tests, test).to.take(n)),
+            tests + set_stages(sets_of(steps, from, depth).take(n)),
             cols,
         ),
     decreases n,
 {
-    let to = moves_of(steps, from, depth, tests, test).to;
+    let to = sets_of(steps, from, depth);
     let means = step_means(query, depth);
     if n == 0 {
         assert(tests + set_stages(to.take(0)) =~= tests);
     } else {
         let i = from + n - 1;
-        lemma_branch_reads(query, cols, depth, steps, from, tests, test, n - 1);
+        lemma_branch_reads(query, cols, depth, steps, from, tests, n - 1);
         let had = tests + set_stages(to.take(n - 1));
         assert(assign_read(steps[i], depth));
         let a = match steps[i].is {
@@ -236,7 +311,7 @@ proof fn lemma_same_number(
 
 /// Whether some branch takes the row.
 spec fn taken_by(of: Seq<Moves>) -> Test {
-    |q: Asked| exists|k: int| 0 <= k < of.len() && (#[trigger] of[k].test)(q)
+    |q: Asked| exists|k: int| 0 <= k < of.len() && entered(#[trigger] of[k])(q)
 }
 
 /// No branch has done an assignment yet.
@@ -297,8 +372,7 @@ proof fn lemma_chosen_flows(
                 unchanged(),
                 |g: Ground| true,
             ),
-        forall|k: int|
-            0 <= k < of.len() ==> (#[trigger] of[k]).to.len() > 0 ==> of[k].tests.len() > 0,
+        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         t.query == s.query,
         s.by == flow::ways::by_keys(ways, false),
         t.by == s.by,
@@ -310,21 +384,7 @@ proof fn lemma_chosen_flows(
             left.contains(n) ==> present.contains(n) && (forall|k: int, i: int|
                 0 <= k < of.len() && 0 <= i < of[k].to.len() ==> (#[trigger] of[k].to[i]).0 != n),
     ensures
-        flows(
-            j,
-            names,
-            t,
-            behind(
-                was,
-                branched(
-                    s.query,
-                    s.cols,
-                    Seq::new(of.len(), |k: int| always()),
-                    of.map_values(|one: Moves| read_as(one)),
-                    true,
-                ),
-            ),
-        ),
+        flows(j, names, t, behind(was, statement_of(s.query, s.cols, of))),
 {
     let query = s.query;
     let cols = s.cols;
@@ -334,7 +394,7 @@ proof fn lemma_chosen_flows(
     assert forall|q: Asked| #[trigger] some(q) == (first_move(of, q, 0) < of.len()) by {
         lemma_first_move(of, q, 0);
         if some(q) {
-            let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i].test)(q);
+            let i = choose|i: int| 0 <= i < of.len() && entered(#[trigger] of[i])(q);
         }
     }
     assert forall|g: Ground, a: Record, b: Record|
@@ -426,11 +486,21 @@ impl Lowerer<'_> {
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
             final(self).depth == old(self).depth,
-            r matches Some(one) ==> read_ok(old(self).plans(), old(self).query@, cols.layout(),
-                old(self).depth as nat, *pipeline, one.from as int, one.test, one.tests@, one.says@),
+            r matches Some(one) ==> {
+                &&& 0 <= one.from <= pipeline.steps@.len()
+                &&& 0 < pipeline.steps@.len()
+                &&& one.from == 0 ==> of_fields(pipeline.steps@[0])
+                &&& forall|i: int| one.from <= i < pipeline.steps@.len() ==> (#[trigger] pipeline.steps@[i]).is is Assign
+                &&& forall|i: int| 0 <= i < one.from ==> per_event(#[trigger] pipeline.steps@[i])
+                &&& one.tests@.len() == one.from
+                &&& true_there(old(self).plans(), old(self).query@, cols.layout(), one.test, one.says@)
+                &&& reads_chain(step_means(old(self).query@, old(self).depth as nat), cols.layout(), pipeline.steps@.take(one.from as int), one.tests@, cols.layout())
+                &&& gives_for(old(self).query@, cols.layout(), one.tests@, one.says@, unchanged(), |g: Ground| true)
+            },
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[expect(clippy::manual_let_else, reason = "Verus has no `let else`")]
     fn filters_read(&mut self, pipeline: &Pipeline, cols: &Columns) -> Option<Read> {
         proof_decl! {
             let ghost (plans, query, depth) = (self.plans(), self.query@, self.depth as nat);
@@ -497,8 +567,18 @@ impl Lowerer<'_> {
             tests.push(test);
             from += 1;
         }
+        // With no filter, the first value is read of the event of the statement itself.
         if from == 0 {
-            return None;
+            if steps.is_empty() {
+                return None;
+            }
+            let first = match &steps[0].is {
+                Written::Assign(assignment) => assignment,
+                _ => return None,
+            };
+            if !is_literal(&first.value) && source_of(&first.value).is_none() {
+                return None;
+            }
         }
         let mut k = from;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -518,7 +598,9 @@ impl Lowerer<'_> {
             k += 1;
         }
         proof_decl! { let ghost each = tests@; }
-        let test = if tests.len() == 1 {
+        let test = if tests.is_empty() {
+            placed::literal(&self.s, true, pipeline.at)
+        } else if tests.len() == 1 {
             tests.remove(0)
         } else {
             placed::all(&self.s, tests, pipeline.at)
@@ -570,7 +652,7 @@ impl Lowerer<'_> {
             old(flow).told(self.query@, self.plans()),
             0 < reads@.len() <= BRANCHES,
             of.len() == reads@.len(),
-            forall|k: int| 0 <= k < reads@.len() ==> true_there(self.plans(), self.query@, old(flow).cols.layout(), (#[trigger] reads@[k]).test, of[k].test),
+            forall|k: int| 0 <= k < reads@.len() ==> true_there(self.plans(), self.query@, old(flow).cols.layout(), (#[trigger] reads@[k]).test, entered(of[k])),
         ensures
             final(flow).cols.layout() == old(flow).cols.layout(),
             final(flow).cols.kept() == old(flow).cols.kept(),
@@ -602,20 +684,19 @@ impl Lowerer<'_> {
                 of.len() == reads@.len(),
                 tests@.len() == i,
                 cases@.len() == i,
-                forall|k: int| 0 <= k < reads@.len() ==> true_there(plans, query, cols, (#[trigger] reads@[k]).test, of[k].test),
-                forall|k: int| 0 <= k < i ==> true_there(plans, query, cols, #[trigger] tests@[k], of[k].test),
-                forall|k: int| 0 <= k < i ==> true_there(plans, query, cols, (#[trigger] cases@[k]).0, of[k].test),
+                forall|k: int| 0 <= k < reads@.len() ==> true_there(plans, query, cols, (#[trigger] reads@[k]).test, entered(of[k])), forall|k: int| 0 <= k < i ==> true_there(plans, query, cols, #[trigger] tests@[k], entered(of[k])),
+                forall|k: int| 0 <= k < i ==> true_there(plans, query, cols, (#[trigger] cases@[k]).0, entered(of[k])),
                 forall|k: int| 0 <= k < i ==> forall|x: means::Term| #[trigger] says_term((#[trigger] cases@[k]).1.formal(), x)
                     ==> (x matches means::Term::Const(v) && constant_says(Constant::Int(k as i64).says(), v)),
             decreases reads@.len() - i,
         ))]
         while i < reads.len() {
-            proof! { assert(true_there(plans, query, cols, reads@[i as int].test, of[i as int].test)); }
+            proof! { assert(true_there(plans, query, cols, reads@[i as int].test, entered(of[i as int]))); }
             let test = reads[i].test.again();
-            proof! { lemma_same_test(plans, query, cols, test, reads@[i as int].test, of[i as int].test); }
+            proof! { lemma_same_test(plans, query, cols, test, reads@[i as int].test, entered(of[i as int])); }
             tests.push(test);
             let test = reads[i].test.again();
-            proof! { lemma_same_test(plans, query, cols, test, reads@[i as int].test, of[i as int].test); }
+            proof! { lemma_same_test(plans, query, cols, test, reads@[i as int].test, entered(of[i as int])); }
             let number = placed::term(
                 &self.s,
                 Term::constant(Constant::Int(i as i64)),
@@ -635,20 +716,20 @@ impl Lowerer<'_> {
                 has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
                 implies #[trigger] true_when(w, test, here, some(asked(ground(w), query, cols, here.row))) by {
                 let q = asked(ground(w), query, cols, here.row);
-                let hold = Seq::new(of.len(), |k: int| (of[k].test)(q));
+                let hold = Seq::new(of.len(), |k: int| entered(of[k])(q));
                 assert(each_when(w, each, here, hold)) by {
                     assert forall|k: int| 0 <= k < each.len() implies true_when(w, #[trigger] each[k], here, hold[k]) by {
-                        assert(true_there(plans, query, cols, each[k], of[k].test));
+                        assert(true_there(plans, query, cols, each[k], entered(of[k])));
                     }
                 }
                 assert(some(q) == exists|k: int| 0 <= k < hold.len() && hold[k]) by {
                     if some(q) {
-                        let k = choose|k: int| 0 <= k < of.len() && (#[trigger] of[k].test)(q);
+                        let k = choose|k: int| 0 <= k < of.len() && entered(#[trigger] of[k])(q);
                         assert(hold[k]);
                     }
                     if exists|k: int| 0 <= k < hold.len() && hold[k] {
                         let k = choose|k: int| 0 <= k < hold.len() && hold[k];
-                        assert((of[k].test)(q));
+                        assert(entered(of[k])(q));
                     }
                 }
                 if each.len() == 1 {
@@ -699,19 +780,19 @@ impl Lowerer<'_> {
                 let first = first_move(of, q, 0);
                 lemma_first_move(of, q, 0);
                 assert(first < of.len()) by {
-                    let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i].test)(q);
+                    let i = choose|i: int| 0 <= i < of.len() && entered(#[trigger] of[i])(q);
                 }
                 assert forall|x: means::Term| #[trigger] says_term(sets[k].1.formal(), x) implies gives(w, x, here, Value::Int(first)) by {
                     assert(says_term(made.formal(), x));
                     let ps = x->Choose_0;
-                    let holds = Seq::new(of.len(), |i: int| (of[i].test)(q));
+                    let holds = Seq::new(of.len(), |i: int| entered(of[i])(q));
                     assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i].0, here, holds[i]) by {
-                        assert(true_there(plans, query, cols, all[i].0, of[i].test));
-                        assert(true_when(w, all[i].0, here, (of[i].test)(q)));
+                        assert(true_there(plans, query, cols, all[i].0, entered(of[i])));
+                        assert(true_when(w, all[i].0, here, entered(of[i])(q)));
                         assert(says(all[i].0.formal(), ps[i].0));
                     }
                     assert forall|i: int| 0 <= i < first implies !holds[i] by {
-                        assert(!(of[i].test)(q));
+                        assert(!entered(of[i])(q));
                     }
                     let number = all[first].1;
                     assert(says_term(number.formal(), ps[first].1));
@@ -731,7 +812,7 @@ impl Lowerer<'_> {
                 lemma_first_move(of, q, 0);
                 assert(first_move(of, q, 0) < of.len()) by {
                     assert(some(q));
-                    let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i].test)(q);
+                    let i = choose|i: int| 0 <= i < of.len() && entered(#[trigger] of[i])(q);
                 }
                 lemma_moving_start(g, query, cols, of, a, new);
                 assert(moving(query, cols, of, cols, none_done(of))(g, a, new));
@@ -1006,22 +1087,21 @@ impl Lowerer<'_> {
                         && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn chain_of(&mut self, branches: &[Pipeline], flow: &mut Flow, at: ByteSpan) -> bool {
         proof_decl! {
             let ghost (plans, query, depth) = (self.plans(), self.query@, self.depth as nat);
             let ghost cols = flow.cols.layout();
-            let ghost kept = flow.cols.kept();
-            let ghost was = flow.said@;
             let ghost mut of: Seq<Moves> = Seq::empty();
         }
         let mut reads: Vec<Read> = Vec::with_capacity(branches.len());
+        let mut bodies: Vec<&Pipeline> = Vec::with_capacity(branches.len());
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 crate::cql::steps::pending_holds(),
                 i <= branches@.len(),
                 reads@.len() == i,
+                bodies@.len() == i,
                 of.len() == i,
                 self.plans() == plans,
                 plans == old(self).plans(),
@@ -1033,22 +1113,122 @@ impl Lowerer<'_> {
                 flow.cols.layout() == cols,
                 *flow == *old(flow),
                 forall|k: int| 0 <= k < i ==> {
-                    &&& read_ok(plans, query, cols, depth, branches@[k], (#[trigger] reads@[k]).from as int, reads@[k].test, reads@[k].tests@, reads@[k].says@)
-                    &&& of[k] == moves_of(branches@[k].steps@, reads@[k].from as int, depth, reads@[k].tests@, reads@[k].says@)
+                    &&& read_ok(plans, query, cols, depth, branches@[k], (#[trigger] reads@[k]).from as int, reads@[k].test, of[k])
+                    &&& *bodies@[k] == branches@[k]
+                    &&& of[k].guard == (|q: Asked| true)
                 },
             decreases branches@.len() - i,
         ))]
         while i < branches.len() {
             match self.filters_read(&branches[i], &flow.cols) {
                 Some(one) => {
+                    proof_decl! {
+                        let ghost moves = Moves {
+                            tests: one.tests@,
+                            guard: |q: Asked| true,
+                            test: one.says@,
+                            to: sets_of(branches@[i as int].steps@, one.from as int, depth),
+                        };
+                    }
                     proof! {
-                        of = of.push(moves_of(branches@[i as int].steps@, one.from as int, depth, one.tests@, one.says@));
+                        assert(entered(moves) =~= one.says@);
+                        of = of.push(moves);
                     }
                     reads.push(one);
+                    bodies.push(&branches[i]);
                 }
                 None => return false,
             }
             i += 1;
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < reads@.len() implies read_ok(plans, query, cols, depth, *bodies@[k], (#[trigger] reads@[k]).from as int, reads@[k].test, of[k]) by {
+                let from = reads@[k].from;
+                assert(*bodies@[k] == branches@[k]);
+            }
+        }
+        proof_with! { Ghost(of) }
+        let done = self.chosen_of(bodies.as_slice(), reads.as_slice(), flow, at);
+        if !done {
+            return false;
+        }
+        proof_decl! {
+            let ghost read = of.map_values(|one: Moves| read_as(one));
+            let ghost statement = statement_of(query, cols, of);
+        }
+        proof! {
+            assert forall|b: int| 0 <= b < branches@.len() implies all_per_event(#[trigger] branches@[b]) by {
+                let from = reads@[b].from;
+                assert(*bodies@[b] == branches@[b]);
+            }
+            assert(read.len() == branches@.len());
+            assert forall|b: int| 0 <= b < branches@.len() implies pipeline_reads(query, (depth - 1) as nat, cols, branches@[b], #[trigger] read[b]) by {
+                let from = reads@[b].from;
+                assert(*bodies@[b] == branches@[b]);
+                let stages = of[b].tests + set_stages(of[b].to);
+                assert(chain_tried(stages, cols));
+                assert(read[b] == piped(stages));
+            }
+            assert(of.map_values(|one: Moves| guarding(query, cols, one.guard)) =~= Seq::new(read.len(), |b: int| always())) by {
+                assert forall|b: int| 0 <= b < of.len() implies guarding(query, cols, (#[trigger] of[b]).guard) == always() by {
+                    assert(read_ok(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]));
+                    assert(guarding(query, cols, of[b].guard) =~= always());
+                }
+            }
+            assert(statement == branched(query, cols, Seq::new(read.len(), |b: int| always()), read, true));
+            assert(depth - 1 < DEPTH);
+            assert(case_means(query, cols, branches@, (depth - 1) as nat, statement, flow.cols.layout()));
+        }
+        true
+    }
+
+    /// The nodes of a statement whose branches are read: the filter, the `map` of `$case` and
+    /// one `map` for each assignment. `false`, with the flow as it was, where a value is not
+    /// read as a value.
+    #[verus_spec(r =>
+        with Ghost(of): Ghost<Seq<Moves>>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            0 < bodies@.len() <= BRANCHES,
+            reads@.len() == bodies@.len(),
+            of.len() == bodies@.len(),
+            0 < old(self).depth <= DEPTH / 4,
+            !flow::ways::columns(old(flow).cols.kept().1).contains("$case"@),
+            forall|k: int| 0 <= k < bodies@.len() ==> read_ok(old(self).plans(), old(self).query@, old(flow).cols.layout(), old(self).depth as nat,
+                *bodies@[k], (#[trigger] reads@[k]).from as int, reads@[k].test, of[k]),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            !r ==> *final(flow) == *old(flow),
+            r ==> {
+                &&& final(flow).told(final(self).query@, final(self).plans())
+                &&& staged(*final(flow))
+                &&& final(flow).may() == behind(old(flow).may(), statement_of(old(self).query@, old(flow).cols.layout(), of))
+                &&& forall|k: int| 0 <= k < bodies@.len() ==> {
+                    &&& all_per_event(*#[trigger] bodies@[k])
+                    &&& reads_chain(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), bodies@[k].steps@,
+                        of[k].tests + set_stages(of[k].to), old(flow).cols.layout())
+                    &&& (of[k].tests + set_stages(of[k].to)).len() > 0
+                }
+            },
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    fn chosen_of(
+        &mut self,
+        bodies: &[&Pipeline],
+        reads: &[Read],
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        proof_decl! {
+            let ghost (plans, query, depth) = (self.plans(), self.query@, self.depth as nat);
+            let ghost cols = flow.cols.layout();
+            let ghost kept = flow.cols.kept();
+            let ghost was = flow.said@;
         }
         let mut made = {
             proof_with! { Ghost(was) }
@@ -1057,11 +1237,11 @@ impl Lowerer<'_> {
         made.cols = flow.cols.clone();
         made.aggregated = flow.aggregated;
         proof! {
-            assert forall|k: int| 0 <= k < reads@.len() implies true_there(plans, query, cols, (#[trigger] reads@[k]).test, of[k].test) by {}
+            assert forall|k: int| 0 <= k < reads@.len() implies true_there(plans, query, cols, (#[trigger] reads@[k]).test, entered(of[k])) by {}
             assert(made.shape(query) == flow.shape(query));
         }
         proof_with! { Ghost(of) }
-        self.number_rows(&mut made, reads.as_slice(), at);
+        self.number_rows(&mut made, reads, at);
         proof_decl! {
             let ghost (start, s) = choose|start: formal::Json, s: Shape| #[trigger] numbered(start, s, made.plan.formal(), plans, query, cols, of, was, kept);
             let ghost mut done: Seq<Sets> = none_done(of);
@@ -1070,10 +1250,10 @@ impl Lowerer<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 crate::cql::steps::pending_holds(),
-                k <= branches@.len(),
-                branches@.len() <= BRANCHES,
-                reads@.len() == branches@.len(),
-                of.len() == branches@.len(),
+                k <= bodies@.len(),
+                bodies@.len() <= BRANCHES,
+                reads@.len() == bodies@.len(),
+                of.len() == bodies@.len(),
                 done.len() == of.len(),
                 self.plans() == plans,
                 plans == old(self).plans(),
@@ -1088,20 +1268,17 @@ impl Lowerer<'_> {
                 made.cols.kept().1 == kept.1,
                 forall|n: Text| #[trigger] made.cols.kept().0.contains(n) ==> kept.0.contains(n)
                     && (forall|b: int, a: int| 0 <= b < k && 0 <= a < of[b].to.len() ==> (#[trigger] of[b].to[a]).0 != n),
-                forall|b: int| 0 <= b < reads@.len() ==> {
-                    &&& read_ok(plans, query, cols, depth, branches@[b], (#[trigger] reads@[b]).from as int, reads@[b].test, reads@[b].tests@, reads@[b].says@)
-                    &&& of[b] == moves_of(branches@[b].steps@, reads@[b].from as int, depth, reads@[b].tests@, reads@[b].says@)
-                },
+                forall|b: int| 0 <= b < reads@.len() ==> read_ok(plans, query, cols, depth, *bodies@[b], (#[trigger] reads@[b]).from as int, reads@[b].test, of[b]),
                 forall|b: int| 0 <= b < k ==> #[trigger] done[b] == of[b].to,
                 forall|b: int| k <= b < of.len() ==> #[trigger] done[b] == Sets::empty(),
-                forall|b: int, n: int| 0 <= b < k && reads@[b].from <= n < branches@[b].steps@.len() ==> assign_read(#[trigger] branches@[b].steps@[n], depth),
-            decreases branches@.len() - k,
+                forall|b: int, n: int| 0 <= b < k && reads@[b].from <= n < bodies@[b].steps@.len() ==> assign_read(#[trigger] bodies@[b].steps@[n], depth),
+            decreases bodies@.len() - k,
         ))]
-        while k < branches.len() {
-            let steps = branches[k].steps.as_slice();
+        while k < bodies.len() {
+            let steps = bodies[k].steps.as_slice();
             let from = reads[k].from;
             proof! {
-                assert(read_ok(plans, query, cols, depth, branches@[k as int], reads@[k as int].from as int, reads@[k as int].test, reads@[k as int].tests@, reads@[k as int].says@));
+                assert(read_ok(plans, query, cols, depth, *bodies@[k as int], reads@[k as int].from as int, reads@[k as int].test, of[k as int]));
                 assert(done[k as int] == Sets::empty());
                 assert(of[k as int].to.take(0) =~= Sets::empty());
             }
@@ -1109,15 +1286,15 @@ impl Lowerer<'_> {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     crate::cql::steps::pending_holds(),
-                    k < branches@.len(),
-                    branches@.len() <= BRANCHES,
+                    k < bodies@.len(),
+                    bodies@.len() <= BRANCHES,
                     from <= n <= steps@.len(),
-                    steps@ == branches@[k as int].steps@,
+                    steps@ == bodies@[k as int].steps@,
                     from == reads@[k as int].from,
-                    reads@.len() == branches@.len(),
-                    of.len() == branches@.len(),
+                    reads@.len() == bodies@.len(),
+                    of.len() == bodies@.len(),
                     done.len() == of.len(),
-                    of[k as int] == moves_of(steps@, from as int, depth, reads@[k as int].tests@, reads@[k as int].says@),
+                    of[k as int].to == sets_of(steps@, from as int, depth),
                     done[k as int] == of[k as int].to.take(n - from),
                     self.plans() == plans,
                     plans == old(self).plans(),
@@ -1135,7 +1312,7 @@ impl Lowerer<'_> {
                         && (forall|a: int| 0 <= a < n - from ==> (#[trigger] of[k as int].to[a]).0 != m),
                     forall|b: int| 0 <= b < k ==> #[trigger] done[b] == of[b].to,
                     forall|b: int| k < b < of.len() ==> #[trigger] done[b] == Sets::empty(),
-                    forall|b: int, m: int| 0 <= b < k && reads@[b].from <= m < branches@[b].steps@.len() ==> assign_read(#[trigger] branches@[b].steps@[m], depth),
+                    forall|b: int, m: int| 0 <= b < k && reads@[b].from <= m < bodies@[b].steps@.len() ==> assign_read(#[trigger] bodies@[b].steps@[m], depth),
                     forall|m: int| from <= m < n ==> assign_read(#[trigger] steps@[m], depth),
                 decreases steps@.len() - n,
             ))]
@@ -1157,52 +1334,217 @@ impl Lowerer<'_> {
             proof! { assert(of[k as int].to.take(n - from) =~= of[k as int].to); }
             k += 1;
         }
-        proof_decl! { let ghost now = made.cols.layout(); }
         proof! {
             let t = made.shape(query);
             assert(done =~= of.map_values(|one: Moves| one.to));
             assert forall|b: int| 0 <= b < of.len() implies gives_for(query, cols, (#[trigger] of[b]).tests, of[b].test, unchanged(), |g: Ground| true) by {
-                assert(read_ok(plans, query, cols, depth, branches@[b], reads@[b].from as int, reads@[b].test, reads@[b].tests@, reads@[b].says@));
+                assert(read_ok(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]));
             }
-            assert forall|b: int| 0 <= b < of.len() implies (#[trigger] of[b]).to.len() > 0 ==> of[b].tests.len() > 0 by {
-                assert(read_ok(plans, query, cols, depth, branches@[b], reads@[b].from as int, reads@[b].test, reads@[b].tests@, reads@[b].says@));
+            assert forall|b: int| 0 <= b < of.len() implies opens(#[trigger] of[b]) by {
+                assert(read_ok(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]));
+                lemma_opens(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]);
             }
             lemma_by_keys(kept.1, false);
             lemma_chosen_flows(made.plan.formal(), start, plans, s, t, was, of, kept.1, kept.0, made.cols.kept().0);
         }
-        proof_decl! {
-            let ghost read = of.map_values(|one: Moves| read_as(one));
-            let ghost statement = branched(query, cols, Seq::new(of.len(), |b: int| always()), read, true);
-        }
         *flow = made;
         proof! {
+            let statement = statement_of(query, cols, of);
             flow.said@ = behind(was, statement);
             lemma_behind_closed(was, statement);
-            assert forall|b: int| 0 <= b < branches@.len() implies all_per_event(#[trigger] branches@[b])
-                && pipeline_reads(query, (depth - 1) as nat, cols, branches@[b], read[b]) by {
-                assert(read_ok(plans, query, cols, depth, branches@[b], reads@[b].from as int, reads@[b].test, reads@[b].tests@, reads@[b].says@));
-                let steps = branches@[b].steps@;
+            assert forall|b: int| 0 <= b < bodies@.len() implies {
+                &&& all_per_event(*#[trigger] bodies@[b])
+                &&& reads_chain(step_means(query, depth), cols, bodies@[b].steps@, of[b].tests + set_stages(of[b].to), cols)
+                &&& (of[b].tests + set_stages(of[b].to)).len() > 0
+            } by {
+                assert(read_ok(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]));
+                let steps = bodies@[b].steps@;
                 let from = reads@[b].from as int;
-                lemma_branch_reads(query, cols, depth, steps, from, reads@[b].tests@, reads@[b].says@, steps.len() - from);
+                lemma_branch_reads(query, cols, depth, steps, from, of[b].tests, steps.len() - from);
                 assert(steps.take(from + (steps.len() - from)) =~= steps);
                 assert(of[b].to.take(steps.len() - from) =~= of[b].to);
-                let stages = of[b].tests + set_stages(of[b].to);
-                assert(chain_tried(stages, cols));
-                assert(read[b] == piped(stages));
                 assert forall|m: int| 0 <= m < steps.len() implies per_event(#[trigger] steps[m]) by {
                     if m >= from {
-                        assert(assign_read(branches@[b].steps@[m], depth));
+                        assert(assign_read(bodies@[b].steps@[m], depth));
                     }
                 }
             }
-            assert(read.len() == branches@.len());
-            assert(Seq::new(read.len(), |b: int| always()) =~= Seq::new(of.len(), |b: int| always()));
-            assert(statement == branched(query, cols, Seq::new(read.len(), |b: int| always()), read, true));
-            assert(depth - 1 < DEPTH);
-            assert forall|b: int| 0 <= b < branches@.len() implies pipeline_reads(query, (depth - 1) as nat, cols, branches@[b], #[trigger] read[b]) by {
-                assert(all_per_event(branches@[b]));
+            assert(flow.may() == behind(old(flow).may(), statement));
+            assert(staged(*flow));
+            assert(flow.told(query, plans));
+        }
+        true
+    }
+
+    /// `match { }` of branches with a guard or none, filters and then assignments: a branch is
+    /// taken where its guard is met and its filters keep the event. Whether the statement is
+    /// one of it; where it is not, the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            !r ==> *final(flow) == *old(flow),
+            r ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|s: Stage|
+                    match_means(old(self).query@, old(flow).cols.layout(), *field, branches@, old(self).depth as nat, s, final(flow).cols.layout())
+                        && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    pub(super) fn match_chain(
+        &mut self,
+        field: &Arg,
+        branches: &[Matched],
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        if branches.is_empty()
+            || branches.len() > BRANCHES
+            || self.depth >= DEPTH / 4
+            || flow.cols.sorts_by("$case")
+        {
+            return false;
+        }
+        // No page says what a name in backticks inside a text is.
+        let Some(name) = text_written(field) else {
+            return false;
+        };
+        if is_ticked(name.as_str()) {
+            return false;
+        }
+        proof_decl! {
+            let ghost (plans, query, depth) = (self.plans(), self.query@, self.depth as nat);
+            let ghost cols = flow.cols.layout();
+            let ghost mut of: Seq<Moves> = Seq::empty();
+        }
+        proof! { assert(name_in(*field) == Some(name@)); }
+        let mut reads: Vec<Read> = Vec::with_capacity(branches.len());
+        let mut bodies: Vec<&Pipeline> = Vec::with_capacity(branches.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                crate::cql::steps::pending_holds(),
+                i <= branches@.len(),
+                reads@.len() == i,
+                bodies@.len() == i,
+                of.len() == i,
+                name_in(*field) == Some(name@),
+                self.plans() == plans,
+                plans == old(self).plans(),
+                self.query == old(self).query,
+                self.query@ == query,
+                self.depth == old(self).depth,
+                self.depth as nat == depth,
+                depth < DEPTH / 4,
+                flow.cols.layout() == cols,
+                *flow == *old(flow),
+                forall|k: int| 0 <= k < i ==> {
+                    &&& read_ok(plans, query, cols, depth + 1, branches@[k].body, (#[trigger] reads@[k]).from as int, reads@[k].test, of[k])
+                    &&& *bodies@[k] == branches@[k].body
+                    &&& guard_test(query, name@, *field, branches@[k].guard, branches@[k].at, depth) == Some(of[k].guard)
+                },
+            decreases branches@.len() - i,
+        ))]
+        while i < branches.len() {
+            let branch = &branches[i];
+            if !is_usual_branch(&branch.body) {
+                return false;
             }
-            assert(case_means(query, cols, branches@, (depth - 1) as nat, statement, flow.cols.layout()));
+            let Some(guard) =
+                self.usual_guard(&branch.guard, name.as_str(), field, &flow.cols, branch.at)
+            else {
+                return false;
+            };
+            self.depth += 1;
+            let read = self.filters_read(&branch.body, &flow.cols);
+            self.depth -= 1;
+            let Some(Read {
+                test,
+                from,
+                at: place,
+                #[cfg(verus_keep_ghost_body)]
+                tests,
+                #[cfg(verus_keep_ghost_body)]
+                says,
+            }) = read
+            else {
+                return false;
+            };
+            proof_decl! {
+                let ghost said = guard_test(query, name@, *field, branches@[i as int].guard, branches@[i as int].at, depth)->0;
+                let ghost kept = Arm { guard: everything(), test: says@, to: Seq::empty(), stages: tests@ };
+                let ghost moves = Moves {
+                    tests: tests@,
+                    guard: said,
+                    test: says@,
+                    to: sets_of(branches@[i as int].body.steps@, from as int, depth + 1),
+                };
+            }
+            proof! { assert(whole(kept) =~= says@); }
+            proof_with! { Ghost(cols), Ghost(said), Ghost(kept) }
+            let test = self.branch_test(guard, test, branch.at);
+            proof! {
+                assert(entered(moves) =~= whole(Arm { guard: said, ..kept }));
+                of = of.push(moves);
+            }
+            proof_with! { tests: Ghost(tests@), says: Ghost(says@) }
+            let one = Read {
+                test,
+                from,
+                at: place,
+            };
+            reads.push(one);
+            bodies.push(&branch.body);
+            i += 1;
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < reads@.len() implies read_ok(plans, query, cols, depth + 1, *bodies@[k], (#[trigger] reads@[k]).from as int, reads@[k].test, of[k]) by {
+                let from = reads@[k].from;
+                assert(*bodies@[k] == branches@[k].body);
+            }
+        }
+        self.depth += 1;
+        proof_with! { Ghost(of) }
+        let done = self.chosen_of(bodies.as_slice(), reads.as_slice(), flow, at);
+        self.depth -= 1;
+        if !done {
+            return false;
+        }
+        proof_decl! {
+            let ghost read = of.map_values(|one: Moves| read_as(one));
+            let ghost statement = statement_of(query, cols, of);
+        }
+        proof! {
+            let guards = match_guards(query, cols, *field, branches@, depth);
+            assert(read.len() == branches@.len());
+            assert forall|k: int| 0 <= k < branches@.len() implies {
+                &&& all_per_event((#[trigger] branches@[k]).body)
+                &&& guard_test(query, name@, *field, branches@[k].guard, branches@[k].at, depth) is Some
+            } by {
+                let from = reads@[k].from;
+                assert(*bodies@[k] == branches@[k].body);
+            }
+            assert forall|k: int| 0 <= k < branches@.len() implies pipeline_reads(query, depth, cols, branches@[k].body, #[trigger] read[k]) by {
+                let from = reads@[k].from;
+                assert(*bodies@[k] == branches@[k].body);
+                let stages = of[k].tests + set_stages(of[k].to);
+                assert(chain_tried(stages, cols));
+                assert(read[k] == piped(stages));
+            }
+            assert(of.map_values(|one: Moves| guarding(query, cols, one.guard)) =~= guards) by {
+                assert forall|k: int| 0 <= k < of.len() implies guarding(query, cols, (#[trigger] of[k]).guard) == guards[k] by {
+                    let from = reads@[k].from;
+                    assert(*bodies@[k] == branches@[k].body);
+                }
+            }
+            assert(statement == branched(query, cols, guards, read, true));
+            assert(match_means(query, cols, *field, branches@, depth, statement, flow.cols.layout()));
         }
         true
     }

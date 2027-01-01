@@ -65,17 +65,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 mod checks;
 #[cfg(verus_keep_ghost)]
-pub(super) mod expanded;
+pub(in crate::kql) mod expanded;
 #[cfg(verus_keep_ghost)]
-pub(super) mod finds;
+pub(in crate::kql) mod finds;
 #[cfg(verus_keep_ghost)]
-pub(super) mod grouped;
+pub(in crate::kql) mod grouped;
 #[cfg(verus_keep_ghost)]
-pub(super) mod joined;
+pub(in crate::kql) mod joined;
 #[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod named;
 #[cfg(verus_keep_ghost)]
-pub(super) mod parsed;
+pub(in crate::kql) mod parsed;
 #[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod rows;
 #[cfg(verus_keep_ghost)]
@@ -1362,24 +1362,31 @@ pub(in crate::kql) open spec fn key_at(
     }
 }
 
-/// Whether `fates` are outcomes of the keys of a sort at each row, and `f` the
-/// rows in their order (or the first stop).
+/// The same of the row with a number.
+pub(in crate::kql) open spec fn keyed(q: Asked, t: Tabled, s: Stage, rows: Seq<Record>) -> spec_fn(
+    int,
+    int,
+    Fate<Value>,
+) -> bool
+    decreases s, 0nat, 1nat,
+{
+    |i: int, j: int, v: Fate<Value>| key_at(q, t, s, rows[i], j, v)
+}
+
+/// Whether `fates` are outcomes of the keys of a sort at each row, which `key` says, and `f`
+/// the rows in their order (or the first stop).
 pub(in crate::kql) open spec fn sorted_of(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
+    sorts: Seq<super::super::tree::Sort>,
+    key: spec_fn(int, int, Fate<Value>) -> bool,
     rows: Seq<Record>,
     fates: Seq<Seq<Fate<Value>>>,
     order: Seq<int>,
     f: Fate<Seq<Record>>,
-) -> bool
-    decreases s, 0nat, 1nat,
-{
-    let sorts = sorts_of(s);
+) -> bool {
     &&& fates.len() == rows.len()
     &&& forall|i: int|
         0 <= i < rows.len() ==> (#[trigger] fates[i]).len() == sorts.len() && forall|j: int|
-            0 <= j < sorts.len() ==> key_at(q, t, s, rows[i], j, #[trigger] fates[i][j])
+            0 <= j < sorts.len() ==> key(i, j, #[trigger] fates[i][j])
     &&& match first_stop(fates, rows.len()) {
         Some(stop) => f == Err::<Seq<Record>, Stop>(stop),
         None => {
@@ -1425,7 +1432,7 @@ pub(in crate::kql) open spec fn in_keys_order(q: Asked, before: Tabled, s: Stage
             |rows: Seq<Record>|
                 |f: Fate<Seq<Record>>|
                     exists|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
-                        sorted_of(q, before, s, rows, fates, order, f),
+                        sorted_of(sorts_of(s), keyed(q, before, s, rows), rows, fates, order, f),
         ),
     )
 }
@@ -1484,6 +1491,26 @@ pub(in crate::kql) open spec fn cell(t: Tabled, row: Record, name: Text) -> Valu
     }
 }
 
+/// Whether a row is one of `rows` with the columns `names` alone.
+pub(in crate::kql) open spec fn is_of_one(
+    t: Tabled,
+    rows: Seq<Record>,
+    names: Seq<Text>,
+    row: Record,
+) -> bool {
+    exists|j: int| 0 <= j < rows.len() && row == only_columns(t.stored, #[trigger] rows[j], names)
+}
+
+/// Whether some row of `out` is the same as a row in the columns `names`.
+pub(in crate::kql) open spec fn has_same(
+    t: Tabled,
+    out: Seq<Record>,
+    names: Seq<Text>,
+    row: Record,
+) -> bool {
+    exists|i: int| 0 <= i < out.len() && same_in(t, #[trigger] out[i], row, names)
+}
+
 /// Whether `out` has one row for each different value of the columns `names`
 /// among `rows`, each with those columns alone.
 pub(in crate::kql) open spec fn distinct_of(
@@ -1492,16 +1519,8 @@ pub(in crate::kql) open spec fn distinct_of(
     names: Seq<Text>,
     out: Seq<Record>,
 ) -> bool {
-    &&& forall|i: int|
-        0 <= i < out.len() ==> exists|j: int|
-            0 <= j < rows.len() && #[trigger] out[i] == only_columns(
-                t.stored,
-                #[trigger] rows[j],
-                names,
-            )
-    &&& forall|j: int|
-        0 <= j < rows.len() ==> exists|i: int|
-            0 <= i < out.len() && same_in(t, #[trigger] out[i], #[trigger] rows[j], names)
+    &&& forall|i: int| 0 <= i < out.len() ==> is_of_one(t, rows, names, #[trigger] out[i])
+    &&& forall|j: int| 0 <= j < rows.len() ==> has_same(t, out, names, #[trigger] rows[j])
     &&& forall|i: int, k: int|
         0 <= i < k < out.len() ==> !same_in(t, #[trigger] out[i], #[trigger] out[k], names)
 }
@@ -1575,6 +1594,9 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
     decreases s, 4nat, 0nat,
 {
     match s.is {
+        // The stages that read the most come first: a proof reads down to the one it is about.
+        Does::Distinct(..) => distinct(q, before, s),
+        Does::Summarize(..) => grouped::summarized(q, before, s),
         Does::Where(Some(e)) => with_rows(before, then(before.may, where_rows(q, before, e))),
         // Kusto refuses `where` without a condition.
         Does::Where(None) => refused_table(before),
@@ -1587,7 +1609,6 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Reorder => before,
         Does::Rename(pairs) => renamed(before, pairs@),
         Does::Count(name) => counted(before, name@),
-        Does::Distinct(..) => distinct(q, before, s),
         Does::Take(word, n) => match count_of(after(q, before), n) {
             Some(n) => if word@ == "sample"@ {
                 sampled(before, n)
@@ -1617,7 +1638,6 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
             None => before,
         },
         Does::Union(_) => joined::union_stage(q, before, s),
-        Does::Summarize(..) => grouped::summarized(q, before, s),
         Does::Join(_) => joined::joined(q, before, s),
         Does::Expand(_) => expanded::expanded(q, before, s),
         Does::Apply(..) => expanded::applied(q, before, s),

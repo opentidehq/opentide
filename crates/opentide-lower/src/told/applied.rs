@@ -877,6 +877,19 @@ pub proof fn lemma_staying_less(r: Record, keep: means::Naming, drop: means::Nam
     }
 }
 
+/// With no `keep` and no patterns, a row is without the columns that `drop` names.
+pub proof fn lemma_staying_dropped(r: Record, drop: means::Naming)
+    requires
+        drop.like.len() == 0,
+    ensures
+        staying(r, None, drop) == less(r, |name: Text| drop.names.contains(name)),
+{
+    lemma_staying_is(r, None, drop);
+    let gone = |name: Text| drop.names.contains(name);
+    let left = |c: (Text, Value)| !gone(c.0);
+    assert(stays(None, drop) =~= left);
+}
+
 /// Whether a column stays under `keep` and `drop`.
 spec fn stays(keep: Option<means::Naming>, drop: means::Naming) -> spec_fn((Text, Value)) -> bool {
     |c: (Text, Value)|
