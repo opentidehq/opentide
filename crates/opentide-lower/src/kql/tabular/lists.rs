@@ -5,19 +5,24 @@
 
 use vstd::prelude::*;
 
+use super::cut::count_written;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 use crate::esql::value::stored;
-use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Constant, Op, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::kql::cast::{
     are_casts, casts, lemma_cast_row, lemma_cast_text, lemma_no_cast_more, lemma_one_cast_more,
 };
 use crate::kql::convert::converted;
 #[cfg(verus_keep_ghost)]
+use crate::kql::cut::keeps_so_many;
+#[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
+#[cfg(verus_keep_ghost)]
+use crate::kql::limited::asks_before;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
@@ -25,17 +30,20 @@ use crate::kql::meaning::{loose, values::type_name};
 use crate::kql::rows::{given, made};
 #[cfg(verus_keep_ghost)]
 use crate::kql::spread::{
-    are_lists, are_pairs, index_of, is_list, is_spread, list_of as meant_list, makes, members,
-    name_of, some_lists, spread_columns, spreads,
+    are_lists, are_pairs, index_of, is_filter, is_list, is_planned, is_spread, is_spread_plan,
+    lemma_lists_alone, list_of as meant_list, makes, members, name_of, some_lists, spread_columns,
+    spreads, spreads_all, text_of, with_number,
 };
 use crate::kql::tree::{Expand, Expr, Gives, Item, Says, Stands};
 use crate::kql::types::{Table, Type};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{each_two, is_node};
+#[cfg(verus_keep_ghost)]
+use crate::made::{compares, each};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::profile::RowsSay;
-use crate::words::{DropKeep, Maps};
+use crate::words::{DropKeep, Maps, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 
@@ -88,7 +96,14 @@ fn column_by_name(of: &Expr) -> Option<&String> {
         r matches Some(pairs) ==> are_pairs(pairs@, *of),
 )]
 pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
-    if of.copied || of.as_arrays || of.limit.is_some() || of.lists.is_empty() {
+    if of.copied || of.as_arrays || of.lists.is_empty() {
+        return None;
+    }
+    let is_counted = match &of.limit {
+        Some(n) => count_written(n).is_some(),
+        None => true,
+    };
+    if !is_counted {
         return None;
     }
     let mut pairs: Vec<(String, String)> = Vec::new();
@@ -245,12 +260,107 @@ pub(super) fn casts_of(
     then
 }
 
-/// A row for each element of these columns, and the number of each where the stage has a column
-/// for it. Lists beside each other are read in step. A list of nothing gives no row, and a
-/// column that is not there one. Then each element that is asked as a type is made that.
+/// The node of the stage: a row for each element of these columns, no more of a row than the
+/// stage takes, and then each element that is asked as a type made that.
 #[verus_spec(r =>
     requires
         are_pairs(pairs@, *of),
+        of.limit is Some ==> keeps_so_many(of.limit) && place is Some,
+    ensures
+        forall|x: Expand, rows: RowsSay| x.lists == of.lists && index_of(x) == text_of(place)
+            && x.limit == of.limit && are_casts(then@, *of, rows, of.lists@.len())
+            ==> #[trigger] is_planned(plan.formal(), r.formal(), x, rows),
+)]
+fn planned(
+    plan: Plan,
+    of: &Expand,
+    pairs: Vec<(String, String)>,
+    place: Option<&String>,
+    then: Vec<(String, Term)>,
+) -> Plan {
+    proof_decl! { let ghost (listed, from, casts, index) = (pairs@, plan.formal(), then@, text_of(place)); }
+    let plan = match place {
+        Some(index) => {
+            plan.expand_numbered(pairs, index, DropKeep::Keep, DropKeep::Drop, Maps::Entries)
+        }
+        None => plan.expand(pairs, DropKeep::Keep, DropKeep::Drop, Maps::Entries),
+    };
+    proof_decl! { let ghost all = plan.formal(); }
+    proof! {
+        let those = members(from, listed, index);
+        match place {
+            Some(index) => {
+                assert(those =~= seq![("input"@, from), ("columns"@, each_two(listed)), ("index"@, formal::Json::Str(index@)), ("missing"@, DropKeep::Keep.formal()), ("empty"@, DropKeep::Drop.formal()), ("maps"@, Maps::Entries.formal())]);
+            }
+            None => {
+                assert(those =~= seq![("input"@, from), ("columns"@, each_two(listed)), ("missing"@, DropKeep::Keep.formal()), ("empty"@, DropKeep::Drop.formal()), ("maps"@, Maps::Entries.formal())]);
+            }
+        }
+        assert(is_node(all, "expand"@, those));
+    }
+    let most = match &of.limit {
+        Some(n) => count_written(n),
+        None => None,
+    };
+    let plan = match (most, place) {
+        (Some(most), Some(index)) => {
+            let under = before(index, most);
+            proof_decl! { let ghost test = under; }
+            let plan = plan.filter(under);
+            proof! { assert(is_filter(plan.formal(), all, test)); }
+            plan
+        }
+        _ => plan,
+    };
+    proof_decl! { let ghost mid = plan.formal(); }
+    let plan = if then.is_empty() {
+        plan
+    } else {
+        plan.map(then)
+    };
+    proof! {
+        assert forall|x: Expand, rows: RowsSay| x.lists == of.lists && index_of(x) == index
+            && x.limit == of.limit && are_casts(casts, *of, rows, of.lists@.len())
+            implies #[trigger] is_planned(from, plan.formal(), x, rows) by {
+            assert(spreads_all(from, mid, listed, x));
+            lemma_lists_alone(*of, x, listed, casts, rows);
+            assert(spreads(from, plan.formal(), listed, casts, x));
+        }
+    }
+    plan
+}
+
+/// Whether the number of an element is under a limit. A row that no list gave an element has the
+/// number 0, so it stays unless the limit is 0.
+#[verus_spec(r =>
+    ensures
+        asks_before(r, index@, most as i64),
+)]
+fn before(index: &str, most: u32) -> Predicate {
+    let (number, limit) = (
+        Term::field(index, None),
+        Term::constant(Constant::Int(i64::from(most))),
+    );
+    proof_decl! { let ghost (x, c) = (number, limit); }
+    let all = vec![limit];
+    proof! { assert(all@ =~= seq![c]); }
+    let r = Predicate::test(number, Op::Lt, all, Truth::True);
+    proof! {
+        assert(compares(r.formal(), x.formal(), Op::Lt, each(seq![c]), Truth::True.formal()));
+    }
+    r
+}
+
+/// A row for each element of these columns, and the number of each where the stage has a column
+/// for it. Lists beside each other are read in step. A list of nothing gives no row, and a
+/// column that is not there one. Then each element that is asked as a type is made that.
+///
+/// A limit asks for the number of each element too. Where the stage has no column for it, it
+/// stands in one of its own for that long.
+#[verus_spec(r =>
+    requires
+        are_pairs(pairs@, *of),
+        of.limit is Some ==> keeps_so_many(of.limit),
     ensures
         forall|rows: RowsSay| table.copies.keeps_none() && table.order@.len() == 0
             && #[trigger] are_casts(then@, *of, rows, of.lists@.len()) ==> is_spread(table, r, *of, rows),
@@ -261,7 +371,7 @@ pub(super) fn spread(
     pairs: Vec<(String, String)>,
     then: Vec<(String, Term)>,
 ) -> Table {
-    proof_decl! { let ghost was = table; }
+    proof_decl! { let ghost (was, casts) = (table, then@); }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -281,35 +391,26 @@ pub(super) fn spread(
         table.set(&pairs[i].1, ty);
         i += 1;
     }
-    proof_decl! { let ghost (listed, from) = (pairs@, table.plan.formal()); }
-    let plan = match &of.index {
-        Some(index) => {
-            table.set(index, Type::Long);
-            table
-                .plan
-                .expand_numbered(pairs, index, DropKeep::Keep, DropKeep::Drop, Maps::Entries)
-        }
-        None => table
-            .plan
-            .expand(pairs, DropKeep::Keep, DropKeep::Drop, Maps::Entries),
-    };
-    proof! {
-        let all = members(from, listed, index_of(*of));
-        match &of.index {
-            Some(index) => {
-                assert(all =~= seq![("input"@, from), ("columns"@, each_two(listed)), ("index"@, formal::Json::Str(index@)), ("missing"@, DropKeep::Keep.formal()), ("empty"@, DropKeep::Drop.formal()), ("maps"@, Maps::Entries.formal())]);
-            }
-            None => {
-                assert(all =~= seq![("input"@, from), ("columns"@, each_two(listed)), ("missing"@, DropKeep::Keep.formal()), ("empty"@, DropKeep::Drop.formal()), ("maps"@, Maps::Entries.formal())]);
-            }
-        }
-        assert(is_node(plan.formal(), "expand"@, all));
+    if let Some(index) = &of.index {
+        table.set(index, Type::Long);
     }
-    let plan = if then.is_empty() {
+    let plan = if of.limit.is_some() && of.index.is_none() {
+        let hidden = "index::1".to_owned();
+        proof_decl! { let ghost (h, from) = (hidden, table.plan.formal()); }
+        let plan = planned(table.plan, of, pairs, Some(&hidden), then);
+        proof_decl! { let ghost all = plan.formal(); }
+        let gone = vec![hidden];
+        proof! { assert(gone@ =~= seq![h]); }
+        let plan = plan.without(gone);
+        proof! {
+            assert forall|rows: RowsSay| #[trigger] are_casts(casts, *of, rows, of.lists@.len())
+                implies is_spread_plan(from, plan.formal(), *of, rows) by {
+                assert(is_planned(from, all, with_number(*of, h), rows));
+            }
+        }
         plan
     } else {
-        plan.map(then)
+        planned(table.plan, of, pairs, of.index.as_ref(), then)
     };
-    proof! { assert(spreads(from, plan.formal(), listed, then@, *of)); }
     Table { plan, ..table }
 }

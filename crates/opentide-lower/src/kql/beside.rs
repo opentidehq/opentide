@@ -343,7 +343,7 @@ pub(in crate::kql) open spec fn cell(row: Record, name: Text) -> (bool, Value) {
 }
 
 /// A row with a column set.
-proof fn lemma_with_cell(row: Record, name: Text, v: Value, c: Text)
+pub(in crate::kql) proof fn lemma_with_cell(row: Record, name: Text, v: Value, c: Text)
     ensures
         cell(with(row, name, v), c) == if c == name {
             (true, v)

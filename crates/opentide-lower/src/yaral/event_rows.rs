@@ -481,6 +481,7 @@ pub(super) open spec fn opening_of(of: Typing, list: Seq<Step>) -> Opening {
         missing: DropKeep::Keep,
         empty: DropKeep::Keep,
         maps: Maps::One,
+        most: None,
     }
 }
 

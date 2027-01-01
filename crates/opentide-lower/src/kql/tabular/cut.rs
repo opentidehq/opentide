@@ -29,7 +29,7 @@ use crate::words::{BoxRows, OnEmpty};
         r is None ==> !keeps_so_many(Some(*of)),
     decreases *of,
 )]
-fn count_written(of: &Expr) -> Option<u32> {
+pub(super) fn count_written(of: &Expr) -> Option<u32> {
     match &of.says {
         Says::Literal(literal) => match &literal.value {
             Some((Constant::Int(n), _)) => u32::try_from(*n).ok(),
