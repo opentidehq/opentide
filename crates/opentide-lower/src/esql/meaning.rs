@@ -23,7 +23,8 @@
 //!   too (`MulDivSimplifier`), where the last digit differs: `d * 3 == 1` is
 //!   `d == 1.0 / 3` to the engine, which `d` = 0.33333333333333337 does not meet.
 //! - `x IS NULL AND …`, where it puts null for `x` in the other parts
-//!   (`PropagateNullable.java`): under a `NOT`.
+//!   (`PropagateNullable.java`): under a `NOT`. Where one part compares a column `x`, the
+//!   reader writes that null.
 //! - Contradictions it finds between operands that are not columns
 //!   (`PropagateEquals.java`, `CombineBinaryComparisons.java`): for a null.
 //! - A null argument that makes a whole call null before a row is read, inside a
@@ -138,20 +139,16 @@
 //! - `+`, `-`, `*` and `/` of a `double` and a whole number past 2^53, which the
 //!   engine makes a `double` first: `-9007199254740992.0 - l` of `l` =
 //!   -9007199254740993 is 0.0, and here 1.0.
-//! - Beside a boolean column that holds a list ([`folded`]): parentheses on the right of a
-//!   chain are not read, so `n == 1 OR (b OR s == "x")` is worked out from the left;
-//!   `BooleanSimplification.java` makes `(b AND n == 1) OR n == 1` and `(b OR n == 1) AND n
-//!   == 1` `n == 1`, and this file works them out as written; as a value `b OR b` and `b OR
-//!   false` are `b`, the list, and here null; `NOT (n == 1 AND n == 2)` beside it in an `EVAL`
-//!   is not seen to be a constant ([`simplified`]); and in the `WHERE` of an aggregate that the
-//!   engine makes the query's (the only one of a `STATS` without `BY`) a null of an `OR` is
-//!   dropped, as in any `WHERE`, and here is not: where the column holds a list.
-//! - `NOT` over a null in the `WHERE` of an aggregate, where every aggregate of the `STATS`
-//!   has the same one and there is no `BY`: the engine makes it the query's `WHERE` and
-//!   pushes the `NOT` down: a different count (#6051).
-//! - Two tests of one column that exclude each other, one of them under a `NOT` or beside a
-//!   constant: the engine writes `false` for the `AND`, and `NOT` of it keeps every row
-//!   (`NOT (n == 1 AND NOT n != 2)`): for a null or a list (#6053).
+//! - Beside a boolean column that holds a list ([`folded`]), what the engine drops, takes
+//!   together and puts in another order before it reads a row (`BooleanSimplification.java`,
+//!   `PropagateEquals.java`, `CombineBinaryComparisons.java`, `CombineDisjunctions.java`) the
+//!   reader writes into the plain tree (`sides.rs` of `opentide-esql`). Of 2,700 random `AND`
+//!   and `OR` 4 differ from 9.5.6: a part that is absorbed only once two others are one test,
+//!   as in `n == 1 AND (b OR NOT n != 1 OR NOT n != 2)`, two tests that exclude each other
+//!   beside it, and a constant that is not a literal (`1 == 1`): where the column holds a list.
+//! - An aggregate with a `WHERE` that a later `KEEP` or `DROP` takes away: the engine does not
+//!   compute it, so where each other one has one condition, that is the query's `WHERE`, and
+//!   here it is the aggregate's ([`super::stages::reads_only`]): for a null in an `OR`.
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.

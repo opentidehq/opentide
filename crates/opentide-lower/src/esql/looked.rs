@@ -357,6 +357,7 @@ fn both(on: &[String], read: &[String]) -> Vec<String> {
 }
 
 /// Each name as a module has it.
+// unproved(pending #5242)
 #[verus_spec]
 fn all_stored(names: &[String]) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();

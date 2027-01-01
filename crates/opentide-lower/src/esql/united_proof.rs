@@ -13,7 +13,7 @@ use opentide_semantics::env::{Scope, Table, Tuple};
 use opentide_semantics::json::Json;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Text, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, own, value_at};
 use vstd::prelude::*;
 
 use super::columns_proof::{apart, known_to, no_other, row_stands, stands_for, tidy, tidy_row};
@@ -21,7 +21,10 @@ use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, stored};
 use super::sorted_proof::sort_column;
 use super::staged::{How, gives, gives_so, is_read, singles};
-use super::stages::{Flow, all_rows, asked, union_columns};
+use super::stages::{
+    Flow, all_rows, asked, elsewhere, emptied, from_union, nulled, nulled_columns, part_type,
+    rearranged, two_types, union_columns,
+};
 use super::value::doubled;
 use crate::form::{Plan, Value as _};
 use crate::made::nodes::{is_node, lemma_union_says};
@@ -107,6 +110,61 @@ pub(super) proof fn lemma_union_alike(cols: Seq<Columns>)
             assert(alike_at(u, first, name));
         }
     }
+}
+
+/// A filter that everything passes changes nothing.
+proof fn lemma_all_stay(of: Record, stays: spec_fn((Text, Value)) -> bool)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> stays(#[trigger] of[i]),
+    ensures
+        of.filter(stays) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let before = of.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies stays(#[trigger] before[i]) by {
+            assert(before[i] == of[i]);
+        }
+        lemma_all_stay(before, stays);
+        assert(before.push(of.last()) =~= of);
+    }
+}
+
+/// Parts that know a column alike give it one type, so a union of them has the rows of each
+/// as they are: that is what [`from_union`] says of them.
+pub(super) proof fn lemma_one_type(parts: Seq<Flow>, rows: Table)
+    requires
+        of_one_shape(parts.map_values(|p: Flow| p.cols)),
+        rearranged(all_rows(parts), rows),
+    ensures
+        ({
+            let cols = union_columns(parts.map_values(|p: Flow| p.cols));
+            from_union(parts, Flow { cols, rows, series: false })
+        }),
+{
+    let cols = parts.map_values(|p: Flow| p.cols);
+    let names = Set::<Text>::empty();
+    assert forall|name: Text| !(#[trigger] two_types(cols, name)) by {
+        assert forall|i: int| 0 <= i < cols.len() implies part_type(#[trigger] cols[i], name)
+            == part_type(cols[0], name) by {
+            assert(alike(cols[i], cols[0]));
+            assert(named_type(cols[i], name) == named_type(cols[0], name));
+        }
+    }
+    assert(nulled(cols, names));
+    let u = union_columns(cols);
+    assert(nulled_columns(u, names).known =~= u.known);
+    assert(nulled_columns(u, names) == u);
+    let same = parts.map_values(|p: Flow| emptied(p, names));
+    assert forall|i: int| 0 <= i < parts.len() implies #[trigger] same[i] == parts[i] by {
+        let rows = emptied(parts[i], names).rows;
+        assert forall|k: int| 0 <= k < rows.len() implies #[trigger] rows[k] == parts[i].rows[k] by {
+            lemma_all_stay(parts[i].rows[k].row, elsewhere(parts[i].cols, names));
+        }
+        assert(rows =~= parts[i].rows);
+    }
+    assert(same =~= parts);
 }
 
 /// A row that is tidy to a part, and whose columns hold what the part says, is so to one

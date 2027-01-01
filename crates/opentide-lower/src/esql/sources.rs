@@ -341,7 +341,7 @@ impl Lower<'_> {
             n += 1;
         }
         proof_decl! { let ghost all = inputs@; }
-        let r = self.united(inputs);
+        let r = self.united(inputs, false);
         proof! {
             if is_mine {
                 lemma_is_several(first, *of, runs, all, *self, r.formal());
@@ -623,6 +623,6 @@ impl Lower<'_> {
             branches.push((made, after));
         }
         self.carried.clear();
-        self.united(branches)
+        self.united(branches, true)
     }
 }

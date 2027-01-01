@@ -1461,6 +1461,200 @@ fn the_reader_says_what_the_text_says() {
     }
 }
 
+/// The names of the steps of a pipeline, each `SORT` and `LIMIT` with what it says.
+fn step_names(of: &crate::reading::Pipeline) -> String {
+    use crate::reading::{Does, Says};
+
+    let name = |does: &Does| match does {
+        Does::From(_) => "from".to_owned(),
+        Does::Limit(count, by) => match &count.says {
+            Says::Number(count) => format!("limit {count} by {}", by.len()),
+            _ => "limit".to_owned(),
+        },
+        Does::Sort(keys) => {
+            let keys = keys.iter().map(|key| match &key.by.says {
+                Says::Name(Some(name)) => {
+                    format!("{name} {} {:?}", key.is_descending, key.nulls_first)
+                }
+                _ => "?".to_owned(),
+            });
+            format!("sort {}", keys.collect::<Vec<_>>().join(", "))
+        }
+        _ => "other".to_owned(),
+    };
+    let steps: Vec<String> = of.steps.iter().map(|s| name(&s.does)).collect();
+    steps.join(" | ")
+}
+
+/// Elasticsearch sorts a `TS` by its time before the first `LIMIT`, where nothing else
+/// orders the query and `@timestamp` is still the events' own.
+#[test]
+fn a_series_is_sorted_by_its_time_before_its_first_limit() {
+    use crate::reading::read;
+
+    const NEWEST: &str = "sort @timestamp true Some(false)";
+    let steps = |source: &str| {
+        let query = read(source).expect("it parses").expect("a query");
+        step_names(&query.main)
+    };
+    for (source, expected) in [
+        ("TS m", format!("from | {NEWEST}")),
+        ("TS m | LIMIT 2", format!("from | {NEWEST} | limit 2 by 0")),
+        (
+            "TS m | WHERE g > 1 | LIMIT 2 | LIMIT 1",
+            format!("from | other | {NEWEST} | limit 2 by 0 | limit 1 by 0"),
+        ),
+        (
+            "TS m | LIMIT 2 BY h | LIMIT 1",
+            format!("from | limit 2 by 1 | {NEWEST} | limit 1 by 0"),
+        ),
+    ] {
+        assert_eq!(steps(source), expected, "{source}");
+    }
+    for keeps in [
+        "EVAL k = g, g + 1",
+        "KEEP h, @timestamp",
+        "DROP h, g",
+        "RENAME h AS host",
+        "MV_EXPAND h",
+        "GROK h \"%{WORD:w}\"",
+        "DISSECT h \"%{a}-%{b}\"",
+    ] {
+        let source = format!("TS m | {keeps} | LIMIT 2");
+        let expected = format!("from | other | {NEWEST} | limit 2 by 0");
+        assert_eq!(steps(&source), expected, "{source}");
+    }
+    for loses in [
+        "EVAL @timestamp = NOW()",
+        "EVAL ?a = 1",
+        "KEEP h",
+        "KEEP @*",
+        "DROP @timestamp",
+        "DROP @*",
+        "DROP h, *stamp",
+        "RENAME @timestamp AS t",
+        "RENAME h AS @timestamp",
+        "MV_EXPAND @timestamp",
+        "GROK h \"%{WORD:@timestamp}\"",
+        "DISSECT h \"%{@timestamp}\"",
+        "DISSECT h \"%{*a} %{&a}\"",
+        "LOOKUP JOIN look ON h",
+    ] {
+        let source = format!("TS m | {loses} | LIMIT 2");
+        assert_eq!(steps(&source), "from | other | limit 2 by 0", "{source}");
+    }
+    for (source, expected) in [
+        ("FROM m | LIMIT 2", "from | limit 2 by 0"),
+        (
+            "TS m | SORT g | LIMIT 2",
+            "from | sort g false None | limit 2 by 0",
+        ),
+        (
+            "TS m | LIMIT 2 | SORT g",
+            "from | limit 2 by 0 | sort g false None",
+        ),
+        (
+            "TS m | STATS c = COUNT(*) | LIMIT 2",
+            "from | other | limit 2 by 0",
+        ),
+        (
+            "TS m | INLINE STATS c = COUNT(*) | LIMIT 2",
+            "from | other | limit 2 by 0",
+        ),
+    ] {
+        assert_eq!(steps(source), expected, "{source}");
+    }
+}
+
+/// Elasticsearch keeps 10,000 rows of a subquery that sorts and has no `LIMIT` after that,
+/// where the `FROM` has another part.
+#[test]
+fn a_subquery_that_sorts_without_a_limit_has_one_in_a_union() {
+    use crate::reading::{Does, read};
+
+    let parts = |source: &str| {
+        let query = read(source).expect("it parses").expect("a query");
+        match &query.main.steps[0].does {
+            Does::From(source) => source.subqueries.iter().map(step_names).collect::<Vec<_>>(),
+            _ => panic!("a FROM"),
+        }
+    };
+    const SORTED: &str = "from | sort k false None";
+    for (source, expected) in [
+        (
+            "FROM a, (FROM b | SORT k)",
+            vec![format!("{SORTED} | limit 10000 by 0")],
+        ),
+        (
+            "FROM a, (FROM b | SORT k | WHERE k > 1)",
+            vec![format!("{SORTED} | other | limit 10000 by 0")],
+        ),
+        (
+            "FROM (FROM a | LIMIT 5 | SORT k), (FROM b | SORT k | LIMIT 5)",
+            vec![
+                "from | limit 5 by 0 | sort k false None | limit 10000 by 0".to_owned(),
+                format!("{SORTED} | limit 5 by 0"),
+            ],
+        ),
+        (
+            "FROM a, (FROM b | SORT k | LIMIT 5 BY h)",
+            vec![format!("{SORTED} | limit 5 by 1 | limit 10000 by 0")],
+        ),
+        (
+            "FROM a, (FROM b | WHERE k > 1)",
+            vec!["from | other".to_owned()],
+        ),
+        ("FROM (FROM b | SORT k)", vec![SORTED.to_owned()]),
+    ] {
+        assert_eq!(parts(source), expected, "{source}");
+    }
+}
+
+/// Elasticsearch takes the condition of each aggregate for a `WHERE` of the query where all
+/// have the same one and nothing groups them.
+#[test]
+fn one_condition_of_every_aggregate_is_a_filter() {
+    use crate::reading::{Does, read};
+
+    let filters = |stats: &str| {
+        let source = format!("FROM i | {stats}");
+        let query = read(&source).expect("it parses").expect("a query");
+        match &query.main.steps[1].does {
+            Does::Stats(stats) => stats.gives.iter().map(|f| f.is_filter).collect::<Vec<_>>(),
+            _ => panic!("a STATS"),
+        }
+    };
+    for (stats, expected) in [
+        ("STATS c = COUNT(*) WHERE a == 1", vec![true]),
+        ("INLINE STATS c = COUNT(*) WHERE a == 1", vec![true]),
+        (
+            "STATS c = COUNT(*) WHERE NOT (a==1), SUM(b) where not ( a == /* one */ 1 )",
+            vec![true, true],
+        ),
+        (
+            "STATS c = COUNT(*), c = SUM(b) WHERE a == 1",
+            vec![true, true],
+        ),
+        ("STATS c = COUNT(*)", vec![false]),
+        ("STATS c = COUNT(*) WHERE a == 1 BY k", vec![false]),
+        (
+            "STATS c = COUNT(*) WHERE a == 1, d = SUM(b)",
+            vec![false, false],
+        ),
+        (
+            "STATS c = COUNT(*) WHERE a == 1, d = SUM(b) WHERE a == 2",
+            vec![false, false],
+        ),
+        (
+            "STATS c = COUNT(*) WHERE a == \"x\", d = SUM(b) WHERE a == \"X\"",
+            vec![false, false],
+        ),
+        ("STATS c = COUNT(*) + 1 WHERE a == 1", vec![false]),
+    ] {
+        assert_eq!(filters(stats), expected, "{stats}");
+    }
+}
+
 /// A part of a pattern with a backquoted name in it is the name those pieces spell; a part
 /// without one is as the query writes it, a space in a `HIGHLIGHT` pattern too.
 #[test]

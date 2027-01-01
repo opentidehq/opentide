@@ -80,9 +80,11 @@ impl Lower<'_> {
                 break;
             };
             let filter = asked.only;
-            let only = asked
-                .only
-                .map(|only| self.condition_of_rows(only, Stands::default()));
+            let stands = Stands {
+                choosing: field.is_filter,
+                ..Stands::default()
+            };
+            let only = asked.only.map(|only| self.condition_of_rows(only, stands));
             let kept = only.as_ref().map(Predicate::again);
             if let Some(aggs) = &mut self.aggs {
                 aggs.only = only;

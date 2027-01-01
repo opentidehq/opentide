@@ -13,12 +13,12 @@ use crate::session::Session;
 
 /// Tells the session of every connective and every stage of a query.
 // unproved(library): it walks the parser's `rowan` tree, which Verus cannot read
-pub fn told(s: &mut Session<'_>, source: &str) {
+pub fn told(s: &mut Session<'_>, source: &str, simplified: &[ByteSpan]) {
     let root = syntax_tree(source);
     let Some(query) = root.children().find(|n| n.kind() == K::QUERY) else {
         return;
     };
-    connectives(s, &query);
+    connectives(s, &query, simplified);
     for node in query.descendants() {
         if is_command(&node) && !wraps(&node) {
             s.stage(at(&node));
@@ -75,10 +75,16 @@ fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
     out
 }
 
-/// Tells the session of every connective in a tree.
+/// Tells the session of every connective in a tree, but for those in a part that the reader
+/// simplified as Elasticsearch does ([`opentide_esql::reading::Query::simplified`]).
 // unproved(library): it walks a `rowan` tree
-fn connectives(s: &mut Session<'_>, root: &SyntaxNode) {
+fn connectives(s: &mut Session<'_>, root: &SyntaxNode, simplified: &[ByteSpan]) {
     for node in root.descendants() {
+        let here = at(&node);
+        let is_in = |part: &ByteSpan| part.start <= here.start && here.end <= part.end;
+        if simplified.iter().any(is_in) {
+            continue;
+        }
         let what = match node.kind() {
             K::AND_EXPRESSION => Connective::All,
             K::OR_EXPRESSION => Connective::Any,
@@ -137,7 +143,7 @@ mod tests {
     /// it is at.
     fn told_of(query: &str) -> (Vec<String>, Vec<String>) {
         let mut s = Session::new(super::super::profile(), query);
-        told(&mut s, query);
+        told(&mut s, query, &[]);
         let text = |at: (usize, usize)| query.get(at.0..at.1).unwrap_or_default().to_owned();
         let outline = s.outline();
         let stages = outline.stages.iter().map(|&at| text(at)).collect();

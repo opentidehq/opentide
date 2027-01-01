@@ -26,6 +26,7 @@ struct KeyOf {
 
 impl Lower<'_> {
     /// `INLINE STATS`, of the fields that nothing shadows.
+    // unproved(pending #5242)
     pub(in crate::esql) fn inline_stats(
         &mut self,
         plan: Plan,
@@ -47,6 +48,7 @@ impl Lower<'_> {
     }
 
     /// The keys, each read on the rows as they come.
+    // unproved(pending #5242)
     fn inline_keys(&mut self, by: &[Field]) -> Option<Vec<KeyOf>> {
         let mut keys = Vec::new();
         for field in by {
@@ -65,6 +67,7 @@ impl Lower<'_> {
     }
 
     /// An `INLINE STATS` of which a key may be a list.
+    // unproved(pending #5242)
     fn inline_lists(
         &mut self,
         plan: Plan,
@@ -107,6 +110,7 @@ impl Lower<'_> {
     }
 
     /// The names of some fields.
+    // unproved(pending #5242)
     fn names_of(&self, of: &[Field]) -> Option<Vec<String>> {
         let mut names = Vec::new();
         for field in of {
@@ -117,6 +121,7 @@ impl Lower<'_> {
 }
 
 /// The same columns.
+// unproved(pending #5242)
 fn same_env(of: &Env) -> Env {
     let mut columns = Vec::new();
     for (name, column) in &of.columns.0 {
@@ -142,11 +147,13 @@ fn once_name(what: &str, n: usize) -> String {
 }
 
 /// The names of the module for some columns.
+// unproved(pending #5242)
 fn all_stored(names: &[String]) -> Vec<String> {
     names.iter().map(|name| stored(name)).collect()
 }
 
 /// The keys that are no columns of the rows yet; none where each is.
+// unproved(pending #5242)
 fn keys_set(keys: &[KeyOf]) -> Option<Vec<(String, Term)>> {
     let mut set = Vec::new();
     for key in keys {
@@ -158,6 +165,7 @@ fn keys_set(keys: &[KeyOf]) -> Option<Vec<(String, Term)>> {
 }
 
 /// What the plan of the groups is asked with: the keys of a row.
+// unproved(pending #5242)
 fn params(keys: &[KeyOf]) -> Vec<(String, Term)> {
     let all = keys.iter();
     all.map(|key| (stored(&key.name), Term::field(&stored(&key.name), None)))
@@ -166,6 +174,7 @@ fn params(keys: &[KeyOf]) -> Vec<(String, Term)> {
 
 /// Whether a group is one of the row: each of its keys is among the row's, and a null is one
 /// like another.
+// unproved(pending #5242)
 fn meets(keys: &[KeyOf]) -> Vec<Predicate> {
     let mut all = Vec::new();
     for key in keys {
@@ -182,6 +191,7 @@ fn meets(keys: &[KeyOf]) -> Vec<Predicate> {
 }
 
 /// What each of some columns has in the groups of a row, each value of a list.
+// unproved(pending #5242)
 fn gathered(names: &[String]) -> Vec<Aggregate> {
     let mut all = Vec::new();
     for name in names {

@@ -28,7 +28,7 @@ use super::united_proof::{alike, has, of_one_shape};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Plan, Term};
+use crate::form::{Constant, Plan, Term, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::made::each;
 #[cfg(verus_keep_ghost)]
@@ -44,6 +44,11 @@ pub(super) open spec fn cols_each(inputs: Seq<(Plan, Env)>) -> Seq<meaning::Colu
 /// The plan of each of some parts.
 pub(super) open spec fn plans_each(inputs: Seq<(Plan, Env)>) -> Seq<Plan> {
     inputs.map_values(|i: (Plan, Env)| i.0)
+}
+
+/// Whether the parts give each column one type, as far as the query says.
+spec fn all_one(types: Seq<Types>) -> bool {
+    forall|i: int| 0 <= i < types.len() ==> (#[trigger] types[i]) is One
 }
 
 /// Whether the columns of the first of some parts are so known.
@@ -188,10 +193,90 @@ proof fn lemma_pushed(before: Seq<String>, after: Seq<String>)
 
 } // verus!
 
+/// Whether the parts give a column of a name one type.
+#[verus_verify]
+enum Types {
+    /// As far as the query says, and a `FORK` of two types is refused.
+    One,
+    /// They don't, so the column is null.
+    Two,
+    /// One part says a type, and another has the field as its mapping says.
+    Open(Unknown),
+}
+
+/// What an index has under a name of these is never a field of its mapping.
+const METADATA: [&str; 10] = [
+    "_id",
+    "_index",
+    "_version",
+    "_source",
+    "_score",
+    "_ignored",
+    "_index_mode",
+    "_size",
+    "_tier",
+    "_tsid",
+];
+
+/// Whether `FROM … METADATA` gives a name.
+// unproved(no-promise): only where the query says too little is it asked, and no proof reads it
+#[verus_verify(external_body)]
+fn is_metadata(name: &str) -> bool {
+    METADATA.contains(&name)
+}
+
+/// Whether the parts give a column of a name two types, and whether one gives it a type and
+/// another what the mapping says, or what this crate does not know. A part that has no such
+/// column gives it none.
+#[verus_spec(r =>
+    ensures
+        of_one_shape(cols_each(inputs@)) && has(cols_each(inputs@)[0], name@) ==> !r.0 && !r.1,
+)]
+fn differ(inputs: &[(Plan, Env)], name: &str) -> (bool, bool) {
+    let mut first: Option<Ty> = None;
+    let (mut two, mut unsaid) = (false, false);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+            of_one_shape(cols_each(inputs@)) && has(cols_each(inputs@)[0], name@) ==> ({
+                let ty = named_type(cols_each(inputs@)[0], name@);
+                &&& !two
+                &&& unsaid ==> ty is Unknown
+                &&& first matches Some(t) ==> t == ty && !(ty is Unknown)
+            }),
+        decreases inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        let env = &inputs[i].1;
+        proof! {
+            let all = cols_each(inputs@);
+            assert(all[i as int] == cols_of(*env));
+            if of_one_shape(all) {
+                assert(alike(all[i as int], all[0]));
+                assert(named_type(all[i as int], name@) == named_type(all[0], name@));
+            }
+        }
+        if knows(env, name) || env.open {
+            let ty = env.column(name).ty;
+            if same_ty(ty, Ty::Unknown) {
+                unsaid = true;
+            } else if let Some(before) = first {
+                two = two || !same_ty(ty, before);
+            } else {
+                first = Some(ty);
+            }
+        }
+        i += 1;
+    }
+    (two, unsaid && first.is_some() && !two)
+}
+
 /// The column that stands for those of one name in the parts. Where a part has it under
 /// another name in the module, or an open part may have it, it is stored under its own; and
 /// where the parts differ in the type, or an open union has it from some of them only, the
-/// type is the mapping's to say.
+/// type is the mapping's to say. Two types that the query says make it null, but in a
+/// `FORK`, which refuses them.
 #[verus_spec(r =>
     ensures
         of_one_shape(cols_each(inputs@)) ==> ({
@@ -201,7 +286,7 @@ proof fn lemma_pushed(before: Seq<String>, after: Seq<String>)
                 && c.ty == named_type(first, name@) && c.one == said_single(first, name@)
         }),
 )]
-fn merged(inputs: &[(Plan, Env)], name: &str, open: bool) -> Option<Column> {
+fn merged(inputs: &[(Plan, Env)], name: &str, open: bool, is_fork: bool) -> Option<Column> {
     let mut found: Option<Column> = None;
     let (mut each, mut same, mut typed, mut one) = (true, true, true, true);
     let mut i = 0;
@@ -250,39 +335,65 @@ fn merged(inputs: &[(Plan, Env)], name: &str, open: bool) -> Option<Column> {
     let own = stored(name);
     let same = same && (each || first.stored.as_str() == own.as_str());
     let sure = each || !open;
+    let is_null = !is_fork && differ(inputs, name).0;
     Some(Column {
         stored: if same { first.stored } else { own },
-        ty: if typed && sure { first.ty } else { Ty::Unknown },
+        ty: if is_null {
+            Ty::Null
+        } else if typed && sure {
+            first.ty
+        } else {
+            Ty::Unknown
+        },
         one: one && sure,
     })
 }
 
-/// What a part has to set, so that each of its columns is where the union has it.
+/// What a part has to set, so that each of its columns is where the union has it, and null
+/// where the parts give it two types.
 #[verus_spec(r =>
+    requires
+        types@.len() == all.columns.0@.len(),
     ensures
-        alike(cols_of(*of), cols_of(*all)) ==> r@.len() == 0,
+        alike(cols_of(*of), cols_of(*all)) && all_one(types@) ==> r@.len() == 0,
 )]
-fn moved(of: &Env, all: &Env) -> Vec<(String, Term)> {
+fn moved(of: &Env, all: &Env, types: &[Types]) -> Vec<(String, Term)> {
     let mut set = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= all.columns.0@.len(),
-            alike(cols_of(*of), cols_of(*all)) ==> set@.len() == 0,
+            types@.len() == all.columns.0@.len(),
+            alike(cols_of(*of), cols_of(*all)) && all_one(types@) ==> set@.len() == 0,
         decreases all.columns.0@.len() - i,
     ))]
     while i < all.columns.0.len() {
         let name = all.columns.0[i].0.as_str();
-        if knows(of, name) {
-            let (from, to) = (of.column(name), all.column(name));
-            proof! {
-                if alike(cols_of(*of), cols_of(*all)) {
-                    assert(meaning::stored(cols_of(*of), name@) == meaning::stored(cols_of(*all), name@));
+        let (from, to) = (of.column(name), all.column(name));
+        let value = match &types[i] {
+            Types::One if !knows(of, name) => None,
+            Types::One => {
+                proof! {
+                    if alike(cols_of(*of), cols_of(*all)) {
+                        assert(meaning::stored(cols_of(*of), name@) == meaning::stored(cols_of(*all), name@));
+                    }
+                }
+                if from.stored.as_str() == to.stored.as_str() {
+                    None
+                } else {
+                    Some(Term::field(&from.stored, None))
                 }
             }
-            if from.stored.as_str() != to.stored.as_str() {
-                set.push((to.stored, Term::field(&from.stored, None)));
-            }
+            Types::Two => Some(Term::constant(Constant::Missing)),
+            Types::Open(_) if !knows(of, name) && !of.open => None,
+            Types::Open(why) => Some(Term::open(
+                why,
+                Term::field(&from.stored, None),
+                Term::constant(Constant::Missing),
+            )),
+        };
+        if let Some(value) = value {
+            set.push((to.stored, value));
         }
         i += 1;
     }
@@ -336,7 +447,7 @@ fn flags(inputs: &[(Plan, Env)]) -> (bool, bool, bool) {
                 &&& has(first, name) ==> known_as(known_of(r.0@), first, name)
             },
 )]
-fn columns_of(inputs: &[(Plan, Env)], open: bool) -> Columns {
+fn columns_of(inputs: &[(Plan, Env)], open: bool, is_fork: bool) -> Columns {
     let given = names_of(inputs);
     proof_decl! { let ghost all = given@; }
     let names = in_order(given);
@@ -363,7 +474,7 @@ fn columns_of(inputs: &[(Plan, Env)], open: bool) -> Columns {
         let name = names[i].as_str();
         proof_decl! { let ghost before = known_of(columns.0@); }
         let next = if columns.get(name).is_none() {
-            merged(inputs, name, open)
+            merged(inputs, name, open, is_fork)
         } else {
             None
         };
@@ -408,12 +519,14 @@ fn columns_of(inputs: &[(Plan, Env)], open: bool) -> Columns {
 
 /// The plans of the parts, each with its columns moved to where the union has them.
 #[verus_spec(r =>
+    requires
+        types@.len() == env.columns.0@.len(),
     ensures
         r@.len() == inputs@.len(),
-        (forall|i: int| 0 <= i < inputs@.len() ==> alike(#[trigger] cols_each(inputs@)[i], cols_of(*env)))
+        (forall|i: int| 0 <= i < inputs@.len() ==> alike(#[trigger] cols_each(inputs@)[i], cols_of(*env))) && all_one(types@)
             ==> r@ == plans_each(inputs@),
 )]
-fn moved_plans(inputs: Vec<(Plan, Env)>, env: &Env) -> Vec<Plan> {
+fn moved_plans(inputs: Vec<(Plan, Env)>, env: &Env, types: &[Types]) -> Vec<Plan> {
     let mut inputs = inputs;
     proof_decl! { let ghost all = inputs@; }
     let mut back: Vec<Plan> = Vec::new();
@@ -421,14 +534,16 @@ fn moved_plans(inputs: Vec<(Plan, Env)>, env: &Env) -> Vec<Plan> {
         invariant
             inputs@.len() + back@.len() == all.len(),
             inputs@ == all.take(inputs@.len() as int),
+            types@.len() == env.columns.0@.len(),
             (forall|i: int| 0 <= i < all.len() ==> alike(#[trigger] cols_each(all)[i], cols_of(*env)))
+                && all_one(types@)
                 ==> forall|k: int| 0 <= k < back@.len() ==> #[trigger] back@[k] == all[all.len() - 1 - k].0,
         decreases inputs@.len(),
     ))]
     while !inputs.is_empty() {
         proof_decl! { let ghost left = inputs@; }
         if let Some((plan, of)) = inputs.pop() {
-            let set = moved(&of, env);
+            let set = moved(&of, env, types);
             proof! {
                 let n = left.len() - 1;
                 assert(left[n] == all[n]);
@@ -458,7 +573,8 @@ fn moved_plans(inputs: Vec<(Plan, Env)>, env: &Env) -> Vec<Plan> {
         }
     }
     proof! {
-        if forall|i: int| 0 <= i < all.len() ==> alike(#[trigger] cols_each(all)[i], cols_of(*env)) {
+        if all_one(types@) && forall|i: int|
+            0 <= i < all.len() ==> alike(#[trigger] cols_each(all)[i], cols_of(*env)) {
             assert(plans@ =~= plans_each(all));
         }
     }
@@ -467,6 +583,45 @@ fn moved_plans(inputs: Vec<(Plan, Env)>, env: &Env) -> Vec<Plan> {
 
 #[verus_verify]
 impl Lower<'_> {
+    /// Which types the parts give each column of their union. Where only the mapping says
+    /// one of two, whether they are the same is open, but in a `FORK`, which refuses two.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == columns.0@.len(),
+            of_one_shape(cols_each(inputs@)) && (forall|name: Text| #[trigger]
+                known_of(columns.0@).contains_key(name) ==> has(cols_each(inputs@)[0], name))
+                ==> all_one(r@),
+    )]
+    fn types_of(&self, inputs: &[(Plan, Env)], columns: &Columns, is_fork: bool) -> Vec<Types> {
+        let mut types: Vec<Types> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= columns.0@.len(),
+                types@.len() == i,
+                of_one_shape(cols_each(inputs@)) && (forall|name: Text| #[trigger]
+                    known_of(columns.0@).contains_key(name) ==> has(cols_each(inputs@)[0], name))
+                    ==> all_one(types@),
+            decreases columns.0@.len() - i,
+        ))]
+        while i < columns.0.len() {
+            let name = columns.0[i].0.as_str();
+            proof! { lemma_known_at(columns.0@, name@); }
+            let (two, unsaid) = differ(inputs, name);
+            types.push(if is_fork {
+                Types::One
+            } else if two {
+                Types::Two
+            } else if unsaid && !is_metadata(name) {
+                Types::Open(self.unknown("union", Some(name)))
+            } else {
+                Types::One
+            });
+            i += 1;
+        }
+        types
+    }
+
     /// The rows of several inputs, each column under one name.
     #[verus_spec(r =>
         ensures
@@ -486,10 +641,11 @@ impl Lower<'_> {
                 )
             },
     )]
-    pub(super) fn united(&mut self, inputs: Vec<(Plan, Env)>) -> Plan {
+    pub(super) fn united(&mut self, inputs: Vec<(Plan, Env)>, is_fork: bool) -> Plan {
         proof_decl! { let ghost (given, before) = (inputs@, *self); }
         let (open, ecs, series) = flags(&inputs);
-        let columns = columns_of(&inputs, open);
+        let columns = columns_of(&inputs, open, is_fork);
+        let types = self.types_of(&inputs, &columns, is_fork);
         self.env = Env {
             columns,
             open,
@@ -509,7 +665,7 @@ impl Lower<'_> {
                 }
             }
         }
-        let mut plans = moved_plans(inputs, &self.env);
+        let mut plans = moved_plans(inputs, &self.env, &types);
         if plans.len() > 1 {
             return Plan::union(plans);
         }
