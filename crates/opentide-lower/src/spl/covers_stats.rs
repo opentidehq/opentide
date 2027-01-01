@@ -6,7 +6,11 @@
 #[cfg(verus_keep_ghost)]
 use super::binned::{lemma_one_option, told_bin};
 #[cfg(verus_keep_ghost)]
+use super::charted::{chart_by, chart_in_reach};
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::covers_chain::lemma_count_reached;
 #[cfg(verus_keep_ghost)]
 use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
@@ -22,7 +26,7 @@ use super::counted_tests::is_told_test;
 #[cfg(verus_keep_ghost)]
 use super::expression::told_covered;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::Flow;
+use super::meaning::stages::{Flow, Searched};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
@@ -36,7 +40,7 @@ use super::meaning::values::known;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Expr, Item, Reads, Stage, Word};
+use super::plain::{Counts, Does, Expr, Item, Reads, Stage, Word};
 #[cfg(verus_keep_ghost)]
 use super::staged::{runs_for, told_stage};
 #[cfg(verus_keep_ghost)]
@@ -175,6 +179,26 @@ pub(in crate::spl) proof fn lemma_its_count(items: Seq<Item>)
 {
     letters();
     super::counted::lemma_words();
+}
+
+/// Any rows are within what a `chart` of one `count` is proved for.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn check_chart_reach(
+    s: Searched,
+    cols: Layout,
+    counts: Counts,
+    rows: Seq<Record>,
+)
+    requires
+        counts.items@.len() == 1,
+        is_count(counts.items@[0]),
+    ensures
+        chart_in_reach(s, cols, counts, rows),
+{
+    hide(is_count);
+    hide(super::meaning::stages::statistics::asked);
+    lemma_its_count(counts.items@);
+    lemma_count_reached(s, cols, chart_by(counts), all_asked(counts.items@), rows);
 }
 
 /// `stats count by x`, where `x` holds no times.
