@@ -225,7 +225,7 @@ pub(in crate::spl) open spec fn is_bare(x: Value) -> bool {
 }
 
 /// What is so of the items of a list is so of those of its other orders.
-proof fn lemma_still(a: Seq<Value>, b: Seq<Value>, so: spec_fn(Value) -> bool)
+pub(in crate::spl) proof fn lemma_still(a: Seq<Value>, b: Seq<Value>, so: spec_fn(Value) -> bool)
     requires
         a.to_multiset() == b.to_multiset(),
         forall|i: int| 0 <= i < a.len() ==> so(#[trigger] a[i]),
@@ -252,7 +252,7 @@ spec fn as_operand() -> spec_fn(Value) -> Value {
 
 /// The numbers that the module reads are Splunk's.
 #[verifier::spinoff_prover]
-proof fn lemma_summed_numbers(items: Seq<Value>)
+pub(in crate::spl) proof fn lemma_summed_numbers(items: Seq<Value>)
     requires
         are_bare(items),
     ensures
@@ -392,6 +392,22 @@ proof fn lemma_numbers_flat(items: Seq<Value>)
     }
 }
 
+/// The numbers among two lists.
+pub(in crate::spl) proof fn lemma_numbers_add(a: Seq<Value>, b: Seq<Value>)
+    ensures
+        numbers_in(a + b, false) == numbers_in(a, false) + numbers_in(b, false),
+{
+    hide(amount);
+    let has = |x: Value| amount(x) is Some;
+    let of = |x: Value| amount(x)->0;
+    Seq::filter_distributes_over_add(a, b, has);
+    super::cells::lemma_same_filter(a + b, has, |x: Value| amount(x) is Some);
+    super::cells::lemma_same_filter(a, has, |x: Value| amount(x) is Some);
+    super::cells::lemma_same_filter(b, has, |x: Value| amount(x) is Some);
+    assert((a.filter(has) + b.filter(has)).map_values(of) =~= a.filter(has).map_values(of)
+        + b.filter(has).map_values(of));
+}
+
 /// The numbers among some values are, in another order, those in another order.
 pub(in crate::spl) proof fn lemma_numbers_bag(a: Seq<Value>, b: Seq<Value>)
     requires
@@ -424,7 +440,7 @@ proof fn lemma_sum_folds(items: Seq<Value>)
 
 /// Two fractions are added in either order.
 #[verifier::spinoff_prover]
-proof fn lemma_added_twice(n: int, d: int, m: int, e: int, k: int, g: int)
+pub(in crate::spl) proof fn lemma_added_twice(n: int, d: int, m: int, e: int, k: int, g: int)
     ensures
         (n * e + m * d) * g + k * (d * e) == (n * g + k * d) * e + m * (d * g),
         (d * e) * g == (d * g) * e,
@@ -486,8 +502,7 @@ pub(in crate::spl) open spec fn sum_fits(items: Seq<Value>) -> bool {
 
 /// Whether an aggregate is proved of what it reads.
 pub(in crate::spl) open spec fn is_ready(ask: Asked, items: Seq<Value>) -> bool {
-    &&& ask.function is Sum || ask.function is Mean ==> are_bare(items)
-    &&& ask.function is Sum ==> sum_fits(numbers_in(items, false))
+    ask.function is Sum ==> sum_fits(numbers_in(items, false))
 }
 
 /// So it is of them in another order.
@@ -498,10 +513,6 @@ pub(in crate::spl) proof fn lemma_ready_items(ask: Asked, a: Seq<Value>, b: Seq<
     ensures
         is_ready(ask, b),
 {
-    if are_bare(a) {
-        lemma_still(a, b, |x: Value| is_bare(x));
-        assert(are_bare(b));
-    }
     lemma_numbers_bag(a, b);
     lemma_numbers_in(a);
     lemma_same_total(numbers_in(a, false), numbers_in(b, false));
@@ -513,7 +524,7 @@ pub(in crate::spl) open spec fn are_unclocked(items: Seq<Value>) -> bool {
 }
 
 /// What a sum reads of them is numbers.
-proof fn lemma_summed_are(items: Seq<Value>)
+pub(in crate::spl) proof fn lemma_summed_are(items: Seq<Value>)
     requires
         are_unclocked(items),
     ensures
@@ -544,7 +555,12 @@ proof fn lemma_summed_are(items: Seq<Value>)
 }
 
 /// What the aggregate read, in the engine's order.
-proof fn lemma_read(e: Env, a: means::Aggregate, items: Seq<Value>, v: Value) -> (read: Seq<Value>)
+pub(in crate::spl) proof fn lemma_read(
+    e: Env,
+    a: means::Aggregate,
+    items: Seq<Value>,
+    v: Value,
+) -> (read: Seq<Value>)
     requires
         a.order is None,
         is_of(e, a, items, v),

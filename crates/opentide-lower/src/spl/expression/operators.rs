@@ -47,14 +47,17 @@ impl Lowering<'_> {
         // Splunk goes by the type that the row's value has, which a module does not keep:
         // the sides are read as most rows have them.
         self.guess(place);
+        let equality = matches!(sign, Sign::Eq | Sign::Ne);
+        // A `+` of two fields is a number in most rows that an order is asked of, and a number
+        // that is computed stands before or after no text: `n>a+s`.
+        let computed = !equality && (left.adds_fields() || right.adds_fields());
         let ask = if left.only_text() || right.only_text() {
             Ask::Texts
-        } else if left.only_number() || right.only_number() {
+        } else if left.only_number() || right.only_number() || computed {
             Ask::Numbers
         } else {
             Ask::Either
         };
-        let equality = matches!(sign, Sign::Eq | Sign::Ne);
         if equality && left.list && right.list {
             // Two lists are equal where they are the same, never where they share a value.
             return by_lists(sign, ask, left, right);

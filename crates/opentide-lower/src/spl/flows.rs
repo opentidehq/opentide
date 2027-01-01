@@ -206,6 +206,16 @@ pub(in crate::spl) proof fn lemma_grown_goes_on(me: Lowering, of: Lowering)
     lemma_grown_names(me, of);
 }
 
+/// A lowering that has noted something of the whole module goes on.
+pub(in crate::spl) proof fn lemma_noted_goes_on(me: Lowering, of: Lowering)
+    requires
+        me.stays(of),
+    ensures
+        goes_on(me, of),
+        cut_free(me, of),
+{
+}
+
 /// A lowering goes on from itself.
 pub(in crate::spl) proof fn lemma_goes_on_itself(me: Lowering)
     ensures
@@ -692,6 +702,33 @@ pub(in crate::spl) proof fn lemma_named_flow(
     let told = as_told(me.whole(), cols_of(from), from.order, values, may);
     lemma_named_table(from.plan.formal(), to.plan.formal(), name, names(me), names(after), told);
     lemma_more_known(names(me), names(after), from.order, values);
+}
+
+/// The same, of a plan that `Session::plan` has named.
+pub(in crate::spl) proof fn lemma_planned_flow(
+    me: Lowering,
+    from: Table,
+    after: Lowering,
+    to: Table,
+    name: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        flows(me, from, may),
+        after.whole() == me.whole(),
+        after.elements() == me.elements(),
+        after.spoken() == me.spoken(),
+        after.session.named() == me.session.named().push((name, from.plan.formal())),
+        after.session.cuts() == me.session.cuts(),
+        refers(to.plan.formal(), name),
+        cols_of(to) == cols_of(from),
+        to.order == from.order,
+    ensures
+        flows(after, to, may),
+        has_most(names(after), names(me)),
+{
+    lemma_grown_names(after, me);
+    lemma_named_flow(me, from, after, to, name, may);
 }
 
 /// A table whose plan has got a name (`Session::eased`) is the table, and the lowering goes on.

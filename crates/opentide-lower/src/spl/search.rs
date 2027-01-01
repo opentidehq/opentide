@@ -10,19 +10,19 @@ use super::asked::{
 };
 #[cfg(verus_keep_ghost)]
 use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
-use super::compared::{glob, loose_backslash, signed, value};
-use super::expression::{is, macro_box};
+use super::compared::{loose_backslash, signed, value};
+use super::expression::macro_box;
 #[cfg(verus_keep_ghost)]
 use super::flows::{grown, lemma_grown_cuts, lemma_grown_flags, lemma_grown_on};
 #[cfg(verus_keep_ghost)]
 use super::held;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms, whole_row};
+use super::nested::{columns_read, gives_text};
 use super::plain::{Among, Asked, Asks, At, Called, Compare, Given, Pipeline, Search, When};
 use super::read::is_when;
 use super::settled;
-use super::stages::MOST_OF_A_SUBSEARCH;
-use super::table::{Kind, Table, own, whole};
+use super::table::Table;
 use super::time::{between, characters};
 #[cfg(verus_keep_ghost)]
 use super::times::{
@@ -42,10 +42,7 @@ use super::words::{lemma_macro_tells, macro_so};
 use super::words::{spoken, unquote};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Term,
-    Why,
-};
+use crate::form::{Argument, Boxed, Choice, Order, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan};
 #[cfg(verus_keep_ghost)]
@@ -56,7 +53,7 @@ use crate::told::rows::lemma_filter_rows;
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
 use crate::told::{tells, true_when};
-use crate::words::{Case, Depends, OnEmpty, OnFailure, Repeats, Truth};
+use crate::words::{Case, Depends, OnFailure, Repeats, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -770,9 +767,24 @@ impl Lowering<'_> {
     }
 }
 
+/// A subsearch whose fields the search does not say: they are the condition's, so Splunk says
+/// which rows it keeps.
+// unproved(pending #5244): a part with a subsearch is left out of what is said of a condition.
+fn unread(written: &str, at: &At) -> Predicate {
+    let mut unknown = Boxed::new(
+        "subsearch",
+        Why::Dynamic,
+        vec![Argument::Of(Term::text(written)), Argument::Row],
+    );
+    unknown.same_answer = Some(Repeats::Run);
+    Predicate::truth(Term::boxed(unknown).at(at.span, &at.via))
+}
+
 #[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244): nothing is claimed of it until the next change proves it.
+    /// `[ … ]` in a condition: one of its rows holds of the row that is asked.
+    // unproved(pending #5244): it lowers the subsearch's pipeline, whose own theorem is not there
+    // yet. What it makes of the pipeline's table, `Lowering::nested`, is proved.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn subsearch(
         &mut self,
@@ -782,97 +794,24 @@ impl Lowering<'_> {
         table: &Table,
     ) -> Predicate {
         let Some(pipeline) = pipeline else {
-            return Predicate::literal(Truth::False);
+            self.timed.push((written.to_owned(), false));
+            return unread(written, at);
         };
         let inner = self.pipeline(pipeline).all_known();
-        let names: Vec<String> = inner
-            .columns
-            .names()
-            .iter()
-            .filter(|n| !n.starts_with('_'))
-            .cloned()
-            .collect();
-        let text = inner
-            .columns
-            .names()
-            .iter()
-            .any(|n| matches!(n.as_str(), "search" | "query"));
-        let when = inner.columns.names().iter().any(|n| is_when(n));
+        let known = inner.columns.names();
+        let when = known.iter().any(|n| is_when(n));
+        let text = known.iter().any(|n| gives_text(n));
         if when || text || (!inner.closed && !returns_fields(pipeline)) {
             self.timed.push((written.to_owned(), when));
         }
-        if !inner.closed || text || when || names.is_empty() {
-            // Its fields are the condition's, and the search does not say them.
-            let mut unknown = Boxed::new(
-                "subsearch",
-                Why::Dynamic,
-                vec![Argument::Of(Term::text(written)), Argument::Row],
-            );
-            unknown.same_answer = Some(Repeats::Run);
-            return Predicate::truth(Term::boxed(unknown).at(at.span, &at.via));
-        }
-        let limit = Limit::by(Who::Default, MOST_OF_A_SUBSEARCH);
-        let order = inner.running(self.session.profile);
-        let most = inner.plan.keep(limit, Keys::None, order);
-        self.slow();
-        let name = self.fresh("subsearch");
-        let rows = self.session.plan(&name, most, true);
-
-        let mut fields = Vec::new();
-        let mut params = Vec::new();
-        for (i, name) in names.iter().enumerate() {
-            let param = format!("p{i}");
-            let there = self.field(name, table);
-            let column = inner.columns.get(name);
-            let mut here = Term::field(&own(name), None);
-            if column.is_some_and(|c| c.kind == Kind::Time) {
-                here = super::table::seconds(here);
+        match columns_read(inner.closed, &inner.columns) {
+            Some(names) => {
+                self.slow();
+                let name = self.fresh("subsearch");
+                self.nested(inner, &names, &name, table, at)
             }
-            // The value is written into the search in quotes, where a `*` is
-            // still a wildcard and an address with a length still a network.
-            let safe = Term::call(
-                "replace",
-                vec![here.again(), Term::text("\\"), Term::text("\\\\")],
-            )
-            .with("case", Case::Exact)
-            .with("lists", "each");
-            let value = || Term::param(&param);
-            let hit = Predicate::some_of(vec![
-                Predicate::not(Predicate::present(here.again())),
-                glob(value(), safe),
-                Predicate::all(vec![
-                    is(
-                        here.again(),
-                        Op::Contains(Choice::of(Case::Exact)),
-                        Term::text("/"),
-                    ),
-                    is(value(), Op::Cidr, here),
-                ]),
-            ]);
-            fields.push(hit);
-            params.push((param, there.plain()));
+            None => unread(written, at),
         }
-        let some = names
-            .iter()
-            .map(|n| Predicate::present(Term::field(&own(n), None)))
-            .collect();
-        fields.insert(0, Predicate::some_of(some));
-        let hits = rows.filter(Predicate::all(fields)).group(
-            Keys::None,
-            vec![Aggregate::new("hits", Agg::Rows)],
-            OnEmpty::Row,
-        );
-        let params = params
-            .into_iter()
-            .map(|(name, term)| {
-                crate::form::list(vec![
-                    crate::form::text(&name),
-                    crate::form::Value::json(term),
-                ])
-            })
-            .collect();
-        let hits = Term::scalar(hits, "hits").with("params", crate::form::list(params));
-        is(hits, Op::Gt, whole(0))
     }
 
     /// A subsearch stops after a minute, and its caller reads what it had.
