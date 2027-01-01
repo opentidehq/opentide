@@ -1082,6 +1082,33 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
     }
 }
 
+/// `collect()` of one field in `groupBy()` lists the field's texts under a scratch column,
+/// which a `map` puts together into the field's column and another drops.
+#[test]
+fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "groupBy(u, function=collect(n))",
+        "groupBy(u, function=[count(), collect([n])])",
+        "groupBy(u, function=[collect(n, separator=\";\"), max(h)])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [
+            r#""agg":"set""#,
+            r#""empty":"missing""#,
+            r#""call":"join""#,
+            r#""drop":["#,
+            r#""past":"partial""#,
+        ] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
+    }
+}
+
 #[test]
 fn count_of_different_values_in_a_list_is_a_distinct_aggregate_of_the_texts() {
     for query in [
