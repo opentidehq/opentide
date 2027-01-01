@@ -5,6 +5,7 @@
 
 use vstd::prelude::*;
 
+use super::alone::note;
 use super::grouped::percent_title;
 use super::union::fresh;
 use super::{Item, TABLE, reads};
@@ -884,8 +885,8 @@ impl Kql<'_> {
 
     /// A `search` that is a stage: the rows it finds, with `$table` where they
     /// have none.
-    // unproved(pending #5243): a search of the row is said of nothing yet.
-    pub(super) fn search_stage(
+    // unproved(pending #5243): a word alone is proved, in `tabular::alone`.
+    pub(super) fn any_search_stage(
         &mut self,
         table: Table,
         of: Option<&Expr>,
@@ -900,14 +901,10 @@ impl Kql<'_> {
         if found.find(TABLE).is_some() {
             return found;
         }
-        let called = match called {
-            Called::Table(name) | Called::Named(name) => Term::text(name),
-            Called::OfEvent => Term::field("$source", None),
-            Called::Unsaid => {
-                let of = Boxed::new(TABLE, Why::Unsupported, Vec::new());
-                Term::boxed(of).at(self.s.place(at), self.s.via())
-            }
-        };
+        let called = note(called).unwrap_or_else(|| {
+            let of = Boxed::new(TABLE, Why::Unsupported, Vec::new());
+            Term::boxed(of).at(self.s.place(at), self.s.via())
+        });
         Self::table_named_first(found, called)
     }
 

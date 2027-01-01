@@ -241,8 +241,7 @@ impl Lowering<'_, '_> {
 
     /// The rows without an event that shares a placeholder: whether its value counts there
     /// is open.
-    // unproved(pending #5246): it claims nothing: the proof of a count of values is of a query that
-    // no event may be absent in
+    // unproved(pending #5246): it claims nothing; it collects the sets of a `BTreeMap` by iterators.
     #[verus_verify(external_body)]
     fn without_shared(&self, name: &str, place: ByteSpan) -> Option<Predicate> {
         let sharing: BTreeSet<usize> = self
@@ -589,8 +588,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The name of a column that no other has.
-    // unproved(pending #5246): it claims nothing; the only aggregate of a line of `outcome` gets
-    // the line's name
+    // unproved(pending #5246): it claims nothing; `format!` has no specification.
     #[verus_verify(external_body)]
     fn own_column(&self) -> String {
         format!("$agg.{}", self.made)
@@ -640,7 +638,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of a value whose events may all be absent, by their needs.
-    // unproved(pending #5246): it claims nothing: whether an absent event is counted is open
+    // unproved(pending #5246): it claims nothing; whether an absent event is counted is open.
     #[verus_verify(external_body)]
     fn lacking_left_out(
         &self,
@@ -957,7 +955,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether one is called anywhere in an expression.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing; `walk` is an iterator.
     #[verus_verify(external_body)]
     fn aggregates_among(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))

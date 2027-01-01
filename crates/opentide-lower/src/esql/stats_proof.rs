@@ -7,6 +7,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 pub(super) mod ends;
+pub(super) mod tidied;
 
 use opentide_esql::reading::{Call, Expr, Field, Kind, Says, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, behind, taken};
@@ -23,6 +24,9 @@ use opentide_semantics::words::{ListKey, MissingKey, OnEmpty};
 use vstd::prelude::*;
 
 use self::ends::{end_ok, ends, gives_one, is_last, lemma_agg_ends, lemma_ends_apart, pair_read};
+use self::tidied::lemma_tidy_group;
+use super::chained_proof::tidy_flow;
+use super::columns_proof::{flat as is_flat, flat_row, tidy_row};
 use super::evaluated_proof::plain;
 use super::fits::{
     covered, proved, said_of, said_single, singles_hold, steady, steady_under, typed, written_only,
@@ -39,7 +43,8 @@ use super::stages::{
     unfolded, within as part_of,
 };
 use super::stats_values::{
-    flat, lemma_extreme_taken, lemma_present_taken, lemma_read_rows, lemma_values_arranged,
+    flat, is_plain, lemma_extreme_taken, lemma_present_taken, lemma_read_rows,
+    lemma_values_arranged,
 };
 use super::value::{Ty, doubled};
 use crate::told::applied::{lemma_keys, lemma_with_in_order, lemma_with_map};
@@ -279,11 +284,11 @@ pub(super) open spec fn stats_ready(t: Told, cols: Columns, of: Stats) -> bool {
         0 <= i < of.gives@.len() ==> field_ready(t, cols, of, #[trigger] of.gives@[i])
 }
 
-/// What the proof asks of a key's value on a row: no list with a null or a list in it, and
-/// no -0.0, which Elasticsearch has a group of its own for and the module has with 0.0.
+/// What the proof asks of a key's value on a row: no map, no list with a null, a list or a
+/// map in it, and no -0.0, which Elasticsearch has a group of its own for and the module has with 0.0.
 pub(super) open spec fn key_ok(v: Value) -> bool {
     forall|c: Value| #[trigger]
-        choices(v, ListKey::Each).contains(c) ==> !(c is List) && c != Value::Real(
+        choices(v, ListKey::Each).contains(c) ==> is_plain(c) && c != Value::Real(
             0x8000_0000_0000_0000u64,
         )
 }
@@ -366,7 +371,7 @@ pub(super) open spec fn estimates_ok(t: Told, cols: Columns, of: Stats, rows: Ta
                 t,
                 call_in(of.gives@[i].value),
             )
-            &&& !((t.env.estimates)(site, found_in(t, cols, of, rows, i, read)) is List)
+            &&& is_plain((t.env.estimates)(site, found_in(t, cols, of, rows, i, read)))
             &&& super::stages::is_distinct(
                 t,
                 present(
@@ -475,7 +480,8 @@ pub(super) open spec fn alike_rows(rows: Table, bare: Table, keys: Seq<Text>) ->
 }
 
 /// `STATS`: from the table its input gives to one of the rows that
-/// [`stages::stats_command`](super::stages::stats_command) says, as [`alike_rows`] has them.
+/// [`stages::stats_command`](super::stages::stats_command) says, as [`alike_rows`] has them,
+/// and each is tidy.
 pub(super) open spec fn stats_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) -> bool {
     |before: Flow, after: Flow|
         exists|bare: Flow| #[trigger]
@@ -484,7 +490,7 @@ pub(super) open spec fn stats_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) ->
                 after.rows,
                 bare.rows,
                 titles(t, of.by@),
-            )
+            ) && tidy_flow(after)
 }
 
 /// A record without a name.
@@ -1359,7 +1365,8 @@ proof fn lemma_agg_differs(
             precision_in(t, call_in(of.gives@[i].value)),
             v,
         ),
-        !(v is List),
+        is_plain(v),
+        is_flat(v),
 {
     lemma_ends_apart(call_in(of.gives@[i].value));
     let value = value_of(t, cols, call_in(of.gives@[i].value))->0;
@@ -1482,6 +1489,7 @@ proof fn lemma_agg_values(
         is_told(e, a, rows, read, value_of(t, cols, call_in(of.gives@[i].value)), v),
     ensures
         super::stages::in_any_order(different(read_values(each)), one(v)),
+        is_flat(v),
 {
     hide(stats_row_ok);
     hide(on);
@@ -1500,7 +1508,7 @@ proof fn lemma_agg_values(
     let there = present(every);
     assert(every =~= order.map_values(|i: int| read_of(a.each, rows, read, value)[i]));
     lemma_present_taken(all, order);
-    let no_list = |e: Value| !(e is List);
+    let no_list = |e: Value| is_plain(e);
     assert forall|k: int, e: Value|
         0 <= k < each.len() && #[trigger] listed(one(#[trigger] each[k])).contains(
             e,
@@ -1579,6 +1587,7 @@ proof fn lemma_agg_folds(
                 v == Value::Int(values.len() as int)
             }
         }),
+        is_flat(v),
 {
     hide(end_ok);
     hide(pair_read);
@@ -1617,7 +1626,7 @@ proof fn lemma_agg_folds(
     assert(every =~= order.map_values(|i: int| read_of(a.each, rows, read, value)[i]));
     lemma_present_taken(all, order);
     assert(there.to_multiset() == values.to_multiset() && there.len() == values.len());
-    let no_list = |e: Value| !(e is List);
+    let no_list = |e: Value| is_plain(e);
     assert forall|k: int, e: Value|
         0 <= k < each.len() && #[trigger] listed(one(#[trigger] each[k])).contains(
             e,
@@ -1641,6 +1650,10 @@ proof fn lemma_agg_folds(
         let greatest = c.name@ == "max"@;
         lemma_extreme_taken(values, there, greatest);
         assert(is_extreme(values, greatest, v));
+        if values.len() > 0 {
+            let n = choose|n: int| 0 <= n < values.len() && v == #[trigger] values[n];
+            assert(no_list(values[n]));
+        }
     } else if adds(c) {
         let whole = whole_type(type_of(cols, x));
         let number = |e: Value| e is Int || e is Real && !whole;
@@ -1662,7 +1675,7 @@ proof fn lemma_agg_folds(
             opentide_semantics::aggregate::mean(values)
         });
         super::stats_values::lemma_is_sum(values, whole);
-        assert(!(v is List));
+        assert(is_plain(v));
     } else {
         assert(v == Value::Int(values.len() as int));
     }
@@ -1717,6 +1730,7 @@ proof fn lemma_end_call(
             one(v),
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+        is_flat(v),
 {
     hide(stats_row_ok);
     hide(field_ready);
@@ -1774,7 +1788,10 @@ proof fn lemma_agg_call(
             one(v),
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+        is_flat(v),
 {
+    hide(is_flat);
+    hide(flat);
     hide(written_alike);
     hide(covered);
     hide(steady);
@@ -1836,6 +1853,8 @@ proof fn lemma_agg_call(
         if ranks(c) {
             lemma_own_order(t, cols, of, rows, i);
         }
+    } else {
+        reveal(is_flat);
     }
 }
 
@@ -1845,16 +1864,16 @@ proof fn lemma_flat_one(v: Value, e: Value)
         flat(v),
         listed(one(v)).contains(e),
     ensures
-        !(e is List),
+        is_plain(e),
 {
     let k = choose|k: int| 0 <= k < listed(one(v)).len() && listed(one(v))[k] == e;
     reveal_with_fuel(one, 2);
     if let Value::List(items) = v {
         if items.len() == 1 {
-            assert(!(items[0] is List));
+            assert(is_plain(items[0]));
             assert(one(v) == items[0]);
         } else {
-            assert(!(items[k] is List));
+            assert(is_plain(items[k]));
         }
     }
 }
@@ -1900,6 +1919,7 @@ pub(super) proof fn lemma_field_is(
             one(v),
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+        is_flat(v),
 {
     let kc = rows_cols(t, cols, of);
     let f = of.gives@[i];
@@ -2410,6 +2430,7 @@ pub(super) proof fn lemma_table_said(
                     keys_written(groups[g].values),
                     gives_of[g],
                 )
+                &&& tidy_row(stats_cols(t, cols, of), out[g].row)
             },
     ensures
         stats_step(t, of)(
@@ -2420,6 +2441,7 @@ pub(super) proof fn lemma_table_said(
     hide(stats_groups);
     hide(rendered);
     hide(bared);
+    hide(tidy_row);
     let bare = Seq::new(
         groups.len(),
         |g: int| Tuple { row: row_said(t, of, groups[g].values, gives_of[g]), ..out[g] },
@@ -2450,6 +2472,14 @@ pub(super) proof fn lemma_table_said(
     assert(stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups));
     assert(after.rows.len() == groups.len());
     assert(stats_command(t, of.by@, of.gives@, before, after));
+    assert(tidy_flow(Flow { rows: out, ..after })) by {
+        assert forall|g: int| 0 <= g < out.len() implies tidy_row(
+            after.cols,
+            (#[trigger] out[g]).row,
+        ) by {
+            assert(out[g].behind == behind(those(rows, groups[g].rows)));
+        }
+    }
     assert(alike_rows(out, bare, titles(t, of.by@))) by {
         assert forall|g: int| 0 <= g < out.len() implies rendered(
             (#[trigger] bare[g]).row,
@@ -2521,7 +2551,7 @@ proof fn lemma_group_is(
         is_stats_node(t, cols, of, rows, w, p, at),
         forall|k: int| 0 <= k < g.rows.len() ==> 0 <= #[trigger] g.rows[k] < rows.len(),
         g.values.len() == of.by@.len(),
-        forall|k: int| 0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List),
+        forall|k: int| 0 <= k < g.values.len() ==> is_plain(#[trigger] g.values[k]),
         is_row_each(
             w.env,
             rows,
@@ -2537,6 +2567,7 @@ proof fn lemma_group_is(
         group_values(t, cols, rows, of.by@, of.gives@, g, values),
         bared(row.row) == row_said(t, of, keys_written(g.values), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
+        tidy_row(stats_cols(t, cols, of), row.row),
 {
     hide(stats_ready);
     hide(estimates_ok);
@@ -2575,7 +2606,9 @@ proof fn lemma_group_is(
         members,
         key_row,
         one(#[trigger] said[i]),
-    ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) by {
+    ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+        said[i],
+    ) by {
         assert(aggs[i].name == doubled(title(t, of.gives@[i])->Some_0));
         assert(agg_is(call_in(of.gives@[i].value), aggs[i]));
         assert(is_told(w.env, aggs[i], rows, counted(rows, g.rows, onlys[i]), reads[i], said[i]));
@@ -2613,7 +2646,7 @@ pub(super) proof fn lemma_group_row(
         forall|k: int|
             0 <= k < names.len() ==> #[trigger] names[k] == doubled(title(t, of.by@[k])->Some_0),
         g.values.len() == of.by@.len(),
-        forall|k: int| 0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List),
+        forall|k: int| 0 <= k < g.values.len() ==> is_plain(#[trigger] g.values[k]),
         said.len() == of.gives@.len(),
         forall|i: int|
             0 <= i < of.gives@.len() ==> field_is(
@@ -2624,7 +2657,9 @@ pub(super) proof fn lemma_group_row(
                 g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
                 put_all(Seq::empty(), titles(t, of.by@), g.values),
                 one(#[trigger] said[i]),
-            ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))),
+            ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+                said[i],
+            ),
         row.behind == behind(those(rows, g.rows)),
         row.row == over(
             over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])))),
@@ -2634,6 +2669,7 @@ pub(super) proof fn lemma_group_row(
         group_values(t, cols, rows, of.by@, of.gives@, g, values),
         bared(row.row) == row_said(t, of, keys_written(g.values), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
+        tidy_row(stats_cols(t, cols, of), row.row),
 {
     hide(stats_ready);
     hide(field_is);
@@ -2686,6 +2722,12 @@ pub(super) proof fn lemma_group_row(
         lemma_gathers_list(t, cols, of, i);
     }
     lemma_given_single(t, cols, of, keys, more);
+    assert(flat_row(keys)) by {
+        assert forall|i: int| 0 <= i < keys.len() implies is_flat((#[trigger] keys[i]).1) by {
+            assert(is_plain(g.values[i]));
+        }
+    }
+    lemma_tidy_group(t, cols, of, keys, more);
     values
 }
 
@@ -2742,8 +2784,7 @@ pub(super) proof fn lemma_key_no_list(
             ) is List),
     ensures
         groups[g].values.len() == of.by@.len(),
-        forall|k: int|
-            0 <= k < groups[g].values.len() ==> !((#[trigger] groups[g].values[k]) is List),
+        forall|k: int| 0 <= k < groups[g].values.len() ==> is_plain(#[trigger] groups[g].values[k]),
 {
     hide(on);
     hide(stats_row_ok);
@@ -2763,8 +2804,9 @@ pub(super) proof fn lemma_key_no_list(
     lemma_key_parts(missing, list, values(row), group.values);
     assert(stats_row_ok(t, cols, of, rows, rows[first].row));
     lemma_row_keys(t, cols, of, rows, row);
-    assert forall|k: int| 0 <= k < group.values.len() implies !((
-    #[trigger] group.values[k]) is List) by {
+    assert forall|k: int| 0 <= k < group.values.len() implies is_plain(
+        #[trigger] group.values[k],
+    ) by {
         let v = on(t, cols, row, of.by@[k].value);
         assert(values(row)[k] == v);
         assert(choices(v, list).contains(group.values[k]));
@@ -2885,6 +2927,7 @@ pub(super) proof fn lemma_stats_table(
         &&& groups[g].values.len() == of.by@.len()
         &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), gives_of[g])
         &&& singles_hold(asked(t, stats_cols(t, cols, of), out[g].row))
+        &&& tidy_row(stats_cols(t, cols, of), out[g].row)
     } by {
         let group = groups[g];
         assert(is_row_each(w.env, rows, names, aggs, reads, onlys, group, out[g]));

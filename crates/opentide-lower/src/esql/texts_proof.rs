@@ -2446,6 +2446,78 @@ pub(super) proof fn lemma_sized_one(
     }
 }
 
+/// A test of the type of a value for a name.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_element_is(
+    w: World,
+    at: Scope,
+    r: Predicate,
+    kind: Term,
+    of: Term,
+    word: Term,
+    v: Value,
+    name: Text,
+    p: means::Predicate,
+)
+    requires
+        compares(r.formal(), kind.formal(), Op::Eq(None), each(seq![word]), Truth::False.formal()),
+        says(r.formal(), p),
+        forall|x: means::Term| #[trigger]
+            says_term(kind.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![of]),
+                xs,
+            ) && says_function(call_json("type_of"@, each(seq![of])), f)),
+        forall|x: means::Term| #[trigger]
+            says_term(word.formal(), x) ==> x == means::Term::Const(Value::Str(name)),
+        worth(w, of, at, v),
+    ensures
+        tells(w, p, at, super::ordered_proof::is_a(v, name)),
+{
+    let values = each(seq![word]);
+    lemma_usual(r.formal(), kind.formal(), Op::Eq(None), values, Truth::False.formal(), p);
+    Truth::False.lemma_reads();
+    assert(values->List_0.len() == 1);
+    assert(values->List_0[0] == word.formal());
+    assert(tests(p, kind, Op::Eq(None), seq![word]));
+    let said = crate::told::type_said(v);
+    assert forall|x: means::Term| #[trigger] says_term(kind.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        said,
+    ) by {
+        let (f, xs) = (x->Call_0, x->Call_1);
+        crate::told::lemma_known("type_of"@, each(seq![of]), f);
+        let all = each(seq![of])->List_0;
+        assert(all.len() == 1 && all[0] == of.formal());
+        crate::told::lemma_type_gives(w, xs, at, v);
+    }
+    crate::told::lemma_text_worth(w, word, at, name);
+    let named = seq![Value::Str(name)];
+    lemma_tests_tell(w, p, kind, Op::Eq(None), seq![word], at, said, named);
+    let t = p->Test_0;
+    let case = taken(w.env, t.case);
+    let same = plain(t.op, case);
+    let met = one_meets(w.env, w.module.tokenizers, t.op, case, said, named);
+    if v is Missing {
+        assert(listed(one(said)) =~= seq![Value::Missing]);
+        assert(!met);
+    } else {
+        assert(listed(one(said)) =~= seq![said]);
+        assert((compare(w.env, w.module.tokenizers, same, said, named[0]) is True) == (
+        opentide_semantics::function::type_name(v) == name));
+        if opentide_semantics::function::type_name(v) == name {
+            assert(compare(
+                w.env,
+                w.module.tokenizers,
+                same,
+                listed(one(said))[0],
+                named[0],
+            ) is True);
+        }
+    }
+}
+
 /// Where a text is in a text, from 1, and 0 where it is not.
 pub(super) open spec fn placed(v: Value, what: Value) -> Value {
     match (as_text(v), as_text(what)) {

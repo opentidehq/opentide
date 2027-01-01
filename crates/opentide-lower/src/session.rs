@@ -207,6 +207,10 @@ impl<'q> Session<'q> {
     /// What the query writes at a place.
     #[must_use]
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r@ == self.written_at(at),
+    )]
     pub fn written(&self, at: ByteSpan) -> &'q str {
         self.text.get(at.start..at.end).unwrap_or_default()
     }
@@ -529,6 +533,15 @@ impl<'q> Session<'q> {
         self.profile
     }
 
+    /// Whether it made a box of something for its size so far.
+    #[verus_spec(r =>
+        ensures
+            r == (self.large().len() > 0),
+    )]
+    pub(crate) const fn made_large(&self) -> bool {
+        !self.large.is_empty()
+    }
+
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.
@@ -720,6 +733,13 @@ pub closed spec fn rows(self) -> RowsSay {
 /// The language of the profile it follows.
 pub closed spec fn speaks(self) -> Seq<char> {
     self.profile.says().language
+}
+
+/// The language is that of the profile it follows.
+pub proof fn lemma_speaks(self)
+    ensures
+        self.speaks() == self.follows().says().language,
+{
 }
 
 /// Whether it has the plans of another, and says the rest that a module has of its
@@ -1068,7 +1088,6 @@ fn set_one_aside(all: &mut Vec<LeftOut>, outline: &mut Outline, one: LeftOut) {
 }
 
 /// The name of a part that a plan was too deep for.
-// unproved(no-promise): a name that nothing else has, which `Session::eased` asks
 #[verus_verify(external_body)]
 fn part_name(of: usize) -> String {
     format!("part::{of}")
@@ -1217,6 +1236,15 @@ fn said(broken: &Broken, query: &str) -> String {
         Broken::Stage(at) => format!("the draft has no `{}`", there(at)),
     }
 }
+
+verus! {
+
+impl Session<'_> {
+    /// What the query writes at a place, as [`Session::written`] reads it; nothing is said of it.
+    pub uninterp spec fn written_at(self, at: ByteSpan) -> Seq<char>;
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

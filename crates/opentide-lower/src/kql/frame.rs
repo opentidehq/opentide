@@ -63,6 +63,8 @@ use super::scalar::{Expressed, Row};
 use super::searched::{
     TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
 };
+use super::searched::{lemma_row_says, needle, row_says};
+use super::starred::{is_row, is_told_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
     consts_in, is_the_call, is_told_so, is_way, lemma_no_way, lemma_told, lemma_told_name, told,
@@ -284,9 +286,11 @@ pub(in crate::kql) open spec fn given_holds(
 // ------------------------------------------------------------------ what is covered
 /// Whether a comparison is said of these two sides: [`super::compared::said_of2`], by what the
 /// query says and not by the terms made of it. Left out, beside what that leaves out: a text
-/// at the left of a value of another type.
+/// at the left of a value of another type, and what Kusto refuses (two sides that nothing
+/// brings to one type, two `dynamic`s), of which the meaning says nothing.
 pub(in crate::kql) open spec fn compares(q: Asked, op: Text, left: Expr, right: Expr) -> bool {
-    compares_as(
+    &&& !(equality(op) && type_of(q, left) == Type::Dyn && type_of(q, right) == Type::Dyn)
+    &&& compares_as(
         q,
         op,
         (meaning::value(q, left), type_of(q, left), constant(q, left)),
@@ -307,6 +311,7 @@ pub(in crate::kql) open spec fn compares_as(
     &&& !(eq && counts_ticks(ta, tb))
     &&& tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_)))
     &&& ta == Type::Str ==> tb == Type::Str || (loose(tb) && !(cb matches Some(Value::Real(_))))
+    &&& brought_of(q, op, a, ta, b, tb) is Some || right_read(op, ta, tb, cb) is Some
     &&& brought_of(q, op, a, ta, b, tb) matches Some((x, y)) ==> fits(x, y, ta, tb, eq)
     &&& left_read(op, ta, tb, ca) matches Some((to, w)) ==> fits(just(w), b, ta, tb, eq)
     &&& right_read(op, ta, tb, cb) matches Some(v) ==> fits(a, just(v), ta, tb, eq)
@@ -323,6 +328,17 @@ pub(in crate::kql) open spec fn searches(q: Asked, op: Text, left: Expr, right: 
     &&& type_of(q, left) == Type::Str
     &&& constant(q, left) matches Some(c) ==> read_constant(type_of(q, left), Type::Str, c) is None
     &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
+}
+
+/// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts and
+/// none that the module's row leaves out ([`is_told_row`]), and a row that has no field but its columns' ([`of_plain`]).
+#[verifier::opaque]
+pub(in crate::kql) open spec fn searches_row(q: Asked, op: Text, right: Expr) -> bool {
+    &&& of_plain(q)
+    &&& is_told_row(q.columns, q.open)
+    &&& type_of(q, right) == Type::Str
+    &&& constant(q, right) matches Some(Value::Str(s)) && is_word(op, s) && meaning::value(q, right)
+        == just(Value::Str(s))
 }
 
 /// What the value of a `let` is asked as while the row of its use is still at hand: a `let`
@@ -400,7 +416,9 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             Argument::Of(of) => holds(q, of),
             _ => false,
         },
-        Says::Compare(op, left, right) => {
+        Says::Compare(op, left, right) => if left.says is Star {
+            covered(q, *right) && searches_row(q, op@, *right)
+        } else {
             &&& covered(q, *left)
             &&& covered(q, *right)
             &&& (relation_of(op@) is Some && compares(q, op@, *left, *right)) || searches(
@@ -553,7 +571,6 @@ pub(in crate::kql) open spec fn covers_own(q: Asked, e: Expr) -> bool
                 &&& f.body matches Body::Value(v) && {
                     let there = entered(q, e);
                     &&& covered(there, v)
-                    &&& !is_test(v)
                     &&& reads_no_row(there, v)
                     &&& type_of(outside(there), v) == type_of(q, e)
                     &&& constant(there, v) is None
@@ -702,6 +719,170 @@ pub(in crate::kql) open spec fn had_room(before: Kql, after: Kql) -> bool {
 /// it makes is then what the query means.
 pub(in crate::kql) open spec fn ready(q: Asked, before: Kql, after: Kql) -> bool {
     had_room(before, after) && given_holds(before.given@, q.given, moment(q))
+}
+
+/// What the walk of `*` promises, which is no value of the query's: the module's row.
+pub(in crate::kql) open spec fn star_read(
+    before: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    r: Expressed,
+) -> bool {
+    &&& goes_on(before, after)
+    &&& row1 == row0
+    &&& had_room(before, after) ==> (r matches Expressed::Value(t, ty) && ty == Type::Dyn && is_row(
+        t,
+    ))
+}
+
+/// The same once the walk has counted its depth and said where the row stands.
+pub(in crate::kql) proof fn lemma_star_placed(
+    k: Kql,
+    deeper: Kql,
+    row0: Row,
+    done: Kql,
+    after: Kql,
+    row1: Row,
+    read: Expressed,
+    bare: Expressed,
+    r: Expressed,
+)
+    requires
+        star_read(deeper, row0, done, row1, read),
+        deeper.s == k.s && deeper.work == k.work && reads_alike(k, deeper),
+        goes_on(done, after),
+        bare == read && after.s == done.s && after.work == done.work || after.s.large().len()
+            > done.s.large().len(),
+        bare matches Expressed::Value(t, ty) ==> (r matches Expressed::Value(u, uy) && uy == ty
+            && dressed(u.formal(), t.formal())),
+    ensures
+        star_read(k, row0, after, row1, r),
+{
+    if had_room(k, after) {
+        assert(had_room(deeper, done));
+        let (t, u) = match (bare, r) {
+            (Expressed::Value(t, _), Expressed::Value(u, _)) => (t, u),
+            _ => arbitrary(),
+        };
+        reveal_strlit("at");
+        reveal_strlit("via");
+        reveal_strlit("written");
+        reveal_strlit("row");
+        assert(get(u.formal(), "row"@) == get(t.formal(), "row"@));
+        assert forall|x: means_as::Term| #[trigger] says_term(u.formal(), x) implies x
+            == means_as::Term::Row by {
+            lemma_dressed_term(u.formal(), t.formal(), x);
+        }
+    }
+}
+
+/// What a search of the row promises, whatever the terms are of.
+pub(in crate::kql) open spec fn tells_starred(
+    before: Kql,
+    op: Text,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Expressed,
+) -> bool {
+    text_operator(op) matches Some((looked, cs, negated)) ==> is_row(left.0) ==> exists|how: TextOp|
+
+        looks(how, looked, cs) && #[trigger] row_says(
+            before.s.follows().says().rows,
+            how,
+            op,
+            left.0,
+            right,
+            test_in(r),
+        )
+}
+
+/// The same of the operator that the walk took.
+pub(in crate::kql) proof fn lemma_starred(
+    before: Kql,
+    how: TextOp,
+    op: Text,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Predicate,
+)
+    requires
+        is_row(left.0) ==> row_says(before.s.follows().says().rows, how, op, left.0, right, r),
+        text_operator(op) matches Some((looked, cs, negated)) ==> looks(how, looked, cs),
+    ensures
+        tells_starred(before, op, left, right, Expressed::Test(r)),
+{
+    assert(test_in(Expressed::Test(r)) == r);
+}
+
+/// Nothing is claimed of a search of a row that the lowering asks column by column.
+pub(in crate::kql) proof fn lemma_star_apart(k: Kql, row: Row, of: Expr)
+    requires
+        of.says matches Says::Compare(_, left, _) && left.says is Star,
+        !is_told_row(known(row.columns@), row.open),
+    ensures
+        forall|q: Asked| #[trigger] asked(k, row, q) ==> !covered(q, of),
+{
+    reveal(searches_row);
+}
+
+/// `* has "x"`: the walk of both sides and of the comparison is the search of the row.
+proof fn lemma_sides_starred(
+    k3: Kql,
+    k2: Kql,
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Expressed,
+)
+    requires
+        asks(q, w, at),
+        q.rows == k3.s.follows().says().rows,
+        of.says matches Says::Compare(op, l, h) && l.says is Star && searches_row(q, op@, *h)
+            && means(Expressed::Value(right.0, right.1), q, w, at, *h) && tells_searched(
+            k3,
+            k2,
+            op@,
+            left,
+            right,
+            r,
+        ) && tells_starred(k3, op@, left, right, r),
+        is_row(left.0),
+    ensures
+        means(r, q, w, at, of),
+{
+    reveal(searches_row);
+    let (op, l, h) = match of.says {
+        Says::Compare(op, l, h) => (op, l, h),
+        _ => arbitrary(),
+    };
+    let s = match constant(q, *h) {
+        Some(Value::Str(s)) => s,
+        _ => arbitrary(),
+    };
+    let (looked, cs, negated) = text_operator(op@)->0;
+    let how = choose|how: TextOp|
+        looks(how, looked, cs) && #[trigger] row_says(
+            k3.s.follows().says().rows,
+            how,
+            op@,
+            left.0,
+            right,
+            test_in(r),
+        );
+    assert(needle(w, right.0, at, s));
+    lemma_row_says(q.rows, how, op@, left.0, right, test_in(r), q, w, at, s);
+    assert(is_test(of));
+    assert(meaning::test(q, of) == meaning::texts::star(
+        q,
+        op@,
+        meaning::value(q, *h),
+        type_of(q, *h),
+        constant(q, *h),
+    ));
 }
 
 /// Whether what was made is what the query means by an expression: a value has its type and
@@ -1733,7 +1914,7 @@ pub(in crate::kql) proof fn lemma_one_more(
 }
 
 /// The operators that compare values are none of texts.
-proof fn lemma_no_text_operator(op: Text)
+pub(in crate::kql) proof fn lemma_no_text_operator(op: Text)
     requires
         relation_of(op) is Some,
     ensures
@@ -1755,7 +1936,7 @@ pub(in crate::kql) proof fn lemma_no_relation(op: Text)
 }
 
 /// What KQL says of a comparison by its two sides, when neither is `*` or guessed.
-proof fn lemma_test_of_sides(q: Asked, of: Expr, op: Text, l: Expr, h: Expr)
+pub(in crate::kql) proof fn lemma_test_of_sides(q: Asked, of: Expr, op: Text, l: Expr, h: Expr)
     requires
         of.says matches Says::Compare(o, x, y) && o@ == op && *x == l && *y == h,
         !(l.says is Star),
@@ -1881,6 +2062,7 @@ proof fn lemma_sides_compared(
 )
     requires
         covered(q, of),
+        of.says matches Says::Compare(_, l, _) && !(l.says is Star),
         of.says matches Says::Compare(op, l, h) && relation_of(op@) is Some && compares(
             q,
             op@,
@@ -1986,6 +2168,7 @@ proof fn lemma_sides_searched(
 )
     requires
         covered(q, of),
+        of.says matches Says::Compare(_, l, _) && !(l.says is Star),
         asks(q, w, at),
         q.rows == k3.s.follows().says().rows,
         of.says matches Says::Compare(op, l, h) && searches(q, op@, *l, *h) && means(
@@ -2062,15 +2245,17 @@ pub(in crate::kql) proof fn lemma_two_compared(
     r: Expressed,
 )
     requires
-        of.says matches Says::Compare(op, l, h) && walks_term(k, row0, k1, row1, *l, left)
-            && walks_term(k1, row1, k3, row2, *h, right) && tells_compared(
+        of.says matches Says::Compare(op, l, h) && walks_term(k, row0, k1, row1, *l, left) && (
+        l.says is Star ==> star_read(k, row0, k1, row1, Expressed::Value(left.0, left.1))
+            && tells_starred(k3, op@, left, right, r)) && walks_term(k1, row1, k3, row2, *h, right)
+            && tells_compared(k3, k2, op@, left, right, r) && tells_searched(
             k3,
             k2,
             op@,
             left,
             right,
             r,
-        ) && tells_searched(k3, k2, op@, left, right, r),
+        ),
     ensures
         walks(k, row0, k2, row2, of, r),
 {
@@ -2082,15 +2267,20 @@ pub(in crate::kql) proof fn lemma_two_compared(
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, k2) && row2 == row0
         && (ready(q, k, k2) ==> means(r, q, w, at, of)) by {
+        assert(l.says is Star ==> goes_on(k, k1) && row1 == row0);
+        assert(!(l.says is Star) ==> covered(q, *l));
+        assert(covered(q, *h));
+        assert(goes_on(k, k1) && row1 == row0);
         assert(asked(k1, row1, q));
-        assert(covered(q, *l) && covered(q, *h));
-        assert(goes_on(k, k1) && goes_on(k1, k3));
+        assert(goes_on(k1, k3));
         assert(goes_on(k3, k2)) by {
             reveal(tells_compared);
         }
         if ready(q, k, k2) {
             assert(ready(q, k, k1) && ready(q, k1, k3) && ready(q, k3, k2));
-            if searches(q, op@, *l, *h) {
+            if l.says is Star {
+                lemma_sides_starred(k3, k2, q, w, at, of, left, right, r);
+            } else if searches(q, op@, *l, *h) {
                 lemma_sides_searched(k3, k2, q, w, at, of, left, right, r);
             } else {
                 lemma_sides_compared(k3, k2, q, w, at, of, left, right, r);

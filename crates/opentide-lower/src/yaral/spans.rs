@@ -331,6 +331,12 @@ pub(super) proof fn lemma_own_spans(ctx: Ctx, window: Window, l: Lie, t: int, s:
                 requires
                     0 < size,
             ;
+            let first = block(t, size, tumbling_origin(env, size)).start;
+            assert(all[i].0 == t && all[i].1 == t);
+            assert(0int * size == 0) by (nonlinear_arith);
+            assert(of.len() == 1);
+            assert(of[0].start == first && of[0].end == first + size);
+            assert(own_starts(l, t)[0] == first);
             assert(of[0] == s);
             lemma_spread_has(all, f, s);
             lemma_once_has(all.map_values(f).flatten(), s);

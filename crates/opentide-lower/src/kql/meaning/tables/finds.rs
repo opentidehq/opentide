@@ -20,7 +20,11 @@ use super::super::super::tree::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
+use super::super::texts::star;
+#[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, found};
+#[cfg(verus_keep_ghost)]
+use super::rows::row_by_row;
 #[cfg(verus_keep_ghost)]
 use super::rows::{
     Rows, as_read, boxed_table, exactly, has_column, in_any_order, names_of, only_columns,
@@ -31,11 +35,17 @@ use super::shapes::{self, named_shapes_of};
 #[cfg(verus_keep_ghost)]
 use super::{cell, columns_of, joined, named_table, search_name, search_tag, where_rows};
 #[cfg(verus_keep_ghost)]
+use super::{kept_row, on_row};
+#[cfg(verus_keep_ghost)]
+use crate::form::Constant;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::just;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Event, Fate, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::event_row;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column};
+use opentide_semantics::value::{Record, Text, Value, column, with};
 use vstd::prelude::*;
 
 verus! {
@@ -202,9 +212,89 @@ pub(in crate::kql) open spec fn called_rows(may: Rows, tag: Text, called: Option
     }
 }
 
+/// Whether the query, or who reads its rows, writes "`$table`".
+pub(in crate::kql) open spec fn tags(q: Asked) -> bool {
+    q.names.contains("$table"@)
+}
+
+/// The text of an expression that is a literal text and no more: what a
+/// `search` looks for in every column.
+pub(in crate::kql) open spec fn text_alone(e: Expr) -> Option<Text> {
+    match e.says {
+        Says::Literal(literal) => match literal.value {
+            Some((Constant::Text(text), _)) => Some(text@),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The operator that a word alone is looked for by.
+pub(in crate::kql) open spec fn alone_by(exact: bool) -> Text {
+    if exact {
+        "has_cs"@
+    } else {
+        "has"@
+    }
+}
+
+/// Whether `g` is what a `search` for a text alone keeps of the row with this
+/// number: as `* has` of the columns the rows had before it, so that neither
+/// `$table` nor its value is searched (measured: Kusto emulator, 2027-01-01).
+pub(in crate::kql) open spec fn alone_at(
+    q: Asked,
+    before: Tabled,
+    exact: bool,
+    s: Text,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool {
+    |i: int, g: Fate<Seq<Record>>|
+        kept_row(
+            star(
+                on_row(q, before, rows[i]),
+                alone_by(exact),
+                just(Value::Str(s)),
+                Type::Str,
+                Some(Value::Str(s)),
+            ),
+            rows[i],
+            g,
+        )
+}
+
+/// What a `search` for a text alone makes of rows.
+pub(in crate::kql) open spec fn alone_rows(
+    q: Asked,
+    before: Tabled,
+    exact: bool,
+    s: Text,
+) -> spec_fn(Seq<Record>) -> Rows {
+    |rows: Seq<Record>| row_by_row(rows.len(), alone_at(q, before, exact, s, rows))
+}
+
+/// Each row with something in the module's own column of this name.
+pub(in crate::kql) open spec fn each_noted(
+    rows: Seq<Record>,
+    own: Text,
+    vs: Seq<Value>,
+    f: Fate<Seq<Record>>,
+) -> bool {
+    vs.len() == rows.len() && f == Ok::<Seq<Record>, Stop>(
+        Seq::new(rows.len(), |i: int| with(rows[i], own, vs[i])),
+    )
+}
+
+/// The rows with something there: a column of one `$` is no part of a result, so nothing is
+/// claimed of it.
+pub(in crate::kql) open spec fn noted_rows(own: Text) -> spec_fn(Seq<Record>) -> Rows {
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>| exists|vs: Seq<Value>| #[trigger] each_noted(rows, own, vs, f)
+}
+
 /// "`search`" as a stage: the rows that what it looks for is true of. "The
 /// output always includes a column called `$table`": it is added to the rows
-/// found, and one that they have stays.
+/// found, and one that they have stays. Where nobody writes that name (see
+/// [`tags`]), what it holds is left open ([`Tabled::untold`]).
 pub(in crate::kql) open spec fn searched(
     q: Asked,
     before: Tabled,
@@ -214,16 +304,24 @@ pub(in crate::kql) open spec fn searched(
     decreases s, 3nat, 0nat,
 {
     match s.is {
-        Does::Search(_, asks, _) => {
+        Does::Search(exact, asks, _) => {
             let found = match asks {
-                Some(e) => then(before.may, where_rows(q, before, e)),
+                Some(e) => match text_alone(e) {
+                    Some(s) => then(before.may, alone_rows(q, before, exact, s)),
+                    None => then(before.may, where_rows(q, before, e)),
+                },
                 None => before.may,
             };
+            let tagged = Tabled { columns: tag_first(before.columns, "$table"@), ..before };
             if has_column(before.columns, "$table"@) {
                 with_rows(before, as_read(before.stored, found))
-            } else {
-                let tagged = Tabled { columns: tag_first(before.columns, "$table"@), ..before };
+            } else if tags(q) {
                 with_rows(tagged, as_read(tagged.stored, called_rows(found, "$table"@, called)))
+            } else {
+                Tabled {
+                    untold: true,
+                    ..with_rows(tagged, as_read(tagged.stored, then(found, noted_rows("$table"@))))
+                }
             }
         },
         _ => before,
@@ -478,6 +576,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
                         joined::both_rows(before.may, kept, a, b, f, Some((tag, called))),
                 given: q.given,
+                untold: before.untold || leg.untold,
             }
         } else {
             Tabled {
@@ -486,6 +585,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 stored: Map::empty(),
                 may: exactly(Ok(Seq::empty())),
                 given: q.given,
+                untold: false,
             }
         },
         _ => boxed_table(q, "search"@, Seq::empty()),
@@ -509,6 +609,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                     stored: q.fields,
                     may: exactly(Ok(q.events.map_values(|v: Event| event_row(v)))),
                     given: q.given,
+                    untold: false,
                 };
                 let kept = match sr.asks {
                     Some(e) => then(events.may, where_rows(q, events, e)),
@@ -558,6 +659,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                                 ),
                         ),
                         given: q.given,
+                        untold: false,
                     }
                 },
                 None => found,
@@ -573,6 +675,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                             as_read(Map::empty(), smart_rows(q, s, sr.tables@.len())),
                         ),
                         given: q.given,
+                        untold: false,
                     }
                 } else {
                     Tabled {
@@ -583,6 +686,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                             loosely(shown.may, shown.stored, tag_first(common(legs), tag)),
                         ),
                         given: q.given,
+                        untold: false,
                     }
                 }
             } else {

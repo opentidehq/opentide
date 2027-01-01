@@ -237,6 +237,7 @@ pub(in crate::kql) open spec fn boxed_table(
         stored: Map::empty(),
         may: boxed(q, name, inputs),
         given: q.given,
+        untold: false,
     }
 }
 
