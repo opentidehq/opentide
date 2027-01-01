@@ -102,6 +102,7 @@ mod pins;
 mod place;
 mod plain;
 mod ranked;
+mod ranked_each;
 #[cfg(verus_keep_ghost)]
 mod ranked_flow;
 #[cfg(verus_keep_ghost)]

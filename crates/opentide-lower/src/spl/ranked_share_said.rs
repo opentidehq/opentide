@@ -540,7 +540,7 @@ proof fn lemma_group_number(
 
 /// What a table of groups is, opened.
 #[verifier::spinoff_prover]
-proof fn lemma_opened(
+pub(in crate::spl) proof fn lemma_opened(
     s: Searched,
     cols: Layout,
     rows: Seq<Record>,

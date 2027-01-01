@@ -283,7 +283,7 @@ impl Lowering<'_> {
         clippy::too_many_lines,
         reason = "the options, the counts and their columns"
     )]
-    // unproved(pending #5244): what `ranked` leaves: beside a `by` the share is of a window whose key is a whole list, where Splunk has each of its values, and nothing is proved of the first rows of each `by`
+    // unproved(pending #5244): what `ranked` leaves: beside a `by` the share is of a window whose key is a whole list, where Splunk has each of its values
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();

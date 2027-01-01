@@ -157,7 +157,12 @@ pub(in crate::spl) open spec fn there_of(
 
 /// A table whose order is let go of is the table.
 #[verifier::spinoff_prover]
-proof fn lemma_let_go(me: Lowering, from: Table, to: Table, may: spec_fn(Ground, Flow) -> bool)
+pub(in crate::spl) proof fn lemma_let_go(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    may: spec_fn(Ground, Flow) -> bool,
+)
     requires
         flows(me, from, may),
         cols_of(to) == cols_of(from),

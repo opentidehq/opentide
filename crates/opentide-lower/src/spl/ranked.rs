@@ -2,13 +2,13 @@
 //!
 //! What is proved: the values that are there most, or least, with how many rows each has, in an
 //! order that Splunk allows (the meaning's `ranking`), and without a `by` the share of each
-//! ([`super::ranked_share`]).
+//! ([`super::ranked_share`]). With a limit and a `by`, the first of each `by`
+//! ([`super::ranked_each`]).
 //!
 //! Left out of what is said, by name ([`told_top`]):
 //! - a stage that shows the share (`percent`), as one does without `showperc=f`, beside a `by`,
 //!   and a `percentfield` that [`super::ranked_share`] leaves out;
 //! - one that does not show the count;
-//! - a `by` beside a limit that is not 0;
 //! - a limit above 32 bits;
 //! - a field that holds a time, and a `countfield` with a `*`.
 #[cfg(verus_keep_ghost)]
@@ -59,6 +59,11 @@ use super::meaning::stages::{Flow, Searched, command};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, column_of, known_of, place_of};
 use super::plain::{Aggregation, At, Counts, Does, Item, Stage, Word, WordKind};
+use super::ranked_each::cut_each;
+#[cfg(verus_keep_ghost)]
+use super::ranked_each::{
+    each_of, is_each_of, is_some_each, lemma_each_flow, lemma_each_ranking, unlimited,
+};
 #[cfg(verus_keep_ghost)]
 use super::ranked_flow::{cut_names, is_cut, lemma_picked_flow, picked_of};
 #[cfg(verus_keep_ghost)]
@@ -690,7 +695,6 @@ pub(in crate::spl) open spec fn told_top(cols: Layout, of: Stage, words: Seq<Wor
         let asks = ranked(of, words)->0;
         &&& asks.has_count
         &&& asks.has_percent ==> asks.by.len() == 0 && is_shared(cols, asks.percent)
-        &&& asks.most > 0 ==> asks.by.len() == 0
         &&& is_plain_name(asks.count)
         &&& forall|i: int|
             0 <= i < (asks.by + asks.fields).len() ==> !(known_of(
@@ -823,6 +827,11 @@ proof fn lemma_few(
     }
 }
 
+/// Whether no limit stands beside a `by`.
+pub(in crate::spl) open spec fn is_whole_cut(asks: Ranked) -> bool {
+    asks.most > 0 ==> asks.by.len() == 0
+}
+
 /// What is picked of the groups is what the command gives.
 #[verifier::spinoff_prover]
 proof fn lemma_top_given(
@@ -841,6 +850,7 @@ proof fn lemma_top_given(
         of.does == Does::Top(words),
         told_top(cols, of, words@),
         !(ranked(of, words@)->0).has_percent,
+        is_whole_cut(ranked(of, words@)->0),
         forall|n: Text| #[trigger] place_of(mid, n) == column_of(n),
         ({
             let asks = ranked(of, words@)->0;
@@ -979,6 +989,7 @@ proof fn lemma_cut_flow(
 
 /// The groups, sorted and cut, say what the command gives of each table that is allowed.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 proof fn lemma_top_flow(
     me: Lowering,
     cols: Layout,
@@ -995,6 +1006,7 @@ proof fn lemma_top_flow(
         of.does == Does::Top(words),
         told_top(cols, of, words@),
         !(ranked(of, words@)->0).has_percent,
+        is_whole_cut(ranked(of, words@)->0),
         is_cut_of(mid, to, ranked(of, words@)->0, of.name@ == "rare"@, keys),
         ({
             let asks = ranked(of, words@)->0;
@@ -1023,9 +1035,6 @@ proof fn lemma_top_flow(
     let by = asks.by + asks.fields;
     let all = seq![counts_all(asks, text)];
     let less = groups_of(whole, cols, by, all, may);
-    assert(asks.most > 0 ==> asks.by.len() == 0) by {
-        reveal(told_top);
-    }
     lemma_cut_flow(me, cols, mid, to, asks, rare, text, keys, less);
     let some = picked_of(whole, cols_of(mid), asks, rare, less);
     let more = given(whole, of, first, may);
@@ -1105,6 +1114,7 @@ proof fn lemma_top_may(
         of.does == Does::Top(words),
         told_top(cols_of(from), of, words@),
         !(ranked(of, words@)->0).has_percent,
+        is_whole_cut(ranked(of, words@)->0),
         groups_said(was, from, me, mid, counts),
         is_counting(counts, ranked(of, words@)->0, text),
         is_cut_of(mid, to, ranked(of, words@)->0, of.name@ == "rare"@, keys),
@@ -1154,6 +1164,7 @@ proof fn lemma_top(
         of.does == Does::Top(words),
         told_top(cols_of(from), of, words@),
         !(ranked(of, words@)->0).has_percent,
+        is_whole_cut(ranked(of, words@)->0),
         groups_said(was, from, me, mid, counts),
         is_counting(counts, ranked(of, words@)->0, text),
         is_cut_of(mid, to, ranked(of, words@)->0, of.name@ == "rare"@, keys),
@@ -1412,6 +1423,208 @@ proof fn lemma_reach_fits(s: Searched, cols: Layout, of: Stage, words: Vec<Word>
     hide(super::beside_table::beside_in_reach);
 }
 
+/// The first of each `by` of the groups are what the command gives.
+#[verifier::spinoff_prover]
+proof fn lemma_each_given(
+    whole: Whole,
+    cols: Layout,
+    mid: Layout,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    text: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+    g: Ground,
+    f: Flow,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols, of, words@),
+        !(ranked(of, words@)->0).has_percent,
+        (ranked(of, words@)->0).most > 0 && (ranked(of, words@)->0).by.len() > 0,
+        forall|n: Text| #[trigger] place_of(mid, n) == column_of(n),
+        ({
+            let asks = ranked(of, words@)->0;
+            each_of(
+                whole,
+                mid,
+                asks,
+                of.name@ == "rare"@,
+                groups_of(whole, cols, asks.by + asks.fields, seq![counts_all(asks, text)], may),
+            )(g, f)
+        }),
+    ensures
+        given(whole, of, first, may)(g, f),
+{
+    hide(super::meaning::stages::statistics::grouped);
+    hide(super::meaning::stages::statistics::ranking);
+    hide(picks);
+    hide(ranked);
+    hide(super::firsts::first_each);
+    hide(super::ranked_each::by_values);
+    reveal(told_top);
+    let asks = ranked(of, words@)->0;
+    let rare = of.name@ == "rare"@;
+    let by = asks.by + asks.fields;
+    let all = seq![counts_all(asks, text)];
+    let s = asks_of(g, whole);
+    let less = groups_of(whole, cols, by, all, may);
+    let run = choose|run: Flow| #[trigger]
+        picked_of(whole, mid, unlimited(asks), rare, less)(g, run) && f == (Flow {
+            rows: super::firsts::first_each(
+                run.rows,
+                |row: Record| super::ranked_each::by_values(mid, asks, row),
+                asks.most,
+            ),
+            cols: mid,
+        });
+    let (groups, found) = choose|groups: Flow, found: Seq<int>| #[trigger]
+        less(g, groups) && groups.cols == mid && #[trigger] picks(
+            mid,
+            unlimited(asks),
+            rare,
+            groups.rows,
+            found,
+            run.rows,
+        );
+    let before = choose|before: Flow| #[trigger]
+        may(g, before) && before.cols == cols && super::meaning::stages::statistics::grouped(
+            s,
+            cols,
+            before.rows,
+            super::meaning::stages::statistics::cells_of(s, cols, by),
+            by,
+            all,
+            super::ranked_said::plainly(),
+            groups,
+        ) && super::counted_flow::are_shaped(by, all, groups.rows);
+    assert(all[0] == counts_all(asks, text));
+    assert forall|i: int| 0 <= i < groups.rows.len() implies is_counted(
+        mid,
+        asks,
+        #[trigger] groups.rows[i],
+    ) by {
+        let row = groups.rows[i];
+        assert(super::meaning::stages::rows::at(row, column_of(all[0].name)) is Int);
+    }
+    lemma_each_ranking(s, before, asks, rare, text, groups, run.rows, found, f);
+    assert(command(s, of, first, before, f)) by {
+        letters!["top" "rare"];
+    }
+}
+
+/// So it is of the tables that are allowed.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_each_may(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    mid: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    counts: Counts,
+    text: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols_of(from), of, words@),
+        !(ranked(of, words@)->0).has_percent,
+        (ranked(of, words@)->0).most > 0 && (ranked(of, words@)->0).by.len() > 0,
+        groups_said(was, from, me, mid, counts),
+        is_counting(counts, ranked(of, words@)->0, text),
+        is_some_each(mid, to, ranked(of, words@)->0, of.name@ == "rare"@),
+        cut_free(me, was),
+        me.whole() == was.whole(),
+        flows(was, from, may),
+    ensures
+        flows(me, to, given(was.whole(), of, first, may)),
+{
+    hide(groups_said);
+    hide(groups_of);
+    hide(all_few);
+    hide(given);
+    hide(ranked);
+    hide(cols_of);
+    hide(grouped_cols);
+    hide(is_counting);
+    hide(counts_all);
+    hide(all_asked);
+    hide(each_of);
+    hide(place_of);
+    hide(column_of);
+    hide(super::firsts::keeps);
+    hide(super::ranked_each::sorts_each);
+    hide(rows_in);
+    let (whole, cols) = (was.whole(), cols_of(from));
+    let asks = ranked(of, words@)->0;
+    let rare = of.name@ == "rare"@;
+    let by = asks.by + asks.fields;
+    let all = seq![counts_all(asks, text)];
+    lemma_counting(counts, asks, text);
+    lemma_few(whole, cols, by, asks, text, may);
+    lemma_groups_of(was, me, from, mid, counts, by, all, may);
+    lemma_plain_places(cols, by, all, cols_of(mid));
+    let less = groups_of(whole, cols, by, all, may);
+    let (order, per) = choose|order: Running, per: Seq<Term>| #[trigger]
+        is_each_of(mid, to, asks, rare, order, per);
+    lemma_each_flow(me, mid, to, asks, rare, order, per, less);
+    let some = each_of(whole, cols_of(mid), asks, rare, less);
+    let more = given(whole, of, first, may);
+    assert forall|g: Ground, f: Flow| #[trigger]
+        some(g, f) && f.cols == cols_of(to) && rows_in(g, whole, f) implies more(g, f) by {
+        lemma_each_given(whole, cols, cols_of(mid), of, first, words, text, may, g, f);
+    }
+    lemma_wider_flow(me, to, some, more);
+}
+
+/// So it is what the stage promises.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_top_each(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    mid: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    counts: Counts,
+    text: Text,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols_of(from), of, words@),
+        !(ranked(of, words@)->0).has_percent,
+        (ranked(of, words@)->0).most > 0 && (ranked(of, words@)->0).by.len() > 0,
+        groups_said(was, from, me, mid, counts),
+        is_counting(counts, ranked(of, words@)->0, text),
+        is_some_each(mid, to, ranked(of, words@)->0, of.name@ == "rare"@),
+    ensures
+        stage_said(was, from, me, to, of, first),
+{
+    hide(groups_said);
+    hide(given);
+    hide(super::staged::reached);
+    hide(ranked);
+    hide(cols_of);
+    hide(is_counting);
+    hide(is_some_each);
+    hide(super::staged::told_stage);
+    hide(super::staged::stands);
+    lemma_groups_go_on(was, me, from, mid, counts);
+    if cut_free(me, was) {
+        assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+            flows(was, from, may) implies flows(me, to, given(was.whole(), of, first, may)) by {
+            lemma_each_may(was, me, from, mid, to, of, first, words, counts, text, may);
+        }
+    }
+}
+
 // ---- How a cut is read
 /// Whether a key of an order is read by a term, in this direction, and what lacks it last.
 pub open spec fn is_key(k: (Term, Choice<Dir>, Choice<Place>), name: Text, rare: bool) -> bool {
@@ -1640,11 +1853,7 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     let Some(asks) = read_top(of, words) else {
         return Err(table);
     };
-    if !asks.count.1
-        || asks.most.0 > 0 && !asks.by.is_empty()
-        || !is_name(asks.count.0.as_str())
-        || !top && has_option(of, "useother")
-    {
+    if !asks.count.1 || !is_name(asks.count.0.as_str()) || !top && has_option(of, "useother") {
         return Err(table);
     }
     proof_decl! { let ghost (was, from) = (*me, table); }
@@ -1703,6 +1912,21 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
         }
     };
     proof_decl! { let ghost groups = mid; }
+    if asks.most.0 > 0 && !asks.by.is_empty() {
+        let to = cut_each(me, &asks, top, mid);
+        proof! {
+            letters!["top" "rare"];
+            let (said, rare) = (asks.said(), !top);
+            assert(said.by.len() > 0);
+            assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
+                if told_top(cols_of(from), *of, words@) {
+                    lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);
+                    lemma_top_each(was, *me, from, groups, to, *of, first, *words, counts, "count"@);
+                }
+            }
+        }
+        return Ok(to);
+    }
     let to = cut(&asks, top, mid);
     proof_decl! {
         let ghost (said, rare) = (asks.said(), !top);

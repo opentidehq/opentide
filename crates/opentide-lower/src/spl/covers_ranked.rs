@@ -1,5 +1,5 @@
 //! What is said of `top` and `rare` is said of some: `told_top` has a `top limit=0 showperc=f a by
-//! h`, and a `top h` and a `rare h` with their shares, over fields that the events may have. A
+//! h`, a `top limit=3 showperc=f h by u`, and a `top h` and a `rare h` with their shares, over fields that the events may have. A
 //! definition there that is emptied fails this.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -225,6 +225,99 @@ proof fn lemma_a_bare(cols: Layout, of: Stage, words: Vec<Word>)
     assert(!(known_of(cols, h).kind is Time) && !(known_of(cols, "percent"@).kind is Time));
     assert(super::counted::is_plain_name("percent"@) && super::counted::is_plain_name("count"@));
     assert(super::ranked_share::is_shared(cols, "percent"@));
+}
+
+/// A `top limit=3 showperc=f h by u`.
+spec fn is_first_of(of: Stage, words: Seq<Word>) -> bool {
+    &&& of.name@ == "top"@
+    &&& of.options@.len() == 2
+    &&& !of.options@[0].joins && of.options@[0].name@ == "limit"@ && of.options@[0].value@ == "3"@
+    &&& !of.options@[1].joins && of.options@[1].name@ == "showperc"@ && of.options@[1].value@
+        == "f"@
+    &&& words.len() == 3
+    &&& words[0].kind is Name && words[0].name@ == "h"@
+    &&& words[1].kind is Name && words[1].name@ == "by"@
+    &&& words[2].kind is Name && words[2].name@ == "u"@
+}
+
+/// Its options.
+#[verifier::spinoff_prover]
+proof fn lemma_first_options(of: Stage, words: Seq<Word>)
+    requires
+        is_first_of(of, words),
+    ensures
+        options_in(of, super::ranked::rank_options()),
+        option(of, "limit"@) == Some("3"@) && whole("3"@) == Some(3nat),
+        option(of, "showperc"@) == Some("f"@) && flag("f"@) == Some(false),
+        option(of, "countfield"@) is None && option(of, "percentfield"@) is None,
+        option(of, "showcount"@) is None && option(of, "useother"@) is None,
+{
+    letters();
+    reveal_strlit("3");
+    let all = super::ranked::rank_options();
+    assert(all[0] == "limit"@ && all[4] == "showperc"@);
+    assert(of.options@[0].name@ == "limit"@ && of.options@[1].name@ == "showperc"@);
+    assert("limit"@ != "showperc"@ && "useother"@ != "showperc"@);
+    let t = "3"@;
+    reveal_with_fuel(leading, 2);
+    reveal_with_fuel(digits_value, 2);
+    assert(t.skip(1) =~= Seq::<char>::empty());
+    assert(t.drop_last() =~= Seq::<char>::empty());
+    assert(leading(t) == 1 && digits_value(t) == 3);
+}
+
+/// Its words.
+#[verifier::spinoff_prover]
+proof fn lemma_first_words(of: Stage, words: Seq<Word>)
+    requires
+        is_first_of(of, words),
+    ensures
+        rest_of(words) == words,
+        by_at(words) == 1,
+        words.take(1).len() == 1 && word_names(words.take(1)) == seq!["h"@],
+        words.skip(2).len() == 1 && word_names(words.skip(2)) == seq!["u"@],
+        all_names(words.take(1)) && all_names(words.skip(2)),
+        nothing_past(words),
+{
+    letters();
+    assert(fold(Case::Ascii, words[0].name@).len() == 1);
+    assert(fold(Case::Ascii, words[1].name@) =~= "by"@);
+    assert(words.skip(1)[0] == words[1]);
+    reveal_with_fuel(by_at, 3);
+    assert(word_names(words.take(1)) =~= seq!["h"@]);
+    assert(word_names(words.skip(2)) =~= seq!["u"@]);
+}
+
+/// It is said, where neither field is known to hold times.
+#[verifier::spinoff_prover]
+proof fn lemma_a_first(cols: Layout, of: Stage, words: Vec<Word>)
+    requires
+        of.does == Does::Top(words),
+        is_first_of(of, words@),
+        !cols.known.contains_key("h"@) && !cols.known.contains_key("u"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+        (ranked(of, words@)->0).most == 3 && (ranked(of, words@)->0).by.len() == 1,
+{
+    hide(option);
+    hide(options_in);
+    hide(by_at);
+    lemma_first_options(of, words@);
+    lemma_first_words(of, words@);
+    letters();
+    reveal_strlit("u");
+    reveal(told_top);
+    let (h, u) = ("h"@, "u"@);
+    let names = seq![h] + seq![u];
+    assert(names.len() == 2 && names[0] == h && names[1] == u);
+    assert(h[0] != u[0]);
+    assert(keys_said(names));
+    assert(!names.contains("count"@) && !names.contains("percent"@));
+    assert(ranked(of, words@) is Some);
+    let by = seq![u] + seq![h];
+    assert(by[0] == u && by[1] == h && by.len() == 2);
+    assert(!(known_of(cols, h).kind is Time) && !(known_of(cols, u).kind is Time));
 }
 
 } // verus!
