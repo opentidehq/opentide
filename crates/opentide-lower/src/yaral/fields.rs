@@ -14,6 +14,8 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -94,6 +96,8 @@ use crate::called::plain_call;
 use crate::called::{all_worth, lemma_call_worth, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_mapped_worth, over_each};
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
 use crate::cast::{as_a, count};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -266,6 +270,69 @@ impl Path {
 }
 
 verus! {
+
+/// A value, or where it is missing the whole seconds of a time, the fraction cut downward. A
+/// number is counted as seconds.
+pub(super) open spec fn or_floored(value: Value, time: Value) -> Value {
+    if value is Missing {
+        number::cast(
+            as_kind(time, Kind::Time, Some(1_000_000_000int)),
+            Kind::Int,
+            Some(1_000_000_000int),
+            Fraction::Floor,
+        )
+    } else {
+        value
+    }
+}
+
+/// What the names have under a value, the last of them being the `seconds` of a time: where
+/// there is none of that name, the seconds of the time itself.
+pub(super) open spec fn seconds_under(v: Value, names: Seq<Text>) -> Value {
+    if names.len() == 0 {
+        v
+    } else {
+        or_floored(under_keys(v, names), under_keys(v, names.drop_last()))
+    }
+}
+
+/// The same of the columns of the row.
+pub(super) open spec fn seconds_read(s: Scope, element: Option<Text>, steps: Seq<Step>) -> Value {
+    or_floored(
+        cell_of(s, column_read(element, all_said(steps))),
+        cell_of(s, column_read(element, all_said(steps.take(steps.len() - 1)))),
+    )
+}
+
+/// Where the last repeated field of which no element is picked is: -1 where there is none.
+pub(super) open spec fn last_list(steps: Seq<Step>) -> int
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        -1
+    } else if is_a_list(steps.last()) {
+        steps.len() - 1
+    } else {
+        last_list(steps.drop_last())
+    }
+}
+
+/// What the event has of the seconds of a time.
+pub(super) open spec fn seconds_listed(s: Scope, steps: Seq<Step>) -> Value {
+    let last = last_list(steps);
+    if last < 0 {
+        if steps.len() == 0 {
+            cell_of(s, column_read(None, all_said(steps)))
+        } else {
+            seconds_read(s, None, steps)
+        }
+    } else {
+        over_each(
+            or_none(cell_of(s, written_as(all_said(steps.take(last + 1))))),
+            |x: Value| seconds_under(x, names_typed(steps.skip(last + 1))),
+        )
+    }
+}
 
 /// Whether `k` is the last step that is a repeated field of which no element is picked.
 pub(super) open spec fn is_last_open(open: Seq<bool>, k: int) -> bool {
@@ -1454,41 +1521,90 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
 
 /// A value, or where there is none the whole seconds of the time that it is of. A time
 /// that is a number is taken as seconds.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, s: Scope, v: Value, u: Value|
+            #![trigger worth(w, value, s, v), worth(w, time, s, u)]
+            worth(w, value, s, v) && worth(w, time, s, u) ==> worth(w, r, s, or_floored(v, u)),
+)]
 fn or_seconds(value: Term, time: Term, at: ByteSpan) -> Term {
-    let time = as_a(time, Kind::Time, Some(Duration::seconds(1))).at(at, &[]);
-    let seconds = count(time, Duration::seconds(1), Fraction::Floor).at(at, &[]);
-    call("coalesce", vec![value, seconds]).at(at, &[])
+    proof_decl! { let ghost (given, of) = (value, time); }
+    let typed = as_a(time, Kind::Time, Some(Duration::seconds(1)));
+    proof_decl! { let ghost typed_bare = typed; }
+    let typed = typed.at(at, &[]);
+    proof_decl! { let ghost typed_at = typed; }
+    let counted = count(typed, Duration::seconds(1), Fraction::Floor);
+    proof_decl! { let ghost counted_bare = counted; }
+    let seconds = counted.at(at, &[]);
+    proof_decl! { let ghost counted_at = seconds; }
+    let made = or_else(value, seconds);
+    proof_decl! { let ghost bare = made; }
+    let r = made.at(at, &[]);
+    proof! {
+        assert forall|w: World, s: Scope, v: Value, u: Value|
+            #![trigger worth(w, given, s, v), worth(w, of, s, u)]
+            worth(w, given, s, v) && worth(w, of, s, u) implies worth(w, r, s, or_floored(v, u)) by {
+            let time_v = as_kind(u, Kind::Time, Some(1_000_000_000int));
+            let floored = number::cast(time_v, Kind::Int, Some(1_000_000_000int), Fraction::Floor);
+            assert(worth(w, typed_bare, s, time_v));
+            lemma_placed_worth(w, typed_at, typed_bare, s, time_v);
+            assert(worth(w, counted_bare, s, floored));
+            lemma_placed_worth(w, counted_at, counted_bare, s, floored);
+            assert(worth(w, bare, s, or_floored(v, u)));
+            lemma_placed_worth(w, r, bare, s, or_floored(v, u));
+        }
+    }
+    r
 }
 
 /// [`value_of`] for the steps behind a path's last list: of the `seconds` of a
 /// time (`timed`), also that time's.
 ///
-/// As there, only a path of fields is proved, and of a time's seconds nothing: pending (#5246).
+/// As there, only a path of fields is proved.
 #[verus_spec(r =>
     ensures
         !timed ==> answers(r),
-        all_fields(steps@) && !timed ==> plainly(r.formal()) && forall|w: World, s: Scope|
+        all_fields(steps@) && (!timed || steps@.len() == 0) ==> plainly(r.formal()) && forall|w: World, s: Scope|
             #![trigger worth(w, r, s, cell_of(s, column_read(text_there(element), all_said(steps@))))]
             worth(w, r, s, cell_of(s, column_read(text_there(element), all_said(steps@)))),
+        all_fields(steps@) && timed && steps@.len() > 0 ==> plainly(r.formal()) && forall|w: World, s: Scope|
+            #![trigger worth(w, r, s, seconds_read(s, text_there(element), steps@))]
+            worth(w, r, s, seconds_read(s, text_there(element), steps@)),
 )]
 fn value_behind(element: Option<&str>, steps: &[Step], timed: bool, at: ByteSpan) -> Term {
     let value = value_of(element, steps, at);
     if !timed || steps.is_empty() {
         return value;
     }
-    let time = value_of(element, slice_subrange(steps, 0, steps.len() - 1), at);
-    or_seconds(value, time, at)
+    let above = slice_subrange(steps, 0, steps.len() - 1);
+    let time = value_of(element, above, at);
+    proof_decl! { let ghost (given, of) = (value, time); }
+    let r = or_seconds(value, time, at);
+    proof! {
+        if all_fields(steps@) {
+            assert(above@ =~= steps@.take(steps@.len() - 1));
+            assert(all_fields(above@));
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, seconds_read(s, text_there(element), steps@)) by {
+                assert(worth(w, given, s, cell_of(s, column_read(text_there(element), all_said(steps@)))));
+                assert(worth(w, of, s, cell_of(s, column_read(text_there(element), all_said(above@)))));
+            }
+        }
+    }
+    r
 }
 
 /// The same behind a value: each step into it, one behind the other.
 ///
-/// Only a path of fields is proved, and of a time's seconds nothing: pending (#5246).
+/// Only a path of fields is proved.
 #[verus_spec(r =>
     ensures
         all_fields(steps@) && !timed ==> (plainly(base.formal()) || steps@.len() > 0 ==> plainly(r.formal()))
             && forall|w: World, s: Scope, v: Value| #[trigger] worth(w, base, s, v)
                 ==> worth(w, r, s, under_keys(v, names_typed(steps@))),
+        all_fields(steps@) && timed ==> (plainly(base.formal()) || steps@.len() > 0 ==> plainly(r.formal()))
+            && forall|w: World, s: Scope, v: Value| #[trigger] worth(w, base, s, v)
+                ==> worth(w, r, s, seconds_under(v, names_typed(steps@))),
 )]
 pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) -> Term {
     proof_decl! { let ghost given = base; }
@@ -1500,9 +1616,11 @@ pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= steps@.len(),
-            all_fields(steps@) && !timed ==> (plainly(given.formal()) || i > 0 ==> plainly(value.formal())),
-            all_fields(steps@) && !timed ==> forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
+            all_fields(steps@) ==> (plainly(given.formal()) || i > 0 ==> plainly(value.formal())),
+            all_fields(steps@) && (!timed || i < steps@.len() || i == 0) ==> forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
                 ==> worth(w, value, s, under_keys(v, names_typed(steps@).take(i as int))),
+            all_fields(steps@) && timed && i == steps@.len() && i > 0 ==> forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
+                ==> worth(w, value, s, seconds_under(v, names_typed(steps@))),
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
@@ -1513,24 +1631,49 @@ pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) 
             None
         };
         value = step_into(value, &steps[i], at);
-        if let Some(time) = time {
-            value = or_seconds(value, time, at);
-        }
+        proof_decl! { let ghost stepped = value; }
         proof! {
-            if all_fields(steps@) && !timed {
+            if all_fields(steps@) {
                 let names = names_typed(steps@);
                 assert(steps@[i as int] is Field);
                 assert(names.take(i + 1).drop_last() =~= names.take(i as int));
                 assert(names.take(i + 1).last() == names[i as int]);
                 assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
-                    implies worth(w, value, s, under_keys(v, names.take(i + 1))) by {
+                    implies worth(w, stepped, s, under_keys(v, names.take(i + 1))) by {
                     assert(worth(w, before, s, under_keys(v, names.take(i as int))));
+                }
+            }
+        }
+        if let Some(time) = time {
+            proof_decl! { let ghost of = time; }
+            value = or_seconds(value, time, at);
+            proof! {
+                if all_fields(steps@) {
+                    let names = names_typed(steps@);
+                    assert(names.take(i + 1) =~= names);
+                    assert(names.take(i as int) =~= names.drop_last());
+                    assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
+                        implies worth(w, value, s, seconds_under(v, names)) by {
+                        assert(worth(w, stepped, s, under_keys(v, names.take(i + 1))));
+                        assert(worth(w, of, s, under_keys(v, names.take(i as int))));
+                    }
+                }
+            }
+        } else {
+            proof! {
+                if all_fields(steps@) && timed {
+                    assert(i + 1 < steps@.len());
                 }
             }
         }
         i += 1;
     }
-    proof! { assert(names_typed(steps@).take(steps@.len() as int) =~= names_typed(steps@)); }
+    proof! {
+        assert(names_typed(steps@).take(steps@.len() as int) =~= names_typed(steps@));
+        if steps@.len() == 0 {
+            assert(names_typed(steps@) =~= Seq::<Seq<char>>::empty());
+        }
+    }
     value
 }
 
@@ -1557,25 +1700,93 @@ fn of_event(path: &Path, at: ByteSpan) -> Term {
     r
 }
 
-/// The same of the seconds of a time.
-// unproved(pending #5246)
-#[verus_verify(external_body)]
+/// The same of the seconds of a time: where no field is repeated, the column, else the whole
+/// seconds of the time above it; below repeated fields, that of each element of the list.
+#[verus_spec(r =>
+    ensures
+        all_fields(path.steps@) ==> forall|w: World, s: Scope|
+            #![trigger worth(w, r, s, seconds_listed(s, path.steps@))]
+            worth(w, r, s, seconds_listed(s, path.steps@)),
+)]
 fn seconds_of_event(path: &Path, at: ByteSpan) -> Term {
-    let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-    let split = path
-        .steps
-        .iter()
-        .rposition(repeated)
-        .and_then(|last| path.steps.split_at_checked(last + 1));
-    let Some((lists, rest)) = split else {
-        return value_behind(None, &path.steps, true, at);
-    };
-    let all = call("coalesce", vec![value_of(None, lists, at), empty_list()]).at(at, &[]);
-    let element = Term::element("$value").at(at, &[]);
-    call("list_map", vec![all])
-        .with("as", "$value")
-        .with("do", steps_into(element, rest, true, at))
-        .at(at, &[])
+    let mut n = path.steps.len();
+    proof! { assert(path.steps@.take(n as int) =~= path.steps@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= path.steps@.len(),
+            last_list(path.steps@) == last_list(path.steps@.take(n as int)),
+        ensures
+            n <= path.steps@.len(),
+            last_list(path.steps@) == n - 1,
+        decreases n,
+    ))]
+    while n > 0 && !matches!(path.steps[n - 1], Step::Field { repeated: true, .. }) {
+        proof! {
+            assert(path.steps@.take(n as int).drop_last() =~= path.steps@.take(n - 1));
+            assert(path.steps@.take(n as int).last() == path.steps@[n - 1]);
+        }
+        n -= 1;
+    }
+    if n == 0 {
+        let r = value_behind(None, path.steps.as_slice(), true, at);
+        proof! {
+            if all_fields(path.steps@) {
+                assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, seconds_listed(s, path.steps@)) by {
+                    if path.steps@.len() == 0 {
+                        assert(worth(w, r, s, cell_of(s, column_read(text_there(None), all_said(path.steps@)))));
+                    } else {
+                        assert(worth(w, r, s, seconds_read(s, text_there(None), path.steps@)));
+                    }
+                }
+            }
+        }
+        return r;
+    }
+    let lists = slice_subrange(path.steps.as_slice(), 0, n);
+    let rest = slice_subrange(path.steps.as_slice(), n, path.steps.len());
+    let head = value_of(None, lists, at);
+    proof_decl! { let ghost head_read = head; }
+    let all = or_empty(head, at);
+    let element = Term::element("$value");
+    proof_decl! { let ghost bare = element; }
+    let element = element.at(at, &[]);
+    proof_decl! { let ghost placed = element; }
+    let value = steps_into(element, rest, true, at);
+    proof_decl! { let ghost read = value; }
+    let made = mapped(all, "$value", value);
+    proof_decl! { let ghost bare_list = made; }
+    let r = made.at(at, &[]);
+    proof! {
+        if all_fields(path.steps@) {
+            assert(lists@ =~= path.steps@.take(n as int));
+            assert(rest@ =~= path.steps@.skip(n as int));
+            assert(all_fields(lists@));
+            assert(all_fields(rest@));
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, seconds_listed(s, path.steps@)) by {
+                let column = written_as(all_said(lists@));
+                assert(column_read(text_there(None), all_said(lists@)) == column);
+                assert(worth(w, head_read, s, cell_of(s, column)));
+                let v = or_none(cell_of(s, column));
+                assert(worth(w, all, s, v));
+                let behind = names_typed(rest@);
+                let f = |x: Value| seconds_under(x, behind);
+                assert forall|i: int| !(v is Missing) && 0 <= i < listed(v).len() implies worth(
+                    w,
+                    value,
+                    s.element(0, "$value"@, #[trigger] listed(v)[i]),
+                    f(listed(v)[i]),
+                ) by {
+                    let x = listed(v)[i];
+                    lemma_element_read(w, s, bare, placed, x);
+                    assert(worth(w, read, s.element(0, "$value"@, x), seconds_under(x, behind)));
+                }
+                lemma_mapped_worth(w, bare_list, all, "$value"@, value, s, v, f);
+                lemma_placed_worth(w, r, bare_list, s, over_each(v, f));
+                assert(over_each(v, f) == seconds_listed(s, path.steps@));
+            }
+        }
+    }
+    r
 }
 
 /// The text of one that is there.
