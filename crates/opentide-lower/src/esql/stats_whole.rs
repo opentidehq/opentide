@@ -11,7 +11,7 @@
 //! [`covers_stats`] asks for. Any other is [`Lower::stats_otherwise`]'s, of which nothing is
 //! claimed.
 #[cfg(verus_keep_ghost)]
-mod wide;
+pub(super) mod wide;
 mod window;
 
 use opentide_core::ByteSpan;
