@@ -22,11 +22,6 @@ use super::plain::{Does, Item, Stage};
 use super::staged::told_stage;
 use crate::told::doubles::{lemma_scaled, lemma_small, lemma_two_to_above, size_of};
 
-/// The names, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// `stats range(b) as c, p50(b) as d by h`.

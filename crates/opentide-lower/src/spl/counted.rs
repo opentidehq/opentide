@@ -161,12 +161,6 @@ use crate::told::repeated::by_value;
 use crate::told::worth;
 use crate::words::{Dir, ListKey, Method, MissingKey, OfOne, OnEmpty, Over, Place};
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// A function that is proved.
 #[verus_verify]
 #[derive(Clone, Copy)]
@@ -1139,7 +1133,7 @@ fn columns(names: &[String], asks: &[Ask], table: &Table) -> Columns {
     proof! {
         lemma_shut(cols, all);
         assert(r.known().dom() =~= by.to_set().union(names_of(all).to_set())) by {
-            assert forall|name: Text| r.known().contains_key(name) <==> by.contains(name) || names_of(all).contains(name) by {
+            assert forall|name: Text| r.known().contains_key(name) <==> #[trigger] by.contains(name) || names_of(all).contains(name) by {
                 if names_of(all).contains(name) {
                     let k = choose|k: int| 0 <= k < names_of(all).len() && names_of(all)[k] == name;
                     assert(all[k].name == name);

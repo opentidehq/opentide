@@ -100,12 +100,6 @@ use crate::told::plans::Ground;
 use crate::told::rows::directions;
 use crate::words::{Dir, Place};
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The options that are read.

@@ -951,7 +951,9 @@ proof fn lemma_as_many(of: Column, v: Value, each: bool)
         lemma_all_kept(items, there);
         super::cells::lemma_same_filter(items, there, |v: Value| !(v is Missing));
         assert(items =~= listed(v)) by {
-            assert forall|i: int| 0 <= i < items.len() implies items[i] == listed(v)[i] by {
+            assert forall|i: int| 0 <= i < items.len() implies #[trigger] items[i] == listed(
+                v,
+            )[i] by {
                 assert(!(listed(v)[i] is List));
             }
         }

@@ -1373,7 +1373,6 @@ proof fn lemma_around(
 /// As many plans as have a name of their own are in the module.
 proof fn lemma_enough(named: Seq<(Text, formal::Json)>, all: Set<Text>)
     requires
-        all.finite(),
         forall|i: int, j: int|
             0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0,
         forall|i: int| 0 <= i < named.len() ==> all.contains((#[trigger] named[i]).0),
