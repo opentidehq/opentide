@@ -1597,6 +1597,25 @@ impl Term {
         Self(r)
     }
 
+    /// The value of each column of the row, a map or a list as one.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Columns,
+    )]
+    pub fn columns() -> Self {
+        let r = object(vec![("row", text("columns"))]);
+        proof! {
+            assert(json(r)->Object_0 =~= seq![("row"@, formal::Json::Str("columns"@))]);
+            lemma_plainly(json(r));
+            assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x == means::Term::Columns by {
+                lemma_columns(x);
+            }
+        }
+        Self(r)
+    }
+
     /// A call nobody can compute.
     #[must_use]
     #[verus_spec(r =>

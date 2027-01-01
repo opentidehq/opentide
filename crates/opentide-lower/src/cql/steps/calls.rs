@@ -17,7 +17,9 @@ mod group_counts;
 mod group_functions;
 mod groups;
 mod included;
-mod joined;
+mod joined_all;
+mod joined_args;
+mod joined_nodes;
 mod json_step;
 mod kv_step;
 mod latest;
@@ -34,6 +36,7 @@ mod tops;
 mod ungrouped;
 mod unmatched;
 mod usual_words;
+mod windows;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
@@ -291,7 +294,6 @@ proof fn lemma_composed_more(said: Seq<Stage>, more: Stage)
 }
 
 } // verus!
-
 /// The family of a function by its name.
 #[verus_verify]
 #[verus_spec(r =>
@@ -752,6 +754,7 @@ impl Lowerer<'_> {
         proof! { assert(bound_as(query, *call, given_field, bound)); }
         if !beyond_the_pages(&bound)
             && (self.unmatched_step(&bound, flow, at, written)
+                || self.join_call(&bound, flow, at, Some(written))
                 || self.negated_entry(&bound, flow, at, written))
         {
             proof! {
@@ -1029,7 +1032,7 @@ impl Lowerer<'_> {
             }
             Family::Join => {
                 if !self.define_step(call, flow, at)
-                    && !self.join_step(call, flow, at)
+                    && !self.join_call(call, flow, at, None)
                     && !self.matched_step(call, flow, at)
                     && !self.included_step(call, flow, at)
                 {
@@ -1643,7 +1646,6 @@ proof fn lemma_turned(call: Call, depth: nat)
 }
 
 } // verus!
-
 #[cfg(test)]
 mod tests {
     use opentide_cql::reading::{self, Call, Stage};

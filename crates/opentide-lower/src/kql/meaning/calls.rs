@@ -17,6 +17,8 @@ use super::values::{
 #[cfg(verus_keep_ghost)]
 use super::{Asked, either_type, found, loose, number_type, read, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
+#[cfg(verus_keep_ghost)]
 use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth, told_value};
@@ -52,14 +54,16 @@ pub(in crate::kql) open spec fn all_values(args: Seq<Argument>) -> bool {
     forall|i: int| 0 <= i < args.len() ==> #[trigger] args[i] is Of
 }
 
-/// The type that `typeof(…)` names.
+/// The type that `typeof(…)` names. As measured, in any letter case: `typeof(LONG)` is a `long`,
+/// where a declaration (`datatable(a:LONG)`) is refused (#6145). Kusto's analyser 12.4.1 refuses
+/// it in `typeof` too (KS160), and the engine does not.
 pub(in crate::kql) open spec fn typeof_of(a: Argument) -> Option<Type> {
     match a {
         Argument::Of(e) => match e.says {
             Says::Call(c) => if c.name@ == "typeof"@ && c.args@.len() == 1 {
                 match c.args@[0] {
                     Argument::Of(of) => match of.says {
-                        Says::Name(n) => Some(type_named(n.text@)),
+                        Says::Name(n) => Some(type_named(fold(Case::Ascii, n.text@))),
                         _ => None,
                     },
                     _ => None,
@@ -215,7 +219,10 @@ pub(in crate::kql) open spec fn builtin_type(
         first
     } else if name == "column_ifexists"@ || name == "columnifexists"@ {
         match first_constant {
-            Some(Value::Str(column)) if found(columns, column) is Some => found(columns, column)->0,
+            Some(Value::Str(column)) if found(columns, doubled(column)) is Some => found(
+                columns,
+                doubled(column),
+            )->0,
             _ => if types.len() > 1 {
                 types[1]
             } else {
@@ -276,11 +283,13 @@ pub(in crate::kql) open spec fn reparsed(q: Asked, x: Comes) -> Comes {
 /// `[1,` stay texts. A column of no known type may be a string, which is
 /// parsed.
 ///
-/// Known differences (#5624): a `dynamic` string that the query writes may also
-/// be parsed. A text that names a key twice stays a text, where KQL reads the
-/// last over rows (`print` of constants reads the first, and its `tostring` has
-/// both); so does one of a number past the greatest double, which KQL reads as
-/// an infinity.
+/// A text that names a key twice, and one of a number past the greatest double,
+/// is what the engine is asked (the row's box): KQL reads the last over rows
+/// (`print` of constants reads the first, and its `tostring` has both), and an
+/// infinity (#6159).
+///
+/// Known difference (#5624): a `dynamic` string that the query writes may also
+/// be parsed.
 pub(in crate::kql) open spec fn parsed(q: Asked, a: Comes, from: Type, written: bool) -> Comes {
     if from == Type::Str {
         either_revived(by_row(q, "function"@, "parse_json"@, seq![a]))
@@ -668,6 +677,55 @@ pub(in crate::kql) open spec fn extracted(s: Comes, pattern: Text, group: nat) -
     )
 }
 
+/// The same, null where no match has the group.
+pub(in crate::kql) open spec fn grouped(s: Comes, pattern: Text, group: nat) -> Comes {
+    bind(
+        s,
+        |s: Value|
+            match regex_matches(
+                Dialect::Kusto,
+                pattern,
+                Seq::empty(),
+                Case::Exact,
+                Asks::First,
+                text_of(s),
+            ) {
+                Some(matches) => just(
+                    if matches.len() == 0 {
+                        Value::Missing
+                    } else {
+                        match numbered_group(matches[0], group) {
+                            Some(of) => Value::Str(of),
+                            None => Value::Missing,
+                        }
+                    },
+                ),
+                None => anything(),
+            },
+    )
+}
+
+/// `extract(pattern, group, s, typeof(dynamic))`. As measured, Kusto has two answers, by where in
+/// its plan the call is made (#6145): over the rows of a table as they are stored, the group's
+/// text, `"5"` (a time where it is one), and null where no match has the group; over a value that
+/// is no row's, over rows that an earlier stage gathered or cut (`summarize`, `join`, `sort`,
+/// `take`, `top`, `distinct`, `serialize`, `partition`), and of a column that the query gives one
+/// value (`extend`, `where s == "…"`), what `parse_json` reads in it, `5`.
+///
+/// Known difference (#5624): a module has the first for every column and for a text that the query
+/// computes, and the second for a text that the query writes alone.
+pub(in crate::kql) open spec fn extracted_dynamic(
+    q: Asked,
+    s: Comes,
+    pattern: Text,
+    group: nat,
+) -> Comes {
+    either(
+        either_revived(grouped(s, pattern, group)),
+        parsed(q, extracted(s, pattern, group), Type::Str, false),
+    )
+}
+
 /// `extract_all(pattern, s)` of a pattern with one group: the group of each
 /// match, and null without one. Of more groups it is unsaid.
 pub(in crate::kql) open spec fn extracted_all(s: Comes, pattern: Text) -> Comes {
@@ -843,6 +901,19 @@ pub(in crate::kql) open spec fn at_path(text: Text, steps: Seq<Value>) -> Comes 
         },
         None => just(Value::Str(Seq::empty())),
     }
+}
+
+/// The same in what the row that opens a text says: of one that a module does not read (a key
+/// twice, a number past the greatest double) what the engine is asked (#6159).
+pub(in crate::kql) open spec fn at_path_by_row(q: Asked, text: Comes, steps: Seq<Value>) -> Comes {
+    bind(
+        by_row(q, "conversion"@, "string::json"@, seq![text]),
+        |v: Value|
+            mapped(
+                readings(walked(just(v), steps), Type::Dyn, false, false),
+                |at: Value| path_text(at),
+            ),
+    )
 }
 
 // ------------------------------------------------------------------ trims and arrays
@@ -1258,10 +1329,10 @@ pub(in crate::kql) open spec fn builtin(
         }
     } else if (name == "column_ifexists"@ || name == "columnifexists"@) && n == 2 {
         match consts[0] {
-            Some(Value::Str(column)) => match found(q.columns, column) {
-                Some(ty) => read(q, column, ty),
+            Some(Value::Str(column)) => match found(q.columns, doubled(column)) {
+                Some(ty) => read(q, doubled(column), ty),
                 None => if q.open {
-                    either(read(q, column, Type::Unknown), args[1])
+                    either(read(q, doubled(column), Type::Unknown), args[1])
                 } else {
                     args[1]
                 },
@@ -1305,7 +1376,9 @@ pub(in crate::kql) open spec fn builtin(
         match (consts[0], consts[1]) {
             (Some(Value::Str(pattern)), Some(Value::Int(group))) if group >= 0 => {
                 let found = extracted(text(2), pattern, group as nat);
-                if n == 4 {
+                if n == 4 && to == Type::Dyn {
+                    extracted_dynamic(q, text(2), pattern, group as nat)
+                } else if n == 4 {
                     converted(q, found, Type::Str, to)
                 } else {
                     found
@@ -1325,8 +1398,14 @@ pub(in crate::kql) open spec fn builtin(
                 path.drop_first(),
             ) is Some {
                 let steps = path_steps(path.drop_first())->0;
-                let found = bind(text(1), |s: Value| at_path(text_of(s), steps));
-                let typed_found = if n == 3 {
+                let found = either(
+                    bind(text(1), |s: Value| at_path(text_of(s), steps)),
+                    at_path_by_row(q, text(1), steps),
+                );
+                let typed_found = if n == 3 && to == Type::Dyn {
+                    // As measured, a text there is read too: `{"a":"{}"}` gives a bag.
+                    parsed(q, found, Type::Str, false)
+                } else if n == 3 {
                     converted(q, found, Type::Str, to)
                 } else {
                     found

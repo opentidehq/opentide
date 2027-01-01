@@ -117,7 +117,7 @@ impl Kql<'_> {
             ..table
         };
         proof! {
-            assert(known(r.columns@) =~= seq![("$table"@, Type::Str)] + known(was.columns@));
+            assert(known(r.columns@) =~= seq![("$$table"@, Type::Str)] + known(was.columns@));
             assert(is_map(plan.formal(), found.formal(), pairs));
             lemma_word_says_dressed(self.s.follows().says().rows, exact, word@, bare, meets);
             lemma_searched_stage(*self, was, r, *of, exact, *asks, *called, meets, found, pairs);

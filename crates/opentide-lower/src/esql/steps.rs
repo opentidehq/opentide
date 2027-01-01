@@ -12,7 +12,7 @@
 //! How the lowering came to its plan ([`Been`]) is only said to exist, as its states are no
 //! function of the query. A premise that hangs on a state that may be any would let a wrong
 //! one empty the claim. So what stands of the first commands ([`stands`]) says the columns
-//! before the next one, from the source ([`begun_with`]) on, each from those before it
+//! before the next one, from the start ([`Start`]) on, each from those before it
 //! ([`cols_go`]), with no word of a plan, and the text and whether the rows are a time
 //! series. Whether a command is one of those that are proved is then a function of the query,
 //! where the commands before are ready (`whole::lemma_sayable_pinned`), and a `FROM` and a
@@ -21,6 +21,14 @@
 //! a `SORT` is left out, the fields of a `STATS` that nothing shadows) is pinned to what the
 //! query says, and the plans named before a command are the first of those named after it
 //! ([`has_grown`]).
+//!
+//! A query with one `FORK` is read in three parts ([`leads_forked`]): the walk before it,
+//! the `FORK` of what that gives ([`is_forked`](super::forked::is_forked)), and a walk that
+//! starts behind it ([`fork_start`]). Elasticsearch takes one `FORK` in a query and none in a
+//! branch, so a walk over a branch has none. The entries of the third walk's `been` up to the
+//! `FORK` are padding, of which nothing is said. Its start is the union in any order: each
+//! branch gives its rows in any order, so that says no less than the union that keeps each
+//! branch's.
 //!
 //! What stays only said to exist:
 //!
@@ -36,10 +44,15 @@
 //!   below. `MV_SORT`, which takes no column of one value, reads them, and the bound is what it
 //!   needs. A `STATS` with a first or a last value reads them too, and asks that a key leave
 //!   the mark of its column as it was: where a key has the name of that column and another
-//!   value, flags that fit and say too little can make that premise false.
+//!   value, flags that fit and say too little can make that premise false. So can they where a
+//!   `FORK` puts the columns of its branches together
+//!   ([`of_one_shape`](super::united_proof::of_one_shape)), if two branches compute one column.
 //! - The same flags of a `SORT`: its premise is asked with none of the columns known or with
 //!   whichever they are, so they only ease it.
 //! - The columns of the last `SORT` (`turns`).
+//! - The mark of a `LOOKUP JOIN`, under which the columns of its index stand while the two
+//!   are joined (`look.mark`): it begins with `$lookup.`. The join drops those columns when
+//!   it is done, so no row of a command has one under any mark, and it may be any.
 //!
 //! Every command gives tidy rows ([`tidy`](super::columns_proof::tidy)) where it is given
 //! them, so the same contract holds of a command behind a `FROM`, a `ROW` and a `STATS`. A
@@ -97,7 +110,18 @@ use super::flags_proof::{
     any_flat, any_static, covers_any, flags_fit, inv_fit, lemma_asks_covers, says_flags,
 };
 #[cfg(verus_keep_ghost)]
+use super::forked::{
+    Before, Branch, fork_ready, fork_rel, is_forked, kept_behind, lemma_forked_eased,
+};
+#[cfg(verus_keep_ghost)]
 use super::limited_proof::{covers_limit, limit_by_step};
+#[cfg(verus_keep_ghost)]
+use super::looked::{is_listed_by, is_look_of, is_looked, names_of};
+#[cfg(verus_keep_ghost)]
+use super::looked_proof::{
+    Looked, covers_lookup, is_answered, is_index, is_named, looked_columns, lookup_step,
+    lookup_wide,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, upper};
 #[cfg(verus_keep_ghost)]
@@ -156,6 +180,26 @@ pub(super) ghost struct Way {
     pub kept: Stats,
     /// The columns of the last `SORT`, which a `STATS` reads its table with.
     pub turns: Turns,
+    /// How it reads a `LOOKUP JOIN`.
+    pub look: Looked,
+    /// Whether a later command lists all columns that it gives, as a join asks.
+    pub listed: bool,
+}
+
+/// Whether the reading of a join is the one that the query says: its index, the columns of its
+/// `ON` and those that the later commands name, and whether one of them lists all it gives.
+pub(super) open spec fn joined_so(
+    text: Seq<char>,
+    names: Seq<String>,
+    does: Does,
+    rest: Seq<Step>,
+    way: Way,
+) -> bool {
+    match does {
+        Does::Join(join) => way.listed == is_listed_by(rest) && (join.lookup is Some && way.listed
+            ==> is_look_of(way.look, text, join, names_of(texts_in(names), rest))),
+        _ => true,
+    }
 }
 
 /// Whether the query knows `_ignored`, of which a `WHERE` may be asked of the engine
@@ -166,6 +210,13 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 
 /// Whether a command is one of those that are proved, as it is written: its own proof says
 /// what each of these leaves out.
+///
+/// A `LOOKUP JOIN` on columns is one, where a later command lists all it gives ([`is_ready`]).
+/// The lowering brings the columns of the index that a later command names, and `stages` each
+/// that the index has: what comes of it ([`led`]) is the rows of `stages` as they look on every
+/// name but those of the index that no later command names
+/// ([`lookup_step`](super::looked_proof::lookup_step)), and the commands after it are said of
+/// those rows. That they give the same of the rows of `stages` itself is not proved.
 ///
 /// The others are left out because what the lowering says of them and what
 /// [`stages`](super::stages) says differ, or because one of the two says too little:
@@ -187,11 +238,9 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 ///   documentation says; the lowering keeps them all in their order. Elasticsearch runs it
 ///   with a platinum licence alone, so it is not measured.
 /// - `DEDUP`: Elasticsearch 9.5.6 does not read it.
-/// - `INLINE STATS`, `FORK` and a command that is not read: `command_open` and its functions
-///   have no contract.
-/// - `LOOKUP JOIN`: the lowering brings the columns of the index that a later command names,
-///   and `stages` each that the index has. That the rows are the same for every name that is
-///   read later is a statement on all commands after it, not on the join.
+/// - `INLINE STATS` and a command that is not read: `command_open` and its functions have no
+///   contract.
+/// - `FORK` is none of these, as it has no [`Way`]: [`leads_forked`] says what comes of it.
 /// - A `LIMIT` of a `TS` is said to take some rows; [`sorted_before`](super::stages::sorted_before)
 ///   says which (`whole::is_ordered`).
 pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
@@ -206,6 +255,7 @@ pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
         Does::Other(o) => sets_columns(o) || o.kind is Sample && readable(o.parts@),
         Does::Stats(of) => !of.is_inline && !l.env.series && !knows_ignored(l)
             && stats_named::all_named(l.text@, of),
+        Does::Join(join) => join.lookup is Some,
         _ => false,
     }
 }
@@ -244,6 +294,13 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
             || keys_static(h.t, cols, keys@, way.flags)) && covers_sort(input, h, cols, keys@),
         Does::Limit(_, keys) => keys@.len() == 0 || covers_limit(input, h, cols, keys@),
         Does::Expand(e) => covers_expand(input, h, cols, meaning::column_name(e)->0),
+        Does::Join(_) => {
+            &&& way.listed
+            &&& covers_lookup(input, h, cols, way.look)
+            &&& is_named(way.look, cols)
+            &&& is_answered(h.t.env, way.look)
+            &&& is_index(h.t.env, way.look)
+        },
         Does::Other(o) => if sets_columns(o) {
             is_told(
                 l,
@@ -312,6 +369,7 @@ pub(super) open spec fn cols_go(
         Does::Drop(of) => after == projected_columns(before, piece_texts(of@), false),
         Does::Rename(of) => renamed_pinned(stages_clauses(of@), before, after),
         Does::Expand(e) => after == expanded_columns(before, meaning::column_name(e)->0),
+        Does::Join(_) => after == looked_columns(before, way.look),
         Does::Other(o) => if sets_columns(o) {
             after == filled_columns(before, texts_in(o.sets->0@))
         } else {
@@ -355,6 +413,7 @@ pub(super) open spec fn led(may: spec_fn(Flow) -> bool, t: Told, step: Step, way
             then(may, limit_by_step(t, c, keys@))
         },
         Does::Expand(e) => then(may, standing(expand_step(meaning::column_name(e)->0))),
+        Does::Join(_) => then(may, lookup_step(t, way.look)),
         Does::Other(o) => if sets_columns(o) {
             then(may, standing(other_step(t, step.at, o)))
         } else {
@@ -422,9 +481,11 @@ pub(super) open spec fn moves(
     &&& extends(before, after)
     &&& next.most == most_after(pipe.most, step.does)
     &&& is_steady(after, next.turns())
+    &&& !(step.does is Sort) && pipe.turns().len() == 0 ==> next.turns().len() == 0
     &&& way.left == is_left(step.does, rest, pipe.most, before.last_cut)
     &&& step.does matches Does::Stats(of) ==> stats_named::kept_so(before.text@, of, way.kept)
     &&& way.turns == pipe.turns()
+    &&& joined_so(before.text@, before.names@, step.does, rest, way)
     &&& after.last_cut == before.last_cut
     &&& !(step.does is Stats) ==> after.env.series == before.env.series
     &&& is_sayable(before, step.does) ==> leads(
@@ -467,7 +528,7 @@ pub(super) open spec fn most_after(most: Option<u32>, does: Does) -> Option<u32>
                 },
             )
         },
-        Does::Expand(_) => None,
+        Does::Expand(_) | Does::Join(_) => None,
         Does::Stats(of) => if of.by@.len() == 0 {
             Some(1)
         } else {
@@ -477,14 +538,16 @@ pub(super) open spec fn most_after(most: Option<u32>, does: Does) -> Option<u32>
     }
 }
 
-/// The same after the first `n` commands, the first being the source.
-pub(super) open spec fn most_by(most: Option<u32>, steps: Seq<Step>, n: nat) -> Option<u32>
+/// The same after the first `n` commands, where `most` is what is counted before command `from`.
+pub(super) open spec fn most_by(most: Option<u32>, from: nat, steps: Seq<Step>, n: nat) -> Option<
+    u32,
+>
     decreases n,
 {
-    if n <= 1 {
+    if n <= from {
         most
     } else {
-        most_after(most_by(most, steps, (n - 1) as nat), steps[n - 1].does)
+        most_after(most_by(most, from, steps, (n - 1) as nat), steps[n - 1].does)
     }
 }
 
@@ -514,16 +577,40 @@ pub(super) ghost struct Been<'q> {
     pub way: Way,
 }
 
-/// Whether the rows after the first `n` commands are those of a time series: the source is a
-/// `TS`, and none of them is a `STATS`.
-pub(super) open spec fn is_serial(of: Pipeline, n: int) -> bool {
-    &&& of.steps@[0].does matches Does::From(source) && source.is_series
-    &&& forall|k: int| 1 <= k < n ==> !((#[trigger] of.steps@[k]).does is Stats)
+/// Where a walk over commands starts: what is said of the table before command `from`, and of
+/// the lowering then. A query starts behind its source ([`source_start`]), which is command 0.
+#[cfg(verus_keep_ghost)]
+pub(super) ghost struct Start {
+    /// What the start asks of the engine.
+    pub is_for: spec_fn(Told) -> bool,
+    /// The tables it gives, by the flags of a `ROW`'s fields.
+    pub may: spec_fn(Told, Seq<bool>) -> spec_fn(Flow) -> bool,
+    /// Whether these are its columns, by the same flags.
+    pub cols: spec_fn(Told, Seq<bool>, super::meaning::Columns) -> bool,
+    /// Whether its rows are those of a time series.
+    pub series: bool,
+    /// The most rows it gives, where it says so.
+    pub most: Option<u32>,
+    /// The first command that is walked over.
+    pub from: nat,
 }
 
-/// What comes of the first `n` commands, the first being the source.
+/// Whether the source of a query is a `TS`.
+pub(super) open spec fn source_series(of: Pipeline) -> bool {
+    of.steps@[0].does matches Does::From(source) && source.is_series
+}
+
+/// Whether the rows after the first `n` commands are those of a time series: those of the
+/// start are, and no command from there on is a `STATS`.
+pub(super) open spec fn is_serial(series: bool, from: nat, steps: Seq<Step>, n: int) -> bool {
+    &&& series
+    &&& forall|k: int| from <= k < n ==> !((#[trigger] steps[k]).does is Stats)
+}
+
+/// What comes of the first `n` commands, where `start` is what comes before command `from`.
 pub(super) open spec fn led_by(
     start: spec_fn(Flow) -> bool,
+    from: nat,
     t: Told,
     steps: Seq<Step>,
     been: Seq<Been<'_>>,
@@ -531,10 +618,10 @@ pub(super) open spec fn led_by(
 ) -> spec_fn(Flow) -> bool
     decreases n,
 {
-    if n <= 1 {
+    if n <= from {
         start
     } else {
-        let (had, now) = (led_by(start, t, steps, been, (n - 1) as nat), been[n - 1]);
+        let (had, now) = (led_by(start, from, t, steps, been, (n - 1) as nat), been[n - 1]);
         led(had, t, steps[n - 1], now.way)
     }
 }
@@ -546,9 +633,15 @@ pub(super) open spec fn one_ready(t: Told, steps: Seq<Step>, one: Been<'_>, i: i
     is_sayable(one.l, steps[i].does) && is_ready(one.l, steps[i], one.input, h, one.way)
 }
 
-/// The same of each of the first `n` commands but the source.
-pub(super) open spec fn all_ready(t: Told, steps: Seq<Step>, been: Seq<Been<'_>>, n: nat) -> bool {
-    forall|i: int| 1 <= i < n ==> one_ready(t, steps, #[trigger] been[i], i)
+/// The same of each of the first `n` commands from `from` on.
+pub(super) open spec fn all_ready(
+    t: Told,
+    from: nat,
+    steps: Seq<Step>,
+    been: Seq<Been<'_>>,
+    n: nat,
+) -> bool {
+    forall|i: int| from <= i < n ==> one_ready(t, steps, #[trigger] been[i], i)
 }
 
 /// The source a query starts with.
@@ -559,81 +652,11 @@ pub(super) open spec fn source_of(of: Pipeline) -> Source {
     }
 }
 
-/// The tables that the source gives: those of a `FROM`, or the one row of a `ROW` with its
-/// fields set.
-pub(super) open spec fn begins(t: Told, of: Pipeline, been: Seq<Been<'_>>) -> spec_fn(
-    Flow,
-) -> bool {
-    match of.steps@[0].does {
-        Does::Row(fields) => stood(row_start(), t, fields@, been[0].way.flags, fields@.len()),
-        _ => from_may(t, source_of(of)),
-    }
-}
-
 /// The fields of a `ROW`.
 pub(super) open spec fn row_fields(of: Does) -> Seq<Field> {
     match of {
         Does::Row(fields) => fields@,
         _ => Seq::empty(),
-    }
-}
-
-/// The columns that the source gives: those of a `FROM`, or those that the fields of a `ROW`
-/// set, one flag for each.
-pub(super) open spec fn begun_with(
-    t: Told,
-    first: Lower<'_>,
-    of: Pipeline,
-    been: Seq<Been<'_>>,
-    cols: super::meaning::Columns,
-) -> bool {
-    match of.steps@[0].does {
-        Does::Row(fields) => {
-            let flags = been[0].way.flags;
-            flags_fit(t, closed(Map::empty()), fields@, flags) && cols == cols_at(
-                t,
-                closed(Map::empty()),
-                fields@,
-                flags,
-                fields@.len(),
-            )
-        },
-        _ => cols == from_columns(metadata_of(source_of(of).metadata@), first.env.ecs),
-    }
-}
-
-/// Whether the columns after the first `n` commands are those that the command leaves of the
-/// columns before it, as `been` has them.
-pub(super) open spec fn pinned(
-    t: Told,
-    first: Lower<'_>,
-    of: Pipeline,
-    been: Seq<Been<'_>>,
-    n: nat,
-    cols: super::meaning::Columns,
-) -> bool {
-    if n <= 1 {
-        begun_with(t, first, of, been, cols)
-    } else {
-        cols_go(t, of.steps@[n - 1], been[n - 1].way, cols_of(been[n - 1].l.env), cols)
-    }
-}
-
-/// What a query is read for: a text and an engine, whose source is read as it says. The
-/// fields of a `ROW` are proved, and what they ask of the engine holds.
-pub(super) open spec fn is_for(
-    t: Told,
-    first: Lower<'_>,
-    of: Pipeline,
-    been: Seq<Been<'_>>,
-) -> bool {
-    &&& t.text == first.text@
-    &&& match of.steps@[0].does {
-        Does::Row(fields) => {
-            &&& eval_given(How { t, named: first.s.named() }, first, fields@)
-            &&& row_ready(t, fields@)
-        },
-        _ => reads_well(t, source_of(of), first.env.ecs),
     }
 }
 
@@ -646,10 +669,89 @@ pub(super) open spec fn first_most(most: Option<u32>, of: Pipeline) -> Option<u3
     }
 }
 
+/// The start of a query: behind its source, a `FROM` or the one row of a `ROW` with its fields
+/// set, where the lowering was `first` and had counted at most `most` rows.
+pub(super) open spec fn source_start(first: Lower<'_>, most: Option<u32>, of: Pipeline) -> Start {
+    let (env, named, source) = (first.env, first.s.named(), of.steps@[0].does);
+    Start {
+        // The source is read as it says. The fields of a `ROW` are proved, and what they ask
+        // of the engine holds.
+        is_for: |t: Told|
+            match source {
+                Does::Row(fields) => {
+                    &&& eval_given(How { t, named }, first, fields@)
+                    &&& row_ready(t, fields@)
+                },
+                _ => reads_well(t, source_of(of), env.ecs),
+            },
+        may: |t: Told, flags: Seq<bool>|
+            match source {
+                Does::Row(fields) => stood(row_start(), t, fields@, flags, fields@.len()),
+                _ => from_may(t, source_of(of)),
+            },
+        cols: |t: Told, flags: Seq<bool>, cols: super::meaning::Columns|
+            match source {
+                Does::Row(fields) => {
+                    flags_fit(t, closed(Map::empty()), fields@, flags) && cols == cols_at(
+                        t,
+                        closed(Map::empty()),
+                        fields@,
+                        flags,
+                        fields@.len(),
+                    )
+                },
+                _ => cols == from_columns(metadata_of(source_of(of).metadata@), env.ecs),
+            },
+        series: source_series(of),
+        most: first_most(most, of),
+        from: 1,
+    }
+}
+
+/// The flags of the fields of the command before the walk, where there is one.
+pub(super) open spec fn start_flags(start: Start, been: Seq<Been<'_>>) -> Seq<bool> {
+    if start.from == 0 {
+        Seq::empty()
+    } else {
+        been[0].way.flags
+    }
+}
+
+/// The tables that the start gives.
+pub(super) open spec fn begins(t: Told, start: Start, been: Seq<Been<'_>>) -> spec_fn(
+    Flow,
+) -> bool {
+    (start.may)(t, start_flags(start, been))
+}
+
+/// Whether the columns after the first `n` commands are those of the start, or those that the
+/// command leaves of the columns before it, as `been` has them.
+pub(super) open spec fn pinned(
+    t: Told,
+    start: Start,
+    steps: Seq<Step>,
+    been: Seq<Been<'_>>,
+    n: nat,
+    cols: super::meaning::Columns,
+) -> bool {
+    if n <= start.from {
+        (start.cols)(t, start_flags(start, been), cols)
+    } else {
+        cols_go(t, steps[n - 1], been[n - 1].way, cols_of(been[n - 1].l.env), cols)
+    }
+}
+
+/// What a walk is read for: a text and an engine, of which the start asks no more.
+pub(super) open spec fn is_for(t: Told, first: Lower<'_>, start: Start) -> bool {
+    &&& t.text == first.text@
+    &&& (start.is_for)(t)
+}
+
 /// Whether a plan gives what comes of the first `n` commands.
 pub(super) open spec fn stands(
     first: Lower<'_>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     been: Seq<Been<'_>>,
     n: nat,
     now: Lower<'_>,
@@ -657,19 +759,20 @@ pub(super) open spec fn stands(
     r: Json,
 ) -> bool {
     forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> {
+        all_ready(t, start.from, steps, been, n) && is_for(t, first, start) ==> {
             let h = How { t, named: now.s.named() };
+            let serial = is_serial(start.series, start.from, steps, n as int);
             &&& now.text@ == first.text@
             &&& extends(first, now)
             &&& is_steady(now, turns)
-            &&& now.env.series == is_serial(of, n as int)
-            &&& pinned(t, first, of, been, n, cols_of(now.env))
+            &&& now.env.series == serial
+            &&& pinned(t, start, steps, been, n, cols_of(now.env))
             &&& gives(
                 r,
                 h,
                 cols_of(now.env),
-                is_serial(of, n as int),
-                turned(turns, led_by(begins(t, of, been), t, of.steps@, been, n)),
+                serial,
+                turned(turns, led_by(begins(t, start, been), start.from, t, steps, been, n)),
             )
             &&& tidy(r, h, cols_of(now.env))
         }
@@ -680,36 +783,52 @@ pub(super) open spec fn stands(
 /// fields of a `STATS` are those that nothing shadows.
 pub(super) open spec fn has_been(
     first: Lower<'_>,
-    most: Option<u32>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     been: Seq<Been<'_>>,
     i: nat,
 ) -> bool {
-    &&& stands(first, of, been, i, been[i as int].l, been[i as int].turns, been[i as int].input)
+    &&& stands(
+        first,
+        start,
+        steps,
+        been,
+        i,
+        been[i as int].l,
+        been[i as int].turns,
+        been[i as int].input,
+    )
     &&& forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, i) && is_for(t, first, of, been) && is_sayable(
+        all_ready(t, start.from, steps, been, i) && is_for(t, first, start) && is_sayable(
             been[i as int].l,
-            of.steps@[i as int].does,
-        ) ==> is_way(first, most, of, been[i as int], i)
+            steps[i as int].does,
+        ) ==> is_way(first, start, steps, been[i as int], i)
 }
 
 /// Whether what a command was lowered by is what the lowering decides: nothing of the
 /// command's own premises is asked before.
 pub(super) open spec fn is_way(
     first: Lower<'_>,
-    most: Option<u32>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     one: Been<'_>,
     i: nat,
 ) -> bool {
     &&& one.way.left == is_left(
-        of.steps@[i as int].does,
-        of.steps@.skip((i + 1) as int),
-        most_by(most, of.steps@, i),
+        steps[i as int].does,
+        steps.skip((i + 1) as int),
+        most_by(start.most, start.from, steps, i),
         first.last_cut,
     )
     &&& one.way.turns == one.turns
-    &&& of.steps@[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
+    &&& joined_so(
+        first.text@,
+        first.names@,
+        steps[i as int].does,
+        steps.skip((i + 1) as int),
+        one.way,
+    )
+    &&& steps[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
         first.text@,
         stats,
         one.way.kept,
@@ -720,7 +839,8 @@ pub(super) open spec fn is_way(
 /// has named after it.
 pub(super) open spec fn has_grown(
     first: Lower<'_>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     been: Seq<Been<'_>>,
     i: nat,
     now: Lower<'_>,
@@ -731,18 +851,23 @@ pub(super) open spec fn has_grown(
         now
     };
     forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, i) && is_for(t, first, of, been) && is_sayable(
+        all_ready(t, start.from, steps, been, i) && is_for(t, first, start) && is_sayable(
             been[i as int].l,
-            of.steps@[i as int].does,
+            steps[i as int].does,
         ) ==> extends(been[i as int].l, next)
+}
+
+/// Whether no command from `from` on, of the first `n`, is a `SORT`.
+pub(super) open spec fn is_sortless(from: nat, steps: Seq<Step>, n: int) -> bool {
+    forall|k: int| from <= k < n ==> !((#[trigger] steps[k]).does is Sort)
 }
 
 /// What the plan of the first `n` commands gives, and that `been` is how it came to be:
 /// what [`all_ready`] asks is asked of plans that give what the commands before say.
 pub(super) open spec fn leads_by(
     first: Lower<'_>,
-    most: Option<u32>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     been: Seq<Been<'_>>,
     n: nat,
     now: Lower<'_>,
@@ -750,13 +875,217 @@ pub(super) open spec fn leads_by(
     r: Json,
 ) -> bool {
     &&& been.len() == n
-    &&& of.steps@[0].does is From || of.steps@[0].does is Row
-    &&& stands(first, of, been, n, now, pipe.turns(), r)
+    &&& start.from <= n
+    &&& stands(first, start, steps, been, n, now, pipe.turns(), r)
     &&& forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> now.last_cut
-            == first.last_cut && pipe.most == most_by(most, of.steps@, n)
-    &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_been(first, most, of, been, i)
-    &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_grown(first, of, been, i, now)
+        all_ready(t, start.from, steps, been, n) && is_for(t, first, start) ==> now.last_cut
+            == first.last_cut && pipe.most == most_by(start.most, start.from, steps, n) && (
+        is_sortless(start.from, steps, n as int) ==> pipe.turns().len() == 0)
+    &&& forall|i: nat| start.from <= i < n ==> #[trigger] has_been(first, start, steps, been, i)
+    &&& forall|i: nat|
+        start.from <= i < n ==> #[trigger] has_grown(first, start, steps, been, i, now)
+}
+
+/// The branches of a `FORK`.
+pub(super) open spec fn fork_branches(does: Does) -> Seq<Pipeline> {
+    match does {
+        Does::Fork(branches) => branches@,
+        _ => Seq::empty(),
+    }
+}
+
+/// Whether the one `FORK` of a query is command `k`, and it has branches.
+pub(super) open spec fn one_fork(steps: Seq<Step>, k: int) -> bool {
+    &&& 0 <= k < steps.len()
+    &&& steps[k].does is Fork
+    &&& fork_branches(steps[k].does).len() > 0
+    &&& forall|j: int| 0 <= j < steps.len() && j != k ==> !((#[trigger] steps[j]).does is Fork)
+}
+
+/// What the walk over a query with a `FORK` was, up to and with that command.
+#[cfg(verus_keep_ghost)]
+pub(super) ghost struct Parts<'q> {
+    /// The commands before the `FORK`.
+    pub been: Seq<Been<'q>>,
+    /// The lowering before it.
+    pub mid: Lower<'q>,
+    /// What it had of `SORT` and of the rows then.
+    pub pipe: Pipe,
+    /// The plan of the commands before.
+    pub input: Json,
+    /// The name that the branches read that plan by.
+    pub name: Text,
+    /// The walks over the branches.
+    pub runs: Seq<Branch<'q>>,
+    /// The lowering behind the `FORK`.
+    pub after: Lower<'q>,
+    /// The plan of the `FORK`.
+    pub made: Json,
+}
+
+/// What the `FORK` was lowered from.
+pub(super) open spec fn forked_from<'q>(parts: Parts<'q>) -> Before<'q> {
+    Before { first: parts.mid, name: parts.name, input: parts.input }
+}
+
+/// Where the walk behind the `FORK` at command `k` starts: at what the union of the branches
+/// makes of what the commands before give. The union is in any order, which the walks over
+/// the branches allow of each of them anyway.
+pub(super) open spec fn fork_start(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    k: nat,
+    parts: Parts<'_>,
+) -> Start {
+    let (source, branches) = (
+        source_start(first, most, of),
+        fork_branches(of.steps@[k as int].does),
+    );
+    Start {
+        is_for: |t: Told|
+            {
+                &&& all_ready(t, 1, of.steps@, parts.been, k)
+                &&& is_for(t, first, source)
+                &&& fork_ready(forked_from(parts), branches, parts.runs, t)
+            },
+        may: |t: Told, flags: Seq<bool>|
+            then(
+                then(
+                    turned(
+                        parts.pipe.turns(),
+                        led_by(begins(t, source, parts.been), 1, t, of.steps@, parts.been, k),
+                    ),
+                    standing(fork_rel(t, branches, parts.runs)),
+                ),
+                stirred(),
+            ),
+        cols: |t: Told, flags: Seq<bool>, cols: super::meaning::Columns|
+            cols == cols_of(parts.after.env),
+        series: false,
+        most: None,
+        from: k + 1,
+    }
+}
+
+/// What the plan of the first `n` commands of a query with a `FORK` at command `k` gives: the
+/// walk before it, the `FORK` of what that gives, and the walk behind it from there
+/// ([`fork_start`]). The first `k + 1` entries of `been` are padding.
+pub(super) open spec fn leads_forked(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    k: nat,
+    parts: Parts<'_>,
+    been: Seq<Been<'_>>,
+    n: nat,
+    now: Lower<'_>,
+    pipe: Pipe,
+    r: Json,
+) -> bool {
+    &&& k < n
+    &&& leads_by(
+        first,
+        source_start(first, most, of),
+        of.steps@,
+        parts.been,
+        k,
+        parts.mid,
+        parts.pipe,
+        parts.input,
+    )
+    &&& is_forked(
+        forked_from(parts),
+        fork_branches(of.steps@[k as int].does),
+        parts.runs,
+        parts.after,
+        parts.made,
+    )
+    &&& leads_by(
+        parts.after,
+        fork_start(first, most, of, k, parts),
+        of.steps@,
+        been,
+        n,
+        now,
+        pipe,
+        r,
+    )
+}
+
+/// The walk behind the `FORK` starts from what it gives.
+proof fn lemma_fork_given(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    k: nat,
+    parts: Parts<'_>,
+    pipe: Pipe,
+)
+    requires
+        k >= 1,
+        leads_by(
+            first,
+            source_start(first, most, of),
+            of.steps@,
+            parts.been,
+            k,
+            parts.mid,
+            parts.pipe,
+            parts.input,
+        ),
+        is_forked(
+            forked_from(parts),
+            fork_branches(of.steps@[k as int].does),
+            parts.runs,
+            parts.after,
+            parts.made,
+        ),
+        pipe.turns().len() == 0,
+        pipe.most is None,
+        parts.after.carried@.len() == 0,
+    ensures
+        is_given(parts.after, pipe, parts.made, fork_start(first, most, of, k, parts)),
+{
+    let start = fork_start(first, most, of, k, parts);
+    let source = source_start(first, most, of);
+    let (mid, after) = (parts.mid, parts.after);
+    let branches = fork_branches(of.steps@[k as int].does);
+    let b = forked_from(parts);
+    assert forall|t: Told, flags: Seq<bool>|
+        #![trigger is_for(t, after, start), (start.may)(t, flags)]
+        is_for(t, after, start) implies {
+        let h = How { t, named: after.s.named() };
+        &&& after.aggs is None
+        &&& after.env.series == start.series
+        &&& (start.cols)(t, flags, cols_of(after.env))
+        &&& gives(
+            parts.made,
+            h,
+            cols_of(after.env),
+            start.series,
+            turned(Seq::empty(), (start.may)(t, flags)),
+        )
+        &&& tidy(parts.made, h, cols_of(after.env))
+    } by {
+        assert(all_ready(t, 1, of.steps@, parts.been, k));
+        assert(is_for(t, first, source));
+        assert(fork_ready(b, branches, parts.runs, t));
+        assert(kept_behind(b, after));
+        let serial = is_serial(source.series, 1, of.steps@, k as int);
+        let may = turned(
+            parts.pipe.turns(),
+            led_by(begins(t, source, parts.been), 1, t, of.steps@, parts.been, k),
+        );
+        assert(serial == mid.env.series);
+        let whole = then(may, standing(fork_rel(t, branches, parts.runs)));
+        let more = How { t, named: after.s.named() };
+        assert(gives(parts.made, more, cols_of(after.env), false, whole));
+        assert(more.named.is_prefix_of(more.named)) by {
+            assert(more.named.subrange(0, more.named.len() as int) =~= more.named);
+        }
+        lemma_stirred(parts.made, more, more, cols_of(after.env), false, whole, Seq::empty());
+    }
 }
 
 /// Whether a pipeline starts with a `FROM` that is proved or with a `ROW`, in a lowering at its
@@ -780,6 +1109,7 @@ pub(super) open spec fn starts(l: Lower<'_>, pipe: Pipe, of: Pipeline) -> bool {
 /// What was said of the first commands stays so once there is one more.
 proof fn lemma_led_same(
     start: spec_fn(Flow) -> bool,
+    from: nat,
     t: Told,
     steps: Seq<Step>,
     a: Seq<Been<'_>>,
@@ -790,22 +1120,22 @@ proof fn lemma_led_same(
         n <= a.len(),
         a.is_prefix_of(b),
     ensures
-        led_by(start, t, steps, a, n) == led_by(start, t, steps, b, n),
-        all_ready(t, steps, b, n) == all_ready(t, steps, a, n),
+        led_by(start, from, t, steps, a, n) == led_by(start, from, t, steps, b, n),
+        all_ready(t, from, steps, b, n) == all_ready(t, from, steps, a, n),
     decreases n,
 {
     assert forall|i: int| 0 <= i < n implies a[i] == b[i] by {}
-    if n > 1 {
-        lemma_led_same(start, t, steps, a, b, (n - 1) as nat);
+    if n > from {
+        lemma_led_same(start, from, t, steps, a, b, (n - 1) as nat);
         assert(a[n - 1] == b[n - 1]);
     }
-    if all_ready(t, steps, b, n) {
-        assert forall|i: int| 1 <= i < n implies one_ready(t, steps, #[trigger] a[i], i) by {
+    if all_ready(t, from, steps, b, n) {
+        assert forall|i: int| from <= i < n implies one_ready(t, steps, #[trigger] a[i], i) by {
             assert(b[i] == a[i]);
         }
     }
-    if all_ready(t, steps, a, n) {
-        assert forall|i: int| 1 <= i < n implies one_ready(t, steps, #[trigger] b[i], i) by {
+    if all_ready(t, from, steps, a, n) {
+        assert forall|i: int| from <= i < n implies one_ready(t, steps, #[trigger] b[i], i) by {
             assert(a[i] == b[i]);
         }
     }
@@ -814,7 +1144,8 @@ proof fn lemma_led_same(
 /// The same of what a plan gives.
 proof fn lemma_stands_same(
     first: Lower<'_>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     a: Seq<Been<'_>>,
     b: Seq<Been<'_>>,
     n: nat,
@@ -823,40 +1154,44 @@ proof fn lemma_stands_same(
     r: Json,
 )
     requires
-        1 <= n <= a.len(),
+        start.from <= n <= a.len(),
         a.is_prefix_of(b),
-        stands(first, of, a, n, now, turns, r),
+        stands(first, start, steps, a, n, now, turns, r),
     ensures
-        stands(first, of, b, n, now, turns, r),
+        stands(first, start, steps, b, n, now, turns, r),
 {
+    let from = start.from;
     assert forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, b, n) && is_for(t, first, of, b) implies {
+        all_ready(t, from, steps, b, n) && is_for(t, first, start) implies {
         let h = How { t, named: now.s.named() };
+        let serial = is_serial(start.series, from, steps, n as int);
         &&& now.text@ == first.text@
         &&& extends(first, now)
         &&& is_steady(now, turns)
-        &&& now.env.series == is_serial(of, n as int)
-        &&& pinned(t, first, of, b, n, cols_of(now.env))
+        &&& now.env.series == serial
+        &&& pinned(t, start, steps, b, n, cols_of(now.env))
         &&& gives(
             r,
             h,
             cols_of(now.env),
-            is_serial(of, n as int),
-            turned(turns, led_by(begins(t, of, b), t, of.steps@, b, n)),
+            serial,
+            turned(turns, led_by(begins(t, start, b), from, t, steps, b, n)),
         )
         &&& tidy(r, h, cols_of(now.env))
     } by {
-        assert(begins(t, of, a) == begins(t, of, b)) by {
-            assert(a[0] == b[0]);
+        assert(start_flags(start, a) == start_flags(start, b)) by {
+            if from > 0 {
+                assert(a[0] == b[0]);
+            }
         }
-        lemma_led_same(begins(t, of, a), t, of.steps@, a, b, n);
-        assert(all_ready(t, of.steps@, a, n));
-        assert(a[0] == b[0] && (n > 1 ==> a[n - 1] == b[n - 1]));
+        lemma_led_same(begins(t, start, a), from, t, steps, a, b, n);
+        assert(all_ready(t, from, steps, a, n));
+        assert(n > from ==> a[n - 1] == b[n - 1]);
     }
 }
 
 /// Where a plan stands, and that it has a name, changes nothing of what it gives.
-proof fn lemma_eased(
+pub(super) proof fn lemma_eased(
     made: Json,
     placed: Json,
     r: Json,
@@ -893,8 +1228,8 @@ proof fn lemma_eased(
 #[verifier::spinoff_prover]
 proof fn lemma_leads_on(
     first: Lower<'_>,
-    most: Option<u32>,
-    of: Pipeline,
+    start: Start,
+    steps: Seq<Step>,
     been: Seq<Been<'_>>,
     more: Seq<Been<'_>>,
     n: nat,
@@ -910,15 +1245,15 @@ proof fn lemma_leads_on(
     r: Json,
 )
     requires
-        1 <= n < of.steps@.len(),
-        leads_by(first, most, of, been, n, before, pipe, input),
+        start.from <= n < steps.len(),
+        leads_by(first, start, steps, been, n, before, pipe, input),
         more == been.push(Been { l: before, turns: pipe.turns(), input, way }),
-        is_sayable(before, of.steps@[n as int].does) && is_steady(before, pipe.turns()) ==> moves(
+        is_sayable(before, steps[n as int].does) && is_steady(before, pipe.turns()) ==> moves(
             before,
             pipe,
             input,
-            of.steps@[n as int],
-            of.steps@.skip((n + 1) as int),
+            steps[n as int],
+            steps.skip((n + 1) as int),
             way,
             after,
             next,
@@ -930,39 +1265,56 @@ proof fn lemma_leads_on(
         now.carried == after.carried,
         now.text == after.text,
         now.last_cut == after.last_cut,
+        now.names == after.names,
         r == placed && now.s.named() == after.s.named() || exists|name: Text| #[trigger]
             crate::session::refers(r, name) && now.s.named() == after.s.named().push(
                 (name, placed),
             ),
     ensures
-        leads_by(first, most, of, more, (n + 1) as nat, now, next, r),
+        leads_by(first, start, steps, more, (n + 1) as nat, now, next, r),
 {
-    let steps = of.steps@;
+    let from = start.from;
     assert(been.is_prefix_of(more)) by {
         assert(more.subrange(0, been.len() as int) =~= been);
     }
     assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way });
-    assert(more[0] == been[0]);
-    assert forall|i: nat| 1 <= i < n + 1 implies #[trigger] has_been(first, most, of, more, i) by {
+    assert(start_flags(start, more) == start_flags(start, been)) by {
+        if from > 0 {
+            assert(more[0] == been[0]);
+        }
+    }
+    assert forall|i: nat| from <= i < n + 1 implies #[trigger] has_been(
+        first,
+        start,
+        steps,
+        more,
+        i,
+    ) by {
         if i < n {
-            assert(has_been(first, most, of, been, i));
+            assert(has_been(first, start, steps, been, i));
             assert(more[i as int] == been[i as int]);
         }
         let (l, turns, had) = (more[i as int].l, more[i as int].turns, more[i as int].input);
-        lemma_stands_same(first, of, been, more, i, l, turns, had);
+        lemma_stands_same(first, start, steps, been, more, i, l, turns, had);
         assert forall|t: Told| #[trigger]
-            all_ready(t, steps, more, i) && is_for(t, first, of, more) && is_sayable(
+            all_ready(t, from, steps, more, i) && is_for(t, first, start) && is_sayable(
                 l,
                 steps[i as int].does,
-            ) implies is_way(first, most, of, more[i as int], i) by {
-            let start = begins(t, of, more);
-            lemma_led_same(start, t, steps, been, more, i);
-            assert(all_ready(t, steps, been, i));
+            ) implies is_way(first, start, steps, more[i as int], i) by {
+            lemma_led_same(begins(t, start, more), from, t, steps, been, more, i);
+            assert(all_ready(t, from, steps, been, i));
         }
     }
-    assert forall|i: nat| 1 <= i < n + 1 implies #[trigger] has_grown(first, of, more, i, now) by {
+    assert forall|i: nat| from <= i < n + 1 implies #[trigger] has_grown(
+        first,
+        start,
+        steps,
+        more,
+        i,
+        now,
+    ) by {
         assert forall|t: Told| #[trigger]
-            all_ready(t, steps, more, i) && is_for(t, first, of, more) && is_sayable(
+            all_ready(t, from, steps, more, i) && is_for(t, first, start) && is_sayable(
                 more[i as int].l,
                 steps[i as int].does,
             ) implies extends(
@@ -973,10 +1325,10 @@ proof fn lemma_leads_on(
                 now
             },
         ) by {
-            lemma_led_same(begins(t, of, more), t, steps, been, more, i);
-            assert(all_ready(t, steps, been, i));
+            lemma_led_same(begins(t, start, more), from, t, steps, been, more, i);
+            assert(all_ready(t, from, steps, been, i));
             if i < n {
-                assert(has_grown(first, of, been, i, before));
+                assert(has_grown(first, start, steps, been, i, before));
                 assert(more[i as int] == been[i as int]);
             } else {
                 assert(extends(before, after));
@@ -991,40 +1343,51 @@ proof fn lemma_leads_on(
         }
     }
     assert forall|t: Told| #[trigger]
-        all_ready(t, steps, more, (n + 1) as nat) && is_for(t, first, of, more) implies {
+        all_ready(t, from, steps, more, (n + 1) as nat) && is_for(t, first, start) implies {
         let h = How { t, named: now.s.named() };
-        let serial = is_serial(of, (n + 1) as int);
+        let serial = is_serial(start.series, from, steps, (n + 1) as int);
         &&& now.text@ == first.text@
         &&& extends(first, now)
         &&& is_steady(now, next.turns())
         &&& now.env.series == serial
-        &&& pinned(t, first, of, more, (n + 1) as nat, cols_of(now.env))
+        &&& pinned(t, start, steps, more, (n + 1) as nat, cols_of(now.env))
         &&& gives(
             r,
             h,
             cols_of(now.env),
             serial,
-            turned(next.turns(), led_by(begins(t, of, more), t, steps, more, (n + 1) as nat)),
+            turned(
+                next.turns(),
+                led_by(begins(t, start, more), from, t, steps, more, (n + 1) as nat),
+            ),
         )
         &&& tidy(r, h, cols_of(now.env))
         &&& now.last_cut == first.last_cut
-        &&& next.most == most_by(most, steps, (n + 1) as nat)
+        &&& next.most == most_by(start.most, from, steps, (n + 1) as nat)
+        &&& is_sortless(from, steps, (n + 1) as int) ==> next.turns().len() == 0
     } by {
+        if is_sortless(from, steps, (n + 1) as int) {
+            assert(is_sortless(from, steps, n as int)) by {
+                assert forall|k: int| from <= k < n implies !((
+                #[trigger] steps[k]).does is Sort) by {}
+            }
+            assert(!(steps[n as int].does is Sort));
+        }
         let h = How { t, named: before.s.named() };
         let mid = How { t, named: after.s.named() };
-        let may = led_by(begins(t, of, more), t, steps, been, n);
+        let may = led_by(begins(t, start, more), from, t, steps, been, n);
         let step = steps[n as int];
-        let serial = is_serial(of, (n + 1) as int);
-        lemma_led_same(begins(t, of, more), t, steps, been, more, n);
-        assert(all_ready(t, steps, more, n));
-        assert(all_ready(t, steps, been, n));
+        let serial = is_serial(start.series, from, steps, (n + 1) as int);
+        lemma_led_same(begins(t, start, more), from, t, steps, been, more, n);
+        assert(all_ready(t, from, steps, more, n));
+        assert(all_ready(t, from, steps, been, n));
         assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way });
         assert(one_ready(t, steps, more[n as int], n as int));
-        let had = is_serial(of, n as int);
+        let had = is_serial(start.series, from, steps, n as int);
         assert(serial == (had && !(step.does is Stats)));
         assert(gives(input, h, cols_of(before.env), had, turned(pipe.turns(), may)));
         let led_to = led(may, t, step, way);
-        assert(led_to == led_by(begins(t, of, more), t, steps, more, (n + 1) as nat));
+        assert(led_to == led_by(begins(t, start, more), from, t, steps, more, (n + 1) as nat));
         let whole = turned(next.turns(), led_to);
         assert(gives(made, mid, cols_of(after.env), serial, whole));
         lemma_eased(
@@ -1329,20 +1692,20 @@ proof fn lemma_leads_first(
         after.aggs is None,
         after.carried == first.carried,
         after.last_cut == first.last_cut,
-        pipe.most == most,
-        after.env.series == is_serial(of, 1),
+        pipe.most == first_most(most, of),
+        after.env.series == source_series(of),
         forall|t: Told| #[trigger]
-            is_for(t, first, of, been) ==> {
+            is_for(t, first, source_start(first, most, of)) ==> {
                 let h = How { t, named: after.s.named() };
                 &&& gives(
                     made,
                     h,
                     cols_of(after.env),
-                    is_serial(of, 1),
-                    turned(Seq::empty(), begins(t, of, been)),
+                    source_series(of),
+                    turned(Seq::empty(), begins(t, source_start(first, most, of), been)),
                 )
                 &&& tidy(made, h, cols_of(after.env))
-                &&& begun_with(t, first, of, been, cols_of(after.env))
+                &&& pinned(t, source_start(first, most, of), of.steps@, been, 1, cols_of(after.env))
             },
         dressed(placed, made),
         now.env == after.env,
@@ -1350,31 +1713,34 @@ proof fn lemma_leads_first(
         now.carried == after.carried,
         now.text == after.text,
         now.last_cut == after.last_cut,
+        now.names == after.names,
         r == placed && now.s.named() == after.s.named() || exists|name: Text| #[trigger]
             crate::session::refers(r, name) && now.s.named() == after.s.named().push(
                 (name, placed),
             ),
     ensures
-        leads_by(first, most, of, been, 1, now, pipe, r),
+        leads_by(first, source_start(first, most, of), of.steps@, been, 1, now, pipe, r),
 {
     let steps = of.steps@;
-    let series = is_serial(of, 1);
+    let start = source_start(first, most, of);
+    let series = source_series(of);
+    assert(is_serial(start.series, 1, steps, 1) == series);
     assert(pipe.turns() =~= Seq::empty());
     assert(texts_in(first.carried@) =~= Seq::empty());
     assert forall|t: Told| #[trigger]
-        all_ready(t, steps, been, 1) && is_for(t, first, of, been) implies {
+        all_ready(t, 1, steps, been, 1) && is_for(t, first, start) implies {
         let h = How { t, named: now.s.named() };
         &&& now.text@ == first.text@
         &&& extends(first, now)
         &&& is_steady(now, pipe.turns())
         &&& now.env.series == series
-        &&& pinned(t, first, of, been, 1, cols_of(now.env))
+        &&& pinned(t, start, steps, been, 1, cols_of(now.env))
         &&& gives(
             r,
             h,
             cols_of(now.env),
             series,
-            turned(pipe.turns(), led_by(begins(t, of, been), t, steps, been, 1)),
+            turned(pipe.turns(), led_by(begins(t, start, been), 1, t, steps, been, 1)),
         )
         &&& tidy(r, h, cols_of(now.env))
     } by {
@@ -1386,8 +1752,79 @@ proof fn lemma_leads_first(
             How { t, named: now.s.named() },
             cols_of(after.env),
             series,
-            turned(Seq::empty(), begins(t, of, been)),
+            turned(Seq::empty(), begins(t, start, been)),
         );
+    }
+}
+
+// A walk from a table that is given ----------------------------------------------------------
+/// Whether `start` says of a walk that starts from a plan, at a lowering `first`, no more than
+/// there is: the plan gives the start's tables with the lowering's columns, which are tidy,
+/// wherever the start's premise holds, and no `SORT` is before. The start says the same for
+/// whatever flags: no command of the walk is before it.
+pub(super) open spec fn is_given(first: Lower<'_>, pipe: Pipe, input: Json, start: Start) -> bool {
+    &&& first.carried@.len() == 0
+    &&& pipe.turns().len() == 0
+    &&& pipe.most == start.most
+    &&& forall|t: Told, flags: Seq<bool>|
+        #![trigger is_for(t, first, start), (start.may)(t, flags)]
+        is_for(t, first, start) ==> {
+            let h = How { t, named: first.s.named() };
+            &&& first.aggs is None
+            &&& first.env.series == start.series
+            &&& (start.cols)(t, flags, cols_of(first.env))
+            &&& gives(
+                input,
+                h,
+                cols_of(first.env),
+                start.series,
+                turned(Seq::empty(), (start.may)(t, flags)),
+            )
+            &&& tidy(input, h, cols_of(first.env))
+        }
+}
+
+/// A walk from a given table, before its first command. What `been` says of the commands
+/// before it is padding.
+pub(super) proof fn lemma_leads_given<'q>(
+    first: Lower<'q>,
+    start: Start,
+    steps: Seq<Step>,
+    been: Seq<Been<'q>>,
+    pipe: Pipe,
+    input: Json,
+)
+    requires
+        is_given(first, pipe, input, start),
+        been.len() == start.from,
+    ensures
+        leads_by(first, start, steps, been, start.from, first, pipe, input),
+{
+    broadcast use {lemma_extends_refl, lemma_extends_trans};
+
+    let from = start.from;
+    assert(pipe.turns() =~= Seq::empty());
+    assert(texts_in(first.carried@) =~= Seq::empty());
+    assert forall|t: Told| #[trigger]
+        all_ready(t, from, steps, been, from) && is_for(t, first, start) implies {
+        let h = How { t, named: first.s.named() };
+        &&& first.text@ == first.text@
+        &&& extends(first, first)
+        &&& is_steady(first, pipe.turns())
+        &&& first.env.series == is_serial(start.series, from, steps, from as int)
+        &&& pinned(t, start, steps, been, from, cols_of(first.env))
+        &&& gives(
+            input,
+            h,
+            cols_of(first.env),
+            is_serial(start.series, from, steps, from as int),
+            turned(pipe.turns(), led_by(begins(t, start, been), from, t, steps, been, from)),
+        )
+        &&& tidy(input, h, cols_of(first.env))
+    } by {
+        let flags = start_flags(start, been);
+        assert(is_for(t, first, start));
+        let _ = (start.may)(t, flags);
     }
 }
 
@@ -1399,14 +1836,25 @@ impl Lower<'_> {
     /// given.
     ///
     /// A query of the commands that are proved, from a `FROM` of indices or a `ROW`, gives what
-    /// [`stages`](super::stages) says of each of them, one after the other.
+    /// [`stages`](super::stages) says of each of them, one after the other. So do commands that
+    /// start from a plan which is given, as a branch of a `FORK` does ([`is_given`]).
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
+            input is None && starts(*old(self), *old(pipe), *of) ==> forall|k: int| #[trigger]
+                one_fork(of.steps@, k) ==> exists|parts: Parts<'_>, been: Seq<Been<'_>>| #[trigger] leads_forked(
+                    *old(self), old(pipe).most, *of, k as nat, parts, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
+                ),
             input is None && starts(*old(self), *old(pipe), *of) ==> exists|been: Seq<Been<'_>>|
                 #[trigger] leads_by(
-                    *old(self), first_most(old(pipe).most, *of), *of, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
+                    *old(self), source_start(*old(self), old(pipe).most, *of), of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
                 ),
+            input is Some ==> forall|start: Start| #[trigger]
+                is_given(*old(self), *old(pipe), input->0.formal(), start) && start.from == 0 ==> exists|been: Seq<Been<'_>>|
+                    #[trigger] leads_by(
+                        *old(self), start, of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
+                    ),
     )]
     pub(super) fn pipeline(&mut self, of: &Pipeline, input: Option<Plan>, pipe: &mut Pipe) -> Plan {
         let mut plan = input;
@@ -1416,15 +1864,34 @@ impl Lower<'_> {
             let ghost begun = *pipe;
             let ghost mut been: Seq<Been<'_>> = Seq::empty();
             let ghost is_mine = input is None && starts(*self, *pipe, *of);
+            let ghost given = input;
+            let ghost mut walked: Seq<Been<'_>> = Seq::empty();
+            let ghost mut parts: Parts<'_> = arbitrary();
+            let ghost mut behind: Seq<Been<'_>> = Seq::empty();
+        }
+        proof! {
+            if let Some(p) = given {
+                assert forall|start: Start| #[trigger] is_given(first, begun, p.formal(), start) && start.from == 0
+                    implies leads_by(first, start, of.steps@, walked, 0, first, begun, p.formal()) by {
+                    lemma_leads_given(first, start, of.steps@, walked, begun, p.formal());
+                }
+            }
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of.steps@.len(),
                 is_mine == (input is None && starts(first, begun, *of)),
-                n == 0 ==> *self == first && *pipe == begun && plan == input,
+                n == 0 ==> *self == first && *pipe == begun && plan == input && walked =~= Seq::empty(),
+                given == input,
+                given is Some ==> plan is Some && walked.len() == n && (plan matches Some(q) && forall|start: Start| #[trigger]
+                    is_given(first, begun, given->0.formal(), start) && start.from == 0 ==> leads_by(
+                        first, start, of.steps@, walked, n as nat, *self, *pipe, q.formal(),
+                    )),
                 is_mine && n > 0 ==> (plan matches Some(p) && leads_by(
-                    first, first_most(begun.most, *of), *of, been, n as nat, *self, *pipe, p.formal(),
+                    first, source_start(first, begun.most, *of), of.steps@, been, n as nat, *self, *pipe, p.formal(),
                 )),
+                is_mine ==> forall|k: int| #[trigger] one_fork(of.steps@, k) && k < n ==> (plan matches Some(p)
+                    && leads_forked(first, begun.most, *of, k as nat, parts, behind, n as nat, *self, *pipe, p.formal())),
         ))]
         while n < of.steps.len() {
             let step = &of.steps[n];
@@ -1451,32 +1918,35 @@ impl Lower<'_> {
             let eased = self.s.eased(made);
             proof! {
                 if is_mine && n == 0 {
+                    assert forall|k: int| #[trigger] one_fork(of.steps@, k) implies !(k < 1) by {
+                        assert(!(of.steps@[0].does is Fork));
+                    }
                     let flags = if step.does is Row {
                         choose|flags: Seq<bool>| #[trigger]
                             made_of_row(first, mid, row_fields(step.does), flags, bare)
                     } else {
                         Seq::empty()
                     };
-                    let way = Way { flags, left: false, kept: arbitrary(), turns: had.turns() };
+                    let way = Way { flags, left: false, kept: arbitrary(), turns: had.turns(), look: arbitrary(), listed: false };
                     been = seq![Been { l: before, turns: had.turns(), input: so_far, way }];
                     if step.does is Row {
                         let fields = row_fields(step.does);
-                        assert forall|t: Told| #[trigger] is_for(t, first, *of, been) implies {
+                        assert forall|t: Told| #[trigger] is_for(t, first, source_start(first, begun.most, *of)) implies {
                             let h = How { t, named: mid.s.named() };
-                            &&& gives(bare, h, cols_of(mid.env), false, turned(Seq::empty(), begins(t, *of, been)))
+                            &&& gives(bare, h, cols_of(mid.env), false, turned(Seq::empty(), begins(t, source_start(first, begun.most, *of), been)))
                             &&& tidy(bare, h, cols_of(mid.env))
-                            &&& begun_with(t, first, *of, been, cols_of(mid.env))
+                            &&& pinned(t, source_start(first, begun.most, *of), of.steps@, been, 1, cols_of(mid.env))
                         } by {
                             let start = How { t, named: first.s.named() };
                             assert(eval_given(start, first, fields));
                         }
                     } else {
-                        assert forall|t: Told| #[trigger] is_for(t, first, *of, been) implies {
+                        assert forall|t: Told| #[trigger] is_for(t, first, source_start(first, begun.most, *of)) implies {
                             let h = How { t, named: mid.s.named() };
                             let source = source_of(*of);
                             &&& gives(bare, h, cols_of(mid.env), source.is_series, turned(Seq::empty(), from_may(t, source)))
                             &&& tidy(bare, h, cols_of(mid.env))
-                            &&& begun_with(t, first, *of, been, cols_of(mid.env))
+                            &&& pinned(t, source_start(first, begun.most, *of), of.steps@, been, 1, cols_of(mid.env))
                         } by {
                             assert(reads_well(How { t, named: mid.s.named() }.t, source_of(*of), first.env.ecs));
                         }
@@ -1484,15 +1954,71 @@ impl Lower<'_> {
                     broadcast use {lemma_extends_refl, lemma_extends_trans};
                     assert(extends(first, mid));
                     lemma_leads_first(
-                        first, first_most(begun.most, *of), *of, been, mid, *pipe, *self, bare, placed, eased.formal(),
+                        first, begun.most, *of, been, mid, *pipe, *self, bare, placed, eased.formal(),
                     );
+                } else if given is Some {
+                    let way = choose|way: Way| #[trigger] moves(
+                        before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
+                    );
+                    let more = walked.push(Been { l: before, turns: had.turns(), input: so_far, way });
+                    assert forall|start: Start| #[trigger] is_given(first, begun, given->0.formal(), start) && start.from == 0
+                        implies leads_by(first, start, of.steps@, more, (n + 1) as nat, *self, *pipe, eased.formal()) by {
+                        lemma_leads_on(
+                            first, start, of.steps@, walked, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
+                            bare, placed, eased.formal(),
+                        );
+                    }
+                    walked = more;
                 } else if is_mine {
                     let way = choose|way: Way| #[trigger] moves(
                         before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
                     );
-                    let more = been.push(Been { l: before, turns: had.turns(), input: so_far, way });
+                    let one = Been { l: before, turns: had.turns(), input: so_far, way };
+                    let more = been.push(one);
+                    if one_fork(of.steps@, n as int) {
+                        let branches = fork_branches(step.does);
+                        let (name, runs) = choose|name: Text, runs: Seq<Branch<'_>>| #[trigger] is_forked(
+                            Before { first: before, name, input: so_far }, branches, runs, mid, bare,
+                        );
+                        parts = Parts {
+                            been, mid: before, pipe: had, input: so_far, name, runs, after: *self, made: eased.formal(),
+                        };
+                        lemma_forked_eased(
+                            forked_from(parts), branches, runs, mid, bare, *self, placed, eased.formal(),
+                        );
+                        lemma_fork_given(first, begun.most, *of, n as nat, parts, *pipe);
+                        behind = more;
+                        lemma_leads_given(
+                            *self, fork_start(first, begun.most, *of, n as nat, parts), of.steps@, behind, *pipe,
+                            eased.formal(),
+                        );
+                        assert forall|k: int| #[trigger] one_fork(of.steps@, k) && k < n + 1
+                            implies leads_forked(first, begun.most, *of, k as nat, parts, behind, (n + 1) as nat, *self, *pipe, eased.formal()) by {
+                            assert(of.steps@[n as int].does is Fork);
+                        }
+                    } else if exists|k: int| #[trigger] one_fork(of.steps@, k) && k < n {
+                        let k = choose|k: int| #[trigger] one_fork(of.steps@, k) && k < n;
+                        let start = fork_start(first, begun.most, *of, k as nat, parts);
+                        let on = behind.push(one);
+                        lemma_leads_on(
+                            parts.after, start, of.steps@, behind, on, n as nat, before, had, so_far, way, mid, *pipe, *self,
+                            bare, placed, eased.formal(),
+                        );
+                        behind = on;
+                        assert forall|j: int| #[trigger] one_fork(of.steps@, j) && j < n + 1
+                            implies leads_forked(first, begun.most, *of, j as nat, parts, behind, (n + 1) as nat, *self, *pipe, eased.formal()) by {
+                            assert(of.steps@[k].does is Fork);
+                            assert(j == k);
+                        }
+                    } else {
+                        assert forall|j: int| #[trigger] one_fork(of.steps@, j) implies !(j < n + 1) by {
+                            if j < n {
+                                assert(one_fork(of.steps@, j) && j < n);
+                            }
+                        }
+                    }
                     lemma_leads_on(
-                        first, first_most(begun.most, *of), *of, been, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
+                        first, source_start(first, begun.most, *of), of.steps@, been, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
                         bare, placed, eased.formal(),
                     );
                     been = more;
@@ -1516,18 +2042,27 @@ impl Lower<'_> {
                     *old(self), *old(pipe), plan.formal(), *step, rest@, way, *final(self), *final(pipe),
                     r.formal(),
                 ),
+            step.does is Fork && fork_branches(step.does).len() > 0 ==> {
+                &&& final(pipe).turns() =~= Seq::empty()
+                &&& final(pipe).most is None
+                &&& final(self).carried@.len() == 0
+                &&& exists|name: Text, runs: Seq<Branch<'_>>| #[trigger] is_forked(
+                    Before { first: *old(self), name, input: plan.formal() }, fork_branches(step.does), runs, *final(self), r.formal(),
+                )
+            },
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(clippy::too_many_lines, reason = "most of them are its proof")
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     fn command(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
         proof_decl! {
             let ghost before = *self;
             let ghost input = plan.formal();
             let ghost cols = cols_of(self.env);
             let ghost turns = pipe.turns();
-            let ghost mut way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns };
+            let ghost mut way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns, look: arbitrary(), listed: false };
         }
         proof! {
             broadcast use {lemma_extends_refl, lemma_extends_trans};
@@ -1583,7 +2118,7 @@ impl Lower<'_> {
                                     r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env),
                                     series, chained(may, h.t, fields@, flags, fields@.len() as nat),
                                 );
-                        way = Way { flags, left: false, kept: arbitrary(), turns };
+                        way = Way { flags, left: false, kept: arbitrary(), turns, look: arbitrary(), listed: false };
                         assert(flags.len() == fields@.len());
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -1626,7 +2161,7 @@ impl Lower<'_> {
                 proof_decl! { let ghost left = sort_left(rest@, pipe.most, self.last_cut); }
                 let r = self.sort(plan, step.at, keys, rest, pipe);
                 proof! {
-                    way = Way { flags: Seq::empty(), left, kept: arbitrary(), turns };
+                    way = Way { flags: Seq::empty(), left, kept: arbitrary(), turns, look: arbitrary(), listed: false };
                     if is_steady(before, old(pipe).turns()) && left {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -1653,7 +2188,7 @@ impl Lower<'_> {
                                     &&& tidy(r.formal(), more, cols)
                                 };
                         assert(flags.len() == keys@.len());
-                        way = Way { flags, left, kept: arbitrary(), turns };
+                        way = Way { flags, left, kept: arbitrary(), turns, look: arbitrary(), listed: false };
                         assert forall|t: Told| #[trigger] keys_static(t, cols, keys@, none_known(keys@.len()))
                             implies keys_static(t, cols, keys@, flags) by {
                             assert forall|i: int| 0 <= i < keys@.len()
@@ -1681,6 +2216,38 @@ impl Lower<'_> {
                             let more = How { t: h.t, named: self.s.named() };
                             lemma_more(r.formal(), h, more, cols, series, turned(turns, led(may, h.t, *step, way)));
                         }
+                    }
+                }
+                r
+            }
+            Does::Join(of) => {
+                pipe.most = None;
+                let r = self.lookup(plan, step.at, of, rest);
+                proof! {
+                    let listed = is_listed_by(rest@);
+                    let look = if of.lookup is Some && listed {
+                        choose|l: Looked|
+                            is_look_of(l, before.text@, *of, names_of(texts_in(before.names@), rest@))
+                                && #[trigger] is_looked(before, *self, input, r.formal(), l)
+                    } else {
+                        arbitrary()
+                    };
+                    way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns, look, listed };
+                    if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
+                        assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            #![trigger gives(input, h, cols, series, turned(turns, may))]
+                            h.t.text == before.text@ && h.named == before.s.named()
+                                && gives(input, h, cols, series, turned(turns, may))
+                                && tidy(input, h, cols) && is_ready(before, *step, input, h, way) implies {
+                                let more = How { t: h.t, named: self.s.named() };
+                                &&& cols_go(h.t, *step, way, cols, cols_of(self.env))
+                                &&& gives(r.formal(), more, cols_of(self.env), series, turned(turns, led(may, h.t, *step, way)))
+                                &&& tidy(r.formal(), more, cols_of(self.env))
+                            } by {
+                            assert(is_looked(before, *self, input, r.formal(), look));
+                            assert(lookup_wide(r.formal(), h, looked_columns(cols, look), series, may, look));
+                        }
+                        assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
                     }
                 }
                 r
@@ -1717,7 +2284,7 @@ impl Lower<'_> {
                     if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
                         let kept = choose|kept: Stats| #[trigger]
                             stats_named::stats_lowered(before, *self, input, *of, kept, Some(r));
-                        way = Way { flags: Seq::empty(), left: false, kept, turns };
+                        way = Way { flags: Seq::empty(), left: false, kept, turns, look: arbitrary(), listed: false };
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
                             h.t.text == before.text@ && h.named == before.s.named()
@@ -1738,7 +2305,8 @@ impl Lower<'_> {
                 }
                 r
             }
-            _ => self.command_open(plan, step, rest, pipe),
+            Does::Fork(branches) => self.fork(plan, branches, pipe),
+            _ => self.command_open(plan, step, pipe),
         };
         proof! {
             if is_steady(before, old(pipe).turns()) {
@@ -1829,7 +2397,7 @@ impl Lower<'_> {
     /// The commands that are not proved here yet: [`is_sayable`] says why of each.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
-    fn command_open(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
+    fn command_open(&mut self, plan: Plan, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             // `INLINE STATS`: the other is taken before.
             Does::Stats(of) => {
@@ -1842,11 +2410,6 @@ impl Lower<'_> {
                 }
             }
             Does::Grok(of) => self.grok(plan, step.at, of),
-            Does::Fork(branches) => self.fork(plan, branches, pipe),
-            Does::Join(of) => {
-                pipe.most = None;
-                self.lookup(plan, step.at, of, rest)
-            }
             Does::Dedup if !self.env.open => {
                 let mut columns: Vec<_> = self.env.columns.list().iter().map(|(_, c)| c).collect();
                 columns.sort_unstable_by(|a, b| a.stored.cmp(&b.stored));
