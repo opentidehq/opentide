@@ -15,8 +15,8 @@ use super::applied_where::{
 };
 use super::meaning::tables::expanded::{
     applied_stages, expanded_columns, expanded_row, expands, expansion, given_back, list_key,
-    list_name, list_values, listed_columns, listed_row, merged, put_columns, rows_expanded,
-    sub_table,
+    list_name, list_values, listed_columns, listed_row, merged, names_once, put_columns,
+    rows_expanded, sub_table,
 };
 use super::meaning::tables::named::{items_of, made_at, made_names, put_items};
 use super::meaning::tables::rows::{alike, alike_rows, exactly, has_column, picks, set_column};
@@ -406,6 +406,8 @@ proof fn lemma_expanded(
     requires
         s.is matches Does::Apply(y, _, _) && y == x,
         expands(q, t, s, row, Ok(r)),
+        names_once(t.columns, x),
+        x.index is None,
         t.stored == Map::<Text, Text>::empty(),
         plain_columns(columns),
         within(expanded_columns(t, x, x.lists@.len()), columns),
@@ -616,7 +618,10 @@ pub(in crate::kql) proof fn lemma_gives_back(q: Asked, t: Tabled, s: Stage)
             t,
             x,
             stages@,
-        ) && plain_columns(table_of(q, t, x, stages@, stages@.len()).columns),
+        ) && plain_columns(table_of(q, t, x, stages@, stages@.len()).columns) && names_once(
+            t.columns,
+            x,
+        ) && x.index is None,
         t.stored == Map::<Text, Text>::empty(),
         !t.open,
     ensures

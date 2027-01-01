@@ -1413,7 +1413,7 @@ class Run:
         for row, behind in self.plan(node["input"], outer):
             lists = [column(row, name) for name, _ in node["columns"]]
             lists = [[{k: v} for k, v in x.items()] if isinstance(x, dict) and entries else x for x in lists]
-            missing = all(x is MISSING for x in lists)
+            missing = any(x is MISSING for x in lists)
             lists = [[] if x is MISSING else listed(x) for x in lists]
             size = max(map(len, lists))
             if not size and self.option(node["missing" if missing else "empty"]) == "keep":

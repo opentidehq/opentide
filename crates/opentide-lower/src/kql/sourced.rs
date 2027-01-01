@@ -103,7 +103,7 @@ pub(in crate::kql) uninterp spec fn hunts(of: CatalogRef) -> bool;
 /// The names that a query, or who reads its rows, writes.
 pub(in crate::kql) uninterp spec fn names_of_query(of: BTreeSet<String>) -> Set<Text>;
 
-/// The same, one after the other.
+/// The names of such a set, one after the other.
 pub(in crate::kql) uninterp spec fn spelled_of(of: BTreeSet<String>) -> Seq<Text>;
 
 /// The names that KQL has for the module's own columns.
@@ -154,7 +154,7 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& q.fields == own_fields(hunts(k.catalog))
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
     &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
-    &&& q.spelled == spelled_of(k.names)
+    &&& q.spelled == spelled_of(k.told)
     &&& given_everywhere(k.given@, q.given, q)
 }
 
@@ -2727,6 +2727,7 @@ pub(in crate::kql) proof fn lemma_answers(
         k.made@.len() == 0 ==> begun.made@.len() == 0,
         begun.catalog == k.catalog,
         begun.names == k.names,
+        begun.told == k.told,
         begun.ordered == k.ordered,
         begun.given@ == k.given@,
         begun.s.named() == k.s.named(),

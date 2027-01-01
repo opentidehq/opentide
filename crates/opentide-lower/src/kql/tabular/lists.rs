@@ -5,6 +5,9 @@
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::beside::_VERUS_VERIFIED_first_free;
+use super::beside::{add, first_free, names_of};
 use super::cut::count_written;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
@@ -12,6 +15,8 @@ use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Plan, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::kql::beside::lemma_has_one_more;
 #[cfg(verus_keep_ghost)]
 use crate::kql::cast::{
     are_casts, casts, lemma_cast_row, lemma_cast_text, lemma_no_cast_more, lemma_one_cast_more,
@@ -26,16 +31,24 @@ use crate::kql::limited::asks_before;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::expanded::{
+    index_name, lemma_names_until, names_until, texts_of_own, with_names,
+};
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::rows::has_column;
+#[cfg(verus_keep_ghost)]
 use crate::kql::meaning::{loose, values::type_name};
 use crate::kql::rows::{given, made};
 #[cfg(verus_keep_ghost)]
+use crate::kql::sourced::names_of_query;
+#[cfg(verus_keep_ghost)]
 use crate::kql::spread::{
     are_lists, are_pairs, index_of, is_filter, is_list, is_planned, is_spread, is_spread_plan,
-    lemma_lists_alone, list_of as meant_list, makes, members, name_of, some_lists, spread_columns,
-    spreads, spreads_all, text_of, with_number,
+    lemma_lists_alone, lemma_spread_columns_alone, list_of as meant_list, makes, members, name_of,
+    some_lists, spread_columns, spreads, spreads_all, text_of, with_number,
 };
 use crate::kql::tree::{Expand, Expr, Gives, Item, Says, Stands};
-use crate::kql::types::{Table, Type};
+use crate::kql::types::{Table, Type, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{each_two, is_node};
 #[cfg(verus_keep_ghost)]
@@ -351,9 +364,262 @@ fn before(index: &str, most: u32) -> Predicate {
     r
 }
 
+/// Whether a list has this name.
+#[verus_spec(r =>
+    ensures
+        r == exists|k: int| 0 <= k < pairs@.len() && (#[trigger] pairs@[k]).1@ == name@,
+)]
+fn is_a_list(pairs: &[(String, String)], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= pairs@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] pairs@[k]).1@ != name@,
+        decreases pairs@.len() - i,
+    ))]
+    while i < pairs.len() {
+        if pairs[i].1.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The name of the column of the elements' numbers, where the stage has one: the one that the
+/// query writes, or where a column or a list has that, the first of it with 1, 2, … after it
+/// that neither has. `columns` are the table's, and each pair has a list's name second.
+///
+/// The names are gathered only where the written one is taken.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    with
+        Ghost(after): Ghost<Seq<(Seq<char>, Type)>>,
+    requires
+        after.len() < u128::MAX,
+        forall|name: Seq<char>| #[trigger] has_column(after, name) <==> has_column(
+            known(columns@),
+            name,
+        ) || exists|k: int| 0 <= k < pairs@.len() && (#[trigger] pairs@[k]).1@ == name,
+    ensures
+        r is Some == index is Some,
+        r matches Some(name) ==> name@ == index_name(after, index->0@),
+))]
+pub(super) fn number_name(
+    columns: &[(String, Type)],
+    pairs: &[(String, String)],
+    index: Option<&String>,
+) -> Option<String> {
+    let index = index?;
+    let on_table = type_in(columns, index).is_some();
+    proof! { crate::kql::beside::lemma_found_has(known(columns@), index@); }
+    if !on_table && !is_a_list(pairs, index) {
+        return Some(index.clone());
+    }
+    let none: &[(String, Type)] = &[];
+    let mut taken = names_of(columns, none);
+    proof! { assert(known(columns@) + known(none@) =~= known(columns@)); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= pairs@.len(),
+            forall|name: Seq<char>| #[trigger] names_of_query(taken).contains(name) <==> has_column(
+                known(columns@),
+                name,
+            ) || exists|k: int| 0 <= k < i && (#[trigger] pairs@[k]).1@ == name,
+        decreases pairs@.len() - i,
+    ))]
+    while i < pairs.len() {
+        add(&mut taken, &pairs[i].1);
+        i += 1;
+    }
+    let free = {
+        proof_with! { Ghost(after) }
+        first_free(index, &taken)
+    };
+    Some(free)
+}
+
+/// The name that each list of an `mv-expand` or an `mv-apply` has after the stage. `own` is
+/// what each list is written as or named by itself, if anything. The first list of a name
+/// keeps it. A later one writes the same column where the stage `rewrites` (`mv-expand`) and
+/// `columns`, the table's, have the name. Else it has the first of the name with 1, 2, …
+/// after it that no column, list or `index` has, and a list of no name the first such
+/// `Column`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r@.len() == own@.len(),
+        forall|k: int| 0 <= k < own@.len() ==> (#[trigger] r@[k])@ == names_until(
+            known(columns@),
+            texts_of_own(own@),
+            text_of(index),
+            rewrites,
+            own@.len(),
+        ).0[k],
+))]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
+pub(super) fn list_names(
+    columns: &[(String, Type)],
+    own: &[Option<String>],
+    index: Option<&String>,
+    rewrites: bool,
+) -> Vec<String> {
+    let none: &[(String, Type)] = &[];
+    let mut taken = names_of(columns, none);
+    proof_decl! {
+        let ghost (table, texts) = (known(columns@), texts_of_own(own@));
+        let ghost mut after: Seq<(Seq<char>, Type)> = table;
+        assert(table + known(none@) =~= table);
+        assert(texts.take(0) =~= Seq::<Option<Seq<char>>>::empty());
+    }
+    // The proof bounds the names that are taken by these.
+    let (_count, _width) = (own.len(), columns.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= own@.len(),
+            texts == texts_of_own(own@),
+            table == known(columns@),
+            after == with_names(table, texts.take(i as int)),
+            after.len() <= table.len() + i,
+            forall|name: Seq<char>| #[trigger] names_of_query(taken).contains(name) <==> has_column(
+                after,
+                name,
+            ),
+        decreases own@.len() - i,
+    ))]
+    while i < own.len() {
+        proof! {
+            assert(texts.take(i + 1).drop_last() =~= texts.take(i as int));
+            assert(texts.take(i + 1).last() == texts[i as int]);
+        }
+        if let Some(name) = &own[i] {
+            add(&mut taken, name);
+            proof! {
+                lemma_has_one_more(after, (name@, Type::Dyn));
+                after = after.push((name@, Type::Dyn));
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(texts.take(i as int) =~= texts); }
+    if let Some(name) = index {
+        add(&mut taken, name);
+        proof! {
+            lemma_has_one_more(after, (name@, Type::Dyn));
+            after = after.push((name@, Type::Dyn));
+        }
+    }
+    let mut names: Vec<String> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= own@.len(),
+            names@.len() == n,
+            texts == texts_of_own(own@),
+            table == known(columns@),
+            _count == own@.len(),
+            _width == columns@.len(),
+            after == names_until(table, texts, text_of(index), rewrites, n as nat).1,
+            after.len() <= table.len() + own@.len() + 1 + n,
+            forall|name: Seq<char>| #[trigger] names_of_query(taken).contains(name) <==> has_column(
+                after,
+                name,
+            ),
+            forall|k: int| 0 <= k < n ==> (#[trigger] names@[k])@ == names_until(
+                table,
+                texts,
+                text_of(index),
+                rewrites,
+                n as nat,
+            ).0[k],
+        decreases own@.len() - n,
+    ))]
+    while n < own.len() {
+        proof_decl! {
+            let ghost before = names@;
+            let ghost was = names_until(table, texts, text_of(index), rewrites, n as nat);
+            assert(was.0.len() == n) by { lemma_names_until(table, texts, text_of(index), rewrites, n as nat); }
+        }
+        let kept = match &own[n] {
+            Some(name) => {
+                let first = is_first(own, n, name);
+                proof! { crate::kql::beside::lemma_found_has(table, name@); }
+                if first || (rewrites && type_in(columns, name).is_some()) {
+                    Some(name)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let name = match kept {
+            Some(name) => name.clone(),
+            None => {
+                let base = match &own[n] {
+                    Some(name) => name.as_str(),
+                    None => "Column",
+                };
+                let new = {
+                    proof_with! { Ghost(after) }
+                    first_free(base, &taken)
+                };
+                add(&mut taken, &new);
+                proof! {
+                    lemma_has_one_more(after, (new@, Type::Dyn));
+                    after = after.push((new@, Type::Dyn));
+                }
+                new
+            }
+        };
+        names.push(name);
+        n += 1;
+        proof! {
+            let now = names_until(table, texts, text_of(index), rewrites, n as nat);
+            assert(now.0 =~= was.0.push(names@[n - 1]@));
+            assert forall|k: int| 0 <= k < n implies (#[trigger] names@[k])@ == now.0[k] by {
+                if k < n - 1 {
+                    assert(names@[k] == before[k]);
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Whether no list before the `n`th is written as this name.
+#[verus_spec(r =>
+    requires
+        n < own@.len(),
+    ensures
+        r == !texts_of_own(own@).take(n as int).contains(Some(name@)),
+)]
+fn is_first(own: &[Option<String>], n: usize, name: &str) -> bool {
+    proof_decl! { let ghost texts = texts_of_own(own@); }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= n < own@.len(),
+            texts == texts_of_own(own@),
+            forall|k: int| 0 <= k < j ==> #[trigger] texts[k] != Some(name@),
+        decreases n - j,
+    ))]
+    while j < n {
+        match &own[j] {
+            Some(other) if other.as_str() == name => {
+                proof! { assert(texts.take(n as int)[j as int] == Some(name@)); }
+                return false;
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    true
+}
+
 /// A row for each element of these columns, and the number of each where the stage has a column
-/// for it. Lists beside each other are read in step. A list of nothing gives no row, and a
-/// column that is not there one. Then each element that is asked as a type is made that.
+/// for it, under `place` ([`number_name`]). Lists beside each other are read in step. A list of
+/// nothing gives no row, and a column that is not there one. Then each element that is asked as a
+/// type is made that.
 ///
 /// A limit asks for the number of each element too. Where the stage has no column for it, it
 /// stands in one of its own for that long.
@@ -361,15 +627,23 @@ fn before(index: &str, most: u32) -> Predicate {
     requires
         are_pairs(pairs@, *of),
         of.limit is Some ==> keeps_so_many(of.limit),
+        place is Some == of.index is Some,
     ensures
-        forall|rows: RowsSay| table.copies.keeps_none() && table.order@.len() == 0
-            && #[trigger] are_casts(then@, *of, rows, of.lists@.len()) ==> is_spread(table, r, *of, rows),
+        forall|x: Expand, rows: RowsSay| x == (Expand { index: x.index, ..*of }) && index_of(x)
+            == text_of(place) && table.copies.keeps_none() && table.order@.len() == 0
+            && are_casts(then@, *of, rows, of.lists@.len()) ==> #[trigger] is_spread(
+            table,
+            r,
+            x,
+            rows,
+        ),
 )]
 pub(super) fn spread(
     mut table: Table,
     of: &Expand,
     pairs: Vec<(String, String)>,
     then: Vec<(String, Term)>,
+    place: Option<&String>,
 ) -> Table {
     proof_decl! { let ghost (was, casts) = (table, then@); }
     let mut i = 0;
@@ -391,10 +665,10 @@ pub(super) fn spread(
         table.set(&pairs[i].1, ty);
         i += 1;
     }
-    if let Some(index) = &of.index {
+    if let Some(index) = place {
         table.set(index, Type::Long);
     }
-    let plan = if of.limit.is_some() && of.index.is_none() {
+    let plan = if of.limit.is_some() && place.is_none() {
         let hidden = "index::1".to_owned();
         proof_decl! { let ghost (h, from) = (hidden, table.plan.formal()); }
         let plan = planned(table.plan, of, pairs, Some(&hidden), then);
@@ -410,7 +684,164 @@ pub(super) fn spread(
         }
         plan
     } else {
-        planned(table.plan, of, pairs, of.index.as_ref(), then)
+        proof_decl! { let ghost from = table.plan.formal(); }
+        let plan = planned(table.plan, of, pairs, place, then);
+        proof! {
+            assert forall|x: Expand, rows: RowsSay|
+                #![trigger is_spread_plan(from, plan.formal(), x, rows)]
+                x == (Expand { index: x.index, ..*of }) && index_of(x) == text_of(place)
+                    && are_casts(casts, *of, rows, of.lists@.len()) implies is_spread_plan(
+                from,
+                plan.formal(),
+                x,
+                rows,
+            ) by {
+                assert(is_planned(from, plan.formal(), x, rows));
+            }
+        }
+        plan
     };
-    Table { plan, ..table }
+    let r = Table { plan, ..table };
+    proof! {
+        assert forall|x: Expand, rows: RowsSay|
+            #![trigger is_spread(was, r, x, rows)]
+            x == (Expand { index: x.index, ..*of }) && index_of(x) == text_of(place)
+                && was.copies.keeps_none() && was.order@.len() == 0 && are_casts(
+                casts,
+                *of,
+                rows,
+                of.lists@.len(),
+            ) implies is_spread(was, r, x, rows) by {
+            lemma_spread_columns_alone(known(was.columns@), *of, x, of.lists@.len());
+            if place is None {
+                assert(x == *of);
+            }
+        }
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Type, list_names, number_name};
+
+    /// The name of the number that the query calls `index`, of a table of these columns with
+    /// lists of these names.
+    fn number(columns: &[&str], lists: &[&str], index: &str) -> Option<String> {
+        let columns: Vec<_> = columns
+            .iter()
+            .map(|name| ((*name).to_owned(), Type::Long))
+            .collect();
+        let lists: Vec<_> = lists
+            .iter()
+            .map(|name| (String::new(), (*name).to_owned()))
+            .collect();
+        number_name(&columns, &lists, Some(&index.to_owned()))
+    }
+
+    #[test]
+    fn two_lists_have_one_name_only_where_the_table_has_it() {
+        // The columns, the lists' own names, the index, and the names of the lists of
+        // `mv-expand` and of `mv-apply`.
+        type Case = (
+            &'static [&'static str],
+            &'static [Option<&'static str>],
+            Option<&'static str>,
+            &'static [&'static str],
+            &'static [&'static str],
+        );
+        let cases: &[Case] = &[
+            (
+                &["a"],
+                &[Some("x"), Some("x")],
+                None,
+                &["x", "x1"],
+                &["x", "x1"],
+            ),
+            (
+                &["x"],
+                &[Some("x"), Some("x")],
+                None,
+                &["x", "x"],
+                &["x", "x1"],
+            ),
+            (
+                &["x1"],
+                &[Some("x"), Some("x")],
+                None,
+                &["x", "x2"],
+                &["x", "x2"],
+            ),
+            (
+                &[],
+                &[Some("x"), Some("x"), Some("x1")],
+                None,
+                &["x", "x2", "x1"],
+                &["x", "x2", "x1"],
+            ),
+            (
+                &[],
+                &[Some("x"), Some("x"), Some("x")],
+                None,
+                &["x", "x1", "x2"],
+                &["x", "x1", "x2"],
+            ),
+            (
+                &[],
+                &[Some("x"), Some("x")],
+                Some("x1"),
+                &["x", "x2"],
+                &["x", "x2"],
+            ),
+            (&[], &[Some("x"), Some("X")], None, &["x", "X"], &["x", "X"]),
+            (
+                &["Column1"],
+                &[None, None],
+                None,
+                &["Column2", "Column3"],
+                &["Column2", "Column3"],
+            ),
+            (
+                &[],
+                &[None, Some("Column1")],
+                None,
+                &["Column2", "Column1"],
+                &["Column2", "Column1"],
+            ),
+            (&[], &[None], Some("Column1"), &["Column2"], &["Column2"]),
+        ];
+        for &(columns, own, index, expanded, applied) in cases {
+            let columns: Vec<_> = columns
+                .iter()
+                .map(|name| ((*name).to_owned(), Type::Long))
+                .collect();
+            let own: Vec<_> = own.iter().map(|name| name.map(str::to_owned)).collect();
+            let index = index.map(str::to_owned);
+            let names = |rewrites| list_names(&columns, &own, index.as_ref(), rewrites);
+            assert_eq!(names(true), expanded, "mv-expand {columns:?} {own:?}");
+            assert_eq!(names(false), applied, "mv-apply {columns:?} {own:?}");
+        }
+    }
+
+    #[test]
+    fn the_number_has_the_first_name_that_nothing_has() {
+        for (columns, lists, index, name) in [
+            (&["s", "k"][..], &["x"][..], "i", "i"),
+            (&["s", "k"], &["x"], "k", "k1"),
+            (&["s", "k", "k1"], &["x"], "k", "k2"),
+            (&["s", "k", "k2"], &["x"], "k", "k1"),
+            (&["s"], &["x"], "x", "x1"),
+            (&["s", "k"], &["k1"], "k", "k2"),
+            (&["s"], &["k", "k1"], "k", "k2"),
+            (&["x"], &["x", "x1"], "x1", "x11"),
+            (&["s", "K"], &["x"], "k", "k"),
+        ] {
+            assert_eq!(
+                number(columns, lists, index).as_deref(),
+                Some(name),
+                "{columns:?} {lists:?} {index}"
+            );
+        }
+        assert_eq!(number_name(&[], &[], None), None);
+    }
 }
