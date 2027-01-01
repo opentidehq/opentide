@@ -3469,6 +3469,7 @@ impl Plan {
     #[verus_spec(r =>
         ensures
             adds(self.formal(), r.formal(), seq![("sets"@, each(columns@))]),
+            put_in(self.formal(), "sets"@, each(columns@), r.formal()),
     )]
     pub fn sets(self, columns: Vec<String>) -> Self {
         self.with("sets", names(columns))

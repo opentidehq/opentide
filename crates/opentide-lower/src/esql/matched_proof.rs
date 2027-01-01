@@ -119,15 +119,17 @@ pub(super) open spec fn one_run(q: Asked, w: World) -> bool {
 /// query string, which `kuery` and `lucene` prove:
 ///
 /// - The lowering reads a call of one text, where the columns are open and the
-///   text stands by itself. Else it asks the engine, and the meaning does not: a
-///   `KQL` of such a text is left out of the theorem, and a `QSTR` too, with a
-///   text that Lucene's reader refuses, which Elasticsearch refuses as well.
+///   text stands by itself ([`reads_text`]). Else it asks the engine of the event, and the
+///   meaning asks of the text alone or does not ask. Such a call is left out of the theorem.
+///   Elasticsearch refuses one after a command that changes the columns, and one of a text
+///   that the language does not read.
 /// - `kql_reading` has a clause where the reader has one, and the clause holds
 ///   for an event as `kuery`'s meaning says of it. `lucene_holds` is `lucene`'s.
 ///
 /// What it trusts, by name: `opentide_kuery::reading` and `opentide_lucene::reading`
 /// read these texts as `kql_reading` and `lucene_holds` do, which the cases of
 /// `esql.json` with `KQL` and `QSTR` hold.
+#[verifier::opaque]
 pub(super) open spec fn agrees_held(q: Asked, c: Call) -> bool {
     (c.name@ == "kql"@ || c.name@ == "qstr"@) && c.args@.len() == 1 ==> match meaning::written_text(
         c,
@@ -135,9 +137,9 @@ pub(super) open spec fn agrees_held(q: Asked, c: Call) -> bool {
     ) {
         Some(text) => if c.name@ == "kql"@ {
             let read = crate::kuery::tree_of(text, Reader::Elasticsearch);
-            &&& meaning::kql_reading(text) is Some <==> (q.cols.open && standing(c.args@[0])
-                && read is Some)
-            &&& meaning::kql_reading(text) is Some ==> forall|w: World|
+            &&& reads_text(q.cols.open, c.name@, c.args@[0])
+            &&& meaning::kql_reading(text) is Some
+            &&& forall|w: World|
                 #![trigger crate::kuery::asked_of(w, Reader::Elasticsearch, q.cols.ecs, q.row)]
                 one_run(q, w) ==> meaning::kql_holds(q, meaning::kql_reading(text)->0)
                     == crate::kuery::found_by(
@@ -147,8 +149,8 @@ pub(super) open spec fn agrees_held(q: Asked, c: Call) -> bool {
         } else {
             let dialect = opentide_lucene::Dialect::Esql { lenient: true };
             let read = crate::lucene::tree_of(text, dialect);
-            &&& q.cols.open && standing(c.args@[0]) && read is Some
-            &&& read is Some ==> forall|w: World|
+            &&& reads_text(q.cols.open, c.name@, c.args@[0])
+            &&& forall|w: World|
                 #![trigger crate::lucene::asked_of(w, dialect, q.cols.ecs, q.row)]
                 one_run(q, w) ==> meaning::lucene_holds(q.env, q.row, text)
                     == crate::lucene::found_by(
@@ -157,6 +159,104 @@ pub(super) open spec fn agrees_held(q: Asked, c: Call) -> bool {
                 )
         },
         None => true,
+    }
+}
+
+/// Whether the lowering reads the text of a `KQL` or a `QSTR`: a text that stands by itself,
+/// where the columns are open, and that its language reads.
+pub(super) open spec fn reads_text(open: bool, name: Text, of: Expr) -> bool {
+    meaning::text_literal(of) matches Some(text) && {
+        &&& open
+        &&& standing(of)
+        &&& if name == "kql"@ {
+            crate::kuery::tree_of(text, Reader::Elasticsearch) is Some
+        } else {
+            crate::lucene::tree_of(text, opentide_lucene::Dialect::Esql { lenient: true }) is Some
+        }
+    }
+}
+
+/// What a condition takes of a term that is a predicate as a value: the predicate says what
+/// the value does.
+pub(super) proof fn lemma_truth_bare(l: Lower<'_>, r: Val, p: Predicate, of: Expr, stands: Stands)
+    requires
+        opentide_semantics::canonical::get(r.term.formal(), "const"@) is None,
+        opentide_semantics::canonical::get(r.term.formal(), "bool"@) == Some(p.formal()),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger fits(l, q, w, at), meaning::value(q, of)]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of)
+                ==> stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of))),
+    ensures
+        super::fits::bare(l, r, of, stands),
+{
+    reveal(super::fits::bare);
+    assert forall|other: Predicate, q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, other, at, meaning::as_truth(meaning::value(q, of)))]
+        opentide_semantics::canonical::get(r.term.formal(), "bool"@) == Some(other.formal())
+            && fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(
+            q,
+            stands,
+            of,
+        ) implies stays_truth(w, other, at, meaning::as_truth(meaning::value(q, of))) by {
+        let truth = meaning::as_truth(meaning::value(q, of));
+        assert(stays_truth(w, p, at, truth));
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies may_be(
+            w,
+            other,
+            here,
+            only(truth),
+        ) by {
+            assert(may_be(w, p, here, only(truth)));
+        }
+    }
+}
+
+/// A call of `KQL` or `QSTR` whose text the lowering does not read is left out, so that what
+/// the engine is asked in its place is only a truth value.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_unread_text(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+)
+    requires
+        name == "kql"@ || name == "qstr"@,
+        args.len() == 1,
+        args[0].says matches Says::Text(Some(_)),
+        !reads_text(l.env.open, name, args[0]),
+        r.ty == Ty::Bool,
+        !r.one,
+        plainly(r.term.formal()),
+        opentide_semantics::canonical::get(r.term.formal(), "const"@) is None,
+        opentide_semantics::canonical::get(r.term.formal(), "bool"@) is None,
+    ensures
+        gives_call(l, r, name, args, stands),
+        super::fits::gives_bare(l, r, name, args, stands),
+{
+    hide(covered);
+    hide(steady);
+    reveal(agrees_held);
+    assert forall|of: Expr| #[trigger] calls(of, name, args) implies gives_expr(l, r, of, stands)
+        && super::fits::bare(l, r, of, stands) by {
+        let c = match of.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        let cols = cols_of(l.env);
+        if l.aggs is None && typed(cols, of) {
+            lemma_match_shape(cols, r, of, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger fits(l, q, w, at), covered(q, stands.choosing, of)]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) implies false by {
+            lemma_covered_held(q, stands.choosing, of, c);
+            assert(meaning::written(c, 0) == Some(args[0]));
+            assert(q.cols.open == l.env.open);
+        }
+        assert(super::fits::worth_of(l, r, of, stands));
+        super::expr_proof::lemma_bare_plain(l, r, of, stands);
     }
 }
 
@@ -209,20 +309,19 @@ pub(super) proof fn lemma_kql_gives(
         r.one,
         plainly(r.term.formal()),
         opentide_semantics::canonical::get(r.term.formal(), "const"@) is None,
+        opentide_semantics::canonical::get(r.term.formal(), "bool"@) == Some(p.formal()),
         forall|x: opentide_semantics::module::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches opentide_semantics::module::Term::Bool(q)
                 && says(p.formal(), *q)),
     ensures
         gives_call(l, r, "kql"@, args, stands),
+        super::fits::gives_bare(l, r, "kql"@, args, stands),
 {
     hide(covered);
     hide(steady);
-    assert forall|of: Expr| #[trigger] calls(of, "kql"@, args) implies gives_expr(
-        l,
-        r,
-        of,
-        stands,
-    ) by {
+    reveal(agrees_held);
+    assert forall|of: Expr| #[trigger] calls(of, "kql"@, args) implies gives_expr(l, r, of, stands)
+        && super::fits::bare(l, r, of, stands) by {
         let c = match of.says {
             Says::Call(c) => c,
             _ => arbitrary(),
@@ -237,7 +336,9 @@ pub(super) proof fn lemma_kql_gives(
         }
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            #![trigger fits(l, q, w, at), meaning::value(q, of)]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))
             &&& stays_worth(w, r.term, at, meaning::value(q, of))
             &&& r.one ==> !(meaning::value(q, of) is List)
         } by {
@@ -287,7 +388,9 @@ pub(super) proof fn lemma_kql_gives(
             assert(stays_truth(w, p, at, meaning::said(b)));
             lemma_as_value(w, p, r.term, at, meaning::said(b));
             assert(meaning::value(q, of) == meaning::as_value(meaning::said(b)));
+            meaning::lemma_truth_of_value(meaning::said(b));
         }
+        lemma_truth_bare(l, r, p, of, stands);
         assert(plainly(r.term.formal()));
         assert(!written_only(of));
         assert(super::fits::worth_of(l, r, of, stands));
@@ -339,20 +442,19 @@ pub(super) proof fn lemma_qstr_gives(
         r.one,
         plainly(r.term.formal()),
         opentide_semantics::canonical::get(r.term.formal(), "const"@) is None,
+        opentide_semantics::canonical::get(r.term.formal(), "bool"@) == Some(p.formal()),
         forall|x: opentide_semantics::module::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches opentide_semantics::module::Term::Bool(q)
                 && says(p.formal(), *q)),
     ensures
         gives_call(l, r, "qstr"@, args, stands),
+        super::fits::gives_bare(l, r, "qstr"@, args, stands),
 {
     hide(covered);
     hide(steady);
-    assert forall|of: Expr| #[trigger] calls(of, "qstr"@, args) implies gives_expr(
-        l,
-        r,
-        of,
-        stands,
-    ) by {
+    reveal(agrees_held);
+    assert forall|of: Expr| #[trigger] calls(of, "qstr"@, args) implies gives_expr(l, r, of, stands)
+        && super::fits::bare(l, r, of, stands) by {
         let c = match of.says {
             Says::Call(c) => c,
             _ => arbitrary(),
@@ -367,7 +469,9 @@ pub(super) proof fn lemma_qstr_gives(
         }
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            #![trigger fits(l, q, w, at), meaning::value(q, of)]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))
             &&& stays_worth(w, r.term, at, meaning::value(q, of))
             &&& r.one ==> !(meaning::value(q, of) is List)
         } by {
@@ -430,7 +534,9 @@ pub(super) proof fn lemma_qstr_gives(
             assert(stays_truth(w, p, at, meaning::said(b)));
             lemma_as_value(w, p, r.term, at, meaning::said(b));
             assert(meaning::value(q, of) == meaning::as_value(meaning::said(b)));
+            meaning::lemma_truth_of_value(meaning::said(b));
         }
+        lemma_truth_bare(l, r, p, of, stands);
         assert(plainly(r.term.formal()));
         assert(!written_only(of));
         assert(super::fits::worth_of(l, r, of, stands));
