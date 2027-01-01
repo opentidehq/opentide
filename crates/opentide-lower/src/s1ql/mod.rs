@@ -359,11 +359,10 @@ pub(crate) open spec fn weight(of: Part) -> nat
     decreases of, 1nat,
 {
     1 + match of.says {
-        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(
-            _,
-            _,
-            parts,
-        ) => weights(parts@),
+        Says::All(parts)
+        | Says::Any(parts)
+        | Says::Each(_, parts)
+        | Says::Call(_, _, parts) => weights(parts@),
         Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => weight(*of),
         Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => weight(*a) + weight(
             *b,
@@ -478,11 +477,10 @@ verus! {
 /// The parts right inside a part, in the order that the query writes them.
 pub open spec fn parts_of(of: Part) -> Seq<Part> {
     match of.says {
-        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(
-            _,
-            _,
-            parts,
-        ) => parts@,
+        Says::All(parts)
+        | Says::Any(parts)
+        | Says::Each(_, parts)
+        | Says::Call(_, _, parts) => parts@,
         Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => seq![*of],
         Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => seq![*a, *b],
         Says::Choose(when, a, b) => seq![*when, *a, *b],

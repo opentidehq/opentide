@@ -286,8 +286,7 @@ pub open spec fn all_given(s: Hunted, of: Seq<Branch>, subs: Seq<Flow>) -> bool
     decreases of, 2nat,
 {
     &&& subs.len() == of.len()
-    &&& forall|i: int|
-        0 <= i < of.len() ==> pipeline(s, (#[trigger] of[i]).hunt, false, subs[i])
+    &&& forall|i: int| 0 <= i < of.len() ==> pipeline(s, (#[trigger] of[i]).hunt, false, subs[i])
 }
 
 // ---- A query
@@ -379,12 +378,7 @@ pub open spec fn chained(s: Hunted, of: Hunt, flows: Seq<Flow>) -> bool
     &&& 0 < flows.len() <= of.stages@.len() + 1
     &&& start(s, of.start, flows[0])
     &&& forall|i: int|
-        0 <= i < flows.len() - 1 ==> command(
-            s,
-            #[trigger] of.stages@[i],
-            flows[i],
-            flows[i + 1],
-        )
+        0 <= i < flows.len() - 1 ==> command(s, #[trigger] of.stages@[i], flows[i], flows[i + 1])
 }
 
 /// Whether the first `n` commands of a query may give `after`.

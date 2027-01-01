@@ -62,8 +62,8 @@ pub proof fn lemma_usable(names: Seq<Text>, i: int)
         is_plain(names[i]),
         forall|j: int| 0 <= j < names.len() && j != i ==> #[trigger] names[j] != names[i],
 {
-    assert forall|j: int| 0 <= j < names.len() && j != i implies
-        #[trigger] names[j] != names[i] by {
+    assert forall|j: int| 0 <= j < names.len() && j != i implies #[trigger] names[j]
+        != names[i] by {
         if j < i {
             assert(names[j] == names[j]);
         }
@@ -207,8 +207,8 @@ proof fn lemma_columns_rank(
                 made_of(listed, Some(texts_of(keeps)), row, values),
                 nth_name("$keep"@, i as nat),
             ) == key_value(s, k, row, i),
-        forall|name: Text|
-            #[trigger] texts_of(keeps).contains(name) <==> exists|i: int|
+        forall|name: Text| #[trigger]
+            texts_of(keeps).contains(name) <==> exists|i: int|
                 0 <= i < key_count(k) && !#[trigger] key_copied(k, i) && key_name(k, i) == name,
     ensures
         rank_of(s, after, made_of(listed, Some(texts_of(keeps)), row, values)) == rank_of(
@@ -412,8 +412,8 @@ proof fn lemma_carried_text(
             0 <= i < key_count(k) && !#[trigger] key_copied(k, i) && key_name(k, i) == name;
         assert(stays(k, i));
         assert(key_seen(names, of, k, more, keeps, i));
-        let j = choose|j: int| 0 <= j < keeps.len() && (#[trigger] keeps[j])@
-            == carried(k.keys)[i].0;
+        let j = choose|j: int|
+            0 <= j < keeps.len() && (#[trigger] keeps[j])@ == carried(k.keys)[i].0;
         assert(texts_of(keeps)[j] == name);
     }
 }
@@ -509,12 +509,15 @@ proof fn lemma_columns_stands(
     let listed = names_set(all);
     let keep = Some(texts_of(keeps));
     let n = sets.len() as int;
-    assert forall|j: int| 0 <= j < listed.len() && n <= j implies #[trigger] values[j]
-        == key_value(s, k, row, keep_index(k, listed[j])) by {
+    assert forall|j: int| 0 <= j < listed.len() && n <= j implies #[trigger] values[j] == key_value(
+        s,
+        k,
+        row,
+        keep_index(k, listed[j]),
+    ) by {
         assert(listed[j] == all[j].0@);
     }
-    assert forall|i: int|
-        0 <= i < key_count(k) && #[trigger] key_copied(k, i) implies value_at(
+    assert forall|i: int| 0 <= i < key_count(k) && #[trigger] key_copied(k, i) implies value_at(
         new,
         nth_name("$keep"@, i as nat),
     ) == key_value(s, k, row, i) by {
@@ -526,8 +529,9 @@ proof fn lemma_columns_stands(
         assert(other == i);
         lemma_columns_keep(s, k, listed, keep, row, values, n, at, i);
     }
-    assert forall|name: Text| #[trigger] texts_of(keeps).contains(name) <==> exists|i: int|
-        0 <= i < key_count(k) && !#[trigger] key_copied(k, i) && key_name(k, i) == name by {
+    assert forall|name: Text| #[trigger]
+        texts_of(keeps).contains(name) <==> exists|i: int|
+            0 <= i < key_count(k) && !#[trigger] key_copied(k, i) && key_name(k, i) == name by {
         lemma_carried_text(names, of, k, mine, all, keeps, name);
     }
     lemma_columns_rank(s, k, after, listed, keeps, row, values, n);
@@ -586,8 +590,8 @@ proof fn lemma_columns_holds(
         == meaning::kept(on(s, row, found), sets[j].value) by {
         let name = sets[j].name@;
         assert(listed[j] == name);
-        assert forall|o: int| 0 <= o < listed.len() && #[trigger] listed[o] == name implies
-            values[o]
+        assert forall|o: int|
+            0 <= o < listed.len() && #[trigger] listed[o] == name implies values[o]
             == meaning::kept(on(s, row, found), sets[j].value) by {
             if o < n {
                 lemma_usable(set_names(sets), j);
@@ -599,8 +603,14 @@ proof fn lemma_columns_holds(
                 assert(is_plain(listed[j]));
             }
         }
-        lemma_made_set(listed, keep, row, values, name, meaning::kept(on(s, row, found),
-            sets[j].value));
+        lemma_made_set(
+            listed,
+            keep,
+            row,
+            values,
+            name,
+            meaning::kept(on(s, row, found), sets[j].value),
+        );
     }
     assert forall|name: Text|
         seen(name) && !set_names(sets).contains(name) implies #[trigger] value_at(new, name)
@@ -705,8 +715,12 @@ pub proof fn lemma_columns(
     assert(terms_worth(names, terms, all, values)) by {
         assert forall|w: World, here: Scope, found: Seq<Value>, j: int|
             carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= j
-                < all.len() implies
-                    #[trigger] worth(w, all[j].1, here, values(w, found, here.row)[j]) by {
+                < all.len() implies #[trigger] worth(
+            w,
+            all[j].1,
+            here,
+            values(w, found, here.row)[j],
+        ) by {
             let n = sets.len() as int;
             if j < n {
                 assert(all.take(n)[j] == mine[j]);
@@ -755,7 +769,18 @@ pub proof fn lemma_columns(
         ) by {
             lemma_columns_listed(names, of, sets, mine, all, keeps, l);
             lemma_columns_stands(
-                s, of, w, found, sets, mine, all, keeps, l, after, names, rows[i].row,
+                s,
+                of,
+                w,
+                found,
+                sets,
+                mine,
+                all,
+                keeps,
+                l,
+                after,
+                names,
+                rows[i].row,
             );
             lemma_columns_holds(s, of, w, found, sets, mine, all, keeps, l, names, rows[i].row);
             assert(b.rows[i] == row_of(s, after, made(w, found, rows[i].row)));
@@ -788,8 +813,12 @@ pub(in crate::s1ql) open spec fn assigned_term(
 ) -> bool {
     forall|w: World, here: Scope, found: Seq<Value>|
         carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found)
-            ==> #[trigger] worth(w, r, here, set_value(hunted(ground(w), hunting(me)), set,
-                expand, found, here.row))
+            ==> #[trigger] worth(
+            w,
+            r,
+            here,
+            set_value(hunted(ground(w), hunting(me)), set, expand, found, here.row),
+        )
 }
 
 /// The value that the `map` of a `let` sets.
@@ -892,24 +921,21 @@ proof fn lemma_picked_apart(sets: Seq<Set>, expand: Seq<String>, n: nat, c: int,
 }
 
 /// The values that the terms of `let` are worth on a row.
-pub open spec fn let_values(
-    of: Hunting,
-    sets: Seq<Set>,
-    expand: Seq<String>,
-) -> spec_fn(World, Seq<Value>, Record) -> Seq<Value> {
+pub open spec fn let_values(of: Hunting, sets: Seq<Set>, expand: Seq<String>) -> spec_fn(
+    World,
+    Seq<Value>,
+    Record,
+) -> Seq<Value> {
     |w: World, found: Seq<Value>, row: Record|
-        Seq::new(
-            sets.len(),
-            |j: int| set_value(hunted(ground(w), of), sets[j], expand, found, row),
-        )
+        Seq::new(sets.len(), |j: int| set_value(hunted(ground(w), of), sets[j], expand, found, row))
 }
 
 /// What the `map` of a `let` makes of a row.
-pub open spec fn let_made(
-    of: Hunting,
-    sets: Seq<Set>,
-    expand: Seq<String>,
-) -> spec_fn(World, Seq<Value>, Record) -> Record {
+pub open spec fn let_made(of: Hunting, sets: Seq<Set>, expand: Seq<String>) -> spec_fn(
+    World,
+    Seq<Value>,
+    Record,
+) -> Record {
     |w: World, found: Seq<Value>, row: Record|
         made_of(set_names(sets), None, row, let_values(of, sets, expand)(w, found, row))
 }
@@ -967,8 +993,8 @@ proof fn lemma_let_map(
         let name = sets[j].name@;
         assert(names[j] == name);
         lemma_usable(names, j);
-        assert forall|other: int| 0 <= other < names.len() && #[trigger] names[other]
-            == name implies values[other]
+        assert forall|other: int|
+            0 <= other < names.len() && #[trigger] names[other] == name implies values[other]
             == set_value(s, sets[j], expand, found, row) by {
             assert(other == j);
         }
@@ -984,9 +1010,11 @@ proof fn lemma_let_map(
                 key,
                 listed[i]@,
             )) implies #[trigger] cell(new, key) == cell(row, key) by {
-        assert forall|c: Text| #[trigger] opentide_semantics::demand::read_from(key, c) implies
-            opentide_semantics::value::holds(new, c) == opentide_semantics::value::holds(row, c)
-            && value_at(new, c) == value_at(row, c) by {
+        assert forall|c: Text| #[trigger]
+            opentide_semantics::demand::read_from(key, c) implies opentide_semantics::value::holds(
+            new,
+            c,
+        ) == opentide_semantics::value::holds(row, c) && value_at(new, c) == value_at(row, c) by {
             if names.contains(c) {
                 let j = choose|j: int| 0 <= j < names.len() && names[j] == c;
                 assert(listed[j]@ == c);
@@ -1081,9 +1109,11 @@ proof fn lemma_spread_rank(
                 key,
                 listed[i]@,
             )) implies #[trigger] cell(a, key) == cell(b, key) by {
-        assert forall|c: Text| #[trigger] opentide_semantics::demand::read_from(key, c) implies
-            opentide_semantics::value::holds(a, c) == opentide_semantics::value::holds(b, c)
-            && value_at(a, c) == value_at(b, c) by {
+        assert forall|c: Text| #[trigger]
+            opentide_semantics::demand::read_from(key, c) implies opentide_semantics::value::holds(
+            a,
+            c,
+        ) == opentide_semantics::value::holds(b, c) && value_at(a, c) == value_at(b, c) by {
             if names.contains(c) {
                 let j = choose|j: int| 0 <= j < names.len() && names[j] == c;
                 assert(listed[j]@ == c);
@@ -1121,12 +1151,11 @@ proof fn lemma_element_unspread(t: Tuple, o: Opening, e: int)
     let set = set_at(t, o, e);
     assert(row_at(t, o, e).row == opentide_semantics::value::over(t.row, set));
     assert forall|c: Text|
-        (forall|d: int| 0 <= d < o.columns.len() ==> (#[trigger] o.columns[d]).1 != c)
-            implies opentide_semantics::value::holds(row_at(t, o, e).row, c)
-        == opentide_semantics::value::holds(t.row, c) && #[trigger] value_at(
-        row_at(t, o, e).row,
-        c,
-    ) == value_at(t.row, c) by {
+        (forall|d: int|
+            0 <= d < o.columns.len() ==> (#[trigger] o.columns[d]).1
+                != c) implies opentide_semantics::value::holds(row_at(t, o, e).row, c)
+        == opentide_semantics::value::holds(t.row, c) && #[trigger] value_at(row_at(t, o, e).row, c)
+        == value_at(t.row, c) by {
         opentide_semantics::kept_columns::lemma_listed(set, c);
         if opentide_semantics::value::holds(set, c) {
             let d = choose|d: int| 0 <= d < set.len() && (#[trigger] set[d]).0 == c;
@@ -1240,11 +1269,9 @@ proof fn lemma_let_element(
         }
     }
     assert(rank_of(s, after, spread_row) == rank_of(s, m, t.row)) by {
-        assert forall|c: Text| !set_names(sets).contains(c) implies
-            opentide_semantics::value::holds(
-            spread_row,
-            c,
-        ) == opentide_semantics::value::holds(new, c) && #[trigger] value_at(spread_row, c)
+        assert forall|c: Text|
+            !set_names(sets).contains(c) implies opentide_semantics::value::holds(spread_row, c)
+            == opentide_semantics::value::holds(new, c) && #[trigger] value_at(spread_row, c)
             == value_at(new, c) by {}
         lemma_spread_rank(s, sets, listed, m, spread_row, new);
         assert(rank_of(s, after, spread_row) =~= rank_of(s, m, spread_row));
@@ -1357,8 +1384,12 @@ pub proof fn lemma_assign(
     assert(terms_worth(names, terms, all, values)) by {
         assert forall|w: World, here: Scope, found: Seq<Value>, j: int|
             carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= j
-                < all.len() implies
-                    #[trigger] worth(w, all[j].1, here, values(w, found, here.row)[j]) by {
+                < all.len() implies #[trigger] worth(
+            w,
+            all[j].1,
+            here,
+            values(w, found, here.row)[j],
+        ) by {
             assert(values(w, found, here.row)[j] == set_value(
                 hunted(ground(w), of),
                 sets[j],
@@ -1394,14 +1425,21 @@ pub proof fn lemma_assign(
         );
     }
     assert forall|w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
-        carries(w, names) && #[trigger] both(w, found, rows, out) implies
-            so(w, found, rows, out) by {
+        carries(w, names) && #[trigger] both(w, found, rows, out) implies so(
+        w,
+        found,
+        rows,
+        out,
+    ) by {
         let s = hunted(ground(w), of);
         let (a, b) = (flow_of(s, m, rows), flow_of(s, after, out));
         assert(ways_of(s, after) =~= ways_of(s, m));
         assert(after.defined == m.defined.union(set_names(sets).to_set()));
-        assert(b == (Flow { rows: b.rows, clock: a.clock
-            && !set_names(sets).contains("timestamp"@), ..a }));
+        assert(b == (Flow {
+            rows: b.rows,
+            clock: a.clock && !set_names(sets).contains("timestamp"@),
+            ..a
+        }));
         let some = mapped(rows, |row: Record| made(w, found, row));
         assert(expands(sets, expand) <==> columns.len() > 0) by {
             assert(o.columns.len() == columns.len());
@@ -1418,9 +1456,8 @@ pub proof fn lemma_assign(
             assert(out == some);
             let origin = Seq::new(rows.len(), |i: int| (i, 0int));
             assert(every_element(s, sets, expand, found, a.rows, origin)) by {
-                assert forall|x: int, e: int|
-                    #[trigger] gives_row(s, sets, expand, found, a.rows, x, e) implies
-                        origin.contains(
+                assert forall|x: int, e: int| #[trigger]
+                    gives_row(s, sets, expand, found, a.rows, x, e) implies origin.contains(
                     (x, e),
                 ) by {
                     assert(origin[x] == (x, e));
@@ -1469,9 +1506,8 @@ pub proof fn lemma_assign(
                     (#[trigger] origin[i]).0,
                     origin[i].1,
                 ) by {}
-                assert forall|x: int, e: int|
-                    #[trigger] gives_row(s, sets, expand, found, a.rows, x, e) implies
-                        origin.contains(
+                assert forall|x: int, e: int| #[trigger]
+                    gives_row(s, sets, expand, found, a.rows, x, e) implies origin.contains(
                     (x, e),
                 ) by {
                     assert(origin.contains((x, e)));
@@ -1488,8 +1524,20 @@ pub proof fn lemma_assign(
             ) by {
                 let (x, e) = origin[i];
                 assert(some[x] == Tuple { row: made(w, found, rows[x].row), ..rows[x] });
-                lemma_let_element(s, of, w, found, sets, expand, listed, columns, m, after,
-                    rows[x], e);
+                lemma_let_element(
+                    s,
+                    of,
+                    w,
+                    found,
+                    sets,
+                    expand,
+                    listed,
+                    columns,
+                    m,
+                    after,
+                    rows[x],
+                    e,
+                );
                 assert(b.rows[i] == row_of(s, after, row_at(some[x], o, e).row));
             }
             assert(assigned_rows(s, sets, expand, found, a, b, origin));
@@ -1554,8 +1602,9 @@ proof fn lemma_gives_element(
     assert((exists|j: int|
         0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e < vals[j].len())
         == (exists|j: int|
-        0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e
-            < elements_of(meaning::value(on(s, t.row, found), sets[j].value)).len())) by {
+        0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e < elements_of(
+            meaning::value(on(s, t.row, found), sets[j].value),
+        ).len())) by {
         if exists|j: int|
             0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e
                 < vals[j].len() {
@@ -1609,8 +1658,8 @@ proof fn lemma_longest_of(
         assert(e < vals[j].len());
     }
     if 0 <= e && exists|j: int|
-        0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e < vals[j].len()
-    {
+        0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e
+            < vals[j].len() {
         let j = choose|j: int|
             0 <= j < sets.len() && is_expanded(expand, (#[trigger] sets[j]).name@) && e
                 < vals[j].len();
@@ -1666,8 +1715,9 @@ proof fn lemma_windows_theirs(windows: Seq<opentide_s1ql::hunt::Window>)
     ensures
         forall|i: int| 0 <= i < windows.len() ==> !is_ours((#[trigger] windows[i]).column@),
 {
-    assert forall|i: int| 0 <= i < windows.len() implies
-        !is_ours((#[trigger] windows[i]).column@) by {
+    assert forall|i: int| 0 <= i < windows.len() implies !is_ours(
+        (#[trigger] windows[i]).column@,
+    ) by {
         assert(starts(windows[i].column@, "$table"@));
     }
 }
@@ -1725,8 +1775,11 @@ pub(in crate::s1ql) proof fn lemma_sort_step(
         sort_made(me, terms, term, part),
 {
     assert forall|w: World, here: Scope, found: Seq<Value>|
-        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found) implies
-            #[trigger] worth(
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] worth(
         w,
         term,
         here,
@@ -1763,8 +1816,8 @@ proof fn lemma_sorted_row(
     requires
         s == hunted(ground(w), of),
         mine.len() == keys.len(),
-        forall|k: int| 0 <= k < keys.len()
-            ==> (#[trigger] mine[k]).0@ == nth_name("$sort"@, k as nat),
+        forall|k: int|
+            0 <= k < keys.len() ==> (#[trigger] mine[k]).0@ == nth_name("$sort"@, k as nat),
         after.keys == after_knows_sort(keys),
         after.sorted,
     ensures
@@ -1773,8 +1826,11 @@ proof fn lemma_sorted_row(
             keys,
             found,
             row_of(s, l, row),
-            row_of(s, after, made_of(names_set(mine), None, row, sort_values(of, keys)(w, found,
-                row))),
+            row_of(
+                s,
+                after,
+                made_of(names_set(mine), None, row, sort_values(of, keys)(w, found, row)),
+            ),
         ),
 {
     let values = sort_values(of, keys)(w, found, row);
@@ -1783,8 +1839,8 @@ proof fn lemma_sorted_row(
     assert forall|k: int| 0 <= k < keys.len() implies value_at(new, #[trigger] sorts[k])
         == values[k] by {
         assert(sorts[k] == nth_name("$sort"@, k as nat));
-        assert forall|j: int| 0 <= j < sorts.len() && #[trigger] sorts[j] == sorts[k] implies
-            values[j]
+        assert forall|j: int|
+            0 <= j < sorts.len() && #[trigger] sorts[j] == sorts[k] implies values[j]
             == values[k] by {
             lemma_nth("$sort"@, k as nat);
             assert(sorts[j] == nth_name("$sort"@, j as nat));
@@ -1860,8 +1916,8 @@ pub proof fn lemma_sort(
         dressed(to, bare),
         is_node(bare, "map"@, seq![("input"@, wide), ("set"@, each_pair(mine))]),
         mine.len() == keys.len(),
-        forall|i: int| 0 <= i < keys.len()
-            ==> (#[trigger] mine[i]).0@ == nth_name("$sort"@, i as nat),
+        forall|i: int|
+            0 <= i < keys.len() ==> (#[trigger] mine[i]).0@ == nth_name("$sort"@, i as nat),
         forall|i: int, w: World, here: Scope, found: Seq<Value>|
             0 <= i < keys.len() && carries(w, names) && plain(here) && #[trigger] found_at(
                 w,
@@ -1899,8 +1955,12 @@ pub proof fn lemma_sort(
     assert(terms_worth(names, terms, mine, values)) by {
         assert forall|w: World, here: Scope, found: Seq<Value>, i: int|
             carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= i
-                < mine.len() implies
-                    #[trigger] worth(w, mine[i].1, here, values(w, found, here.row)[i]) by {
+                < mine.len() implies #[trigger] worth(
+            w,
+            mine[i].1,
+            here,
+            values(w, found, here.row)[i],
+        ) by {
             assert(values(w, found, here.row)[i] == sort_value(
                 hunted(ground(w), of),
                 keys[i].0,
@@ -1937,8 +1997,13 @@ pub proof fn lemma_sort(
         lemma_beside_itself(s, l, table);
         lemma_widened_beside(s, windows, found, k, l, l, rows, table, table);
         assert(ways_of(s, after) =~= sort_ways(s, keys));
-        assert(b == (Flow { rows: b.rows, ways: sort_ways(s, keys), sorted: true, events: false,
-            ..a }));
+        assert(b == (Flow {
+            rows: b.rows,
+            ways: sort_ways(s, keys),
+            sorted: true,
+            events: false,
+            ..a
+        }));
         let which = Seq::new(table.len(), |i: int| i);
         assert(is_order(which, a.rows.len()));
         assert forall|i: int| 0 <= i < b.rows.len() implies sorted_row(
@@ -2068,8 +2133,11 @@ pub(in crate::s1ql) proof fn lemma_parsed_one(
         parsed_term(me, terms, made, source, pieces, place),
 {
     assert forall|w: World, here: Scope, found: Seq<Value>|
-        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found) implies
-            #[trigger] worth(
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] worth(
         w,
         made,
         here,
@@ -2120,10 +2188,9 @@ pub(in crate::s1ql) proof fn lemma_parsed_open(
                 here,
                 capture_of(w, hunting(me), second_one, group_at(pieces, place), v),
             ),
-        forall|x: means::Term| #[trigger] says_term(made.formal(), x)
-            ==> (x matches means::Term::Open(
-            of,
-        ) && crate::made::term_opens(of, why, one_term.formal(), other.formal())),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Open(of)
+                && crate::made::term_opens(of, why, one_term.formal(), other.formal())),
         open_as(me, Some(why), pieces, first, second_one),
         first == format_with(pieces, false, pieces.len()),
         second_one == format_with(pieces, true, pieces.len()),
@@ -2131,8 +2198,11 @@ pub(in crate::s1ql) proof fn lemma_parsed_open(
         parsed_term(me, terms, made, source, pieces, place),
 {
     assert forall|w: World, here: Scope, found: Seq<Value>|
-        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found) implies
-            #[trigger] worth(
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] worth(
         w,
         made,
         here,
@@ -2192,8 +2262,11 @@ pub(in crate::s1ql) proof fn lemma_parsed_placed(
         parsed_term(me, terms, placed, source, pieces, place),
 {
     assert forall|w: World, here: Scope, found: Seq<Value>|
-        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found) implies
-            #[trigger] worth(
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] worth(
         w,
         placed,
         here,
@@ -2220,11 +2293,11 @@ pub(in crate::s1ql) proof fn lemma_parsed_placed(
 }
 
 /// The values that the terms of `parse` are worth.
-pub open spec fn parse_values(
-    of: Hunting,
-    source: Part,
-    pieces: Seq<Piece>,
-) -> spec_fn(World, Seq<Value>, Record) -> Seq<Value> {
+pub open spec fn parse_values(of: Hunting, source: Part, pieces: Seq<Piece>) -> spec_fn(
+    World,
+    Seq<Value>,
+    Record,
+) -> Seq<Value> {
     |w: World, found: Seq<Value>, row: Record|
         Seq::new(
             column_places(pieces, pieces.len()).len(),
@@ -2305,8 +2378,8 @@ proof fn lemma_parsed_row(
             let j = choose|j: int| 0 <= j < places.len() && places[j] == i;
             let name = piece_name(pieces[i]);
             assert(named[j] == name);
-            assert forall|o: int| 0 <= o < named.len() && #[trigger] named[o] == name implies
-                values[o]
+            assert forall|o: int|
+                0 <= o < named.len() && #[trigger] named[o] == name implies values[o]
                 == values[j] by {
                 lemma_usable(names, j);
                 assert(names[o] == named[o]);
@@ -2327,12 +2400,15 @@ proof fn lemma_parsed_row(
                     key,
                     listed[i]@,
                 )) implies #[trigger] cell(new, key) == cell(row, key) by {
-            assert forall|c: Text| #[trigger] opentide_semantics::demand::read_from(
-                key,
+            assert forall|c: Text| #[trigger]
+                opentide_semantics::demand::read_from(
+                    key,
+                    c,
+                ) implies opentide_semantics::value::holds(new, c)
+                == opentide_semantics::value::holds(row, c) && value_at(new, c) == value_at(
+                row,
                 c,
-            ) implies opentide_semantics::value::holds(new, c)
-                == opentide_semantics::value::holds(row, c) && value_at(new, c)
-                    == value_at(row, c) by {
+            ) by {
                 if named.contains(c) {
                     let j = choose|j: int| 0 <= j < named.len() && named[j] == c;
                     assert(listed.map_values(|name: String| name@)[j] == listed[j]@);
@@ -2427,8 +2503,12 @@ pub proof fn lemma_parse(
     assert(terms_worth(names, terms, all, values)) by {
         assert forall|w: World, here: Scope, found: Seq<Value>, j: int|
             carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= j
-                < all.len() implies
-                    #[trigger] worth(w, all[j].1, here, values(w, found, here.row)[j]) by {
+                < all.len() implies #[trigger] worth(
+            w,
+            all[j].1,
+            here,
+            values(w, found, here.row)[j],
+        ) by {
             assert(values(w, found, here.row)[j] == parsed_value(
                 hunted(ground(w), of),
                 source,
@@ -2453,8 +2533,11 @@ pub proof fn lemma_parse(
         let (a, b) = (flow_of(s, m, rows), flow_of(s, after, out));
         assert(ways_of(s, after) =~= ways_of(s, m));
         assert(after.defined == m.defined.union(column_names(pieces).to_set()));
-        assert(b == (Flow { rows: b.rows, clock: a.clock
-            && !column_names(pieces).contains("timestamp"@), ..a }));
+        assert(b == (Flow {
+            rows: b.rows,
+            clock: a.clock && !column_names(pieces).contains("timestamp"@),
+            ..a
+        }));
         let which = Seq::new(rows.len(), |i: int| i);
         assert(is_order(which, a.rows.len()));
         assert forall|i: int| 0 <= i < b.rows.len() implies parsed_row(
@@ -2465,9 +2548,7 @@ pub proof fn lemma_parse(
             a.rows[which[i]],
             #[trigger] b.rows[i],
         ) by {
-            lemma_parsed_row(
-                s, of, w, found, source, pieces, all, listed, m, after, rows[i].row,
-            );
+            lemma_parsed_row(s, of, w, found, source, pieces, all, listed, m, after, rows[i].row);
             assert(b.rows[i] == row_of(s, after, made(w, found, rows[i].row)));
         }
         assert(parsed_rows(s, source, pieces, found, a, b, which));

@@ -417,8 +417,7 @@ pub open spec fn timed_of(
 /// "the value of the row with the least or greatest second argument, rows with a null of
 /// either left out"; of rows that tie, any.
 pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Value) -> bool {
-    if forall|i: int|
-        0 <= i < read.len() ==> (#[trigger] read[i]) is Missing || by[i] is Missing {
+    if forall|i: int| 0 <= i < read.len() ==> (#[trigger] read[i]) is Missing || by[i] is Missing {
         v is Missing
     } else {
         exists|i: int|
@@ -646,8 +645,7 @@ pub open spec fn members(
             wide,
             rep,
             i,
-        )
-            ==> rows.contains(i)
+        ) ==> rows.contains(i)
 }
 
 /// Whether an aggregate of the group of `rep` may give `v`: "Aggregates see only the rows
@@ -731,8 +729,10 @@ pub open spec fn inner_row(
             value_at(row, of.aggs@[a].column@),
         )
     &&& forall|name: Text|
-        !is_key(of.by@, name) && !is_column(of.aggs@, name) ==> #[trigger] value_at(row, name)
-            is Missing
+        !is_key(of.by@, name) && !is_column(of.aggs@, name) ==> #[trigger] value_at(
+            row,
+            name,
+        ) is Missing
 }
 
 /// A row of the result, from the one that its assignments read: the columns of the names
@@ -752,8 +752,10 @@ pub open spec fn outer_row(
         )
     &&& forall|i: int|
         0 <= i < of.names@.len() && !is_set_after(of.after@, (#[trigger] of.names@[i])@)
-            && !unknown(wide, of.aggs@, of.names@[i]@) ==> value_at(row, of.names@[i]@)
-            == value_at(inner, of.names@[i]@)
+            && !unknown(wide, of.aggs@, of.names@[i]@) ==> value_at(row, of.names@[i]@) == value_at(
+            inner,
+            of.names@[i]@,
+        )
     &&& forall|name: Text|
         seen(name) && !is_named(of.names@, name) ==> #[trigger] value_at(row, name) is Missing
 }
@@ -771,8 +773,7 @@ pub open spec fn null_place(s: Hunted) -> Place {
 pub open spec fn group_rank(s: Hunted, by: Seq<Set>, row: Record) -> Seq<Value> {
     Seq::new(
         by.len(),
-        |b: int|
-            super::rows::rank_value(s, kind_of(by[b].value), one(value_at(row, by[b].name@))),
+        |b: int| super::rows::rank_value(s, kind_of(by[b].value), one(value_at(row, by[b].name@))),
     )
 }
 
@@ -861,16 +862,7 @@ pub open spec fn scores(
 ) -> bool {
     if of.estimated {
         exists|exact: Value| #[trigger]
-            is_score(s, exact, v) && of_group(
-                s,
-                of.by@,
-                of.score,
-                found,
-                wide,
-                partial,
-                rep,
-                exact,
-            )
+            is_score(s, exact, v) && of_group(s, of.by@, of.score, found, wide, partial, rep, exact)
     } else {
         of_group(s, of.by@, of.score, found, wide, partial, rep, v)
     }
@@ -1026,8 +1018,10 @@ mod checks {
         let name = agg.column@;
         reveal_with_fuel(opentide_semantics::value::place, 2);
         assert(value_at(row, name) == Value::Int(2));
-        assert forall|other: Text| other != name implies #[trigger] value_at(row, other)
-            is Missing by {}
+        assert forall|other: Text| other != name implies #[trigger] value_at(
+            row,
+            other,
+        ) is Missing by {}
         let rows = seq![0int, 1int];
         assert(rows[0] == 0 && rows[1] == 1);
         assert(members(s, of.by@, agg.when@, found, wide, false, 0, rows));
@@ -1084,13 +1078,7 @@ mod checks {
     }
 
     /// `group c = count()` of two rows: one row, which counts 2 and not 3.
-    proof fn two_rows_are_counted(
-        s: Hunted,
-        of: Group,
-        found: Seq<Value>,
-        wide: Flow,
-        after: Flow,
-    )
+    proof fn two_rows_are_counted(s: Hunted, of: Group, found: Seq<Value>, wide: Flow, after: Flow)
         requires
             of.by@.len() == 0,
             of.after@.len() == 0,
@@ -1183,6 +1171,7 @@ mod checks {
             !by_of(seq![Value::Int(1)], seq![Value::Missing], false, Value::Int(1)),
     {
     }
+
 }
 
 } // verus!

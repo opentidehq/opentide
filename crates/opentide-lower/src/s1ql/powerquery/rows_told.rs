@@ -142,9 +142,8 @@ pub proof fn lemma_staying_value(row: Record, keep: Option<Seq<Text>>, name: Tex
     assert forall|n: Text| #[trigger] left((n, Value::Missing)) == stays(keep, n) by {
         assert(!none().names.contains(n));
     }
-    assert forall|n: Text, x: Value, y: Value| #[trigger] left((n, x)) == #[trigger] left(
-        (n, y),
-    ) by {}
+    assert forall|n: Text, x: Value, y: Value| #[trigger]
+        left((n, x)) == #[trigger] left((n, y)) by {}
     lemma_left(row, left, name);
     assert(left((name, Value::Missing)) == stays(keep, name));
 }
@@ -812,11 +811,27 @@ proof fn lemma_called_alike(
         let one = opentide_semantics::value::listed(a);
         let there = opentide_semantics::value::listed(opentide_semantics::value::one(b));
         assert(one.map_values(
-            |x: Value| Value::Bool(meaning::meets_one(p, means::Op::Eq,
-                opentide_semantics::words::Case::Exact, x, there)),
+            |x: Value|
+                Value::Bool(
+                    meaning::meets_one(
+                        p,
+                        means::Op::Eq,
+                        opentide_semantics::words::Case::Exact,
+                        x,
+                        there,
+                    ),
+                ),
         ) =~= one.map_values(
-            |x: Value| Value::Bool(meaning::meets_one(q, means::Op::Eq,
-                opentide_semantics::words::Case::Exact, x, there)),
+            |x: Value|
+                Value::Bool(
+                    meaning::meets_one(
+                        q,
+                        means::Op::Eq,
+                        opentide_semantics::words::Case::Exact,
+                        x,
+                        there,
+                    ),
+                ),
         ));
     }
     assert(meaning::tested(p, f, args, vs) == meaning::tested(q, f, args, vs));
@@ -1126,8 +1141,14 @@ pub proof fn lemma_holds_alike(q: Asked, r: Record, of: Part, alone: bool)
                 Against::List(_) => Value::Missing,
             };
             assert forall|s: meaning::Subject| #[trigger]
-                meaning::meets(p, s, sign, with, v, at)
-                    == meaning::meets(q, s, sign, with, v, at) by {
+                meaning::meets(p, s, sign, with, v, at) == meaning::meets(
+                    q,
+                    s,
+                    sign,
+                    with,
+                    v,
+                    at,
+                ) by {
                 lemma_meets_alike(q, r, s, sign, with, v, at);
             }
             assert(meaning::refused(p, sign, at) == meaning::refused(q, sign, at));
@@ -1273,10 +1294,8 @@ pub proof fn lemma_column_places(pieces: Seq<Piece>, n: nat)
             }
         }
         assert(column_names(a) =~= places.map_values(name));
-        assert forall|i: int| 0 <= i < n && (#[trigger] pieces[i]) is Column implies
-            places.contains(
-            i,
-        ) by {
+        assert forall|i: int|
+            0 <= i < n && (#[trigger] pieces[i]) is Column implies places.contains(i) by {
             if i < m {
                 let j = choose|j: int| 0 <= j < less.len() && less[j] == i;
                 assert(places[j] == i);
@@ -1389,13 +1408,7 @@ pub proof fn lemma_groups_grow(pieces: Seq<Piece>, a: nat, b: nat)
 }
 
 /// What `capture` gives of a text.
-pub open spec fn capture_of(
-    w: World,
-    of: Hunting,
-    pattern: Text,
-    group: nat,
-    v: Value,
-) -> Value {
+pub open spec fn capture_of(w: World, of: Hunting, pattern: Text, group: nat, v: Value) -> Value {
     let s = hunted(ground(w), of);
     core(
         s.env,
@@ -1422,8 +1435,8 @@ pub proof fn lemma_origins(rows: Tuples, o: Opening) -> (origin: Seq<(int, int)>
         origin.len() == spread(rows, o).len(),
         origin.no_duplicates(),
         forall|k: int|
-            0 <= k < origin.len() ==> 0 <= (#[trigger] origin[k]).0 < rows.len() && 0
-                <= origin[k].1 < count(rows[origin[k].0], o) && spread(rows, o)[k] == row_at(
+            0 <= k < origin.len() ==> 0 <= (#[trigger] origin[k]).0 < rows.len() && 0 <= origin[k].1
+                < count(rows[origin[k].0], o) && spread(rows, o)[k] == row_at(
                 rows[origin[k].0],
                 o,
                 origin[k].1,
@@ -1448,8 +1461,8 @@ pub proof fn lemma_origins(rows: Tuples, o: Opening) -> (origin: Seq<(int, int)>
         let origin = before + here;
         assert(rows_of(last, o).len() == count(last, o));
         assert forall|i: int, j: int|
-            0 <= i < origin.len() && 0 <= j < origin.len() && i != j implies
-                origin[i] != origin[j] by {
+            0 <= i < origin.len() && 0 <= j < origin.len() && i != j implies origin[i]
+            != origin[j] by {
             if i < before.len() && j < before.len() {
                 assert(before[i] != before[j]);
             } else if i < before.len() {
@@ -1539,15 +1552,11 @@ pub proof fn lemma_expand_makes(
     let does = spread_by(columns);
     reveal(makes);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) implies
-            #[trigger] super::flows::made_at(
-        w,
-        p,
-        at,
-        from,
-        found,
-        does,
-    ) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] super::flows::made_at(w, p, at, from, found, does) by {
         reveal_strlit("node");
         reveal_strlit("input");
         reveal_strlit("columns");

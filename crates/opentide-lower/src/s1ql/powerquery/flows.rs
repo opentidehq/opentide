@@ -241,7 +241,10 @@ pub open spec fn flows(
             w,
             p,
             at,
-        ) matches Ok(rows) && may(hunted(ground(w), of), flow_of(hunted(ground(w), of), known, rows)))
+        ) matches Ok(rows) && may(
+            hunted(ground(w), of),
+            flow_of(hunted(ground(w), of), known, rows),
+        ))
 }
 
 /// What a plan gives, at one place.
@@ -280,7 +283,8 @@ pub open spec fn makes(
     does: spec_fn(World, Seq<Value>, Tuples, Tuples) -> bool,
 ) -> bool {
     forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) ==> #[trigger] made_at(w, p, at, from, found, does)
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found)
+            ==> #[trigger] made_at(w, p, at, from, found, does)
 }
 
 /// The same of one plan at one place.
@@ -293,11 +297,8 @@ pub open spec fn made_at(
     does: spec_fn(World, Seq<Value>, Tuples, Tuples) -> bool,
 ) -> bool {
     exists|q: means::Plan, here: Scope| #[trigger]
-        says_plan(from, q) && plain(here) && (#[trigger] gives_table(
-            w,
-            q,
-            here,
-        ) matches Ok(rows) ==> (gives_table(w, p, at) matches Ok(out) && does(w, found, rows, out)))
+        says_plan(from, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(rows)
+            ==> (gives_table(w, p, at) matches Ok(out) && does(w, found, rows, out)))
 }
 
 /// A plan made of one that gives a table gives one.
@@ -342,10 +343,9 @@ pub proof fn lemma_made(
             found_at(w, terms, values) && found(hunted(ground(w), of), values);
         assert(made_at(w, p, at, from, values, does));
         let (q, here) = choose|q: means::Plan, here: Scope| #[trigger]
-            says_plan(from, q) && plain(here) && (
-            #[trigger] gives_table(w, q, here) matches Ok(rows) ==> (gives_table(w, p, at) matches Ok(
-                out,
-            ) && does(w, values, rows, out)));
+            says_plan(from, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(
+                rows,
+            ) ==> (gives_table(w, p, at) matches Ok(out) && does(w, values, rows, out)));
         lemma_flows_at(w, q, here, from, names, of, before, may);
     }
     reveal(flows);
@@ -377,21 +377,20 @@ pub proof fn lemma_then(
 {
     reveal(makes);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) implies #[trigger] made_at(w, p, at, from, found, both) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, both) by {
         assert(made_at(w, p, at, mid, found, second));
         let (q, here) = choose|q: means::Plan, here: Scope| #[trigger]
-            says_plan(mid, q) && plain(here) && (
-            #[trigger] gives_table(w, q, here) matches Ok(rows) ==> (gives_table(w, p, at) matches Ok(
-                out,
-            ) && second(w, found, rows, out)));
+            says_plan(mid, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(rows)
+                ==> (gives_table(w, p, at) matches Ok(out) && second(w, found, rows, out)));
         assert(made_at(w, q, here, from, found, first));
         let (r, there) = choose|r: means::Plan, there: Scope| #[trigger]
-            says_plan(from, r) && plain(there) && (
-            #[trigger] gives_table(w, r, there) matches Ok(rows) ==> (gives_table(
-                w,
-                q,
-                here,
-            ) matches Ok(out) && first(w, found, rows, out)));
+            says_plan(from, r) && plain(there) && (#[trigger] gives_table(w, r, there) matches Ok(
+                rows,
+            ) ==> (gives_table(w, q, here) matches Ok(out) && first(w, found, rows, out)));
         assert(says_plan(from, r) && gives_table(w, r, there) == gives_table(w, r, there));
     }
 }
@@ -410,7 +409,11 @@ pub proof fn lemma_itself(
 {
     reveal(makes);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(j, p) && found_at(w, terms, found) implies #[trigger] made_at(w, p, at, j, found, does) by {
+        carries(w, names) && plain(at) && says_plan(j, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, j, found, does) by {
         assert(says_plan(j, p) && gives_table(w, p, at) == gives_table(w, p, at));
     }
 }
@@ -433,13 +436,16 @@ pub proof fn lemma_made_less(
 {
     reveal(makes);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) implies #[trigger] made_at(w, p, at, from, found, less) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, less) by {
         assert(made_at(w, p, at, from, found, does));
         let (q, here) = choose|q: means::Plan, here: Scope| #[trigger]
-            says_plan(from, q) && plain(here) && (
-            #[trigger] gives_table(w, q, here) matches Ok(rows) ==> (gives_table(w, p, at) matches Ok(
-                out,
-            ) && does(w, found, rows, out)));
+            says_plan(from, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(
+                rows,
+            ) ==> (gives_table(w, p, at) matches Ok(out) && does(w, found, rows, out)));
         assert(says_plan(from, q) && gives_table(w, q, here) == gives_table(w, q, here));
     }
 }
@@ -462,7 +468,11 @@ pub proof fn lemma_placed(
 {
     reveal(makes);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) implies #[trigger] made_at(w, p, at, from, found, does) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, does) by {
         lemma_dressed_plan(to, j, p);
         assert(made_at(w, p, at, from, found, does));
     }
@@ -511,8 +521,11 @@ pub proof fn lemma_more_flows(
 {
     reveal(flows);
     assert forall|w: World, p: means::Plan, at: Scope|
-        carries(w, more) && plain(at) && #[trigger] says_plan(j, p) implies (
-    #[trigger] gives_table(w, p, at) matches Ok(rows) && may(
+        carries(w, more) && plain(at) && #[trigger] says_plan(j, p) implies (#[trigger] gives_table(
+        w,
+        p,
+        at,
+    ) matches Ok(rows) && may(
         hunted(ground(w), of),
         flow_of(hunted(ground(w), of), known, rows),
     )) by {
@@ -576,14 +589,19 @@ pub proof fn lemma_filter_makes(
                 *input,
             ) && says(test.formal(), condition)),
         forall|w: World, here: Scope, found: Seq<Value>|
-            carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) ==> #[trigger] true_when(w, test, here, holds(w, found, here.row)),
+            carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found)
+                ==> #[trigger] true_when(w, test, here, holds(w, found, here.row)),
     ensures
         makes(to, from, names, terms, kept_by(holds)),
 {
     reveal(makes);
     let does = kept_by(holds);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) implies #[trigger] made_at(w, p, at, from, found, does) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, does) by {
         let input = *p->Filter_input;
         let keep = |row: Record| holds(w, found, row);
         let good = |row: Record| true;
@@ -624,7 +642,11 @@ pub proof fn lemma_map_makes(
     reveal(makes);
     let does = mapped_by(made);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found) implies #[trigger] made_at(w, p, at, from, found, does) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, does) by {
         assert(is_map(p, from, names, terms, values, made));
         if let means::Plan::Map { input, set, keep, drop } = p {
             let read = |row: Record| values(w, found, row);
@@ -646,7 +668,10 @@ pub proof fn lemma_map_makes(
                 at.part(0),
             ));
             if let Ok(rows) = gives_table(w, *input, at.part(0)) {
-                assert(gives_table(w, p, at)->Ok_0 =~= mapped(rows, |row: Record| made(w, found, row)));
+                assert(gives_table(w, p, at)->Ok_0 =~= mapped(
+                    rows,
+                    |row: Record| made(w, found, row),
+                ));
             }
         }
     }
@@ -669,12 +694,8 @@ pub open spec fn is_map(
     p matches means::Plan::Map { input, set, keep, drop } && {
         &&& says_plan(from, *input)
         &&& forall|w: World, here: Scope, found: Seq<Value>, k: int|
-            carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= k < set.len() ==> #[trigger] gives(
-                w,
-                set[k].1,
-                here,
-                values(w, found, here.row)[k],
-            )
+            carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= k
+                < set.len() ==> #[trigger] gives(w, set[k].1, here, values(w, found, here.row)[k])
         &&& forall|w: World, found: Seq<Value>, row: Record| #[trigger]
             made(w, found, row) == set_on(row, set, keep, drop, values(w, found, row))
     }
@@ -1081,11 +1102,15 @@ pub proof fn lemma_widened_beside(
     assert(is_order(which, wide.rows.len()));
     assert(one_step(s, windows, found, steps, end, wide, last, which)) by {
         assert forall|i: int, name: Text|
-            0 <= i < last.rows.len() && (seen(name) || is_window(windows, name))
-                && !set_in(windows, steps, end, name) implies #[trigger] value_at(
-            last.rows[i].cols,
+            0 <= i < last.rows.len() && (seen(name) || is_window(windows, name)) && !set_in(
+                windows,
+                steps,
+                end,
+                name,
+            ) implies #[trigger] value_at(last.rows[i].cols, name) == value_at(
+            wide.rows[which[i]].cols,
             name,
-        ) == value_at(wide.rows[which[i]].cols, name) by {
+        ) by {
             assert(!is_ours(name));
             assert(value_at(out[i].row, name) == value_at(some[i].row, name));
         }
@@ -1106,7 +1131,15 @@ pub proof fn lemma_widened_beside(
             if t < end {
                 assert(more[t as int] == tables[t as int] && more[t as int + 1] == tables[t as int
                     + 1]);
-                assert(stepped(s, windows, found, steps, t, tables[t as int], tables[t as int + 1]));
+                assert(stepped(
+                    s,
+                    windows,
+                    found,
+                    steps,
+                    t,
+                    tables[t as int],
+                    tables[t as int + 1],
+                ));
             } else {
                 assert(more[t as int] == wide && more[t as int + 1] == last);
             }
@@ -1261,11 +1294,10 @@ pub open spec fn reads_written(of: Part) -> bool
     match of.says {
         Says::Field(name) => read_name(column_of(name@)),
         Says::Column(name, _) => read_name(name@),
-        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(
-            _,
-            _,
-            parts,
-        ) => each_reads_written(parts@),
+        Says::All(parts)
+        | Says::Any(parts)
+        | Says::Each(_, parts)
+        | Says::Call(_, _, parts) => each_reads_written(parts@),
         Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => reads_written(*of),
         Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => reads_written(*a)
             && reads_written(*b),
@@ -1299,8 +1331,10 @@ pub proof fn lemma_filtered(
     requires
         dressed(to, bare),
         forall|p: means::Plan| #[trigger]
-            says_plan(bare, p) ==> (p matches means::Plan::Filter { input, condition }
-                && says_plan(from, *input) && says(test.formal(), condition)),
+            says_plan(bare, p) ==> (p matches means::Plan::Filter { input, condition } && says_plan(
+                from,
+                *input,
+            ) && says(test.formal(), condition)),
         forall|w: World, here: Scope, found: Seq<Value>|
             carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found)
                 ==> #[trigger] true_when(
@@ -1326,7 +1360,13 @@ pub proof fn lemma_filtered(
     ) by {
         let s = hunted(ground(w), of);
         let keep = |row: Record| holds(w, found, row);
-        lemma_kept_rows(s, known, rows, keep, |r: Row| meaning::holds(on(s, r.cols, found), part, true));
+        lemma_kept_rows(
+            s,
+            known,
+            rows,
+            keep,
+            |r: Row| meaning::holds(on(s, r.cols, found), part, true),
+        );
         assert(flow_of(s, known, out) == filtered(s, part, found, true, flow_of(s, known, rows)));
     }
     lemma_made_less(to, from, names, terms, kept_by(holds), so);
@@ -1402,10 +1442,7 @@ pub open spec fn after_knows(of: Knows, does: Does) -> Knows {
             sorted: of.sorted,
             ..new_table(of.capped)
         },
-        Does::Let(sets, _) => Knows {
-            defined: of.defined.union(set_names(sets@).to_set()),
-            ..of
-        },
+        Does::Let(sets, _) => Knows { defined: of.defined.union(set_names(sets@).to_set()), ..of },
         Does::Group(group) => Knows {
             keys: Ordering::Grouped(
                 group.by@.map_values(|x: hunt::Set| (x.name@, meaning::kind_of(x.value))),

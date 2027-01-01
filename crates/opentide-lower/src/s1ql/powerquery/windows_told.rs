@@ -66,14 +66,14 @@ pub open spec fn weight(of: Part) -> nat
     decreases of, 1nat,
 {
     1 + match of.says {
-        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(
-            _,
-            _,
-            parts,
-        ) => weights(parts@, parts@.len()),
+        Says::All(parts)
+        | Says::Any(parts)
+        | Says::Each(_, parts)
+        | Says::Call(_, _, parts) => weights(parts@, parts@.len()),
         Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => weight(*of),
-        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => weight(*a)
-            + weight(*b),
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => weight(*a) + weight(
+            *b,
+        ),
         Says::Choose(when, a, b) => weight(*when) + weight(*a) + weight(*b),
         Says::Compare(of, _, Against::Part(with)) => weight(*of) + weight(*with),
         Says::Compare(of, _, Against::List(_)) => weight(*of),
@@ -592,32 +592,35 @@ proof fn lemma_sorts_alike(a: Seq<Value>, b: Seq<Value>)
     ensures
         (forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) is Int) ==> (forall|i: int|
             0 <= i < b.len() ==> (#[trigger] b[i]) is Int),
-        (forall|i: int|
-            0 <= i < a.len() ==> !opentide_semantics::number::clocked(#[trigger] a[i])) ==> (
-        forall|i: int|
+        (forall|i: int| 0 <= i < a.len() ==> !opentide_semantics::number::clocked(#[trigger] a[i]))
+            ==> (forall|i: int|
             0 <= i < b.len() ==> !opentide_semantics::number::clocked(#[trigger] b[i])),
         (forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) is Duration) ==> (forall|i: int|
             0 <= i < b.len() ==> (#[trigger] b[i]) is Duration),
         (forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) is Time) ==> (forall|i: int|
             0 <= i < b.len() ==> (#[trigger] b[i]) is Time),
 {
-    assert forall|i: int| 0 <= i < b.len() && (forall|j: int|
-        0 <= j < a.len() ==> (#[trigger] a[j]) is Int) implies (#[trigger] b[i]) is Int by {
+    assert forall|i: int|
+        0 <= i < b.len() && (forall|j: int| 0 <= j < a.len() ==> (#[trigger] a[j]) is Int) implies (
+    #[trigger] b[i]) is Int by {
         assert(a.contains(b[i]));
     }
-    assert forall|i: int| 0 <= i < b.len() && (forall|j: int|
-        0 <= j < a.len() ==> !opentide_semantics::number::clocked(
-            #[trigger] a[j],
-        )) implies !opentide_semantics::number::clocked(#[trigger] b[i]) by {
+    assert forall|i: int|
+        0 <= i < b.len() && (forall|j: int|
+            0 <= j < a.len() ==> !opentide_semantics::number::clocked(
+                #[trigger] a[j],
+            )) implies !opentide_semantics::number::clocked(#[trigger] b[i]) by {
         assert(a.contains(b[i]));
     }
-    assert forall|i: int| 0 <= i < b.len() && (forall|j: int|
-        0 <= j < a.len() ==> (#[trigger] a[j]) is Duration)
-            implies (#[trigger] b[i]) is Duration by {
+    assert forall|i: int|
+        0 <= i < b.len() && (forall|j: int|
+            0 <= j < a.len() ==> (#[trigger] a[j]) is Duration) implies (
+    #[trigger] b[i]) is Duration by {
         assert(a.contains(b[i]));
     }
-    assert forall|i: int| 0 <= i < b.len() && (forall|j: int|
-        0 <= j < a.len() ==> (#[trigger] a[j]) is Time) implies (#[trigger] b[i]) is Time by {
+    assert forall|i: int|
+        0 <= i < b.len() && (forall|j: int|
+            0 <= j < a.len() ==> (#[trigger] a[j]) is Time) implies (#[trigger] b[i]) is Time by {
         assert(a.contains(b[i]));
     }
 }
@@ -682,8 +685,13 @@ pub open spec fn given_over(
         window_value(s, window, found, from, near) matches Some(x) ==> v == x
     } else {
         exists|turn: Seq<int>| #[trigger]
-            is_order(turn, from.rows.len()) && (window_value(s, window, found, from, turn)
-                matches Some(x) ==> v == x)
+            is_order(turn, from.rows.len()) && (window_value(
+                s,
+                window,
+                found,
+                from,
+                turn,
+            ) matches Some(x) ==> v == x)
     }
 }
 
@@ -1009,8 +1017,8 @@ proof fn lemma_set_over(row: Record, cols: Record)
         lemma_place_apart(cols, a);
     }
     assert forall|name: Text|
-        (forall|a: int| 0 <= a < cols.len() ==> (#[trigger] cols[a]).0 != name)
-            implies #[trigger] value_at(
+        (forall|a: int|
+            0 <= a < cols.len() ==> (#[trigger] cols[a]).0 != name) implies #[trigger] value_at(
         over(row, cols),
         name,
     ) == value_at(row, name) by {
@@ -1094,8 +1102,7 @@ pub open spec fn batch_of(
             &&& starts(batch[a].column@, "$table"@)
         }
     &&& forall|a: int, b: int|
-        0 <= a < b < batch.len() ==> (#[trigger] batch[a]).column@ != (
-        #[trigger] batch[b]).column@
+        0 <= a < b < batch.len() ==> (#[trigger] batch[a]).column@ != (#[trigger] batch[b]).column@
 }
 
 /// A column of an aggregate over the table is none of the lowering's own, and none that an order
@@ -1162,11 +1169,13 @@ pub proof fn lemma_beside_step(
     let which = Seq::new(rows.len(), |i: int| i);
     assert(is_order(which, from.rows.len()));
     assert forall|i: int, name: Text|
-        0 <= i < to.rows.len() && !is_ours(name) && !is_window(Seq::<Window>::empty(), name)
-            implies #[trigger] value_at(
-        to.rows[i].cols,
+        0 <= i < to.rows.len() && !is_ours(name) && !is_window(
+            Seq::<Window>::empty(),
+            name,
+        ) implies #[trigger] value_at(to.rows[i].cols, name) == value_at(
+        from.rows[which[i]].cols,
         name,
-    ) == value_at(from.rows[which[i]].cols, name) by {
+    ) by {
         assert(value_at(some[i].row, name) == value_at(rows[i].row, name));
     }
     assert forall|i: int| 0 <= i < to.rows.len() implies (#[trigger] to.rows[i]).rank
@@ -1252,14 +1261,7 @@ proof fn lemma_window_each(
                     i,
                     at.part(1).site,
                     at.part(3).part(placed[i].row as nat),
-                ) matches Ok(v) && given_over(
-                    s,
-                    batch[a],
-                    found,
-                    from,
-                    near_of(so_far, turn, i),
-                    v,
-                )
+                ) matches Ok(v) && given_over(s, batch[a], found, from, near_of(so_far, turn, i), v)
             },
 {
     let n = rows.len();
@@ -1421,13 +1423,7 @@ proof fn lemma_window_made(
             },
     ensures
         window(w.env, rows, by, order, reach_of(so_far), None, None, made, at) matches Ok(out)
-            && batch_step(
-            s,
-            batch,
-            found,
-            flow_of(s, known, rows),
-            flow_of(s, known, out),
-        ),
+            && batch_step(s, batch, found, flow_of(s, known, rows), flow_of(s, known, out)),
 {
     hide(opentide_semantics::nodes::windowed);
     hide(window_value);
@@ -1793,8 +1789,7 @@ proof fn lemma_batch_row(
         after == over(row, set),
         set.len() == batch.len(),
         forall|a: int| 0 <= a < batch.len() ==> (#[trigger] set[a]).0 == batch[a].column@,
-        forall|a: int|
-            0 <= a < batch.len() ==> starts((#[trigger] batch[a]).column@, "$table"@),
+        forall|a: int| 0 <= a < batch.len() ==> starts((#[trigger] batch[a]).column@, "$table"@),
         forall|a: int, b: int|
             0 <= a < b < batch.len() ==> (#[trigger] batch[a]).column@ != (
             #[trigger] batch[b]).column@,
@@ -1802,8 +1797,7 @@ proof fn lemma_batch_row(
         row_of(s, known, after).rank == row_of(s, known, row).rank,
         forall|name: Text|
             !is_window(batch, name) ==> #[trigger] value_at(after, name) == value_at(row, name),
-        forall|a: int|
-            0 <= a < set.len() ==> value_at(after, (#[trigger] set[a]).0) == set[a].1,
+        forall|a: int| 0 <= a < set.len() ==> value_at(after, (#[trigger] set[a]).0) == set[a].1,
 {
     assert forall|a: int, b: int| 0 <= a < b < set.len() implies (#[trigger] set[a]).0 != (
     #[trigger] set[b]).0 by {
@@ -1838,8 +1832,7 @@ proof fn lemma_batch_row(
                 #[trigger] name.take(at),
             ) by {
                 let part = name.take(at);
-                assert forall|a: int| 0 <= a < set.len() implies (#[trigger] set[a]).0
-                    != part by {
+                assert forall|a: int| 0 <= a < set.len() implies (#[trigger] set[a]).0 != part by {
                     assert(set[a].0 == batch[a].column@);
                     lemma_table_column(batch[a].column@);
                     if set[a].0 == part {
@@ -1921,10 +1914,14 @@ proof fn lemma_batch_output(
     } by {
         assert(out[i] == set_columns(rows, turn, batch, value, i));
         assert(0 <= turn[i] < n);
-        lemma_batch_row(s, batch, known, rows[turn[i]].row, Seq::new(
-            batch.len(),
-            |a: int| (batch[a].column@, value(i, a)),
-        ), out[i].row);
+        lemma_batch_row(
+            s,
+            batch,
+            known,
+            rows[turn[i]].row,
+            Seq::new(batch.len(), |a: int| (batch[a].column@, value(i, a))),
+            out[i].row,
+        );
         assert(to.rows[i] == row_of(s, known, out[i].row));
         assert(from.rows[turn[i]] == row_of(s, known, rows[turn[i]].row));
         assert forall|a: int| 0 <= a < batch.len() implies value_at(
@@ -1936,11 +1933,13 @@ proof fn lemma_batch_output(
         }
     }
     assert forall|i: int, name: Text|
-        0 <= i < to.rows.len() && !is_ours(name) && !is_window(batch, name)
-            implies #[trigger] value_at(
-        to.rows[i].cols,
+        0 <= i < to.rows.len() && !is_ours(name) && !is_window(
+            batch,
+            name,
+        ) implies #[trigger] value_at(to.rows[i].cols, name) == value_at(
+        from.rows[turn[i]].cols,
         name,
-    ) == value_at(from.rows[turn[i]].cols, name) by {
+    ) by {
         assert(to.rows[i].rank == from.rows[turn[i]].rank);
     }
     assert forall|a: int| 0 <= a < batch.len() implies window_held(
@@ -2058,8 +2057,8 @@ proof fn lemma_in_turn(s: Hunted, known: Knows, rows: Tuples, turn: Seq<int>)
         in_turn_of(flow_of(s, known, rows), turn),
 {
     let f = flow_of(s, known, rows);
-    assert forall|i: int, j: int| 0 <= i < j < turn.len() implies
-        !(#[trigger] crate::told::rows::stands(
+    assert forall|i: int, j: int| 0 <= i < j < turn.len() implies !(
+    #[trigger] crate::told::rows::stands(
         f.ways,
         super::meaning::keys_of(f.rows[turn[i]].rank),
         super::meaning::keys_of(f.rows[turn[j]].rank),
@@ -2125,8 +2124,9 @@ proof fn lemma_one_part(table: Tuples, rows: Seq<Placed>, at: Scope)
     } else {
         lemma_one_part(table, rows.drop_last(), at);
         assert(rows.drop_last().push(rows.last()) =~= rows);
-        assert(seq![rows.drop_last()].drop_last().push(rows.drop_last().push(rows.last()))
-            =~= seq![rows]);
+        assert(seq![rows.drop_last()].drop_last().push(rows.drop_last().push(rows.last())) =~= seq![
+            rows,
+        ]);
     }
 }
 
@@ -2210,10 +2210,7 @@ proof fn lemma_window_output(
                 Ok(
                     seq![
                         Tuple {
-                            row: over(
-                                t.row,
-                                Seq::new(m, |a: int| (aggs[a].agg.name, values[a])),
-                            ),
+                            row: over(t.row, Seq::new(m, |a: int| (aggs[a].agg.name, values[a]))),
                             ..t
                         },
                     ],
@@ -2297,8 +2294,11 @@ pub proof fn lemma_window_makes(
     reveal(makes);
     let does = batched(of, batch, known, known);
     assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
-        carries(w, names) && plain(at) && says_plan(to, p) && found_at(w, terms, found)
-            implies #[trigger] made_at(w, p, at, mid, found, does) by {
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, mid, found, does) by {
         reveal_strlit("node");
         reveal_strlit("window");
         reveal_strlit("input");
@@ -2319,12 +2319,10 @@ pub proof fn lemma_window_makes(
             ("aggs"@, crate::made::each(aggs)),
         ];
         lemma_node(bare, "window"@, members);
-        assert(members[0].0 == "input"@ && members[1].0 == "partition"@ && members[2].0
-            == "order"@ && members[3].0 == "frame"@ && members[4].0 == "aggs"@);
+        assert(members[0].0 == "input"@ && members[1].0 == "partition"@ && members[2].0 == "order"@
+            && members[3].0 == "frame"@ && members[4].0 == "aggs"@);
         assert(get(bare, "input"@) == Some(mid));
-        assert(get(bare, "partition"@) == Some(
-            crate::made::each(Seq::<Term>::empty()),
-        ));
+        assert(get(bare, "partition"@) == Some(crate::made::each(Seq::<Term>::empty())));
         assert(get(bare, "order"@) == Some(order.formal()));
         assert(get(bare, "frame"@) == Some(frame.formal()));
         assert(get(bare, "aggs"@) == Some(crate::made::each(aggs)));
@@ -2386,8 +2384,10 @@ pub proof fn lemma_window_makes(
                     reveal(opentide_semantics::meaning::says);
                 }
                 let said = crate::made::each(aggs);
-                assert(said matches formal::Json::List(all) && all.len() == aggs.len()
-                    && forall|a: int| 0 <= a < all.len() ==> #[trigger] all[a] == aggs[a].formal());
+                assert(said matches formal::Json::List(all) && all.len() == aggs.len() && forall|
+                    a: int,
+                |
+                    0 <= a < all.len() ==> #[trigger] all[a] == aggs[a].formal());
                 assert(aggregates_say(said, list));
                 assert(list.len() == aggs.len());
                 assert forall|a: int| 0 <= a < list.len() implies says_aggregate(
@@ -2404,16 +2404,7 @@ pub proof fn lemma_window_makes(
                     #[trigger] list[a],
                 ) by {
                     assert(aggregates(names, of, terms, aggs[a].formal(), batch[a]));
-                    lemma_is_agg(
-                        w,
-                        names,
-                        of,
-                        terms,
-                        found,
-                        aggs[a].formal(),
-                        batch[a],
-                        list[a],
-                    );
+                    lemma_is_agg(w, names, of, terms, found, aggs[a].formal(), batch[a], list[a]);
                 }
                 assert(plain(at.part(9)));
                 lemma_window_rows(
@@ -2456,8 +2447,9 @@ pub open spec fn taken_of(
             && levels[ids[a]] == level && windows[ids[a]].so_far == so_far
     &&& forall|a: int, b: int| 0 <= a < b < ids.len() ==> #[trigger] ids[a] < #[trigger] ids[b]
     &&& forall|k: int|
-        0 <= k < i && #[trigger] levels[k] == level && windows[k].so_far == so_far
-            ==> exists|a: int|
+        0 <= k < i && #[trigger] levels[k] == level && windows[k].so_far == so_far ==> exists|
+            a: int,
+        |
             0 <= a < ids.len() && #[trigger] ids[a] == k
 }
 
@@ -2493,10 +2485,8 @@ pub proof fn lemma_picked_more(
         }
     }
     assert forall|k: int|
-        0 <= k < i + 1 && #[trigger] levels[k] == level && windows[k].so_far == so_far
-            implies exists|
-        a: int,
-    | 0 <= a < there.len() && #[trigger] there[a] == k by {
+        0 <= k < i + 1 && #[trigger] levels[k] == level && windows[k].so_far
+            == so_far implies exists|a: int| 0 <= a < there.len() && #[trigger] there[a] == k by {
         if k < i {
             let a = choose|a: int| 0 <= a < ids.len() && #[trigger] ids[a] == k;
             assert(there[a] == k);
@@ -2707,8 +2697,8 @@ pub proof fn lemma_two_steps(
         is_step(windows, steps, m + 1, batch, ids),
         forall|j: int| 0 <= j < windows.len() ==> #[trigger] steps[j] != m,
         steps.len() == windows.len(),
-        forall|j: int| 0 <= j < windows.len() ==>
-            starts((#[trigger] windows[j]).column@, "$table"@),
+        forall|j: int|
+            0 <= j < windows.len() ==> starts((#[trigger] windows[j]).column@, "$table"@),
     ensures
         makes(to, from, names, terms, done(of, windows, steps, m + 2, k0, l)),
 {
@@ -2738,7 +2728,8 @@ pub proof fn lemma_two_steps(
         assert(is_step(windows, steps, m, none, Seq::empty())) by {
             assert forall|j: int| 0 <= j < windows.len() && #[trigger] steps[j] == m implies exists|
                 a: int,
-            | 0 <= a < Seq::<int>::empty().len() && #[trigger] Seq::<int>::empty()[a] == j by {
+            |
+                0 <= a < Seq::<int>::empty().len() && #[trigger] Seq::<int>::empty()[a] == j by {
                 assert(steps[j] != m);
             }
         }
@@ -2942,12 +2933,7 @@ pub open spec fn done(
 }
 
 /// No step has made nothing yet.
-pub proof fn lemma_none_made(
-    of: Hunting,
-    windows: Seq<Window>,
-    steps: Seq<nat>,
-    k: Knows,
-)
+pub proof fn lemma_none_made(of: Hunting, windows: Seq<Window>, steps: Seq<nat>, k: Knows)
     ensures
         forall|w: World, found: Seq<Value>, rows: Tuples| #[trigger]
             done(of, windows, steps, 0, k, k)(w, found, rows, rows),
@@ -2995,8 +2981,8 @@ pub proof fn lemma_one_more(
         batch_step(s, batch, found, mid, to),
         is_step(windows, steps, m, batch, ids),
         steps.len() == windows.len(),
-        forall|k: int| 0 <= k < windows.len() ==>
-            starts((#[trigger] windows[k]).column@, "$table"@),
+        forall|k: int|
+            0 <= k < windows.len() ==> starts((#[trigger] windows[k]).column@, "$table"@),
     ensures
         made_upto(s, windows, found, steps, m + 1, from, to),
 {
@@ -3024,8 +3010,8 @@ pub proof fn lemma_one_more(
                 reveal_strlit("$time");
             }
             if is_window(batch, name) {
-                let a = choose|a: int| 0 <= a < batch.len()
-                    && (#[trigger] batch[a]).column@ == name;
+                let a = choose|a: int|
+                    0 <= a < batch.len() && (#[trigger] batch[a]).column@ == name;
                 assert(0 <= ids[a] < windows.len());
                 assert(windows[ids[a]].column@ == name && steps[ids[a]] == m);
             }
@@ -3098,8 +3084,8 @@ pub proof fn lemma_all_made(
         widened(s, windows, found, from, to),
 {
     let tables = choose|tables: Seq<Flow>| #[trigger]
-        tables_upto(s, windows, found, steps, m, tables)
-            && tables[0] == from && tables.last() == to;
+        tables_upto(s, windows, found, steps, m, tables) && tables[0] == from && tables.last()
+            == to;
     assert(made_in(s, windows, found, steps, tables)) by {
         assert forall|k: int| 0 <= k < windows.len() implies #[trigger] steps[k] + 1
             < tables.len() by {}

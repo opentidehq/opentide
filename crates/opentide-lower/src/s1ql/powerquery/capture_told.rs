@@ -40,10 +40,7 @@ pub(super) fn lemma_short(of: &String)
     let bytes = of.as_str().as_bytes();
     vstd::layout::layout_for_val_is_valid::<[u8]>(Tracked(bytes));
     proof {
-        broadcast use {
-            vstd::layout::layout_of_slices,
-            vstd::layout::layout_of_primitives,
-        };
+        broadcast use {vstd::layout::layout_of_slices, vstd::layout::layout_of_primitives};
 
         lemma_encoded_long(of@);
     }

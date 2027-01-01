@@ -79,10 +79,10 @@ pub proof fn lemma_field_read(r: Term, bare: formal::Json, name: Text)
     ensures
         reads_column(r, name),
 {
-    assert forall|w: World, here: Scope|
-        #[trigger] worth(w, r, here, one(cell(here.row, name))) by {
-        assert forall|x: means::Term|
-            #[trigger] says_term(r.formal(), x) implies crate::told::gives(
+    assert forall|w: World, here: Scope| #[trigger]
+        worth(w, r, here, one(cell(here.row, name))) by {
+        assert forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) implies crate::told::gives(
             w,
             x,
             here,
@@ -377,14 +377,13 @@ pub proof fn lemma_map_beside(
         forall|s: Hunted| #[trigger] ways_of(s, l) == ways_of(s, k),
         l == (Knows { keys: l.keys, ..k }),
     ensures
-        forall|terms: Seq<Term>| #[trigger]
-            makes(r, from, names, terms, puts_beside(of, k, l)),
+        forall|terms: Seq<Term>| #[trigger] makes(r, from, names, terms, puts_beside(of, k, l)),
 {
     let read = |w: World, found: Seq<Value>, row: Record| values(w, row);
     let made = |w: World, found: Seq<Value>, row: Record|
         over(row, values_set(set, values(w, row)));
-    assert forall|terms: Seq<Term>|
-        #[trigger] makes(r, from, names, terms, puts_beside(of, k, l)) by {
+    assert forall|terms: Seq<Term>| #[trigger]
+        makes(r, from, names, terms, puts_beside(of, k, l)) by {
         assert forall|p: means::Plan| #[trigger] says_plan(bare, p) implies is_map(
             p,
             from,
@@ -418,8 +417,10 @@ pub proof fn lemma_map_beside(
                     read(w, found, row),
                 ) by {
                 lemma_stays(row, p->Map_drop);
-                assert(Seq::new(sets.len(), |i: int| (sets[i].0, values(w, row)[i]))
-                    =~= values_set(set, values(w, row)));
+                assert(Seq::new(sets.len(), |i: int| (sets[i].0, values(w, row)[i])) =~= values_set(
+                    set,
+                    values(w, row),
+                ));
             }
         }
         lemma_map_makes(bare, from, names, terms, read, made);
@@ -430,11 +431,7 @@ pub proof fn lemma_map_beside(
                 found,
                 rows,
                 out,
-            ) implies puts_beside(
-            of,
-            k,
-            l,
-        )(w, found, rows, out) by {
+            ) implies puts_beside(of, k, l)(w, found, rows, out) by {
             let s = hunted(ground(w), of);
             let each_row = |row: Record| made(w, found, row);
             assert(out == mapped(rows, each_row));
@@ -1013,10 +1010,7 @@ pub open spec fn shield_sets(copied: Seq<int>, sets: Seq<(String, Term)>) -> boo
     &&& forall|m: int|
         #![trigger copied[m]]
         #![trigger sets[m]]
-        0 <= m < sets.len() ==> 0 <= copied[m] && sets[m].0@ == nth_name(
-            "$keep"@,
-            copied[m] as nat,
-        )
+        0 <= m < sets.len() ==> 0 <= copied[m] && sets[m].0@ == nth_name("$keep"@, copied[m] as nat)
     &&& forall|a: int, b: int|
         0 <= a < b < sets.len() ==> #[trigger] copied[a] < #[trigger] copied[b]
 }
@@ -1188,12 +1182,7 @@ pub proof fn lemma_taken_on(
 }
 
 /// What is appended for the keys of a `group`.
-pub proof fn lemma_carried_group(
-    names: Names,
-    of: Hunting,
-    known: Knows,
-    more: Seq<(String, Term)>,
-)
+pub proof fn lemma_carried_group(names: Names, of: Hunting, known: Knows, more: Seq<(String, Term)>)
     requires
         known.keys matches Ordering::Grouped(keys) && more.len() == keys.len(),
         forall|n: int|
@@ -1335,10 +1324,12 @@ pub proof fn lemma_keep_first(
         is_node(
             j,
             "keep"@,
-            seq![("input"@, from), ("n"@, count), ("per"@, each(Seq::<Term>::empty())), (
-                "order"@,
-                order.formal(),
-            )],
+            seq![
+                ("input"@, from),
+                ("n"@, count),
+                ("per"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+            ],
         ),
         forall|c: means::Choice<nat>| #[trigger]
             form::count(count) == Some(c) ==> c == means::Choice::Set(n),
@@ -1388,10 +1379,12 @@ proof fn lemma_keeps_first(
         is_node(
             j,
             "keep"@,
-            seq![("input"@, from), ("n"@, count), ("per"@, each(Seq::<Term>::empty())), (
-                "order"@,
-                order.formal(),
-            )],
+            seq![
+                ("input"@, from),
+                ("n"@, count),
+                ("per"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+            ],
         ),
         forall|c: means::Choice<nat>| #[trigger]
             form::count(count) == Some(c) ==> c == means::Choice::Set(n),
@@ -1410,10 +1403,12 @@ proof fn lemma_keeps_first(
         ))),
 {
     spelled!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
-    let members = seq![("input"@, from), ("n"@, count), ("per"@, each(Seq::<Term>::empty())), (
-        "order"@,
-        order.formal(),
-    )];
+    let members = seq![
+        ("input"@, from),
+        ("n"@, count),
+        ("per"@, each(Seq::<Term>::empty())),
+        ("order"@, order.formal()),
+    ];
     assert("node"@.len() == 4 && "input"@.len() == 5 && "n"@.len() == 1 && "per"@.len() == 3);
     assert("order"@.len() == 5 && "ties"@.len() == 4 && "past"@.len() == 4);
     assert("missing_key"@.len() == 11 && "list_key"@.len() == 8);
@@ -1455,12 +1450,8 @@ proof fn lemma_keeps_first(
         if let Ok(rows) = gives_table(w, *input, at.part(0)) {
             let out = gives_table(w, p, at)->Ok_0;
             let turn = choose|turn: Seq<int>| #[trigger]
-                is_order(turn, rows.len()) && is_sorted(
-                    rows,
-                    turn,
-                    directions(w.env, ks),
-                    values,
-                ) && out == first_in(rows, turn, taken(w.env, most));
+                is_order(turn, rows.len()) && is_sorted(rows, turn, directions(w.env, ks), values)
+                    && out == first_in(rows, turn, taken(w.env, most));
             let (f, g) = (flow_of(s, k, rows), flow_of(s, k, out));
             assert(in_turn(f, turn)) by {
                 assert forall|a: int, b: int| 0 <= a < b < turn.len() implies !(#[trigger] stands(
@@ -1585,8 +1576,7 @@ pub proof fn lemma_first_of_first(a: Flow, b: Flow, c: Flow, n: nat, m: nat)
     assert forall|i: int| 0 <= i < c.rows.len() implies same_cols(
         (#[trigger] c.rows[i]).cols,
         kept[i].cols,
-    )
-        && c.rows[i].rank == kept[i].rank by {
+    ) && c.rows[i].rank == kept[i].rank by {
         assert(i < some);
         assert(0 <= two[i] < some);
         assert(same_cols(c.rows[i].cols, b.rows[two[i]].cols));
@@ -1621,13 +1611,7 @@ pub proof fn lemma_kept_again(
             m,
         )(w, found, some, out) implies firsts(of, k, m)(w, found, rows, out) by {
         let s = hunted(ground(w), of);
-        lemma_first_of_first(
-            flow_of(s, k, rows),
-            flow_of(s, k, some),
-            flow_of(s, k, out),
-            n,
-            m,
-        );
+        lemma_first_of_first(flow_of(s, k, rows), flow_of(s, k, some), flow_of(s, k, out), n, m);
     }
     lemma_then(r, mid, from, names, terms, firsts(of, k, n), firsts(of, k, m), firsts(of, k, m));
 }
@@ -1715,8 +1699,7 @@ pub proof fn lemma_limit(
         assert forall|i: int| 0 <= i < d.rows.len() implies same_cols(
             (#[trigger] d.rows[i]).cols,
             kept[i].cols,
-        )
-            && d.rows[i].rank == kept[i].rank by {
+        ) && d.rows[i].rank == kept[i].rank by {
             let x = turn[i];
             assert(0 <= x < b.rows.len());
             assert(same_cols(c.rows[i].cols, b.rows[x].cols));
