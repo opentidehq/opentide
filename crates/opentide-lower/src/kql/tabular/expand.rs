@@ -42,6 +42,13 @@ fn plain_list(of: &Expand) -> Option<&str> {
     }
 }
 
+/// Whether the elements of a list are asked as a type, which a list of one is not of: to tell
+/// one, their list is kept beside them.
+// unproved(no-decision): it asks one thing
+fn is_asked(to: Option<Type>) -> bool {
+    to.is_some_and(|to| !to.is_loose())
+}
+
 /// What a hidden column is set to for a stage of this name to expand.
 fn list_term(stage: &str, term: Term) -> Term {
     if stage == "mv-expand" || is_exact(term.draft()) {
@@ -271,7 +278,8 @@ impl Kql<'_> {
         let mut then = Vec::new();
         let mut table = table;
         let mut names: Vec<String> = Vec::new();
-        // The elements whose own lists a later stage makes rows of, each with its list.
+        // The elements whose own lists a later stage makes rows of, or that are asked as a type,
+        // each with its list.
         let mut kept = Vec::new();
         // Every list is read before any of them is replaced.
         let mut copies = std::mem::take(&mut table.copies);
@@ -299,7 +307,10 @@ impl Kql<'_> {
             // To `mv-apply` an element that was a list of one is one row, whatever it is.
             let column = field_of(&made.term);
             let column = column.filter(|name| stage == "mv-expand" || copies.has_list(name));
-            let from = if of.later.contains(&made.name) {
+            // What is said of a list that a later one writes over goes with it.
+            then.retain(|(name, _)| *name != made.name);
+            kept.retain(|(_, name)| *name != made.name);
+            let from = if is_asked(to) || of.later.contains(&made.name) {
                 let hidden = free_hidden(&table, &set, &made.name);
                 let column = column.map(str::to_owned);
                 let list = own_list(stage, column, made.term, &copies);
@@ -329,8 +340,6 @@ impl Kql<'_> {
             };
             expand.push((from, made.name.clone()));
             table.set(&made.name, Type::Dyn);
-            // The type of a list that a later one writes over goes with it.
-            then.retain(|(name, _)| *name != made.name);
             if let Some(to) = to
                 && !to.is_loose()
             {
@@ -546,17 +555,20 @@ impl Kql<'_> {
         let one = Table::new(Plan::values(names, vec![cells]), columns, false);
         let mut expand = Vec::new();
         let mut then = Vec::new();
-        // The lists whose elements the pipeline makes rows of again.
+        // The lists whose elements the pipeline makes rows of again, or that are asked as a type.
         let mut kept = Vec::new();
         let mut rows = one;
         for name in whole {
             rows.copies.says(name, true);
         }
         for (name, to) in &lists {
-            let from = if of.later.contains(name) {
+            let is_later = of.later.contains(name);
+            let from = if is_later || is_asked(*to) {
                 let hidden = free_hidden(&rows, &[], name);
                 kept.push((hidden.clone(), name.clone()));
-                rows.copies.says(name, true);
+                if is_later {
+                    rows.copies.says(name, true);
+                }
                 hidden
             } else {
                 name.clone()
