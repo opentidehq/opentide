@@ -1581,6 +1581,19 @@ fn spl_cuts_calls_within_calls() {
             assert!(lower("spl", &query).as_drafted, "{many} of {open}");
         }
     }
+    // As deep as people write them, they are translated.
+    for value in [
+        "bit_or(bit_or(bit_or(a,b),c),d)",
+        "bit_and(bit_or(a,4),255)",
+        "max(max(a,b),c)",
+        "max(a,b,c,d,e,f)",
+        "round(round(a/b,4)*100,2)",
+        "round(max(a,b)/1024,2)",
+        "tonumber(tonumber(tonumber(a)))",
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(lowered.as_drafted && lowered.large.is_empty(), "{value}");
+    }
     // Both sides of the comparison are written twice.
     for many in [1, 2, 5, 12, 20, 40, 100] {
         let test = format!("{}a{}", "isnull(".repeat(many), "=1)".repeat(many));

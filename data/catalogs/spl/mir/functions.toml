@@ -471,7 +471,7 @@ source = 'Splunk 10.6.1: `spath(j, "c")` of `{"c": null}` → the text `null`, a
 of = "eval"
 names = ["round"]
 gives = "number"
-code = "as Splunk computes it, each step a double: times 10 to the power of the digits, a half more, rounded down, and divided again"
+code = "as Splunk computes it, each step a double: times 10 to the power of the digits, a half more, rounded down, and divided again. To fewer than 0 digits or more than 18 it is the module's own rounding, halves away from 0"
 status = "measured"
 source = "Splunk 10.6.1: `round(-2.5)` → -2, `round(2.5)` → 3, `round(1234, -2)` → 1200"
 

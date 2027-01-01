@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::numbers_said::{bit_held, numbers_reached, of_bits, of_one_number};
+use super::numbers_said::{bit_held, digits_of, numbers_reached, of_bits, of_one_number};
 #[cfg(verus_keep_ghost)]
 use super::texts_said::place_written;
 #[cfg(verus_keep_ghost)]
@@ -138,6 +138,20 @@ proof fn check_reached(written: Seq<Expr>)
     assert(read_number(s) == Some(Value::Int(7)));
     assert(as_text(v) == Some(s));
     assert(rounded_count(Value::Int(7), 0) == Some(7int)) by (compute);
+}
+
+/// So it is of `tonumber` and `round` of a field that is not there.
+#[verifier::spinoff_prover]
+proof fn check_nothing_read(written: Seq<Expr>)
+    requires
+        digits_of(written) == 2,
+    ensures
+        numbers_reached("tonumber"@, seq![Meant { v: Value::Missing, ty: Ty::Field }], written),
+        numbers_reached("round"@, seq![Meant { v: Value::Missing, ty: Ty::Field }], written),
+{
+    hide(rounded_count);
+    names!();
+    assert(one(Value::Missing) == Value::Missing);
 }
 
 } // verus!

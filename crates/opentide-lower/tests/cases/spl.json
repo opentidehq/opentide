@@ -8943,12 +8943,12 @@
   },
   {
     "name": "function: numbers read and rounded",
-    "query": "index=main | makemv delim=\",\" l | eval a=tonumber(big), b=tonumber(\" 5\"), c=tonumber(substr(v,2)), d=round(2.675,2), e=round(v2,2), f=round(-2.5), g=abs(l), h=floor(-2.5), i=ceil(neg), j=log(100), k=log(8,2), m=ln(0), o=sqrt(-1), p=pi(), q=round(tiny), r=tonumber(l), s=round(gone), t=atan2(0,1), u=acos(2), v=abs(neg) | table a b c d e f g h i j k m o p q r s t u v",
+    "query": "index=main | makemv delim=\",\" l | eval a=tonumber(big), b=tonumber(padded), c=tonumber(substr(v,2)), d=round(2.675,2), e=round(v2,2), f=round(-2.5), g=abs(l), h=floor(-2.5), i=ceil(neg), j=log(100), k=log(8,2), m=ln(0), o=sqrt(-1), p=pi(), q=round(tiny), r=tonumber(l), s=round(gone), t=atan2(0,1), u=acos(2), v=abs(neg) | table a b c d e f g h i j k m o p q r s t u v",
     "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::tonumber", "eval::round", "eval::abs", "eval::floor", "eval::ceil", "eval::log", "eval::ln", "eval::sqrt", "eval::pi", "eval::atan2", "eval::acos", "eval::substr"],
     "says": "hand",
     "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a text is read digit by digit, `round` counts in doubles, and a function of one number gives nothing for a list or where there is no result",
     "events": [
-      {"fields": {"index": "main", "big": "9007199254740993", "v": "v12", "v2": "1.005", "neg": "-2.5", "l": "1,2", "tiny": "0.49999999999999994"}}
+      {"fields": {"index": "main", "big": "9007199254740993", "v": "v12", "v2": "1.005", "neg": "-2.5", "l": "1,2", "tiny": "0.49999999999999994", "padded": " 5"}}
     ],
     "rows": [
       {"a": 9007199254740993, "c": 12, "d": 2.68, "e": 1.0, "f": -2, "h": -3, "i": -2, "j": 2.0, "k": 3.0, "p": 3.14159265358, "q": 1, "t": 0.0, "v": 2.5}
