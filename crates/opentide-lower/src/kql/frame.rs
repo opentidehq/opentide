@@ -43,7 +43,7 @@ use super::listed::{
     written_as,
 };
 use super::meaning::calls::{all_values, typed_by};
-use super::meaning::texts::{among, listed_members, on_text, text_operator};
+use super::meaning::texts::{among, listed_members, matches_regex, on_text, text_operator};
 use super::meaning::values::{
     anything_said, as_written, asks, compared_sides, converted, either_revived, equality, negated,
     read_constant, reading, revived, revived_items, written,
@@ -61,9 +61,10 @@ use super::reparsed::{
 use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
 use super::searched::{
-    TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
+    TextOp, lemma_pattern_says, lemma_text_says, looks, needle, negated_as, pattern_says,
+    said_of_pattern, said_of_text, text_says, texts_only,
 };
-use super::searched::{lemma_row_says, needle, row_says};
+use super::searched::{lemma_row_says, row_says};
 use super::starred::{has_texts, is_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
@@ -330,6 +331,24 @@ pub(in crate::kql) open spec fn searches(q: Asked, op: Text, left: Expr, right: 
     &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
 }
 
+/// Whether `matches regex` is said of these two sides: a pattern that the query writes, looked
+/// for in a `string` that is always a text.
+pub(in crate::kql) open spec fn matches_pattern(
+    q: Asked,
+    op: Text,
+    left: Expr,
+    right: Expr,
+) -> bool {
+    &&& op == "matches regex"@
+    &&& !(left.says is Star) && !(right.says is Star)
+    &&& type_of(q, right) == Type::Str
+    &&& constant(q, right) matches Some(Value::Str(s)) && meaning::value(q, right) == just(
+        Value::Str(s),
+    )
+    &&& type_of(q, left) == Type::Str
+    &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
+}
+
 /// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts
 /// ([`has_texts`]) and a row that has no field but its columns' ([`of_plain`]).
 #[verifier::opaque]
@@ -426,7 +445,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                 op@,
                 *left,
                 *right,
-            )
+            ) || matches_pattern(q, op@, *left, *right)
         },
         Says::Between(op, of, low, high) => {
             &&& op@ == "between"@ || op@ == "!between"@
@@ -1085,7 +1104,13 @@ pub(in crate::kql) open spec fn tells_searched(
     right: (Term, Type),
     r: Expressed,
 ) -> bool {
-    text_operator(op) matches Some((looked, cs, negated)) ==> {
+    &&& op == "matches regex"@ ==> r is Test && (right.1 == Type::Str ==> pattern_says(
+        before.s.follows().says().rows,
+        left,
+        right.0,
+        test_in(r),
+    ))
+    &&& text_operator(op) matches Some((looked, cs, negated)) ==> {
         &&& r is Test
         &&& negated == negated_as(op)
         &&& exists|how: TextOp|
@@ -1917,6 +1942,7 @@ pub(in crate::kql) proof fn lemma_no_text_operator(op: Text)
 pub(in crate::kql) proof fn lemma_no_relation(op: Text)
     ensures
         text_operator(op) is Some ==> relation_of(op) is None && op != "matches regex"@,
+        op == "matches regex"@ ==> relation_of(op) is None,
 {
     if relation_of(op) is Some {
         lemma_no_text_operator(op);
@@ -2137,10 +2163,67 @@ pub(in crate::kql) proof fn lemma_searched(
         text_says(before.s.follows().says().rows, how, op, left, right, r),
         text_operator(op) matches Some((looked, cs, negated)) ==> looks(how, looked, cs) && negated
             == negated_as(op),
+        op == "matches regex"@ && right.1 == Type::Str ==> pattern_says(
+            before.s.follows().says().rows,
+            left,
+            right.0,
+            r,
+        ),
     ensures
         tells_searched(before, after, op, left, right, Expressed::Test(r)),
 {
     assert(test_in(Expressed::Test(r)) == r);
+}
+
+/// The same of `matches regex`.
+proof fn lemma_sides_matched(
+    k3: Kql,
+    k2: Kql,
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Expressed,
+)
+    requires
+        covered(q, of),
+        asks(q, w, at),
+        q.rows == k3.s.follows().says().rows,
+        of.says matches Says::Compare(op, l, h) && matches_pattern(q, op@, *l, *h) && means(
+            Expressed::Value(left.0, left.1),
+            q,
+            w,
+            at,
+            *l,
+        ) && means(Expressed::Value(right.0, right.1), q, w, at, *h) && tells_searched(
+            k3,
+            k2,
+            op@,
+            left,
+            right,
+            r,
+        ),
+    ensures
+        means(r, q, w, at, of),
+{
+    let (op, l, h) = match of.says {
+        Says::Compare(op, l, h) => (op, l, h),
+        _ => arbitrary(),
+    };
+    let s = match constant(q, *h) {
+        Some(Value::Str(s)) => s,
+        _ => arbitrary(),
+    };
+    lemma_plain_side(q, *l);
+    lemma_plain_side(q, *h);
+    let a = meaning::value(q, *l);
+    assert(needle(w, right.0, at, s));
+    assert(said_of_pattern(q, a, left, right, s));
+    lemma_pattern_says(q, w, at, left, right, test_in(r), a, s);
+    assert(meaning::test(q, of) == meaning::shaped(q, of));
+    assert(meaning::test(q, of) == matches_regex(q, a, type_of(q, *l), constant(q, *h)));
 }
 
 /// The same of an operator of texts.
@@ -2271,6 +2354,8 @@ pub(in crate::kql) proof fn lemma_two_compared(
                 lemma_sides_starred(k3, k2, q, w, at, of, left, right, r);
             } else if searches(q, op@, *l, *h) {
                 lemma_sides_searched(k3, k2, q, w, at, of, left, right, r);
+            } else if matches_pattern(q, op@, *l, *h) {
+                lemma_sides_matched(k3, k2, q, w, at, of, left, right, r);
             } else {
                 lemma_sides_compared(k3, k2, q, w, at, of, left, right, r);
             }

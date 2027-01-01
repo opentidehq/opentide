@@ -37,9 +37,9 @@ use super::meaning::{found, own_function};
 use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
 use super::reparsed::{lemma_read, lemma_read_again, walks_json};
-#[cfg(verus_keep_ghost)]
-use super::searched::text_says;
 use super::searched::{self, TextOp};
+#[cfg(verus_keep_ghost)]
+use super::searched::{lemma_pattern_unsaid, text_says};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type, type_in};
@@ -1370,7 +1370,12 @@ impl Kql<'_> {
             searched::on_text(profile, op, written, left, values, Quantor::Any)
         };
         proof! {
-            assert(text_says(profile.says().rows, op, written@, was, value, test));
+            if written@ != "matches regex"@ {
+                assert(text_says(profile.says().rows, op, written@, was, value, test));
+            }
+            if get(was.0.formal(), "row"@) is Some {
+                lemma_pattern_unsaid(profile.says().rows, was, value.0, test);
+            }
             lemma_searched(*old(self), *self, op, written@, was, value, test);
             lemma_starred(*old(self), op, written@, was, value, test);
         }
