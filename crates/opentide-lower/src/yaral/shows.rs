@@ -1,12 +1,14 @@
 //! What a row shows behind `select` and `unselect`: the columns that the meaning of the query
 //! says (`meaning::stages::after::shown`), but for those of the module's own, whose names start
-//! with `$`: `select` drops the event's `$id` and `$time`, which the page keeps.
+//! with `$`: `select` drops the event's `$id` and `$time`, which the page keeps. That is proved of
+//! the rows of groups, not of a search of single events, which also keeps the fields that the page
+//! names (`is_mandatory`).
 //!
 //! Only ghost code: a normal build has none of it.
 
 use opentide_semantics::env::{Scope, Stop, Table};
 use opentide_semantics::json as formal;
-use opentide_semantics::kept_columns::{lemma_left, lemma_listed, lemma_over, lemma_with};
+use opentide_semantics::kept_columns::{lemma_left, lemma_listed, lemma_over};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::{names_it, staying};
@@ -20,11 +22,10 @@ use super::fits::{grows, proved_in};
 use super::meaning::asked::Step;
 use super::meaning::fields::{named, rootless, step_of, steps_of};
 use super::meaning::stages::after::{
-    Found, column_name, event_fields, field_name, is_mandatory, is_of_events, listed_of,
-    listed_value, lists, name_of, selected, shown,
+    Found, column_name, field_name, is_of_events, listed_of, listed_value, lists, name_of, shown,
 };
 use super::meaning::stages::events::Ctx as Meant;
-use super::meaning::stages::reads::{is_table, match_by, variables};
+use super::meaning::stages::reads::match_by;
 use super::page::{
     is_a_row, lemma_one_more, lemma_terms_give, lemma_worth_from, list_covered, listed, listed_on,
     listed_ready, rows_fit, terms_worth,
@@ -148,51 +149,6 @@ proof fn lemma_place_in(r: Record, name: Text)
     }
 }
 
-/// What a row of events shows of one column once the first `n` listed things are set.
-proof fn lemma_selected_at(meant: Meant, f: Found, row: Record, n: int, c: Text)
-    requires
-        is_of_events(meant),
-        0 <= n <= select_of(meant).len(),
-        has_listed(meant, f),
-        forall|i: int, k: int|
-            0 <= i < k < select_of(meant).len() ==> name_of(
-                select_of(meant),
-                #[trigger] select_of(meant)[i],
-            ) != name_of(select_of(meant), #[trigger] select_of(meant)[k]),
-    ensures
-        (forall|k: int|
-            0 <= k < n ==> name_of(select_of(meant), #[trigger] select_of(meant)[k]) != c)
-            ==> same_at(selected(meant, f, row, select_of(meant).take(n)), row, c),
-        forall|k: int|
-            0 <= k < n && name_of(select_of(meant), #[trigger] select_of(meant)[k]) == c ==> holds(
-                selected(meant, f, row, select_of(meant).take(n)),
-                c,
-            ) && value_at(selected(meant, f, row, select_of(meant).take(n)), c) == listed_value(
-                f,
-                select_of(meant)[k],
-            ),
-    decreases n,
-{
-    let all = select_of(meant);
-    let parts = all.take(n);
-    if n > 0 {
-        lemma_selected_at(meant, f, row, n - 1, c);
-        assert(parts.drop_last() =~= all.take(n - 1));
-        let part = all[n - 1];
-        assert(parts.last() == part);
-        let before = selected(meant, f, row, all.take(n - 1));
-        let name = name_of(all, part);
-        assert(selected(meant, f, row, parts) == opentide_semantics::value::with(
-            before,
-            name,
-            listed_value(f, part),
-        ));
-        lemma_with(before, name, listed_value(f, part), c);
-    } else {
-        assert(parts =~= Seq::<Part>::empty());
-    }
-}
-
 /// Names that a `map` keeps, with their values set, are all that a row has.
 proof fn lemma_kept_and_set(row: Record, xs: Seq<(Text, means::Term)>, values: Seq<Value>, c: Text)
     requires
@@ -247,6 +203,7 @@ proof fn lemma_kept_and_set(row: Record, xs: Seq<(Text, means::Term)>, values: S
 /// A row with the listed columns alone shows what the meaning says.
 proof fn lemma_row_selected(meant: Meant, f: Found, out: Record, names: Seq<Text>)
     requires
+        !is_of_events(meant),
         select_of(meant).len() > 0,
         has_listed(meant, f),
         names.len() == select_of(meant).len(),
@@ -277,46 +234,16 @@ proof fn lemma_row_selected(meant: Meant, f: Found, out: Record, names: Seq<Text
     let row = shown(meant, f).row;
     assert forall|c: Text| !own(c) implies #[trigger] same_at(out, row, c) by {
         assert(holds(out, c) == holds(out, c));
-        if is_of_events(meant) {
-            let vars = variables(meant.query).filter(|v: Text| !is_table(v));
-            let must = |x: (Text, Value)| is_mandatory(x.0);
-            let fields = event_fields(meant, f, vars, vars.len() > 1);
-            let base = fields.filter(must);
-            assert(row == selected(meant, f, base, all));
-            assert(all.take(all.len() as int) =~= all);
-            assert forall|i: int, k: int| 0 <= i < k < all.len() implies name_of(
-                all,
-                #[trigger] all[i],
-            ) != name_of(all, #[trigger] all[k]) by {
-                assert(names[i] != names[k]);
-            }
-            lemma_selected_at(meant, f, base, all.len() as int, c);
-            lemma_left(fields, must, c);
-            assert(!is_mandatory(c)) by {
-                reveal_strlit("$id");
-                reveal_strlit("$time");
-            }
-            if exists|k: int| 0 <= k < names.len() && #[trigger] names[k] == c {
-                let k = choose|k: int| 0 <= k < names.len() && #[trigger] names[k] == c;
-                assert(name_of(all, all[k]) == c);
-            } else {
-                assert forall|k: int| 0 <= k < all.len() implies name_of(all, #[trigger] all[k])
-                    != c by {
-                    assert(names[k] != c);
-                }
-            }
-        } else {
-            let by = match_by(meant.query);
-            let listed = |x: (Text, Value)| lists(all, by, x.0);
-            assert(row == f.columns.filter(listed));
-            lemma_left(f.columns, listed, c);
-            if exists|k: int| 0 <= k < names.len() && #[trigger] names[k] == c {
-                let k = choose|k: int| 0 <= k < names.len() && #[trigger] names[k] == c;
-                assert(name_of(by, all[k]) == c);
-            } else if lists(all, by, c) {
-                let k = choose|k: int| 0 <= k < all.len() && name_of(by, #[trigger] all[k]) == c;
-                assert(names[k] == c);
-            }
+        let by = match_by(meant.query);
+        let listed = |x: (Text, Value)| lists(all, by, x.0);
+        assert(row == f.columns.filter(listed));
+        lemma_left(f.columns, listed, c);
+        if exists|k: int| 0 <= k < names.len() && #[trigger] names[k] == c {
+            let k = choose|k: int| 0 <= k < names.len() && #[trigger] names[k] == c;
+            assert(name_of(by, all[k]) == c);
+        } else if lists(all, by, c) {
+            let k = choose|k: int| 0 <= k < all.len() && name_of(by, #[trigger] all[k]) == c;
+            assert(names[k] == c);
         }
     }
 }
@@ -340,6 +267,7 @@ pub(super) proof fn lemma_selected_rows(
     requires
         is_over(j, After::Select(set), from),
         says_plan(j, p),
+        !is_of_events(meant),
         select_of(meant).len() > 0,
         set@.len() == select_of(meant).len(),
         forall|k: int|

@@ -25,8 +25,8 @@ use super::chosen::{lemma_filter_same, lemma_spread_from, spread};
 use super::fed::{Fed, fed_right, own_hold};
 use super::fits::has_own;
 use super::joins::{
-    columns_of, events_at, in_blocks, in_windows, input_over, names_of_bound, open_name, plan_of,
-    reads_as_told, same_columns, same_tests,
+    columns_of, detections_at, events_at, in_blocks, in_windows, input_over, names_of_bound,
+    open_name, plan_of, reads_as_told, same_columns, same_tests,
 };
 use super::linked::plain_inputs;
 use super::matched::{along, lemma_along_filter, matched};
@@ -675,6 +675,7 @@ pub(super) proof fn lemma_plan_paned(
         l.profile.says().language == "yaral"@,
         0 <= input < l.inputs@.len(),
         in_blocks(window),
+        !detections_at(l, input),
         lie.hop == (window.kind is Hop),
     ensures
         feeds_paned(
