@@ -157,6 +157,7 @@ impl Lower<'_> {
                     rows_of(h.t, *old(self), *final(self)),
                 ),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     fn inline_lists(
         &mut self,
         plan: Plan,
