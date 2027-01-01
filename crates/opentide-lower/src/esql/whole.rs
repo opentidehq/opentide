@@ -59,12 +59,13 @@ use super::staged::{How, gives, then, where_step};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, limited_by, picks, renamed_by};
 #[cfg(verus_keep_ghost)]
+use super::stats_over_proof::over_step;
+#[cfg(verus_keep_ghost)]
 use super::stats_proof::stats_step;
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    Been, Way, all_ready, begins, first_most, has_been, is_after, is_begun, is_for, is_neat,
-    is_sayable, is_sayable_after, is_steady, led, led_after, led_by, most_after, most_by,
-    one_ready, source_of, starts, stirred,
+    Been, Way, all_ready, begins, first_most, has_been, is_begun, is_for, is_sayable, is_serial,
+    is_steady, led, led_by, most_after, most_by, one_ready, starts, stirred,
 };
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
@@ -215,6 +216,7 @@ proof fn lemma_stats_most(may: spec_fn(Flow) -> bool, t: Told, of: Stats)
         of.by@.len() == 0,
     ensures
         at_most_rows(then(may, stats_step(t, of)), 1),
+        at_most_rows(then(may, over_step(t, of)), 1),
 {
     let after = then(may, stats_step(t, of));
     assert forall|f: Flow| #[trigger] after(f) implies f.rows.len() <= 1 by {
@@ -231,77 +233,20 @@ proof fn lemma_stats_most(may: spec_fn(Flow) -> bool, t: Told, of: Stats)
                 && bare.rows.len() == groups.len();
         assert(groups.len() == 1);
     }
-}
-
-/// A command whose input nothing says is tidy.
-#[verifier::spinoff_prover]
-proof fn lemma_most_after(
-    l: Lower<'_>,
-    turns: Turns,
-    may: spec_fn(Flow) -> bool,
-    t: Told,
-    step: Step,
-    way: Way,
-    most: Option<u32>,
-)
-    requires
-        is_sayable_after(l, step.does),
-        most matches Some(m) ==> at_most_rows(may, m as nat),
-        step.does matches Does::Stats(of) ==> super::stats_named::kept_so(t.text, of, way.kept),
-    ensures
-        most_after(most, step.does) matches Some(m) ==> at_most_rows(
-            led_after(turns, may, t, step, way),
-            m as nat,
-        ),
-{
-    hide(at_most_rows);
-    hide(stats_step);
-    hide(where_step);
-    hide(no_more);
-    hide(stirred);
-    hide(turned);
-    if let Some(m) = most_after(most, step.does) {
-        let had = turned(turns, may);
-        lemma_stirred_most();
-        match step.does {
-            Does::Where(c) => {
-                lemma_turned_most(turns, may, m as nat);
-                lemma_where_most(t, c);
-                lemma_then_most(had, where_step(t, c), m as nat);
-                lemma_then_most(then(had, where_step(t, c)), stirred(), m as nat);
-            },
-            Does::Eval(of) => {
-                let n = of@.len();
-                lemma_turned_most(turns, may, m as nat);
-                lemma_fields_most(had, t, of@, way.flags, n, m as nat);
-                lemma_then_most(chained(had, t, of@, way.flags, n), stirred(), m as nat);
-            },
-            Does::Stats(of) => {
-                assert(of.by@.len() == 0);
-                assert(way.kept.by@ == super::stages::last_named(t, of.by@)) by {
-                    reveal(super::stats_named::kept_so);
-                }
-                lemma_stats_most(had, t, way.kept);
-                lemma_then_most(then(had, stats_step(t, way.kept)), stirred(), 1);
-            },
-            Does::Limit(c, keys) => {
-                assert(keys@ =~= Seq::empty());
-                if let Some(least) = most {
-                    if m == least {
-                        lemma_limit_most(l, may, t, c, m as nat);
-                    } else {
-                        lemma_limit_most(l, may, t, c, m as nat);
-                    }
-                } else {
-                    lemma_limit_most(l, may, t, c, m as nat);
-                }
-            },
-            _ => {},
-        }
+    let after = then(may, over_step(t, of));
+    assert forall|f: Flow| #[trigger] after(f) implies f.rows.len() <= 1 by {
+        let before = choose|before: Flow| #[trigger] may(before) && over_step(t, of)(before, f);
+        let bare = choose|bare: Flow| #[trigger]
+            super::stages::stats_command(t, of.by@, of.gives@, before, bare)
+                && super::stats_over_proof::over_alike(f, bare, super::stages::titles(t, of.by@));
+        let groups = choose|groups: Seq<Group>| #[trigger]
+            super::stages::stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups)
+                && bare.rows.len() == groups.len();
+        assert(groups.len() == 1);
     }
 }
 
-/// One that is given tidy rows.
+/// A command gives no more rows than the lowering counts after it.
 #[verifier::spinoff_prover]
 proof fn lemma_most_led(
     l: Lower<'_>,
@@ -314,6 +259,7 @@ proof fn lemma_most_led(
     requires
         is_sayable(l, step.does),
         most matches Some(m) ==> at_most_rows(may, m as nat),
+        step.does matches Does::Stats(of) ==> super::stats_named::kept_so(t.text, of, way.kept),
     ensures
         most_after(most, step.does) matches Some(m) ==> at_most_rows(
             led(may, t, step, way),
@@ -402,6 +348,17 @@ proof fn lemma_most_led(
                     lemma_then_most(may, sample_step(), m);
                 }
             },
+            Does::Stats(of) => {
+                let had = turned(way.turns, may);
+                assert(of.by@.len() == 0);
+                assert(way.kept.by@ == super::stages::last_named(t, of.by@)) by {
+                    reveal(super::stats_named::kept_so);
+                }
+                lemma_stirred_most();
+                lemma_stats_most(had, t, way.kept);
+                lemma_then_most(then(had, stats_step(t, way.kept)), stirred(), 1);
+                lemma_then_most(then(had, over_step(t, way.kept)), stirred(), 1);
+            },
             _ => {},
         }
     }
@@ -460,19 +417,7 @@ proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told
         let now = been[i as int];
         assert(one_ready(t, steps, now, i as int));
         let had = led_by(start, t, steps, been, i);
-        if is_after(steps, i as int) {
-            lemma_most_after(
-                now.l,
-                now.turns,
-                had,
-                t,
-                steps[i as int],
-                now.way,
-                most_by(most, steps, i),
-            );
-        } else {
-            lemma_most_led(now.l, had, t, steps[i as int], now.way, most_by(most, steps, i));
-        }
+        lemma_most_led(now.l, had, t, steps[i as int], now.way, most_by(most, steps, i));
     }
 }
 
@@ -527,19 +472,18 @@ pub(super) open spec fn answers(
     &&& forall|t: Told| #[trigger]
         all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> {
             let h = How { t, named: now.s.named() };
-            let neat = is_neat(of.steps@, n as int);
             &&& is_steady(now, turns)
             &&& gives(
                 r,
                 h,
                 cols_of(now.env),
-                source_of(of).is_series && neat,
+                is_serial(of, n as int),
                 turned(
                     turns,
                     then(led_by(begins(t, of, been), t, of.steps@, been, n), first_step(cut)),
                 ),
             )
-            &&& neat ==> tidy(r, h, cols_of(now.env))
+            &&& tidy(r, h, cols_of(now.env))
         }
 }
 
@@ -584,23 +528,21 @@ impl Lower<'_> {
                 assert forall|t: Told| #[trigger]
                     all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) implies {
                     let h = How { t, named: self.s.named() };
-                    let neat = is_neat(of.steps@, n as int);
-                    &&& is_steady(*self, had.turns())
+                            &&& is_steady(*self, had.turns())
                     &&& gives(
-                        r.formal(), h, cols_of(self.env), source_of(of).is_series && neat,
+                        r.formal(), h, cols_of(self.env), is_serial(of, n as int),
                         turned(had.turns(), then(led_by(begins(t, of, been), t, of.steps@, been, n), first_step(cut))),
                     )
-                    &&& neat ==> tidy(r.formal(), h, cols_of(self.env))
+                    &&& tidy(r.formal(), h, cols_of(self.env))
                 } by {
                     lemma_most(first, of, been, t, n, n);
                     let h = How { t, named: mid.s.named() };
                     let more = How { t, named: self.s.named() };
-                    let neat = is_neat(of.steps@, n as int);
-                    let may = led_by(begins(t, of, been), t, of.steps@, been, n);
-                    assert(gives(made, h, cols_of(mid.env), source_of(of).is_series && neat, turned(had.turns(), may)));
-                    super::steps::lemma_kept_more(
-                        r.formal(), h, more, cols_of(mid.env), source_of(of).is_series && neat,
-                        turned(had.turns(), then(may, first_step(cut))), neat,
+                            let may = led_by(begins(t, of, been), t, of.steps@, been, n);
+                    assert(gives(made, h, cols_of(mid.env), is_serial(of, n as int), turned(had.turns(), may)));
+                    super::steps::lemma_more(
+                        r.formal(), h, more, cols_of(mid.env), is_serial(of, n as int),
+                        turned(had.turns(), then(may, first_step(cut))),
                     );
                 }
                 assert(answers(first, of, cut, been, had.turns(), *self, r.formal()));

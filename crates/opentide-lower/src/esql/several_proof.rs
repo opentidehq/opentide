@@ -21,7 +21,7 @@ use super::sorted_proof::turned;
 use super::sources_proof::{events_ok, from_columns, from_may, is_indexed, metadata_of, says_ecs};
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{Flow, Told, all_rows, asked, of_subquery};
-use super::steps::{Been, all_ready, is_for, is_neat, leads_by, led_by, source_of, starts};
+use super::steps::{Been, all_ready, is_for, leads_by, led_by, source_of, starts};
 use super::united::{cols_each, plans_each};
 use super::united_proof::{
     Part, alike, cols_in, lemma_gives_alike, lemma_gives_union, lemma_tidy_alike, of_one_shape,
@@ -146,15 +146,6 @@ pub(super) open spec fn all_runs_ready(t: Told, ecs: bool, of: Source, runs: Seq
         0 <= i < of.subqueries@.len() ==> run_ready(t, #[trigger] runs[i], of.subqueries@[i])
 }
 
-/// Whether no subquery has a `STATS`.
-pub(super) open spec fn all_neat(of: Source) -> bool {
-    forall|i: int|
-        0 <= i < of.subqueries@.len() ==> is_neat(
-            (#[trigger] of.subqueries@[i]).steps@,
-            of.subqueries@[i].steps@.len() as int,
-        )
-}
-
 /// What the lowering of a `FROM` of several parts says: where the parts know the columns
 /// alike, its plan gives the rows that each part gives, one part after the other, and its
 /// columns are those of each part. With [`lemma_union_stands`] this is the union that
@@ -179,7 +170,7 @@ pub(super) open spec fn is_several(
             &&& gives(r, h, cols_of(now.env), now.env.series, rows_of_each(parts))
             &&& forall|i: int|
                 0 <= i < parts.len() ==> alike((#[trigger] parts[i]).cols, cols_of(now.env))
-            &&& all_neat(of) ==> tidy(r, h, cols_of(now.env))
+            &&& tidy(r, h, cols_of(now.env))
         }
 }
 
@@ -218,7 +209,7 @@ proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
             part_of(t, run, of).series,
             part_of(t, run, of).may,
         ),
-        is_neat(of.steps@, of.steps@.len() as int) ==> tidy(run.r, more, part_of(t, run, of).cols),
+        tidy(run.r, more, part_of(t, run, of).cols),
 {
     let own = of_subquery(t, of);
     let part = part_of(t, run, of);
@@ -258,10 +249,8 @@ proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
             }
         }
     }
-    if is_neat(of.steps@, n as int) {
-        super::steps::lemma_tidy_more(run.r, h, wide, part.cols);
-        reveal(tidy);
-    }
+    super::steps::lemma_tidy_more(run.r, h, wide, part.cols);
+    reveal(tidy);
 }
 
 /// The plans only grow from one subquery to the next.
@@ -339,7 +328,7 @@ proof fn lemma_one_part(
             &&& part.cols == cols_of(inputs[i].1)
             &&& part.series == inputs[i].1.series
             &&& gives(inputs[i].0.formal(), h, part.cols, part.series, part.may)
-            &&& all_neat(of) ==> tidy(inputs[i].0.formal(), h, part.cols)
+            &&& tidy(inputs[i].0.formal(), h, part.cols)
         }),
 {
     let ecs = first.env.ecs;
@@ -360,9 +349,6 @@ proof fn lemma_one_part(
         assert(is_led(sub));
         lemma_line_grows(t, first, of, runs, k, runs.len() - 1);
         lemma_part_given(t, runs[k], sub, h);
-        if all_neat(of) {
-            assert(is_neat(sub.steps@, sub.steps@.len() as int));
-        }
     }
 }
 
@@ -442,7 +428,7 @@ pub(super) proof fn lemma_is_several(
         let parts = parts_of(t, ecs, of, runs);
         &&& gives(r, h, cols, now.env.series, rows_of_each(parts))
         &&& forall|i: int| 0 <= i < parts.len() ==> alike((#[trigger] parts[i]).cols, cols)
-        &&& all_neat(of) ==> tidy(r, h, cols)
+        &&& tidy(r, h, cols)
     } by {
         let h = How { t, named: now.s.named() };
         let parts = parts_of(t, ecs, of, runs);
@@ -451,7 +437,7 @@ pub(super) proof fn lemma_is_several(
             &&& (#[trigger] parts[i]).cols == cols_of(inputs[i].1)
             &&& parts[i].series == inputs[i].1.series
             &&& gives(plans[i].formal(), h, parts[i].cols, parts[i].series, parts[i].may)
-            &&& all_neat(of) ==> tidy(plans[i].formal(), h, parts[i].cols)
+            &&& tidy(plans[i].formal(), h, parts[i].cols)
         } by {
             assert(plans[i] == inputs[i].0);
             lemma_one_part(t, first, of, runs, inputs, h, i);

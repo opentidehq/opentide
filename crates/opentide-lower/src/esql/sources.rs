@@ -16,7 +16,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::tidy;
 #[cfg(verus_keep_ghost)]
-use super::evaluated_proof::{chained, covers_eval, eval_given, eval_ok, eval_static};
+use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, known_of};
@@ -31,8 +31,8 @@ use super::sorted_proof::turned;
 #[cfg(verus_keep_ghost)]
 use super::sources_proof::{
     events_ok, from_columns, from_may, is_indexed, is_one_row, is_plain, lemma_gives_from,
-    lemma_gives_row, lemma_row_covers, made_of_row, metadata_of, one_row, plain_metadata,
-    row_start, says_ecs, writes_rows,
+    lemma_gives_row, lemma_made_of_row, lemma_row_covers, made_of_row, metadata_of, one_row,
+    plain_metadata, row_start, says_ecs, writes_rows,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
@@ -378,7 +378,9 @@ impl Lower<'_> {
                     eval_given(h, *old(self), fields@)
                         && eval_static(h.t, closed(Map::empty()), fields@, flags)
                         && eval_ok(h.t, closed(Map::empty()), fields@, flags, one_row())
-                        ==> gives(
+                        ==> cols_of(final(self).env)
+                            == cols_at(h.t, closed(Map::empty()), fields@, flags, fields@.len())
+                        && gives(
                             r.formal(),
                             How { t: h.t, named: final(self).s.named() },
                             cols_of(final(self).env),
@@ -421,14 +423,16 @@ impl Lower<'_> {
                         #![trigger gives(node, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
                         eval_given(h, start, fields@) && gives(node, h, cols, series, may)
                             && eval_static(h.t, cols, fields@, flags)
-                            && covers_eval(node, h, cols, fields@, flags) ==> gives(
+                            && covers_eval(node, h, cols, fields@, flags) ==> cols_of(self.env)
+                                == cols_at(h.t, cols, fields@, flags, fields@.len()) && gives(
                                 r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), series,
                                 chained(may, h.t, fields@, flags, fields@.len() as nat),
                             );
                 assert(flags.len() == fields@.len());
                 assert forall|h: How| #![trigger eval_static(h.t, cols, fields@, flags)]
                     eval_given(h, start, fields@) && eval_static(h.t, cols, fields@, flags)
-                        && eval_ok(h.t, cols, fields@, flags, one_row()) implies gives(
+                        && eval_ok(h.t, cols, fields@, flags, one_row()) implies cols_of(self.env)
+                            == cols_at(h.t, cols, fields@, flags, fields@.len()) && gives(
                             r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), false,
                             chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
                         ) by {
@@ -561,11 +565,13 @@ impl Lower<'_> {
                             flags.len() == fields@.len() && forall|h: How|
                                 #![trigger eval_static(h.t, none, fields@, flags)]
                                 eval_given(h, start, fields@) && eval_static(h.t, none, fields@, flags)
-                                    && eval_ok(h.t, none, fields@, flags, one_row()) ==> gives(
+                                    && eval_ok(h.t, none, fields@, flags, one_row()) ==> cols_of(self.env)
+                                    == cols_at(h.t, none, fields@, flags, fields@.len()) && gives(
                                         r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env),
                                         false, chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
                                     );
-                        assert(made_of_row(start, *self, fields@, flags, r.formal()));
+                        assert(flags.len() == fields@.len());
+                        lemma_made_of_row(start, *self, fields@, flags, r.formal());
                     }
                 }
                 r

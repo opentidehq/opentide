@@ -17,12 +17,13 @@ use opentide_semantics::value::{Record, Text, Value, holds, over, own, value_at}
 use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
+use super::chained_proof::{fields_flat, lemma_eval_turned, stood, tidied};
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
     lemma_place_named, lemma_sort_own, lemma_unsorted_at, lemma_with_flat, no_other, row_stands,
     seen, stands_for, tidy, tidy_row,
 };
-use super::evaluated_proof::{chained, covers_eval, eval_given, eval_ok, eval_static};
+use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::Lower;
 use super::fits::{cols_of, said_single, singles_hold};
 use super::meaning::{Column, Columns, read, stored};
@@ -596,13 +597,142 @@ pub(super) open spec fn made_of_row(
     flags.len() == fields.len() && forall|h: How|
         #![trigger eval_static(h.t, closed(Map::empty()), fields, flags)]
         eval_given(h, before, fields) && eval_static(h.t, closed(Map::empty()), fields, flags)
-            && eval_ok(h.t, closed(Map::empty()), fields, flags, one_row()) ==> gives(
+            && eval_ok(h.t, closed(Map::empty()), fields, flags, one_row()) && fields_flat(
+            h.t,
+            closed(Map::empty()),
+            fields,
+            flags,
+        ) ==> {
+            let more = How { t: h.t, named: after.s.named() };
+            &&& gives(
+                made,
+                more,
+                cols_of(after.env),
+                false,
+                turned(Seq::empty(), stood(row_start(), h.t, fields, flags, fields.len())),
+            )
+            &&& tidy(made, more, cols_of(after.env))
+        }
+}
+
+/// What is made of the one row, field by field, is made of a tidy table in any order.
+proof fn lemma_row_chained(t: Told, fields: Seq<Field>, flags: Seq<bool>, n: nat, f: Flow)
+    requires
+        chained(row_start(), t, fields, flags, n)(f),
+    ensures
+        chained(
+            tidied(turned(Seq::empty(), row_start()), closed(Map::empty())),
+            t,
+            fields,
+            flags,
+            n,
+        )(f),
+    decreases n,
+{
+    let none = closed(Map::empty());
+    let first = tidied(turned(Seq::empty(), row_start()), none);
+    if n == 0 || n > fields.len() || n > flags.len() {
+        assert(tidy_row(none, f.rows[0].row)) by {
+            lemma_empty_tidy();
+        }
+        assert forall|found: Seq<int>| #[trigger]
+            allowed(Seq::empty(), f.rows, found) implies row_start()(
+            Flow { rows: in_turn(f.rows, found), ..f },
+        ) by {
+            assert(found.len() == 1 && found[0] == 0);
+            assert(unsorted(f.rows[0].row) =~= Seq::empty());
+            assert(in_turn(f.rows, found) =~= one_row());
+        }
+    } else {
+        let step = super::evaluated_proof::field_step(
+            t,
+            super::evaluated_proof::named_by(t, fields[n - 1]),
+            fields[n - 1].value,
+            flags[n - 1],
+        );
+        let before = choose|before: Flow| #[trigger]
+            chained(row_start(), t, fields, flags, (n - 1) as nat)(before) && step(before, f);
+        lemma_row_chained(t, fields, flags, (n - 1) as nat, before);
+    }
+}
+
+/// A row of nothing is tidy.
+proof fn lemma_empty_tidy()
+    ensures
+        tidy_row(closed(Map::empty()), Seq::empty()),
+{
+}
+
+/// The columns of nothing are stored apart.
+proof fn lemma_empty_apart()
+    ensures
+        apart(closed(Map::empty())),
+{
+    let none = closed(Map::empty());
+    assert forall|a: Text, b: Text| #[trigger]
+        stored(none, a) == #[trigger] stored(none, b) implies a == b by {
+        super::columns_proof::lemma_doubled_one(a, b);
+    }
+}
+
+/// The plan of a `ROW`, from what the lowering of its fields says: the row is tidy.
+pub(super) proof fn lemma_made_of_row(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    made: Json,
+)
+    requires
+        flags.len() == fields.len(),
+        forall|h: How|
+            #![trigger eval_static(h.t, closed(Map::empty()), fields, flags)]
+            eval_given(h, before, fields) && eval_static(h.t, closed(Map::empty()), fields, flags)
+                && eval_ok(h.t, closed(Map::empty()), fields, flags, one_row()) ==> cols_of(
+                after.env,
+            ) == cols_at(h.t, closed(Map::empty()), fields, flags, fields.len()) && gives(
+                made,
+                How { t: h.t, named: after.s.named() },
+                cols_of(after.env),
+                false,
+                chained(row_start(), h.t, fields, flags, fields.len()),
+            ),
+    ensures
+        made_of_row(before, after, fields, flags, made),
+{
+    let none = closed(Map::empty());
+    let n = fields.len();
+    assert forall|h: How|
+        #![trigger eval_static(h.t, none, fields, flags)]
+        eval_given(h, before, fields) && eval_static(h.t, none, fields, flags) && eval_ok(
+            h.t,
+            none,
+            fields,
+            flags,
+            one_row(),
+        ) && fields_flat(h.t, none, fields, flags) implies {
+        let more = How { t: h.t, named: after.s.named() };
+        &&& gives(
             made,
-            How { t: h.t, named: after.s.named() },
+            more,
             cols_of(after.env),
             false,
-            chained(row_start(), h.t, fields, flags, fields.len()),
+            turned(Seq::empty(), stood(row_start(), h.t, fields, flags, n)),
         )
+        &&& tidy(made, more, cols_of(after.env))
+    } by {
+        let more = How { t: h.t, named: after.s.named() };
+        let (had, less) = (
+            chained(row_start(), h.t, fields, flags, n),
+            chained(tidied(turned(Seq::empty(), row_start()), none), h.t, fields, flags, n),
+        );
+        assert forall|f: Flow| #[trigger] had(f) implies less(f) by {
+            lemma_row_chained(h.t, fields, flags, n, f);
+        }
+        super::sorted_proof::lemma_gives_weaker(made, more, cols_of(after.env), false, had, less);
+        lemma_empty_apart();
+        lemma_eval_turned(made, more, none, fields, flags, false, Seq::empty(), row_start());
+    }
 }
 
 /// Whether a plan is written as these rows.
