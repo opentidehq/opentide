@@ -41,7 +41,7 @@ use super::expression::{answers_no_span, asked, cut_free, fields_as_splunk};
 use super::held::{Whole, asked_of, is_flat, laid_out};
 use super::meaning::stages::{Flow, Searched, of_events, on_row};
 use super::meaning::values::typing::answers_as_splunk;
-use super::meaning::{Layout, On, is_arrival};
+use super::meaning::{Layout, On, is_arrival, open_name};
 use super::table::{Running, Table};
 use crate::form::{Predicate, Term, Value as Formal};
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
@@ -58,10 +58,12 @@ verus! {
 
 // ---- A run
 /// Whether a run is one of Splunk's: its environment answers as Splunk does, and its events
-/// hold what Splunk's do, which is what the first stage reads.
+/// hold what Splunk's do, which is what the first stage reads. Where it opens the user's zone, that
+/// is a text.
 pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
     &&& answers_as_splunk(g.env)
     &&& answers_no_span(g.env)
+    &&& (g.env.opened)(open_name("zone"@)).value is Str
     &&& forall|i: int, of: Whole|
         0 <= i < g.run.events.len() ==> #[trigger] is_row(
             g,
@@ -71,9 +73,15 @@ pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
         )
 }
 
-/// The plans that a lowering has names for, for the runs of which something is said.
+/// The plans that a lowering has names for, for the runs of which something is said: Splunk's, and
+/// a lowering that reads SPL's profile.
 pub(in crate::spl) closed spec fn names(me: Lowering) -> Names {
-    Names { plans: me.session.named(), once: me.session.alone(), given: |g: Ground| as_splunk(g) }
+    let spl = me.speaks_spl();
+    Names {
+        plans: me.session.named(),
+        once: me.session.alone(),
+        given: |g: Ground| spl && as_splunk(g),
+    }
 }
 
 /// The search that a run is asked of ([`searched`](super::meaning::stages::searched)).
@@ -225,6 +233,7 @@ pub(in crate::spl) proof fn lemma_asked(me: Lowering, table: Table, w: World, at
     let on = on_row(asks_of(ground(w), me.whole()), cols_of(table), at.row);
     assert((names(me).given)(ground(w)));
     assert(me.fits(table, on, w, at));
+    assert(me.timely(on, w));
 }
 
 // ---- An order
@@ -567,6 +576,7 @@ pub(in crate::spl) proof fn lemma_named_flow(
         flows(me, from, may),
         after.whole() == me.whole(),
         after.elements() == me.elements(),
+        after.spoken() == me.spoken(),
         names(after).plans == names(me).plans.push((name, from.plan.formal())),
         refers(to.plan.formal(), name),
         cols_of(to) == cols_of(from),
@@ -588,8 +598,10 @@ pub(in crate::spl) proof fn lemma_named_flow(
     lemma_more_known(names(me), names(after), from.order, values);
 }
 
-/// What is asked of a run is the same for every lowering.
+/// What is asked of a run is the same for every lowering of one language.
 pub(in crate::spl) proof fn lemma_same_given(a: Lowering, b: Lowering)
+    requires
+        a.spoken() == b.spoken(),
     ensures
         names(a).given == names(b).given,
 {

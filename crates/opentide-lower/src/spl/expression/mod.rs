@@ -40,19 +40,19 @@ mod likes;
 mod listed;
 mod listed_calls;
 #[cfg(verus_keep_ghost)]
-mod listed_said;
+pub(super) mod listed_said;
 mod lists;
 mod looked_calls;
 #[cfg(verus_keep_ghost)]
-mod looked_said;
+pub(super) mod looked_said;
 mod moved_calls;
 #[cfg(verus_keep_ghost)]
-mod moved_said;
+pub(super) mod moved_said;
 mod number_calls;
 mod numbered;
 mod numbers;
 #[cfg(verus_keep_ghost)]
-mod numbers_said;
+pub(super) mod numbers_said;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod ordered;

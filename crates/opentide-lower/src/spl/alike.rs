@@ -4,15 +4,16 @@
 //! two such rows.
 //!
 //! What is proved: an expression gives the same on both ([`lemma_alike_made`]), and is within what
-//! is proved on both or on neither ([`lemma_alike_reach`]).
+//! is proved on both or on neither (`alike_reach`).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::text::{digits_value, joined, leading, read_number, split};
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
+use super::alike_reach::lemma_alike_reach;
 use super::cells::lemma_same_filter;
-use super::expression::reach::{chain_reached, in_reach, operands_reached, told_reach};
+use super::expression::reach::told_reach;
 use super::expression::{told_made, told_truth};
 use super::meaning::calls;
 use super::meaning::calls::times;
@@ -53,7 +54,7 @@ pub(in crate::spl) proof fn lemma_alike(a: On, b: On)
     super::pins::lemma_places_read(a.cols);
 }
 
-proof fn lemma_alike_fields(a: On, b: On)
+pub(super) proof fn lemma_alike_fields(a: On, b: On)
     requires
         alike(a, b),
     ensures
@@ -72,7 +73,7 @@ proof fn lemma_alike_fields(a: On, b: On)
     }
 }
 
-proof fn lemma_alike_inside(a: On, b: On, name: Text, v: Value)
+pub(super) proof fn lemma_alike_inside(a: On, b: On, name: Text, v: Value)
     requires
         alike(a, b),
     ensures
@@ -161,7 +162,7 @@ proof fn lemma_alike_dates(a: On, b: On, values: Seq<Value>, format: Text)
 }
 
 /// Moving an instant asks a row for nothing but the user's clocks.
-proof fn lemma_alike_moved(a: On, b: On, at: int, by: Unit, many: int)
+pub(super) proof fn lemma_alike_moved(a: On, b: On, at: int, by: Unit, many: int)
     requires
         zone_of(a) == zone_of(b),
     ensures
@@ -189,7 +190,7 @@ proof fn lemma_alike_moved(a: On, b: On, at: int, by: Unit, many: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_alike_modified(a: On, b: On, s: Text, at: int)
+pub(super) proof fn lemma_alike_modified(a: On, b: On, s: Text, at: int)
     requires
         alike(a, b),
     ensures
@@ -881,53 +882,6 @@ pub(in crate::spl) proof fn lemma_alike_told(a: On, b: On, of: Expr)
     lemma_alike_made(a, b, of);
     assert(truth(a, of) == truth(b, of));
     lemma_alike_reach(a, b, of);
-}
-
-/// An expression is within what is proved on both or on neither.
-#[verifier::spinoff_prover]
-proof fn lemma_alike_reach(a: On, b: On, of: Expr)
-    requires
-        alike(a, b),
-    ensures
-        in_reach(a, of) == in_reach(b, of),
-    decreases of,
-{
-    assert forall|x: Expr| #[trigger] told_made(a, x) == told_made(b, x) by {
-        reveal(told_made);
-        lemma_alike_made(a, b, x);
-    }
-    match of.says {
-        Says::All(parts) | Says::Any(parts) | Says::Call(_, parts) => {
-            assert forall|i: int| 0 <= i < parts@.len() implies in_reach(a, #[trigger] parts@[i])
-                == in_reach(b, parts@[i]) by {
-                lemma_alike_reach(a, b, parts@[i]);
-            }
-        },
-        Says::Not(x) | Says::Plus(x) | Says::Minus(x) | Says::AmongMacro(x, _) => {
-            lemma_alike_reach(a, b, *x);
-        },
-        Says::Xor(x, y) | Says::Compare(_, _, x, y) | Says::Like(x, y) => {
-            lemma_alike_reach(a, b, *x);
-            lemma_alike_reach(a, b, *y);
-        },
-        Says::Among(x, items) => {
-            lemma_alike_reach(a, b, *x);
-            assert forall|i: int| 0 <= i < items@.len() implies in_reach(a, #[trigger] items@[i])
-                == in_reach(b, items@[i]) by {
-                lemma_alike_reach(a, b, items@[i]);
-            }
-        },
-        Says::Chain(first, rest) => {
-            lemma_alike_reach(a, b, *first);
-            assert forall|i: int| 0 <= i < rest@.len() implies in_reach(a, (#[trigger] rest@[i]).1)
-                == in_reach(b, rest@[i].1) by {
-                lemma_alike_reach(a, b, rest@[i].1);
-            }
-            assert(operands_reached(a, rest@) =~= operands_reached(b, rest@));
-            reveal(chain_reached);
-        },
-        _ => {},
-    }
 }
 
 } // verus!

@@ -13,6 +13,8 @@
 mod aggregates;
 #[cfg(verus_keep_ghost)]
 mod alike;
+#[cfg(verus_keep_ghost)]
+mod alike_reach;
 mod asked;
 mod assigned;
 #[cfg(verus_keep_ghost)]
