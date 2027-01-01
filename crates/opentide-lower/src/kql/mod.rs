@@ -55,6 +55,8 @@ mod found;
 mod frame;
 #[cfg(verus_keep_ghost)]
 mod grouped;
+#[cfg(verus_keep_ghost)]
+mod hidden;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod limited;

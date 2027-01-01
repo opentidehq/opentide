@@ -21,7 +21,7 @@ use crate::told::exact::{
 };
 use crate::told::expanded::{
     Opening, comes_from, count, from_one, keeps_before, lemma_row_is, lemma_spread_first,
-    lemma_spread_whence, row_at, spread, spread_first,
+    lemma_spread_whence, limited, row_at, spread,
 };
 use crate::told::outcomes::drafts::{
     lemma_constant_worth_any, lemma_usual_test_may_be, usual_test,
@@ -177,6 +177,7 @@ pub(in crate::kql) proof fn lemma_limit_tells(
 )
     requires
         n >= 0,
+        o.most is None,
         asks_before(of, index, n),
         o.index == Some(index),
         p matches means_as::Plan::Filter { input, condition } && says(of.formal(), condition)
@@ -185,7 +186,7 @@ pub(in crate::kql) proof fn lemma_limit_tells(
         ),
     ensures
         table(w, p, at) == Ok::<opentide_semantics::env::Table, Stop>(
-            spread_first(rows, o, n as nat),
+            spread(rows, limited(o, n as nat)),
         ),
 {
     let keeps = is_before(index, n as int);

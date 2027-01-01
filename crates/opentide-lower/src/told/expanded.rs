@@ -51,6 +51,9 @@ pub ghost struct Opening {
     pub empty: DropKeep,
     /// What a map gives.
     pub maps: Maps,
+    /// How many rows each row gives at most, where a filter on the place leaves no more
+    /// (`lemma_spread_first`). A node itself knows no such limit.
+    pub most: Option<nat>,
 }
 
 /// What a column of a row holds.
@@ -95,6 +98,19 @@ pub open spec fn stays(t: Tuple, o: Opening) -> bool {
 /// How many rows a row gives: the length of its longest list, and one where there is no element
 /// and the row stays.
 pub open spec fn count(t: Tuple, o: Opening) -> nat {
+    let all = count_all(t, o);
+    match o.most {
+        Some(n) => if n < all {
+            n
+        } else {
+            all
+        },
+        None => all,
+    }
+}
+
+/// The same without the limit.
+pub open spec fn count_all(t: Tuple, o: Opening) -> nat {
     let many = longest(lists_of(t, o));
     if many == 0 && stays(t, o) {
         1
@@ -139,6 +155,8 @@ pub open spec fn rows_of(t: Tuple, o: Opening) -> Table {
 
 /// What the node's reading gives of a row (`nodes::expanded`) is these rows.
 pub proof fn lemma_expanded_is(t: Tuple, o: Opening)
+    requires
+        o.most is None,
     ensures
         expanded(t, o.columns, o.index, o.missing, o.empty, o.maps) == rows_of(t, o),
 {
@@ -238,6 +256,8 @@ pub proof fn lemma_longest(lists: Seq<Seq<Value>>)
 /// elements, and exactly that many, but where it has none, when it is one if the row stays and
 /// none if it does not.
 pub proof fn lemma_count(t: Tuple, o: Opening)
+    requires
+        o.most is None,
     ensures
         forall|c: int|
             0 <= c < o.columns.len() ==> (#[trigger] lists_of(t, o)[c]).len() <= count(t, o),
@@ -586,6 +606,7 @@ pub proof fn lemma_expand_tells(w: World, p: means::Plan, at: Scope, rows: Table
                     missing: taken(w.env, missing),
                     empty: taken(w.env, empty),
                     maps: taken(w.env, maps),
+                    most: None,
                 },
             ),
         ),
@@ -598,6 +619,7 @@ pub proof fn lemma_expand_tells(w: World, p: means::Plan, at: Scope, rows: Table
             missing: taken(w.env, missing),
             empty: taken(w.env, empty),
             maps: taken(w.env, maps),
+            most: None,
         };
         let f = |t: Tuple| expanded(t, columns, index, o.missing, o.empty, o.maps);
         let g = |t: Tuple| rows_of(t, o);
@@ -632,6 +654,7 @@ pub open spec fn example_opening(list: Text, elem: Text, place: Text) -> Opening
         missing: DropKeep::Drop,
         empty: DropKeep::Keep,
         maps: Maps::One,
+        most: None,
     }
 }
 
@@ -719,6 +742,7 @@ proof fn lemma_example_expand(
             missing: taken(w.env, missing),
             empty: taken(w.env, empty),
             maps: taken(w.env, maps),
+            most: None,
         } == o);
     }
     let one_list = seq![Value::Int(1), Value::Int(2)];
@@ -784,6 +808,7 @@ proof fn lemma_example_none(w: World, p: means::Plan, at: Scope)
                 missing: taken(w.env, missing),
                 empty: taken(w.env, empty),
                 maps: taken(w.env, maps),
+                most: None,
             },
         );
     }
@@ -803,25 +828,46 @@ proof fn lemma_example_stops(w: World, p: means::Plan, at: Scope, stop: Stop)
 }
 
 // ------------------------------------------------------------------ the first rows of each
-/// The first rows that one row gives, no more than so many.
-pub open spec fn first_of(t: Tuple, o: Opening, n: nat) -> Table {
-    rows_of(t, o).take(
-        if count(t, o) < n {
-            count(t, o) as int
-        } else {
-            n as int
-        },
-    )
-}
-
-/// The first rows of each row, one row after another.
-pub open spec fn spread_first(rows: Table, o: Opening, n: nat) -> Table {
-    rows.map_values(|t: Tuple| first_of(t, o, n)).flatten()
+/// The same opening where each row gives no more than so many.
+pub open spec fn limited(o: Opening, n: nat) -> Opening {
+    Opening { most: Some(n), ..o }
 }
 
 /// Whether a test keeps what stands at a place before this one, and nothing else.
 pub open spec fn keeps_before(keeps: spec_fn(Tuple) -> bool, o: Opening, n: nat) -> bool {
     forall|t: Tuple, i: int| 0 <= i < count(t, o) ==> keeps(#[trigger] row_at(t, o, i)) == (i < n)
+}
+
+/// What stands at a place does not go by the limit, which only says how many there are.
+pub proof fn lemma_limited_row(t: Tuple, o: Opening, n: nat)
+    ensures
+        lists_of(t, limited(o, n)) == lists_of(t, o),
+        count_all(t, limited(o, n)) == count_all(t, o),
+        forall|i: int| #[trigger] row_at(t, limited(o, n), i) == row_at(t, o, i),
+{
+    let b = limited(o, n);
+    assert(lists_of(t, b) =~= lists_of(t, o));
+    assert(all_missing(t, b) == all_missing(t, o)) by {
+        if all_missing(t, b) {
+            assert forall|c: int| 0 <= c < o.columns.len() implies (#[trigger] cell(
+                t,
+                o.columns[c].0,
+            )) is Missing by {
+                assert(cell(t, b.columns[c].0) is Missing);
+            }
+        }
+        if all_missing(t, o) {
+            assert forall|c: int| 0 <= c < b.columns.len() implies (#[trigger] cell(
+                t,
+                b.columns[c].0,
+            )) is Missing by {
+                assert(cell(t, o.columns[c].0) is Missing);
+            }
+        }
+    }
+    assert forall|i: int| #[trigger] row_at(t, b, i) == row_at(t, o, i) by {
+        assert(set_at(t, b, i) =~= set_at(t, o, i));
+    }
 }
 
 /// Such a test keeps the first rows of a row.
@@ -859,29 +905,30 @@ proof fn lemma_first_kept(t: Tuple, o: Opening, n: nat, keeps: spec_fn(Tuple) ->
 /// What such a test keeps of an `expand` is the first rows of each row: a limit on the elements.
 pub proof fn lemma_spread_first(rows: Table, o: Opening, n: nat, keeps: spec_fn(Tuple) -> bool)
     requires
+        o.most is None,
         keeps_before(keeps, o, n),
     ensures
-        spread(rows, o).filter(keeps) == spread_first(rows, o, n),
+        spread(rows, o).filter(keeps) == spread(rows, limited(o, n)),
     decreases rows.len(),
 {
     reveal(Seq::filter);
-    let f = |t: Tuple| first_of(t, o, n);
+    let b = limited(o, n);
     if rows.len() == 0 {
         assert(rows =~= Seq::empty());
         lemma_spread_none(o);
-        assert(rows.map_values(f) =~= Seq::<Table>::empty());
-        assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
+        lemma_spread_none(b);
         assert(spread(rows, o).filter(keeps) =~= Seq::empty());
     } else {
         let (rest, t) = (rows.drop_last(), rows.last());
         assert(rows =~= rest.push(t));
         lemma_spread_first(rest, o, n, keeps);
         lemma_spread_push(rest, o, t);
+        lemma_spread_push(rest, b, t);
         Seq::filter_distributes_over_add(spread(rest, o), rows_of(t, o), keeps);
         lemma_first_kept(t, o, n, keeps, count(t, o));
+        lemma_limited_row(t, o, n);
         assert(rows_of(t, o).take(count(t, o) as int) =~= rows_of(t, o));
-        assert(rows.map_values(f) =~= rest.map_values(f).push(first_of(t, o, n)));
-        rest.map_values(f).lemma_flatten_push(first_of(t, o, n));
+        assert(rows_of(t, o).filter(keeps) =~= rows_of(t, b));
     }
 }
 
