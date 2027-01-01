@@ -14575,6 +14575,44 @@
   ]
  },
  {
+  "name": "kvparse-reads-an-equals-sign-in-quotes",
+  "query": "kvParse() | table([url, a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "url=\"http://h/p?x a=1\" b=2"
+    }
+   }
+  ],
+  "rows": [
+   {"url": "http://h/p?x a=1", "b": "2"}
+  ]
+ },
+ {
+  "name": "kvparse-takes-no-key-from-inside-quotes",
+  "query": "kvParse(onDuplicate=keepFirst) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "m=\"q a=1\" a=2"
+    }
+   }
+  ],
+  "rows": [
+   {"a": "2"}
+  ]
+ },
+ {
   "name": "kvparse-takes-the-last-of-a-repeated-key",
   "query": "kvParse() | table([a])",
   "covers": [
