@@ -53,7 +53,8 @@ pub(in crate::kql) open spec fn all_values(args: Seq<Argument>) -> bool {
 }
 
 /// The type that `typeof(…)` names. As measured, in any letter case: `typeof(LONG)` is a `long`,
-/// where a declaration (`datatable(a:LONG)`) is refused (#6145).
+/// where a declaration (`datatable(a:LONG)`) is refused (#6145). Kusto's analyser 12.4.1 refuses
+/// it in `typeof` too (KS160), and the engine does not.
 pub(in crate::kql) open spec fn typeof_of(a: Argument) -> Option<Type> {
     match a {
         Argument::Of(e) => match e.says {
@@ -698,9 +699,14 @@ pub(in crate::kql) open spec fn grouped(s: Comes, pattern: Text, group: nat) -> 
 }
 
 /// `extract(pattern, group, s, typeof(dynamic))`. As measured, Kusto has two answers, by where in
-/// its plan the call is made (#6145): over the rows of a table the group's text as it is, `"5"`,
-/// and null where no match has the group; over a value that is no row's, and over rows that an
-/// earlier stage gathered (`summarize`, `join`, `sort`), what `parse_json` reads in it, `5`.
+/// its plan the call is made (#6145): over the rows of a table as they are stored, the group's
+/// text, `"5"` (a time where it is one), and null where no match has the group; over a value that
+/// is no row's, over rows that an earlier stage gathered or cut (`summarize`, `join`, `sort`,
+/// `take`, `top`, `distinct`, `serialize`, `partition`), and of a column that the query gives one
+/// value (`extend`, `where s == "…"`), what `parse_json` reads in it, `5`.
+///
+/// Known difference (#5624): a module has the first for every column and for a text that the query
+/// computes, and the second for a text that the query writes alone.
 pub(in crate::kql) open spec fn extracted_dynamic(
     q: Asked,
     s: Comes,

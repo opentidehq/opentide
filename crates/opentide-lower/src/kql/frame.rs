@@ -439,7 +439,7 @@ pub(in crate::kql) open spec fn literal_of(a: Argument, ty: Type) -> bool {
 }
 
 /// Whether a call is `extract` with a literal pattern and number, and a type to give.
-/// Not a name that is no type's.
+/// Not a name that `super::meaning::type_named` does not know.
 pub(in crate::kql) open spec fn asks_type(c: Call) -> bool {
     &&& c.name@ == "extract"@
     &&& c.args@.len() == 4
