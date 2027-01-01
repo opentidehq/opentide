@@ -26,14 +26,16 @@ use super::computed::covers_computed;
 use super::extended::{all_new, covers_extend, is_new, item_name};
 use super::meaning::tables::expanded::{
     applied, applied_stages, applies, apply_at, apply_rows, expand_at, expanded, expands,
-    expansion, given_back, is_listed, list_key, list_name, list_values, listed_row, merged,
-    listed_columns, outcomes, rows_expanded, stages_of, sub_table,
+    expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
+    merged, outcomes, rows_expanded, stages_of, sub_table,
 };
 use super::meaning::tables::named::{
     apart, first_names, gives_many, item_row, items_at, items_of, made_at, made_names, made_rows,
     put_items, refuses_items, untyped,
 };
-use super::meaning::tables::rows::{alike, alike_rows, exactly, has_column, picks, read_as, then, set_column};
+use super::meaning::tables::rows::{
+    alike, alike_rows, exactly, has_column, picks, read_as, set_column, then,
+};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::{Asked, Tabled, kept_as};
 use super::spread::covers_expand;
