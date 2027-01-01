@@ -8,6 +8,16 @@ use super::super::*;
 impl Lowerer<'_> {
     /// Stated and not proved yet: `head()` and `tail()` where a stage changed the rows or
     /// assigned `@timestamp`, so that the columns do not say where each row has its time.
+    ///
+    /// The node orders by one column, and the meaning goes event by event: by `@timestamp`,
+    /// and by `@ingesttimestamp` where an event has none (`meaning`'s `ended`). The two
+    /// agree where each event that has `@ingesttimestamp` has `@timestamp` too. That is a
+    /// fact about the events, which a `Layout` does not say: `events_timed` holds of
+    /// unchanged rows only, and of an assigned `@timestamp` no column says that it is there.
+    /// An assignment does not take the time away ("if f already existed as a field on the
+    /// event and expr did not yield any result, then f is unchanged", functions-eval), so a
+    /// proof needs the flow to carry that fact, or the node to order by a column that holds
+    /// the first of the two that is there.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(

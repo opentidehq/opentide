@@ -7,7 +7,7 @@
 //! ([`dated_by_columns`]): `@timestamp` where no stage assigned it, and `@ingesttimestamp`
 //! where a stage took the time away. So is the box, of `tail(0)` and of a call that no column
 //! orders. Where a stage changed the rows (`split()`, `select()`) or assigned `@timestamp`,
-//! the stage is not proved yet and stays with `sort_rest`.
+//! the stage is not proved yet and stays with `ends_rest`.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
