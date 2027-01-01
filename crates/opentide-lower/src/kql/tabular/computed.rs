@@ -22,8 +22,8 @@ use crate::kql::applied_plan::is_whole_value;
 use crate::kql::beside::lemma_found_has;
 #[cfg(verus_keep_ghost)]
 use crate::kql::computed::{
-    all_hidden, are_computed as meant_computed, as_list, hides_as, is_computed, lemma_as_list,
-    may_keep as may, reads_hidden, some_computed,
+    all_hidden, are_computed as meant_computed, as_list, gives_texts as meant_texts, hides_as,
+    is_computed, lemma_as_list, may_keep as may, reads_hidden, some_computed,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::computed_plan::{computed_values, is_listed, sets_lists};
@@ -140,6 +140,18 @@ fn named_value(of: &Item) -> Option<(&String, &Expr)> {
     }
 }
 
+/// Whether the elements of a value are texts: those of a `split`.
+#[verus_spec(r =>
+    ensures
+        r == meant_texts(*of),
+)]
+fn gives_texts(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(call) => matches!(call.stands, Stands::Nothing) && call.name.as_str() == "split",
+        _ => false,
+    }
+}
+
 /// Whether each list is computed, has a name of its own, and is no column itself.
 #[verus_spec(r =>
     ensures
@@ -165,12 +177,17 @@ pub(super) fn are_computed(table: &Table, of: &Expand) -> bool {
     ))]
     while i < of.lists.len() {
         let one = &of.lists[i];
-        let is_known = !matches!(one.1, Some(Type::Unknown));
         let Some((name, value)) = named_value(&one.0) else {
             proof! { assert(!is_computed(known(table.columns@), of.lists@[i as int])); }
             return false;
         };
-        if !is_known || may_keep(table, value) {
+        // No element that is asked as a type may be a list of one (#6022).
+        let is_told = match one.1 {
+            None | Some(Type::Dyn) => true,
+            Some(Type::Unknown) => false,
+            Some(_) => gives_texts(value),
+        };
+        if !is_told || may_keep(table, value) {
             proof! { assert(!is_computed(known(table.columns@), of.lists@[i as int])); }
             return false;
         }
