@@ -295,3 +295,17 @@ fn text_length_counts_characters_and_asks_for_the_texts_where_they_differ() {
         assert!(module.contains(&part), "{part}: {module}");
     }
 }
+
+#[test]
+fn a_lookup_by_several_fields_passes_each_one_and_tests_it_against_its_column() {
+    let module = told("match(file=\"t.csv\", field=[x,y], column=[c,d], include=[b])");
+    for said in [
+        "\"key0\"",
+        "\"key1\"",
+        "\"param\":\"key0\"",
+        "\"param\":\"key1\"",
+    ] {
+        assert!(module.contains(said), "{said} in {module}");
+    }
+    assert!(!module.contains("\"key2\""), "{module}");
+}
