@@ -1058,6 +1058,7 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
         "stats([selectLast(n), selectLast(h)])",
         "selectLast(n)",
         "selectLast([n])",
+        "selectLast([n, h])",
         "groupBy(u, function=selectLast([n, h]))",
         "groupBy(u, function=[count(), selectLast([n, h])])",
         "[count(), selectLast([n, h])]",

@@ -1,4 +1,4 @@
-//! The aggregate of `selectLast()` of one field: the value of the latest event that has it,
+//! The aggregate of `selectLast()` of a field: the value of the latest event that has it,
 //! by the time the event came with. Where an earlier stage set `@timestamp`, or the rows are
 //! no longer the events, the step is not proved here ([`events_by_time`]).
 use opentide_core::ByteSpan;
@@ -31,13 +31,18 @@ use super::super::super::flow::aggregates::members::says_in;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::columns::{set_in, settled};
+use super::super::super::flow::columns::settled;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::fit;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::{
-    Said, folded, grouped_row, lemma_group_folds, on_none, read_from,
+    Said, folded, grouped_row, lemma_folds_flows, lemma_group_folds, on_none, read_from, row_event,
+    row_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_count::a_row_of_none;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_extreme::a_number;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_latest_said::{
     by_the_time, lemma_in_latest, lemma_says_latest, reads_the_time,
@@ -45,7 +50,10 @@ use super::super::super::flow::folds_latest_said::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::says_latest;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_row::{lemma_value_flows, one_column};
+use super::super::super::flow::folds_list::{
+    Worth, columns_named, headed, lemma_in_list_row, lemma_list_row, numeric, own_names, stands,
+    typed,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::sets_in;
 #[cfg(verus_keep_ghost)]
@@ -58,6 +66,8 @@ use super::super::super::flow::ways::by_keys;
 use super::super::super::flow::{May, behind};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Asked, args_of, column_of, field, last_open};
+#[cfg(verus_keep_ghost)]
+use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
@@ -78,7 +88,9 @@ use super::super::chain::staged;
 use super::super::folds::grouped_columns;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::lemma_group_node;
-use super::lists::latest_asked;
+#[cfg(verus_keep_ghost)]
+use super::lists::lemma_list_node;
+use super::lists::{each_once_named, latest_fields};
 
 /// Whether the rows are still the events and no stage has set their `@timestamp`, so that the
 /// order of the events is that of the times they came with.
@@ -102,8 +114,8 @@ pub(super) fn events_by_time(cols: &Columns) -> bool {
 
 verus! {
 
-/// A grouping of all rows that says the latest value of a field is a flow of `selectLast()`
-/// of the field.
+/// A grouping of all rows that says the latest value of each of these fields is a flow of
+/// `selectLast()` of the fields.
 proof fn lemma_latest_flows(
     j: formal::Json,
     names: Names,
@@ -111,7 +123,8 @@ proof fn lemma_latest_flows(
     may: May,
     t: flow::Shape,
     reading: Reading,
-    name: Text,
+    fields: Seq<Text>,
+    worths: Seq<Worth>,
 )
     requires
         folded(
@@ -120,98 +133,104 @@ proof fn lemma_latest_flows(
             s,
             may,
             a_row_of_none(),
-            grouped_row(seq![column_of(name)], seq![says_latest(name)]),
+            grouped_row(columns_named(fields), fields.map_values(|f: Text| says_latest(f))),
         ),
-        name.len() > 0,
-        t.cols == one_column(name, false),
+        fields.len() > 0,
+        own_names(fields),
+        worths.len() == fields.len(),
+        t.cols == sets_in(gathered(), typed(fields, worths)),
+        forall|i: int| 0 <= i < fields.len() ==> !numeric(#[trigger] worths[i]),
         t.by == by_keys(Seq::empty(), false),
         forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
         forall|q: Stated, before: Events, after: Events| #[trigger]
-            (reading.gives)(q, before, after) == aggregates::select_last(
-                q,
-                before,
-                seq![name],
-                after,
-            ),
+            (reading.gives)(q, before, after) == aggregates::select_last(q, before, fields, after),
     ensures
         flow::flows(j, names, t, flow::behind(may, alone(reading))),
 {
-    let said = says_latest(name);
     let of_none = a_row_of_none();
-    let fields = seq![name];
-    assert(fields[0] == name);
-    assert forall|g0: Ground, read: Events, v: Value|
-        #![trigger read_from(g0, s, read), said(g0.env, read, v)]
-        (read.len() > 0 || of_none(g0.env)) && read_from(g0, s, read) && said(
-            g0.env,
+    let columns = columns_named(fields);
+    let said = fields.map_values(|f: Text| says_latest(f));
+    let holds = grouped_row(columns, said);
+    let to = typed(fields, worths);
+    assert forall|g: Ground, read: Events, row: Record|
+        #![trigger read_from(g, s, read), holds(g, read, row)]
+        (read.len() > 0 || of_none(g.env)) && read_from(g, s, read) && holds(
+            g,
             read,
-            v,
-        ) implies {
-        &&& settled(v)
-        &&& one_string(v)
-        &&& false ==> v is Int || v is Real || v is Missing
-        &&& false ==> !(v is Missing)
-        &&& forall|e: Event| #[trigger]
-            shows(e, name, v) && e(name) == v ==> (reading.gives)(rows_asked(g0), read, seq![e])
-    } by {
-        let q = rows_asked(g0);
-        assert forall|e: Event| #[trigger] shows(e, name, v) && e(name) == v implies (
-        reading.gives)(q, read, seq![e]) by {
-            let after = seq![e];
-            assert(after[0] == e);
-            let none = forall|i: int| 0 <= i < read.len() ==> !there((#[trigger] read[i])(name));
-            assert(none == forall|f: int, k: int|
-                0 <= f < fields.len() && 0 <= k < read.len() ==> !there(
-                    (#[trigger] read[k])(#[trigger] fields[f]),
-                )) by {
-                if none {
-                    assert forall|f: int, k: int|
-                        0 <= f < fields.len() && 0 <= k < read.len() implies !there(
-                        (#[trigger] read[k])(#[trigger] fields[f]),
-                    ) by {
-                        assert(fields[f] == name);
+            row,
+        ) implies fit(g, t, row) && (reading.gives)(
+        rows_asked(g),
+        read,
+        seq![row_event(g, t, row)],
+    ) by {
+        let values = choose|values: Seq<Value>|
+            #![trigger row_of(columns, values)]
+            values.len() == columns.len() && row == row_of(columns, values) && forall|k: int|
+                0 <= k < columns.len() ==> (#[trigger] said[k])(g.env, read, values[k]);
+        let q = rows_asked(g);
+        lemma_in_list_row(fields, values);
+        assert(stands(fields, values, row));
+        assert forall|i: int| 0 <= i < values.len() implies settled(#[trigger] values[i])
+            && one_string(values[i]) && (to[i].1 ==> a_number(values[i])) by {
+            assert(said[i](g.env, read, values[i]));
+        }
+        assert(headed(to, fields));
+        lemma_list_row(g, t, fields, to, values, row);
+        let event = row_event(g, t, row);
+        let after = seq![event];
+        assert(after[0] == event);
+        assert((t.also)(g, row));
+        let none = forall|f: int, k: int|
+            0 <= f < fields.len() && 0 <= k < read.len() ==> !there(
+                (#[trigger] read[k])(#[trigger] fields[f]),
+            );
+        if none {
+            assert(bare(event)) by {
+                assert forall|n: Text| !there(#[trigger] event(n)) by {
+                    if fields.contains(n) {
+                        let i = fields.index_of(n);
+                        assert(said[i](g.env, read, values[i]));
+                        assert forall|k: int| 0 <= k < read.len() implies !there(
+                            (#[trigger] read[k])(fields[i]),
+                        ) by {}
+                        assert(event(fields[i]) == values[i]);
                     }
-                } else {
-                    let k = choose|k: int| 0 <= k < read.len() && there((#[trigger] read[k])(name));
-                    assert(there(read[k](fields[0])));
                 }
             }
-            if none {
-                if v is Missing {
-                    assert(bare(e)) by {
-                        assert(!there(e(name)));
-                    }
-                }
-                assert(gives_one(q, read, name, Value::Missing, after));
-            } else {
-                assert forall|n: Text| last_value(read, fields, n, #[trigger] after[0](n)) by {
-                    assert(fields.contains(n) <==> n == name) by {
-                        if n == name {
-                            assert(fields[0] == n);
-                        }
-                    }
-                    if n == name {
+            assert(gives_one(q, read, fields[0], Value::Missing, after));
+        } else {
+            assert forall|n: Text| last_value(read, fields, n, #[trigger] after[0](n)) by {
+                if fields.contains(n) {
+                    let i = fields.index_of(n);
+                    assert(said[i](g.env, read, values[i]));
+                    assert(event(fields[i]) == values[i]);
+                    if exists|k: int| 0 <= k < read.len() && there((#[trigger] read[k])(n)) {
                         let k = choose|k: int|
-                            0 <= k < read.len() && there((#[trigger] read[k])(name));
-                        let i = choose|i: int| #[trigger]
-                            latest_has(read, name, i) && v == read[i](name);
-                        assert(there(read[k](n)));
-                        assert(latest_has(read, n, i) && after[0](n) == read[i](n));
+                            0 <= k < read.len() && there((#[trigger] read[k])(n));
+                        assert(there(read[k](fields[i])));
+                        let w = choose|w: int| #[trigger]
+                            latest_has(read, fields[i], w) && values[i] == read[w](fields[i]);
+                        assert(latest_has(read, n, w) && after[0](n) == read[w](n));
+                    } else {
+                        assert forall|k: int| 0 <= k < read.len() implies !there(
+                            (#[trigger] read[k])(fields[i]),
+                        ) by {}
+                        assert(!there(after[0](n)));
                     }
                 }
             }
         }
     }
-    assert forall|g0: Ground| !of_none(g0.env) implies #[trigger] (reading.gives)(
-        rows_asked(g0),
+    assert forall|g: Ground| !of_none(g.env) implies #[trigger] (reading.gives)(
+        rows_asked(g),
         Seq::empty(),
         Seq::empty(),
     ) by {
-        let q = rows_asked(g0);
+        let q = rows_asked(g);
         let none = Seq::<Event>::empty();
-        assert(gives_one(q, none, name, Value::Missing, Seq::empty()));
+        assert(gives_one(q, none, fields[0], Value::Missing, Seq::empty()));
     }
-    lemma_value_flows(j, names, s, may, of_none, said, t, reading, name, false, false);
+    lemma_folds_flows(j, names, s, may, of_none, holds, t, reading);
 }
 
 } // verus!
@@ -287,9 +306,9 @@ impl Lowerer<'_> {
         aggregate
     }
 
-    /// `selectLast()` of one field as a stage: a `group` of all rows with its one aggregate.
-    /// Where the call is another, or the rows are not in the order of their own times, the
-    /// flow is as it was.
+    /// `selectLast()` of some fields as a stage: a `group` of all rows with an aggregate for
+    /// each. Where the call is another, names a field twice, or the rows are not in the order
+    /// of their own times, the flow is as it was.
     #[verus_spec(r =>
         requires
             old(flow).told(self.query@, self.plans()),
@@ -301,27 +320,59 @@ impl Lowerer<'_> {
             !r ==> *final(flow) == *old(flow),
     )]
     pub(in super::super) fn latest_step(&self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let Some(name) = latest_asked(call) else {
+        let Some(fields) = latest_fields(call) else {
             return false;
         };
-        if !events_by_time(&flow.cols) {
+        if !events_by_time(&flow.cols) || !each_once_named(fields.as_slice()) {
             return false;
         }
         proof_decl! {
-            let ghost column = column_of(name@);
             let ghost was = *flow;
             let ghost (query, names) = (self.query@, self.plans());
             let ghost s = was.shape(query);
+            let ghost all = texts_of(fields@);
+            let ghost under_names = columns_named(all);
+            let ghost said: Seq<Said> = all.map_values(|f: Text| says_latest(f));
+            let ghost worths: Seq<Worth> = all.map_values(|f: Text| Worth::Latest(f));
         }
-        proof_with! { Ghost(s) }
-        let aggregate = self.latest_aggregate(name.as_str(), &flow.cols, call.at);
-        proof_decl! {
-            let ghost counted = aggregate.formal();
-            let ghost said: Said = says_latest(name@);
+        let mut aggs: Vec<Aggregate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= fields@.len(),
+                aggs@.len() == i,
+                s.query == self.query@,
+                s.cols == flow.cols.layout(),
+                names == self.plans(),
+                *flow == was,
+                all == texts_of(fields@),
+                all.len() == fields@.len(),
+                under_names == columns_named(all),
+                said == all.map_values(|f: Text| says_latest(f)),
+                forall|k: int| 0 <= k < fields@.len() ==> (#[trigger] fields@[k])@.len() > 0,
+                !s.cols.made.contains(column_of("@timestamp"@)),
+                !s.cols.lists.contains(column_of("@timestamp"@)),
+                forall|k: int|
+                    0 <= k < i ==> flow::folds::says_of(
+                        names,
+                        s,
+                        (#[trigger] aggs@[k]).formal(),
+                        under_names[k],
+                        said[k],
+                    ),
+            decreases fields@.len() - i,
+        ))]
+        while i < fields.len() {
+            proof_with! { Ghost(s) }
+            let aggregate = self.latest_aggregate(fields[i].as_str(), &flow.cols, call.at);
+            proof! {
+                assert(all[i as int] == fields@[i as int]@);
+            }
+            aggs.push(aggregate);
+            i += 1;
         }
         let why = self.open_value("empty_aggregate");
         let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
-        let aggs = vec![aggregate];
         proof_decl! {
             let ghost listed = aggs@.map_values(|one: Aggregate| crate::form::Value::formal(one));
             let ghost on = empty.formal();
@@ -333,22 +384,45 @@ impl Lowerer<'_> {
         proof! {
             assert(Keys::<(String, Term)>::None.of() =~= Seq::empty());
             assert(crate::made::each_pair(Seq::<(String, Term)>::empty())->List_0 =~= Seq::empty());
-            assert(listed =~= seq![counted]);
-            lemma_group_node(node, under, counted, on);
+            lemma_list_node(node, under, listed, on);
         }
         flow.plan = placed::plan(&self.s, group, at);
         self.closes(&flow.cols);
         let mut cols = grouped_columns();
-        cols.set(name.as_str(), false);
-        proof_decl! { let ghost name_of = name@; }
+        proof_decl! { let ghost to = typed(all, worths); }
+        proof! { assert(to.take(0) =~= Seq::empty()); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= fields@.len(),
+                all == texts_of(fields@),
+                all.len() == fields@.len(),
+                worths == all.map_values(|f: Text| Worth::Latest(f)),
+                to == typed(all, worths),
+                cols.layout() == sets_in(gathered(), to.take(i as int)),
+                cols.kept().0 == Set::<Text>::empty(),
+                cols.kept().1.len() == 0,
+                cols.layout().elements == Map::<Text, Text>::empty(),
+            decreases fields@.len() - i,
+        ))]
+        while i < fields.len() {
+            cols.set(fields[i].as_str(), false);
+            proof! {
+                assert(to.take(i + 1).drop_last() =~= to.take(i as int));
+                assert(all[i as int] == fields@[i as int]@);
+                assert(to.take(i + 1).last() == (all[i as int], false));
+                reveal_with_fuel(sets_in, 2);
+                assert(cols.kept().0 =~= Set::<Text>::empty());
+                assert(cols.layout().elements =~= Map::<Text, Text>::empty());
+            }
+            i += 1;
+        }
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
+            assert(to.take(fields@.len() as int) =~= to);
             let reading = select_last_read(args_of(*call), call.stray)->Some_0;
-            assert(reading.columns =~= seq![(name_of, false)]);
-            let columns = seq![column];
-            let each_said = seq![said];
-            let of_all = seq![counted];
+            assert(reading.columns =~= to);
             reveal_strlit("cql:");
             reveal_strlit("empty_aggregate");
             reveal_strlit("cql:empty_aggregate");
@@ -370,30 +444,29 @@ impl Lowerer<'_> {
                 names,
                 s,
                 was.said@,
-                of_all,
+                listed,
                 on,
                 a_row_of_none(),
-                columns,
-                each_said,
+                under_names,
+                said,
             );
             let t = flow.shape(query);
-            assert(t.cols == set_in(gathered(), name_of, false));
+            assert(t.cols == sets_in(gathered(), to));
             assert(flow.cols.kept().1 =~= Seq::empty());
             assert(flow.cols.kept().0 =~= Set::empty());
             assert forall|g: Ground, row: Record| #[trigger] (t.also)(g, row) by {
-                assert(flow.cols.kept().0.contains(name_of) == false);
+                assert(flow.cols.kept().0 =~= Set::<Text>::empty());
             }
             let behind = flow::behind(was.said@, alone(reading));
-            lemma_latest_flows(node, names, s, was.said@, t, reading, name_of);
+            lemma_latest_flows(node, names, s, was.said@, t, reading, all, worths);
             lemma_as_flows(flow.plan.formal(), node, names, t, behind);
             flow.said@ = behind;
             lemma_behind_closed(was.said@, alone(reading));
             assert(flow.told(query, names));
-            assert(staged(*flow));
-            assert(flow.cols.layout() == sets_in(gathered(), reading.columns)) by {
-                assert(reading.columns.drop_last() =~= Seq::empty());
-                reveal_with_fuel(sets_in, 2);
+            assert(flow::ways::columns(flow.cols.kept().1) =~= Seq::<Text>::empty()) by {
+                reveal_with_fuel(Seq::filter, 2);
             }
+            assert(staged(*flow));
         }
         true
     }

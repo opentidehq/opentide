@@ -560,7 +560,7 @@ fn latest_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
             "fields"@,
         ) == Some(texts_of(fields@)) && only(args_of(*call), call.stray, seq!["fields"@]),
 )]
-fn latest_fields(call: &Call) -> Option<Vec<String>> {
+pub(super) fn latest_fields(call: &Call) -> Option<Vec<String>> {
     let parameters = ["fields"];
     if call.stray || !each_once(call, &parameters) {
         return None;
@@ -590,24 +590,51 @@ fn latest_fields(call: &Call) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// The field of a call of `selectLast()` that names one field and nothing else.
+/// Whether no name stands twice.
+#[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some(field) ==> field@.len() > 0 && fields_in(args_of(*call), "fields"@) == Some(
-            seq![field@],
-        ) && only(args_of(*call), call.stray, seq!["fields"@]),
+        r ==> texts_of(names@).no_duplicates(),
 )]
-pub(super) fn latest_asked(call: &Call) -> Option<String> {
-    let mut names = latest_fields(call)?;
-    if names.len() != 1 {
-        return None;
+pub(super) fn each_once_named(names: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int, l: int|
+                0 <= k < i && k < l < names@.len() ==> (#[trigger] names@[k])@ != (#[trigger] names@[l])@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        let mut j = i + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < names@.len(),
+                i < j <= names@.len(),
+                forall|l: int| i < l < j ==> names@[i as int]@ != (#[trigger] names@[l])@,
+            decreases names@.len() - j,
+        ))]
+        while j < names.len() {
+            if names[i].as_str() == names[j].as_str() {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
     }
-    proof_decl! { let ghost all = texts_of(names@); }
-    let field = names.pop()?;
     proof! {
-        assert(all =~= seq![field@]);
+        assert forall|k: int, l: int|
+            0 <= k < texts_of(names@).len() && 0 <= l < texts_of(names@).len() && k != l implies texts_of(
+            names@,
+        )[k] != texts_of(names@)[l] by {
+            if k < l {
+                assert(names@[k]@ != names@[l]@);
+            } else {
+                assert(names@[l]@ != names@[k]@);
+            }
+        }
     }
-    Some(field)
+    true
 }
 
 /// Whether a column of the list has this name.
@@ -1853,7 +1880,7 @@ proof fn lemma_counted_list_node(
 }
 
 /// The node of a `group` of all rows with the aggregates of a list.
-proof fn lemma_list_node(
+pub(super) proof fn lemma_list_node(
     node: formal::Json,
     under: formal::Json,
     aggs: Seq<formal::Json>,
