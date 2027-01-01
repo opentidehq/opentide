@@ -45,6 +45,7 @@ mod join;
 mod json;
 mod keyed_all;
 mod keyed_test;
+mod kv_build;
 mod matched;
 mod matches;
 #[cfg(verus_keep_ghost)]
