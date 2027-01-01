@@ -85,6 +85,13 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
         (i, false)
     }
 
+    /// Whether no name has a value.
+    // unproved(no-promise): `beside_tables` asks it whether the search has named stages
+    #[verus_spec]
+    pub(super) fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
     /// The value of a name.
     #[verus_spec(r =>
         ensures

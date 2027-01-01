@@ -1777,15 +1777,17 @@ fn spl_leaves_out_an_option_it_has_no_reading_of() {
     }
 }
 
-/// Splunk keeps a row without `v` after `where NOT v<3`, which the meaning does not say: left out.
+/// `where` of a file takes a `NOT` over an order as `search` does, which drops a row without `v`
+/// (measured on Splunk 10.6.1). A bare word is no comparison, and left out.
 #[test]
-fn spl_leaves_out_a_file_s_rows_that_are_not_in_an_order() {
+fn spl_reads_a_not_over_an_order_of_a_file_s_rows() {
     for (terms, boxed) in [
-        ("NOT v<3", true),
-        ("NOT (k=a OR v>=3)", true),
-        ("k=a NOT (NOT v>3)", true),
+        ("NOT v<3", false),
+        ("NOT (k=a OR v>=3)", false),
+        ("k=a NOT (NOT v>3)", false),
         ("NOT v=3", false),
         ("v<3 NOT k=a", false),
+        ("web1", true),
     ] {
         let lowered = lower("spl", &format!("| inputlookup f.csv where {terms}"));
         let module = lowered.module.write();
@@ -1817,6 +1819,16 @@ fn spl_keeps_an_order_of_many_keys() {
         let module = lowered.module.write();
         assert!(module.len() < 4_000_000, "{command:.20}: {}", module.len());
     }
+}
+
+/// Each `join` writes the names that stand after it: with many of both the module has an end.
+#[test]
+fn spl_keeps_many_joins_before_many_names() {
+    let joins = vec!["join h [search index=web]"; 40].join(" | ");
+    let names: Vec<String> = (0..1_000).map(|i| format!("a{i}")).collect();
+    let query = format!("index=main | {joins} | table {}", names.join(" "));
+    let module = lower("spl", &query).module.write();
+    assert!(module.len() < 8_000_000, "{}", module.len());
 }
 
 /// What Splunk refuses of the commands that bring in other rows is a box, and so is what of a

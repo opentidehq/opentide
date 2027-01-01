@@ -21,7 +21,9 @@
 //! A UUID that any rule of the workspace still holds (a file moved or
 //! renamed, to where deploy does not read it too, #4728) is never retired, nor
 //! is one that the same commits moved to another workspace of the repository
-//! (#5396). A platform that keeps ids retires only the
+//! (#5396). Nor is a rule retired on a tenant while another workspace of the
+//! repository holds it and deploys it to the same backend, or may (#5410,
+//! `others`). A platform that keeps ids retires only the
 //! tenants and ids its shard records, and forgets them once retired; the
 //! others (Sentinel, Microsoft Defender, Splunk, Elastic, HarfangLab) retire from the deleted
 //! file alone, on the tenants its blocks reached, as the same blocks would
@@ -46,6 +48,7 @@ use opentide_workspace::{FileSystem, Index, Workspace};
 use super::deploy_state;
 use crate::env::Env;
 
+pub(super) mod others;
 mod strays;
 
 /// The reason a Carbon Black Cloud row carries: its connector retires a
@@ -462,6 +465,8 @@ pub fn find(search: &Search<'_>) -> Found {
         }
         retire_orphan(search, (&enabled, change), orphan, &mut found);
     }
+    // Before the run says or sends what it retires.
+    others::keep_held(search, &mut found);
     if !search.prune && !found.retirements.is_empty() {
         warn_retirable(&mut found);
         found.retirable = std::mem::take(&mut found.retirements);

@@ -76,7 +76,6 @@ use super::together::all_inputs;
 use super::uncounted::{lemma_counts_gone, names_bare};
 use super::whole::{Made, Whole, is_made, is_plan_of, lemma_whole_groups, of_count, says_values};
 use super::windowed::starts_some;
-use super::zero::zeros_listed;
 use crate::form::{Aggregate, Term};
 use crate::made::says_plan;
 use crate::told::{kept, rows::within};
@@ -1014,12 +1013,7 @@ pub(super) open spec fn is_asked_apart<'a, 's, 'p>(
     &&& lowers_window(ctx.query)
     &&& timed_unsplit(made.first)
     &&& is_new(before)
-    &&& !says_values(
-        of.l,
-        ctx.query,
-    )
-    // Left out: an entity's type in `match` (opentide#6023).
-    &&& zeros_listed(made.last, ctx.query)
+    &&& !says_values(of.l, ctx.query)
     // The world.
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
