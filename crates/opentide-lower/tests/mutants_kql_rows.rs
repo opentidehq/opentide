@@ -119,13 +119,14 @@ fn a_list_is_not_a_set() {
     assert!(set.contains(r#""agg":"set""#), "{set}");
 }
 
+/// Inside an expression Kusto gives an `arg_max` as an array of what it picks, and `+ 1` of that is
+/// null: neither is a value of the row.
 #[test]
-fn the_value_at_an_extreme_inside_an_expression_is_lowered() {
-    let made = module("T | summarize x = tostring(arg_max(a, b))");
-    assert!(
-        made.contains(r#""agg":"first","of":{"field":"b""#),
-        "{made}"
-    );
+fn a_row_that_is_picked_inside_an_expression_is_a_box() {
+    for name in ["arg_max", "arg_min"] {
+        let query = format!("T | summarize x = tostring({name}(a, b))");
+        assert!(boxed(&query, name), "{query}");
+    }
 }
 
 /// What gives several columns: a form without what it needs is a box, and a condition is not lost.
