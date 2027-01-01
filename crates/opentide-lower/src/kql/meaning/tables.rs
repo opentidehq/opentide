@@ -489,7 +489,8 @@ pub(in crate::kql) open spec fn called_table(q: Asked, e: Expr) -> Tabled
                         given: q.given,
                         ..tabled(
                             Asked {
-                                given: super::bound_call(q, c, f.takes@.len(), 0),
+                                // A pipeline begins at no row, so neither do its arguments.
+                                given: super::bound_call(outside(q), c, f.takes@.len(), 0),
                                 ..outside(q)
                             },
                             t,
@@ -728,7 +729,10 @@ pub(in crate::kql) open spec fn range_count(from: Value, to: Value, step: Value)
     // (to - from) / step, as a fraction p / r.
     let p = (nt * df - nf * dt) * ds;
     let r = dt * df * ns;
-    if r == 0 {
+    // Of a null bound or step, Kusto gives no row.
+    if from is Missing || to is Missing || step is Missing {
+        0
+    } else if r == 0 {
         0
     } else if r > 0 && p >= 0 {
         (p / r + 1) as nat
@@ -916,7 +920,8 @@ pub(in crate::kql) open spec fn item_expr(it: Item) -> Option<Expr> {
 
 // ------------------------------------------------------------------ print
 /// "`print`": one row, of no table, of its items in turn; an item that nothing
-/// names is `print_0`, `print_1`, … by its place.
+/// names is `print_0`, `print_1`, … by its place. No item reads another, and Kusto
+/// refuses two of one name, as measured.
 pub(in crate::kql) open spec fn printed(q: Asked, s: Source) -> Tabled
     decreases s, 1nat, 0nat,
 {
@@ -929,10 +934,32 @@ pub(in crate::kql) open spec fn printed(q: Asked, s: Source) -> Tabled
                 may: exactly(Ok(seq![Seq::empty()])),
                 given: q.given,
             };
-            prints(q, s, start, items@.len())
+            let made = prints(q, s, start, items@.len());
+            if stands_twice(items@) {
+                refused_table(made)
+            } else {
+                made
+            }
         },
         _ => boxed_table(q, "print"@, Seq::empty()),
     }
+}
+
+/// The name of an item of `print`.
+pub(in crate::kql) open spec fn print_name(items: Seq<Item>, i: int) -> Text {
+    match items[i].gives {
+        Gives::Named(name, _) => name@,
+        _ => "print_"@ + number_text(i as nat),
+    }
+}
+
+/// Whether two items of `print` have one name.
+pub(in crate::kql) open spec fn stands_twice(items: Seq<Item>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < items.len() && #[trigger] print_name(items, i) == #[trigger] print_name(
+            items,
+            j,
+        )
 }
 
 /// The row of `print` with its first `n` items.
@@ -942,14 +969,10 @@ pub(in crate::kql) open spec fn prints(q: Asked, s: Source, start: Tabled, n: na
     match s.is {
         Primary::Print(items) => if 0 < n <= items@.len() {
             let before = prints(q, s, start, (n - 1) as nat);
+            let name = print_name(items@, n - 1);
             match items@[n - 1].gives {
-                Gives::Named(name, Some(e)) => set_item(q, before, e, name@),
-                Gives::Unnamed(e) => set_item(
-                    q,
-                    before,
-                    e,
-                    "print_"@ + number_text((n - 1) as nat),
-                ),
+                Gives::Named(_, Some(e)) => print_item(q, before, e, name),
+                Gives::Unnamed(e) => print_item(q, before, e, name),
                 // Kusto refuses an item without an expression; `(a, b) = f()`
                 // is the function's, whose row a box gives.
                 Gives::Named(_, None) => refused_table(before),
@@ -964,6 +987,44 @@ pub(in crate::kql) open spec fn prints(q: Asked, s: Source, start: Tabled, n: na
         },
         _ => start,
     }
+}
+
+/// One column more, of a value that is asked where no row is.
+pub(in crate::kql) open spec fn print_item(q: Asked, t: Tabled, e: Expr, name: Text) -> Tabled
+    decreases e, 5nat,
+{
+    Tabled {
+        columns: set_column(t.columns, name, type_of(outside(q), e)),
+        may: then(t.may, print_rows(q, t.stored, e, name)),
+        ..t
+    }
+}
+
+/// Each row with that value.
+pub(in crate::kql) open spec fn print_rows(
+    q: Asked,
+    stored: Map<Text, Text>,
+    e: Expr,
+    name: Text,
+) -> spec_fn(Seq<Record>) -> Rows
+    decreases e, 4nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), print_at(q, stored, e, name, rows))
+}
+
+/// Whether `g` is what the row with this number gives.
+pub(in crate::kql) open spec fn print_at(
+    q: Asked,
+    stored: Map<Text, Text>,
+    e: Expr,
+    name: Text,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool
+    decreases e, 3nat,
+{
+    |i: int, g: Fate<Seq<Record>>|
+        exists|v: Fate<Value>| #[trigger]
+            value(outside(q), e)(v) && g == set_row(stored, rows[i], name, v)
 }
 
 // ------------------------------------------------------------------ extend, project

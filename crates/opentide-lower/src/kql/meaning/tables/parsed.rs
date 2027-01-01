@@ -45,7 +45,9 @@
 //!
 //! # Known differences
 //!
-//! - `kind=regex`: what Kusto captures of each row is the box of `parse` here.
+//! - `kind=regex`: what Kusto captures of each row is the box of `parse` here. What it does
+//!   is known, and not stated yet: the first match of one regular expression, which
+//!   `tabular::parse_regex` writes as the query plan of Kusto prints it.
 //! - What Kusto refuses is given rows here: a pattern with no column, two columns or `*`s in
 //!   a row, an empty text behind a column, and `parse-where` with `kind=relaxed`.
 //!

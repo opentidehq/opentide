@@ -12,7 +12,9 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, key, keys, listed, one, texts};
 use vstd::prelude::*;
 
+use super::counted_ends::{by_time, lemma_time_bag};
 use super::counted_rows::{a_text, flat, lemma_flat_bag};
+use super::counted_spreads::{is_spread, lemma_same_spread};
 use super::counted_sums::{
     is_ready, lemma_numbers_bag, lemma_numbers_in, lemma_outer_bag, lemma_ready_items,
     lemma_same_total, lemma_sum_bag,
@@ -520,13 +522,19 @@ proof fn lemma_texts_flat(a: Seq<Value>)
 }
 
 /// Whether an aggregate is one that reads no order of the rows.
-pub open spec fn is_unordered(f: Function) -> bool {
+pub(in crate::spl) open spec fn is_unordered(f: Function) -> bool {
     f is Count || f is Distinct || f is Values || f is Sum || f is Mean || f is Least
-        || f is Greatest
+        || f is Greatest || is_spread(f) || by_time(f)
 }
 
 /// The values and the texts of the rows in another order.
-proof fn lemma_held_bag(s: Searched, cols: Layout, a: Seq<Record>, b: Seq<Record>, of: Of)
+pub(in crate::spl) proof fn lemma_held_bag(
+    s: Searched,
+    cols: Layout,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    of: Of,
+)
     requires
         a.to_multiset() == b.to_multiset(),
     ensures
@@ -611,6 +619,10 @@ pub(in crate::spl) proof fn lemma_gives_bag(
     hide(held_in);
     hide(is_set);
     hide(outer);
+    if by_time(ask.function) {
+        lemma_time_bag(s, cols, a, b, ask.of, ask.function is Latest, v);
+        return;
+    }
     lemma_held_bag(s, cols, a, b, ask.of);
     let (x, y) = (held_in(s, cols, a, ask.of), held_in(s, cols, b, ask.of));
     if ask.function is Values {
@@ -618,6 +630,23 @@ pub(in crate::spl) proof fn lemma_gives_bag(
         lemma_set_bag(x, y, v);
     } else if ask.function is Least || ask.function is Greatest {
         lemma_outer_bag(x, y, ask.function is Greatest, v);
+    } else if is_spread(ask.function) {
+        lemma_numbers_bag(x, y);
+        lemma_same_items(numbers_in(x, false), numbers_in(y, false));
+        lemma_numbers_in(x);
+        match ask.function {
+            Function::Deviation(over) => lemma_same_spread(
+                numbers_in(x, false),
+                numbers_in(y, false),
+                over,
+            ),
+            Function::Variance(over) => lemma_same_spread(
+                numbers_in(x, false),
+                numbers_in(y, false),
+                over,
+            ),
+            _ => {},
+        }
     } else if ask.function is Sum || ask.function is Mean {
         lemma_numbers_bag(x, y);
         lemma_same_items(numbers_in(x, false), numbers_in(y, false));
