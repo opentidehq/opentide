@@ -51,6 +51,10 @@ use crate::told::outcomes::{Comes, comes, worth_any};
 use crate::told::plans::lemma_node;
 use crate::told::{alike, lemma_each, lemma_each_one};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -806,6 +810,7 @@ proof fn lemma_cell_there(
         had_room(k, after),
         cells_of(k, columns, made, rows, Seq::empty()),
         reads_rows(p, columns, rows),
+        super::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
         0 <= r < rows.len(),
@@ -824,12 +829,15 @@ proof fn lemma_cell_there(
     let here = at.part(9).part(r as nat).part(c as nat);
     let of = beside(q, here.row);
     assert(known(row.columns@) =~= of.columns);
-    lemma_given_here(k.given@, q.given, q, here.row);
+    lemma_given_here(k.given@, q.given, q, here.row, k.s.named());
+    super::sourced::lemma_at_hand(k, q);
     assert(asked(k, row, of));
     assert(asks(of, w, here));
     assert forall|j: int| 0 <= j < values.len() implies covered(of, #[trigger] values[j]) by {
         assert(covers_anywhere(q, values[j]));
     }
+    assert(goes_with(unbound(q), k, after));
+    assert(super::frame::ready(of, w, k, after));
     assert(means_term(made[i], of, w, here, values[i]));
     assert(says_term(rows[r]@[c].formal(), read[r][c]));
     lemma_a_cell(q, w, here, values[i], columns[c].1, made[i], rows[r]@[c], read[r][c]);
@@ -865,6 +873,7 @@ proof fn lemma_values_give(
         cells_of(k, columns, made, rows, Seq::empty()),
         rows.len() == values.len() / columns.len(),
         reads_rows(p, columns, rows),
+        super::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
     ensures
@@ -1096,6 +1105,7 @@ proof fn lemma_written_gives(
         cells_of(k, columns, made, rows, Seq::empty()),
         rows.len() == values.len() / columns.len(),
         reads_rows(p, columns, rows),
+        super::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
     ensures
@@ -1188,15 +1198,17 @@ pub(in crate::kql) proof fn lemma_written(
         };
         let out = beside(q, here.row);
         assert(known(row.columns@) =~= out.columns);
-        lemma_given_here(k.given@, q.given, q, here.row);
+        lemma_given_here(k.given@, q.given, q, here.row, k.s.named());
+        super::sourced::lemma_at_hand(k, q);
         assert(asked(k, row, out));
         assert(asks(out, w, here));
         assert forall|j: int| 0 <= j < values.len() implies covered(out, #[trigger] values[j]) by {
             assert(covers_anywhere(q, values[j]));
         }
-        assert(goes_on(k, after));
+        assert(goes_with(unbound(q), k, after));
         lemma_same_cells(after, k, columns, made, rows);
         assert(t.columns =~= known(r.columns@));
+        super::sourced::lemma_knows_on(k, after, q);
         assert(at_work(after, r, q, t));
         if had_room(k, after) {
             reveal(gives);

@@ -2,6 +2,10 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::session::{is_named, refers};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -32,7 +36,7 @@ use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use super::sourced::{lemma_pipeline, walks_tabular};
+use super::sourced::{lemma_hand_kept, lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::spread::lemma_spread;
 #[cfg(verus_keep_ghost)]
@@ -215,9 +219,21 @@ impl Kql<'_> {
         let placed = made.plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
         let plan = self.s.eased(placed);
+        proof_decl! { let ghost named = *self; }
         let r = Table { plan, ..made };
         self.takes_plans();
         proof! {
+            lemma_hand_kept(done, named);
+            assert(self.s.named() == named.s.named() && r.plan == plan);
+            if r.plan != set || named.s.named() != done.s.named() {
+                let name = choose|name: Seq<char>|
+                    !is_named(done.s.named(), name) && name != "main"@ && named.s.named()
+                        == done.s.named().push((name, set.formal())) && #[trigger] refers(
+                        plan.formal(),
+                        name,
+                    );
+                assert(refers(r.plan.formal(), name));
+            }
             if wanted is None {
                 lemma_eased(ordered, was, given, before, done, bare, set, *self, r, *of);
             }

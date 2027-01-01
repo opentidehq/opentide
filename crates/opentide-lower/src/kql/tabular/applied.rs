@@ -402,6 +402,7 @@ impl Kql<'_> {
             proof_decl! { let ghost eased = *self; }
             self.s.again_large(large);
             proof! {
+                crate::kql::sourced::lemma_hand_kept(done, eased);
                 lemma_eased(ordered, clean, before, before, done, bare, set, eased, made, of@[i as int]);
                 reveal(so_far);
                 lemma_one_more(

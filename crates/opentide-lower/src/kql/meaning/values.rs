@@ -1,6 +1,8 @@
 //! Values of KQL: sets of outcomes, the profile's rows, conversions,
 //! comparisons, arithmetic and access into a `dynamic`.
 #[cfg(verus_keep_ghost)]
+use super::super::staged::in_window;
+
 use super::super::tree::Sign;
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
@@ -278,6 +280,7 @@ pub(in crate::kql) open spec fn asks(q: Asked, w: World, at: Scope) -> bool {
     &&& w.env == q.env
     &&& w.module.tokenizers == q.own
     &&& w.run.now == q.now
+    &&& in_window(w.run) == q.events
     &&& at == (Scope {
         row: q.row,
         of: Map::empty(),

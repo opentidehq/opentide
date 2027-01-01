@@ -968,6 +968,8 @@ proof fn lemma_right_walked(
     if now.s.large().len() == k.s.large().len() && now.work < super::MOST_WORK {
         lemma_knows_on(done, now, q);
         assert(had_room(clean, done));
+        assert(super::staged::extends(k.s.named(), now.s.named()));
+        super::frame::lemma_given_always_later(k.given@, t.given, q, k.s.named(), now.s.named());
         if stands(k, from, q, t) {
             lemma_more_named(from.plan.formal(), k.s.named(), now.s.named(), q, t);
         }
@@ -1159,7 +1161,7 @@ pub(in crate::kql) open spec fn is_both(
     &&& exists|names: Seq<(String, String)>, gone: Seq<String>|
         {
             &&& #[trigger] is_abreast(
-                k.names,
+                *k.names,
                 r.plan.formal(),
                 kind,
                 from.plan.formal(),
@@ -1223,7 +1225,7 @@ pub(in crate::kql) proof fn lemma_both_joined(
             let (names, gone) = choose|names: Seq<(String, String)>, gone: Seq<String>|
                 {
                     &&& #[trigger] is_abreast(
-                        now.names,
+                        *now.names,
                         r.plan.formal(),
                         kind,
                         from.plan.formal(),
@@ -1251,7 +1253,7 @@ pub(in crate::kql) proof fn lemma_both_joined(
                 }
                 lemma_abreast(
                     q,
-                    now.names,
+                    *now.names,
                     t,
                     u,
                     pairs,

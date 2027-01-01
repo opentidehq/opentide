@@ -61,6 +61,10 @@ use crate::told::rows::{
 };
 use crate::told::{first_in, gives as term_gives, outcomes};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -752,6 +756,7 @@ proof fn lemma_gives_key(
         walks_term(k, row0, done, row1, e, made),
         super::staged::reads_table(k, row0, q, t),
         had_room(k, done),
+        super::frame::plans_said(done.s.named(), w),
         sees(q, w),
         says_term(made.0.formal(), x),
     ensures
@@ -764,9 +769,10 @@ proof fn lemma_gives_key(
         ) implies value(on_row(q, t, row), e)(term(w, x, here.part(0))) by {
         let mine = on_row(q, t, row);
         lemma_fits(q, t, row);
-        lemma_given_here(k.given@, t.given, q, row);
+        lemma_given_here(k.given@, t.given, q, row, k.s.named());
         assert(asked(k, row0, mine));
         assert(asks(mine, w, here));
+        assert(super::frame::ready(mine, w, k, done));
         assert(means_term(made, mine, w, here, e));
         lemma_one_fate(made, x, e, mine, w, here, 0);
     }
@@ -790,13 +796,13 @@ proof fn lemma_top_goes_on(
         sees(q, w),
         exists|row: Record| #[trigger] fits_row(q, t, row) && covered(on_row(q, t, row), e),
     ensures
-        goes_on(k, done),
+        goes_with(unbound(q), k, done),
         row1 == row0,
 {
     let row = choose|row: Record| #[trigger] fits_row(q, t, row) && covered(on_row(q, t, row), e);
     let one = on_row(q, t, row);
     lemma_fits(q, t, row);
-    lemma_given_here(k.given@, t.given, q, row);
+    lemma_given_here(k.given@, t.given, q, row, k.s.named());
     assert(asked(k, row0, one));
     let here = Scope {
         row,
@@ -849,11 +855,13 @@ proof fn lemma_top_plan(
         is_cut(keyed_by, cut, n),
         has_no_order(cut, to),
         gives(from.plan.formal(), k.s.named(), q, t),
+        super::frame::extends(k.s.named(), done.s.named()),
     ensures
-        gives(to.plan.formal(), k.s.named(), q, taken(in_keys_order(q, t, s), n as int)),
+        gives(to.plan.formal(), done.s.named(), q, taken(in_keys_order(q, t, s), n as int)),
 {
+    super::staged::lemma_more_named(from.plan.formal(), k.s.named(), done.s.named(), q, t);
     reveal(gives);
-    let named = k.s.named();
+    let named = done.s.named();
     let u = taken(in_keys_order(q, t, s), n as int);
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(to.plan.formal(), p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
@@ -863,6 +871,7 @@ proof fn lemma_top_plan(
         p,
         at,
     ) by {
+        super::frame::lemma_fewer_plans(k.s.named(), done.s.named(), w);
         assert forall|x: means_as::Term| #[trigger] says_term(made.0.formal(), x) implies gives_key(
             w,
             x,
@@ -920,12 +929,14 @@ pub(in crate::kql) proof fn lemma_topped(
     ) by {
         if let Does::Top(n, Some(by)) = s.is {
             assert(covers_top(q, t, n, Some(by)));
+            super::sourced::lemma_at_hand(k, q);
             assert(super::staged::reads_table(k, row0, q, t));
             lemma_top_goes_on(k, row0, done, row1, e, made, q, t, w);
             lemma_top_is(q, t, s, n, by);
             let many = written_count(n->0)->0;
             let u = taken(in_keys_order(q, t, s), many);
             assert(after_stage(q, t, s) == u);
+            super::staged::lemma_at_work_on(k, after_it, from, q, t);
             assert(at_work(after_it, to, q, u));
             if had_room(k, after_it) && holds_here(k, from, q, t) {
                 lemma_top_plan(

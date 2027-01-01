@@ -414,6 +414,62 @@ proof fn lemma_moved_by(
     lemma_comes_through(w, x, f, args, at, parts, more);
 }
 
+/// One outcome of `add` of a time and such a product is one of `datetime_add`'s.
+proof fn lemma_added_out(
+    env: Env,
+    time: Comes,
+    by: Comes,
+    period: Text,
+    size: int,
+    out: Fate<Value>,
+)
+    requires
+        of_each(seq![time, times(size, by)], called(env, means::Function::Add, false))(out),
+        forall|f: Fate<Value>| #[trigger]
+            by(f) ==> (f matches Ok(k) && (whole(k) matches Some(n) ==> fits(n * size))),
+        period_size(period) == Some(size) || period_size(period) is None && period_months(
+            period,
+        ) is None,
+    ensures
+        added(by, time, period)(out),
+{
+    let f = means::Function::Add;
+    let parts = seq![time, times(size, by)];
+    let more = added(by, time, period);
+    let module = called(env, f, false);
+    let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+        drawn(parts, fates) && out == match in_order(fates) {
+            Ok(values) => module(values),
+            Err(stop) => Err(stop),
+        };
+    assert(parts[0](fates[0]) && parts[1](fates[1]));
+    lemma_two(fates);
+    assert(time(fates[0]));
+    let product_said = times(size, by);
+    assert(product_said(fates[1]));
+    let k = choose|k: Fate<Value>| #[trigger]
+        by(k) && match k {
+            Ok(k) => match whole(k) {
+                Some(n) => fates[1] == Ok::<Value, Stop>(Value::Duration(n * size)),
+                None => fates[1] is Ok,
+            },
+            Err(stop) => fates[1] == Err::<Value, Stop>(stop),
+        };
+    assert(by(k));
+    let kv = k->Ok_0;
+    if let Some(n) = whole(kv) {
+        let make = |t: int| moved(period, n, t);
+        let after = of_time(time, make);
+        if let Ok(v) = fates[0] {
+            lemma_add_time(env, v, n, size, period);
+            assert(after(out));
+        } else {
+            assert(after(out));
+        }
+    }
+    assert(by(k));
+}
+
 /// `add` of a time and a length times a number is what `datetime_add` makes.
 proof fn lemma_added(
     w: World,
@@ -443,38 +499,7 @@ proof fn lemma_added(
     let more = added(by, time, period);
     assert forall|out: Fate<Value>| #[trigger]
         of_each(parts, called(w.env, f, false))(out) implies more(out) by {
-        let module = called(w.env, f, false);
-        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
-            drawn(parts, fates) && out == match in_order(fates) {
-                Ok(values) => module(values),
-                Err(stop) => Err(stop),
-            };
-        assert(parts[0](fates[0]) && parts[1](fates[1]));
-        lemma_two(fates);
-        assert(time(fates[0]));
-        let product_said = times(size, by);
-        assert(product_said(fates[1]));
-        let k = choose|k: Fate<Value>| #[trigger]
-            by(k) && match k {
-                Ok(k) => match whole(k) {
-                    Some(n) => fates[1] == Ok::<Value, Stop>(Value::Duration(n * size)),
-                    None => fates[1] is Ok,
-                },
-                Err(stop) => fates[1] == Err::<Value, Stop>(stop),
-            };
-        assert(by(k));
-        let kv = k->Ok_0;
-        if let Some(n) = whole(kv) {
-            let make = |t: int| moved(period, n, t);
-            let after = of_time(time, make);
-            if let Ok(v) = fates[0] {
-                lemma_add_time(w.env, v, n, size, period);
-                assert(after(out));
-            } else {
-                assert(after(out));
-            }
-        }
-        assert(by(k));
+        lemma_added_out(w.env, time, by, period, size, out);
     }
     let args = seq![of, product];
     assert forall|i: int| 0 <= i < args.len() implies worth_any(
