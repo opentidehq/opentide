@@ -1177,6 +1177,16 @@ pub(in crate::kql) open spec fn short(may: Comes) -> bool {
         may(f) ==> (f matches Ok(v) ==> one(v) is Str && meant(v).len() <= i32::MAX)
 }
 
+/// A whole number is itself.
+proof fn lemma_whole(n: int)
+    requires
+        0 <= n <= i64::MAX,
+    ensures
+        whole(Value::Int(n)) == Some(n),
+{
+    assert(n % 1 == 0 && n / 1 == n);
+}
+
 /// `places` is the count that the call is given, `count` the one that was written.
 proof fn lemma_cut(
     w: World,
@@ -1236,9 +1246,8 @@ proof fn lemma_cut(
             assert(of_one[0] == one(v));
             assert(of_one[1] == Value::Int(n) && of_one[2] == Value::Int(places));
             let text = meant(v);
-            assert(whole(Value::Int(n)) == Some(n));
-            assert(places % 1 == 0 && places / 1 == places);
-            assert(whole(Value::Int(places)) == Some(places));
+            lemma_whole(n);
+            lemma_whole(places);
             assert(group_text(as_text(one(v))) == text);
             lemma_between(text, n, n + places);
             assert(between(text, TextUnit::Char, n, n + places) =~= cut_text(text, n, count));

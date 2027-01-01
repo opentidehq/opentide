@@ -20,8 +20,9 @@ use vstd::prelude::*;
 use super::chained_proof::{lemma_order_all, lemma_some_order};
 use super::columns::carries;
 use super::columns_proof::{
-    apart, flat, flat_row, is_remade, lemma_flat_reads, lemma_over_flat, lemma_sort_own,
-    lemma_stored_kinds, no_other, remade_tuple, remakes, texts_in, tidy, tidy_row,
+    apart, flat, flat_row, is_remade, lemma_flat_reads, lemma_mark_begins, lemma_over_flat,
+    lemma_sort_own, lemma_stored_kinds, no_other, remade_tuple, remakes, texts_in, tidy, tidy_row,
+    unmarked,
 };
 use super::evaluated_proof::{lemma_gives_more, lemma_map_names, lemma_stays, plain};
 use super::expr::Lower;
@@ -672,6 +673,21 @@ proof fn lemma_row_keyed(
         row,
     )[k] by {
         assert(set[k].0 == names[k]);
+    }
+    assert(unmarked(out)) by {
+        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+            out,
+            c,
+        ) is Missing by {
+            lemma_mark_begins(c);
+            reveal_strlit("$sort.");
+            assert(!sort_column(c)) by {
+                if sort_column(c) {
+                    assert(c.subrange(0, "$sort."@.len() as int) == "$sort."@);
+                    assert(c[1] == "$sort."@[1]);
+                }
+            }
+        }
     }
     assert(no_other(cols, out)) by {
         assert forall|name: Text|

@@ -1,11 +1,10 @@
-//! `FROM`, `ROW`, `TS`, the subqueries of `FROM` and `FORK`.
+//! `FROM`, `ROW`, `TS` and the subqueries of `FROM`.
 //!
 //! Verus: pending #5242
 //!
 //! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
 //! `stages::from_command` and `stages::row_command`: see `sources_proof`.
 //! So is a `FROM` with subqueries whose parts know the columns alike: see `several_proof`.
-//! `FORK` is not.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Does, Field, Pipeline, Source, Step};
@@ -45,7 +44,7 @@ use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, closed};
 #[cfg(verus_keep_ghost)]
-use super::steps::{Been, leads_by, starts};
+use super::steps::{Been, leads_by, source_start, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -157,6 +156,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
                 &&& final(self).s == old(self).s
+                &&& final(self).names == old(self).names
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut
                 &&& final(self).env.series == of.is_series
@@ -356,7 +356,7 @@ impl Lower<'_> {
             r == old(self).env,
             *final(self) == (Lower { env: final(self).env, ..*old(self) }),
     )]
-    fn env_taken(&mut self) -> Env {
+    pub(super) fn env_taken(&mut self) -> Env {
         let none = Env {
             columns: Columns(Vec::new()),
             open: false,
@@ -496,7 +496,7 @@ impl Lower<'_> {
                 assert(begun.turns() =~= Seq::empty());
                 assert(starts(first, begun, *sub));
                 let been = choose|been: Seq<Been<'_>>| #[trigger] leads_by(
-                    first, None, *sub, been, sub.steps@.len(), *self, pipe, r.formal(),
+                    first, source_start(first, None, *sub), sub.steps@, been, sub.steps@.len(), *self, pipe, r.formal(),
                 );
                 let run = Run { first, been, now: *self, pipe, r: r.formal() };
                 assert(ran(run, *sub));
@@ -527,6 +527,7 @@ impl Lower<'_> {
                 &&& final(self).text@ == old(self).text@
                 &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {
                     &&& final(self).s == old(self).s
+                    &&& final(self).names == old(self).names
                     &&& final(self).carried == old(self).carried
                     &&& final(self).last_cut == old(self).last_cut
                     &&& final(self).env.series == of.is_series
@@ -597,32 +598,5 @@ impl Lower<'_> {
                 self.unread(step.at, Vec::new())
             }
         }
-    }
-}
-
-impl Lower<'_> {
-    // unproved(pending #5242)
-    pub(super) fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
-        self.carried.clear();
-        pipe.order.clear();
-        pipe.most = None;
-        self.named += 1;
-        let shared = self.s.plan(&format!("fork::{}", self.named), plan, true);
-        let env = self.env.clone();
-        let mut branches = Vec::new();
-        for (n, branch) in of.iter().enumerate() {
-            self.env = env.clone();
-            self.carried.clear();
-            let made = self.pipeline(branch, Some(shared.again()), &mut Pipe::default());
-            let tag = Term::text(&format!("fork{}", n + 1));
-            let made = made.map(vec![("_fork".to_owned(), tag)]);
-            let mut after = std::mem::take(&mut self.env);
-            after
-                .columns
-                .insert("_fork".to_owned(), Column::made("_fork", Ty::Text, true));
-            branches.push((made, after));
-        }
-        self.carried.clear();
-        self.united(branches, true)
     }
 }
