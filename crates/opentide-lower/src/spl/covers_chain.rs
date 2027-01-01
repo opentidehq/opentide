@@ -192,7 +192,7 @@ proof fn lemma_rows_hold_none(s: Searched, cols: Layout, rows: Seq<Record>)
 
 /// Nor is there more in the rows than one count can hold.
 #[verifier::spinoff_prover]
-proof fn lemma_count_reached(
+pub(in crate::spl) proof fn lemma_count_reached(
     s: Searched,
     cols: Layout,
     by: Seq<Text>,

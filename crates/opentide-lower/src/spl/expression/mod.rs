@@ -1540,7 +1540,14 @@ fn reads(of: &Expr) -> Vec<Read> {
     found
 }
 
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        match *of {
+            Read::Name(a) => r matches Read::Name(b) && a@ == b@,
+            Read::Field(a) => r matches Read::Field(b) && a@ == b@,
+            Read::Text(a) => r matches Read::Text(b) && a@ == b@,
+        },
+)]
 fn again(of: &Read) -> Read {
     match of {
         Read::Name(name) => Read::Name(name.clone()),
