@@ -491,9 +491,23 @@ proof fn lemma_no_list_is(names: Set<Text>, column: Text)
         !list_columns_of(names).contains(column),
 {
     if list_columns_of(names).contains(column) {
-        let name = choose|name: Text| names.contains(name) && meaning::list_column(name) == column;
+        let name = choose|name: Text|
+            names.contains(name) && #[trigger] meaning::list_column(name) == column;
         assert(meaning::list_column(name).last() == ']');
     }
+}
+
+/// A column of an array is that of one of the arrays.
+proof fn lemma_list_array(cols: Columns, column: Text) -> (array: Text)
+    requires
+        cols.layout().lists.contains(column),
+    ensures
+        cols.lists.of().contains(array),
+        meaning::list_column(array) == column,
+{
+    let names = cols.lists.of();
+    assert(list_columns_of(names).contains(column));
+    choose|name: Text| names.contains(name) && meaning::list_column(name) == column
 }
 
 /// The columns of some arrays with one more, and with one less.
@@ -552,7 +566,7 @@ proof fn lemma_no_field_of_a_list(cols: Columns, name: Text)
     let names = cols.lists.of();
     let c = meaning::column_of(name);
     if list_columns_of(names).contains(c) {
-        let a = choose|a: Text| names.contains(a) && meaning::list_column(a) == c;
+        let a = choose|a: Text| names.contains(a) && #[trigger] meaning::list_column(a) == c;
         columns::lemma_list_columns(name, a);
         columns::lemma_no_number(a);
         lemma_list_columns_of(names, a);
@@ -963,6 +977,7 @@ impl Columns {
     #[verus_spec(
         ensures
             final(self).layout() == flow::columns::list_in(old(self).layout(), name@),
+            final(self).kept().0 == old(self).kept().0.remove(name@ + seq!['[', ']']),
             final(self).kept().1 == old(self).kept().1,
             final(self).kept().2 == old(self).kept().2,
     )]

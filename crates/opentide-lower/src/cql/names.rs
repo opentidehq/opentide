@@ -334,7 +334,7 @@ proof fn lemma_pushed(was: Seq<Seq<char>>, one: Seq<char>)
         was.push(one).to_set() == was.to_set().insert(one),
 {
     let is = was.push(one);
-    assert forall|x: Seq<char>|
+    assert forall|x: Seq<char>| #[trigger]
         is.to_set().contains(x) <==> was.to_set().insert(one).contains(x) by {
         if was.contains(x) {
             let i = choose|i: int| 0 <= i < was.len() && was[i] == x;
@@ -445,6 +445,7 @@ pub(super) fn bare(name: &str) -> String {
 #[verus_spec(r =>
     ensures
         column_of(r@) == list_column(name@),
+        r@ == name@ + seq!['[', ']'],
 )]
 pub(super) fn of_no_number(name: &str) -> String {
     let mut out = name.to_owned();
@@ -619,6 +620,81 @@ pub(super) fn index_of(name: &str) -> Option<i64> {
     }
     proof! { assert(digits.take(next - at) =~= digits); }
     Some(value)
+}
+
+/// Whether a name ends in `[`, a number and `]` as an element's is written.
+#[verus_spec(r =>
+    ensures
+        r == meaning::numbered(name@),
+)]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads the two comparisons"
+)]
+pub(super) fn element_written(name: &str) -> bool {
+    let all = chars_of(name);
+    let end = all.len();
+    if end == 0 || all[end - 1] != ']' {
+        return false;
+    }
+    let mut at = end - 1;
+    proof! { assert(name@.take(end - 1) =~= name@.drop_last()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at < end == all@.len(),
+            all@ == name@,
+            last_open(name@) == last_open(name@.take(at as int)),
+        decreases at,
+    ))]
+    while at > 0 && all[at - 1] != '[' {
+        at -= 1;
+        proof! {
+            assert(name@.take(at + 1).drop_last() =~= name@.take(at as int));
+            assert(name@.take(at + 1).last() == name@[at as int]);
+        }
+    }
+    if at == 0 {
+        proof! { assert(name@.take(0).len() == 0); }
+        return false;
+    }
+    proof! {
+        assert(name@.take(at as int).last() == name@[at - 1]);
+        assert(last_open(name@) == at - 1);
+    }
+    proof_decl! { let ghost digits = name@.subrange(at as int, end - 1); }
+    // No digit at all is no number, and a leading zero is no index.
+    if at == end - 1 {
+        return false;
+    }
+    if at + 1 < end - 1 && all[at] == '0' {
+        proof! { assert(digits[0] == '0'); }
+        return false;
+    }
+    let mut next = at;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < at <= next <= end - 1,
+            end == all@.len(),
+            all@ == name@,
+            last_open(name@) == at - 1,
+            digits == name@.subrange(at as int, end - 1),
+            forall|i: int| 0 <= i < next - at ==> '0' <= #[trigger] digits[i] <= '9',
+        decreases end - next,
+    ))]
+    while next < end - 1 {
+        let c = all[next];
+        proof! { assert(digits[next - at] == c); }
+        if c < '0' || c > '9' {
+            proof! {
+                let said = name@.subrange(last_open(name@) + 1, name@.len() - 1);
+                assert(said =~= digits);
+                assert(!('0' <= said[next - at] <= '9'));
+            }
+            return false;
+        }
+        next += 1;
+    }
+    true
 }
 
 /// Whether a text ends with this character.

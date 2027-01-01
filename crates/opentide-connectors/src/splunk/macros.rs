@@ -703,6 +703,9 @@ pub struct MacroDeploy {
     /// record: its read of an unrecorded identity has the outcomes of
     /// splunk-macros 1.2, "Pull-request staging".
     pub staging: bool,
+    /// Why another workspace of the repository has, or may have, the
+    /// identity: a refusal of the unrecorded macro says so.
+    pub holder: Option<String>,
 }
 
 impl MacroDeploy {
@@ -714,6 +717,7 @@ impl MacroDeploy {
             recorded: None,
             create_refusal: None,
             staging: false,
+            holder: None,
         }
     }
 
@@ -728,6 +732,13 @@ impl MacroDeploy {
     #[must_use]
     pub fn with_recorded(mut self, recorded: Option<StateEntry>) -> Self {
         self.recorded = recorded;
+        self
+    }
+
+    /// The same deploy, another workspace's as *holder* says.
+    #[must_use]
+    pub fn with_holder(mut self, holder: Option<String>) -> Self {
+        self.holder = holder;
         self
     }
 
@@ -1320,7 +1331,8 @@ impl Splunk {
             };
             if let Some(held) = held {
                 let staging = deploy.staging.then_some(cx.tenant.label.tenant.as_str());
-                return Err(name_taken(&identity, &held, staging).into());
+                let holder = deploy.holder.as_deref();
+                return Err(name_taken(&identity, &held, staging, holder).into());
             }
             return Self::create(cx, deploy, outcome).await;
         };
@@ -1736,7 +1748,14 @@ fn overwritten(identity: &Identity, why: &str) -> MacroError {
 /// tenant), the message names the tenant and says what to do: the macro may
 /// be one an earlier run of this change created without a record
 /// (splunk-macros 1.2, "A fork, or a run that cannot publish the record").
-fn name_taken(identity: &Identity, held: &HeldMacro, staging: Option<&str>) -> MacroError {
+/// With a *holder*, another workspace of the repository has the macro, or
+/// may: the message says so, and never says to delete it.
+fn name_taken(
+    identity: &Identity,
+    held: &HeldMacro,
+    staging: Option<&str>,
+    holder: Option<&str>,
+) -> MacroError {
     let shipped = if held.removable {
         ""
     } else {
@@ -1747,6 +1766,14 @@ fn name_taken(identity: &Identity, held: &HeldMacro, staging: Option<&str>) -> M
     } else {
         &held.owner
     };
+    if let Some(holder) = holder {
+        let message = format!(
+            "the tenant already holds the macro {identity} (owner {owner}{shipped}) and the state \
+             file does not record it. An inflight record alone does not overwrite it, since \
+             {holder}: nothing is written. Rename the entry in one of the two workspaces"
+        );
+        return MacroError::new(NAME_TAKEN, None, message);
+    }
     let message = match staging {
         Some(tenant) => format!(
             "tenant '{tenant}' already holds the macro {identity} (owner {owner}{shipped}), and \

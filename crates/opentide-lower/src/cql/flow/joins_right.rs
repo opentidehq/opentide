@@ -469,7 +469,7 @@ proof fn lemma_first_of_all(
         }
         let numbers = vstd::set_lib::set_int_range(0, sub.len() as int);
         assert(rows.to_set() =~= numbers) by {
-            assert forall|i: int| rows.to_set().contains(i) == numbers.contains(i) by {
+            assert forall|i: int| rows.to_set().contains(i) == #[trigger] numbers.contains(i) by {
                 assert(rows.contains(i) <==> 0 <= i < sub.len() && crate::told::groups::has_key(
                     keys(sub[i].row),
                     groups[0].values,

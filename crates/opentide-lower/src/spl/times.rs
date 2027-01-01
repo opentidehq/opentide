@@ -72,14 +72,9 @@ use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Depends, OnFail, OnFailure, Repeats, Word as _};
 
-/// The letters of the names that a proof compares.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names that reading a call of a function tells apart.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! call_names {
     () => {
         letters!["call" "args" "lists" "field" "const" "width" "origin" "open" "from"

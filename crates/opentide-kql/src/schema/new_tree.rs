@@ -1021,6 +1021,7 @@ impl<'a> Pass<'a> {
             O::UnionOperator(union) => self.union(union, Some(input), scope),
             O::MvExpandOperator(expand) => self.mv_expand(
                 MvParts {
+                    rewrites: true,
                     options: expand.mv_options(),
                     items: expand.mv_expand_items(),
                     limit: expand.limit(),
@@ -1273,6 +1274,7 @@ impl<'a> Pass<'a> {
     ) -> Schema {
         let mut out = self.mv_expand(
             MvParts {
+                rewrites: false,
                 options: apply.mv_options(),
                 items: apply.mv_expand_items(),
                 limit: apply.limit(),
@@ -2111,6 +2113,25 @@ impl<'a> Pass<'a> {
         out
     }
 
+    /// The names that the lists of `mv-expand` or `mv-apply` have by themselves, and those of
+    /// them that are a name alone: columns of the input, also where the schema does not know
+    /// them.
+    fn listed_names(&self, items: &[ast::MvExpandItem]) -> (HashSet<String>, HashSet<String>) {
+        let (mut written, mut read) = (HashSet::default(), HashSet::default());
+        for item in items.iter().filter_map(ast::MvExpandItem::column_item) {
+            if let Some((names, _)) = assignment(item.syntax()) {
+                let names = names
+                    .iter()
+                    .map(|name| self.text(name.syntax()).to_string());
+                written.extend(names);
+            } else if let Some(ident) = simple_ident(item.syntax()) {
+                written.insert(self.text(&ident).to_string());
+                read.insert(self.text(&ident).to_string());
+            }
+        }
+        (written, read)
+    }
+
     fn mv_expand(
         &mut self,
         parts: MvParts,
@@ -2120,20 +2141,44 @@ impl<'a> Pass<'a> {
     ) -> Schema {
         let op_span = made_by.span;
         let mut out = input.clone();
+        let mut index = None;
         for option in parts.options {
             let name = option.name().map(|t| t.text().to_owned());
             if name.as_deref() == Some("with_itemindex")
                 && let Some(value) = option.value()
             {
-                let column = Column {
-                    made_by: Some(made_by),
-                    ..Column::new(self.text(value.syntax()), Some("long".into()))
-                };
-                self.define(span(value.syntax()), &column);
-                out.set(column);
+                index = Some(value);
             }
         }
-        for item in parts.items {
+        // No two lists have one name, as Kusto names them: the first of a
+        // name keeps it, and a later one takes `x1`, `x2`, …, or, of
+        // `mv-expand`, writes the input's column of the name again.
+        let items: Vec<_> = parts.items.collect();
+        let mut taken: HashSet<String> = input.columns.iter().map(|c| c.name.clone()).collect();
+        let (written, read) = self.listed_names(&items);
+        taken.extend(written);
+        taken.extend(
+            index
+                .as_ref()
+                .map(|value| self.text(value.syntax()).to_string()),
+        );
+        let mut listed = HashSet::default();
+        let mut next: HashMap<String, usize> = HashMap::new();
+        let mut list_name = |name: &str| {
+            if listed.insert(name.to_string())
+                || (parts.rewrites && (input.has(name) || read.contains(name)))
+            {
+                return name.to_string();
+            }
+            let n = next.entry(name.to_string()).or_insert(1);
+            while taken.contains(&format!("{name}{n}")) {
+                *n += 1;
+            }
+            let free = format!("{name}{n}");
+            taken.insert(free.clone());
+            free
+        };
+        for item in items {
             let to_type = item.r#type().map_or_else(
                 || "dynamic".into(),
                 |t| self.text(t.syntax()).trim().to_string(),
@@ -2148,7 +2193,7 @@ impl<'a> Pass<'a> {
                 for name in names {
                     let column = Column {
                         made_by: Some(made_by),
-                        ..Column::new(self.text(name.syntax()), Some(to_type.clone()))
+                        ..Column::new(list_name(self.text(name.syntax())), Some(to_type.clone()))
                     };
                     self.define(span(name.syntax()), &column);
                     out.set(column);
@@ -2157,15 +2202,34 @@ impl<'a> Pass<'a> {
                 self.expression(first.syntax(), Ctx::One(&input), scope, op_span, None);
                 match simple_ident(first.syntax()) {
                     Some(ident) => {
-                        let name = self.text(&ident);
-                        if let Some(column) = Arc::make_mut(&mut out.columns).get_mut(name) {
+                        let name = list_name(self.text(&ident));
+                        if let Some(column) = Arc::make_mut(&mut out.columns).get_mut(&name) {
                             column.type_name = Some(to_type.clone());
                             column.made_by = Some(made_by);
+                        } else {
+                            // Not one that the schema knows, but the stage has it now.
+                            out.set(Column {
+                                made_by: Some(made_by),
+                                ..Column::new(name, Some(to_type.clone()))
+                            });
                         }
                     }
                     None => out.make_open(),
                 }
             }
+        }
+        if let Some(value) = index {
+            // After the lists, and under another name than theirs and the
+            // input's: `k1` where `k` is taken, as Kusto names it.
+            let mut column = Column {
+                made_by: Some(made_by),
+                ..Column::new(self.text(value.syntax()), Some("long".into()))
+            };
+            out.push_all_unique([column.clone()]);
+            if let Some(added) = out.columns.last() {
+                column.name.clone_from(&added.name);
+            }
+            self.define(span(value.syntax()), &column);
         }
         if let Some(limit) = parts.limit {
             self.expression(limit.syntax(), Ctx::One(&input), scope, op_span, None);
@@ -2559,6 +2623,8 @@ impl Pass<'_> {
 
 /// What `mv-expand` and `mv-apply` share: the options, the items and the limit.
 struct MvParts {
+    /// Whether a later list of a column's name writes that column: `mv-expand`.
+    rewrites: bool,
     options: AstChildren<ast::MvOption>,
     items: AstChildren<ast::MvExpandItem>,
     limit: Option<ast::Expr>,

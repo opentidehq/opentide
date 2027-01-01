@@ -204,6 +204,9 @@ pub enum Function {
     IsEmpty,
     /// `isblank(x)`.
     IsBlank,
+    /// Whether a value is a text, `NaN` too. No query writes it: a hunt asks it where no page
+    /// says what comes of a text.
+    IsText,
     /// `net_ip(x)`.
     IsIp,
     /// `net_ipv4(x)`.
@@ -926,7 +929,7 @@ fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32, cx: &mut Cx) -> Optio
 }
 
 // unproved(library): it reads a `rowan` tree or the catalogue
-fn field_says(of: &ast::Field, at: ByteSpan, levels: u32, cx: &Cx) -> Says {
+fn field_says(of: &ast::Field, at: ByteSpan, levels: u32, cx: &mut Cx) -> Says {
     field_name(of).map_or(Says::Refused, |name| cx.name(name, at, levels))
 }
 

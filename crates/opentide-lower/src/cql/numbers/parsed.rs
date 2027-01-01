@@ -66,12 +66,6 @@ use super::digit_texts::{
     among, is_digit, lemma_read_digits, lemma_without_noughts, of_digits, shortest,
 };
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A text without some characters at its start; nothing for what is no text.
@@ -139,6 +133,17 @@ proof fn lemma_digit_text(t: Text)
     }
 }
 
+/// A value read as a whole number that 64 bits hold is cast to that number.
+proof fn lemma_cast_whole(v: Value, d: int)
+    requires
+        v is Str,
+        number::number(v) == Some(Value::Int(d)),
+        fits(d),
+    ensures
+        number::cast(v, Kind::Int, None, Fraction::Cut) == Value::Int(d),
+{
+}
+
 /// The number that digits are cast to writes the same digits, but for the noughts
 /// at the start, exactly where 64 bits hold what they write.
 proof fn lemma_written_again(t: Text)
@@ -163,8 +168,7 @@ proof fn lemma_written_again(t: Text)
     let d = digits_value(t);
     let zeros = among("0"@);
     if fits(d as int) {
-        assert(number::number(v) == Some(Value::Int(d as int)));
-        assert(n == Value::Int(d as int));
+        lemma_cast_whole(v, d as int);
         assert(m == Value::Str(decimal(d)));
         lemma_decimal(d);
         assert forall|i: int| 0 <= i < decimal(d).len() implies is_digit(

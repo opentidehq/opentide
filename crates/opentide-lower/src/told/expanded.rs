@@ -38,16 +38,15 @@ use super::*;
 verus! {
 
 /// What an `expand` node is told: the list columns with the names of their elements, the column
-/// of an element's place, what a row with every column missing and one with an empty list do,
-/// and what a map gives.
+/// of an element's place, what a row that gives no element does, and what a map gives.
 pub ghost struct Opening {
     /// The list columns, and the names of their elements.
     pub columns: Seq<(Text, Text)>,
     /// The column of an element's place.
     pub index: Option<Text>,
-    /// What it does when every column is missing.
+    /// What it does when no column gives an element and one is missing.
     pub missing: DropKeep,
-    /// What an empty list does.
+    /// What it does when no column gives an element and none is missing.
     pub empty: DropKeep,
     /// What a map gives.
     pub maps: Maps,
@@ -80,15 +79,15 @@ pub open spec fn lists_of(t: Tuple, o: Opening) -> Seq<Seq<Value>> {
     o.columns.map_values(|c: (Text, Text)| elements(cell(t, c.0), o.maps))
 }
 
-/// Whether every list column of a row is missing.
-pub open spec fn all_missing(t: Tuple, o: Opening) -> bool {
-    forall|c: int| 0 <= c < o.columns.len() ==> (#[trigger] cell(t, o.columns[c].0)) is Missing
+/// Whether a list column of a row is missing.
+pub open spec fn some_missing(t: Tuple, o: Opening) -> bool {
+    exists|c: int| 0 <= c < o.columns.len() && (#[trigger] cell(t, o.columns[c].0)) is Missing
 }
 
-/// Whether a row with no element at all stays, as one row: "what it does when every column is
-/// missing", or "what an empty list does".
+/// Whether a row with no element at all stays, as one row: as `missing` says where a column is
+/// missing, as `empty` says where none is.
 pub open spec fn stays(t: Tuple, o: Opening) -> bool {
-    if all_missing(t, o) {
+    if some_missing(t, o) {
         o.missing is Keep
     } else {
         o.empty is Keep
@@ -166,21 +165,16 @@ pub proof fn lemma_expanded_is(t: Tuple, o: Opening)
         t,
         o.columns[c].0,
     ) by {}
-    let all = forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Missing;
-    assert(all == all_missing(t, o)) by {
-        if all_missing(t, o) {
-            assert forall|i: int| 0 <= i < values.len() implies (
-            #[trigger] values[i]) is Missing by {
-                assert(values[i] == cell(t, o.columns[i].0));
-            }
+    let some = exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing;
+    assert(some == some_missing(t, o)) by {
+        if some_missing(t, o) {
+            let c = choose|c: int|
+                0 <= c < o.columns.len() && (#[trigger] cell(t, o.columns[c].0)) is Missing;
+            assert(values[c] is Missing);
         }
-        if all {
-            assert forall|c: int| 0 <= c < o.columns.len() implies (#[trigger] cell(
-                t,
-                o.columns[c].0,
-            )) is Missing by {
-                assert(values[c] is Missing);
-            }
+        if some {
+            let i = choose|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing;
+            assert(cell(t, o.columns[i].0) is Missing);
         }
     }
     let lists = values.map_values(
@@ -319,6 +313,7 @@ proof fn lemma_last_place(set: Record, k: int)
 pub proof fn lemma_row_is(t: Tuple, o: Opening, i: int)
     ensures
         forall|name: Text|
+            #![trigger value_at( t.row, name, )]
             (forall|c: int| 0 <= c < o.columns.len() ==> (#[trigger] o.columns[c].1) != name)
                 && o.index != Some(name) ==> value_at(row_at(t, o, i).row, name) == value_at(
                 t.row,
@@ -341,6 +336,7 @@ pub proof fn lemma_row_is(t: Tuple, o: Opening, i: int)
     let set = set_at(t, o, i);
     let row = over(t.row, set);
     assert forall|name: Text|
+        #![trigger value_at(t.row, name)]
         (forall|c: int| 0 <= c < o.columns.len() ==> (#[trigger] o.columns[c].1) != name) && o.index
             != Some(name) implies value_at(row_at(t, o, i).row, name) == value_at(t.row, name) by {
         assert forall|c: int| 0 <= c < set.len() implies (#[trigger] set[c]).0 != name by {
@@ -507,7 +503,7 @@ pub open spec fn placed_at(rows: Table, o: Opening, j: int, i: int) -> bool {
 
 /// Whether the row of the node at place `k` is the row at some place of some input row.
 pub open spec fn from_one(rows: Table, o: Opening, k: int) -> bool {
-    exists|j: int, i: int|
+    exists|j: int, i: int| #[trigger]
         comes_from(rows, o, rows.len() as int, k, j, i) && spread(rows, o)[k] == row_at(
             rows[j],
             o,
@@ -646,7 +642,7 @@ pub proof fn lemma_expand_stops(w: World, p: means::Plan, at: Scope, stop: Stop)
 }
 
 /// What the example below is told: the column `list` spread as `elem`, the place in `place`; a row
-/// with every column missing goes, a row with an empty list stays, a map is one element.
+/// with its column missing goes, a row with an empty list stays, a map is one element.
 pub open spec fn example_opening(list: Text, elem: Text, place: Text) -> Opening {
     Opening {
         columns: seq![(list, elem)],
@@ -755,8 +751,8 @@ proof fn lemma_example_expand(
     lemma_count(a, o);
     lemma_count(b, o);
     lemma_count(c, o);
-    assert(all_missing(b, o));
-    assert(!all_missing(c, o));
+    assert(cell(b, o.columns[0].0) is Missing);
+    assert(!some_missing(c, o));
     assert(count(a, o) == 2 && count(b, o) == 0 && count(c, o) == 1);
     lemma_spread_at(rows, o);
     assert(before(rows, o, 0) == 0);
@@ -783,7 +779,7 @@ proof fn lemma_example_expand(
     lemma_spread_whence(rows, o);
     assert forall|k: int| 0 <= k < 3 implies #[trigger] arises_but(rows, o, 3, k, 1) by {
         assert(from_one(rows, o, k));
-        let (j, i) = choose|j: int, i: int|
+        let (j, i) = choose|j: int, i: int| #[trigger]
             comes_from(rows, o, rows.len() as int, k, j, i) && out[k] == row_at(rows[j], o, i);
         assert(comes_from(rows, o, 3, k, j, i) && j != 1);
     }
@@ -847,22 +843,16 @@ pub proof fn lemma_limited_row(t: Tuple, o: Opening, n: nat)
 {
     let b = limited(o, n);
     assert(lists_of(t, b) =~= lists_of(t, o));
-    assert(all_missing(t, b) == all_missing(t, o)) by {
-        if all_missing(t, b) {
-            assert forall|c: int| 0 <= c < o.columns.len() implies (#[trigger] cell(
-                t,
-                o.columns[c].0,
-            )) is Missing by {
-                assert(cell(t, b.columns[c].0) is Missing);
-            }
+    assert(some_missing(t, b) == some_missing(t, o)) by {
+        if some_missing(t, b) {
+            let c = choose|c: int|
+                0 <= c < b.columns.len() && (#[trigger] cell(t, b.columns[c].0)) is Missing;
+            assert(cell(t, o.columns[c].0) is Missing);
         }
-        if all_missing(t, o) {
-            assert forall|c: int| 0 <= c < b.columns.len() implies (#[trigger] cell(
-                t,
-                b.columns[c].0,
-            )) is Missing by {
-                assert(cell(t, o.columns[c].0) is Missing);
-            }
+        if some_missing(t, o) {
+            let c = choose|c: int|
+                0 <= c < o.columns.len() && (#[trigger] cell(t, o.columns[c].0)) is Missing;
+            assert(cell(t, b.columns[c].0) is Missing);
         }
     }
     assert forall|i: int| #[trigger] row_at(t, b, i) == row_at(t, o, i) by {

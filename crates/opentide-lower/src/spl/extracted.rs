@@ -119,12 +119,6 @@ use crate::told::plans::{Ground, ground, has_plans};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, worth};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Each group's column writes the whole pattern again: how many characters that may be in all.

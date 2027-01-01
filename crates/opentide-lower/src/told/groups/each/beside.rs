@@ -506,7 +506,8 @@ proof fn lemma_beside_row(
         list.len(),
         |k: int| (list[k].name, said[k]),
     )) by {
-        assert forall|k: int| 0 <= k < list.len() implies by[k].agg.name == list[k].name by {
+        assert forall|k: int| 0 <= k < list.len() implies by[k].agg.name == (
+        #[trigger] list[k]).name by {
             assert(f(k) is Ok);
         }
     }

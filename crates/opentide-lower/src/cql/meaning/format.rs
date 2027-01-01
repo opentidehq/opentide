@@ -11,6 +11,13 @@
 //! so is every other specifier. A call with one such specifier is the vendor's as a
 //! whole: nothing is said of a text of which a part is unknown, also where a value
 //! before that part is missing.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 #[cfg(verus_keep_ghost)]

@@ -458,6 +458,8 @@ proof fn lemma_parted_is(
 {
 }
 
+} // verus!
+
 /// The text that `split` cuts at and the most it gives, where the arguments are
 /// written as it takes them.
 #[verus_spec(r =>
@@ -492,6 +494,8 @@ fn split_written(exact: bool, args: &[Part]) -> Option<(&str, Option<i64>)> {
     };
     Some((between, most))
 }
+
+verus! {
 
 /// The count that a `slice` is given, as the values that follow its place.
 spec fn counted_by(count: Option<i64>) -> Seq<Value> {

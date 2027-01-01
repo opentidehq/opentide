@@ -878,7 +878,8 @@ class Run:
         if "element" in term:
             return scope.elements[term["element"]]
         if "row" in term:
-            return [v for name, value in scope.row.items() if not hidden(name) for v in leaves(value)]
+            columns = [value for name, value in scope.row.items() if not hidden(name) and value is not MISSING]
+            return columns if term["row"] == "columns" else [v for value in columns for v in leaves(value)]
         return self.answer(term, scope)
 
     def call(self, term: dict, scope: Scope) -> Any:
@@ -1412,7 +1413,7 @@ class Run:
         for row, behind in self.plan(node["input"], outer):
             lists = [column(row, name) for name, _ in node["columns"]]
             lists = [[{k: v} for k, v in x.items()] if isinstance(x, dict) and entries else x for x in lists]
-            missing = all(x is MISSING for x in lists)
+            missing = any(x is MISSING for x in lists)
             lists = [[] if x is MISSING else listed(x) for x in lists]
             size = max(map(len, lists))
             if not size and self.option(node["missing" if missing else "empty"]) == "keep":

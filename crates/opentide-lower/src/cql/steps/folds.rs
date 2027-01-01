@@ -688,7 +688,7 @@ impl Lowerer<'_> {
             assert(column@ == column_of(name@));
             match of {
                 Some(of) => {
-                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
+                    let term = choose|term: Term| made == #[trigger] crate::made::nodes::aggregate_json(
                         column@,
                         Agg::Count(term),
                     ) && flow::worth_there(
@@ -1115,6 +1115,15 @@ impl Lowerer<'_> {
                 || self.group_all_step(call, flow, at)
                 || self.group_function_step(call, flow, at))
         {
+            proof! {
+                let s = choose|s: Stage|
+                    aggregate_means(query, layout, *call, depth, s, flow.cols.layout())
+                        && flow.may() == #[trigger] flow::behind(was, s);
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
+        }
+        if call.name.as_str() == "top" && self.top_step(call, flow, at) {
             proof! {
                 let s = choose|s: Stage|
                     aggregate_means(query, layout, *call, depth, s, flow.cols.layout())

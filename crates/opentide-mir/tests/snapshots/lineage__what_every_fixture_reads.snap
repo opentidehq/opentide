@@ -161,6 +161,9 @@ alerts-of-a-rule
 angles
   reads events: no column
   decides events: no column
+any-column-of-the-row
+  reads events: every column, the whole row
+  decides events: no column, the whole row
 any-value-of-the-row
   reads events: every column, the whole row
   decides events: no column, the whole row
@@ -291,6 +294,9 @@ expand
   reads events: every column, the whole row
   decides events: every column, the whole row
 expand-entries
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+expand-missing-beside-empty
   reads events: every column, the whole row
   decides events: every column, the whole row
 expand-parallel

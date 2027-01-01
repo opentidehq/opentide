@@ -391,7 +391,7 @@ pub(in crate::cql) proof fn lemma_holds_all(of: Seq<int>, n: nat, x: int)
     vstd::set_lib::lemma_int_range(0, n as int);
     of.unique_seq_to_set();
     assert(of.to_set().subset_of(numbers)) by {
-        assert forall|y: int| of.to_set().contains(y) implies numbers.contains(y) by {
+        assert forall|y: int| of.to_set().contains(y) implies #[trigger] numbers.contains(y) by {
             let i = choose|i: int| 0 <= i < of.len() && of[i] == y;
         }
     }

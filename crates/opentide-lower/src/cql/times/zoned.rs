@@ -106,12 +106,6 @@ use super::places::{is_day, is_month, placed};
 use super::stamps::holds_stamps;
 use super::zone_of;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What is read of a call of a pattern alone.

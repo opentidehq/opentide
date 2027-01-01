@@ -561,6 +561,16 @@ pub open spec fn keys_filtered(
             }
 }
 
+/// The parameter of `selfJoin()` that names the fields it keeps. It is a function of its own:
+/// an `if` written in `self_join_says` ends up in a trigger there, and Z3 drops such a trigger.
+pub open spec fn kept_by(collect: bool) -> Text {
+    if collect {
+        "collect"@
+    } else {
+        "select"@
+    }
+}
+
 /// `selfJoin()` (functions-selfjoin): `field`, `where` and `prefilter` as for
 /// `selfJoinFilter()`; `postfilter`, false; `limit`, 20000, at least 1, and no more
 /// than "GroupMaxLimit … 1,000,000"; and one of `collect` and `select`, the fields that
@@ -579,14 +589,7 @@ pub open spec fn self_join_says(
 {
     let args = args_of(call);
     let collect = argument(args, "collect"@) is Some;
-    let kept = names_given(
-        args,
-        if collect {
-            "collect"@
-        } else {
-            "select"@
-        },
-    );
+    let kept = names_given(args, kept_by(collect));
     match (
         names_given(args, "field"@),
         braced_given(args, "where"@),
@@ -1791,14 +1794,24 @@ pub open spec fn anchored(names: Seq<Text>, a: Option<(Text, int)>) -> Option<Op
 
 /// What `correlate()` is asked beside its queries.
 pub ghost struct Asks {
+    /// The fields of `globalConstraints`.
     pub global: Seq<Text>,
+    /// `sequence`: whether the events of a match must come in order.
     pub sequence: bool,
+    /// The fields of `sequenceBy`, by which a sequence is ordered, `@timestamp` where not given.
     pub sequence_by: Seq<Text>,
+    /// `jitterTolerance` in milliseconds, never negative, where given.
     pub jitter: Option<int>,
+    /// `within` in milliseconds, above zero, where given.
     pub within: Option<int>,
+    /// `maxPerRoot`: the most matches for one event of the root query.
     pub per_root: nat,
+    /// The number of the `root` query among the queries, the first where not given.
     pub root: int,
+    /// `includeMatchesOnceOnly`: whether two matches may not share an event, of the same query or
+    /// of any (the open value `cql:once_scope`).
     pub once: bool,
+    /// `includeConstraintValues`: whether a match shows the fields that constraints name.
     pub include_constraints: bool,
 }
 

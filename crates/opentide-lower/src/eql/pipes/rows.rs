@@ -135,6 +135,8 @@ pub(in crate::eql) proof fn lemma_keep_rows(
             ),
 {
     let found = choose|found: Seq<int>|
+        #![trigger is_order(found, rin.len())]
+        #![trigger first_in(rin, found, count as nat)]
         is_order(found, rin.len()) && is_sorted(
             rin,
             found,
@@ -147,7 +149,7 @@ pub(in crate::eql) proof fn lemma_keep_rows(
     let c = lesser(greater(count as int, 0), m);
     let next = t.take(c);
     assert(rout =~= rows_at(before, next)) by {
-        assert forall|i: int| 0 <= i < next.len() implies rout[i] == before[next[i]] by {
+        assert forall|i: int| 0 <= i < next.len() implies #[trigger] rout[i] == before[next[i]] by {
             assert(rin[found[i]] == before[cur[found[i]]]);
         }
     }
@@ -271,7 +273,7 @@ pub(in crate::eql) proof fn lemma_after_rows(
         }
     }
     assert(rout =~= rows_at(before, next)) by {
-        assert forall|i: int| 0 <= i < next.len() implies rout[i] == before[next[i]] by {
+        assert forall|i: int| 0 <= i < next.len() implies #[trigger] rout[i] == before[next[i]] by {
             assert(rin[found[s + which[i]]] == before[cur[found[s + which[i]]]]);
             assert(rest[which[i]] == t[s + which[i]]);
         }
@@ -342,7 +344,7 @@ pub(in crate::eql) proof fn lemma_nodes(
         ) by {}
     } else {
         lemma_nodes(before, steps, front, context, rs, (k - 1) as nat);
-        let curs = choose|curs: Seq<Seq<int>>|
+        let curs = choose|curs: Seq<Seq<int>>| #[trigger]
             curs.len() == k && curs[0] == places(before.len()) && (forall|j: int|
                 0 <= j <= k - 1 ==> are_places(#[trigger] curs[j], before.len()) && rs[j]
                     == rows_at(before, curs[j])) && (forall|j: int|
@@ -366,13 +368,8 @@ pub(in crate::eql) proof fn lemma_nodes(
             Step::Box => {},
         }
         let next = choose|next: Seq<int>|
-            are_places(next, before.len()) && rs[j + 1] == rows_at(before, next) && node_gives(
-                steps[j],
-                front,
-                cur,
-                next,
-                may_stand(before, context, front),
-            );
+            are_places(next, before.len()) && rs[j + 1] == #[trigger] rows_at(before, next)
+                && node_gives(steps[j], front, cur, next, may_stand(before, context, front));
         let more = curs.push(next);
         assert(more.len() == k + 1);
         assert forall|i: int| 0 <= i <= k implies are_places(#[trigger] more[i], before.len())

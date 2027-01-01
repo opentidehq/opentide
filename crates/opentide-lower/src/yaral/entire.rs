@@ -533,7 +533,7 @@ proof fn lemma_none_kept(rows: Table)
 }
 
 /// The windows of a query are those of its `match`.
-proof fn lemma_all_spans(ctx: Pages, asked: Matched)
+pub(super) proof fn lemma_all_spans(ctx: Pages, asked: Matched)
     requires
         window_of(ctx.query) == Some(asked),
     ensures

@@ -19,8 +19,8 @@ use vstd::prelude::*;
 use super::chained_proof::{lemma_order_all, lemma_some_order};
 use super::columns_proof::{
     apart, cols_stand, flat, known_to, lemma_doubled_one, lemma_flat_reads, lemma_one_one,
-    lemma_stored_kinds, lemma_unsorted_at, lemma_with_flat, row_stands, seen, standing, stands_for,
-    tidy, tidy_row,
+    lemma_stored_kinds, lemma_unmarked_names, lemma_unsorted_at, lemma_with_flat,
+    lemma_with_unmarked, row_stands, seen, standing, stands_for, tidy, tidy_row,
 };
 use super::evaluated_proof::lemma_over_one;
 use super::fits::{said_single, singles_hold};
@@ -42,10 +42,6 @@ use crate::told::expanded::{
     lemma_spread_whence, lists_of, placed_at, row_at, rows_of, set_at, spread,
 };
 use crate::told::plans::lemma_node;
-
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
 
 verus! {
 
@@ -308,6 +304,8 @@ proof fn lemma_row_expands(t: Told, cols: Columns, name: Text, r: Tuple, i: int)
     let out = with(r.row, d, w);
     assert(row_at(r, opening(cols, name), i).row == out);
     lemma_with_flat(r.row, d, w);
+    lemma_unmarked_names();
+    lemma_with_unmarked(r.row, d, w);
     assert forall|x: Text| #[trigger]
         value_at(out, x) == if x == d {
             w
@@ -559,7 +557,7 @@ proof fn lemma_spread_into(rows: Table, o: Opening, order: Seq<int>) -> (places:
     ) by {
         lemma_spread_whence(rows, o);
         assert(from_one(rows, o, k));
-        let (j, i) = choose|j: int, i: int|
+        let (j, i) = choose|j: int, i: int| #[trigger]
             comes_from(rows, o, rows.len() as int, k, j, i) && all[k] == row_at(rows[j], o, i);
         assert(from_here(rows, o, k, (j, i)));
     }
@@ -624,7 +622,8 @@ proof fn lemma_spread_moved(rows: Table, o: Opening, order: Seq<int>) -> (places
         assert(order[back[a]] == a && order[back[b]] == b);
     }
     assert(moved(other, back) =~= rows) by {
-        assert forall|j: int| 0 <= j < rows.len() implies moved(other, back)[j] == rows[j] by {
+        assert forall|j: int| 0 <= j < rows.len() implies moved(other, back)[j]
+            == #[trigger] rows[j] by {
             assert(order[back[j]] == j);
         }
     }
@@ -715,7 +714,7 @@ pub(super) proof fn lemma_gives_expand(
         assert forall|k: int| 0 <= k < out.len() implies tidy_row(after, (#[trigger] out[k]).row)
             && singles_hold(asked(h.t, after, out[k].row)) by {
             assert(from_one(rows, o, k));
-            let (j, i) = choose|j: int, i: int|
+            let (j, i) = choose|j: int, i: int| #[trigger]
                 comes_from(rows, o, rows.len() as int, k, j, i) && out[k] == row_at(rows[j], o, i);
             assert(singles_hold(asked(h.t, cols, rows[j].row)));
             lemma_row_expands(h.t, cols, name, rows[j], i);

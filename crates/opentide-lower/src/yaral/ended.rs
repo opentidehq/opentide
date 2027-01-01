@@ -248,9 +248,11 @@ pub proof fn lemma_end_told(
 /// Whether an order is that of a term alone, from the least, with what is missing at the end that
 /// is not read.
 pub(super) open spec fn is_order_by(by: Choice<Order>, first: Term, last: bool) -> bool {
-    exists|of: Order| #[trigger]
-        by.formal() == of.formal() && of.0@.len() == 1 && of.0@[0].0 == first && of.0@[0].1.formal()
-            == Dir::Asc.formal() && of.0@[0].2.formal() == far_side(last).formal()
+    exists|of: Order|
+        by.formal() == of.formal() && (#[trigger] of.0@).len() == 1 && of.0@[0].0 == first
+            && of.0@[0].1.formal() == Dir::Asc.formal() && of.0@[0].2.formal() == far_side(
+            last,
+        ).formal()
 }
 
 /// Whether this is the aggregate that the lowering makes of the two arguments: the second, in
@@ -368,9 +370,11 @@ pub(super) proof fn lemma_end_read(
     }) by {
         reveal(form::agg);
     }
-    let of = choose|of: Order| #[trigger]
-        by.formal() == of.formal() && of.0@.len() == 1 && of.0@[0].0 == first && of.0@[0].1.formal()
-            == Dir::Asc.formal() && of.0@[0].2.formal() == far_side(last).formal();
+    let of = choose|of: Order|
+        by.formal() == of.formal() && (#[trigger] of.0@).len() == 1 && of.0@[0].0 == first
+            && of.0@[0].1.formal() == Dir::Asc.formal() && of.0@[0].2.formal() == far_side(
+            last,
+        ).formal();
     let o = a.order->Some_0;
     lemma_order(of, o);
     let key = o->Set_0[0];

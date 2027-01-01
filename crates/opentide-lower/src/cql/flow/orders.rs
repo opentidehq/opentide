@@ -19,7 +19,7 @@ pub proof fn lemma_order_has(order: Seq<int>, n: nat, x: int)
     assert(order.no_duplicates());
     order.unique_seq_to_set();
     assert(order.to_set().subset_of(all)) by {
-        assert forall|v: int| order.to_set().contains(v) implies all.contains(v) by {
+        assert forall|v: int| order.to_set().contains(v) implies #[trigger] all.contains(v) by {
             let i = choose|i: int| 0 <= i < order.len() && order[i] == v;
             assert(0 <= order[i] < n);
         }
@@ -33,6 +33,7 @@ pub open spec fn place_in(order: Seq<int>, x: int) -> int {
     choose|i: int| 0 <= i < order.len() && #[trigger] order[i] == x
 }
 
+/// A number below the bound has a place in an order, and the order has that number there.
 pub proof fn lemma_place_in(order: Seq<int>, n: nat, x: int)
     requires
         is_order(order, n),
@@ -49,6 +50,7 @@ pub open spec fn seen_from(of: Seq<int>, order: Seq<int>) -> Seq<int> {
     order.map_values(|x: int| place_in(of, x))
 }
 
+/// One order seen from another is an order, and `of` at its places gives what `order` puts.
 pub proof fn lemma_seen_from(of: Seq<int>, order: Seq<int>, n: nat)
     requires
         is_order(of, n),
@@ -82,6 +84,7 @@ pub open spec fn moved(found: Seq<int>, first: Seq<int>) -> Seq<int> {
     )
 }
 
+/// An order whose first `m` are moved among themselves is still an order.
 pub proof fn lemma_moved(found: Seq<int>, first: Seq<int>, n: nat, m: nat)
     requires
         is_order(found, n),
@@ -151,6 +154,8 @@ pub open spec fn merged(a: Seq<int>, b: Seq<int>, le: spec_fn(int, int) -> bool)
     }
 }
 
+/// Merging two lines, of which `of_a` passes only the first, gives a line with each number of
+/// both once, and `of_a` keeps the first line as it was.
 pub proof fn lemma_merged(
     a: Seq<int>,
     b: Seq<int>,
@@ -406,7 +411,7 @@ pub proof fn lemma_is_order(all: Seq<int>, n: nat)
     vstd::set_lib::lemma_int_range(0, n as int);
     all.unique_seq_to_set();
     assert(all.to_set() =~= numbers) by {
-        assert forall|x: int| all.to_set().contains(x) <==> numbers.contains(x) by {
+        assert forall|x: int| all.to_set().contains(x) <==> #[trigger] numbers.contains(x) by {
             assert(all.contains(x) <==> 0 <= x < n);
         }
     }

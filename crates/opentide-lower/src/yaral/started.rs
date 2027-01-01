@@ -117,6 +117,30 @@ pub(super) open spec fn match_names_one(query: Query, n: int, v: Text) -> bool {
         )
 }
 
+/// Whether `match` of a query lists a placeholder.
+pub(super) open spec fn in_match(query: Query, y: Text) -> bool {
+    exists|i: int|
+        0 <= i < match_by(query).len() && ((#[trigger] match_by(
+            query,
+        )[i]).is matches Kind::Variable(x) && x@ == y)
+}
+
+/// Whether `match` of a query lists a field that the groups may have under this name.
+pub(super) open spec fn names_field(query: Query, v: Text) -> bool {
+    exists|i: int|
+        0 <= i < match_by(query).len() && (#[trigger] match_by(query)[i]).is is Field && may_name(
+            match_by(query)[i],
+            v,
+        )
+}
+
+/// What the lowering groups by is what `match` lists: each placeholder of it, and what else under
+/// the name of one of its fields.
+pub(super) open spec fn keys_said(l: Lowering, query: Query) -> bool {
+    &&& forall|v: Text| #[trigger] in_match(query, v) ==> l.keys.has(v)
+    &&& forall|v: Text| #[trigger] l.keys.has(v) ==> in_match(query, v) || names_field(query, v)
+}
+
 /// Whether a query reads a variable or a table in `events`, `match`, `outcome` or `condition`.
 pub(super) open spec fn names_input(query: Query, v: Text) -> bool {
     ||| lines_name(query.events@, query.events@.len() as int, v)
@@ -532,6 +556,15 @@ pub(super) open spec fn has_part(query: Query, name: (String, Option<&Part>)) ->
         )
 }
 
+/// The same, where the thing may be had under that name.
+pub(super) open spec fn has_named(query: Query, name: (String, Option<&Part>)) -> bool {
+    exists|c: int, i: int|
+        0 <= c < query.matched@.len() && 0 <= i < query.matched@[c].by@.len() && names_part(
+            name,
+            #[trigger] query.matched@[c].by@[i],
+        ) && may_name(query.matched@[c].by@[i], name.0@)
+}
+
 /// Whether the names are those of all that the one `match` of a query lists, each with what reads
 /// it: in its order where it lists no name twice, and of each variable in any case.
 pub(super) open spec fn names_told(query: Query, names: Seq<(String, Option<&Part>)>) -> bool {
@@ -608,6 +641,8 @@ pub(super) open spec fn names_first(
         &&& are_found(after.inputs@, query)
         &&& before.matched@.len() == 0 && names_apart(query) ==> names.len()
             == query.matched@[0].by@.len()
+        &&& before.matched@.len() == 0 ==> forall|i: int|
+            0 <= i < names.len() ==> has_named(query, #[trigger] names[i])
         &&& forall|v: Text| #[trigger]
             after.outcomes.has(v) ==> before.outcomes.has(v) || lines_assign(query.outcome@, v)
         &&& forall|k: int, v: Text|
@@ -697,6 +732,7 @@ pub(super) open spec fn is_new(l: Lowering) -> bool {
     &&& !l.rows
     &&& forall|v: Text| !#[trigger] l.outcomes.has(v)
     &&& l.matched@.len() == 0
+    &&& forall|v: Text| !#[trigger] l.keys.has(v)
 }
 
 /// Whether the names of a query are told apart: what a line of `events` assigns is no event
@@ -932,6 +968,7 @@ pub(super) proof fn lemma_names_read(
         ordinary_lines(query),
     ensures
         names_read(after, query),
+        keys_said(after, query),
 {
     hide(are_sorted);
     hide(covered);
@@ -951,6 +988,33 @@ pub(super) proof fn lemma_names_read(
     lemma_keys_there(then, m, query, read.names@);
     assert(grows(then, Lowering { rows: then.rows, ..after }));
     assert(after.outcomes == first.outcomes && after.keys == first.keys);
+    assert(names_first(before, query, first, read.names@));
+    assert forall|v: Text| #[trigger] in_match(query, v) implies after.keys.has(v) by {
+        let k = choose|k: int|
+            0 <= k < match_by(query).len() && ((#[trigger] match_by(
+                query,
+            )[k]).is matches Kind::Variable(x) && x@ == v);
+        assert(match_by(query) == query.matched@[0].by@);
+        assert(is_named_by(query.matched@[0].by@[k], v));
+        assert(has_name(read.names@, v));
+    }
+    assert forall|v: Text| #[trigger] after.keys.has(v) implies in_match(query, v) || names_field(
+        query,
+        v,
+    ) by {
+        assert(has_name(read.names@, v));
+        let n = choose|n: int| 0 <= n < read.names@.len() && (#[trigger] read.names@[n]).0@ == v;
+        assert(has_named(query, read.names@[n]));
+        let (c, i) = choose|c: int, i: int|
+            0 <= c < query.matched@.len() && 0 <= i < query.matched@[c].by@.len() && names_part(
+                read.names@[n],
+                #[trigger] query.matched@[c].by@[i],
+            ) && may_name(query.matched@[c].by@[i], read.names@[n].0@);
+        assert(match_by(query) == query.matched@[c].by@);
+        if !(match_by(query)[i].is is Field) {
+            assert(match_by(query)[i].is matches Kind::Variable(x) && x@ == v);
+        }
+    }
     assert forall|k: int, v: Text|
         0 <= k < match_by(query).len() && #[trigger] is_named_by(
             match_by(query)[k],
@@ -1332,7 +1396,7 @@ proof fn lemma_all_once(at: Seq<int>)
     let all = vstd::set_lib::set_int_range(0, n);
     vstd::set_lib::lemma_int_range(0, n);
     assert(all.subset_of(at.to_set())) by {
-        assert forall|k: int| all.contains(k) implies at.to_set().contains(k) by {
+        assert forall|k: int| #[trigger] all.contains(k) implies at.to_set().contains(k) by {
             assert(at.contains(k));
         }
     }

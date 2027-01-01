@@ -18,9 +18,10 @@ use vstd::prelude::*;
 
 use super::columns_proof::{
     Moves, apart, cols_stand, each_meant, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
-    lemma_gives_remade, lemma_moved_at, lemma_one_one, lemma_same_keys, lemma_sort_own,
-    lemma_stored_kinds, lemma_tidy_remade, lemma_unsorted_at, moved_row, named_turns, no_other,
-    own_column, remakes, row_maker, row_moves, seen, standing, tidy, tidy_row,
+    lemma_gives_remade, lemma_moved_at, lemma_one_one, lemma_own_unmarked, lemma_same_keys,
+    lemma_sort_own, lemma_stored_kinds, lemma_tidy_remade, lemma_unsorted_at, moved_row,
+    named_turns, no_other, own_column, remakes, row_maker, row_moves, seen, standing, tidy,
+    tidy_row,
 };
 use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, read, stored};
@@ -524,6 +525,14 @@ pub(super) proof fn lemma_rename_row(
                 assert(is_renamed(of, cols, set[m]));
             }
         }
+        assert forall|s: Text| #[trigger] own(s) implies value_at(made, s) == value_at(row, s) by {
+            lemma_moved_at(set, None, drop, row, s);
+            assert(!names_it(drop, s));
+            assert forall|m: int| 0 <= m < set.len() implies (#[trigger] set[m]).0 != s by {
+                assert(is_renamed(of, cols, set[m]));
+            }
+        }
+        lemma_own_unmarked(row, made);
         lemma_same_keys(by, made, row);
         let plain = unsorted(row);
         assert(no_other(cols, plain)) by {

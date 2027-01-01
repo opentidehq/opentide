@@ -58,12 +58,6 @@ use super::steps::given;
 use super::texts::strings;
 use super::{Columns, Lowerer};
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// How many elements of an event's array the module reads.

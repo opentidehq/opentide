@@ -59,12 +59,6 @@ use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
 use crate::told::tells;
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What an aggregate of a draft reads: the rows, a term of each, or the rows that a predicate

@@ -51,12 +51,6 @@ use super::weeks::{iso_week, seen, target_of};
 #[cfg(verus_keep_ghost)]
 use super::{lemma_part_of, time_part};
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What a function of one part of a time shows.
