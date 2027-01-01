@@ -3406,13 +3406,8 @@ proof fn lemma_call_means(q: Asked, of: Expr, c: Call)
         type_of(q, of) == told_type(q.rows, c.name@, meaning::argument_types(q, of)),
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            told(
-                q,
-                c.name@,
-                meaning::arguments(q, of),
-                meaning::argument_types(q, of),
-                meaning::constants(q, c),
-            )(f) ==> meaning::value(q, of)(f),
+            told(q, c.name@, meaning::arguments(q, of), meaning::argument_types(q, of))(f)
+                ==> meaning::value(q, of)(f),
 {
     lemma_arguments(q, of, c);
     let consts = meaning::constants(q, c);
@@ -3518,7 +3513,7 @@ pub(in crate::kql) proof fn lemma_a_call(
             assert(consts_in(made) =~= cs);
             assert(all_worth(w, at, made, vs));
             lemma_call_means(q, of, c);
-            lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts, cs), meaning::value(q, of));
+            lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts), meaning::value(q, of));
         }
     }
 }
