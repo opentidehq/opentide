@@ -44,10 +44,6 @@ proof fn lemma_none_defines(steps: Seq<Step>, name: Text)
     ensures
         r == defines(*step, name@),
 )]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(dead_code, reason = "the step of !match() asks it")
-)]
 fn names_table(step: &Step, name: &str) -> bool {
     let Written::Call(call) = &step.is else {
         return false;
@@ -71,10 +67,6 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             !r ==> defined_table(self.query@, name@) is None,
-    )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "the step of !match() asks it")
     )]
     pub(super) fn defines_table(&self, name: &str) -> bool {
         let Some(pipeline) = read_written(self.query) else {

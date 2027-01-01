@@ -243,6 +243,33 @@ pub open spec fn counts_as_read(call: Call, name: Text, of: Option<Text>) -> boo
             > 0) && counts_as_read(*call, asked.0@, written_of(asked.1)),
 )]
 pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>)> {
+    count_written(call, false)
+}
+
+/// The same of a call that counts the events, or, where `distinct` holds, the different
+/// values of a field.
+#[verus_spec(r =>
+    ensures
+        r matches Some(asked) ==> asked.0@.len() > 0 && (asked.1 matches Some(of) ==> of@.len()
+            > 0) && (distinct ==> asked.1 is Some) && (count_reading(*call) matches Some(reading)
+            && reading.columns == seq![(asked.0@, true)] && forall|
+            q: Stated,
+            before: Events,
+            after: Events,
+        | #[trigger]
+            (reading.gives)(q, before, after) == aggregates::count(
+                q,
+                before,
+                written_of(asked.1),
+                distinct,
+                asked.0@,
+                after,
+            )),
+)]
+pub(in crate::cql) fn count_written(
+    call: &Call,
+    distinct: bool,
+) -> Option<(String, Option<String>)> {
     proof! {
         reveal_strlit("field");
         reveal_strlit("distinct");
@@ -255,7 +282,7 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
     proof! {
         assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "distinct"@, "as"@]);
     }
-    if switched(call, "distinct", false) != Some(false) {
+    if switched(call, "distinct", false) != Some(distinct) {
         return None;
     }
     let name = match given(call, "as") {
@@ -275,7 +302,7 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
         },
         None => None,
     };
-    if name.is_empty() {
+    if name.is_empty() || (distinct && of.is_none()) {
         return None;
     }
     Some((name, of))
@@ -931,7 +958,7 @@ impl Lowerer<'_> {
         }
         if call.name.as_str() == "count" {
             let before = flow.cols.clone();
-            if self.count_step(call, flow, at) {
+            if self.count_step(call, flow, at) || self.distinct_step(call, flow, at) {
                 // The rows from here on have columns of their own.
                 self.closes(&before);
                 proof! {
