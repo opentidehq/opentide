@@ -138,13 +138,15 @@ pub(super) fn beside_pivot(
     let test = |one: &Term, op: Op, other: &Term| {
         Predicate::test(one.again(), op, vec![other.again()], Truth::False).at(at, &[])
     };
-    let until = Predicate::open(why, test(first, Op::Le, &high), test(first, Op::Lt, &high));
-    Predicate::all(vec![
-        test(first, Op::Le, last),
-        test(last, Op::Ge, &low),
-        until.at(at, &[]),
-    ])
-    .at(at, &[])
+    // The pivot's own time is in its window; whether the other end is, is open.
+    let (near, far) = if after {
+        let far = Predicate::open(why, test(first, Op::Le, &high), test(first, Op::Lt, &high));
+        (test(last, Op::Ge, &low), far)
+    } else {
+        let far = Predicate::open(why, test(last, Op::Ge, &low), test(last, Op::Gt, &low));
+        (test(first, Op::Le, &high), far)
+    };
+    Predicate::all(vec![test(first, Op::Le, last), near, far.at(at, &[])]).at(at, &[])
 }
 
 /// A time of a detection's record: one value, or its seconds and nanoseconds.

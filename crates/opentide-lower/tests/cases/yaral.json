@@ -18112,5 +18112,125 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "the far end of a window before the pivot is not in it",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $a.principal.hostname = $h\n    $b.principal.hostname = $h\n  match:\n    $h over 10m before $a\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the window ends at the pivot's time; whether its start is in it is open (window_edges), and is not here",
+  "events": [
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "near"
+    }
+   },
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "near"
+    }
+   },
+   {
+    "time": "2026-01-01T00:40:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "far"
+    }
+   },
+   {
+    "time": "2026-01-01T00:30:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "far"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:window_edges": 1
+   }
+  },
+  "rows": [
+   {
+    "h": "near",
+    "window_start": "2026-01-01T00:10:00Z",
+    "window_end": "2026-01-01T00:20:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection that starts at the pivot is in the window before it",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $h = $e.principal.hostname\n    $d.detection.detection.rule_name = $h\n  match:\n    $h over 10m before $e\n  condition:\n    $e and $d\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the window ends at the pivot's time; whether its start is in it is open (window_edges), and is not here",
+  "events": [
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "near"
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "near",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:20:00Z",
+     "time_window.end_time": "2026-01-01T00:40:00Z"
+    },
+    "time": "2026-01-01T00:45:00Z"
+   },
+   {
+    "time": "2026-01-01T00:40:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "far"
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "far",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:20:00Z",
+     "time_window.end_time": "2026-01-01T00:30:00Z"
+    },
+    "time": "2026-01-01T00:45:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:window_edges": 1,
+    "yaral:detection_windows": 0,
+    "yaral:detection_edges": 0
+   }
+  },
+  "rows": [
+   {
+    "h": "near",
+    "window_start": "2026-01-01T00:10:00Z",
+    "window_end": "2026-01-01T00:20:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
