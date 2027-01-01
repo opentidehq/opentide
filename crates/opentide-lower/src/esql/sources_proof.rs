@@ -22,8 +22,9 @@ use super::columns_proof::{
     lemma_place_named, lemma_sort_own, lemma_unsorted_at, lemma_with_flat, no_other, row_stands,
     seen, stands_for, tidy, tidy_row,
 };
-use super::evaluated_proof::{covers_eval, eval_ok};
-use super::fits::{said_single, singles_hold};
+use super::evaluated_proof::{chained, covers_eval, eval_given, eval_ok, eval_static};
+use super::expr::Lower;
+use super::fits::{cols_of, said_single, singles_hold};
 use super::meaning::{Column, Columns, read, stored};
 use super::sorted_proof::{allowed, in_turn, sort_column, turned, unsorted};
 use super::staged::{How, events_seen, gives, gives_so, in_window, is_read};
@@ -581,6 +582,27 @@ pub(super) open spec fn one_row() -> Table {
 /// The table that they start from, as [`row_command`](super::stages::row_command) has it.
 pub(super) open spec fn row_start() -> spec_fn(Flow) -> bool {
     |f: Flow| f == (Flow { cols: closed(Map::empty()), rows: one_row(), series: false })
+}
+
+/// What [`Lower::source`] says of a `ROW`: its plan gives the one row with each field set,
+/// where the fields are proved and what they ask of the engine holds.
+pub(super) open spec fn made_of_row(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    made: Json,
+) -> bool {
+    flags.len() == fields.len() && forall|h: How|
+        #![trigger eval_static(h.t, closed(Map::empty()), fields, flags)]
+        eval_given(h, before, fields) && eval_static(h.t, closed(Map::empty()), fields, flags)
+            && eval_ok(h.t, closed(Map::empty()), fields, flags, one_row()) ==> gives(
+            made,
+            How { t: h.t, named: after.s.named() },
+            cols_of(after.env),
+            false,
+            chained(row_start(), h.t, fields, flags, fields.len()),
+        )
 }
 
 /// Whether a plan is written as these rows.

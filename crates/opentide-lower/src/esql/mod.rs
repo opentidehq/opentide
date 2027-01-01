@@ -125,6 +125,7 @@ mod united_proof;
 #[cfg(verus_keep_ghost)]
 mod unsorted_proof;
 pub(crate) mod value;
+mod whole;
 mod widened;
 
 use std::sync::LazyLock;
@@ -133,7 +134,6 @@ use opentide_esql::reading::{self, Does};
 use vstd::prelude::*;
 
 use self::expr::{Env, Lower};
-use self::sorted::Pipe;
 use self::value::stored;
 use crate::form::{Argument, Boxed, From, Limit, Plan, Term, Why, under};
 use crate::profile::Profile;
@@ -211,9 +211,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         carried: Vec::new(),
         last_cut: context.limit.unwrap_or(DEFAULT_ROWS),
     };
-    let mut pipe = Pipe::default();
-    let main = lower.pipeline(&query.main, None, &mut pipe);
-    let main = lower.cut(main, &query, &mut pipe, context);
+    let main = lower.whole(&query, context);
     // The result has these under the query's own names.
     let mut shown: Vec<(String, Term)> = Vec::new();
     for (name, column) in lower.env.columns.list() {

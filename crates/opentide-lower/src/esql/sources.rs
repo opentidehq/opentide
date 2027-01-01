@@ -31,7 +31,8 @@ use super::sorted_proof::turned;
 #[cfg(verus_keep_ghost)]
 use super::sources_proof::{
     events_ok, from_columns, from_may, is_indexed, is_one_row, is_plain, lemma_gives_from,
-    lemma_gives_row, lemma_row_covers, metadata_of, one_row, plain_metadata, row_start, says_ecs,
+    lemma_gives_row, lemma_row_covers, made_of_row, metadata_of, one_row, plain_metadata,
+    row_start, says_ecs,
     writes_rows,
 };
 #[cfg(verus_keep_ghost)]
@@ -385,6 +386,9 @@ impl Lower<'_> {
                             false,
                             chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
                         ),
+            old(self).aggs is None ==> final(self).carried == old(self).carried
+                && final(self).last_cut == old(self).last_cut
+                && final(self).env.series == old(self).env.series,
     )]
     pub(super) fn row(&mut self, at: ByteSpan, fields: &[Field], pipe: &mut Pipe) -> Plan {
         pipe.most = Some(1);
@@ -529,12 +533,43 @@ impl Lower<'_> {
                 &&& !is_plain(of) && starts_several(*old(self), of) ==> exists|runs: Seq<Run<'_>>|
                     #[trigger] is_several(*old(self), of, runs, *final(self), r.formal())
             },
+            step.does matches Does::Row(fields) ==> {
+                &&& final(pipe).most == Some(1u32)
+                &&& final(pipe).order == old(pipe).order
+                &&& final(self).text@ == old(self).text@
+                &&& old(self).aggs is None ==> {
+                    &&& final(self).aggs is None
+                    &&& final(self).carried == old(self).carried
+                    &&& final(self).last_cut == old(self).last_cut
+                    &&& final(self).env.series == old(self).env.series
+                }
+                &&& cols_of(old(self).env) == closed(Map::empty()) ==> exists|flags: Seq<bool>|
+                    #[trigger] made_of_row(*old(self), *final(self), fields@, flags, r.formal())
+            },
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::From(of) => self.from(of, step.at),
-            Does::Row(fields) => self.row(step.at, fields, pipe),
+            Does::Row(fields) => {
+                proof_decl! { let ghost start = *self; }
+                let r = self.row(step.at, fields, pipe);
+                proof! {
+                    let none = closed(Map::empty());
+                    if cols_of(start.env) == none {
+                        let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
+                            flags.len() == fields@.len() && forall|h: How|
+                                #![trigger eval_static(h.t, none, fields@, flags)]
+                                eval_given(h, start, fields@) && eval_static(h.t, none, fields@, flags)
+                                    && eval_ok(h.t, none, fields@, flags, one_row()) ==> gives(
+                                        r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env),
+                                        false, chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
+                                    );
+                        assert(made_of_row(start, *self, fields@, flags, r.formal()));
+                    }
+                }
+                r
+            }
             Does::Other(of) => {
                 self.env.open = true;
                 let args = self.given(&of.parts);

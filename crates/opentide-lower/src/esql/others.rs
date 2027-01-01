@@ -249,7 +249,7 @@ impl Lower<'_> {
     /// The columns that a command sets which `stages` says otherwise.
     // unproved(pending #5242): `IP_LOCATION`, `URI_PARTS`, `REGISTERED_DOMAIN` and
     // `USER_AGENT` set columns under their target that `stages` leaves to the engine, and
-    // `COMPLETION` and `CHANGE_POINT` one of a type that it says.
+    // `COMPLETION` and `CHANGE_POINT` one of a type that it says (`steps::is_sayable`).
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
     fn other_sets(of: &Other) -> Option<Vec<String>> {
         let under_target = |columns: &[&str]| {
