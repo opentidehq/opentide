@@ -12,6 +12,8 @@
 
 mod absent;
 #[cfg(verus_keep_ghost)]
+mod absent_all;
+#[cfg(verus_keep_ghost)]
 mod absent_rows;
 mod aggs;
 #[cfg(verus_keep_ghost)]
@@ -75,6 +77,7 @@ mod grouped;
 mod grouping;
 #[cfg(verus_keep_ghost)]
 mod handing;
+mod having;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;

@@ -23,7 +23,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::{Call, Kind, Part, Query};
+use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -62,7 +62,7 @@ use super::parts::values_of;
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order, Plan,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
     Predicate, Term, Why,
 };
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
@@ -866,49 +866,7 @@ impl Lowering<'_, '_> {
     }
 }
 
-#[verus_verify]
 impl Lowering<'_, '_> {
-    /// The joined rows that have an event for each thing of `match`: "For a match variable value to
-    /// be returned, at least one event must exist that contains the value." One whose event is
-    /// there and has no such field groups by the missing value.
-    // unproved(pending #5246): it claims nothing: the proof of a group is of the rows that it has
-    #[verus_verify(external_body)]
-    pub(super) fn with_match_events(&self, parts: &Query, plan: Plan, place: ByteSpan) -> Plan {
-        let by = parts.matched.iter().flat_map(|clause| &clause.by);
-        let needs: Vec<BTreeSet<usize>> = by
-            .filter(|one| matches!(one.is, Kind::Variable(_) | Kind::Field(_)))
-            .flat_map(|one| self.needs_of(one))
-            .collect();
-        match self.all_there(&needs, place) {
-            Some(there) => plan.filter(there).at(place, &[]),
-            None => plan,
-        }
-    }
-}
-
-impl Lowering<'_, '_> {
-    /// That a joined row has an event of one of the inputs of each set, or nothing
-    /// where it always has.
-    // unproved(pending #5246)
-    fn all_there(&self, needs: &[BTreeSet<usize>], place: ByteSpan) -> Option<Predicate> {
-        let one = |mut of: Vec<Predicate>, joined: fn(Vec<Predicate>) -> Predicate| {
-            if of.len() > 1 {
-                return Some(joined(of).at(place, &[]));
-            }
-            of.pop()
-        };
-        let there = needs
-            .iter()
-            .filter(|need| need.is_subset(&self.optional))
-            .filter_map(|need| {
-                let of = need.iter().map(|input| {
-                    Predicate::present(self.there(*input, Ctx::Above).at(place, &[])).at(place, &[])
-                });
-                one(of.collect(), Predicate::some_of)
-            });
-        one(there.collect(), Predicate::all)
-    }
-
     /// The second aggregate of a function, of the rows that its first one reads.
     // unproved(pending #5246)
     fn second_only(
