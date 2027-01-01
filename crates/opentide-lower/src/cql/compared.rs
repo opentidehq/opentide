@@ -26,10 +26,13 @@ use opentide_semantics::module as means;
 use opentide_semantics::test::{compare, lemma_compared_ones, on_texts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    contains, ends, glob as matched, is_exponent, is_number, leading, pieces, starts, unsigned,
+    contains, ends, glob as matched, is_exponent, is_number, leading, pieces, read_number, starts,
+    unsigned,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, key, keys, lemma_one_is_settled, listed, one};
+use opentide_semantics::value::{
+    Order as Turn, Text, Value, key, keys, lemma_one_is_settled, listed, one, two_to,
+};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -56,9 +59,13 @@ use crate::words::{As, Case, Truth, Wildcards};
 
 use super::Lowerer;
 #[cfg(verus_keep_ghost)]
+use super::meaning::numbers::no_bool;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, counted, equals, ordered, other, same_number, text_matches, written_number,
 };
+#[cfg(verus_keep_ghost)]
+use super::numbers::format_numbers::lemma_positive;
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 use super::text::{self, Pattern};
@@ -68,6 +75,22 @@ use crate::told::there;
 use opentide_semantics::meaning::pred;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::lemma_pred;
+
+/// Whether a boolean, read as 1 or 0, may stand so beside a written number.
+#[verus_spec(r => ensures r == meant_bool_stands(sign, of@))]
+fn bool_stands(sign: Sign, of: &str) -> bool {
+    match opentide_mir::read_number(of) {
+        Some(Read::Int(n)) => match sign {
+            Sign::Lt => n > 0,
+            Sign::Le => n >= 0,
+            Sign::Gt => n < 1,
+            Sign::Ge => n <= 1,
+            _ => n == 0 || n == 1,
+        },
+        Some(_) => true,
+        None => false,
+    }
+}
 
 /// A test of texts. A field of LogScale holds a text, also where the event was
 /// sent with a number, so a value of another type is read as its text.
@@ -354,13 +377,13 @@ impl Lowerer<'_> {
         r
     }
 
-    /// A value that is the same number as a written one.
+    /// A value that is the same number as a written one, a boolean being 1 or 0.
     #[verus_spec(r =>
         ensures
             get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
-                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, same_number(v, Value::Str(exact@)) != negated),
+                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, same_number(one_or_nought(v), Value::Str(exact@)) != negated),
     )]
     pub(super) fn exact_number(
         &self,
@@ -377,7 +400,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, tested_term, s, v)]
-                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, same_number(v, Value::Str(exact@)) != negated) by {
+                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, same_number(one_or_nought(v), Value::Str(exact@)) != negated) by {
                 let u = written_number(exact@);
                 assert(worth(w, first, s, u));
                 assert(worth(w, given, s, u));
@@ -436,7 +459,7 @@ impl Lowerer<'_> {
         }
     }
 
-    /// A value before or after a bound, both read as numbers.
+    /// A value before or after a bound, both read as numbers, a boolean as 1 or 0.
     #[verus_spec(r =>
         requires
             sign is Lt || sign is Le || sign is Gt || sign is Ge,
@@ -445,7 +468,7 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, v: Value, u: Value|
                 #![trigger worth(w, read, s, v), worth(w, bound, s, u)]
                 worth(w, read, s, v) && worth(w, bound, s, u) && one_string(v) && one_string(u) ==>
-                    true_when(w, r, s, ordered(sign, v, u) == Value::Bool(true)),
+                    true_when(w, r, s, ordered(sign, one_or_nought(v), one_or_nought(u)) == Value::Bool(true)),
     )]
     pub(super) fn order(&self, read: Term, sign: Sign, bound: Term) -> Predicate {
         let op = match sign {
@@ -460,14 +483,15 @@ impl Lowerer<'_> {
             assert forall|w: World, s: Scope, v: Value, u: Value|
                 #![trigger worth(w, tested_term, s, v), worth(w, given, s, u)]
                 worth(w, tested_term, s, v) && worth(w, given, s, u) && one_string(v) && one_string(u) implies
-                    true_when(w, r, s, ordered(sign, v, u) == Value::Bool(true)) by {
+                    true_when(w, r, s, ordered(sign, one_or_nought(v), one_or_nought(u)) == Value::Bool(true)) by {
                 lemma_number_compare(w.env, w.module.tokenizers, meant(op), v, u);
             }
         }
         r
     }
 
-    /// A value before or after a written one.
+    /// A value before or after a written one. A boolean is left out first where it would
+    /// stand so as 1 or 0.
     #[verus_spec(r =>
         requires
             sign is Lt || sign is Le || sign is Gt || sign is Ge,
@@ -475,11 +499,13 @@ impl Lowerer<'_> {
             get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
-                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)),
+                worth(w, read, s, v) && one_string(v) && (numeric ==> !(v is Bool))
+                    ==> true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)),
     )]
     pub(super) fn order_written(
         &self,
         read: Term,
+        numeric: bool,
         sign: Sign,
         value: &str,
         at: ByteSpan,
@@ -488,15 +514,27 @@ impl Lowerer<'_> {
         proof_decl! { let ghost first = made; }
         let bound = crate::placed::term(&self.s, made, at);
         proof_decl! { let ghost (tested_term, given) = (read, bound); }
+        let read = if numeric || !bool_stands(sign, value) {
+            read
+        } else {
+            self.no_bool(read, at)
+        };
+        proof_decl! { let ghost cleared = read; }
         let r = self.order(read, sign, bound);
         proof! {
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, tested_term, s, v)]
-                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)) by {
+                worth(w, tested_term, s, v) && one_string(v) && (numeric ==> !(v is Bool))
+                    implies true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)) by {
                 let u = written_number(value@);
+                super::expr::lemma_no_bool(v);
+                assert(worth(w, cleared, s, v) || worth(w, cleared, s, no_bool(v)));
                 assert(worth(w, first, s, u));
                 assert(worth(w, given, s, u));
                 lemma_written(value@);
+                if v is Bool && !meant_bool_stands(sign, value@) {
+                    lemma_bool_stands_not(sign, v, value@);
+                }
             }
         }
         r
@@ -506,10 +544,12 @@ impl Lowerer<'_> {
 #[verus_verify]
 impl Lowerer<'_> {
     /// A value that is the same number as a written one, or has the same text:
-    /// nobody says which.
+    /// nobody says which. A boolean is left out first where it would be that number as
+    /// 1 or 0.
     #[verus_spec(r =>
         requires
             forall|i: int| 0 <= i < exact@.len() ==> #[trigger] exact@[i] != '*',
+            is_number(exact@),
         ensures
             get(r.formal(), "from"@) is None,
             forall|q: Asked, w: World, s: Scope, v: Value|
@@ -521,6 +561,12 @@ impl Lowerer<'_> {
                 }) != negated),
     )]
     fn number_or_text(&self, read: Term, exact: &str, negated: bool, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost given_term = read; }
+        let read = if bool_stands(Sign::Eq, exact) {
+            self.no_bool(read, at)
+        } else {
+            read
+        };
         let made = Term::text(exact);
         proof_decl! { let ghost first = made; }
         let value = plain_term(&self.s, made, at);
@@ -545,13 +591,18 @@ impl Lowerer<'_> {
             lemma_plain_options(bare, tested_term.formal(), Op::Eq(None), each_json(all), missing.formal());
             assert(get(opened, "from"@) == get(bare, "from"@));
             assert(get(r.formal(), "from"@) == get(opened, "from"@));
-            assert forall|q: Asked, w: World, s: Scope, v: Value|
-                #![trigger q.env, worth(w, tested_term, s, v)]
-                q.env == w.env && worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, (if other(q, "number_equality"@) {
-                    same_number(v, Value::Str(exact@))
+            assert forall|q: Asked, w: World, s: Scope, x: Value|
+                #![trigger q.env, worth(w, given_term, s, x)]
+                q.env == w.env && worth(w, given_term, s, x) && one_string(x) implies true_when(w, r, s, (if other(q, "number_equality"@) {
+                    same_number(x, Value::Str(exact@))
                 } else {
-                    text_matches(v, exact@, Case::Exact)
+                    text_matches(x, exact@, Case::Exact)
                 }) != negated) by {
+                let v = if meant_bool_stands(Sign::Eq, exact@) { no_bool(x) } else { x };
+                super::expr::lemma_no_bool(x);
+                lemma_bool_no_number(x, exact@);
+                assert(worth(w, tested_term, s, v));
+                assert(same_number(one_or_nought(v), Value::Str(exact@)) == same_number(x, Value::Str(exact@)));
                 let to = if other(q, "number_equality"@) { As::Number } else { As::Str };
                 let holds = (if other(q, "number_equality"@) {
                     same_number(v, Value::Str(exact@))
@@ -594,7 +645,8 @@ impl Lowerer<'_> {
             get(r.formal(), "from"@) is None,
             forall|q: Asked, w: World, s: Scope, v: Value|
                 #![trigger q.env, worth(w, read, s, v)]
-                q.env == w.env && worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, equals(q, v, exact@, numeric) != negated),
+                q.env == w.env && worth(w, read, s, v) && one_string(v) && (numeric ==> !(v is Bool))
+                    ==> true_when(w, r, s, equals(q, v, exact@, numeric) != negated),
     )]
     pub(super) fn exact(
         &self,
@@ -953,14 +1005,126 @@ pub(super) proof fn lemma_any_passes(
     }
 }
 
-/// A value is counted as the definition's conversion to a number reads it, and
-/// what is read so is a whole number or a double.
+/// A value as the definition's conversion to a number reads it: a boolean is 1 or 0. It
+/// is a text to LogScale, so a boolean that would change an answer is left out first.
+pub(super) open spec fn one_or_nought(v: Value) -> Value {
+    match v {
+        Value::Bool(b) => Value::Int(
+            if b {
+                1
+            } else {
+                0
+            },
+        ),
+        _ => v,
+    }
+}
+
+/// Whether 1 or 0 may stand so beside a written number, which the value of a boolean
+/// then would: of every number that is not whole, without a look at it.
+spec fn meant_bool_stands(sign: Sign, of: Text) -> bool {
+    match read_number(of) {
+        Some(Value::Int(n)) => match sign {
+            Sign::Lt => n > 0,
+            Sign::Le => n >= 0,
+            Sign::Gt => n < 1,
+            Sign::Ge => n <= 1,
+            _ => n == 0 || n == 1,
+        },
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Whole numbers stand in their own order.
+proof fn lemma_whole_keys(a: int, b: int)
+    ensures
+        keys(key(Value::Int(a)), key(Value::Int(b))) == (if a < b {
+            Turn::Before
+        } else if a > b {
+            Turn::After
+        } else {
+            Turn::Tied
+        }),
+        key(Value::Int(a)) == key(Value::Int(b)) <==> a == b,
+{
+    let unit = two_to(1074) as int;
+    lemma_positive(1074);
+    assert(a < b ==> a * unit < b * unit) by (nonlinear_arith)
+        requires
+            unit > 0,
+    ;
+    assert(a > b ==> a * unit > b * unit) by (nonlinear_arith)
+        requires
+            unit > 0,
+    ;
+}
+
+/// Where neither 1 nor 0 stands so beside a written number, a boolean does not.
+proof fn lemma_bool_stands_not(sign: Sign, v: Value, of: Text)
+    requires
+        v is Bool,
+        !meant_bool_stands(sign, of),
+    ensures
+        sign is Eq ==> !same_number(one_or_nought(v), Value::Str(of)),
+        sign is Lt || sign is Le || sign is Gt || sign is Ge ==> ordered(
+            sign,
+            one_or_nought(v),
+            Value::Str(of),
+        ) != Value::Bool(true),
+{
+    hide(read_number);
+    hide(keys);
+    hide(key);
+    reveal(counted);
+    if let Some(Value::Int(n)) = read_number(of) {
+        lemma_whole_keys(one_or_nought(v)->Int_0, n);
+    }
+}
+
+/// A boolean is no number, and its text is that of none.
+proof fn lemma_bool_no_number(v: Value, of: Text)
+    requires
+        one_string(v),
+    ensures
+        v is Bool ==> !same_number(v, Value::Str(of)),
+        v is Bool && !meant_bool_stands(Sign::Eq, of) ==> !same_number(
+            one_or_nought(v),
+            Value::Str(of),
+        ),
+        v is Bool && is_number(of) ==> !text_matches(v, of, Case::Exact) && !text_matches(
+            Value::Missing,
+            of,
+            Case::Exact,
+        ),
+{
+    reveal(counted);
+    if v is Bool && !meant_bool_stands(Sign::Eq, of) {
+        lemma_bool_stands_not(Sign::Eq, v, of);
+    }
+    if v is Bool && is_number(of) {
+        reveal_strlit("true");
+        reveal_strlit("false");
+        assert(!is_number("true"@)) by {
+            assert(leading("true"@) == 0);
+        }
+        assert(!is_number("false"@)) by {
+            assert(leading("false"@) == 0);
+        }
+        text::lemma_asks_whole(of);
+        lemma_as_it_is(v);
+        lemma_as_it_is(Value::Missing);
+    }
+}
+
+/// A value, a boolean as 1 or 0, is counted as the definition's conversion to a number
+/// reads it, and what is read so is a whole number or a double.
 proof fn lemma_counted(v: Value)
     requires
         one_string(v),
     ensures
-        counted(v) == opentide_semantics::test::as_number(v),
-        counted(v) matches Some(x) ==> (x is Int || x is Real),
+        counted(one_or_nought(v)) == opentide_semantics::test::as_number(v),
+        counted(one_or_nought(v)) matches Some(x) ==> (x is Int || x is Real),
 {
     reveal(counted);
     reveal(opentide_semantics::text::read_number);
@@ -980,11 +1144,17 @@ pub(super) proof fn lemma_number_compare(
         one_string(u),
     ensures
         (compare(e, own, asking(op, Case::Exact, Some(As::Number)), v, u) is True) == match op {
-            means::Op::Eq => same_number(v, u),
-            means::Op::Lt => ordered(Sign::Lt, v, u) == Value::Bool(true),
-            means::Op::Le => ordered(Sign::Le, v, u) == Value::Bool(true),
-            means::Op::Gt => ordered(Sign::Gt, v, u) == Value::Bool(true),
-            _ => ordered(Sign::Ge, v, u) == Value::Bool(true),
+            means::Op::Eq => same_number(one_or_nought(v), one_or_nought(u)),
+            means::Op::Lt => ordered(Sign::Lt, one_or_nought(v), one_or_nought(u)) == Value::Bool(
+                true,
+            ),
+            means::Op::Le => ordered(Sign::Le, one_or_nought(v), one_or_nought(u)) == Value::Bool(
+                true,
+            ),
+            means::Op::Gt => ordered(Sign::Gt, one_or_nought(v), one_or_nought(u)) == Value::Bool(
+                true,
+            ),
+            _ => ordered(Sign::Ge, one_or_nought(v), one_or_nought(u)) == Value::Bool(true),
         },
 {
     hide(compare);
@@ -1002,7 +1172,7 @@ proof fn lemma_number_equal(e: Env, own: Map<Text, Text>, v: Value, u: Value)
         one_string(u),
     ensures
         (compare(e, own, asking(means::Op::Eq, Case::Exact, Some(As::Number)), v, u) is True)
-            == same_number(v, u),
+            == same_number(one_or_nought(v), one_or_nought(u)),
 {
     hide(opentide_semantics::text::read_number);
     hide(opentide_semantics::value::keys);
@@ -1018,7 +1188,7 @@ proof fn lemma_number_equal(e: Env, own: Map<Text, Text>, v: Value, u: Value)
         assert(opentide_semantics::test::conversion(means::Op::Eq, Some(As::Number)) == Some(
             As::Number,
         ));
-        match (counted(v), counted(u)) {
+        match (counted(one_or_nought(v)), counted(one_or_nought(u))) {
             (Some(x), Some(y)) => {
                 assert(opentide_semantics::test::folded(Case::Exact, x) == x);
                 assert(opentide_semantics::test::folded(Case::Exact, y) == y);
@@ -1036,10 +1206,16 @@ proof fn lemma_number_ordered(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
         one_string(u),
     ensures
         (compare(e, own, asking(op, Case::Exact, Some(As::Number)), v, u) is True) == match op {
-            means::Op::Lt => ordered(Sign::Lt, v, u) == Value::Bool(true),
-            means::Op::Le => ordered(Sign::Le, v, u) == Value::Bool(true),
-            means::Op::Gt => ordered(Sign::Gt, v, u) == Value::Bool(true),
-            _ => ordered(Sign::Ge, v, u) == Value::Bool(true),
+            means::Op::Lt => ordered(Sign::Lt, one_or_nought(v), one_or_nought(u)) == Value::Bool(
+                true,
+            ),
+            means::Op::Le => ordered(Sign::Le, one_or_nought(v), one_or_nought(u)) == Value::Bool(
+                true,
+            ),
+            means::Op::Gt => ordered(Sign::Gt, one_or_nought(v), one_or_nought(u)) == Value::Bool(
+                true,
+            ),
+            _ => ordered(Sign::Ge, one_or_nought(v), one_or_nought(u)) == Value::Bool(true),
         },
 {
     hide(compare);
@@ -1052,8 +1228,9 @@ proof fn lemma_number_ordered(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
         reveal(opentide_semantics::text::read_number);
         reveal(compare);
         assert(!(compare(e, own, p, v, u) is True));
-    } else if counted(v) is Some && counted(u) is Some {
-        lemma_numbers_ordered(e, own, op, v, u, counted(v)->0, counted(u)->0);
+    } else if counted(one_or_nought(v)) is Some && counted(one_or_nought(u)) is Some {
+        let (x, y) = (counted(one_or_nought(v))->0, counted(one_or_nought(u))->0);
+        lemma_numbers_ordered(e, own, op, v, u, x, y);
     } else {
         lemma_no_order(e, own, op, v, u);
     }

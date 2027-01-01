@@ -53,7 +53,7 @@ use super::expressed::{either, lemma_reads_a_number, lemma_turned, stands, turne
 #[cfg(verus_keep_ghost)]
 use super::held::numeral;
 #[cfg(verus_keep_ghost)]
-use super::meaning::numbers::double;
+use super::meaning::numbers::{double, no_bool};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{arg_values, call_value, gives_number, vendors_value};
 #[cfg(verus_keep_ghost)]
@@ -520,6 +520,16 @@ pub(super) proof fn lemma_double_of(p: Seq<char>)
     lemma_reads_a_number(Value::Str(p));
 }
 
+/// What is left of a value without the booleans is read as the same number.
+pub(super) proof fn lemma_no_bool(v: Value)
+    ensures
+        counted(no_bool(v)) == counted(v),
+        double(no_bool(v)) == double(v),
+        one_string(v) ==> one_string(no_bool(v)),
+{
+    reveal(counted);
+}
+
 /// Two values that are the same are there.
 proof fn lemma_same_are_there(q: Asked, a: Value, ka: Kinds, b: Value, kb: Kinds)
     requires
@@ -534,6 +544,8 @@ proof fn lemma_same_are_there(q: Asked, a: Value, ka: Kinds, b: Value, kb: Kinds
 proof fn lemma_opposite(q: Asked, op: Operator, a: Value, ka: Kinds, b: Value, kb: Kinds)
     requires
         op is Lt || op is Le || op is Gt || op is Ge,
+        !(a is Bool),
+        !(b is Bool),
     ensures
         ({
             let v = applied(q, op, a, ka, b, kb);
@@ -1267,7 +1279,7 @@ impl Lowerer<'_> {
                 lemma_seen(place, q, w, s);
                 let n = meaning::numeric(q, *of, depth);
                 let u = choose|u: Value| #[trigger] worth(w, given, s, u) && one_string(u)
-                    && counted(u) == counted(n) && double(u) == double(n);
+                    && !(u is Bool) && counted(u) == counted(n) && double(u) == double(n);
                 assert(q.cols == cols.layout());
                 assert(!counts(q, *of, depth));
                 lemma_double_kind(u);
@@ -1279,14 +1291,15 @@ impl Lowerer<'_> {
         r
     }
 
-    /// A side of an order: what reads as the same number as the value that has to be one.
+    /// A side of an order: what reads as the same number as the value that has to be one,
+    /// and is no boolean.
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
         ensures
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
-                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u) && !(u is Bool)
                     && counted(u) == counted(meaning::numeric(q, *of, old(self).depth as nat))
                     && double(u) == double(meaning::numeric(q, *of, old(self).depth as nat)),
         decreases room(old(self).depth as nat), 10nat,
@@ -1302,13 +1315,22 @@ impl Lowerer<'_> {
                 return self.needed_bound(parameter, cols, of.at);
             }
         }
-        let r = self.value(of, cols).0;
+        let (read, ty) = self.value(of, cols);
+        proof_decl! { let ghost given = read; }
+        let r = if matches!(ty, Ty::Num) {
+            read
+        } else {
+            self.no_bool(read, of.at)
+        };
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u) && !(u is Bool)
                     && counted(u) == counted(meaning::numeric(q, *of, depth))
                     && double(u) == double(meaning::numeric(q, *of, depth)) by {
-                assert(worth(w, r, s, meaning::value(q, *of, depth)));
+                let v = meaning::value(q, *of, depth);
+                assert(worth(w, given, s, v));
+                lemma_no_bool(v);
+                assert(worth(w, r, s, no_bool(v)));
             }
         }
         r
@@ -1497,9 +1519,9 @@ impl Lowerer<'_> {
                     let m = meaning::numeric(q, parts@[0], depth + 1);
                     let n = meaning::numeric(q, parts@[1], depth + 1);
                     let u = choose|u: Value| #[trigger] worth(w, x, s, u) && one_string(u)
-                        && counted(u) == counted(m) && double(u) == double(m);
+                        && !(u is Bool) && counted(u) == counted(m) && double(u) == double(m);
                     let v = choose|u: Value| #[trigger] worth(w, y, s, u) && one_string(u)
-                        && counted(u) == counted(n) && double(u) == double(n);
+                        && !(u is Bool) && counted(u) == counted(n) && double(u) == double(n);
                     let ka = meaning::kind(q, parts@[0], depth + 1);
                     let kb = meaning::kind(q, parts@[1], depth + 1);
                     lemma_opposite(q, op, u, ka, v, kb);
@@ -1518,6 +1540,7 @@ impl Lowerer<'_> {
             forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, a, s, u), worth(w, b, s, v)]
                 self.place(*cols).sees(q, w, s) && worth(w, a, s, u) && worth(w, b, s, v) && one_string(u) && one_string(v)
+                    && (one is Num ==> !(u is Bool)) && (other is Num ==> !(v is Bool))
                     ==> true_when(w, r.0, s, equal(q, u, known(one), v, known(other)))
                         && true_when(w, r.1, s, there(u) && there(v) && !equal(q, u, known(one), v, known(other))),
     )]
@@ -1540,7 +1563,31 @@ impl Lowerer<'_> {
         let same = if matches!(one, Ty::Str) || matches!(other, Ty::Str) {
             self.beside(a, Op::Eq(None), b, As::Str, at)
         } else if matches!(one, Ty::Num) || matches!(other, Ty::Num) {
-            self.beside(a, Op::Eq(None), b, As::Number, at)
+            let a = if matches!(one, Ty::Num) {
+                a
+            } else {
+                self.no_bool(a, at)
+            };
+            let b = if matches!(other, Ty::Num) {
+                b
+            } else {
+                self.no_bool(b, at)
+            };
+            proof_decl! { let ghost (c, d) = (a, b); }
+            let same = self.beside(a, Op::Eq(None), b, As::Number, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
+                    #![trigger self.place(*cols).sees(q, w, s), worth(w, x, s, u), worth(w, y, s, v)]
+                    self.place(*cols).sees(q, w, s) && worth(w, x, s, u) && worth(w, y, s, v) && one_string(u) && one_string(v)
+                        && (one is Num ==> !(u is Bool)) && (other is Num ==> !(v is Bool))
+                        implies true_when(w, same, s, meaning::same_number(u, v)) by {
+                    lemma_no_bool(u);
+                    lemma_no_bool(v);
+                    assert(worth(w, c, s, no_bool(u)) && worth(w, d, s, no_bool(v)));
+                    assert(stands(Op::Eq(None), As::Number, no_bool(u), no_bool(v)) == meaning::same_number(u, v));
+                }
+            }
+            same
         } else if matches!(one, Ty::Bool) || matches!(other, Ty::Bool) {
             self.beside(a, Op::Eq(None), b, As::Str, at)
         } else {
@@ -1554,6 +1601,7 @@ impl Lowerer<'_> {
             assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, x, s, u), worth(w, y, s, v)]
                 self.place(*cols).sees(q, w, s) && worth(w, x, s, u) && worth(w, y, s, v) && one_string(u) && one_string(v)
+                    && (one is Num ==> !(u is Bool)) && (other is Num ==> !(v is Bool))
                     implies true_when(w, same, s, equal(q, u, known(one), v, known(other)))
                         && true_when(w, different, s, there(u) && there(v) && !equal(q, u, known(one), v, known(other))) by {
                 lemma_seen(self.place(*cols), q, w, s);
@@ -2198,12 +2246,15 @@ impl Lowerer<'_> {
             return value;
         }
         proof_decl! { let ghost given = value; }
+        let value = self.no_bool(value, at);
+        proof_decl! { let ghost cleared = value; }
         let made = cast::number(value);
         proof_decl! { let ghost first = made; }
         let r = self.stated(made, at);
         proof! {
             assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v) implies worth(w, r, s, double(v)) by {
                 lemma_double_kind(v);
+                assert(worth(w, cleared, s, no_bool(v)));
                 assert(worth(w, first, s, double(v)));
             }
         }

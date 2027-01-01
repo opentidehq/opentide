@@ -25201,5 +25201,209 @@
   "events": [{"fields": {"k": "1", "j": "a"}}, {"fields": {"k": "1", "j": "b"}}, {"fields": {"k": "2", "j": "a"}}],
   "environment": {"references": {"n.csv": [{"$k": "1", "j": "a", "x": "one"}, {"$k": "3", "j": "b", "x": "three"}]}},
   "rows": [{"k": "1", "j": "a", "x": "one"}]
+ },
+ {
+  "name": "a field sent as true or false is no number: x > 0",
+  "query": "x > 0",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["c", "e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x >= 1",
+  "query": "x >= 1",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["c", "e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x < 9",
+  "query": "x < 9",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["c", "e", "f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x <= 0",
+  "query": "x <= 0",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x > 4",
+  "query": "x > 4",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["c"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x = 1",
+  "query": "x = 1",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "environment": {"open": {"cql:number_equality": 1}},
+  "ids": ["e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x != 1",
+  "query": "x != 1",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "environment": {"open": {"cql:number_equality": 1}},
+  "ids": ["a", "b", "c", "d", "f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x = 0",
+  "query": "x = 0",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "environment": {"open": {"cql:number_equality": 1}},
+  "ids": ["f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x = 1.0",
+  "query": "x = 1.0",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "environment": {"open": {"cql:number_equality": 1}},
+  "ids": ["e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x > ?limit",
+  "query": "x > ?limit",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "environment": {"open": {"cql:parameter_value": {"value": 0}}},
+  "ids": ["c", "e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: test(x > 0)",
+  "query": "test(x > 0)",
+  "covers": ["function::test"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["c", "e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: test(9 > x)",
+  "query": "test(9 > x)",
+  "covers": ["function::test"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["c", "e", "f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: test(x == 1)",
+  "query": "test(x == 1)",
+  "covers": ["function::test"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["e"]
+ },
+ {
+  "name": "a field sent as true or false is no number: test(x != 1)",
+  "query": "test(x != 1)",
+  "covers": ["function::test"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["a", "b", "c", "d", "f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: test(0 == x)",
+  "query": "test(0 == x)",
+  "covers": ["function::test"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "ids": ["f"]
+ },
+ {
+  "name": "a field sent as true or false is no number: x * 1",
+  "query": "y := x * 1 | select([k, y])",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": 5.0}, {"k": "d"}, {"k": "e", "y": 1.0}, {"k": "f", "y": 0.0}]
+ },
+ {
+  "name": "a field sent as true or false is no number: 0 - x",
+  "query": "y := 0 - x | select([k, y])",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": -5.0}, {"k": "d"}, {"k": "e", "y": -1.0}, {"k": "f", "y": 0.0}]
+ },
+ {
+  "name": "a field sent as true or false is no number: round()",
+  "query": "y := round(x) | select([k, y])",
+  "covers": ["function::round"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-round.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": 5}, {"k": "d"}, {"k": "e", "y": 1}, {"k": "f", "y": 0}]
+ },
+ {
+  "name": "a field sent as true or false is no number: math:abs()",
+  "query": "y := math:abs(x) | select([k, y])",
+  "covers": ["function::math:abs"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-abs.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": 5.0}, {"k": "d"}, {"k": "e", "y": 1.0}, {"k": "f", "y": 0.0}]
+ },
+ {
+  "name": "a field sent as true or false is no number: time:year()",
+  "query": "time:year(x, as=y, timezone=\"UTC\") | select([k, y])",
+  "covers": ["function::time:year"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-year.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "environment": {"boxes": {"time:year": {"else": "?"}}},
+  "rows": [{"k": "a", "y": "?"}, {"k": "b", "y": "?"}, {"k": "c", "y": 1970}, {"k": "d", "y": "?"}, {"k": "e", "y": 1970}, {"k": "f", "y": 1970}]
+ },
+ {
+  "name": "a field sent as true or false is no number: math:pow()",
+  "query": "y := math:pow(x, exponent=2) | select([k, y])",
+  "covers": ["function::math:pow"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-math-pow.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": 25.0}, {"k": "d"}, {"k": "e", "y": 1.0}, {"k": "f", "y": 0.0}]
+ },
+ {
+  "name": "a field sent as true or false is no number: formatTime()",
+  "query": "y := formatTime(\"%Y\", field=x) | select([k, y])",
+  "covers": ["function::formatTime"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": "1970"}, {"k": "d"}, {"k": "e", "y": "1970"}, {"k": "f", "y": "1970"}]
  }
 ]
