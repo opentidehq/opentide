@@ -21,7 +21,10 @@ use super::keyed_test::cell_of;
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
-use super::stages::joins::{Lookup, Mode, file_row, match_table_not, row_meets};
+use super::stages::joins::{
+    Include, Lookup, Mode, enriched, file_row, found, match_event, match_table, match_table_not,
+    preferred, row_meets,
+};
 #[cfg(verus_keep_ghost)]
 use super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
@@ -215,6 +218,167 @@ pub proof fn lemma_unmatched_stage(
 {
     let rows = (g.env.references)(file).map_values(|r: Record| file_row(r));
     lemma_unmatched_said(rows_asked(g), before, (g.env.references)(file), t, field, name);
+    assert(file_rows(file)(g, rows));
+}
+
+} // verus!
+
+verus! {
+
+/// Whether a row found adds nothing: what `include=[]` asks for.
+proof fn lemma_nothing_added(e: Event, row: Event, t: Lookup)
+    requires
+        t.include matches Include::Only(names) && names.len() == 0,
+    ensures
+        enriched(e, row, t) == e,
+{
+    assert(enriched(e, row, t) =~= e);
+}
+
+/// The last row that meets an event, where one does.
+proof fn lemma_last_meeting(meets: spec_fn(int) -> bool, n: nat) -> (j: int)
+    requires
+        exists|k: int| 0 <= k < n && #[trigger] meets(k),
+    ensures
+        0 <= j < n,
+        meets(j),
+        forall|k: int| j < k < n ==> !#[trigger] meets(k),
+    decreases n,
+{
+    if meets(n - 1) {
+        n - 1
+    } else {
+        let k = choose|k: int| 0 <= k < n && #[trigger] meets(k);
+        assert(0 <= k < n - 1 && meets(k));
+        lemma_last_meeting(meets, (n - 1) as nat)
+    }
+}
+
+/// What strict `match()` with an empty `include` makes of one event: the event itself
+/// where a row of the file meets it, and else nothing.
+proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_one: bool)
+    requires
+        t.mode is Exact,
+        t.include matches Include::Only(names) && names.len() == 0,
+        t.nrows == 1,
+        t.strict,
+        found_one == exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]),
+    ensures
+        match_event(
+            q,
+            rows,
+            t,
+            e,
+            if found_one {
+                seq![e]
+            } else {
+                Seq::<Event>::empty()
+            },
+        ),
+{
+    let meets = |j: int| row_meets(q, t, e, rows[j]);
+    let better = |j: int, i: int| preferred(t, rows, j, i);
+    if found_one {
+        let some = choose|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]);
+        assert(meets(some));
+        let last = lemma_last_meeting(meets, rows.len());
+        let at = seq![last];
+        assert forall|j: int|
+            0 <= j < rows.len() && #[trigger] meets(j) && !at.contains(j) implies !better(
+            j,
+            last,
+        ) by {
+            if j > last {
+                assert(!meets(j));
+            }
+        }
+        assert(at[0] == last);
+        assert(found(q, rows, t, e, at));
+        let made = at.map_values(|j: int| enriched(e, rows[j], t));
+        lemma_nothing_added(e, rows[last], t);
+        assert(made =~= seq![e]);
+    } else {
+        let at = Seq::<int>::empty();
+        assert forall|j: int| 0 <= j < rows.len() implies !#[trigger] meets(j) by {
+            assert(!row_meets(q, t, e, rows[j]));
+        }
+        assert(found(q, rows, t, e, at));
+        assert(at.len() == 0);
+    }
+}
+
+/// The events with a row of the file are what strict `match()` with an empty `include`
+/// keeps.
+pub proof fn lemma_matched_stage(
+    g: Ground,
+    before: Events,
+    file: Text,
+    t: Lookup,
+    field: Text,
+    name: Text,
+    into: Text,
+)
+    requires
+        t.fields == seq![field],
+        t.columns == seq![name],
+        t.mode is Exact,
+        !t.ignore_case,
+        t.include matches Include::Only(names) && names.len() == 0,
+        t.nrows == 1,
+        t.strict,
+        name.len() > 0,
+        forall|i: int, n: Text|
+            0 <= i < (g.env.references)(file).len() ==> one_string(
+                #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), n),
+            ),
+    ensures
+        looked_up(file_rows(file), t, false, into, false)(
+            g,
+            before,
+            before.filter(|e: Event| !unmatched((g.env.references)(file), name, field, e)),
+        ),
+{
+    let q = rows_asked(g);
+    let file_of = (g.env.references)(file);
+    let rows = file_of.map_values(|r: Record| file_row(r));
+    let keep = |e: Event| !unmatched(file_of, name, field, e);
+    let made = Seq::new(
+        before.len(),
+        |i: int|
+            if keep(before[i]) {
+                seq![before[i]]
+            } else {
+                Seq::<Event>::empty()
+            },
+    );
+    let held = file_of.map_values(|r: Record| stored(r));
+    assert forall|e: Event|
+        (exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]))
+            <==> #[trigger] keep(e) by {
+        assert forall|j: int| 0 <= j < file_of.len() implies row_meets(q, t, e, #[trigger] rows[j])
+            == meets(e(field), name, held[j]) by {
+            assert forall|n: Text| one_string(#[trigger] value_at(stored(file_of[j]), n)) by {}
+            lemma_cell(file_of[j], name);
+            assert(t.fields[0] == field && t.columns[0] == name);
+            assert(rows[j] == file_row(file_of[j]));
+        }
+        if keep(e) {
+            let k = choose|k: int| 0 <= k < held.len() && meets(e(field), name, #[trigger] held[k]);
+            assert(row_meets(q, t, e, rows[k]));
+        }
+        if exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]) {
+            let j = choose|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]);
+            assert(meets(e(field), name, held[j]));
+        }
+    }
+    lemma_each_or_none(before, keep, made);
+    lemma_as_they_are(before.filter(keep));
+    let makes = |e: Event, made: Events| match_event(q, rows, t, e, made);
+    assert forall|i: int| 0 <= i < before.len() implies makes(before[i], #[trigger] made[i]) by {
+        let e = before[i];
+        lemma_one_filtered(q, rows, t, e, keep(e));
+    }
+    assert(in_any_order(made.flatten(), before.filter(keep)));
     assert(file_rows(file)(g, rows));
 }
 

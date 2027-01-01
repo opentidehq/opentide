@@ -14,6 +14,7 @@ mod groups;
 mod joined;
 mod latest;
 mod lists;
+mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
@@ -1011,7 +1012,10 @@ impl Lowerer<'_> {
                 }
             }
             Family::Join => {
-                if !self.define_step(call, flow, at) && !self.join_step(call, flow, at) {
+                if !self.define_step(call, flow, at)
+                    && !self.join_step(call, flow, at)
+                    && !self.matched_step(call, flow, at)
+                {
                     self.join_entry(call, flow, at);
                 }
                 proof! {
