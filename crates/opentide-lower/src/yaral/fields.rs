@@ -1268,12 +1268,70 @@ pub(super) fn written(steps: &[Step]) -> String {
 
 /// A column's name up to its first key, without the places in it: the path of
 /// the map or the repeated field that it is a part of.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@ == placeless(name@, false),
+)]
 pub(super) fn without_places(name: &str) -> String {
-    let path = name.split("[\"").next().unwrap_or_default();
-    let mut names = path.split('[');
-    let mut out = names.next().unwrap_or_default().to_owned();
-    for rest in names {
-        out.push_str(rest.split_once(']').map_or("", |(_, after)| after));
+    let n = name.unicode_len();
+    let mut out = String::from_str("");
+    let mut skipping = false;
+    let mut i = 0;
+    proof! {
+        reveal_strlit("");
+        assert(name@.subrange(0, n as int) =~= name@);
+        assert(out@ + placeless(name@, false) =~= placeless(name@, false));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            n == name@.len(),
+            placeless(name@, false) == out@ + placeless(name@.subrange(i as int, n as int), skipping),
+        invariant_except_break
+            true,
+        ensures
+            placeless(name@, false) == out@,
+        decreases n - i,
+    ))]
+    while i < n {
+        let c = name.get_char(i);
+        proof_decl! { let ghost rest = name@.subrange(i as int, n as int); }
+        proof! {
+            assert(rest.subrange(1, rest.len() as int) =~= name@.subrange(i + 1, n as int));
+            assert(rest[0] == c);
+        }
+        if c == '[' {
+            if i + 1 < n && name.get_char(i + 1) == '"' {
+                proof! {
+                    assert(rest[1] == '"');
+                    assert(out@ + Seq::<char>::empty() =~= out@);
+                }
+                break;
+            }
+            skipping = true;
+        } else if skipping {
+            skipping = c != ']';
+        } else {
+            proof_decl! { let ghost before = out@; }
+            out.push(c);
+            proof! {
+                assert(before + (seq![c] + placeless(name@.subrange(i + 1, n as int), false))
+                    =~= out@ + placeless(name@.subrange(i + 1, n as int), false));
+            }
+        }
+        i += 1;
+        proof! {
+            if i == n {
+                assert(name@.subrange(i as int, n as int) =~= Seq::<char>::empty());
+                assert(out@ + Seq::<char>::empty() =~= out@);
+            }
+        }
+    }
+    proof! {
+        if n == 0 {
+            assert(out@ =~= placeless(name@, false));
+        }
     }
     out
 }
@@ -1313,6 +1371,25 @@ fn glued(a: &str, b: &str, c: &str) -> String {
 }
 
 verus! {
+
+/// A column's name up to its first `["`, where each `[` and what follows it up to its `]`
+/// are left out, or all that follows it where no `]` does. `skipping` says that a `[` is open.
+pub(super) open spec fn placeless(name: Seq<char>, skipping: bool) -> Seq<char>
+    decreases name.len(),
+{
+    if name.len() == 0 || (name[0] == '[' && name.len() > 1 && name[1] == '"') {
+        Seq::empty()
+    } else {
+        let rest = name.subrange(1, name.len() as int);
+        if name[0] == '[' {
+            placeless(rest, true)
+        } else if skipping {
+            placeless(rest, name[0] != ']')
+        } else {
+            seq![name[0]] + placeless(rest, false)
+        }
+    }
+}
 
 /// Whether some texts have one.
 pub(super) open spec fn has_text(all: Seq<String>, text: Seq<char>) -> bool {

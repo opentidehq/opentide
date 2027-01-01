@@ -6,8 +6,6 @@
 //!
 //! Verus: pending #5246
 
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -40,6 +38,8 @@ use super::exists::ROW;
 use super::expr::lemma_placed_worth;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value};
+#[cfg(verus_keep_ghost)]
+use super::fields::placeless;
 use super::fields::{self, Raw, Source, Step};
 #[cfg(verus_keep_ghost)]
 use super::fits::{carried_name, grows, proved_in};
@@ -66,7 +66,7 @@ use super::shows::{
 use super::spelled::{all_said, said};
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
-use super::spelled::{walked, written_as};
+use super::spelled::{walked, written_as, written_of_path};
 #[cfg(verus_keep_ghost)]
 use super::steps::{
     back_set, beside_set, is_over, is_step, is_written_beside, keep_members, listed_names,
@@ -1217,41 +1217,263 @@ impl Lowering<'_, '_> {
 
     /// The columns of events that `unselect` names. Of a map or a repeated field they are
     /// the whole and those that the query made of its keys and elements.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            exists|of_parts: Seq<Left>|
+                #![trigger all_left(*old(self), of@, of_parts)]
+                all_left(*old(self), of@, of_parts) && forall|name: Text|
+                    #[trigger] is_listed(r@, name) <==> names_left(*old(self), of_parts, name)
+                        && !is_mandatory_name(*old(self), name),
+    )]
     fn left_above(&mut self, of: &[Part]) -> Vec<String> {
-        let mut names = Vec::new();
-        let mut fields = BTreeSet::new();
-        for e in of {
-            let whole = self.container(e).or_else(|| self.locate(e));
-            match (whole, &e.is) {
-                (Some((input, path)), _) => {
-                    fields.insert((input, fields::written(&path.steps)));
+        let mut names: Vec<String> = Vec::new();
+        // For each input, the wholes that are listed of it.
+        let mut fields: Vec<Names> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == *old(self),
+                fields@.len() <= self.inputs@.len(),
+                forall|i: int, w: Text| 0 <= i < fields@.len() ==> !#[trigger] fields@[i].has(w),
+            decreases self.inputs@.len() - fields@.len(),
+        ))]
+        while fields.len() < self.inputs.len() {
+            fields.push(Names::none());
+        }
+        let mut k = 0;
+        proof_decl! { let ghost mut of_parts: Seq<Left> = Seq::empty(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == *old(self),
+                k <= of@.len(),
+                fields@.len() == self.inputs@.len(),
+                of_parts.len() == k,
+                forall|m: int| 0 <= m < k ==> is_left(*self, of@[m], #[trigger] of_parts[m]),
+                forall|name: Text| #[trigger] is_listed(names@, name) <==> has_name_left(of_parts, name),
+                forall|i: int, w: Text| 0 <= i < fields@.len() ==> (#[trigger] fields@[i].has(w)
+                    <==> has_whole_left(of_parts, i, w)),
+            decreases of@.len() - k,
+        ))]
+        while k < of.len() {
+            let e = &of[k];
+            let container = self.container(e);
+            proof_decl! { let ghost shown = container; }
+            let whole = match container {
+                Some(found) => Some(found),
+                None => self.locate(e),
+            };
+            proof_decl! {
+                let ghost (before, had) = (of_parts, names@);
+                let ghost held = fields@;
+                let ghost mut one = Left::Nothing;
+            }
+            match whole {
+                Some((input, path)) => {
+                    let written = fields::written(path.steps.as_slice());
+                    proof! {
+                        one = Left::Whole(input as int, written@);
+                        if shown is None && e.is is Field {
+                            assert(all_said(path.steps@) == all_said(path.steps@));
+                        }
+                    }
+                    fields[input].insert(written);
                 }
                 // One of an event that nothing reads is no column at all.
-                (_, Kind::Field(path)) => {
-                    names.extend(self.grouped_by(path).map(str::to_owned));
-                }
-                _ => names.push(self.column_name(e)),
+                None => match &e.is {
+                    Kind::Field(path) => {
+                        if let Some(column) = self.grouped_by(path) {
+                            let column = column.to_owned();
+                            proof! { one = Left::Name(column@); }
+                            names.push(column);
+                        }
+                    }
+                    _ => {
+                        let column = self.column_name(e);
+                        proof! { one = Left::Name(column@); }
+                        names.push(column);
+                    }
+                },
             }
-        }
-        for (input, one) in self.inputs.iter().enumerate() {
-            for name in one.columns() {
-                let whole = (input, fields::without_places(&name));
-                if name != whole.1 && fields.contains(&whole) {
-                    names.push(self.carried(input, &name));
+            proof! {
+                of_parts = before.push(one);
+                assert(is_left(*self, *e, one));
+                assert forall|m: int| 0 <= m < k + 1 implies is_left(*self, of@[m], #[trigger] of_parts[m]) by {
+                    if m < k {
+                        assert(of_parts[m] == before[m]);
+                    }
+                }
+                lemma_left_more(before, one);
+                if one matches Left::Name(n) {
+                    assert(names@.take(had.len() as int) =~= had);
+                    lemma_listed_push(had, names@);
+                }
+                assert forall|name: Text| #[trigger] is_listed(names@, name) <==> has_name_left(of_parts, name) by {
+                    assert(is_listed(had, name) <==> has_name_left(before, name));
+                }
+                assert forall|i: int, w: Text| 0 <= i < fields@.len() implies (#[trigger] fields@[i].has(w)
+                    <==> has_whole_left(of_parts, i, w)) by {
+                    assert(held[i].has(w) <==> has_whole_left(before, i, w));
                 }
             }
+            k += 1;
         }
-        names.extend(
-            fields
-                .iter()
-                .map(|(input, name)| self.carried(*input, name)),
-        );
+        let mut input = 0;
+        proof! { assert(of@.len() == of_parts.len()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == *old(self),
+                input <= self.inputs@.len(),
+                fields@.len() == self.inputs@.len(),
+                forall|i: int, w: Text| 0 <= i < fields@.len() ==> (#[trigger] fields@[i].has(w)
+                    <==> has_whole_left(of_parts, i, w)),
+                forall|name: Text| #[trigger] is_listed(names@, name) <==> has_name_left(of_parts, name)
+                    || part_below(*self, of_parts, input as int, name),
+            decreases self.inputs@.len() - input,
+        ))]
+        while input < self.inputs.len() {
+            let columns = self.inputs[input].columns();
+            let mut c = 0;
+            proof_decl! { let ghost had = names@; }
+            proof! {
+                assert forall|name: Text| !#[trigger] part_among(*self, of_parts, input as int, columns@.take(0), name) by {}
+            }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    *self == *old(self),
+                    input < self.inputs@.len(),
+                    fields@.len() == self.inputs@.len(),
+                    c <= columns@.len(),
+                    forall|i: int, w: Text| 0 <= i < fields@.len() ==> (#[trigger] fields@[i].has(w)
+                        <==> has_whole_left(of_parts, i, w)),
+                    forall|name: Text| #[trigger] is_listed(names@, name) <==> is_listed(had, name)
+                        || part_among(*self, of_parts, input as int, columns@.take(c as int), name),
+                decreases columns@.len() - c,
+            ))]
+            while c < columns.len() {
+                let name = columns[c].as_str();
+                let under = fields::without_places(name);
+                let part = name != under.as_str() && fields[input].contains(under.as_str());
+                proof_decl! { let ghost before = names@; }
+                if part {
+                    names.push(self.carried(input, name));
+                }
+                proof! {
+                    assert(fields@[input as int].has(under@) <==> has_whole_left(of_parts, input as int, under@));
+                    assert(columns@.take(c + 1) =~= columns@.take(c as int).push(columns@[c as int]));
+                    lemma_among_more(*self, of_parts, input as int, columns@.take(c as int), columns@[c as int]);
+                    if part {
+                        assert(names@.take(before.len() as int) =~= before);
+                        lemma_listed_push(before, names@);
+                    }
+                }
+                c += 1;
+            }
+            proof! {
+                assert(columns@.take(c as int) =~= columns@);
+                lemma_below_more(*self, of_parts, input as int, columns@);
+            }
+            input += 1;
+        }
+        let mut input = 0;
+        proof_decl! { let ghost parted = names@; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == *old(self),
+                input <= self.inputs@.len(),
+                fields@.len() == self.inputs@.len(),
+                forall|i: int, w: Text| 0 <= i < fields@.len() ==> (#[trigger] fields@[i].has(w)
+                    <==> has_whole_left(of_parts, i, w)),
+                forall|name: Text| #[trigger] is_listed(names@, name) <==> is_listed(parted, name)
+                    || whole_below(*self, of_parts, input as int, name),
+            decreases self.inputs@.len() - input,
+        ))]
+        while input < self.inputs.len() {
+            let wholes = fields[input].listed();
+            let mut w = 0;
+            proof_decl! { let ghost had = names@; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    *self == *old(self),
+                    input < self.inputs@.len(),
+                    w <= wholes@.len(),
+                    forall|name: Text| #[trigger] is_listed(names@, name) <==> is_listed(had, name)
+                        || exists|m: int| 0 <= m < w && name == carried_name(*self, input as int, (#[trigger] wholes@[m])@),
+                decreases wholes@.len() - w,
+            ))]
+            while w < wholes.len() {
+                proof_decl! { let ghost before = names@; }
+                names.push(self.carried(input, wholes[w].as_str()));
+                proof! {
+                    assert(names@.take(before.len() as int) =~= before);
+                    lemma_listed_push(before, names@);
+                }
+                w += 1;
+            }
+            proof! {
+                assert forall|name: Text| #[trigger] is_listed(names@, name) <==> is_listed(parted, name)
+                    || whole_below(*self, of_parts, input + 1, name) by {
+                    lemma_whole_more(*self, of_parts, input as int, fields@[input as int], wholes@, name);
+                }
+            }
+            input += 1;
+        }
         let (input, kept) = self.mandatory();
-        let kept: Vec<String> = kept.iter().map(|name| self.carried(input, name)).collect();
-        names.retain(|name| !kept.contains(name));
-        names
+        let mut gone: Vec<String> = Vec::new();
+        let mut g = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == *old(self),
+                g <= kept@.len(),
+                kept@.len() > 0 ==> input < self.inputs@.len(),
+                gone@.len() == g,
+                forall|m: int| 0 <= m < g ==> (#[trigger] gone@[m])@ == carried_name(*self, input as int, kept@[m]@),
+            decreases kept@.len() - g,
+        ))]
+        while g < kept.len() {
+            gone.push(self.carried(input, kept[g]));
+            g += 1;
+        }
+        proof! {
+            lemma_mandatory_names(*self, input as int, kept@, gone@);
+        }
+        let mut out: Vec<String> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                forall|name: Text| #[trigger] is_listed(gone@, name) <==> is_mandatory_name(*old(self), name),
+                forall|name: Text| #[trigger] is_listed(out@, name) <==> is_listed(names@.take(i as int), name)
+                    && !is_mandatory_name(*old(self), name),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            let there = has_name(gone.as_slice(), names[i].as_str());
+            proof_decl! { let ghost before = out@; }
+            if !there {
+                out.push(names[i].clone());
+                proof! {
+                    assert(out@.take(before.len() as int) =~= before);
+                    lemma_listed_push(before, out@);
+                }
+            }
+            proof! {
+                assert(there == is_listed(gone@, names@[i as int]@));
+                assert(names@.take(i + 1) =~= names@.take(i as int).push(names@[i as int]));
+                assert(names@.take(i + 1).take(i as int) =~= names@.take(i as int));
+                lemma_listed_push(names@.take(i as int), names@.take(i + 1));
+            }
+            i += 1;
+        }
+        proof! {
+            assert(names@.take(i as int) =~= names@);
+            assert(all_left(*old(self), of@, of_parts));
+            assert forall|name: Text| #[trigger] is_listed(names@, name) <==> names_left(*old(self), of_parts, name) by {
+                assert(is_listed(parted, name) <==> has_name_left(of_parts, name)
+                    || part_below(*self, of_parts, self.inputs@.len() as int, name));
+            }
+        }
+        out
     }
 
     /// Whether `select` has a column twice: one it writes twice, or one path of
@@ -2377,6 +2599,393 @@ pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
     exists|columns: Seq<Seq<char>>|
         #[trigger] columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
             0 <= k < of.len() ==> names_column(l, of[k], #[trigger] columns[k])
+}
+
+/// What one part of `unselect` of events lists.
+pub(super) ghost enum Left {
+    /// A whole field of an input, by its written path.
+    Whole(int, Text),
+    /// A column by its name.
+    Name(Text),
+    /// No column.
+    Nothing,
+}
+
+/// Whether this is what a part lists: of a field or a column that an input has, the whole of
+/// that input, which of a field is what it reads or the whole that it reads a part of; of
+/// another field the column that groups by it, if one does; of any other part its column.
+pub(super) open spec fn is_left(l: Lowering, e: Part, left: Left) -> bool {
+    match left {
+        Left::Whole(input, name) => {
+            &&& e.is is Field || e.is is Column
+            &&& 0 <= input < l.inputs@.len()
+            &&& e.is matches Kind::Field(path) ==> located(l, path) matches Some((at, said))
+                && at == input && (name == written_as(said) || exists|
+                typed: Seq<Step>,
+                whole: fields::Path,
+            |
+                #![trigger all_said(typed), reads_part(typed, whole)]
+                all_said(typed) == said && is_whole_of(l.inputs@[input].source, typed, whole)
+                    && reads_part(typed, whole) && name == written_as(all_said(whole.steps@)))
+        },
+        Left::Name(name) => match e.is {
+            Kind::Field(path) => located(l, path) is None && exists|i: int|
+                0 <= i < l.matched@.len() && (#[trigger] l.matched@[i]).of@ == path.of@
+                    && l.matched@[i].path@ == written_of_path(path) && l.matched@[i].column@
+                    == name,
+            _ => names_column(l, e, name),
+        },
+        Left::Nothing => e.is matches Kind::Field(path) && located(l, path) is None && forall|
+            i: int,
+        |
+            0 <= i < l.matched@.len() ==> (#[trigger] l.matched@[i]).of@ != path.of@
+                || l.matched@[i].path@ != written_of_path(path),
+    }
+}
+
+/// Whether each part lists what is said of it.
+pub(super) open spec fn all_left(l: Lowering, of: Seq<Part>, left: Seq<Left>) -> bool {
+    left.len() == of.len() && forall|k: int| 0 <= k < of.len() ==> is_left(l, of[k], #[trigger] left[k])
+}
+
+/// Whether a part lists a column by this name.
+pub(super) open spec fn has_name_left(left: Seq<Left>, name: Text) -> bool {
+    exists|k: int| 0 <= k < left.len() && #[trigger] left[k] == Left::Name(name)
+}
+
+/// Whether a part lists this whole of an input.
+pub(super) open spec fn has_whole_left(left: Seq<Left>, input: int, path: Text) -> bool {
+    exists|k: int| 0 <= k < left.len() && #[trigger] left[k] == Left::Whole(input, path)
+}
+
+/// Whether a name is that of a column of one of the first `n` inputs that is a part of a
+/// listed whole.
+pub(super) open spec fn part_below(l: Lowering, left: Seq<Left>, n: int, name: Text) -> bool {
+    exists|i: int, column: Text|
+        0 <= i < n && #[trigger] l.inputs@[i].sets(column) && column != placeless(column, false)
+            && has_whole_left(left, i, placeless(column, false)) && name == carried_name(
+            l,
+            i,
+            column,
+        )
+}
+
+/// Whether a name is that of a listed whole of one of the first `n` inputs.
+pub(super) open spec fn whole_below(l: Lowering, left: Seq<Left>, n: int, name: Text) -> bool {
+    exists|i: int, path: Text|
+        0 <= i < n && #[trigger] has_whole_left(left, i, path) && name == carried_name(l, i, path)
+}
+
+/// Whether the parts name a column: by its name, as a part of a listed whole, or as one.
+pub(super) open spec fn names_left(l: Lowering, left: Seq<Left>, name: Text) -> bool {
+    has_name_left(left, name) || part_below(l, left, l.inputs@.len() as int, name) || whole_below(
+        l,
+        left,
+        l.inputs@.len() as int,
+        name,
+    )
+}
+
+/// Whether a name is that of a column which a search returns whatever it lists
+/// (`Lowering::mandatory`).
+pub(super) open spec fn is_mandatory_name(l: Lowering, name: Text) -> bool {
+    exists|n: int| #[trigger] only_own(l, n) && (l.inputs@[n].source is Events && name
+        == carried_name(l, n, "metadata.enrichment_state"@) || l.inputs@[n].source is Graph && (name
+        == carried_name(l, n, "metadata.entity_type"@) || name == carried_name(
+        l,
+        n,
+        "metadata.interval.start_time"@,
+    )))
+}
+
+/// The names of a list with one more.
+proof fn lemma_listed_push(was: Seq<String>, is: Seq<String>)
+    requires
+        is.len() == was.len() + 1,
+        is.take(was.len() as int) == was,
+    ensures
+        forall|name: Text| #[trigger] is_listed(is, name) <==> is_listed(was, name) || name
+            == is.last()@,
+{
+    assert forall|name: Text| #[trigger] is_listed(is, name) implies is_listed(was, name) || name
+        == is.last()@ by {
+        let k = choose|k: int| 0 <= k < is.len() && (#[trigger] is[k])@ == name;
+        if k < was.len() {
+            assert(is.take(was.len() as int)[k] == is[k]);
+        }
+    }
+    assert forall|name: Text| is_listed(was, name) || name == is.last()@ implies #[trigger] is_listed(
+        is,
+        name,
+    ) by {
+        if is_listed(was, name) {
+            let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k])@ == name;
+            assert(is.take(was.len() as int)[k] == is[k]);
+        } else {
+            assert(is[is.len() - 1]@ == name);
+        }
+    }
+}
+
+/// What one part more lists.
+proof fn lemma_left_more(left: Seq<Left>, more: Left)
+    ensures
+        forall|name: Text| #[trigger] has_name_left(left.push(more), name) <==> has_name_left(
+            left,
+            name,
+        ) || more == Left::Name(name),
+        forall|i: int, w: Text| #[trigger] has_whole_left(left.push(more), i, w)
+            <==> has_whole_left(left, i, w) || more == Left::Whole(i, w),
+{
+    let all = left.push(more);
+    assert(all[left.len() as int] == more);
+    assert forall|k: int| 0 <= k < left.len() implies #[trigger] all[k] == left[k] by {}
+    assert forall|name: Text| #[trigger] has_name_left(all, name) <==> has_name_left(left, name)
+        || more == Left::Name(name) by {
+        if has_name_left(all, name) {
+            let k = choose|k: int| 0 <= k < all.len() && #[trigger] all[k] == Left::Name(name);
+            if k < left.len() {
+                assert(left[k] == all[k]);
+            }
+        }
+        if has_name_left(left, name) {
+            let k = choose|k: int| 0 <= k < left.len() && #[trigger] left[k] == Left::Name(name);
+            assert(all[k] == left[k]);
+        }
+    }
+    assert forall|i: int, w: Text| #[trigger] has_whole_left(all, i, w) <==> has_whole_left(left, i, w)
+        || more == Left::Whole(i, w) by {
+        if has_whole_left(all, i, w) {
+            let k = choose|k: int| 0 <= k < all.len() && #[trigger] all[k] == Left::Whole(i, w);
+            if k < left.len() {
+                assert(left[k] == all[k]);
+            }
+        }
+        if has_whole_left(left, i, w) {
+            let k = choose|k: int| 0 <= k < left.len() && #[trigger] left[k] == Left::Whole(i, w);
+            assert(all[k] == left[k]);
+        }
+    }
+}
+
+/// Whether a name is that of one of some columns that is a part of a listed whole.
+pub(super) open spec fn part_among(
+    l: Lowering,
+    left: Seq<Left>,
+    input: int,
+    columns: Seq<String>,
+    name: Text,
+) -> bool {
+    exists|c: int|
+        0 <= c < columns.len() && (#[trigger] columns[c])@ != placeless(columns[c]@, false)
+            && has_whole_left(left, input, placeless(columns[c]@, false)) && name == carried_name(
+            l,
+            input,
+            columns[c]@,
+        )
+}
+
+/// The same of one column more.
+proof fn lemma_among_more(
+    l: Lowering,
+    left: Seq<Left>,
+    input: int,
+    columns: Seq<String>,
+    more: String,
+)
+    ensures
+        forall|name: Text| #[trigger] part_among(l, left, input, columns.push(more), name)
+            <==> part_among(l, left, input, columns, name) || (more@ != placeless(more@, false)
+            && has_whole_left(left, input, placeless(more@, false)) && name == carried_name(
+            l,
+            input,
+            more@,
+        )),
+{
+    let all = columns.push(more);
+    assert(all[columns.len() as int] == more);
+    assert forall|c: int| 0 <= c < columns.len() implies #[trigger] all[c] == columns[c] by {}
+    assert forall|name: Text| #[trigger] part_among(l, left, input, all, name) <==> part_among(
+        l,
+        left,
+        input,
+        columns,
+        name,
+    ) || (more@ != placeless(more@, false) && has_whole_left(
+        left,
+        input,
+        placeless(more@, false),
+    ) && name == carried_name(l, input, more@)) by {
+        if part_among(l, left, input, all, name) {
+            let c = choose|c: int|
+                0 <= c < all.len() && (#[trigger] all[c])@ != placeless(all[c]@, false)
+                    && has_whole_left(left, input, placeless(all[c]@, false)) && name
+                    == carried_name(l, input, all[c]@);
+            if c < columns.len() {
+                assert(columns[c] == all[c]);
+            }
+        }
+        if part_among(l, left, input, columns, name) {
+            let c = choose|c: int|
+                0 <= c < columns.len() && (#[trigger] columns[c])@ != placeless(columns[c]@, false)
+                    && has_whole_left(left, input, placeless(columns[c]@, false)) && name
+                    == carried_name(l, input, columns[c]@);
+            assert(all[c] == columns[c]);
+        }
+    }
+}
+
+/// The same of one input more.
+proof fn lemma_below_more(l: Lowering, left: Seq<Left>, input: int, columns: Seq<String>)
+    requires
+        0 <= input < l.inputs@.len(),
+        forall|name: Text| #[trigger] l.inputs@[input].sets(name) <==> is_listed(columns, name),
+    ensures
+        forall|name: Text| #[trigger] part_below(l, left, input + 1, name) <==> part_below(
+            l,
+            left,
+            input,
+            name,
+        ) || part_among(l, left, input, columns, name),
+{
+    assert forall|name: Text| #[trigger] part_below(l, left, input + 1, name) implies part_below(
+        l,
+        left,
+        input,
+        name,
+    ) || part_among(l, left, input, columns, name) by {
+        let (i, column) = choose|i: int, column: Text|
+            0 <= i < input + 1 && #[trigger] l.inputs@[i].sets(column) && column != placeless(
+                column,
+                false,
+            ) && has_whole_left(left, i, placeless(column, false)) && name == carried_name(
+                l,
+                i,
+                column,
+            );
+        if i < input {
+            assert(l.inputs@[i].sets(column));
+        } else {
+            let c = choose|c: int| 0 <= c < columns.len() && (#[trigger] columns[c])@ == column;
+            assert(columns[c]@ == column);
+        }
+    }
+    assert forall|name: Text| part_below(l, left, input, name) || part_among(
+        l,
+        left,
+        input,
+        columns,
+        name,
+    ) implies #[trigger] part_below(l, left, input + 1, name) by {
+        if part_below(l, left, input, name) {
+            let (i, column) = choose|i: int, column: Text|
+                0 <= i < input && #[trigger] l.inputs@[i].sets(column) && column != placeless(
+                    column,
+                    false,
+                ) && has_whole_left(left, i, placeless(column, false)) && name == carried_name(
+                    l,
+                    i,
+                    column,
+                );
+            assert(l.inputs@[i].sets(column));
+        } else {
+            let c = choose|c: int|
+                0 <= c < columns.len() && (#[trigger] columns[c])@ != placeless(columns[c]@, false)
+                    && has_whole_left(left, input, placeless(columns[c]@, false)) && name
+                    == carried_name(l, input, columns[c]@);
+            assert(is_listed(columns, columns[c]@));
+            assert(l.inputs@[input].sets(columns[c]@));
+        }
+    }
+}
+
+/// The wholes of one input more.
+proof fn lemma_whole_more(
+    l: Lowering,
+    left: Seq<Left>,
+    input: int,
+    wholes: Names,
+    listed: Seq<String>,
+    name: Text,
+)
+    requires
+        0 <= input,
+        forall|w: Text| #[trigger] wholes.has(w) <==> has_whole_left(left, input, w),
+        forall|w: Text| #[trigger] wholes.has(w) == is_listed(listed, w),
+    ensures
+        whole_below(l, left, input + 1, name) <==> whole_below(l, left, input, name) || exists|m: int|
+            0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@),
+{
+    if whole_below(l, left, input + 1, name) {
+        let (i, path) = choose|i: int, path: Text|
+            0 <= i < input + 1 && #[trigger] has_whole_left(left, i, path) && name == carried_name(
+                l,
+                i,
+                path,
+            );
+        if i == input {
+            assert(wholes.has(path));
+            let m = choose|m: int| 0 <= m < listed.len() && (#[trigger] listed[m])@ == path;
+            assert(listed[m]@ == path);
+        }
+    }
+    if whole_below(l, left, input, name) {
+        let (i, path) = choose|i: int, path: Text|
+            0 <= i < input && #[trigger] has_whole_left(left, i, path) && name == carried_name(
+                l,
+                i,
+                path,
+            );
+        assert(has_whole_left(left, i, path));
+    }
+    if exists|m: int| 0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@) {
+        let m = choose|m: int| 0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@);
+        assert(is_listed(listed, listed[m]@));
+        assert(wholes.has(listed[m]@));
+        assert(has_whole_left(left, input, listed[m]@));
+    }
+}
+
+/// The names that `mandatory` gives, as they are above the join.
+proof fn lemma_mandatory_names(l: Lowering, input: int, kept: Seq<&str>, gone: Seq<String>)
+    requires
+        gone.len() == kept.len(),
+        forall|m: int| 0 <= m < kept.len() ==> (#[trigger] gone[m])@ == carried_name(l, input, kept[m]@),
+        forall|k: int| 0 <= k < kept.len() ==> is_kept_field(#[trigger] kept[k]@),
+        kept.len() > 0 ==> 0 <= input < l.inputs@.len() && (l.inputs@[input].source is Events
+            || l.inputs@[input].source is Graph) && (forall|k: int|
+            0 <= k < l.inputs@.len() && k != input ==> (#[trigger] l.inputs@[k]).source is Table),
+        forall|n: int| #[trigger]
+            only_own(l, n) ==> (l.inputs@[n].source is Events ==> input == n && kept.len() == 1
+                && kept[0]@ == "metadata.enrichment_state"@) && (l.inputs@[n].source is Graph
+                ==> input == n && kept.len() == 2 && kept[0]@ == "metadata.entity_type"@ && kept[1]@
+                == "metadata.interval.start_time"@),
+    ensures
+        forall|name: Text| #[trigger] is_listed(gone, name) <==> is_mandatory_name(l, name),
+{
+    assert forall|name: Text| #[trigger] is_listed(gone, name) implies is_mandatory_name(l, name) by {
+        let m = choose|m: int| 0 <= m < gone.len() && (#[trigger] gone[m])@ == name;
+        assert(only_own(l, input));
+        if l.inputs@[input].source is Events {
+            assert(m == 0);
+        } else {
+            assert(m == 0 || m == 1);
+        }
+    }
+    assert forall|name: Text| #[trigger] is_mandatory_name(l, name) implies is_listed(gone, name) by {
+        let n = choose|n: int| #[trigger] only_own(l, n) && (l.inputs@[n].source is Events && name
+            == carried_name(l, n, "metadata.enrichment_state"@) || l.inputs@[n].source is Graph && (
+        name == carried_name(l, n, "metadata.entity_type"@) || name == carried_name(
+            l,
+            n,
+            "metadata.interval.start_time"@,
+        )));
+        if l.inputs@[n].source is Events || name == carried_name(l, n, "metadata.entity_type"@) {
+            assert(gone[0]@ == name);
+        } else {
+            assert(gone[1]@ == name);
+        }
+    }
 }
 
 /// A name behind a prefix that it starts with, or as it is.
