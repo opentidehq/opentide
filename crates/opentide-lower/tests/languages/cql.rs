@@ -376,6 +376,60 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
     boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
 }
 
+/// functions-join ("Minimum 1", "Maximum 200000"), functions-match ("Maximum 500"),
+/// functions-selfjoin and functions-readfile ("Minimum 1"): a number of rows outside of
+/// what the page allows is a box.
+#[test]
+fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
+    boxes(
+        "join",
+        &[
+            ("join({x=1}, field=u, limit=0)", true),
+            ("join({x=1}, field=u, limit=1)", false),
+            ("join({x=1}, field=u, limit=200000)", false),
+            ("join({x=1}, field=u, limit=200001)", true),
+            ("join({x=1}, field=u, max=0)", true),
+            ("join({x=1}, field=u, max=1)", false),
+        ],
+    );
+    boxes(
+        "match",
+        &[
+            ("match(file=\"a.csv\", field=u, include=r, nrows=0)", true),
+            ("match(file=\"a.csv\", field=u, include=r, nrows=1)", false),
+            (
+                "match(file=\"a.csv\", field=u, include=r, nrows=500)",
+                false,
+            ),
+            ("match(file=\"a.csv\", field=u, include=r, nrows=501)", true),
+        ],
+    );
+    boxes(
+        "selfJoin",
+        &[
+            (
+                "selfJoin(u, where=[{a=1}, {b=1}], collect=[a], limit=0)",
+                true,
+            ),
+            (
+                "selfJoin(u, where=[{a=1}, {b=1}], collect=[a], limit=1000000)",
+                false,
+            ),
+            (
+                "selfJoin(u, where=[{a=1}, {b=1}], collect=[a], limit=1000001)",
+                true,
+            ),
+        ],
+    );
+    boxes(
+        "readFile",
+        &[
+            ("readFile(\"a.csv\", include=[a], limit=0)", true),
+            ("readFile(\"a.csv\", include=[a], limit=1)", false),
+        ],
+    );
+}
+
 /// A filter or a value that no page gives a meaning is a box of the event and of its
 /// own text, so it has one answer for an event and no value where it fails.
 #[test]
@@ -709,6 +763,28 @@ fn a_value_that_may_read_what_the_branch_set_is_read_branch_by_branch() {
         let made = module(query);
         assert!(made.contains(r#""union""#), "{query}: {made}");
     }
+}
+
+/// Where one branch takes `@timestamp` away, the others write it as a column: the
+/// column of the name is read after the statement, for the rows of every branch.
+#[test]
+fn a_branch_that_drops_the_time_leaves_the_other_branches_theirs() {
+    let made = module("case { x=a | drop([@timestamp]) ; * } | @timestamp > 0");
+    assert!(
+        made.contains(r#"["@timestamp",{"call":"coalesce""#),
+        "{made}"
+    );
+    let none = module("case { x=a | drop([y]) ; * } | @timestamp > 0");
+    assert!(!none.contains(r#"["@timestamp","#), "{none}");
+}
+
+/// A statement inside a branch numbers its rows beside those of the statement around
+/// it, whose anti join reads its own numbers.
+#[test]
+fn a_case_in_a_branch_numbers_its_rows_in_a_column_of_its_own() {
+    let made = module("case { x=b | case { t := 1 | x=b ; * } ; * | w := 1 }");
+    assert!(made.contains(r#""$row0""#), "{made}");
+    assert!(made.contains(r#""$row1""#), "{made}");
 }
 
 /// After the branches of `case`, a column is one thing: where one branch makes an
@@ -2026,6 +2102,32 @@ fn a_specifier_that_the_page_gives_no_meaning_is_the_vendors_call() {
 }
 
 #[test]
+fn parse_timestamp_of_an_iso_time_is_computed_and_asks_about_the_rest() {
+    // functions-parsetimestamp: the default format. A text with a `T` that does not read as a time,
+    // and a time before 1677 or after 2262, are the vendor's.
+    let lowered = module("parseTimestamp(field=t, as=y)");
+    assert!(lowered.contains(r#""to":"time""#), "{lowered}");
+    assert!(lowered.contains(r#""box":"parseTimestamp""#), "{lowered}");
+    // Beside its value it writes `@timezone` and an error field, which only the vendor does.
+    for query in [
+        "parseTimestamp(field=t, as=y, addErrors=true)",
+        "parseTimestamp(field=t, as=y, timezoneAs=z)",
+        "parseTimestamp(field=t, as=y, timezoneField=z)",
+        "parseTimestamp(field=t, as=y) | z := @timezone",
+        "parseTimestamp(field=t, as=y) | z := @error",
+        "parseTimestamp(field=t, as=y) | z := time:hour(field=y, timezone=UTC)",
+    ] {
+        let lowered = module(query);
+        // The computed form looks for a small `z` at the end of the text.
+        assert!(!lowered.contains(r#""op":"suffix""#), "{query}: {lowered}");
+        assert!(
+            lowered.contains(r#""box":"parseTimestamp""#),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
 fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_one() {
     // functions-time-dayofweekname, -monthname, -millisecond and -weekofyear: of `@timestamp`, or the field
     // that is named; no page says what an event without a time gives, so that is the vendor's.
@@ -2042,11 +2144,87 @@ fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_
             "{name}: {lowered}"
         );
         // Only the vendor reads the zone that a field names.
+        // A millisecond is the same in every zone, so the field `@timezone` is not asked.
+        let open = module(&format!("y := {name}(field=t)"));
+        assert_eq!(
+            open.contains("@timezone"),
+            name != "time:millisecond",
+            "{name}: {open}"
+        );
         let zoned = module(&format!("y := {name}(timezoneField=z)"));
         assert!(!zoned.contains(part), "{name}: {zoned}");
         assert!(
             zoned.contains(&format!("\"box\":\"{name}\"")),
             "{name}: {zoned}"
         );
+    }
+}
+
+#[test]
+fn a_list_of_min_and_max_reads_numbers_as_they_do_alone() {
+    // functions-stats, functions-min and functions-max: one group of all events, which gives
+    // its row also of none, and each number read exactly.
+    for query in ["[min(n), max(n)]", "stats([min(n), max(n)])"] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(r#""fraction":"missing""#),
+            "{query}: {lowered}"
+        );
+        assert!(
+            lowered.contains(r#""on_empty":"row""#),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_list_beside_several_rows_keeps_its_row_of_no_event() {
+    // functions-stats: "If any of the subaggregators outputs zero rows, it is taken as it
+    // is outputting a single empty row", so the one row is never open to being none.
+    for query in ["[top(h), count()]", "[groupBy(h), max(n)]"] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(r#""on_empty":"row""#),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains(r#""on_empty":{"#), "{query}: {lowered}");
+    }
+}
+
+#[test]
+fn a_list_with_a_count_drops_the_count_of_rows_that_it_adds() {
+    // functions-stats: a count() of no event may give a row or none, so the list counts its rows
+    // under a name that no query writes, asks that count, and leaves it out of the row.
+    let lowered = module("[count(), max(n)]");
+    assert!(lowered.contains(r#""drop":["rows::"#), "{lowered}");
+    assert!(lowered.contains("cql:empty_aggregate"), "{lowered}");
+    assert!(
+        lowered.contains(r#""fraction":"missing""#),
+        "a list with count() reads max() exactly: {lowered}"
+    );
+}
+
+/// A name of `include` that is quoted with its backticks is the field that they quote, the column
+/// that `match()` then asks the table for.
+#[test]
+fn a_table_has_the_columns_that_its_include_quotes_in_backticks() {
+    let made = module(
+        "defineTable(query={t=def}, name=\"roles\", include=[u, \"`role`\"]) | match(\"roles\", field=u, include=role)",
+    );
+    assert!(!made.contains("\"box\":\"match\""), "{made}");
+}
+
+/// functions-definetable: `include` lists the columns, each parameter once, and a table has a
+/// name. A pattern among the columns, a parameter written twice and an empty name are what no
+/// page says anything of, so such a call is a box.
+#[test]
+fn a_table_that_no_page_writes_is_a_box() {
+    for table in [
+        r#"defineTable(query={t=def}, name="", include=[u])"#,
+        r#"defineTable(query={t=def}, name="roles", include=["u*"])"#,
+        r#"defineTable(query={t=def}, name="roles", include=[u], include=[role])"#,
+    ] {
+        let made = module(&format!("{table} | t=use"));
+        assert!(made.contains(r#""box":"defineTable""#), "{table}: {made}");
     }
 }

@@ -15,7 +15,7 @@ use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{Choice, Open};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{down, fraction, int_value, number, whole};
+use opentide_semantics::number::{cast, down, fraction, int_value, number, real_times, whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Civil, ascii_lower, civil, date, day_number, decimal, find, fits, fixed_offset, int_text,
@@ -462,11 +462,12 @@ pub open spec fn zone_written(args: Seq<(Text, Arg)>) -> Option<Option<Text>> {
 /// The zone of a `time:` function. Where the call writes none, it is the query's, but
 /// for the field `@timezone` where it is there (the default of `timezoneField`, but
 /// not for `time:dayOfMonth`, whose page gives it no such default), which only the
-/// vendor reads: none.
+/// vendor reads: none. A millisecond is the same in every zone, whose offsets are
+/// whole seconds, so `time:millisecond` does not ask that field.
 pub open spec fn zone_asked(q: Asked, part: TimePart, args: Seq<(Text, Arg)>) -> Option<Text> {
     match zone_written(args) {
         Some(Some(zone)) => Some(zone),
-        Some(None) => if !(part is Day) && there(field(q, "@timezone"@)) {
+        Some(None) => if !(part is Day) && !(part is Millisecond) && there(field(q, "@timezone"@)) {
             None
         } else {
             Some(query_zone(q))
@@ -547,24 +548,43 @@ pub open spec fn epoch_millis(at: int) -> Value {
     int_value(down(at, 1_000_000))
 }
 
-/// The milliseconds that a number is in the unit of a special format: "seconds"
-/// may have a fraction, "for the special formats that specify seconds".
+/// The nanoseconds that one of the numbers of a special format counts: a
+/// millisecond, a nanosecond, else a second.
+pub open spec fn special_unit(format: Text) -> int {
+    if format == "millis"@ || format == "milliseconds"@ || format == "unixtimemillis"@ {
+        1_000_000
+    } else if format == "nanos"@ {
+        1
+    } else {
+        1_000_000_000
+    }
+}
+
+/// The milliseconds that a number is in the unit of a special format; no value
+/// for what is no number. The number is the decimal that is written: "1690480444.589
+/// means 2023-07-27 19:54:04 and 589 milliseconds". "Seconds" may have a
+/// fraction, "for the special formats that specify seconds", and nanoseconds are
+/// cut to milliseconds. None for a number of milliseconds with a fraction, for
+/// one whose time does not fit the 64 bits of nanoseconds, and for a boolean: no
+/// page says what the vendor does with them.
 pub open spec fn special_time(format: Text, v: Value) -> Option<Value> {
-    match number(v) {
-        None => Some(Value::Missing),
-        Some(x) => {
-            let (n, d) = fraction(x);
-            if format == "millis"@ || format == "milliseconds"@ || format == "unixtimemillis"@ {
-                match whole(v) {
-                    Some(millis) => Some(int_value(millis)),
-                    None => None,
-                }
-            } else if format == "nanos"@ {
-                Some(int_value(down(n, d * 1_000_000)))
+    if double(v) is Missing {
+        Some(Value::Missing)
+    } else {
+        let unit = special_unit(format);
+        let at = match number(v) {
+            Some(Value::Int(n)) => Some(n * unit),
+            Some(Value::Real(r)) => Some(real_times(r, unit)),
+            _ => None,
+        };
+        match at {
+            Some(at) => if fits(at) && (unit != 1_000_000 || at % 1_000_000 == 0) {
+                Some(Value::Int(at / 1_000_000))
             } else {
-                Some(int_value(down(n * 1000, d)))
-            }
-        },
+                None
+            },
+            None => None,
+        }
     }
 }
 
@@ -592,23 +612,31 @@ pub open spec fn written_offset(s: Text) -> Option<int> {
 
 /// The default format of a text: an ISO 8601 time with a `T` and an offset. A
 /// `zone` that the call names "overrides the timezone in the event": the clock
-/// time is read there. No value for any other text.
-pub open spec fn iso_time(s: Text, zone: Option<Text>) -> Value {
-    match (read_time(s), written_offset(s)) {
-        (Some(at), Some(offset)) => if s.len() > 10 && s[10] == 'T' {
-            match zone {
-                Some(zone) => {
-                    let wall = at + offset * 1_000_000_000;
-                    epoch_millis(
-                        shown_at(zone, wall / 1_000_000_000) * 1_000_000_000 + wall % 1_000_000_000,
-                    )
-                },
-                None => epoch_millis(at),
-            }
-        } else {
-            Value::Missing
-        },
-        _ => Value::Missing,
+/// time is read there. A text without a `T` is no time. Any other text that does
+/// not read as one is the vendor's, and so is a time that does not fit the 64 bits
+/// of nanoseconds (before 1677 or after 2262): "a subset of Java's
+/// DateTimeFormatter" does not say which other forms it takes.
+pub open spec fn iso_time(s: Text, zone: Option<Text>) -> Option<Value> {
+    if !s.contains('T') {
+        Some(Value::Missing)
+    } else {
+        match (read_time(s), written_offset(s)) {
+            (Some(at), Some(offset)) => {
+                let read = match zone {
+                    Some(zone) => {
+                        let wall = at + offset * 1_000_000_000;
+                        shown_at(zone, wall / 1_000_000_000) * 1_000_000_000 + wall % 1_000_000_000
+                    },
+                    None => at,
+                };
+                if s.len() > 10 && s[10] == 'T' && fits(at) && fits(read) {
+                    Some(epoch_millis(read))
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        }
     }
 }
 
@@ -694,6 +722,30 @@ pub open spec fn each_after(part: Text, rest: Option<Seq<Text>>) -> Option<Seq<T
     }
 }
 
+/// Whether a pattern of Java's can begin with a number. A letter without padding
+/// directly before one takes as many digits as it finds in the module's reading,
+/// and Java's may take fewer: that is the vendor's.
+pub open spec fn digits_first(f: Text) -> bool
+    decreases f.len(),
+{
+    if f.len() == 0 {
+        false
+    } else if f[0] == 'y' || f[0] == 'd' || f[0] == 'H' || f[0] == 'm' || f[0] == 's' || f[0]
+        == 'S' {
+        true
+    } else if f[0] == 'M' {
+        run_length(f) < 3
+    } else if f[0] == '[' {
+        // The optional part may be taken or left out.
+        digits_first(f.skip(1)) || match find(f, seq![']'], 1) {
+            Some(end) => 1 <= end < f.len() && digits_first(f.skip(end + 1int)),
+            None => false,
+        }
+    } else {
+        '0' <= f[0] <= '9'
+    }
+}
+
 /// The formats that a pattern of Java's `DateTimeFormatter` can be, one for
 /// each way of taking its optional parts `[..]`, the fuller first. None where a
 /// letter is not said, or optional parts are inside each other.
@@ -741,7 +793,8 @@ pub open spec fn java_formats(f: Text) -> Option<Seq<Text>>
     } else if ('a' <= f[0] <= 'z') || ('A' <= f[0] <= 'Z') {
         let many = run_length(f);
         match java_letter(f[0], many) {
-            Some(part) => if 0 < many <= f.len() {
+            Some(part) => if 0 < many <= f.len() && !(part.len() == 3 && part[1] == '-'
+                && digits_first(f.skip(many as int))) {
                 each_after(part, java_formats(f.skip(many as int)))
             } else {
                 None
@@ -775,9 +828,10 @@ pub open spec fn first_read(formats: Seq<Text>, zone: Text, s: Text) -> Option<i
 }
 
 /// The zone that a call of `parseTimestamp` gives a time without one: that of
-/// `timezone`, else that in the field `timezoneField`. `Some(None)` where
-/// neither is there, and then "the timestamp will not be parsed"; none where
-/// the zone has no meaning.
+/// `timezone`. `Some(None)` where the call names none and the field `@timezone`
+/// is not there, and then "the timestamp will not be parsed". None where the
+/// zone has no meaning: what only the field gives is read by the vendor, as for
+/// `time:`.
 pub open spec fn parse_zone(q: Asked, args: Seq<(Text, Arg)>) -> Option<Option<Text>> {
     if argument(args, "timezone"@) is Some {
         match literal_of(q, args, "timezone"@) {
@@ -788,15 +842,10 @@ pub open spec fn parse_zone(q: Asked, args: Seq<(Text, Arg)>) -> Option<Option<T
             None => None,
         }
     } else {
-        match field_value(q, args, "timezoneField"@, "@timezone"@) {
-            Some(v) => match as_text(v) {
-                Some(s) => match zone_of(s) {
-                    Some(zone) => Some(Some(zone)),
-                    None => None,
-                },
-                None => Some(None),
-            },
-            None => None,
+        if there(field(q, "@timezone"@)) {
+            None
+        } else {
+            Some(None)
         }
     }
 }
@@ -829,12 +878,15 @@ pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: 
             };
             match zone {
                 Some(Some(zone)) => match as_text(v) {
-                    Some(s) => Some(
-                        match first_read(formats, zone, s) {
-                            Some(at) => epoch_millis(at),
-                            None => Value::Missing,
+                    Some(s) => match first_read(formats, zone, s) {
+                        // A date outside 64 bits of nanoseconds is the vendor's.
+                        Some(at) => if fits(at) {
+                            Some(epoch_millis(at))
+                        } else {
+                            None
                         },
-                    ),
+                        None => Some(Value::Missing),
+                    },
                     None => Some(Value::Missing),
                 },
                 Some(None) => Some(Value::Missing),
@@ -844,16 +896,47 @@ pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: 
     }
 }
 
+/// Whether a word stands in a text from a place.
+pub open spec fn stands_at(s: Text, i: int, word: Text) -> bool {
+    0 <= i && i + word.len() <= s.len() && s.subrange(i, i + word.len()) == word
+}
+
+/// Whether a query reads, from a place, what `parseTimestamp()` writes beside its
+/// value: it names `@timezone` or `@error`, or has a function of a part of a
+/// time, whose zone is the former's (`time:dayOfMonth()` has none).
+pub open spec fn stamp_read_at(query: Text, i: int) -> bool {
+    let small = query.map_values(|c: char| ascii_lower(c));
+    ||| stands_at(query, i, "@timezone"@)
+    ||| stands_at(query, i, "@error"@)
+    ||| stands_at(small, i, "time:"@) && !stands_at(small, i + 5, "dayofmonth"@)
+}
+
+pub open spec fn reads_stamps(query: Text) -> bool {
+    exists|i: int| #[trigger] stamp_read_at(query, i)
+}
+
 /// The `parseTimestamp()` function: `field` is needed; `format` is ISO 8601
 /// when left out. Without the case of letters it has no meaning here.
+///
+/// Beside its value it also writes `@timezone` and an error field: "If the
+/// timestamp is parsed it will create a field @timestamp containing the parsed
+/// timestamp in UTC milliseconds and a @timezone field containing the original
+/// timezone", and `addErrors` says "Whether to add an error field to the event,
+/// if it was not possible to find a timestamp". The value here is that of the
+/// field of `as` alone, so a call that says how those two are written
+/// (`addErrors`, `timezoneAs`, `timezoneField`), and a call in a query that reads
+/// them, are the vendor's.
 pub open spec fn parse_timestamp_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match (
         named_value(q, args, "field"@),
         literal_or(q, args, "format"@, default_format()),
         flag(q, args, "caseSensitive"@, true),
-        flag(q, args, "addErrors"@, true),
+        argument(args, "addErrors"@) is None && argument(args, "timezoneAs"@) is None && argument(
+            args,
+            "timezoneField"@,
+        ) is None && !reads_stamps(q.query),
     ) {
-        (Some(v), Some(format), Some(true), Some(_)) => {
+        (Some(v), Some(format), Some(true), true) => {
             let lower = format.map_values(|c: char| ascii_lower(c));
             if is_special(lower) {
                 special_time(lower, v)
@@ -871,7 +954,7 @@ pub open spec fn parse_timestamp_given(q: Asked, args: Seq<(Text, Arg)>) -> Opti
                 };
                 match zone {
                     Some(zone) => match as_text(v) {
-                        Some(s) => Some(iso_time(s, zone)),
+                        Some(s) => iso_time(s, zone),
                         None => Some(Value::Missing),
                     },
                     None => None,
@@ -1000,7 +1083,8 @@ proof fn fact_seconds_are_thousands()
     assert("seconds"@.len() == 7 && "milliseconds"@.len() == 12);
     assert("seconds"@.len() != "unixtimemillis"@.len());
     reveal(int_value);
-    assert(down(5000, 1) == 5000) by (nonlinear_arith);
+    reveal(cast);
+    assert(!(double(Value::Int(5)) is Missing)) by (compute);
 }
 
 /// "parseTimestamp reads the name of a month and one or two spaces": the
@@ -1063,7 +1147,7 @@ proof fn fact_an_optional_space()
 /// "a text that is no time makes no field": `soon`.
 proof fn fact_a_word_is_no_time()
     ensures
-        iso_time(seq!['s', 'o', 'o', 'n'], None) == Value::Missing,
+        iso_time(seq!['s', 'o', 'o', 'n'], None) == Some(Value::Missing),
 {
 }
 

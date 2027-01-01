@@ -40,6 +40,8 @@ use super::super::joins::{
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Event, Events, aggregates, joins};
 #[cfg(verus_keep_ghost)]
+use super::branches::chain_tried;
+#[cfg(verus_keep_ghost)]
 use super::calls::{call_means, composed, stats_means};
 #[cfg(verus_keep_ghost)]
 use super::chain::{reads_chain, searched, step_means};
@@ -76,8 +78,13 @@ pub open spec fn inner_steps(
 {
     if depth < DEPTH {
         exists|stages: Seq<Stage>, end: Layout| #[trigger]
-            reads_chain(step_means(query, (depth + 1) as nat), cols, steps, stages, end) && stage
-                == piped(stages)
+            chain_tried(stages, end) && reads_chain(
+                step_means(query, (depth + 1) as nat),
+                cols,
+                steps,
+                stages,
+                end,
+            ) && stage == piped(stages)
     } else {
         false
     }
@@ -644,7 +651,7 @@ pub open spec fn defined_says(query: Text, call: Call, depth: nat, rows: Rows) -
             &&& of_parameters(args, seq!["query"@, "name"@, "include"@, "start"@, "end"@, "view"@])
             &&& name.len() > 0
             &&& exists|s: Stage| #[trigger]
-                inner(query, first_layout(), p, depth, s) && rows == table_rows(
+                stage_tried(s) && inner(query, first_layout(), p, depth, s) && rows == table_rows(
                     query,
                     own_window(args),
                     s,
@@ -653,6 +660,16 @@ pub open spec fn defined_says(query: Text, call: Call, depth: nat, rows: Rows) -
         },
         _ => false,
     }
+}
+
+/// A trigger for a reading of a subquery: one that names no function of the recursion.
+pub open spec fn stage_tried(stage: Stage) -> bool {
+    true
+}
+
+/// The same for the rows of a table.
+pub open spec fn rows_tried(rows: Rows) -> bool {
+    true
 }
 
 /// The rows of a table whose subquery is `sub`.
@@ -992,7 +1009,7 @@ pub open spec fn join_means(
         match_says(query, call, depth, true, false, stage)
     } else if name == "defineTable"@ {
         stage == define_stage() && exists|rows: Rows| #[trigger]
-            defined_says(query, call, depth, rows)
+            rows_tried(rows) && defined_says(query, call, depth, rows)
     } else if name == "readFile"@ {
         read_file_says(query, call, depth, stage)
     } else {

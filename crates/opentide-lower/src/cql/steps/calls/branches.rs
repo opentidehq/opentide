@@ -109,6 +109,8 @@ use super::super::is_there;
 
 mod copies;
 mod matches;
+#[cfg(verus_keep_ghost)]
+mod moves;
 
 use copies::source_of;
 #[cfg(verus_keep_ghost)]

@@ -134,7 +134,9 @@ fn parse_timestamp_counts_in_the_unit_that_the_format_names() {
 #[test]
 fn parse_timestamp_is_a_box_where_it_would_leave_something_out() {
     let base = "parseTimestamp(\"seconds\", field=f)";
-    assert!(!boxed(&module(base), "parseTimestamp"));
+    // It is computed, with a box beside it for a number of no time of the module's.
+    let computed = "\"to\":\"time\",\"unit\":\"1s\"";
+    assert!(module(base).contains(computed));
     for query in [
         "parseTimestamp(\"seconds\", field=f, foo=1)".to_owned(),
         "parseTimestamp(\"seconds\", field=f, caseSensitive=false)".to_owned(),
@@ -142,7 +144,11 @@ fn parse_timestamp_is_a_box_where_it_would_leave_something_out() {
         format!("{base} | @timezone = x"),
         format!("{base} | h := time:hour(field=@timestamp)"),
     ] {
-        assert!(boxed(&module(&query), "parseTimestamp"), "{query}");
+        let module = module(&query);
+        assert!(
+            boxed(&module, "parseTimestamp") && !module.contains(computed),
+            "{query}"
+        );
     }
     // A saved search reads the zone too.
     let definitions = Definitions {
@@ -153,7 +159,10 @@ fn parse_timestamp_is_a_box_where_it_would_leave_something_out() {
         .into(),
     };
     let saved = module_with(&format!("{base} | $s()"), &definitions);
-    assert!(boxed(&saved, "parseTimestamp"), "{saved}");
+    assert!(
+        boxed(&saved, "parseTimestamp") && !saved.contains(computed),
+        "{saved}"
+    );
 }
 
 /// A format with the month's name and a year, in the letters of Java.
