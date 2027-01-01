@@ -385,6 +385,7 @@ proof fn lemma_unmatched_flows(
             let held = (g.env.references)(file)[i];
             assert(file_of[i] == stored(held));
             assert forall|n: Text| one_string(#[trigger] value_at(stored(held), n)) by {
+                reveal(super::super::super::flow::text_files);
                 assert(super::super::super::flow::a_text(value_at(stored(held), n)));
             }
             lemma_cell(held, column);
@@ -615,6 +616,7 @@ proof fn lemma_lookup(
         assert forall|i: int, n: Text| 0 <= i < (g.env.references)(file).len() implies one_string(
             #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), n),
         ) by {
+            reveal(super::super::super::flow::text_files);
             assert(super::super::super::flow::a_text(
                 value_at(stored((g.env.references)(file)[i]), n),
             ));

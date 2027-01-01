@@ -356,6 +356,7 @@ pub open spec fn a_text(v: Value) -> bool {
 /// What is taken for granted of the lookup files of a run, and of nothing else of the
 /// environment: a cell is one text, or missing. An uploaded file is CSV or JSON, and
 /// `match()` compares its cells "using exact string matching" (functions-match).
+#[verifier::opaque]
 pub open spec fn text_files(g: Ground) -> bool {
     forall|file: Text, i: int, name: Text|
         0 <= i < (g.env.references)(file).len() ==> a_text(
@@ -373,6 +374,7 @@ pub proof fn lemma_some_file_is_text() -> (g: Ground)
     let row: Record = Seq::empty();
     let env = Env { references: |file: Text| seq![row], ..blank() };
     let g = Ground { env, own: Map::empty(), run: arbitrary() };
+    reveal(text_files);
     assert forall|file: Text, i: int, name: Text|
         0 <= i < (g.env.references)(file).len() implies a_text(
         #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), name),
@@ -434,7 +436,9 @@ pub proof fn lemma_some_flow_is_met(m: Module)
     }
     assert(vendors(ground(w)));
     assert(logged_fields(ground(w)));
-    assert(text_files(ground(w)));
+    assert(text_files(ground(w))) by {
+        reveal(text_files);
+    }
 }
 
 /// The plans a session has names for, in a run of a query of LogScale's.
