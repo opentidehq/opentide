@@ -10,6 +10,7 @@ use crate::words::{Case, Dialect, Span, Truth};
 
 use super::filter::RAW;
 use super::filter::text_test;
+use super::kv_build::{Pairs, literal};
 use super::names::Names;
 use super::{Flow, Lowerer, wide};
 use opentide_cql::reading::Call;
@@ -19,58 +20,6 @@ const COLUMNS: usize = 64;
 
 /// The column the values of a line are in while `parseCsv()` sets its columns.
 const PARTS: &str = "$parts";
-
-/// A key of `kvParse()` as a text writes it.
-const KEY: &str = r#"(?:"[^"\\=]+"|'[^'\\=]+'|[^\s,="'\\()\[\]{}<>;|&]+)"#;
-
-/// The characters of a value without quotes. The vendor's own queries have a
-/// `|` in one.
-const PLAIN: &str = r#"[^\s,="'\\()\[\]{}<>;&]"#;
-
-/// How a text of `kvParse()` writes a pair.
-struct Pairs {
-    /// One part of a text: a pair, or a word.
-    part: String,
-    /// A text whose parts are all in the forms that leave no doubt: words and
-    /// pairs, apart by spaces or commas.
-    text: String,
-    /// What must hold where a key starts.
-    start: &'static str,
-    /// What stands after a key, in a group for each way a value is written.
-    value: String,
-    groups: u32,
-}
-
-impl Pairs {
-    /// `spaced` is whether `key = value` is a pair, or else a key with an
-    /// empty value. With `no_empty` a pair with an empty value is none: the key
-    /// is taken where it has a value, also behind or before that pair.
-    fn new(spaced: bool, no_empty: bool) -> Self {
-        // An `=` in a value is of the value. A mark at its end may be the
-        // sentence's.
-        let plain = format!("{PLAIN}+(?:={PLAIN}+)*(?<![.:!?])");
-        let (start, sign, bare, empty) = if spaced {
-            // What stands after ` = ` is a value.
-            ("(?<! = )", "(?: = |=)", "", "")
-        } else {
-            ("", "=", "| =(?= [^\\s,=])", "| =(?= [^\\s,=])()")
-        };
-        let quoted = r#""[^"\\]*"|'[^'\\]*'"#;
-        let part = format!(r#"(?:{KEY}(?:{sign}(?:{quoted}|{plain}){bare})|[^\s,="'\\]+)"#);
-        let text = format!(r#"(?s)^[\s,]*(?:{part}(?:[\s,]+|$))*$"#);
-        let (many, empty) = if no_empty { ("+", "") } else { ("*", empty) };
-        let value =
-            format!(r#"(?:{sign}(?:"([^"]{many})"|'([^']{many})'|({plain}))(?=[\s,]|$){empty})"#);
-        let groups = if empty.is_empty() { 3 } else { 4 };
-        Self {
-            part,
-            text,
-            start,
-            value,
-            groups,
-        }
-    }
-}
 
 impl Lowerer<'_> {
     /// Whether a part of a text matches an expression.
@@ -334,16 +283,7 @@ impl Lowerer<'_> {
         pairs: &Pairs,
         at: ByteSpan,
     ) -> Term {
-        // What stands before the key: as few parts as can be for the first of
-        // it, and as many for the last. A key is taken where a part starts, so
-        // never inside a value in quotes.
-        let skip = if first { "*?" } else { "*" };
-        let key = literal(key);
-        let Pairs {
-            part, start, value, ..
-        } = pairs;
-        let pattern =
-            format!(r#"(?s)^[\s,]*(?:{part}[\s,]+){skip}{start}(?:{key}|"{key}"|'{key}'){value}"#);
+        let pattern = pairs.pattern(key, first);
         let groups = (1..=pairs.groups)
             .map(|group| {
                 let taken = Term::call("capture", vec![text.again()])
@@ -364,18 +304,4 @@ impl Lowerer<'_> {
         let cases = vec![(plain, self.at(parsed, at)), (other, unsaid)];
         self.at(Term::choose(cases, None), at)
     }
-}
-
-/// A text as an expression that matches it and nothing else, also in a class.
-/// `<` and `>` have no meaning of their own where a text stands here, and a
-/// module reads no `\` before them.
-fn literal(of: &str) -> String {
-    let mut out = String::with_capacity(of.len());
-    for c in of.chars() {
-        if c.is_ascii_punctuation() && c != '<' && c != '>' {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
