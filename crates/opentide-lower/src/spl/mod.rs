@@ -98,6 +98,7 @@ mod sets;
 mod shuffled;
 mod slashed;
 mod sorted;
+mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;

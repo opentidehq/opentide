@@ -10006,5 +10006,24 @@
     "rows": [
       {"id": "2"}
     ]
+  },
+  {
+    "name": "mvexpand: the values of one row stay together",
+    "query": "index=main | makemv delim=\",\" v | table k id v | sort 0 k | mvexpand v | head 5 | table id v",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::table", "command::sort", "command::mvexpand", "command::head"],
+    "says": "hand",
+    "source": "rows by hand, from what `mvexpand_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "k": "1", "id": "a", "v": "p,q,r"}},
+      {"fields": {"index": "main", "k": "1", "id": "a", "v": "p,q,r"}},
+      {"fields": {"index": "main", "k": "2", "id": "b", "v": "s"}}
+    ],
+    "rows": [
+      {"id": "a", "v": "p"},
+      {"id": "a", "v": "q"},
+      {"id": "a", "v": "r"},
+      {"id": "a", "v": "p"},
+      {"id": "a", "v": "q"}
+    ]
   }
 ]
