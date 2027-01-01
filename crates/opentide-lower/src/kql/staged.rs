@@ -26,6 +26,7 @@ use vstd::prelude::*;
 
 use super::Kql;
 use super::captured::{covers_parse, walks_parse};
+use super::computed::{are_computed, covers_computed};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
@@ -709,7 +710,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
-        Does::Expand(x) => covers_expand(q, t, x),
+        Does::Expand(x) => covers_expand(q, t, x) || covers_computed(q, t, x),
         _ => false,
     }
 }
@@ -964,7 +965,10 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             items@,
         ),
         Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@),
-        Does::Expand(x) => !are_lists(known(from.columns@), x),
+        Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
+            known(from.columns@),
+            x,
+        ),
         Does::Where(_)
         | Does::Serialize
         | Does::Reorder

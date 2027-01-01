@@ -184,8 +184,6 @@ pub(super) fn is_zero(node: &Expr) -> bool {
     }
 }
 
-verus! {} // verus!
-
 /// Whether a literal is a number that is not whole.
 #[verus_spec(r =>
     ensures

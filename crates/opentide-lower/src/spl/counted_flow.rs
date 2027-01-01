@@ -1087,10 +1087,7 @@ proof fn lemma_shaped(
     let all = crate::told::arranged::arranged(out, found);
     assert forall|i: int| 0 <= i < all.len() implies {
         &&& forall|k: int|
-            0 <= k < by.len() ==> at_name(
-                #[trigger] all[i],
-                column_of(#[trigger] by[k]),
-            ) is Str
+            0 <= k < by.len() ==> at_name(#[trigger] all[i], column_of(#[trigger] by[k])) is Str
         &&& forall|j: int|
             0 <= j < asks.len() && counts_always(asks[j].function) ==> at_name(
                 all[i],

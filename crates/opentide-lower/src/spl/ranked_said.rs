@@ -31,12 +31,7 @@ verus! {
 
 // ---- The order
 /// How two groups stand in `top` or `rare`: by the texts of `by`, then as they are ranked.
-pub open spec fn full_order(
-    n: int,
-    rare: bool,
-    a: (nat, Seq<Text>),
-    b: (nat, Seq<Text>),
-) -> Order {
+pub open spec fn full_order(n: int, rare: bool, a: (nat, Seq<Text>), b: (nat, Seq<Text>)) -> Order {
     then(
         groups_order(a.1.take(n), b.1.take(n), false),
         rank_order((a.0, a.1.skip(n)), (b.0, b.1.skip(n)), rare),
@@ -138,8 +133,8 @@ pub proof fn lemma_first_ranks(
     let n = of.by.len() as int;
     let some = ks.take(cut);
     let ranked = |k: Seq<Text>| (members(rows, cells, k, false).len(), k.skip(n));
-    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).len() == n
-        + of.fields.len() && members(rows, cells, ks[i], false).len() > 0 by {
+    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).len() == n + of.fields.len()
+        && members(rows, cells, ks[i], false).len() > 0 by {
         assert(ks.contains(ks[i]));
     }
     assert forall|i: int, j: int| 0 <= i < j < ks.len() implies then(
@@ -336,13 +331,7 @@ proof fn lemma_fields_stand(
 }
 
 /// Groups stand as a module sorts them.
-pub proof fn lemma_rank_stands(
-    n: nat,
-    m: nat,
-    rare: bool,
-    a: (nat, Seq<Text>),
-    b: (nat, Seq<Text>),
-)
+pub proof fn lemma_rank_stands(n: nat, m: nat, rare: bool, a: (nat, Seq<Text>), b: (nat, Seq<Text>))
     requires
         a.1.len() == n + m,
         b.1.len() == n + m,
@@ -416,13 +405,7 @@ pub(in crate::spl) open spec fn plainly() -> How {
 
 /// A row's keys are those of its group.
 #[verifier::spinoff_prover]
-proof fn lemma_row_keys(
-    cols: Layout,
-    of: Ranked,
-    row: Record,
-    k: Seq<Text>,
-    count: nat,
-)
+proof fn lemma_row_keys(cols: Layout, of: Ranked, row: Record, k: Seq<Text>, count: nat)
     requires
         is_counted(cols, of, row),
         k.len() == of.by.len() + of.fields.len(),
@@ -510,8 +493,7 @@ pub(in crate::spl) proof fn lemma_ranking(
         of.most > 0 ==> of.by.len() == 0,
         of.fields.len() > 0,
         after.cols == mid.cols,
-        forall|i: int|
-            0 <= i < mid.rows.len() ==> is_counted(mid.cols, of, #[trigger] mid.rows[i]),
+        forall|i: int| 0 <= i < mid.rows.len() ==> is_counted(mid.cols, of, #[trigger] mid.rows[i]),
         picks(mid.cols, of, rare, mid.rows, found, after.rows),
     ensures
         ranking(s, before, of, rare, after),
@@ -558,10 +540,8 @@ pub(in crate::spl) proof fn lemma_ranking(
         by,
         all[i],
         mid.rows[found[i]],
-    ) && is_number(
-        at(mid.rows[found[i]], place_of(cols, of.count)),
-        (count(all[i]) as int, 1),
-    ) && all[i].len() == n + m by {
+    ) && is_number(at(mid.rows[found[i]], place_of(cols, of.count)), (count(all[i]) as int, 1))
+        && all[i].len() == n + m by {
         let (k, row) = (had[found[i]], mid.rows[found[i]]);
         assert(had.contains(k));
         assert(has_keys(cols, by, k, row));
@@ -655,7 +635,10 @@ proof fn lemma_fewer_honest(
     ensures
         honest(of, text, evaluated, some, place),
 {
-    assert forall|i: int| 0 <= i < some.len() implies can_hold(of, at(#[trigger] some[i], place)) by {
+    assert forall|i: int| 0 <= i < some.len() implies can_hold(
+        of,
+        at(#[trigger] some[i], place),
+    ) by {
         assert(can_hold(of, at(rows[found[i]], place)));
     }
 }

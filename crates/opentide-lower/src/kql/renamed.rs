@@ -385,6 +385,7 @@ proof fn lemma_made_row(row: Record, of: Pairs)
 }
 
 /// The columns that the meaning sets over others.
+#[verifier::spinoff_prover]
 proof fn lemma_put_renamed(row: Record, into: Record, of: Pairs, n: nat)
     requires
         n <= of.len(),
@@ -423,6 +424,7 @@ proof fn lemma_put_renamed(row: Record, into: Record, of: Pairs, n: nat)
             if i < m {
                 assert(of[i].0@ != of[m as int].0@);
                 assert(as_map(before).contains_key(of[i].0@));
+                assert(as_map(before)[of[i].0@] == column(Value::Map(row), of[i].1@));
             }
         }
         assert forall|c: Text| (forall|i: int| 0 <= i < n ==> (#[trigger] of[i]).0@ != c) implies (
@@ -430,7 +432,9 @@ proof fn lemma_put_renamed(row: Record, into: Record, of: Pairs, n: nat)
             after,
         )[c] == as_map(into)[c] by {
             assert(of[m as int].0@ != c);
+            assert(forall|i: int| 0 <= i < m ==> (#[trigger] of[i]).0@ != c);
             assert(as_map(before).contains_key(c) == as_map(into).contains_key(c));
+            assert(as_map(before)[c] == as_map(into)[c]);
         }
     }
 }

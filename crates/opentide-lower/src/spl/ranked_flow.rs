@@ -119,12 +119,12 @@ proof fn lemma_picks(
     let was = arranged(rows, from);
     let by = rank_ways(asks.by.len(), asks.fields.len(), rare);
     let read = |row: Record| rank_values(cols, asks, row);
-    assert forall|i: int| 0 <= i < rows.len() implies was[#[trigger] r[i]] == rows[found[i]].row by {
+    assert forall|i: int| 0 <= i < rows.len() implies was[#[trigger] r[i]]
+        == rows[found[i]].row by {
         assert(from[r[i]] == found[i]);
     }
-    assert forall|i: int, j: int|
-        #![trigger r[i], r[j]]
-        0 <= i < j < r.len() implies !(crate::told::rows::stands(
+    assert forall|i: int, j: int| #![trigger r[i], r[j]] 0 <= i < j < r.len() implies !(
+    crate::told::rows::stands(
         by,
         opentide_semantics::keys::as_keys(rank_values(cols, asks, was[r[i]])),
         opentide_semantics::keys::as_keys(rank_values(cols, asks, was[r[j]])),

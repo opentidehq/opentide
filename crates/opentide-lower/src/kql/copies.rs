@@ -485,14 +485,39 @@ pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
             ..
         }) = rest.first_mut()
         {
-            let is_copy = |item: &Item| match value_of(item).map(|of| &of.says) {
-                Some(Says::Name(name)) => {
-                    !matches!(name.stands, Stands::Nothing) || may_copy(source, before, &name.text)
-                }
-                _ => true,
+            let is_copy = |item: &Item| match value_of(item) {
+                Some(of) => reads_copy(source, before, of),
+                None => true,
             };
             of.copied = of.lists.iter().any(|(item, _)| is_copy(item));
         }
+    }
+}
+
+/// Whether a value may be no more than a column that is a copy of another one after these
+/// stages: its name, or a call that is given it. A `split` and a `dynamic([…])` make a list of
+/// their own.
+fn reads_copy(source: &Source, before: &[Stage], of: &Expr) -> bool {
+    match &of.says {
+        Says::Name(name) => {
+            !matches!(name.stands, Stands::Nothing) || may_copy(source, before, &name.text)
+        }
+        Says::Plus(of) => reads_copy(source, before, of),
+        Says::Dynamic(_) => false,
+        Says::Call(call) => {
+            if !matches!(call.stands, Stands::Nothing)
+                || call.args.is_empty()
+                || matches!(call.name.as_str(), "column_ifexists" | "columnifexists")
+            {
+                return true;
+            }
+            call.name != "split"
+                && call.args.iter().any(|one| match one {
+                    Argument::Of(of) => reads_copy(source, before, of),
+                    _ => true,
+                })
+        }
+        _ => may_be_a_column(of),
     }
 }
 

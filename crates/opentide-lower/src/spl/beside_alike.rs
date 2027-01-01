@@ -101,11 +101,17 @@ proof fn lemma_each_alike(s: Searched, cols: Layout, a: Seq<Record>, b: Seq<Reco
     hide(row_alike);
     hide(read_of);
     hide(field_of);
-    assert forall|i: int|
-        #![trigger a[i]]
-        #![trigger b[i]]
-        0 <= i < a.len() implies read_of(s, cols, a[i], of) == read_of(s, cols, b[i], of)
-        && field_of(s, cols, a[i], "_time"@) == field_of(s, cols, b[i], "_time"@) by {
+    assert forall|i: int| #![trigger a[i]] #![trigger b[i]] 0 <= i < a.len() implies read_of(
+        s,
+        cols,
+        a[i],
+        of,
+    ) == read_of(s, cols, b[i], of) && field_of(s, cols, a[i], "_time"@) == field_of(
+        s,
+        cols,
+        b[i],
+        "_time"@,
+    ) by {
         assert(row_alike(a[i], b[i]));
         lemma_read_alike(s, cols, a[i], b[i], of);
         lemma_field_alike(s, cols, a[i], b[i], "_time"@);
@@ -256,9 +262,7 @@ proof fn lemma_key_alike(s: Searched, cols: Layout, by: Seq<Text>, a: Record, b:
         lemma_field_alike(s, cols, a, b, by[i]);
     }
     let key = |row: Record|
-        by.map_values(
-            |n: Text| super::meaning::stages::rows::key_of(field_of(s, cols, row, n))->0,
-        );
+        by.map_values(|n: Text| super::meaning::stages::rows::key_of(field_of(s, cols, row, n))->0);
     assert(key(a) =~= key(b));
 }
 
@@ -312,7 +316,9 @@ pub(in crate::spl) proof fn lemma_given_alike(
         rows_alike(a, b),
         0 <= i < a.len(),
         forall|j: int|
-            0 <= j < asks.len() ==> super::counted_gives::is_unordered((#[trigger] asks[j]).function),
+            0 <= j < asks.len() ==> super::counted_gives::is_unordered(
+                (#[trigger] asks[j]).function,
+            ),
         is_given_beside(s, cols, by, asks, a, a[i], said),
     ensures
         is_given_beside(s, cols, by, asks, b, b[i], said),
@@ -387,7 +393,8 @@ pub(in crate::spl) proof fn lemma_ready_alike(
             }
         }
     }
-    assert forall|i: int, j: int| 0 <= i < b.len() && 0 <= j < asks.len() implies #[trigger] is_ready(
+    assert forall|i: int, j: int|
+        0 <= i < b.len() && 0 <= j < asks.len() implies #[trigger] is_ready(
         asks[j],
         held_in(s, cols, of_key(s, cols, by, b, #[trigger] b[i]), asks[j].of),
     ) by {
