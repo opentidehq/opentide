@@ -139,7 +139,7 @@ worded!(Method: Nearest "nearest", Linear "linear");
 worded!(Quantor: Any "any", All "all");
 worded!(Span: Whole "whole", Part "part");
 worded!(Wildcards: StarMark "*?", Star "*", Sql "%_");
-worded!(Dialect: Re2 "re2", Pcre "pcre", Java "java", Lucene "lucene", Rust "rust", Oniguruma "oniguruma");
+worded!(Dialect: Re2 "re2", Pcre "pcre", Java "java", Lucene "lucene", Rust "rust", Oniguruma "oniguruma", Kusto "kusto");
 worded!(WordPart: Whole "whole", Prefix "prefix", Suffix "suffix", Phrase "phrase", AllWords "all_words");
 worded!(Case: Exact "exact", Ascii "ascii", Simple "simple", Full "full");
 worded!(As: Number "number", Str "string", Bool "bool", Time "time", Ip "ip", Auto "auto");
