@@ -225,7 +225,7 @@ fn with_joint(columns: Columns, of: &Table, a: &Table, b: &Table) -> Columns {
 }
 
 /// The names that a joined table may have, where they are known of both.
-// unproved(guess): a table's `listed` only says which columns a later `table *` or `fillnull`
+// unproved(no-promise): a table's `listed` only says which columns a later `table *` or `fillnull`
 // writes, and nothing is claimed of it.
 #[verus_spec]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
