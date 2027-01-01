@@ -36,8 +36,8 @@ use super::plans::zeros_put;
 use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
-    are_found, asks_each, is_new, joins_some, lemma_joins_plainly, lemma_none_absent, lemma_starts,
-    nothing_later, starts_plainly,
+    are_found, asks_each, is_new, joins_some, keys_said, lemma_joins_plainly, lemma_names_read,
+    lemma_none_absent, lemma_starts, nothing_later, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
@@ -128,6 +128,7 @@ pub(super) open spec fn are_tied(
     &&& finds_inputs(lines.was, query)
     &&& lines.last == join.last
     &&& zeros_put(made.last, query, lines.now, lines.last)
+    &&& keys_said(made.last, query)
     &&& join.l.placeholders == lines.mid.placeholders
     &&& linked_as(join.l, lines.last, made.window, join.chain, join.links)
     &&& spine(of.from, join.links, join.links.len() as int)
@@ -168,6 +169,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
     lemma_starts(before, first, then, query, made.first, read);
+    lemma_names_read(before, first, then, query, made.first, read);
     lemma_none_absent(before, first, then, query, made.first, read);
     assert(proved_in(made.first));
     let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
@@ -181,6 +183,9 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(proved_in(steps.at[n]));
     }
     lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
+    assert(keys_said(made.last, query)) by {
+        assert(made.last.keys == made.first.keys);
+    }
     let parts = choose|parts: Seq<Part>| #[trigger]
         are_conditions(
             steps.at[n],

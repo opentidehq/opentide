@@ -52,6 +52,7 @@ use super::query::Events;
 use super::read_rows::{bare_row, row_is};
 use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
+use super::started::{in_match, lists_fields};
 use super::stood::{
     all_given, asks_zero, bare_ask, assigns, defined, defines, holds_of, is_line, is_test, keeps_case,
     lemma_defined, lemma_lines_hold, line_at, one_value, plain_lines, sorts_query, type_by,
@@ -144,14 +145,6 @@ pub(super) proof fn lemma_zero_one_event(ctx: Ctx, p: Picks, v: Text, y: Text, c
     lemma_agree_zero(super::stood::given_by(ctx, p, c), h.values[y], of);
 }
 
-/// Whether `match` of a query lists a placeholder.
-pub(super) open spec fn in_match(query: Query, y: Text) -> bool {
-    exists|i: int|
-        0 <= i < match_by(query).len() && ((#[trigger] match_by(
-            query,
-        )[i]).is matches Kind::Variable(x) && x@ == y)
-}
-
 /// What a line that assigns reads of its variable.
 pub(super) open spec fn path_of(query: Query, i: int) -> opentide_yaral::reading::Path {
     defined(line_at(query, i))->Some_0.1
@@ -169,6 +162,7 @@ pub(super) open spec fn plain_path(path: opentide_yaral::reading::Path) -> bool 
 /// the schema has and that is no message.
 pub(super) open spec fn zeros_plain(ctx: Ctx) -> bool {
     &&& super::meaning::stages::groups::allows_zero(ctx.query) == zeros_kept(ctx.query)
+    &&& !lists_fields(ctx.query)
     &&& forall|y: Text, a: int| #[trigger]
         defines(ctx.query, a, y) && in_match(ctx.query, y) ==> path_of(ctx.query, a).known
             && plain_path(path_of(ctx.query, a))
@@ -392,13 +386,13 @@ pub(super) proof fn lemma_zero_row(
     let y = zero_name(said);
     assert(m.now.filters@.len() == m.now.filters.len());
     lemma_filter_names(l, ctx.query, m.now, m.last, i, g);
-    assert(in_match(ctx.query, y));
     let found = l.placeholders.at(y)->Some_0;
     let zero = found.zero->Some_0;
     assert(found.inputs@.contains(i as usize));
     // The column of the placeholder, and the row that has all the columns.
     lemma_zero_column(m, ctx, i, f, y, found);
     let c0 = choose|c: int| 0 <= c < len && #[trigger] defines(ctx.query, cols[c], y);
+    assert(in_match(ctx.query, y));
     assert forall|k: int| 0 <= k < len implies defined(
         line_at(ctx.query, #[trigger] cols[k]),
     ) is Some by {
