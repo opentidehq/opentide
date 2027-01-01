@@ -415,9 +415,14 @@ fn a_subquery_on_a_field_that_let_overwrote_is_not_said() {
         "| let user = lower(user) | filter user in (| columns user = 1)",
         "| let user = lower(user) | let user = 'x' | filter user in (| columns user = 1)",
         "| let user = 'x' | filter user in (a = 1 | columns user)",
+        "| let user = 'x' | filter user in (| union (user = 'a' | columns user), (b = 1 | columns user = b))",
+        "| let user = 'x' | filter user in (| join (user = 'a' | columns user), (b = 1 | columns user = b) on user)",
         // Another command made it, and no page says whether the events have it.
         "| parse '$user$ x' from message | let user = 'x' | filter user in (| columns user = 1)",
         "| columns user = 1 | let user = 'x' | filter user in (| columns user = 1)",
+        // Another command set it since.
+        "| let user = 'x' | parse '$user$ x' | filter user in (| columns user = 1)",
+        "| let user = 'x' | lookup user = b from t by a | filter user in (| columns user = 1)",
     ];
     for query in overwritten {
         assert!(
@@ -430,6 +435,7 @@ fn a_subquery_on_a_field_that_let_overwrote_is_not_said() {
     let created = [
         "| let user = 'x' | filter user in (| columns user = 1)",
         "| let user = 'x' | let user = lower(user) | filter user in (| columns user = 1)",
+        "| columns a | let user = lower(a) | filter user in (| columns user = 1)",
         // What the second assignment reads may be the first's.
         "| let user = 'x', b = user | filter user in (| columns user = 1)",
         "| let user = 'x' | filter b in (| columns b = 1) | filter user in (| columns user = 1)",

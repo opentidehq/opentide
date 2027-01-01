@@ -350,7 +350,10 @@ fn let_stage(
     // What another command made is no field that this `let` creates.
     let created = names
         .into_iter()
-        .filter(|name| cx.scope.raw(name) || cx.scope.by_let.contains(name))
+        .filter(|name| {
+            let absent = columns.as_ref().is_some_and(|all| !all.contains(name));
+            absent || cx.scope.raw(name) || cx.scope.by_let.contains(name)
+        })
         .collect::<Vec<String>>();
     for (name, kind) in kinds {
         if let Some(columns) = columns

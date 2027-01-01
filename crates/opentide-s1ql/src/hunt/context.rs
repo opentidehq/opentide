@@ -435,6 +435,9 @@ impl Cx {
     /// SentinelOne tests the field as it is stored, wherever the filter stands. "On a field
     /// created by `let` it matches nothing": it is one of no values. Of one that a `let`
     /// overwrote, the table no longer has the stored value, so the test is not said.
+    /// A tenant's events may have fields that the catalogue lacks: a field counts as created
+    /// where the catalogue lacks it and nothing before the end of this subquery reads it from
+    /// the events.
     // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn member(&mut self, left: &Part, query: &ast::Subquery, levels: u32) -> Against {
         let at = spanned(query.syntax());
@@ -459,7 +462,7 @@ impl Cx {
             return other;
         }
         if by_let {
-            return if self.scope.stored.contains(name) || is_published(name) {
+            return if self.scope.stored.contains(name) || Catalog::cached().field(name).is_some() {
                 other
             } else {
                 Against::List(Vec::new())
@@ -476,13 +479,6 @@ impl Cx {
             says: Says::Found(n),
         }))
     }
-}
-
-/// Whether every tenant's events may have a field: the catalogue has it, or it is the
-/// event's own text.
-// unproved(library): it reads a `rowan` tree or the catalogue
-fn is_published(name: &str) -> bool {
-    name == "message" || Catalog::cached().field(name).is_some()
 }
 
 /// What a published field holds.
