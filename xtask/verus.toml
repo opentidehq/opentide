@@ -325,7 +325,6 @@ opentide-lower = [
     "esql::matched",
     "esql::matched_proof",
     "esql::ordered_proof",
-    "esql::paired",
     "esql::same",
     "esql::texts",
     "esql::texts_proof",
