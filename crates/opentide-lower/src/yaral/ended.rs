@@ -4,7 +4,9 @@
 //! What is proved ([`lemma_end_told`]): that, of the rows of a group that the function reads.
 //! Which of two rows with the same value to sort by gives its value is open in the pages, and
 //! any may. The aggregate that the lowering makes of the function (`Lowering::aggregate_of`) is
-//! read as that one ([`lemma_end_read`]). Nothing is said where a row has no value to sort by, which the module puts last.
+//! read as that one ([`lemma_end_read`]). Nothing is said where a row's value to sort by stays
+//! missing, as that of a whole time does, which the module puts behind the others, so that its
+//! value is given only where no row has one. The pages sort by an integer, and an absent one is 0.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::algebra::seqs::lemma_filter_map;
@@ -30,8 +32,8 @@ use crate::made::nodes::{
     aggregate_json, lemma_aggregate_says, lemma_order, lemma_order_key, lemma_set, says_aggregate,
 };
 use crate::made::{lemma_absent, lemma_there, says, says_term};
-use crate::told::groups::counted;
 use crate::told::groups::ended::{has_value, is_end_of, is_ending, one_said, order_of, stands_out};
+use crate::told::groups::{counted, is_said};
 use crate::words::{Dir, Place};
 
 verus! {
@@ -42,13 +44,24 @@ pub open spec fn is_end_name(name: Text) -> bool {
 }
 
 /// Whether an aggregate is the one of such a function: the last or the first of the values, in
-/// the order of what the first argument gives, from the least, with what is missing behind it.
+/// the order of what the first argument gives, from the least, with what is missing at the end
+/// that is not read.
 pub open spec fn is_end_agg(w: World, call: Call, a: means::Aggregate) -> bool {
     &&& a.order is Some
     &&& a.agg is Last <==> call.name@ == "window.last"@
     &&& order_of(a).len() == 1
     &&& taken(w.env, order_of(a)[0].dir) is Asc
-    &&& taken(w.env, order_of(a)[0].missing) is Last
+    &&& taken(w.env, order_of(a)[0].missing) == far_side(a.agg is Last)
+}
+
+/// Where the rows without a value to sort by are: before the others for the last of them, and
+/// after them for the first.
+pub open spec fn far_side(last: bool) -> Place {
+    if last {
+        Place::First
+    } else {
+        Place::Last
+    }
 }
 
 /// Whether it reads of the joined rows what the function reads: the second argument, of each row
@@ -150,7 +163,7 @@ proof fn lemma_one_place(w: World, call: Call, a: means::Aggregate, x: Seq<Value
     reveal_with_fuel(places, 2);
     let order = opentide_semantics::meaning::by(w, order_of(a));
     assert(order.len() == 1);
-    assert(order[0].dir is Asc && order[0].missing is Last);
+    assert(order[0].dir is Asc && order[0].missing == far_side(a.agg is Last));
     assert(as_keys(x)[0] == key(x[0]) && as_keys(y)[0] == key(y[0]));
 }
 
@@ -181,6 +194,12 @@ pub proof fn lemma_end_told(
         is_total(ctx, at.map_values(|i: int| members[i]), call, v),
 {
     hide(value);
+    hide(outcomes::is_of);
+    hide(is_said);
+    hide(keys);
+    hide(key);
+    hide(one);
+    hide(outcomes::counted);
     let of = at.map_values(|i: int| members[i]);
     let all = pairs(ctx, of, argument(call, 0)->0, argument(call, 1)->0);
     let some = counted(rows, at, only);
@@ -226,19 +245,24 @@ pub proof fn lemma_end_told(
 }
 
 // ---- What the lowering writes
-/// Whether an order is that of a term alone, from the least, with what is missing behind it.
-pub(super) open spec fn is_order_by(by: Choice<Order>, first: Term) -> bool {
+/// Whether an order is that of a term alone, from the least, with what is missing at the end that
+/// is not read.
+pub(super) open spec fn is_order_by(by: Choice<Order>, first: Term, last: bool) -> bool {
     exists|of: Order| #[trigger]
         by.formal() == of.formal() && of.0@.len() == 1 && of.0@[0].0 == first && of.0@[0].1.formal()
-            == Dir::Asc.formal() && of.0@[0].2.formal() == Place::Last.formal()
+            == Dir::Asc.formal() && of.0@[0].2.formal() == far_side(last).formal()
 }
 
 /// Whether this is the aggregate that the lowering makes of the two arguments: the second, in
 /// the order of the first.
 pub(super) open spec fn is_end_made(name: Text, agg: Agg, first: Term, value: Term) -> bool {
     match agg {
-        Agg::First(of, by) => name == "window.first"@ && of == value && is_order_by(by, first),
-        Agg::Last(of, by) => name == "window.last"@ && of == value && is_order_by(by, first),
+        Agg::First(of, by) => name == "window.first"@ && of == value && is_order_by(
+            by,
+            first,
+            false,
+        ),
+        Agg::Last(of, by) => name == "window.last"@ && of == value && is_order_by(by, first, true),
         _ => false,
     }
 }
@@ -304,6 +328,7 @@ pub(super) proof fn lemma_end_read(
         Agg::Last(_, by) => by,
         _ => arbitrary(),
     };
+    let last = agg is Last;
     let word = if agg is First {
         "first"@
     } else {
@@ -345,13 +370,13 @@ pub(super) proof fn lemma_end_read(
     }
     let of = choose|of: Order| #[trigger]
         by.formal() == of.formal() && of.0@.len() == 1 && of.0@[0].0 == first && of.0@[0].1.formal()
-            == Dir::Asc.formal() && of.0@[0].2.formal() == Place::Last.formal();
+            == Dir::Asc.formal() && of.0@[0].2.formal() == far_side(last).formal();
     let o = a.order->Some_0;
     lemma_order(of, o);
     let key = o->Set_0[0];
     lemma_order_key(of.0@[0], key);
     lemma_set(Dir::Asc, key.dir);
-    lemma_set(Place::Last, key.missing);
+    lemma_set(far_side(last), key.missing);
 }
 
 } // verus!

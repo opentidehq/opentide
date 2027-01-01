@@ -137,7 +137,7 @@ pub(super) open spec fn adds(
             name,
             values_of(call.args@)[0],
             1,
-            leaves_none(was, call.name@),
+            leaves_none(was),
         )
     } else if !aggregating {
         &&& now.aggregates == had.aggregates && now.after == had.after

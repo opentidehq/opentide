@@ -677,7 +677,15 @@ pub(super) open spec fn reads_texts(name: Seq<char>, values: Seq<Has>) -> bool {
 
 /// The values of the arguments of a call that has no word, name or `*`.
 pub(super) open spec fn values_at(q: Asked, part: Part, below: nat) -> Seq<Has> {
-    Seq::new(children(part).len(), |i: int| told_arg(q, children(part)[i], of_lists(part), below))
+    Seq::new(
+        children(part).len(),
+        |i: int| told_arg(q, children(part)[i], of_lists(part) && !is_sought(part, i), below),
+    )
+}
+
+/// Whether an argument is the one value that `arrays.contains` looks for.
+pub(super) open spec fn is_sought(part: Part, i: int) -> bool {
+    part.is matches Kind::Call(call) && call.name@ == "arrays.contains"@ && i > 0
 }
 
 /// What the terms of these arguments are worth.
@@ -4671,7 +4679,9 @@ impl Lowering<'_, '_> {
                         .with("where", keep);
                 }
                 let first = call_of("get", vec![call_of("list_sort", vec![of]), number(0)]);
-                call_of("coalesce", vec![first, number(0)])
+                let first = crate::cast::number(first).at(place, &[]);
+                let zero = Term::constant(Constant::Real(0.0)).at(place, &[]);
+                call_of("coalesce", vec![first, zero])
             }
             _ => return None,
         })

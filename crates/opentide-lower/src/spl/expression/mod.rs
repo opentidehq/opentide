@@ -9,6 +9,7 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;
 mod arms;
+mod bits;
 mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
@@ -20,14 +21,25 @@ mod chosen_said;
 mod conditions;
 mod connected;
 mod covers;
+mod covers_numbers;
 #[cfg(verus_keep_ghost)]
 mod covers_replace;
+#[cfg(verus_keep_ghost)]
+mod doubles;
+mod extreme_calls;
+mod extremes;
+#[cfg(verus_keep_ghost)]
+mod extremes_said;
 mod finds;
 mod included;
 mod joins;
 mod likes;
 mod lists;
+mod number_calls;
+mod numbered;
 mod numbers;
+#[cfg(verus_keep_ghost)]
+mod numbers_said;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod ordered;
@@ -51,6 +63,7 @@ mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_said;
 mod times;
+mod wholes;
 
 pub(super) use finds::{matches, pattern};
 pub(super) use texts::{groups, swapped};
@@ -1025,7 +1038,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
-        decreases *of, if is_connective(*of) { 1int } else { 5int },
+        decreases *of, if is_connective(*of) { 1int } else { 6int },
     )]
     pub(super) fn test(&mut self, of: &Expr, table: &Table) -> Predicate {
         let made = match &of.says {
@@ -1253,7 +1266,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
-        decreases *of, 4int,
+        decreases *of, 5int,
     )]
     fn expression_test(&mut self, of: &Expr, table: &Table) -> Predicate {
         match self.made(of, table) {
@@ -1280,7 +1293,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> value_said(*old(self), *table, *of, r),
-        decreases *of, 4int,
+        decreases *of, 5int,
     )]
     pub(super) fn value(&mut self, of: &Expr, table: &Table) -> Val {
         let (span, via) = (of.outer.span, &of.outer.via);
@@ -1357,7 +1370,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
-        decreases *of, 3int,
+        decreases *of, 4int,
     )]
     pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
         proof! { old(self).lemma_aside_self(); }

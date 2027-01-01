@@ -1646,13 +1646,13 @@
       {"fields": {"index": "main", "id": "8", "u": "Bob", "n": "-4"}}
     ],
     "rows": [
-      {"a": 10.0, "b": 9.0, "id": "5", "index": "main", "n": "9", "u": "10"},
-      {"a": 10.0, "id": "6", "index": "main", "n": "x", "u": "010"},
-      {"b": -4.0, "id": "8", "index": "main", "n": "-4", "u": "Bob"},
-      {"b": 10.0, "id": "2", "index": "main", "n": "10", "u": "bob"},
-      {"b": 10.0, "id": "7", "index": "main", "n": "10", "u": "bob"},
+      {"a": 10, "b": 9, "id": "5", "index": "main", "n": "9", "u": "10"},
+      {"a": 10, "id": "6", "index": "main", "n": "x", "u": "010"},
+      {"b": -4, "id": "8", "index": "main", "n": "-4", "u": "Bob"},
+      {"b": 10, "id": "2", "index": "main", "n": "10", "u": "bob"},
+      {"b": 10, "id": "7", "index": "main", "n": "10", "u": "bob"},
       {"b": 2.5, "id": "3", "index": "main", "n": "2.5"},
-      {"b": 3.0, "id": "1", "index": "main", "n": "3", "u": "Admin"},
+      {"b": 3, "id": "1", "index": "main", "n": "3", "u": "Admin"},
       {"id": "4", "index": "main", "u": ""}
     ]
   },
@@ -1973,14 +1973,14 @@
       {"fields": {"index": "main", "id": "8", "st": "200"}}
     ],
     "rows": [
-      {"a": "ok", "b": 300.0, "id": "3", "index": "main", "st": "ok"},
-      {"a": 300.0, "b": 200.0, "id": "2", "index": "main", "st": "200"},
-      {"a": 300.0, "b": 200.0, "id": "5", "index": "main", "st": "200"},
-      {"a": 300.0, "b": 200.0, "id": "8", "index": "main", "st": "200"},
-      {"a": 404.0, "b": 300.0, "id": "1", "index": "main", "st": "404"},
-      {"a": 404.0, "b": 300.0, "id": "6", "index": "main", "st": "404"},
-      {"a": 500.0, "b": 300.0, "id": "4", "index": "main", "st": "500"},
-      {"a": 500.0, "b": 300.0, "id": "7", "index": "main", "st": "500"}
+      {"a": "ok", "b": 300, "id": "3", "index": "main", "st": "ok"},
+      {"a": 300, "b": "200", "id": "2", "index": "main", "st": "200"},
+      {"a": 300, "b": "200", "id": "5", "index": "main", "st": "200"},
+      {"a": 300, "b": "200", "id": "8", "index": "main", "st": "200"},
+      {"a": "404", "b": 300, "id": "1", "index": "main", "st": "404"},
+      {"a": "404", "b": 300, "id": "6", "index": "main", "st": "404"},
+      {"a": "500", "b": 300, "id": "4", "index": "main", "st": "500"},
+      {"a": "500", "b": 300, "id": "7", "index": "main", "st": "500"}
     ]
   },
   {
@@ -8939,6 +8939,72 @@
     ],
     "rows": [
       {"a": 0, "b": 1, "c": 1, "d": 1, "e": 0, "f": 1, "g": 1, "h": 0, "i": 0, "j": 1}
+    ]
+  },
+  {
+    "name": "function: numbers read and rounded",
+    "query": "index=main | makemv delim=\",\" l | eval a=tonumber(big), b=tonumber(padded), c=tonumber(substr(v,2)), d=round(2.675,2), e=round(v2,2), f=round(-2.5), g=abs(l), h=floor(-2.5), i=ceil(neg), j=log(100), k=log(8,2), m=ln(0), o=sqrt(-1), p=pi(), q=round(tiny), r=tonumber(l), s=round(gone), t=atan2(0,1), u=acos(2), v=abs(neg) | table a b c d e f g h i j k m o p q r s t u v",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::tonumber", "eval::round", "eval::abs", "eval::floor", "eval::ceil", "eval::log", "eval::ln", "eval::sqrt", "eval::pi", "eval::atan2", "eval::acos", "eval::substr"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a text is read digit by digit, `round` counts in doubles, and a function of one number gives nothing for a list or where there is no result",
+    "events": [
+      {"fields": {"index": "main", "big": "9007199254740993", "v": "v12", "v2": "1.005", "neg": "-2.5", "l": "1,2", "tiny": "0.49999999999999994", "padded": " 5"}}
+    ],
+    "rows": [
+      {"a": 9007199254740993, "c": 12, "d": 2.68, "e": 1.0, "f": -2, "h": -3, "i": -2, "j": 2.0, "k": 3.0, "p": 3.14159265358, "q": 1, "t": 0.0, "v": 2.5}
+    ]
+  },
+  {
+    "name": "function: the least and the greatest",
+    "query": "index=main | makemv delim=\",\" l | eval a=max(x,y), b=min(x,y), c=max(x,t), d=min(l,5), e=max(l), f=min(upper(t),5), g=max(7,2.5), h=min(gone), i=min(\"10\",\"9\"), j=min(gone,x), k=max(y,10), m=min(l,x,y,t) | table a b c d e f g h i j k m",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::min", "eval::max", "eval::upper"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: every value of every argument, a number before a text, a field's text is a number where it reads as one, a made text is none, and the first of two that are equal",
+    "events": [
+      {"fields": {"index": "main", "x": "9", "y": "10", "t": "abc", "l": "20,3,x"}}
+    ],
+    "rows": [
+      {"a": "10", "b": "9", "c": "abc", "d": "3", "e": "x", "f": 5, "g": 7, "i": "10", "j": "9", "k": "10", "m": "3"}
+    ]
+  },
+  {
+    "name": "function: whole numbers",
+    "query": "index=main | makemv delim=\",\" l | eval a=if(isint(x),1,0), b=if(isint(l),1,0), c=if(isint(gone),1,0), d=if(isint(upper(x)),1,0), e=if(isint(coalesce(null(),5)),1,0), f=if(isint(max(1,2)),1,0), g=if(isint(\"5\"),1,0) | table x a b c d e f g",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::isint", "eval::if", "eval::upper", "eval::coalesce", "eval::max", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a field's text is a whole number with digits alone and a sign or none, or as Infinity, a made text is none, and a number that is whole always is",
+    "events": [
+      {"fields": {"index": "main", "x": "+05", "l": "1,2"}},
+      {"fields": {"index": "main", "x": "-12"}},
+      {"fields": {"index": "main", "x": "-"}},
+      {"fields": {"index": "main", "x": "5.0"}},
+      {"fields": {"index": "main", "x": "5\n"}},
+      {"fields": {"index": "main", "x": "x5"}},
+      {"fields": {"index": "main", "x": "-Infinity"}},
+      {"fields": {"index": "main", "x": "123456789012345678901234567890"}}
+    ],
+    "rows": [
+      {"x": "+05", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-12", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "5.0", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "5\n", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "x5", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-Infinity", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "123456789012345678901234567890", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0}
+    ]
+  },
+  {
+    "name": "function: the bits of two numbers",
+    "query": "index=main | makemv delim=\",\" l | eval a=bit_and(n,3), b=bit_or(n,0), c=bit_xor(5,1), d=bit_and(t,1), e=bit_and(u,1), f=bit_or(g,0), h=bit_and(k,1), i=bit_and(gone,1), j=bit_or(o,0), m=bit_or(l,0), p=if(isint(bit_or(n,0)),1,0) | table a b c d e f h i j m p",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::bit_and", "eval::bit_or", "eval::bit_xor", "eval::isint", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a bit function reads a field without the spaces at its ends, and gives nothing for 2.5, for -1 and for 2^53",
+    "events": [
+      {"fields": {"index": "main", "n": " 7 ", "t": "2.5", "u": "-1", "g": "9007199254740992", "k": "9007199254740991", "o": "1e1", "l": "1,2"}}
+    ],
+    "rows": [
+      {"a": 3, "b": 7, "c": 4, "h": 1, "j": 10, "p": 1}
     ]
   }
 ]
