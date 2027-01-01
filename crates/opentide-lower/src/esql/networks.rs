@@ -720,6 +720,27 @@ impl Lower<'_> {
         Some(r)
     }
 
+    /// Whether a module reads each network that the query writes. It is told before the arguments
+    /// are lowered, as [`Lower::writes_enough`] is.
+    #[verus_verify]
+    pub(super) fn reads_networks(&self, args: &[Expr]) -> bool {
+        let mut i = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= i,
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            if let Some(text) = self.string(&args[i]) {
+                if !addressed(&as_own(&text)) {
+                    return false;
+                }
+            }
+            i += 1;
+        }
+        true
+    }
+
     /// Leaves arguments out of the answer, which is null whatever they say.
     #[verus_spec(
         ensures

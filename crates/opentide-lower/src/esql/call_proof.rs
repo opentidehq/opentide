@@ -16,7 +16,7 @@ use vstd::prelude::*;
 use super::arithmetic::narrowed;
 use super::case_proof::first_known;
 use super::expr::{Lower, Stands};
-use super::expr_proof::{lemma_as_value, lemma_as_value_here, lemma_bare_plain};
+use super::expr_proof::{lemma_as_value, lemma_as_value_here, lemma_bare_plain, lemma_same_state};
 use super::fits::{
     all_proved, bare, calls, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
     gives_bare, gives_box, gives_call, gives_each, gives_expr, holds_values, keeps, negation_row,
@@ -200,6 +200,15 @@ pub(super) proof fn lemma_same_term(
     }
 }
 
+/// Whether a type is the one the meaning has for an expression: `*` and a map of options have
+/// none, nor has an expression beside aggregates.
+pub(super) open spec fn is_typed(l: Lower<'_>, ty: Ty, of: Expr) -> bool {
+    l.aggs is None && !written_only(of) && typed(cols_of(l.env), of) ==> ty == meaning::type_of(
+        cols_of(l.env),
+        of,
+    )
+}
+
 /// The terms of the arguments of a call, one for each, as `args` are written.
 pub(super) open spec fn gives_terms(
     l: Lower<'_>,
@@ -331,6 +340,77 @@ pub(super) open spec fn gives_scalars(
 ) -> bool {
     forall|of: Expr| #[trigger]
         calls_scalar(of, name, args) ==> gives_expr(l, r, of, stands) && bare(l, r, of, stands)
+}
+
+/// What a call gives is the same of the state that a step before it left.
+pub(super) proof fn lemma_same_scalars(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+)
+    requires
+        keeps(before, after),
+        gives_scalars(after, r, name, args, stands),
+    ensures
+        gives_scalars(before, r, name, args, stands),
+{
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        before,
+        r,
+        of,
+        stands,
+    ) && bare(before, r, of, stands) by {
+        lemma_same_state(before, after, r, of, stands);
+        lemma_same_bare(before, after, r, of, stands);
+    }
+}
+
+/// The same of what a condition takes of it.
+#[verifier::spinoff_prover]
+proof fn lemma_same_bare(before: Lower<'_>, after: Lower<'_>, r: Val, of: Expr, stands: Stands)
+    requires
+        keeps(before, after),
+        bare(after, r, of, stands),
+    ensures
+        bare(before, r, of, stands),
+{
+    hide(covered);
+    hide(steady);
+    hide(meaning::value);
+    reveal(bare);
+    if !super::expr_proof::is_condition(of) {
+        assert(super::fits::unwraps(after, r, of, stands));
+        assert forall|p: Predicate, q: Asked, w: World, at: Scope|
+            #![trigger stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))]
+            get(r.term.formal(), "bool"@) == Some(p.formal()) && fits(before, q, w, at) && covered(
+                q,
+                stands.choosing,
+                of,
+            ) && steady(q, stands, of) implies stays_truth(
+            w,
+            p,
+            at,
+            meaning::as_truth(meaning::value(q, of)),
+        ) by {
+            assert(fits(after, q, w, at));
+        }
+        assert(super::fits::unwraps(before, r, of, stands));
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger fits(before, q, w, at), meaning::value(q, of)]
+            fits(before, q, w, at) && covered(q, stands.choosing, of) && steady(
+                q,
+                stands,
+                of,
+            ) implies super::fits::const_agrees(r.term.formal(), meaning::value(q, of)) by {
+            assert(fits(after, q, w, at));
+            // Names what the contract is told by.
+            let named = stays_worth(w, r.term, at, meaning::value(q, of));
+            assert(named || !named);
+        }
+    }
 }
 
 /// What is said of every call by this name is said of one of the catalogue's scalars.
@@ -2232,14 +2312,7 @@ proof fn lemma_bucket_type(types: Seq<Ty>)
 /// The type of a call of code that the engine is asked: its own, or that of the argument
 /// that gives it one.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_coded_type(
-    l: Lower<'_>,
-    ty: Ty,
-    first: Option<Val>,
-    of: Expr,
-    c: Call,
-    stands: Stands,
-)
+pub(super) proof fn lemma_coded_type(l: Lower<'_>, ty: Ty, first: Ty, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
         l.aggs is None,
@@ -2253,11 +2326,11 @@ pub(super) proof fn lemma_coded_type(
             } else {
                 0int
             };
-            &&& first matches Some(v) && gives_expr(l, v, c.args@[i], stands)
+            &&& is_typed(l, first, c.args@[i])
             &&& ty == if c.name@ == "bucket"@ {
-                bucket_type(first->0.ty)
+                bucket_type(first)
             } else {
-                first->0.ty
+                first
             }
         },
     ensures
@@ -2282,7 +2355,7 @@ pub(super) proof fn lemma_coded_type(
         reveal_strlit("bucket");
         lemma_typed_part(cols, of, c, i);
         assert(types[i] == meaning::type_at(cols, of, i));
-        assert(types[i] == first->0.ty);
+        assert(types[i] == first);
         if c.name@ == "bucket"@ {
             lemma_typed_part(cols, of, c, 1);
             assert(types[1] == meaning::type_at(cols, of, 1));

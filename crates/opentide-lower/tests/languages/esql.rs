@@ -285,6 +285,80 @@ fn deep_and_long_queries_lower_on_a_small_stack() {
     }
 }
 
+/// A call whose type or whose code depends on its arguments lowers each of them once. Were an
+/// argument lowered a second time, for its type or for the box, each of these would take
+/// 2^30 steps and more.
+#[test]
+fn a_call_lowers_each_argument_once() {
+    let calls = [
+        // With what the code needs, and without it.
+        ("SUBSTRING(", ", 1, 2)"),
+        ("SUBSTRING(", ", n)"),
+        ("SUBSTRING(s, ", ")"),
+        ("REPLACE(", ", \"a\", \"b\")"),
+        ("REPLACE(", ", s, \"b\")"),
+        ("REPLACE(s, ", ", \"b\")"),
+        ("DATE_TRUNC(1 day, ", ")"),
+        ("DATE_TRUNC(1 week, ", ")"),
+        ("DATE_TRUNC(5 months, ", ")"),
+        ("DATE_TRUNC(1, ", ")"),
+        ("DATE_TRUNC(n, ", ")"),
+        ("DATE_TRUNC(", ", d)"),
+        ("BUCKET(", ", 1 day)"),
+        ("BUCKET(", ", 5 months)"),
+        ("BUCKET(", ", 10)"),
+        ("BUCKET(", ", n)"),
+        ("BUCKET(", ", 10, 0, 100)"),
+        ("DATE_DIFF(\"day\", ", ", d)"),
+        ("DATE_DIFF(\"day\", d, ", ")"),
+        ("DATE_DIFF(s, ", ", d)"),
+        ("DATE_EXTRACT(\"year\", ", ")"),
+        ("DATE_EXTRACT(s, ", ")"),
+        ("DATE_FORMAT(\"yyyy\", ", ")"),
+        ("DATE_PARSE(\"yyyy\", ", ")"),
+        ("DAY_NAME(", ")"),
+        ("LOG(", ")"),
+        ("LOG(", ", 2)"),
+        ("LOG(2, ", ")"),
+        ("CASE(", ", 1, 2)"),
+        ("CASE(b, ", ", 2)"),
+        ("CASE(b, 1, ", ")"),
+        ("COALESCE(", ", s)"),
+        ("COALESCE(s, ", ")"),
+        ("GREATEST(", ", n)"),
+        ("LEAST(n, ", ")"),
+        ("CIDR_MATCH(", ", \"10.0.0.0/8\")"),
+        ("CIDR_MATCH(", ", \"fe80::1%eth0\")"),
+        ("CIDR_MATCH(", ", s)"),
+        ("CIDR_MATCH(ip, ", ")"),
+        ("FIELD_EXTRACT(", ", \"a\")"),
+        ("FIELD_EXTRACT(s, ", ")"),
+        ("MV_SORT(", ")"),
+        ("MV_SORT(", ", \"DESC\")"),
+        ("MV_SORT(", ", s)"),
+        ("MV_UNION(", ", s)"),
+        ("MV_UNION(s, ", ")"),
+        ("MV_SLICE(", ", 0, 1)"),
+        ("MV_SLICE(", ", -1)"),
+        ("MV_SLICE(", ", 0, n)"),
+        ("MV_SLICE(s, ", ", 1)"),
+        ("MV_DEDUPE(", ")"),
+        ("MV_CONCAT(", ", \",\")"),
+        ("MV_MAX(", ")"),
+    ];
+    for (open, close) in calls {
+        let call = format!("{}a{}", open.repeat(30), close.repeat(30));
+        for query in [
+            format!("FROM t | EVAL x = {call}"),
+            format!("FROM t | WHERE {call}"),
+            format!("FROM t | STATS x = MAX({call}) BY {call}"),
+        ] {
+            let lowered = lower(&query, Context::default());
+            assert!(lowered.is_ok_and(|l| l.gave_up.is_none()), "{open}a{close}");
+        }
+    }
+}
+
 /// `null AND x` is null in the condition that chooses rows, and only there. A
 /// query after `IN` is read by itself: what it has changes nothing of the
 /// condition around it, and it takes nothing from there.

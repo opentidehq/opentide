@@ -5,18 +5,18 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
 
-use super::arithmetic::within_32_bits;
+use super::arithmetic::{negated_number, within_32_bits};
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
     calls_scalar, given_type, gives_casts, gives_maybe_list, gives_scalars, gives_term,
-    gives_terms, is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives,
+    gives_terms, is_call, is_mark, is_typed, lemma_box_shape, lemma_boxed_gives, lemma_call_gives,
     lemma_coded_box, lemma_coded_called, lemma_coded_made, lemma_coded_type,
     lemma_first_known_prefix, lemma_furthest, lemma_furthest_single, lemma_nothing,
     lemma_nothing_called, lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call,
-    lemma_row_called, lemma_row_casts, lemma_row_settles, lemma_same_term, lemma_scalar_box,
-    lemma_scalars_of, lemma_term_over, lemma_test_over, lemma_unwraps_held, lemma_word_of_cut,
-    read_ty, reads_event, row_bare, row_keys, row_settles, row_unwraps, row_worth, row_worth_under,
-    takes_every, types_of, word_of,
+    lemma_row_called, lemma_row_casts, lemma_row_settles, lemma_same_scalars, lemma_same_term,
+    lemma_scalar_box, lemma_scalars_of, lemma_term_over, lemma_test_over, lemma_unwraps_held,
+    lemma_word_of_cut, read_ty, reads_event, row_bare, row_keys, row_settles, row_unwraps,
+    row_worth, row_worth_under, takes_every, types_of, word_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
@@ -44,10 +44,10 @@ use super::networks::{asks_networks, lemma_cidr, lemma_cidr_events, lemma_networ
 use super::once::{bound, held};
 use super::rounded::is_rounding;
 use super::settled::settled;
-use super::value::{Ty, Val};
+use super::value::{Length, Ty, Val, number};
 use super::widened::widened;
 use crate::fill::writes_again;
-use crate::form::{Argument, Boxed, Predicate, Term, Why, under};
+use crate::form::{Argument, Boxed, Constant, Predicate, Term, Why, under};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -161,18 +161,19 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
     )]
     fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
-        Argument::Of(self.argument_term(expr, stands))
+        Argument::Of(self.argument_term(expr, stands).0)
     }
 
     /// The term of an argument of a box: the value of a part of the query, and
     /// the text of `*` and of a map of options as they are written.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    #[verus_spec(t =>
+    #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            proved(*expr) ==> gives_term(*old(self), t, *expr, stands),
+            proved(*expr) ==> gives_term(*old(self), r.0, *expr, stands),
+            proved(*expr) ==> is_typed(*old(self), r.1, *expr),
     )]
-    fn argument_term(&mut self, expr: &Expr, stands: Stands) -> Term {
+    fn argument_term(&mut self, expr: &Expr, stands: Stands) -> (Term, Ty) {
         match &expr.says {
             Says::Star | Says::Options => {
                 let text = self.of(expr.at);
@@ -199,21 +200,26 @@ impl Lower<'_> {
                         }
                     }
                 }
-                t
+                (t, Ty::Text)
             }
-            _ => self.value(expr, stands).term,
+            _ => {
+                let of = self.value(expr, stands);
+                (of.term, of.ty)
+            }
         }
     }
 
-    /// The terms of the arguments of a call, one for each.
+    /// The terms of the arguments of a call, one for each, and the type of the one at `which`.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            all_proved(of@) ==> gives_terms(*old(self), r@, of@, stands),
+            all_proved(of@) ==> gives_terms(*old(self), r.0@, of@, stands),
+            all_proved(of@) && which < of@.len() ==> is_typed(*old(self), r.1, of@[which as int]),
     )]
-    fn argument_terms(&mut self, of: &[Expr], stands: Stands) -> Vec<Term> {
+    fn argument_terms(&mut self, of: &[Expr], which: usize, stands: Stands) -> (Vec<Term>, Ty) {
         let mut terms: Vec<Term> = Vec::with_capacity(of.len());
+        let mut ty = Ty::Unknown;
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -221,11 +227,12 @@ impl Lower<'_> {
                 keeps(*old(self), *self),
                 terms@.len() == i,
                 all_proved(of@) ==> gives_terms(*old(self), terms@, of@.take(i as int), stands),
+                all_proved(of@) && which < i ==> is_typed(*old(self), ty, of@[which as int]),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
             proof_decl! { let ghost before = *self; }
-            let t = self.argument_term(&of[i], stands);
+            let (t, its) = self.argument_term(&of[i], stands);
             proof! {
                 if all_proved(of@) {
                     assert(proved(of@[i as int]));
@@ -233,10 +240,13 @@ impl Lower<'_> {
                 }
             }
             terms.push(t);
+            if i == which {
+                ty = its;
+            }
             i += 1;
         }
         proof! { assert(of@.take(of@.len() as int) =~= of@); }
-        terms
+        (terms, ty)
     }
 
     /// A box of a call: with what its row says of it, or, where the row is not
@@ -266,7 +276,7 @@ impl Lower<'_> {
             return self.boxed_of_event(function, args, stands);
         }
         let name = uppercase(function);
-        let terms = self.argument_terms(args, stands);
+        let terms = self.argument_terms(args, 0, stands).0;
         proof_decl! { let ghost given = terms@; }
         let arguments = as_arguments(terms);
         let of = match says {
@@ -542,7 +552,12 @@ impl Lower<'_> {
     )]
     fn cidr_match(&mut self, args: &[Expr], stands: Stands) -> Val {
         proof_decl! { let ghost before = *self; }
-        if let Some(of) = self.in_networks(args, stands) {
+        let own = if self.reads_networks(args) {
+            self.in_networks(args, stands)
+        } else {
+            None
+        };
+        if let Some(of) = own {
             return of;
         }
         let made = self.boxed("cidr_match", args, None, stands);
@@ -660,31 +675,36 @@ impl Lower<'_> {
             let ghost proved_all = all_proved(args@);
         }
         proof! { lemma_coded_called(function@, args@.len()); }
-        let ty = match self.coded(function, args, at, stands) {
-            Some(of) => {
-                // The null of a negative length is the one constant. That no other is a
-                // constant or a truth value is what the proof reads here: a condition would
-                // take it for one.
-                if function == "substring" || function == "case" || is_plain_call(&of.term) {
-                    proof! {
-                        reveal_strlit("substring");
-                        reveal_strlit("case");
-                        reveal_strlit("field_extract");
-                        if proved_all {
-                            lemma_coded_made(before, of, function@, args@, stands);
-                        }
-                    }
-                    return of;
-                }
-                of.ty
-            }
-            None => self.asked_type(function, args, stands),
+        let coded = if self.writes_enough(function, args) {
+            self.coded(function, args, at, stands)
+        } else {
+            None
         };
+        proof! { assert(always_coded(function@) ==> coded is Some); }
         proof_decl! { let ghost middle = *self; }
+        let Some(of) = coded else {
+            let r = self.asked_once(function, args, stands);
+            proof! { if proved_all { lemma_same_scalars(before, middle, r, function@, args@, stands); } }
+            return r;
+        };
+        // The null of a negative length is the one constant. That no other is a constant or a
+        // truth value is what the proof reads here: a condition would take it for one.
+        if function == "substring" || function == "case" || is_plain_call(&of.term) {
+            proof! {
+                reveal_strlit("substring");
+                reveal_strlit("case");
+                reveal_strlit("field_extract");
+                if proved_all {
+                    lemma_coded_made(before, of, function@, args@, stands);
+                }
+            }
+            return of;
+        }
+        // No code comes here, which the proof does not read: it would lower the arguments again.
         let made = self.boxed(function, args, None, stands);
         let r = Val {
             term: made.term,
-            ty,
+            ty: of.ty,
             one: false,
         };
         proof! {
@@ -693,7 +713,7 @@ impl Lower<'_> {
                 assert forall|of: Expr|
                     #![trigger calls_scalar(of, function@, args@)]
                     calls_scalar(of, function@, args@) && before.aggs is None
-                        && typed(cols_of(before.env), of) implies ty == meaning::type_of(
+                        && typed(cols_of(before.env), of) implies r.ty == meaning::type_of(
                     cols_of(before.env),
                     of,
                 ) by {
@@ -705,7 +725,74 @@ impl Lower<'_> {
         r
     }
 
-    /// The type of such a call that the engine is asked.
+    /// Whether the query writes what the code of a function needs, so that [`Lower::coded`]
+    /// gives an answer. It is told before the arguments are lowered: a call in a call in a call
+    /// would lower the innermost twice for each that encloses it, were the engine asked only
+    /// after the code had given up. A wrong answer costs the plan or time, never the meaning.
+    #[verus_spec(r =>
+        ensures
+            always_coded(function@) ==> r,
+    )]
+    fn writes_enough(&self, function: &str, args: &[Expr]) -> bool {
+        proof! {
+            reveal_strlit("case");
+            reveal_strlit("greatest");
+            reveal_strlit("least");
+            reveal_strlit("mv_union");
+            reveal_strlit("mv_slice");
+            reveal_strlit("substring");
+            reveal_strlit("replace");
+            reveal_strlit("field_extract");
+            reveal_strlit("date_trunc");
+            reveal_strlit("bucket");
+            reveal_strlit("tbucket");
+        }
+        if function == "mv_slice" {
+            if args.len() != 3 {
+                return false;
+            }
+            return match (whole_written(&args[1]), whole_written(&args[2])) {
+                (Some(start), Some(end)) => start >= 0 && end >= start,
+                _ => false,
+            };
+        }
+        if function == "substring" {
+            return (args.len() == 2 || args.len() == 3) && whole_written(&args[1]).is_some();
+        }
+        if function == "replace" {
+            return args.len() == 3
+                && self.string(&args[1]).is_some()
+                && self.string(&args[2]).is_some();
+        }
+        if function == "field_extract" {
+            return args.len() == 2 && is_column(&args[0]);
+        }
+        if function == "date_trunc" {
+            return args.len() == 2 && self.cuts(&args[0]);
+        }
+        if function == "bucket" {
+            return args.len() == 2 && self.cuts(&args[1]);
+        }
+        if function == "tbucket" {
+            return args.len() == 1 && self.cuts(&args[0]);
+        }
+        true
+    }
+
+    /// Whether a date or a number is cut by a width like this one: a span, or a number that the
+    /// query writes.
+    #[verus_verify]
+    fn cuts(&self, span: &Expr) -> bool {
+        match self.span(span) {
+            Some(Length::Months(months)) => months == 1 || months == 12,
+            Some(length) => matches!(length.fixed(), Some(width) if width > 0),
+            None => is_number(span),
+        }
+    }
+
+    /// The engine asked for a call whose code the query does not write enough for, with the
+    /// type that the function gives. Each argument is lowered once.
+    #[expect(clippy::bool_to_int_with_if, reason = "no proof reads `usize::from`")]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
@@ -713,37 +800,37 @@ impl Lower<'_> {
             !always_coded(function@),
         ensures
             keeps(*old(self), *final(self)),
-            all_proved(args@) ==> forall|of: Expr|
-                #![trigger calls_scalar(of, function@, args@)]
-                calls_scalar(of, function@, args@) && old(self).aggs is None
-                    && typed(cols_of(old(self).env), of) ==> r == meaning::type_of(cols_of(old(self).env), of),
+            all_proved(args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
     )]
-    fn asked_type(&mut self, function: &str, args: &[Expr], stands: Stands) -> Ty {
-        proof_decl! {
-            let ghost before = *self;
-            let ghost mut first: Option<Val> = None;
-        }
+    fn asked_once(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
+        proof_decl! { let ghost before = *self; }
+        proof! { lemma_coded_called(function@, args@.len()); }
+        let which = if function == "date_trunc" { 1 } else { 0 };
+        let (terms, first) = self.argument_terms(args, which, stands);
         let ty = if let Some(ty) = type_of_code(function) {
             ty
-        } else {
-            let of = if function == "date_trunc" {
-                self.value(&args[1], stands)
-            } else {
-                self.value(&args[0], stands)
-            };
-            proof! { first = Some(of); }
-            if function == "bucket" {
-                match of.ty {
-                    Ty::Time => Ty::Time,
-                    Ty::Int | Ty::Long | Ty::Double => Ty::Double,
-                    _ => Ty::Unknown,
-                }
-            } else {
-                of.ty
+        } else if function == "bucket" {
+            match first {
+                Ty::Time => Ty::Time,
+                Ty::Int | Ty::Long | Ty::Double => Ty::Double,
+                _ => Ty::Unknown,
             }
+        } else {
+            first
+        };
+        proof_decl! { let ghost given = terms@; }
+        let of = pure_of(&uppercase(function), as_arguments(terms));
+        proof_decl! { let ghost asked = of; }
+        let r = Val {
+            term: Term::boxed(of),
+            ty,
+            one: false,
         };
         proof! {
+            lemma_box_shape(asked, r.term);
+            lemma_plain_box(asked, r.term, given);
             if all_proved(args@) {
+                lemma_boxed_gives(before, r, function@, args@, given, stands);
                 assert forall|of: Expr|
                     #![trigger calls_scalar(of, function@, args@)]
                     calls_scalar(of, function@, args@) && before.aggs is None
@@ -755,11 +842,12 @@ impl Lower<'_> {
                         Says::Call(c) => c,
                         _ => arbitrary(),
                     };
-                    lemma_coded_type(before, ty, first, of, c, stands);
+                    lemma_coded_type(before, ty, first, of, c);
                 }
+                lemma_coded_box(before, r, r, function@, args@, stands);
             }
         }
-        ty
+        r
     }
 
     /// A call that is none of those above. Of a function whose row is code, that is one whose
@@ -781,10 +869,12 @@ impl Lower<'_> {
     ) -> Val {
         let options = has_options(args);
         match &row.lowers {
-            Lowers::Code(_) if !options => match self.coded(function, args, at, stands) {
-                Some(of) => of,
-                None => self.boxed(function, args, None, stands),
-            },
+            Lowers::Code(_) if !options && self.writes_enough(function, args) => {
+                match self.coded(function, args, at, stands) {
+                    Some(of) => of,
+                    None => self.boxed(function, args, None, stands),
+                }
+            }
             Lowers::Box(says) => {
                 let of = self.boxed(function, args, Some(says), stands);
                 as_given(of, gives_of(row))
@@ -1114,6 +1204,64 @@ fn is_asking_text(name: &str, args: &[Expr]) -> bool {
 )]
 fn is_written(of: &Expr) -> bool {
     matches!(of.says, Says::Star | Says::Options)
+}
+
+/// The whole number that the lowering of an expression is, where the query writes one: also in
+/// a rounding, which leaves it as it is (`rounded`).
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+#[verus_verify]
+fn whole_written(of: &Expr) -> Option<i64> {
+    let written = match &of.says {
+        Says::Number(of) => number(of),
+        Says::Minus(of) => match &of.says {
+            Says::Number(of) => number(&negated_number(of)),
+            _ => None,
+        },
+        Says::Call(call) if is_rounding(&call.name, call.args.len()) => {
+            let whole = whole_written(&call.args[0]);
+            let digits = if call.args.len() == 2 {
+                whole_written(&call.args[1])
+            } else {
+                Some(0)
+            };
+            return match digits {
+                Some(digits) if digits >= 0 => whole,
+                _ => None,
+            };
+        }
+        _ => None,
+    };
+    match written {
+        Some((Constant::Int(n), _)) => Some(n),
+        _ => None,
+    }
+}
+
+/// Whether the lowering of an expression is a number that the query writes, or `E()` and its
+/// like.
+#[verus_verify]
+fn is_number(of: &Expr) -> bool {
+    let written = match &of.says {
+        Says::Number(of) => number(of).is_some(),
+        Says::Minus(of) => match &of.says {
+            Says::Number(of) => number(&negated_number(of)).is_some(),
+            _ => false,
+        },
+        Says::Call(call) => call.args.is_empty() && is_of_nothing(&call.name),
+        _ => false,
+    };
+    written || whole_written(of).is_some()
+}
+
+/// Whether the lowering of an expression may be a column of the event.
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+#[verus_verify]
+fn is_column(of: &Expr) -> bool {
+    match &of.says {
+        Says::Name(_) => true,
+        Says::Call(call) => is_rounding(&call.name, call.args.len()) && is_column(&call.args[0]),
+        _ => false,
+    }
 }
 
 /// Whether a term is no constant and no truth value.
