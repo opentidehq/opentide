@@ -20,7 +20,11 @@ use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
+#[cfg(verus_keep_ghost)]
+use super::joins::all_lack;
 use super::query::{Conjunct, Events};
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{Op, Predicate, Term};
@@ -39,7 +43,7 @@ pub(super) type Chain = Vec<(usize, Vec<Predicate>)>;
 impl Conjunct<'_> {
     /// The sets of inputs that may all be absent, of each of which the condition
     /// needs one.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it gives an iterator adapter
     pub(super) fn open<'c>(
         &'c self,
         optional: &'c BTreeSet<usize>,
@@ -48,13 +52,29 @@ impl Conjunct<'_> {
     }
 }
 
+verus! {
+
+/// What `Lowering::meets` answers of two inputs; nothing is said of it.
+pub(super) uninterp spec fn meets_said(
+    l: Lowering,
+    events: Events,
+    one: usize,
+    other: usize,
+) -> bool;
+
+} // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Whether a condition says something of both inputs: a variable that both
     /// have by conditions of their own, a key of their join, or a condition that
     /// needs one and the other.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): its answer is only named: `shared` gives iterator adapters over `Named` and `BTreeMap`
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == meets_said(*self, *events, one, other),
+    )]
     pub(super) fn meets(&self, events: &Events, one: usize, other: usize) -> bool {
         self.shared(one, other).next().is_some()
             || events.pairs.iter().any(|pair| {
@@ -69,18 +89,21 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// Whether every input that has a variable may be absent.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> r == all_lack(*self, *found),
+    )]
     pub(super) fn is_open(&self, found: &Placeholder) -> bool {
-        found
-            .inputs
-            .iter()
-            .all(|input| self.optional.contains(input))
+        self.all_may_lack(found)
     }
+}
 
+impl Lowering<'_, '_> {
     /// The variables that two inputs have by conditions of their own.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it gives iterator adapters over `Named` and `BTreeMap`
     fn shared(&self, one: usize, other: usize) -> impl Iterator<Item = (&String, &Placeholder)> {
         (self.placeholders.iter())
             .filter(move |(_, found)| {
@@ -93,14 +116,14 @@ impl Lowering<'_, '_> {
     /// Whether two inputs that may be absent are tested against each other, and
     /// not only against those that have to be there: by a condition, or as an
     /// entity and an event with a time.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it calls `asked` and `timed_pair`, which have no contract
     fn linked(&self, events: &Events, one: usize, other: usize) -> bool {
         self.timed_pair(one, other).is_some() || self.asked(events, one, other)
     }
 
     /// Whether a condition that needs two inputs that may be absent is tested of
     /// them, and of none that has to be there in place of one.
-    // unproved(pending #5246)
+    // unproved(pending #5246): iterator adapters over `shared` and the sets of a conjunct
     fn asked(&self, events: &Events, one: usize, other: usize) -> bool {
         self.shared(one, other)
             .any(|(_, found)| self.is_open(found))
@@ -116,7 +139,7 @@ impl Lowering<'_, '_> {
 
     /// Whether an input that may be absent is joined with one that has to be
     /// there.
-    // unproved(pending #5246)
+    // unproved(pending #5246): iterator adapters over `shared` and the sets of a conjunct
     fn tied(&self, events: &Events, input: usize) -> bool {
         let needed = |other: &usize| !self.optional.contains(other);
         (0..self.inputs.len())
@@ -137,7 +160,7 @@ impl Lowering<'_, '_> {
 
     /// The inputs that may be absent, in the order of `order`: those that are
     /// tested against each other, also by way of others, together.
-    // unproved(pending #5246)
+    // unproved(pending #5246): `partition` of the inputs left, by `linked`
     fn together(&self, events: &Events, order: &[usize]) -> Vec<Vec<usize>> {
         let absent = order.iter().filter(|input| self.optional.contains(input));
         let mut left: Vec<usize> = absent.copied().collect();
@@ -159,7 +182,7 @@ impl Lowering<'_, '_> {
     }
 
     /// What of the events that may be absent has no translation.
-    // unproved(pending #5246)
+    // unproved(pending #5246): iterator adapters over `Named` and the groups of `together`
     pub(super) fn unjoined(&self, events: &Events, order: &[usize]) -> Option<&'static str> {
         if self.placeholders.iter().any(|(_, found)| found.apart) {
             return Some("a variable of absent events that others can make without them");
@@ -236,7 +259,7 @@ impl Lowering<'_, '_> {
     /// The conditions on several inputs that the join of `input` with those that
     /// are `there` can test: with the last that has to be there, or with each
     /// that may be absent.
-    // unproved(pending #5246)
+    // unproved(pending #5246): iterator adapters that collect `BTreeSet`s
     fn wheres(&mut self, events: &Events, input: usize, there: &[usize]) -> Vec<Predicate> {
         let mut wheres = Vec::new();
         for conjunct in &events.wheres {
@@ -265,7 +288,7 @@ impl Lowering<'_, '_> {
     /// The tests of `input` against those of its group that are joined before
     /// it: a variable that none has that must be there, and the time in which an
     /// entity holds.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it walks `Named` and `BTreeMap` in place
     fn wheres_near(&mut self, events: &Events, input: usize, near: &[usize]) -> Vec<Predicate> {
         let at = self.inputs.get(input).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
@@ -306,7 +329,7 @@ impl Lowering<'_, '_> {
 
     /// `test`, or true where all of one of the sets are absent on the left of the
     /// join that adds `right`.
-    // unproved(pending #5246)
+    // unproved(pending #5246): what a row of the join says where a set is absent is not written
     fn unless_absent(&self, sets: &[BTreeSet<usize>], right: usize, test: Predicate) -> Predicate {
         if sets.is_empty() {
             return test;
@@ -328,7 +351,7 @@ impl Lowering<'_, '_> {
     /// The rows that a chain keeps, of several that go around one circle: those
     /// where the events that are there start with the first of the chain. The
     /// first chain also has the rows with none and with all of them.
-    // unproved(pending #5246)
+    // unproved(pending #5246): what the rows of all chains together keep is not written
     pub(super) fn keeps(&self, n: usize, chain: &Chain, at: ByteSpan) -> Predicate {
         let there = |input: usize| Predicate::present(self.there(input, Ctx::Above)).at(at, &[]);
         let absent = |input: usize| {

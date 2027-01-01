@@ -9,6 +9,9 @@
 //! both have one; its tests are those that `Lowering::chains` gave it, that of a sliding window,
 //! and the interval of an entity ([`link_of`]). [`super::linked`] has what those say of a row.
 //!
+//! The plan of an input of events or detections is over the rows of their own table
+//! ([`is_source_of`]); of another source it is only named.
+//!
 //! Where some events may be absent, and the joins that are asked for are one chain of the others
 //! and a join for each of those ([`stand_apart`]), the plan is a left join for each, with the
 //! zeros of its input above it, over the joins of that chain, on keys and tests of the same kind
@@ -20,6 +23,8 @@ use vstd::prelude::*;
 use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
 
 use super::absent::Chain;
+#[cfg(verus_keep_ghost)]
+use super::absent::meets_said;
 #[cfg(verus_keep_ghost)]
 use super::absent_all::left_spine;
 use super::carried::carried;
@@ -57,7 +62,9 @@ use crate::form::Unknown;
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan};
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, second, tells, true_when, worth};
 use crate::words::{JoinKind, Truth};
@@ -298,6 +305,7 @@ impl Lowering<'_, '_> {
         ensures
             r is Some <==> (input.source matches Source::Stage(name) && self.stages.at(name@) matches Some(stage)
                 && stage.window is Some),
+            r == stage_blocks(*self, *input),
     )]
     pub(super) fn stage_window(&self, input: &Input) -> Option<Blocks> {
         match &input.source {
@@ -384,14 +392,35 @@ impl Lowering<'_, '_> {
                         .any(|(name, _)| self.input_counted(name) == Some(input)))
     }
 
-    /// The rows of the source of an input, before anything is read of them.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// The rows of the source of an input, before anything is read of them: of events and
+    /// detections those of their table, whose rows have ids of their own and so need no number.
+    #[verus_spec(r =>
+        requires
+            input < self.inputs@.len(),
+            *one == self.inputs@[input as int],
+        ensures
+            is_source_of(*self, input as int, r.formal()),
+    )]
     fn source_plan(&self, input: usize, one: &Input, at: ByteSpan) -> Plan {
+        match &one.source {
+            Source::Events => rows_of("events", at),
+            Source::Detections => rows_of("detection", at),
+            _ => self.other_plan(input, one, at),
+        }
+    }
+
+    /// The same of the entity graph, of a data table and of a stage.
+    // unproved(pending #5246): it claims nothing, and `is_other_source` is just a name for its answer
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            is_other_source(*self, input as int, r.formal()),
+    )]
+    fn other_plan(&self, input: usize, one: &Input, at: ByteSpan) -> Plan {
         let base = match &one.source {
-            Source::Events => Plan::source(&["events".to_owned()]),
-            Source::Detections => Plan::source(&["detection".to_owned()]),
-            Source::Graph => {
+            Source::Table(table) => Plan::reference(table, one.table.iter().cloned().collect()),
+            Source::Stage(stage) => Plan::named(&format!("stage::{stage}")),
+            _ => {
                 let mut columns: Vec<String> = one.table.iter().cloned().collect();
                 for name in ["metadata.interval.start_time", "metadata.interval.end_time"] {
                     if !columns.iter().any(|c| c == name) {
@@ -400,8 +429,6 @@ impl Lowering<'_, '_> {
                 }
                 self.graph(input, columns, at)
             }
-            Source::Table(table) => Plan::reference(table, one.table.iter().cloned().collect()),
-            Source::Stage(stage) => Plan::named(&format!("stage::{stage}")),
         }
         .at(at, &[]);
         // Two rows of a table may be alike, so each has a number before it is
@@ -580,6 +607,24 @@ fn place_of(filter: &Predicate, at: ByteSpan) -> ByteSpan {
         Some(span) => span,
         None => at,
     }
+}
+
+/// The rows of the table that has this name.
+#[verus_spec(r =>
+    ensures
+        reads_table(r.formal(), name@),
+)]
+fn rows_of(name: &str, at: ByteSpan) -> Plan {
+    let names = vec![name.to_owned()];
+    let made = Plan::source(&names);
+    proof_decl! { let ghost bare = made.formal(); }
+    let r = made.at(at, &[]);
+    proof! {
+        assert(names@[0]@ == name@);
+        assert(is_node(bare, "source"@, seq![("name"@, formal::Json::Str(name@))]));
+        assert(dressed(r.formal(), bare));
+    }
+    r
 }
 
 /// The plan of an input that there is not.
@@ -981,17 +1026,53 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an entity shares something with an event that has to be there.
-    // unproved(pending #5246)
-    #[verus_spec]
+    /// What `meets` says of the two is not proved, so it is named (`meets_said`).
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) && r ==> exists|i: int|
+                0 <= i < self.inputs@.len() && #[trigger] may_time(*self, i)
+                    && !self.optional@.contains(i as usize) && meets_said(
+                    *self,
+                    *events,
+                    graph,
+                    i as usize,
+                ),
+            btree_set_inv(&self.optional) && !r ==> forall|i: int| #[trigger]
+                events_at(*self, i) && !self.optional@.contains(i as usize) ==> !meets_said(
+                    *self,
+                    *events,
+                    graph,
+                    i as usize,
+                ),
+    )]
     fn meets_another(&self, events: &Events, graph: usize) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.inputs@.len(),
+                btree_set_inv(&self.optional) ==> forall|k: int|
+                    0 <= k < i && #[trigger] events_at(*self, k) && !self.optional@.contains(
+                        k as usize,
+                    ) ==> !meets_said(*self, *events, graph, k as usize),
             decreases self.inputs@.len() - i,
         ))]
         while i < self.inputs.len() {
+            proof! {
+                broadcast use
+                    vstd::std_specs::btree::group_btree_axioms,
+                    vstd::laws_cmp::group_laws_cmp,
+                ;
+            }
             if self.has_time(i) && !self.optional.contains(&i) && self.meets(events, graph, i) {
+                proof! {
+                    assert(may_time(*self, i as int));
+                    assert(btree_set_inv(&self.optional) ==> !self.optional@.contains(i)) by {
+                        broadcast use
+                            vstd::std_specs::btree::group_btree_axioms,
+                            vstd::laws_cmp::group_laws_cmp,
+                        ;
+                    }
+                }
                 return true;
             }
             i += 1;
@@ -1047,11 +1128,29 @@ fn in_interval(time: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate
 }
 
 /// Whether a value is not there.
-// unproved(pending #5246)
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(q)
+            && (*q matches means::Predicate::Present(x, _) && says_term(value.formal(), x))),
+)]
 fn unset(value: &Term, at: ByteSpan) -> Predicate {
-    let there = Predicate::present(value.again()).at(at, &[]);
-    Predicate::not(there).at(at, &[])
+    let present = Predicate::present(value.again());
+    let there = present.again().at(at, &[]);
+    let not = Predicate::not(there.again());
+    let r = not.again().at(at, &[]);
+    proof! {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies (p matches means::Predicate::Not(q)
+            && (*q matches means::Predicate::Present(x, _) && says_term(value.formal(), x))) by {
+            lemma_dressed(r.formal(), not.formal(), p);
+            match p {
+                means::Predicate::Not(q) => {
+                    lemma_dressed(there.formal(), present.formal(), *q);
+                },
+                _ => {},
+            }
+        }
+    }
+    r
 }
 
 // ---- The joins
@@ -1752,6 +1851,17 @@ pub(super) open spec fn pivot_of(kind: WindowKind) -> Option<usize> {
     }
 }
 
+/// The blocks of the window of the stage that an input reads.
+pub(super) open spec fn stage_blocks(l: Lowering, input: Input) -> Option<Blocks> {
+    match input.source {
+        Source::Stage(name) => match l.stages.at(name@) {
+            Some(stage) => stage.window,
+            None => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether a window is one whose start is a column of each row.
 pub(super) open spec fn in_blocks(window: Window) -> bool {
     window.kind is Tumbling || window.kind is Hop
@@ -1975,7 +2085,27 @@ pub(super) open spec fn reads_as_told(
         ) && same_tests(t, events.filters@[input]@)
 }
 
-/// The same with the windows of `match`.
+/// Whether a plan is the rows of the table of the world that has this name.
+pub(super) open spec fn reads_table(j: formal::Json, name: Text) -> bool {
+    exists|bare: formal::Json| #[trigger]
+        dressed(j, bare) && is_node(bare, "source"@, seq![("name"@, formal::Json::Str(name))])
+}
+
+/// Whether a plan is what `Lowering::other_plan` gives of an input. It is only a name: nothing is
+/// said of those rows.
+pub(super) uninterp spec fn is_other_source(l: Lowering, input: int, j: formal::Json) -> bool;
+
+/// Whether a plan is the rows of the source of an input, before anything is read of them: of
+/// events and of detections those of their own table.
+pub(super) open spec fn is_source_of(l: Lowering, input: int, j: formal::Json) -> bool {
+    match l.inputs@[input].source {
+        Source::Events => reads_table(j, "events"@),
+        Source::Detections => reads_table(j, "detection"@),
+        _ => is_other_source(l, input, j),
+    }
+}
+
+/// The same with the windows of `match`, over the rows of the source of the input.
 pub(super) open spec fn input_over(
     l: Lowering,
     events: Events,
@@ -1984,7 +2114,7 @@ pub(super) open spec fn input_over(
     j: formal::Json,
     base: formal::Json,
 ) -> bool {
-    exists|below: formal::Json| #[trigger]
+    is_source_of(l, input, base) && exists|below: formal::Json| #[trigger]
         reads_as_told(l, events, input, below, base) && match window {
             Some(w) => in_windows(l, input, w, j, below),
             None => j == below,

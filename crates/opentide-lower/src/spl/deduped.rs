@@ -52,9 +52,13 @@ use super::sorted::{
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Running, Table};
 #[cfg(verus_keep_ghost)]
 use super::table::{keys_of, runs_by};
+#[cfg(verus_keep_ghost)]
+use crate::form::Chosen as _;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Keys, Term};
@@ -213,7 +217,7 @@ impl Lowering<'_> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
+            Ok(to) => carries(*me, table, *me, to) && forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
                 of.does == Does::Dedup(*dedup) ==> stage_said(*me, table, *me, to, *of, first),
             Err(from) => from == table && !told_dedup(cols_of(table), *of, *dedup),
         },
@@ -259,13 +263,27 @@ pub(super) fn deduped(
     };
     let order = table.running(me.session.profile());
     let missing = if empty { Lacking::Alone } else { Lacking::Drop };
-    proof_decl! { let ghost (mid, by, most, terms) = (table, order.formal(), limit.formal(), keys@); }
+    proof_decl! { let ghost (mid, by, most, terms, lacking) = (table, order.formal(), limit.formal(), keys@, missing.chosen()); }
     let to = Table {
         plan: table.plan.keep(limit, Keys::by(keys, missing), order),
         ..table
     };
     proof! {
         reveal(told_dedup);
+        let fields = seq![("input"@, from.plan.formal()), ("n"@, most), ("per"@, each(terms))] + (if terms.len() == 0 {
+            Seq::<(Text, formal::Json)>::empty()
+        } else {
+            seq![("missing_key"@, lacking)]
+        }) + seq![("order"@, by)];
+        reveal_strlit("node");
+        reveal_strlit("input");
+        reveal_strlit("n");
+        reveal_strlit("per");
+        reveal_strlit("missing_key");
+        reveal_strlit("order");
+        assert("node"@.len() == 4 && "order"@.len() == 5 && "input"@.len() == 5 && "n"@.len() == 1 && "per"@.len() == 3 && "missing_key"@.len() == 11 && "order"@[0] == 'o' && "input"@[0] == 'i');
+        lemma_goes_on_itself(*me);
+        super::stopped::lemma_carries_first(*me, from, *me, to, fields);
         assert forall|first: bool| #![trigger stage_said(*me, from, *me, to, *of, first)]
             of.does == Does::Dedup(*dedup) implies stage_said(*me, from, *me, to, *of, first) by {
             lemma_goes_on_itself(*me);

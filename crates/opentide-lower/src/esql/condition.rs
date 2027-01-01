@@ -15,19 +15,21 @@ use super::cased::is_plain;
 use super::compared::boolean_written;
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    joins, lemma_asked_at, lemma_asked_push, lemma_core, lemma_core_dressed, lemma_false_beside,
-    lemma_gather_all, lemma_in_waits, lemma_joined_core, lemma_lone_left_out, lemma_part_gone,
-    lemma_part_read, lemma_read_step, lemma_read_stops, lemma_stays_literal, lemma_stays_not,
-    lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
-    lemma_truth_is_null, lemma_truth_kept, lemma_truth_matched, lemma_truth_negated,
-    lemma_truth_same, lemma_truth_twice, lemma_unknown, lemma_within_parts, part_read,
+    joins, lemma_asked_at, lemma_asked_push, lemma_core, lemma_core_dressed, lemma_core_listed,
+    lemma_false_beside, lemma_gather_all, lemma_in_waits, lemma_joined_core, lemma_lone_left_out,
+    lemma_part_gone, lemma_part_read, lemma_proved_part, lemma_read_step, lemma_read_stops,
+    lemma_side_none, lemma_side_read, lemma_side_value, lemma_sides_none, lemma_sides_push,
+    lemma_stays_literal, lemma_stays_not, lemma_stays_truth_of, lemma_truth_as_value,
+    lemma_truth_dressed, lemma_truth_is_null, lemma_truth_kept, lemma_truth_matched,
+    lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_unknown, lemma_within_parts,
+    part_read, side_known, sides_read,
 };
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     Literal, address_written, asked_parts, can_read, cols_of, const_agrees, double_negated,
-    double_written, doubles_order, held, in_of_casing, is_a_condition, keeps, literal_of,
-    numbers_order, order_holds, proved, read_at, says_true, seen_ask_one, seen_asks, seen_beside,
+    double_written, doubles_order, held, is_a_condition, keeps, literal_of, numbers_order,
+    order_holds, proved, read_at, says_true, seen_ask_one, seen_asks, seen_beside,
     seen_cannot_stand, seen_constant, seen_constant_of, seen_contradiction, seen_gather_one,
     seen_gather_parts, seen_gone, seen_holds, seen_is_null_constant, seen_lone, seen_neutral,
     seen_null, seen_number, seen_one_text, seen_order, seen_plain, seen_read, seen_read_as,
@@ -210,6 +212,50 @@ impl Lower<'_> {
         of
     }
 
+    /// A part of an `AND` or `OR`, and its value where that may be a list.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            !stands.under_not,
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*expr) ==> truth_of(*old(self), r.0, *expr, stands) && side_known(*old(self), r.1, *expr, stands),
+    )]
+    fn side(&mut self, expr: &Expr, stands: Stands) -> (Predicate, Option<Val>) {
+        proof_decl! { let ghost before = *self; }
+        if matches!(
+            expr.says,
+            Says::All(_)
+                | Says::Any(_)
+                | Says::Not(_)
+                | Says::Compare(..)
+                | Says::In(..)
+                | Says::InQuery(..)
+                | Says::InTuples(..)
+                | Says::IsNull(..)
+                | Says::Like(_)
+                | Says::Match(..)
+        ) {
+            proof! { lemma_side_none(before, *expr, stands); }
+            return (self.part(expr, stands), None);
+        }
+        let value = self.value(expr, stands);
+        proof_decl! { let ghost asked = value; }
+        let side = if value.one { None } else { Some(value.again()) };
+        let of = as_condition(value);
+        proof_decl! { let ghost made = of; }
+        let of = of.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            if proved(*expr) {
+                lemma_truth_as_value(before, asked, made, *expr, stands, stands);
+                lemma_truth_dressed(before, of, made, *expr, stands);
+                lemma_side_value(before, asked, side, *expr, stands);
+            }
+        }
+        (of, side)
+    }
+
     /// `AND` and `OR` of a chain. In a `WHERE`, the engine takes an `AND` with a
     /// part that is null before a row is read for null, and drops such a part of
     /// an `OR`.
@@ -232,15 +278,22 @@ impl Lower<'_> {
             let ghost shaped = joins(*expr, parts@, and) && !stands.under_not && proved(*expr);
         }
         let mut read: Vec<Predicate> = Vec::new();
+        let mut sides: Vec<Option<Val>> = Vec::new();
+        let mut dropped: Vec<bool> = Vec::new();
+        let mut listed = false;
         let mut i = 0;
+        proof! { lemma_sides_none(before, *expr, and, stands); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= parts@.len(),
                 read@.len() == i,
+                sides@.len() == i,
+                dropped@.len() == i,
                 keeps(before, *self),
                 shaped == (joins(*expr, parts@, and) && !stands.under_not && proved(*expr)),
                 shaped ==> forall|j: int|
                     0 <= j < i ==> part_read(before, #[trigger] read@[j], *expr, j, and, stands),
+                shaped ==> sides_read(before, sides@, dropped@, listed, *expr, and, stands),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
@@ -250,12 +303,14 @@ impl Lower<'_> {
                 under_not: false,
             };
             proof_decl! { let ghost held = *self; }
-            let of = self.part(&parts[i], among);
+            let (of, side) = self.side(&parts[i], among);
             proof_decl! {
                 let ghost asked = of;
                 let ghost n = i as int;
                 if shaped {
+                    lemma_proved_part(*expr, parts@, n);
                     lemma_truth_kept(before, held, asked, parts@[n], among);
+                    lemma_side_read(before, held, side, *expr, parts@, and, n, stands, among);
                 }
             }
             // False is to an `OR` what a part that is gone is.
@@ -282,19 +337,41 @@ impl Lower<'_> {
                 }
                 of
             };
+            let drops = gone || self.settled(&parts[i], and);
+            proof! {
+                if shaped {
+                    lemma_sides_push(before, sides@, dropped@, listed, side, drops, *expr, and, stands);
+                }
+            }
+            listed = listed || side.is_some();
+            sides.push(side);
+            dropped.push(drops);
             read.push(kept);
             i += 1;
         }
         let null = stands.choosing && self.some_null(parts);
-        proof_decl! { let ghost made = read@; }
-        if !and {
-            let any = Predicate::some_of(read);
-            proof_decl! { let ghost core = any; }
-            proof! {
-                if shaped {
-                    lemma_core(before, core, made, *expr, parts@, and, stands);
+        proof_decl! { let ghost made = read@; let ghost all_sides = sides@; }
+        // A side that holds a list makes null of the other, but where a constant decides.
+        let apart = listed && !self.some_settled(parts, !and);
+        let core = if apart {
+            self.together(expr, parts, &read, &sides, &dropped, and)
+        } else if and {
+            Predicate::all(read)
+        } else {
+            Predicate::some_of(read)
+        };
+        proof! {
+            if shaped {
+                if apart {
+                    lemma_core_listed(before, core, made, all_sides, dropped@, *expr, parts@, and, stands);
+                } else {
+                    lemma_core(before, core, made, all_sides, dropped@, listed, *expr, parts@, and, stands);
                 }
             }
+        }
+        if !and {
+            let any = core;
+            proof_decl! { let ghost core = any; }
             // Null where nothing is left but parts that are false.
             return if null && self.all_gone(parts) {
                 let any = any.at(self.s.place(expr.at), self.s.via());
@@ -316,13 +393,12 @@ impl Lower<'_> {
                 any
             };
         }
-        let all = Predicate::all(read);
+        let all = core;
         proof_decl! { let ghost core = all; }
         let all = all.at(self.s.place(expr.at), self.s.via());
         proof_decl! { let ghost placed = all; }
         proof! {
             if shaped {
-                lemma_core(before, core, made, *expr, parts@, and, stands);
                 lemma_core_dressed(before, placed, core, *expr, and, stands);
             }
         }
@@ -1397,7 +1473,6 @@ impl Lower<'_> {
         if has_in && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
                 proof! {
-                    assert(in_of_casing(*expr));
                     lemma_in_waits(*expr);
                 }
                 return of;

@@ -110,6 +110,16 @@ pub open spec fn number_key(v: Value) -> Value {
     }
 }
 
+/// The number that a value is, as a double. A bool is a text to LogScale, so it is no
+/// number.
+pub open spec fn real_key(v: Value) -> Value {
+    if one(v) is Bool {
+        Value::Missing
+    } else {
+        cast(v, Kind::Real, None, Fraction::Cut)
+    }
+}
+
 /// What decides between two values that no number tells apart: the letters of what
 /// is no number. Numbers are told apart before it.
 pub open spec fn tie(e: Env, v: Value) -> Value {

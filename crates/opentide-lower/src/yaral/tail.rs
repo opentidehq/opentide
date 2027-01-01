@@ -9,6 +9,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{text::ascii_lower, text::fold, words::Case};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Setting;
 use opentide_yaral::reading::{Kind, Line, Listed, Part, Query, Says};
 use vstd::prelude::*;
 
@@ -22,7 +28,7 @@ use super::fields::{self, Raw, Source, Step};
 #[cfg(verus_keep_ghost)]
 use super::fits::{grows, proved_in};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::after::sorts;
+use super::meaning::stages::after::{is_kept_field, sorts};
 #[cfg(verus_keep_ghost)]
 use super::page::{
     dedup_step, is_the_order, lemma_grows_aside, lemma_limits_on, lemma_one_key_more,
@@ -216,24 +222,127 @@ fn written_beside(
         .at(at, &[])
 }
 
-/// A literal `true` of an option.
-pub(super) fn is_true((_, value): &(ByteSpan, String)) -> bool {
-    value.eq_ignore_ascii_case("true")
+verus! {
+
+/// Whether one input, this one, is not a data table.
+pub(super) open spec fn only_own(l: Lowering, n: int) -> bool {
+    &&& 0 <= n < l.inputs@.len()
+    &&& !(l.inputs@[n].source is Table)
+    &&& forall|k: int|
+        0 <= k < l.inputs@.len() && k != n ==> (#[trigger] l.inputs@[k]).source is Table
+}
+
+/// The value of the last setting of an option that has one.
+pub(super) open spec fn option_said(options: Seq<Setting>, name: Text) -> Option<(ByteSpan, String)>
+    decreases options.len(),
+{
+    if options.len() == 0 {
+        None
+    } else if options.last().name@ == name && options.last().value is Some {
+        options.last().value
+    } else {
+        option_said(options.drop_last(), name)
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// What an option that is said was written as by a setting of it.
+pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
+    requires
+        option_said(options, name) is Some,
+    ensures
+        exists|i: int|
+            0 <= i < options.len() && (#[trigger] options[i]).name@ == name && options[i].value
+                == option_said(options, name),
+    decreases options.len(),
+{
+    if !(options.last().name@ == name && options.last().value is Some) {
+        let rest = options.drop_last();
+        lemma_option_written(rest, name);
+        let i = choose|i: int|
+            0 <= i < rest.len() && (#[trigger] rest[i]).name@ == name && rest[i].value
+                == option_said(rest, name);
+        assert(options[i] == rest[i]);
+    } else {
+        assert(options[options.len() - 1] == options.last());
+    }
+}
+
+} // verus!
+
+/// A literal `true` of an option, in any case of its letters.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (fold(Case::Ascii, of.1@) == "true"@),
+)]
+pub(super) fn is_true(of: &(ByteSpan, String)) -> bool {
+    let value = of.1.as_str();
+    proof! { reveal_strlit("true"); }
+    if value.unicode_len() != 4 {
+        proof! { assert(fold(Case::Ascii, value@).len() != "true"@.len()); }
+        return false;
+    }
+    let is = matches!(value.get_char(0), 't' | 'T')
+        && matches!(value.get_char(1), 'r' | 'R')
+        && matches!(value.get_char(2), 'u' | 'U')
+        && matches!(value.get_char(3), 'e' | 'E');
+    proof! {
+        let folded = fold(Case::Ascii, value@);
+        assert(folded[0] == ascii_lower(value@[0]));
+        assert(folded[1] == ascii_lower(value@[1]));
+        assert(folded[2] == ascii_lower(value@[2]));
+        assert(folded[3] == ascii_lower(value@[3]));
+        if is {
+            assert(folded =~= "true"@);
+        }
+    }
+    is
 }
 
 impl Lowering<'_, '_> {
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(v) => option_said(parts.options@, name@) == Some(*v),
+                None => option_said(parts.options@, name@) is None,
+            },
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus reads no let chains")
+    )]
     pub(super) fn option<'p>(
         &self,
         parts: &'p Query,
         name: &str,
     ) -> Option<&'p (ByteSpan, String)> {
-        parts
-            .options
-            .iter()
-            .filter(|o| o.name == name)
-            .filter_map(|o| o.value.as_ref())
-            .next_back()
+        let mut i = parts.options.len();
+        proof! { assert(parts.options@.take(i as int) =~= parts.options@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.options@.len(),
+                option_said(parts.options@, name@) == option_said(parts.options@.take(i as int), name@),
+            decreases i,
+        ))]
+        while i > 0 {
+            i -= 1;
+            proof! {
+                assert(parts.options@.take(i + 1).drop_last() =~= parts.options@.take(i as int));
+            }
+            let one = &parts.options[i];
+            let matching = one.name.as_str() == name;
+            if matching {
+                if let Some(value) = &one.value {
+                    return Some(value);
+                }
+            }
+        }
+        None
     }
 
     /// `dedup`, `order`, `limit`, `select`, `export` and the options, each with
@@ -324,18 +433,45 @@ impl Lowering<'_, '_> {
     /// The input of a search of single events or entities, alone or joined to data tables, and the
     /// fields of it that the page always returns. Of several events each field has the name of its
     /// variable, and the page names none of them.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            forall|k: int| 0 <= k < r.1@.len() ==> is_kept_field(#[trigger] r.1@[k]@),
+            r.1@.len() > 0 ==> r.0 < self.inputs@.len() && (self.inputs@[r.0 as int].source is Events
+                || self.inputs@[r.0 as int].source is Graph) && (forall|k: int|
+                0 <= k < self.inputs@.len() && k != r.0 ==> (#[trigger] self.inputs@[k]).source is Table),
+            forall|n: int| #[trigger]
+                only_own(*self, n) ==> (self.inputs@[n].source is Events ==> r.0 == n && r.1@.len() == 1
+                    && r.1@[0]@ == "metadata.enrichment_state"@) && (self.inputs@[n].source is Graph
+                    ==> r.0 == n && r.1@.len() == 2 && r.1@[0]@ == "metadata.entity_type"@ && r.1@[1]@
+                    == "metadata.interval.start_time"@),
+    )]
     fn mandatory(&self) -> (usize, &'static [&'static str]) {
-        let mut inputs = (self.inputs.iter().enumerate())
-            .filter(|(_, one)| !matches!(one.source, Source::Table(_)));
-        match (inputs.next(), inputs.next()) {
-            (Some((n, one)), None) if one.source == Source::Events => {
-                (n, &["metadata.enrichment_state"])
+        let mut only: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.inputs@.len(),
+                only matches Some(n) ==> n < i && !(self.inputs@[n as int].source is Table),
+                forall|k: int| 0 <= k < i && only != Some(k as usize)
+                    ==> (#[trigger] self.inputs@[k]).source is Table,
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if !matches!(self.inputs[i].source, Source::Table(_)) {
+                if only.is_some() {
+                    return (0, &[]);
+                }
+                only = Some(i);
             }
-            (Some((n, one)), None) if one.source == Source::Graph => {
-                (n, &["metadata.entity_type", "metadata.interval.start_time"])
-            }
+            i += 1;
+        }
+        let Some(n) = only else {
+            return (0, &[]);
+        };
+        match self.inputs[n].source {
+            Source::Events => (n, &["metadata.enrichment_state"]),
+            Source::Graph => (n, &["metadata.entity_type", "metadata.interval.start_time"]),
             _ => (0, &[]),
         }
     }
@@ -1129,7 +1265,7 @@ impl Lowering<'_, '_> {
 }
 
 /// The text of what is no field, as a column's name.
-// unproved(pending #5246)
+// unproved(pending #5246): `trim_start_matches` has no specification.
 #[verus_verify(external_body)]
 fn written_alone(session: &Session<'_>, e: &Part) -> String {
     session.written(e.at).trim_start_matches('$').to_owned()

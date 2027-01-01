@@ -22,6 +22,17 @@
 #[cfg(verus_keep_ghost)]
 mod abreast;
 mod aggregate;
+#[cfg(verus_keep_ghost)]
+mod applied_list;
+#[cfg(verus_keep_ghost)]
+mod applied_plan;
+#[cfg(verus_keep_ghost)]
+mod applied_rows;
+#[cfg(verus_keep_ghost)]
+mod applied_sparse;
+mod applied_term;
+#[cfg(verus_keep_ghost)]
+mod applied_where;
 mod arithmetic;
 mod as_list;
 #[cfg(verus_keep_ghost)]
@@ -60,6 +71,8 @@ mod extended;
 mod first;
 #[cfg(verus_keep_ghost)]
 mod found;
+#[cfg(verus_keep_ghost)]
+mod found_alone;
 #[cfg(verus_keep_ghost)]
 mod frame;
 #[cfg(verus_keep_ghost)]
@@ -119,6 +132,10 @@ mod sourced;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
+#[cfg(verus_keep_ghost)]
+mod starred;
+#[cfg(verus_keep_ghost)]
+mod sure;
 mod tabular;
 #[cfg(verus_keep_ghost)]
 mod tagged;
@@ -138,6 +155,8 @@ mod unordered;
 #[cfg(verus_keep_ghost)]
 mod worded;
 mod wording;
+#[cfg(verus_keep_ghost)]
+mod wrong_plans;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;

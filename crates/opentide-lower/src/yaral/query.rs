@@ -4,7 +4,7 @@
 //!
 //! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
 //! and `condition` make of the lines of the query, in their order, by the keys, the window and
-//! the lowering that `read_first` gives (`is_made_of`), which reads the lines of `events` by
+//! the lowering that `read_first` gives (`assembled`), which reads the lines of `events` by
 //! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); `scan` makes one input of each
 //! variable that the query reads and `named_first` changes only the names beside it
 //! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. Whether a `$e`, an `#e` or a
@@ -17,6 +17,8 @@ use super::spelled::written_of_path;
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
@@ -48,11 +50,11 @@ use super::shape::is_a_box;
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
 use super::started::{
-    all_differ, are_added, are_found, groups_first, has_part, is_found, is_sourced,
-    lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found, lemma_one_named,
-    lemma_one_sourced, lemma_same_sourced, line_assigns, lines_assign, lines_cross, lines_name,
-    match_names_one, names_first, names_input, names_one, nothing_later, one_names, parts_name,
-    reads_name, said_by,
+    all_differ, are_added, are_found, gives_name, groups_first, has_name, has_part, is_found,
+    is_named_by, is_sourced, lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found,
+    lemma_one_named, lemma_one_sourced, lemma_same_sourced, line_assigns, lines_assign,
+    lines_cross, lines_name, match_names_one, may_name, names_apart, names_first, names_input,
+    names_one, names_told, nothing_later, one_names, parts_name, reads_name, said_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::whole::{
@@ -65,7 +67,10 @@ use crate::form::Value as _;
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r == says_nothing(*parts),
+)]
 pub(super) fn is_empty(parts: &Query) -> bool {
     parts.events.is_empty()
         && parts.matched.is_empty()
@@ -377,12 +382,21 @@ pub(super) enum Root0 {
     Table,
 }
 
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == source_named(match first {
+            Some(step) => Some(*step),
+            None => None,
+        }),
+)]
 pub(super) fn root0(first: Option<&Raw>) -> Option<Root0> {
+    proof! {
+        reveal_strlit("graph");
+        reveal_strlit("detection");
+    }
     match first {
-        Some(Raw::Name(n)) if n == "graph" => Some(Root0::Graph),
-        Some(Raw::Name(n)) if n == "detection" => Some(Root0::Detection),
+        Some(Raw::Name(n)) if n.as_str() == "graph" => Some(Root0::Graph),
+        Some(Raw::Name(n)) if n.as_str() == "detection" => Some(Root0::Detection),
         _ => None,
     }
 }
@@ -465,7 +479,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The same where there is such a section.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it walks three sections by iterator adapters, and no theorem reads them
     #[verus_verify(external_body)]
     fn variables_shown(&self, parts: &Query, found: &mut Vec<(String, Option<Root0>)>) {
         for part in parts.dedup.iter().flat_map(|section| &section.of) {
@@ -530,8 +544,16 @@ impl Lowering<'_, '_> {
     }
 
     /// Where the rows of a variable come from, by how a path of it starts.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            self.stages.at(name@) is Some ==> (r matches Source::Stage(of) && of@ == name@),
+            self.stages.at(name@) is None ==> match root {
+                Some(Root0::Graph) => r is Graph,
+                Some(Root0::Detection) => r is Detections,
+                Some(Root0::Table) => (r matches Source::Table(of) && without_signs(name@, of@)),
+                None => r is Events,
+            },
+    )]
     fn source_of(&self, name: &str, root: Option<Root0>) -> Source {
         if self.stages.contains_key(name) {
             return Source::Stage(name.to_owned());
@@ -539,7 +561,23 @@ impl Lowering<'_, '_> {
         match root {
             Some(Root0::Graph) => Source::Graph,
             Some(Root0::Detection) => Source::Detections,
-            Some(Root0::Table) => Source::Table(name.trim_start_matches('%').to_owned()),
+            Some(Root0::Table) => {
+                let len = name.unicode_len();
+                let mut i = 0;
+                proof! { assert(name@.take(0) =~= Seq::<char>::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= len,
+                        len == name@.len(),
+                        forall|k: int| 0 <= k < i ==> #[trigger] name@[k] == '%',
+                    decreases len - i,
+                ))]
+                while i < len && name.get_char(i) == '%' {
+                    i += 1;
+                }
+                proof! { assert(name@.subrange(i as int, len as int) =~= name@.skip(i as int)); }
+                Source::Table(name.substring_char(i, len).to_owned())
+            }
             None => Source::Events,
         }
     }
@@ -696,7 +734,15 @@ pub(super) enum Blocks {
     Over,
 }
 
+#[verus_verify]
 impl Blocks {
+    #[verus_spec(r =>
+        ensures
+            r == match self {
+                Blocks::Apart(seconds) => Some(seconds),
+                Blocks::Over => None,
+            },
+    )]
     pub(super) const fn seconds(self) -> Option<i64> {
         match self {
             Self::Apart(seconds) => Some(seconds),
@@ -729,7 +775,7 @@ pub(super) open spec fn read_by(
     read: Read,
 ) -> bool {
     &&& names_first(before, query, first, read.names@)
-    &&& are_sorted(first, then, query.events@, read.events)
+    &&& are_sorted(first, then, query.events@, query.condition@, read.events)
     &&& groups_first(then, query, after, read.names@, read.rest, read.grouped)
 }
 
@@ -745,18 +791,8 @@ pub(super) open spec fn is_read(
 }
 
 /// Whether the lowering before `outcome`, the keys, the window and whether the query groups are
-/// those that `Lowering::read_first` gave of the query.
-pub(super) closed spec fn is_made_of(before: Lowering, made: Made, query: Query) -> bool {
-    exists|read: Read|
-        {
-            &&& #[trigger] is_read(before, query, made.first, read)
-            &&& made.grouped == read.grouped
-            &&& made.keys == read.rest.keys@
-            &&& made.window == read.rest.window
-        }
-}
-
-/// The same, and the joined rows of the plan are those of the lines of `events` that it gave,
+/// those that `Lowering::read_first` gave of the query, and
+/// the joined rows of the plan are those of the lines of `events` that it gave,
 /// where they are joined plainly, and where events may be absent the left joins of those over the
 /// joins of the others.
 pub(super) open spec fn has_joins(
@@ -774,6 +810,34 @@ pub(super) open spec fn has_joins(
      #[trigger]
         is_joined_up(of, join, made.last, read.events, query, made.window, made.grouped)
     &&& stands_up(of, made.last, read.events, query, made.window, made.grouped)
+}
+
+/// What `assemble` says that a plan was made of: the lowering before `outcome` and after
+/// `condition`, and the lines that `read_first` gave. `end` is the lowering that it leaves.
+pub(super) open spec fn assembled_by(
+    before: Lowering,
+    end: Lowering,
+    of: Whole,
+    made: Made,
+    j: formal::Json,
+    query: Query,
+    read: Read,
+) -> bool {
+    &&& is_plan_of(of, made, j, query)
+    &&& has_joins(before, of, made, query, read)
+    &&& of.then == end
+}
+
+/// Whether there is what a plan was made of. That this says something of the plan is
+/// `returned::lemma_returned`.
+pub(super) open spec fn assembled<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    j: formal::Json,
+    query: Query,
+) -> bool {
+    exists|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
+        assembled_by(before, end, of, made, j, query, read)
 }
 
 } // verus!
@@ -818,10 +882,19 @@ impl<'a> Lowering<'a, '_> {
             invariant
                 n <= names@.len(),
                 *self == (Lowering { keys: self.keys, ..named }),
+                forall|v: Text| #[trigger] self.keys.has(v) == (named.keys.has(v) || exists|k: int|
+                    0 <= k < n && (#[trigger] names@[k]).0@ == v),
             decreases names@.len() - n,
         ))]
         while n < names.len() {
+            proof_decl! { let ghost was = self.keys; }
             self.keys.insert(names[n].0.clone());
+            proof! {
+                assert forall|v: Text| #[trigger] self.keys.has(v) == (named.keys.has(v) || exists|k: int|
+                    0 <= k < n + 1 && (#[trigger] names@[k]).0@ == v) by {
+                    assert(self.keys.has(v) == (v == names@[n as int].0@ || was.has(v)));
+                }
+            }
             n += 1;
         }
         names
@@ -833,6 +906,8 @@ impl<'a> Lowering<'a, '_> {
             *final(self) == (Lowering { outcomes: final(self).outcomes, ..*old(self) }),
             forall|v: Text| #[trigger]
                 final(self).outcomes.has(v) ==> old(self).outcomes.has(v) || lines_assign(lines@, v),
+            forall|k: int, v: Text|
+                0 <= k < lines@.len() && #[trigger] gives_name(lines@[k], v) ==> final(self).outcomes.has(v),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -846,6 +921,8 @@ impl<'a> Lowering<'a, '_> {
                 *self == (Lowering { outcomes: self.outcomes, ..*old(self) }),
                 forall|v: Text| #[trigger]
                     self.outcomes.has(v) ==> old(self).outcomes.has(v) || lines_assign(lines@, v),
+                forall|k: int, v: Text|
+                    0 <= k < n && #[trigger] gives_name(lines@[k], v) ==> self.outcomes.has(v),
             decreases lines@.len() - n,
         ))]
         while n < lines.len() {
@@ -876,6 +953,7 @@ impl<'a> Lowering<'a, '_> {
         };
         self.group_keys(parts, names, &mut rest);
         let grouped = !rest.keys.is_empty() || self.aggregates(parts);
+        proof! { super::clauses::lemma_rows_unsplit(*self, !grouped); }
         self.rows = !grouped;
         (rest, grouped)
     }
@@ -913,31 +991,54 @@ impl<'a> Lowering<'a, '_> {
     }
 
     /// The types of the variables of `outcome`.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): `Named`'s derived `Clone` has no contract
     #[verus_verify(external_body)]
     fn defined_so_far(&self) -> Named<Typed> {
         self.defined.clone()
     }
 
     /// What the window of a stage leaves of time.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
-    fn blocks_of(parts: &Query, window: Option<&Window>) -> Option<Blocks> {
-        window
-            .map(|w| {
-                if w.kind == WindowKind::Tumbling {
-                    Blocks::Apart(w.seconds)
+    #[verus_spec(r =>
+        ensures
+            r == match window {
+                Some(w) => Some(
+                    if w.kind is Tumbling {
+                        Blocks::Apart(w.seconds)
+                    } else {
+                        Blocks::Over
+                    },
+                ),
+                None => if says_a_window(*parts) {
+                    Some(Blocks::Over)
                 } else {
-                    Blocks::Over
-                }
-            })
-            .or_else(|| {
-                parts
-                    .matched
-                    .iter()
-                    .any(|m| m.window.is_some())
-                    .then_some(Blocks::Over)
-            })
+                    None
+                },
+            },
+    )]
+    fn blocks_of(parts: &Query, window: Option<&Window>) -> Option<Blocks> {
+        if let Some(w) = window {
+            return Some(if matches!(w.kind, WindowKind::Tumbling) {
+                Blocks::Apart(w.seconds)
+            } else {
+                Blocks::Over
+            });
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.matched@.len(),
+                window is None,
+                forall|k: int| 0 <= k < i ==> (#[trigger] parts.matched@[k]).window is None,
+            decreases parts.matched@.len() - i,
+        ))]
+        while i < parts.matched.len() {
+            if parts.matched[i].window.is_some() {
+                proof! { assert(parts.matched@[i as int].window is Some); }
+                return Some(Blocks::Over);
+            }
+            i += 1;
+        }
+        None
     }
 }
 
@@ -945,9 +1046,7 @@ impl<'a> Lowering<'a, '_> {
 /// what a later stage has to know of it.
 #[verus_spec(r =>
     ensures
-        is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
-            is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts)
-                && of.then == *final(l) && exists|read: Read| #[trigger] has_joins(*old(l), of, made, *parts, read),
+        is_a_box(r.0.formal()) || assembled(*old(l), *final(l), r.0.formal(), *parts),
 )]
 pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
     let read = l.read_first(parts);
@@ -976,7 +1075,6 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
     proof! {
         lemma_made(made, then, *parts);
         assert(is_read(*old(l), *parts, made.first, given));
-        assert(is_made_of(*old(l), made, *parts));
     }
     let stage = l.stage_of(parts, names.as_slice(), rest.window.as_ref());
     let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
@@ -995,6 +1093,7 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
                 && stands_up(of, made.last, given.events, *parts, made.window, grouped);
             assert(is_plan_of(of, made, plan.formal(), *parts));
             assert(has_joins(*old(l), of, made, *parts, given));
+            assert(assembled_by(*old(l), *l, of, made, plan.formal(), *parts, given));
         }
     }
     (plan, stage)
@@ -1074,6 +1173,8 @@ impl Lowering<'_, '_> {
             forall|i: int, j: int|
                 0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
             *final(self) == (Lowering { matched: final(self).matched, ..*old(self) }),
+            names_told(*parts, r@),
+            old(self).matched@.len() == 0 && names_apart(*parts) ==> r@.len() == parts.matched@[0].by@.len(),
             forall|i: int| 0 <= i < r@.len() ==> has_part(*parts, #[trigger] r@[i]),
             parts.matched@.len() > 0 && parts.matched@[0].by@.len() > 0
                 && parts.matched@[0].by@[0].is is Variable ==> r@.len() > 0,
@@ -1082,13 +1183,18 @@ impl Lowering<'_, '_> {
         not(verus_keep_ghost),
         expect(
             clippy::collapsible_if,
-            clippy::manual_map,
-            reason = "Verus reads no let chains, and follows a match further than a closure"
+            clippy::too_many_lines,
+            reason = "Verus reads no let chains, and most of the lines are the proof"
         )
     )]
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
         let mut fields = Self::match_fields(parts);
         self.matched.append(&mut fields);
+        proof_decl! { let ghost apart = old(self).matched@.len() == 0 && names_apart(*parts); }
+        proof! {
+            assert(old(self).matched@.len() == 0 ==> forall|i: int| 0 <= i < self.matched@.len()
+                ==> has_column_of(#[trigger] self.matched@[i]));
+        }
         let mut out: Vec<(String, Option<&Part>)> = Vec::new();
         let mut c = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1099,6 +1205,12 @@ impl Lowering<'_, '_> {
                 c > 0 && parts.matched@[0].by@.len() > 0 && parts.matched@[0].by@[0].is is Variable
                     ==> out@.len() > 0,
                 c == 0 ==> out@.len() == 0,
+                apart == (old(self).matched@.len() == 0 && names_apart(*parts)),
+                apart ==> forall|i: int| 0 <= i < self.matched@.len() ==> has_column_of(#[trigger] self.matched@[i]),
+                apart && c == 1 ==> out@.len() == parts.matched@[0].by@.len(),
+                forall|n: int, k: int, v: Text|
+                    0 <= n < c && 0 <= k < parts.matched@[n].by@.len() && #[trigger] is_named_by(
+                        parts.matched@[n].by@[k], v) ==> has_name(out@, v),
                 c == 1 ==> out@.len() <= parts.matched@[0].by@.len() && (out@.len()
                     == parts.matched@[0].by@.len() ==> names_parts(out@, parts.matched@[0].by@)),
                 forall|i: int, j: int|
@@ -1118,6 +1230,13 @@ impl Lowering<'_, '_> {
                         ==> out@.len() > 0,
                     c == 0 && i > 0 && by@[0].is is Variable ==> out@.len() > 0,
                     i <= by@.len(),
+                    apart == (old(self).matched@.len() == 0 && names_apart(*parts)),
+                    apart ==> forall|i: int| 0 <= i < self.matched@.len() ==> has_column_of(#[trigger] self.matched@[i]),
+                    apart ==> out@.len() == i && forall|k: int| 0 <= k < i ==> may_name(
+                        #[trigger] by@[k], out@[k].0@),
+                    forall|n: int, k: int, v: Text|
+                        (0 <= n < c && 0 <= k < parts.matched@[n].by@.len() || n == c && 0 <= k < i)
+                            && #[trigger] is_named_by(parts.matched@[n].by@[k], v) ==> has_name(out@, v),
                     c == 0 ==> out@.len() <= i && (out@.len() == i ==> forall|k: int|
                         0 <= k < i ==> names_part(#[trigger] out@[k], by@[k])),
                     forall|i: int, j: int|
@@ -1130,20 +1249,42 @@ impl Lowering<'_, '_> {
                     Kind::Variable(name) => Some((name.clone(), None)),
                     Kind::Field(path) => match self.grouped_by(path) {
                         Some(column) => Some((column.to_owned(), Some(field))),
-                        None => None,
+                        // `match_fields` has every field, so this is of none.
+                        None => Some((written_of(path), Some(field))),
                     },
                     _ => None,
                 };
+                proof_decl! { let ghost had = out@; }
                 proof! {
                     if let Some(one) = &found {
                         let one = *one;
                         assert(names_part(one, parts.matched@[c as int].by@[i as int]));
                         assert(has_part(*parts, one));
+                        if apart {
+                            assert(may_name(*field, one.0@));
+                            assert forall|k: int| 0 <= k < had.len() implies (#[trigger] had[k]).0@ != one.0@ by {
+                                assert(may_name(by@[k], had[k].0@));
+                                assert(!may_name(by@[i as int], had[k].0@));
+                            }
+                        }
+                    } else if apart {
+                        assert(parts.matched@[0].by@[i as int].is is Variable || parts.matched@[0].by@[i as int].is is Field);
                     }
                 }
                 if let Some(one) = found {
                     if !is_named(&out, one.0.as_str()) {
                         out.push(one);
+                    }
+                }
+                proof! {
+                    assert forall|v: Text| has_name(had, v) implies #[trigger] has_name(out@, v) by {
+                        let k = choose|k: int| 0 <= k < had.len() && (#[trigger] had[k]).0@ == v;
+                        assert(out@[k] == had[k]);
+                    }
+                    assert forall|v: Text| #[trigger] is_named_by(*field, v) implies has_name(out@, v) by {
+                        if !has_name(had, v) {
+                            assert(out@[had.len() as int].0@ == v);
+                        }
                     }
                 }
                 i += 1;
@@ -1153,33 +1294,92 @@ impl Lowering<'_, '_> {
         out
     }
 
-    /// The fields that `match` groups by, each with the column of the groups that has it.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// The fields that `match` groups by, each with the column of the groups that has it: its path,
+    /// after its event variable where `match` has the same path of another one too.
+    #[verus_spec(r =>
+        ensures
+            forall|i: int| 0 <= i < r@.len() ==> has_column_of(#[trigger] r@[i]),
+    )]
     fn match_fields(parts: &Query) -> Vec<Matched> {
-        let mut out = Vec::new();
-        let fields: BTreeSet<(&str, String)> = (parts.matched.iter())
-            .flat_map(|clause| &clause.by)
-            .filter_map(|field| match &field.is {
-                Kind::Field(path) => Some((path.of.as_str(), written_of(path))),
-                _ => None,
-            })
-            .collect();
-        for (of, path) in &fields {
-            let shared = fields.iter().filter(|(_, other)| other == path).count() > 1;
+        let fields = Self::field_paths(parts);
+        let mut out: Vec<Matched> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= fields@.len(),
+                forall|i: int| 0 <= i < out@.len() ==> has_column_of(#[trigger] out@[i]),
+            decreases fields@.len() - n,
+        ))]
+        while n < fields.len() {
+            let (of, path) = &fields[n];
+            let column = if !of.is_empty() && is_shared(&fields, n) {
+                let mut column = of.clone();
+                column.push('.');
+                column.push_str(path.as_str());
+                proof! {
+                    reveal_strlit(".");
+                    assert("."@ =~= seq!['.']);
+                    assert(column@ =~= of@ + "."@ + path@);
+                }
+                column
+            } else {
+                path.clone()
+            };
             out.push(Matched {
-                of: (*of).to_owned(),
+                of: of.clone(),
                 path: path.clone(),
-                column: if shared && !of.is_empty() {
-                    format!("{of}.{path}")
-                } else {
-                    path.clone()
-                },
+                column,
             });
+            n += 1;
         }
         out
     }
+
+    /// The fields that `match` lists, each once: its event variable and its path, in their order.
+    // unproved(pending #5246): it claims nothing; it walks a `BTreeSet` of pairs, which Verus does not see
+    #[verus_verify(external_body)]
+    fn field_paths(parts: &Query) -> Vec<(String, String)> {
+        let fields: BTreeSet<(String, String)> = (parts.matched.iter())
+            .flat_map(|clause| &clause.by)
+            .filter_map(|field| match &field.is {
+                Kind::Field(path) => Some((path.of.clone(), written_of(path))),
+                _ => None,
+            })
+            .collect();
+        fields.into_iter().collect()
+    }
 }
+
+/// Whether another of some fields has the path of this one.
+#[verus_spec(
+    requires
+        at < fields@.len(),
+)]
+fn is_shared(fields: &[(String, String)], at: usize) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= fields@.len(),
+            at < fields@.len(),
+        decreases fields@.len() - n,
+    ))]
+    while n < fields.len() {
+        if n != at && fields[n].1.as_str() == fields[at].1.as_str() {
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
+verus! {
+
+/// Whether the column of a field is its path, or its variable and its path.
+pub(super) open spec fn has_column_of(one: Matched) -> bool {
+    one.column@ == one.path@ || one.column@ == one.of@ + "."@ + one.path@
+}
+
+} // verus!
 
 /// Whether one of some names is this one.
 #[verus_spec(r =>
@@ -1247,7 +1447,7 @@ impl Lowering<'_, '_> {
     /// The conditions of `events`, sorted into filters, keys and the rest.
     #[verus_spec(r =>
         ensures
-            are_sorted(*old(self), *final(self), parts.events@, r),
+            are_sorted(*old(self), *final(self), parts.events@, parts.condition@, r),
     )]
     pub(super) fn events<'p>(&mut self, parts: &'p Query) -> Events<'p> {
         let mut out = Events {
@@ -1281,6 +1481,7 @@ impl Lowering<'_, '_> {
                 n <= parts.events@.len(),
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
+                self.keys == old(self).keys,
                 self.placeholders == old(self).placeholders,
                 self.profile == old(self).profile,
                 self.quantified == old(self).quantified,
@@ -1313,6 +1514,7 @@ impl Lowering<'_, '_> {
                 n <= conjuncts@.len(),
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
+                self.keys == old(self).keys,
                 self.placeholders == old(self).placeholders,
                 self.profile == old(self).profile,
                 self.quantified == old(self).quantified,
@@ -1336,8 +1538,8 @@ impl Lowering<'_, '_> {
         }
         self.sort_lines(&conjuncts, &used, &mut out);
         proof! {
-            assert(defined_from(*old(self), from, mid, conjuncts@, none, had));
-            assert(sorted_from(*old(self), mid, *self, parts.events@, conjuncts@, used@, had, out));
+            assert(defined_from(*old(self), from, mid, conjuncts@, parts.condition@, none, had));
+            assert(sorted_from(*old(self), mid, *self, parts.events@, parts.condition@, conjuncts@, used@, had, out));
         }
         out
     }
@@ -1368,12 +1570,14 @@ pub(super) open spec fn all_conjuncts(events: Seq<Line>, n: int) -> Seq<Part>
 }
 
 /// Whether some lines are those of `events`, the ones `used` are its definitions
-/// ([`used_told`]), and the others were sorted into what `r` has more than `had`.
+/// ([`used_told`]), and the others were sorted into what `r` has more than `had`. `said` are the
+/// lines of `condition`.
 pub(super) open spec fn sorted_from(
     l: Lowering,
     mid: Lowering,
     is: Lowering,
     events: Seq<Line>,
+    said: Seq<Line>,
     lines: Seq<&Part>,
     used: Seq<bool>,
     had: Events,
@@ -1381,7 +1585,8 @@ pub(super) open spec fn sorted_from(
 ) -> bool {
     &&& pointed(lines) == all_conjuncts(events, events.len() as int)
     &&& used_told(l, lines, used)
-    &&& exists|from: Lowering, none: Events| #[trigger] defined_from(l, from, mid, lines, none, had)
+    &&& exists|from: Lowering, none: Events| #[trigger]
+        defined_from(l, from, mid, lines, said, none, had)
     &&& is_sorted(mid, is, lines, used, had, r)
 }
 
@@ -1400,15 +1605,16 @@ pub(super) open spec fn defined_from(
     from: Lowering,
     mid: Lowering,
     lines: Seq<&Part>,
+    said: Seq<Line>,
     none: Events,
     had: Events,
 ) -> bool {
-    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.placeholders
-        == l.placeholders
+    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.keys == l.keys
+        && from.placeholders == l.placeholders
     &&& from.profile == l.profile && from.quantified == l.quantified && from.rows == l.rows
         && from.search == l.search
     &&& is_bare(l, none)
-    &&& definitions_told(from, mid, lines, none, had)
+    &&& definitions_told(from, mid, lines, said, none, had)
 }
 
 /// Whether `r` is the lines of `events`, sorted.
@@ -1416,10 +1622,11 @@ pub(super) open spec fn are_sorted(
     l: Lowering,
     is: Lowering,
     events: Seq<Line>,
+    said: Seq<Line>,
     r: Events,
 ) -> bool {
     exists|mid: Lowering, lines: Seq<&Part>, used: Seq<bool>, had: Events| #[trigger]
-        sorted_from(l, mid, is, events, lines, used, had, r)
+        sorted_from(l, mid, is, events, said, lines, used, had, r)
 }
 
 } // verus!
@@ -1556,6 +1763,43 @@ pub(super) proof fn lemma_leaf_forces(query: Query, part: Part, var: Text)
         holds_without(query, part, var) <==> (of_part(part) matches Some((name, of_none)) && of_none
             && stands_for(query, name, var)),
 {
+}
+
+} // verus!
+
+verus! {
+
+/// Whether a query has no line that reads or says what to read.
+pub(super) open spec fn says_nothing(query: Query) -> bool {
+    &&& query.events@.len() == 0 && query.matched@.len() == 0 && query.outcome@.len() == 0
+    &&& query.condition@.len() == 0 && query.dedup@.len() == 0 && query.limit@.len() == 0
+    &&& !query.limit_unsaid && query.select@.len() == 0
+}
+
+/// The data source that the first step of a path names.
+pub(super) open spec fn source_named(first: Option<Raw>) -> Option<Root0> {
+    match first {
+        Some(Raw::Name(name)) => if name@ == "graph"@ {
+            Some(Root0::Graph)
+        } else if name@ == "detection"@ {
+            Some(Root0::Detection)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Whether `rest` is a name without the `%` signs before it.
+pub(super) open spec fn without_signs(name: Text, rest: Text) -> bool {
+    exists|n: int|
+        0 <= n <= name.len() && rest == #[trigger] name.skip(n) && (forall|k: int|
+            0 <= k < n ==> name[k] == '%') && (rest.len() > 0 ==> rest[0] != '%')
+}
+
+/// Whether some line of `match` says a window.
+pub(super) open spec fn says_a_window(query: Query) -> bool {
+    exists|i: int| 0 <= i < query.matched@.len() && (#[trigger] query.matched@[i]).window is Some
 }
 
 } // verus!

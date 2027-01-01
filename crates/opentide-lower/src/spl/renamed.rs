@@ -54,6 +54,8 @@ use super::held::{is_flat, laid_out};
 #[cfg(verus_keep_ghost)]
 use super::kept::{goes_with, holds_after, lemma_row_after};
 #[cfg(verus_keep_ghost)]
+use super::laid::runs_like;
+#[cfg(verus_keep_ghost)]
 use super::mapped::{
     lemma_made_row, lemma_maps, lemma_maps_dropping, lemma_maps_made, made_row, maps, no_names,
     sets,
@@ -79,6 +81,8 @@ use super::pins::{
 use super::plain::{Does, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_eased, lemma_carries_through};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
@@ -353,7 +357,7 @@ fn moved(table: Table, old: &str, new: &str) -> Table {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|of: Stage, first: bool| #![trigger stage_said(*old(me), table, *final(me), to, of, first)]
+            Ok(to) => carries(*old(me), table, *final(me), to) && forall|of: Stage, first: bool| #![trigger stage_said(*old(me), table, *final(me), to, of, first)]
                 (of.does matches Does::Rename(Some(all)) && all@ == pairs@) ==> stage_said(*old(me), table, *final(me), to, of, first),
             Err(from) => from == table && *final(me) == *old(me) && !told_rename(rename_items(pairs@)),
         },
@@ -411,6 +415,7 @@ pub(super) fn renamed(
             (of.does matches Does::Rename(Some(all)) && all@ == pairs@) implies stage_said(was, from, *me, table, of, first) by {
             lemma_rename(was, from, *me, table, of, first, items);
         }
+        reveal(renamed_so_far);
     }
     Ok(table)
 }
@@ -855,6 +860,8 @@ spec fn renamed_so_far(
     n: nat,
 ) -> bool {
     &&& goes_on(me, was)
+    &&& carries(was, from, me, table)
+    &&& runs_like(from.order, table.order)
     &&& cols_of(table) == rename_layout(cols_of(from), items, n)
     &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
         flows(was, from, may) ==> flows(me, table, so_far(items, n, only_with(cols_of(from), may)))
@@ -948,7 +955,8 @@ proof fn lemma_renamed_more(
         after == (Lowering { session: after.session, ..me }),
         to == (Table { plan: to.plan, ..bare }),
         to.plan == bare.plan && after.session.named() == me.session.named() || exists|name: Text|
-            after.session.named() == me.session.named().push((name, bare.plan.formal()))
+            !crate::session::is_named(me.session.named(), name) && name != "main"@
+                && after.session.named() == me.session.named().push((name, bare.plan.formal()))
                 && #[trigger] crate::session::refers(to.plan.formal(), name),
         after.session.speaks() == me.session.speaks(),
         after.session.alone() == me.session.alone(),
@@ -964,8 +972,19 @@ proof fn lemma_renamed_more(
     lemma_goes_on_after(after, me, was);
     let (old, new) = items[n as int];
     let cols = cols_of(from);
-    assert(cols_of(bare) == renamed_layout(cols_of(table), old, new)) by {
+    assert(cols_of(bare) == renamed_layout(cols_of(table), old, new) && runs_like(
+        table.order,
+        bare.order,
+    )) by {
         reveal(moved_from);
+    }
+    assert(carries(was, from, after, to)) by {
+        reveal(moved_from);
+        let (pin, term) = choose|pin: Table, term: Term| #[trigger]
+            moved_from(table, pin, old, new, term, bare);
+        lemma_goes_on_itself(me);
+        lemma_carries_through(me, table, pin, me, bare);
+        lemma_carries_eased(me, bare, after, to);
     }
     assert(cols_of(to) == rename_layout(cols, items, n + 1));
     if cut_free(after, was) {

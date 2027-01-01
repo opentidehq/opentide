@@ -401,6 +401,44 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
     boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
 }
 
+/// The rows of an array of objects have the fields of each, whose names no module knows. So
+/// where all columns are shown, or read by what is not told which, LogScale is asked of an
+/// event with such a field.
+#[test]
+fn a_split_that_shows_all_columns_asks_for_the_fields_of_an_object() {
+    boxes(
+        "split",
+        &[
+            ("split(a)", true),
+            ("split(a) | k=1", true),
+            ("split(a) | sort(k) | head(5)", true),
+            ("split(a) | split(b)", true),
+            ("split(a) | select([\"a[1]\", _index])", true),
+            (
+                "split(a) | array:contains(\"a[]\", value=q) | count()",
+                true,
+            ),
+            ("split(a) | split(a) | count()", true),
+            ("parseJson(f) | split(a) | select([\"a[1]\", _index])", true),
+            ("split(a) | select([\"b[1]\", ab, _index])", false),
+            (
+                "split(a) | match(\"t.csv\", field=k, include=[\"a[1]\"], strict=false) | select([\"a[1]\"])",
+                true,
+            ),
+            (
+                "split(a) | join({x=1}, field=k, include=[\"a[1]\"], mode=left) | select([\"a[1]\"])",
+                true,
+            ),
+            ("split(\"a[]\") | count()", true),
+            ("split(a) | count()", false),
+            ("split(a) | select([k, _index])", false),
+            ("split(a) | split(b) | groupBy(k)", false),
+            ("parseJson(f) | split(a) | groupBy(k)", false),
+            ("parseJson(f) | select([k, a[0], a[1]]) | split(k)", true),
+        ],
+    );
+}
+
 /// functions-join ("Minimum 1", "Maximum 200000"), functions-match ("Maximum 500"),
 /// functions-selfjoin and functions-readfile ("Minimum 1"): a number of rows outside of
 /// what the page allows is a box.
@@ -2385,6 +2423,26 @@ fn a_list_with_a_count_drops_the_count_of_rows_that_it_adds() {
         lowered.contains(r#""fraction":"missing""#),
         "a list with count() reads max() exactly: {lowered}"
     );
+}
+
+#[test]
+fn a_sum_in_a_list_is_taken_out_of_the_row_of_no_event() {
+    // functions-stats gives one row of no event, and what sum() is in it is open, as a count is:
+    // the list asks the count of rows that it adds, then drops it. max() beside it reads exactly.
+    for query in ["[sum(n), max(n)]", "stats([sum(n), max(n), count()])"] {
+        let lowered = module(query);
+        assert!(!lowered.contains(r#""box""#), "{query}: {lowered}");
+        assert!(lowered.contains(r#""drop":["rows::"#), "{query}: {lowered}");
+        assert!(
+            lowered.contains("cql:empty_aggregate"),
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("cql:sum_empty"), "{query}: {lowered}");
+        assert!(
+            lowered.contains(r#""fraction":"missing""#),
+            "{query}: {lowered}"
+        );
+    }
 }
 
 /// A name of `include` that is quoted with its backticks is the field that they quote, the column

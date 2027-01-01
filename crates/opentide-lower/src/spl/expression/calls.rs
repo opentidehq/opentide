@@ -24,6 +24,8 @@ impl Lowering<'_> {
             final(self).stays_but_aside(*old(self)),
     )]
     pub(super) fn call(&mut self, name: &str, args: &[Expr], of: &Expr, table: &Table) -> Made {
+        #[cfg(test)]
+        crate::spl::untold::note("call", name);
         let profile = self.session.profile;
         let made = match profile.row("eval", name) {
             Some(row) => match &row.lowers {

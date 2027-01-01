@@ -80,9 +80,11 @@ impl Lower<'_> {
                 break;
             };
             let filter = asked.only;
-            let only = asked
-                .only
-                .map(|only| self.condition_of_rows(only, Stands::default()));
+            let stands = Stands {
+                choosing: field.is_filter,
+                ..Stands::default()
+            };
+            let only = asked.only.map(|only| self.condition_of_rows(only, stands));
             let kept = only.as_ref().map(Predicate::again);
             if let Some(aggs) = &mut self.aggs {
                 aggs.only = only;
@@ -479,12 +481,14 @@ impl Lower<'_> {
         Some(grouped)
     }
 
-    /// `INLINE STATS`.
+    /// An `INLINE STATS` of which no key is a list: a row is in one group.
     // unproved(pending #5242)
-    pub fn inline_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
-        if self.env.series {
-            return None;
-        }
+    pub(super) fn inline_window(
+        &mut self,
+        plan: Plan,
+        stats: &Stats,
+        at: ByteSpan,
+    ) -> Option<Plan> {
         let of = self.grouped(stats)?;
         if of.aggs.is_empty() {
             return None;
@@ -508,64 +512,20 @@ impl Lower<'_> {
             let column = Column::made(name, key.ty, key.one);
             self.env.columns.insert(name.clone(), column);
         }
-        let one = of.keys.iter().all(|(_, key)| key.one);
-        let plan = if one {
-            let keys = of.keys.iter().map(|(name, _)| computed(name)).collect();
-            let keys = Keys::by(keys, MissingKey::Same);
-            let mut set = Vec::new();
-            for (name, value) in of.outputs {
-                self.env
-                    .columns
-                    .insert(name.clone(), Column::made(&name, value.ty, value.one));
-                set.push((stored(&name), value.term));
-            }
-            plan.window(keys, Order::default(), Frame::All, of.aggs)
-                .at(place, &via)
-                .map(set)
-                .at(place, &via)
-        } else {
-            self.named += 1;
-            let n = self.named;
-            let rows = self.s.plan(&format!("rows::{n}"), plan, true);
-            let (mut keys, mut meets, mut params) = (Vec::new(), Vec::new(), Vec::new());
-            for (i, (name, _)) in of.keys.iter().enumerate() {
-                let (key, param) = (format!("$key.{i}"), format!("key{i}"));
-                let same = Predicate::test(
-                    Term::field(&key, None),
-                    Op::Eq(None),
-                    vec![Term::param(&param)],
-                    Truth::False,
-                );
-                meets.push(same.both_missing(Truth::True));
-                keys.push((key, computed(name)));
-                params.push((param, computed(name)));
-            }
-            let mut set = Vec::new();
-            let mut lists = Vec::new();
-            for (name, value) in of.outputs {
-                self.env
-                    .columns
-                    .insert(name.clone(), Column::made(&name, value.ty, false));
-                let list = Agg::List(Term::field(&stored(&name), None));
-                lists.push(
-                    Aggregate::new(&stored(&name), list)
-                        .with("elements", "each")
-                        .with("empty", "missing"),
-                );
-                set.push((stored(&name), value.term));
-            }
-            let names = keys.iter().map(|(name, _)| name.clone()).collect();
-            let groups = rows
-                .again()
-                .group(keyed(keys, true), of.aggs, OnEmpty::None)
-                .at(place, &via)
-                .project(set, names);
-            let groups = self.s.plan(&format!("groups::{n}"), groups, true);
-            let found = groups
-                .filter(Predicate::all(meets))
-                .group(Keys::None, lists, OnEmpty::Row);
-            rows.apply(params, found, true).at(place, &via)
-        };
+        let keys = of.keys.iter().map(|(name, _)| computed(name)).collect();
+        let keys = Keys::by(keys, MissingKey::Same);
+        let mut set = Vec::new();
+        for (name, value) in of.outputs {
+            self.env
+                .columns
+                .insert(name.clone(), Column::made(&name, value.ty, value.one));
+            set.push((stored(&name), value.term));
+        }
+        let plan = plan
+            .window(keys, Order::default(), Frame::All, of.aggs)
+            .at(place, &via)
+            .map(set)
+            .at(place, &via);
         Some(plan)
     }
 

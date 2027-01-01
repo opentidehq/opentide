@@ -553,9 +553,49 @@ pub open spec fn spelled(cuts: Map<Text, Text>, own: Map<Text, Text>) -> bool {
         && own[cuts::TERM_NAME@] == cuts::TERM@
 }
 
-/// Every name of `less` is one of `more`: cuts are only added.
+/// Whether tokenizers have the patterns of a search themselves.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn well_spelled(cuts: Map<Text, Text>) -> bool {
+    spelled(cuts, cuts)
+}
+
+/// Every name of `less` is one of `more`, cuts being only added, and each that is added has the
+/// pattern of its name.
 pub(super) open spec fn within(less: Map<Text, Text>, more: Map<Text, Text>) -> bool {
-    forall|name: Text| #[trigger] less.contains_key(name) ==> more.contains_key(name)
+    &&& forall|name: Text| #[trigger] less.contains_key(name) ==> more.contains_key(name)
+    &&& well_spelled(less) ==> well_spelled(more)
+}
+
+/// No tokenizer has another pattern.
+pub(in crate::spl) proof fn lemma_none_spelled()
+    ensures
+        well_spelled(Map::<Text, Text>::empty()),
+{
+    reveal(well_spelled);
+}
+
+/// The three ways to cut have names of their own.
+proof fn lemma_cut_names()
+    ensures
+        cuts::WRITTEN_NAME@ != cuts::INDEXED_NAME@,
+        cuts::WRITTEN_NAME@ != cuts::TERM_NAME@,
+        cuts::INDEXED_NAME@ != cuts::TERM_NAME@,
+{
+    reveal_strlit("spl::word");
+    reveal_strlit("spl::indexed");
+    reveal_strlit("spl::term");
+    assert(cuts::INDEXED_NAME@.len() != cuts::WRITTEN_NAME@.len());
+    assert(cuts::INDEXED_NAME@.len() != cuts::TERM_NAME@.len());
+    assert(cuts::TERM_NAME@[5] != cuts::WRITTEN_NAME@[5]);
+}
+
+/// A tokenizer that is declared has the pattern of its name.
+proof fn lemma_one_more_cut(cuts: Map<Text, Text>, cut: Cut)
+    ensures
+        within(cuts, cuts.insert(cut_name(cut), cut_pattern(cut))),
+{
+    reveal(well_spelled);
+    lemma_cut_names();
 }
 
 /// What is spelled for more cuts is spelled for fewer.
@@ -570,18 +610,6 @@ pub(super) proof fn lemma_spelled_within(
     ensures
         spelled(less, own),
 {
-}
-
-/// A module with the one tokenizer of a phrase spells what it declares, so what takes
-/// [`spelled`] for granted is said of such a module.
-proof fn lemma_one_tokenizer_is_spelled() {
-    reveal_strlit("spl::word");
-    reveal_strlit("spl::indexed");
-    reveal_strlit("spl::term");
-    let own = Map::<Text, Text>::empty().insert(cuts::WRITTEN_NAME@, cuts::WRITTEN@);
-    assert(cuts::INDEXED_NAME@.len() != cuts::WRITTEN_NAME@.len());
-    assert(cuts::TERM_NAME@[5] != cuts::WRITTEN_NAME@[5]);
-    assert(spelled(own, own));
 }
 
 } // verus!
@@ -3127,6 +3155,7 @@ impl Lowering<'_> {
         proof! { reveal(Lowering::same_but_cuts); }
         let (name, pattern) = cut.tokenizer();
         self.session.tokenizer(name, pattern);
+        proof! { lemma_one_more_cut(old(self).session.cuts(), cut); }
         let value = Term::text(v);
         proof_decl! { let ghost given = value; }
         let op = Op::Word(Choice::of(case), Choice::of(name), part);

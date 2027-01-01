@@ -18,16 +18,19 @@ use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::value::{Record, Text, Value, column, listed, own, value_at};
 use vstd::prelude::*;
 
+use super::among_proof::{in_left_casing, one_casing, tests_casing};
+use super::cased_proof::{
+    argument, casing_side, lemma_reads_under, lemma_reads_under_step, reads_proved, reads_under,
+};
 use super::columns_proof::{
     apart, lemma_flat_reads, lemma_stored_kinds, lemma_unsorted_at, no_other, tidy_row,
 };
-use super::condition_proof::{
-    lemma_no_lone, lemma_no_test, lemma_plain_part, lemma_proved_kind, lemma_proved_part,
-};
-use super::fits::{everywhere, proved};
+use super::condition_proof::{lemma_no_lone, lemma_proved_kind};
+use super::fits::{everywhere, parts_of, proved};
 use super::meaning::{self, Asked, Columns, Fact, filtered, stored, value};
 use super::sorted_proof::{sort_column, unsorted};
 use super::stages::{Told, asked};
+use super::value::Ty;
 
 verus! {
 
@@ -86,7 +89,7 @@ pub(super) open spec fn event_told(q: Asked, r: Asked) -> spec_fn(Expr) -> bool 
 
 /// What the induction takes of an expression.
 spec fn told(q: Asked, r: Asked, of: Expr) -> bool {
-    alike_rows(q, r) && proved(of) && events_alike(q, r, of)
+    alike_rows(q, r) && proved(of) && everywhere(of, event_told(q, r))
 }
 
 /// A part of an expression in which nothing waits has none that does.
@@ -499,7 +502,11 @@ proof fn lemma_all_is(q: Asked, of: Expr, parts: Seq<Expr>)
         of.says matches Says::All(list) && list@ == parts,
     ensures
         value(q, of) == meaning::as_value(
-            meaning::all_truth(q, meaning::facts(q, of), meaning::values_to(q, of, parts.len())),
+            if meaning::lists_side(q, of) {
+                meaning::listed_truth(q, of)
+            } else {
+                meaning::all_truth(q, meaning::facts(q, of), meaning::values_to(q, of, parts.len()))
+            },
         ),
 {
 }
@@ -524,7 +531,11 @@ proof fn lemma_any_is(q: Asked, of: Expr, parts: Seq<Expr>)
         of.says matches Says::Any(list) && list@ == parts,
     ensures
         value(q, of) == meaning::as_value(
-            opentide_semantics::truth::any(meaning::any_parts(q, of, parts.len())),
+            if meaning::lists_side(q, of) {
+                meaning::listed_truth(q, of)
+            } else {
+                opentide_semantics::truth::any(meaning::any_parts(q, of, parts.len()))
+            },
         ),
 {
 }
@@ -536,12 +547,29 @@ proof fn lemma_any_part_is(q: Asked, of: Expr, parts: Seq<Expr>, i: int)
         of.says matches Says::Any(list) && list@ == parts,
         0 <= i < parts.len(),
         !meaning::lone_in(parts[i]),
-        !meaning::one_of_several(parts, i),
-        !meaning::one_of_several_others(q, parts, i),
     ensures
-        meaning::any_part(q, of, i) == meaning::as_truth(value(q, parts[i])),
+        meaning::any_part(q, of, i) == if meaning::one_of_several(parts, i)
+            || meaning::one_of_several_others(q, parts, i) {
+            meaning::computed_equals(q, parts[i])
+        } else {
+            meaning::as_truth(value(q, parts[i]))
+        },
 {
     hide(meaning::lone_in);
+}
+
+/// Whether another part of an `OR` tests the same turns on the text of the query alone.
+proof fn lemma_others_alike(q: Asked, r: Asked, parts: Seq<Expr>, i: int)
+    requires
+        alike_rows(q, r),
+    ensures
+        meaning::one_of_several_others(q, parts, i) == meaning::one_of_several_others(r, parts, i),
+{
+    lemma_reads(q, r);
+    reveal(meaning::one_of_several_others);
+    assert(forall|e: Expr| #[trigger] meaning::cased_other(q, e) == meaning::cased_other(r, e));
+    assert(forall|e: Expr, of: (Seq<Text>, Text), text: Text| #[trigger]
+        meaning::tests_other(q, e, of, text) == meaning::tests_other(r, e, of, text));
 }
 
 /// A comparison of the values of two expressions.
@@ -558,18 +586,58 @@ spec fn beside(q: Asked, op: opentide_esql::reading::Compare, x: Expr, y: Expr) 
     )
 }
 
+/// What a comparison with `true` or `false` is, where the other side is one test of a casing.
+spec fn beside_bool(q: Asked, op: opentide_esql::reading::Compare, x: Expr, y: Expr) -> Option<
+    Truth,
+> {
+    if !(op is Eq || op is Ne) {
+        None
+    } else if (meaning::folds(q, y, true) || meaning::folds(q, y, false)) && meaning::one_test(
+        q,
+        x,
+    ) is Some {
+        Some(
+            meaning::casing_truth(
+                q,
+                meaning::compared_with_bool(
+                    meaning::one_test(q, x)->0,
+                    meaning::folds(q, y, true),
+                    op is Ne,
+                ),
+            ),
+        )
+    } else if (meaning::folds(q, x, true) || meaning::folds(q, x, false)) && meaning::one_test(
+        q,
+        y,
+    ) is Some {
+        Some(
+            meaning::casing_truth(
+                q,
+                meaning::compared_with_bool(
+                    meaning::one_test(q, y)->0,
+                    meaning::folds(q, x, true),
+                    op is Ne,
+                ),
+            ),
+        )
+    } else {
+        None
+    }
+}
+
 /// A comparison as a value.
 #[verifier::spinoff_prover]
 proof fn lemma_compare_is(q: Asked, of: Expr)
     requires
-        of.says matches Says::Compare(_, x, y) && meaning::one_test(q, *x) is None
-            && meaning::one_test(q, *y) is None,
+        of.says is Compare,
     ensures
         of.says matches Says::Compare(op, x, y) ==> value(q, of) == meaning::as_value(
-            beside(q, op, *x, *y),
+            match beside_bool(q, op, *x, *y) {
+                Some(t) => t,
+                None => beside(q, op, *x, *y),
+            },
         ),
 {
-    reveal_with_fuel(meaning::one_test, 1);
 }
 
 /// `NOT` of what is no test of a casing.
@@ -701,6 +769,21 @@ spec fn same_said(q: Asked, r: Asked, of: Expr) -> bool {
     &&& meaning::uncased(q, of) == meaning::uncased(r, of)
     &&& meaning::facts(q, of) == meaning::facts(r, of)
     &&& meaning::negation_truth(q, of) == meaning::negation_truth(r, of)
+    &&& meaning::one_test(q, of) == meaning::one_test(r, of)
+    &&& meaning::computed_equals(q, of) == meaning::computed_equals(r, of)
+    &&& same_left(q, r, of)
+}
+
+/// Whether what is taken away of an expression before the rule of the casing looks is the same.
+#[verifier::opaque]
+spec fn same_left(q: Asked, r: Asked, of: Expr) -> bool {
+    &&& forall|to: bool| #[trigger] meaning::simplified(q, of, to) == meaning::simplified(r, of, to)
+    &&& forall|text: Text| #[trigger]
+        meaning::comes_to(q, of, text) == meaning::comes_to(r, of, text)
+    &&& forall|text: Text, and: bool| #[trigger]
+        meaning::holds_part(q, of, text, and) == meaning::holds_part(r, of, text, and)
+    &&& forall|text: Text, and: bool| #[trigger]
+        meaning::gone_beside(q, of, text, and) == meaning::gone_beside(r, of, text, and)
 }
 
 /// Whether it says so of each part.
@@ -887,9 +970,134 @@ proof fn lemma_value_all(q: Asked, r: Asked, of: Expr)
         lemma_each_alike(q, r, of, parts.len());
         lemma_facts_all(q, r, of);
         lemma_contradicted_alike(q, r, meaning::facts(q, of));
+        assert(parts_of(of) =~= parts);
+        assert forall|i: int| 0 <= i < parts.len() implies same_left(q, r, #[trigger] parts[i]) by {
+            assert(same_said(q, r, list@[i]));
+        }
+        lemma_listed_alike(q, r, of);
         lemma_all_is(q, of, parts);
         lemma_all_is(r, of, parts);
     }
+}
+
+/// A part of an `OR` as a value.
+#[verifier::spinoff_prover]
+proof fn lemma_any_value_is(q: Asked, of: Expr, parts: Seq<Expr>, i: int)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        0 <= i < parts.len(),
+        !meaning::lone_in(parts[i]),
+    ensures
+        meaning::value_at(q, of, i) == value(q, parts[i]),
+{
+    hide(meaning::lone_in);
+}
+
+/// Which sides of an `AND` or `OR` are the constant that it drops.
+#[verifier::spinoff_prover]
+proof fn lemma_constants_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_left(q, r, #[trigger] parts_of(of)[i]),
+    ensures
+        meaning::constant_sides(q, of, meaning::sides(of)) == meaning::constant_sides(
+            r,
+            of,
+            meaning::sides(of),
+        ),
+{
+    hide(meaning::simplified);
+    reveal(same_left);
+    let n = meaning::sides(of);
+    let parts = parts_of(of);
+    meaning::lemma_constant_sides(q, of, n);
+    meaning::lemma_constant_sides(r, of, n);
+    assert forall|i: int| 0 <= i < n implies #[trigger] meaning::constant_sides(q, of, n)[i]
+        == meaning::constant_sides(r, of, n)[i] by {
+        assert(same_left(q, r, parts[i]));
+    }
+    assert(meaning::constant_sides(q, of, n) =~= meaning::constant_sides(r, of, n));
+}
+
+/// What [`meaning::listed_truth`] is.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_listed_is(q: Asked, of: Expr)
+    ensures
+        meaning::listed_truth(q, of) == ({
+            let n = meaning::sides(of);
+            let vs = meaning::values_to(q, of, n);
+            let gone = meaning::constant_sides(q, of, n);
+            match of.says {
+                Says::All(_) => if meaning::contradicted(q, meaning::facts(q, of))
+                    || one_simplified(q, parts_of(of), false) {
+                    Truth::False
+                } else {
+                    meaning::folded(
+                        true,
+                        vs.map_values(|v: Value| meaning::as_truth(v)),
+                        meaning::held_lists(vs),
+                        gone,
+                        n,
+                    )
+                },
+                Says::Any(_) => if one_simplified(q, parts_of(of), true) {
+                    Truth::True
+                } else {
+                    meaning::folded(
+                        false,
+                        meaning::any_parts(q, of, n),
+                        meaning::held_lists(vs),
+                        gone,
+                        n,
+                    )
+                },
+                _ => Truth::Unknown,
+            }
+        }),
+{
+    hide(meaning::folded);
+    reveal(meaning::listed_truth);
+}
+
+/// An `AND` or `OR` beside a list is the same of both rows.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_listed_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        of.says is All || of.says is Any,
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_left(q, r, #[trigger] parts_of(of)[i]),
+        meaning::values_to(q, of, meaning::sides(of)) == meaning::values_to(
+            r,
+            of,
+            meaning::sides(of),
+        ),
+        of.says is Any ==> meaning::any_parts(q, of, meaning::sides(of)) == meaning::any_parts(
+            r,
+            of,
+            meaning::sides(of),
+        ),
+        of.says is All ==> meaning::facts(q, of) == meaning::facts(r, of),
+    ensures
+        meaning::lists_side(q, of) == meaning::lists_side(r, of),
+        meaning::listed_truth(q, of) == meaning::listed_truth(r, of),
+{
+    hide(meaning::simplified);
+    hide(meaning::facts);
+    hide(meaning::values_to);
+    hide(meaning::any_parts);
+    hide(meaning::constant_sides);
+    hide(meaning::some_list);
+    hide(meaning::folded);
+    hide(one_simplified);
+    lemma_constants_alike(q, r, of);
+    lemma_contradicted_alike(q, r, meaning::facts(q, of));
+    meaning::lemma_lists_side(q, of);
+    meaning::lemma_lists_side(r, of);
+    lemma_simplified_parts(q, r, parts_of(of), false);
+    lemma_simplified_parts(q, r, parts_of(of), true);
+    lemma_listed_is(q, of);
+    lemma_listed_is(r, of);
 }
 
 /// What an `AND` says of columns.
@@ -930,6 +1138,7 @@ proof fn lemma_value_any(q: Asked, r: Asked, of: Expr)
     hide(meaning::uncased);
     hide(meaning::any_part);
     hide(meaning::any_parts);
+    lemma_told(q, r, of);
     lemma_told_parts(q, r, of);
     if let Says::Any(list) = of.says {
         let parts = list@;
@@ -940,12 +1149,26 @@ proof fn lemma_value_any(q: Asked, r: Asked, of: Expr)
             == meaning::any_parts(r, of, n)[i] by {
             assert(told(q, r, list@[i]) && same_said(q, r, list@[i]));
             lemma_told(q, r, parts[i]);
-            lemma_plain_part(q, parts, i);
-            lemma_plain_part(r, parts, i);
+            lemma_no_lone(parts[i]);
+            lemma_others_alike(q, r, parts, i);
             lemma_any_part_is(q, of, parts, i);
             lemma_any_part_is(r, of, parts, i);
         }
         assert(meaning::any_parts(q, of, n) =~= meaning::any_parts(r, of, n));
+        assert forall|i: int| 0 <= i < n implies #[trigger] meaning::value_at(q, of, i)
+            == meaning::value_at(r, of, i) by {
+            assert(told(q, r, list@[i]) && same_said(q, r, list@[i]));
+            lemma_told(q, r, parts[i]);
+            lemma_no_lone(parts[i]);
+            lemma_any_value_is(q, of, parts, i);
+            lemma_any_value_is(r, of, parts, i);
+        }
+        lemma_each_alike(q, r, of, n);
+        assert(parts_of(of) =~= parts);
+        assert forall|i: int| 0 <= i < n implies same_left(q, r, #[trigger] parts[i]) by {
+            assert(same_said(q, r, list@[i]));
+        }
+        lemma_listed_alike(q, r, of);
         lemma_any_is(q, of, parts);
         lemma_any_is(r, of, parts);
     }
@@ -972,12 +1195,13 @@ proof fn lemma_value_compare(q: Asked, r: Asked, of: Expr)
     lemma_told(q, r, of);
     lemma_told_parts(q, r, of);
     if let Says::Compare(op, left, right) = of.says {
-        lemma_told(q, r, *left);
-        lemma_told(q, r, *right);
-        lemma_no_test(q, *left);
-        lemma_no_test(r, *left);
-        lemma_no_test(q, *right);
-        lemma_no_test(r, *right);
+        assert(same_said(q, r, *left) && same_said(q, r, *right));
+        lemma_folds_alike(q, r, *left);
+        lemma_folds_alike(q, r, *right);
+        assert(forall|t: meaning::OneTest| #[trigger]
+            meaning::casing_truth(q, t) == meaning::casing_truth(r, t)) by {
+            lemma_reads(q, r);
+        }
         lemma_compare_is(q, of);
         lemma_compare_is(r, of);
         lemma_beside_alike(q, r, op, *left, *right);
@@ -1145,6 +1369,31 @@ proof fn lemma_value_match(q: Asked, r: Asked, of: Expr)
     }
 }
 
+/// The value of an expression that is none of those that have a lemma of their own.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_value_rest(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        proved(of),
+        !(of.says is List || of.says is Minus || of.says is Chain || of.says is Call),
+        !(of.says is All || of.says is Any || of.says is Compare || of.says is In),
+        !(of.says is InTuples || of.says is Like || of.says is Match),
+        of.says matches Says::Not(x) ==> meaning::negation_truth(q, *x) == meaning::negation_truth(
+            r,
+            *x,
+        ),
+        of.says matches Says::Cast(x, _) ==> value(q, *x) == value(r, *x),
+        of.says matches Says::IsNull(x, _) ==> value(q, *x) == value(r, *x),
+    ensures
+        value(q, of) == value(r, of),
+{
+    hide(meaning::call_value);
+    hide(meaning::type_of);
+    lemma_reads(q, r);
+    lemma_proved_kind(of);
+}
+
 /// The value of an expression whose parts have the same.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
@@ -1158,12 +1407,11 @@ proof fn lemma_value_step(q: Asked, r: Asked, of: Expr)
     hide(told);
     hide(everywhere);
     hide(proved);
-    hide(meaning::call_value);
-    hide(meaning::type_of);
+    hide(value);
+    hide(meaning::negation_truth);
+    hide(meaning::facts);
+    hide(meaning::uncased);
     lemma_told(q, r, of);
-    lemma_reads(q, r);
-    lemma_told_parts(q, r, of);
-    lemma_proved_kind(of);
     match of.says {
         Says::List(..) => lemma_value_list(q, r, of),
         Says::Minus(..) => lemma_value_minus(q, r, of),
@@ -1176,11 +1424,791 @@ proof fn lemma_value_step(q: Asked, r: Asked, of: Expr)
         Says::InTuples(..) => lemma_value_tuples(q, r, of),
         Says::Like(..) => lemma_value_like(q, r, of),
         Says::Match(..) => lemma_value_match(q, r, of),
-        Says::Not(x) => {
-            assert(same_said(q, r, *x));
+        _ => lemma_value_rest(q, r, of),
+    }
+}
+
+/// What is taken away of an expression whose parts are taken away alike.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_left_step(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        parts_said(q, r, of),
+        value(q, of) == value(r, of),
+    ensures
+        same_left(q, r, of),
+{
+    hide(value);
+    hide(meaning::negation_truth);
+    hide(meaning::facts);
+    hide(meaning::uncased);
+    hide(meaning::row_free);
+    lemma_reads(q, r);
+    lemma_folds_alike(q, r, of);
+    let n = parts_of(of).len();
+    assert forall|i: int| 0 <= i < n implies same_left(q, r, #[trigger] parts_of(of)[i]) by {
+        match of.says {
+            Says::All(list) => assert(same_said(q, r, list@[i])),
+            Says::Any(list) => assert(same_said(q, r, list@[i])),
+            _ => {},
+        }
+    }
+    lemma_simplified_step(q, r, of);
+    lemma_comes_step(q, r, of);
+    lemma_holds_step(q, r, of);
+    reveal(same_left);
+}
+
+/// What is taken away of each part, for one text.
+#[verifier::spinoff_prover]
+proof fn lemma_parts_left(q: Asked, r: Asked, list: Seq<Expr>, text: Text, and: bool)
+    requires
+        forall|i: int| 0 <= i < list.len() ==> same_left(q, r, #[trigger] list[i]),
+    ensures
+        forall|i: int|
+            #![trigger list[i]]
+            0 <= i < list.len() ==> {
+                &&& meaning::simplified(q, list[i], and) == meaning::simplified(r, list[i], and)
+                &&& meaning::comes_to(q, list[i], text) == meaning::comes_to(r, list[i], text)
+                &&& meaning::holds_part(q, list[i], text, and) == meaning::holds_part(
+                    r,
+                    list[i],
+                    text,
+                    and,
+                )
+            },
+{
+    hide(meaning::simplified);
+    reveal(same_left);
+}
+
+/// Whether one of some parts is made the constant `to`.
+spec fn one_simplified(q: Asked, parts: Seq<Expr>, to: bool) -> bool {
+    exists|k: int| 0 <= k < parts.len() && meaning::simplified(q, #[trigger] parts[k], to)
+}
+
+/// Whether each is.
+spec fn all_simplified(q: Asked, parts: Seq<Expr>, to: bool) -> bool {
+    forall|k: int| 0 <= k < parts.len() ==> meaning::simplified(q, #[trigger] parts[k], to)
+}
+
+/// What [`meaning::simplified`] is.
+#[verifier::spinoff_prover]
+proof fn lemma_simplified_is(q: Asked, of: Expr, to: bool)
+    ensures
+        meaning::simplified(q, of, to) == (meaning::folds(q, of, to) || match of.says {
+            Says::Not(x) => meaning::simplified(q, *x, !to),
+            Says::All(_) => if to {
+                all_simplified(q, parts_of(of), true)
+            } else {
+                one_simplified(q, parts_of(of), false)
+            },
+            Says::Any(_) => if to {
+                one_simplified(q, parts_of(of), true)
+            } else {
+                all_simplified(q, parts_of(of), false)
+            },
+            _ => false,
+        }),
+{
+}
+
+/// The parts are made constants alike.
+#[verifier::spinoff_prover]
+proof fn lemma_simplified_parts(q: Asked, r: Asked, parts: Seq<Expr>, to: bool)
+    requires
+        forall|i: int| 0 <= i < parts.len() ==> same_left(q, r, #[trigger] parts[i]),
+    ensures
+        one_simplified(q, parts, to) == one_simplified(r, parts, to),
+        all_simplified(q, parts, to) == all_simplified(r, parts, to),
+{
+    hide(meaning::simplified);
+    lemma_parts_left(q, r, parts, Seq::empty(), to);
+}
+
+/// Whether one of some parts comes to a condition, and whether each does or is the constant
+/// `to`.
+spec fn joined_comes(q: Asked, parts: Seq<Expr>, text: Text, to: bool) -> bool {
+    &&& exists|k: int| 0 <= k < parts.len() && meaning::comes_to(q, #[trigger] parts[k], text)
+    &&& forall|k: int|
+        0 <= k < parts.len() ==> meaning::comes_to(q, #[trigger] parts[k], text)
+            || meaning::simplified(q, parts[k], to)
+}
+
+/// What [`meaning::comes_to`] is.
+#[verifier::spinoff_prover]
+proof fn lemma_comes_is(q: Asked, of: Expr, text: Text)
+    ensures
+        meaning::comes_to(q, of, text) == (meaning::source_at(q.text, of.at) == text
+            || match of.says {
+            Says::Not(x) => match x.says {
+                Says::Not(y) => meaning::comes_to(q, *y, text),
+                _ => false,
+            },
+            Says::All(_) => joined_comes(q, parts_of(of), text, true),
+            Says::Any(_) => joined_comes(q, parts_of(of), text, false),
+            _ => false,
+        }),
+{
+    reveal_with_fuel(meaning::comes_to, 1);
+}
+
+/// The parts come to a condition alike.
+#[verifier::spinoff_prover]
+proof fn lemma_comes_parts(q: Asked, r: Asked, parts: Seq<Expr>, text: Text, to: bool)
+    requires
+        forall|i: int| 0 <= i < parts.len() ==> same_left(q, r, #[trigger] parts[i]),
+    ensures
+        joined_comes(q, parts, text, to) == joined_comes(r, parts, text, to),
+{
+    hide(meaning::simplified);
+    lemma_parts_left(q, r, parts, text, to);
+}
+
+/// The constant that an expression is made.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_simplified_step(q: Asked, r: Asked, of: Expr)
+    requires
+        forall|to: bool| #[trigger] meaning::folds(q, of, to) == meaning::folds(r, of, to),
+        of.says matches Says::Not(x) ==> same_left(q, r, *x),
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_left(q, r, #[trigger] parts_of(of)[i]),
+    ensures
+        forall|to: bool| #[trigger]
+            meaning::simplified(q, of, to) == meaning::simplified(r, of, to),
+{
+    hide(meaning::simplified);
+    hide(meaning::folds);
+    hide(one_simplified);
+    hide(all_simplified);
+    hide(parts_of);
+    assert forall|to: bool| #[trigger]
+        meaning::simplified(q, of, to) == meaning::simplified(r, of, to) by {
+        lemma_simplified_is(q, of, to);
+        lemma_simplified_is(r, of, to);
+        lemma_simplified_parts(q, r, parts_of(of), to);
+        if of.says is Not {
+            reveal(same_left);
+        }
+    }
+}
+
+/// The condition that an expression comes to.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_comes_step(q: Asked, r: Asked, of: Expr)
+    requires
+        q.text == r.text,
+        of.says matches Says::Not(x) ==> (x.says matches Says::Not(y) ==> same_left(q, r, *y)),
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_left(q, r, #[trigger] parts_of(of)[i]),
+    ensures
+        forall|text: Text| #[trigger]
+            meaning::comes_to(q, of, text) == meaning::comes_to(r, of, text),
+{
+    hide(meaning::simplified);
+    hide(joined_comes);
+    hide(parts_of);
+    assert forall|text: Text| #[trigger]
+        meaning::comes_to(q, of, text) == meaning::comes_to(r, of, text) by {
+        lemma_comes_is(q, of, text);
+        lemma_comes_is(r, of, text);
+        lemma_comes_parts(q, r, parts_of(of), text, true);
+        lemma_comes_parts(q, r, parts_of(of), text, false);
+        if of.says is Not {
+            reveal(same_left);
+        }
+    }
+}
+
+/// Whether a part holds a condition.
+spec fn one_holds(q: Asked, parts: Seq<Expr>, text: Text, and: bool) -> bool {
+    exists|k: int| 0 <= k < parts.len() && meaning::holds_part(q, #[trigger] parts[k], text, and)
+}
+
+/// What [`meaning::holds_part`] is.
+#[verifier::spinoff_prover]
+proof fn lemma_holds_is(q: Asked, of: Expr, text: Text, and: bool)
+    ensures
+        meaning::holds_part(q, of, text, and) == (meaning::comes_to(q, of, text) || ((if and {
+            of.says is All
+        } else {
+            of.says is Any
+        }) && one_holds(q, parts_of(of), text, and))),
+{
+    reveal_with_fuel(meaning::holds_part, 1);
+}
+
+/// What [`meaning::gone_beside`] is.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_is(q: Asked, of: Expr, text: Text, and: bool)
+    ensures
+        meaning::gone_beside(q, of, text, and) == (meaning::simplified(q, of, and)
+            || meaning::comes_to(q, of, text) || ((if and {
+            of.says is Any
+        } else {
+            of.says is All
+        }) && one_holds(q, parts_of(of), text, !and))),
+{
+    reveal_with_fuel(meaning::gone_beside, 1);
+}
+
+/// Whether a part holds a condition is the same of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_one_holds(q: Asked, r: Asked, parts: Seq<Expr>, text: Text, and: bool)
+    requires
+        forall|i: int| 0 <= i < parts.len() ==> same_left(q, r, #[trigger] parts[i]),
+    ensures
+        one_holds(q, parts, text, and) == one_holds(r, parts, text, and),
+{
+    hide(meaning::simplified);
+    lemma_parts_left(q, r, parts, text, and);
+}
+
+/// The parts that an expression holds, and whether it is gone beside another.
+#[verifier::spinoff_prover]
+proof fn lemma_holds_step(q: Asked, r: Asked, of: Expr)
+    requires
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_left(q, r, #[trigger] parts_of(of)[i]),
+        forall|to: bool| #[trigger]
+            meaning::simplified(q, of, to) == meaning::simplified(r, of, to),
+        forall|text: Text| #[trigger]
+            meaning::comes_to(q, of, text) == meaning::comes_to(r, of, text),
+    ensures
+        forall|text: Text, and: bool| #[trigger]
+            meaning::holds_part(q, of, text, and) == meaning::holds_part(r, of, text, and),
+        forall|text: Text, and: bool| #[trigger]
+            meaning::gone_beside(q, of, text, and) == meaning::gone_beside(r, of, text, and),
+{
+    hide(meaning::simplified);
+    hide(one_holds);
+    hide(parts_of);
+    assert forall|text: Text, and: bool| #[trigger]
+        meaning::holds_part(q, of, text, and) == meaning::holds_part(r, of, text, and) by {
+        lemma_holds_is(q, of, text, and);
+        lemma_holds_is(r, of, text, and);
+        lemma_one_holds(q, r, parts_of(of), text, and);
+    }
+    assert forall|text: Text, and: bool| #[trigger]
+        meaning::gone_beside(q, of, text, and) == meaning::gone_beside(r, of, text, and) by {
+        lemma_gone_is(q, of, text, and);
+        lemma_gone_is(r, of, text, and);
+        lemma_one_holds(q, r, parts_of(of), text, !and);
+    }
+}
+
+/// The test that a casing beside a constant is, or what is compared with `true` or `false`.
+spec fn compare_test(q: Asked, op: opentide_esql::reading::Compare, x: Expr, y: Expr) -> Option<
+    meaning::OneTest,
+> {
+    let ne = if op is Ne {
+        1nat
+    } else {
+        0nat
+    };
+    if !(op is Eq || op is Ne) {
+        None
+    } else if meaning::is_casing(x) && meaning::row_free(y) && value(q, y) is Str {
+        Some(meaning::test_of(q, x, meaning::uncased(q, x), value(q, y), ne))
+    } else if meaning::is_casing(y) && meaning::row_free(x) && value(q, x) is Str {
+        Some(meaning::test_of(q, y, meaning::uncased(q, y), value(q, x), ne))
+    } else if (meaning::folds(q, y, true) || meaning::folds(q, y, false)) && meaning::one_test(
+        q,
+        x,
+    ) is Some {
+        Some(
+            meaning::compared_with_bool(
+                meaning::one_test(q, x)->0,
+                meaning::folds(q, y, true),
+                op is Ne,
+            ),
+        )
+    } else if (meaning::folds(q, x, true) || meaning::folds(q, x, false)) && meaning::one_test(
+        q,
+        y,
+    ) is Some {
+        Some(
+            meaning::compared_with_bool(
+                meaning::one_test(q, y)->0,
+                meaning::folds(q, x, true),
+                op is Ne,
+            ),
+        )
+    } else {
+        None
+    }
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_compare_test(q: Asked, of: Expr)
+    requires
+        of.says is Compare,
+    ensures
+        of.says matches Says::Compare(op, x, y) ==> meaning::one_test(q, of) == compare_test(
+            q,
+            op,
+            *x,
+            *y,
+        ),
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// The test that an `IN` of one value is.
+spec fn in_test(q: Asked, x: Expr, is_not: bool, values: Seq<Expr>) -> Option<meaning::OneTest> {
+    if values.len() == 1 && meaning::is_casing(x) && meaning::row_free(values[0]) && value(
+        q,
+        values[0],
+    ) is Str {
+        Some(
+            meaning::test_of(
+                q,
+                x,
+                meaning::uncased(q, x),
+                value(q, values[0]),
+                if is_not {
+                    1
+                } else {
+                    0
+                },
+            ),
+        )
+    } else {
+        None
+    }
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_in_test(q: Asked, of: Expr)
+    requires
+        of.says is In,
+    ensures
+        of.says matches Says::In(x, is_not, values) ==> meaning::one_test(q, of) == in_test(
+            q,
+            *x,
+            is_not,
+            values@,
+        ),
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// The test that a pattern of one text is.
+spec fn like_test(q: Asked, like: opentide_esql::reading::Like) -> Option<meaning::OneTest> {
+    let said = meaning::one_text(meaning::pattern_texts(like), like.is_regex);
+    if meaning::is_casing(*like.of) && meaning::patterns_read(like) && said is Some {
+        Some(
+            meaning::test_of(
+                q,
+                *like.of,
+                meaning::uncased(q, *like.of),
+                Value::Str(said->0),
+                if like.is_not {
+                    1
+                } else {
+                    0
+                },
+            ),
+        )
+    } else {
+        None
+    }
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_like_test(q: Asked, of: Expr)
+    requires
+        of.says is Like,
+    ensures
+        of.says matches Says::Like(like) ==> meaning::one_test(q, of) == like_test(q, like),
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// The test that an `AND` or `OR` is left as.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_logic_test(q: Asked, of: Expr)
+    requires
+        of.says is All || of.says is Any,
+    ensures
+        meaning::one_test(q, of) == ({
+            let alone = meaning::alone_tests(q, of, parts_of(of).len());
+            let i = meaning::one_so(alone);
+            if 0 <= i < parts_of(of).len() && alone[i] {
+                meaning::one_test(q, parts_of(of)[i])
+            } else {
+                meaning::said_again(q, of)
+            }
+        }),
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// What is none of these is no test, and a `NOT` is that of what it stands over.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_other_test(q: Asked, of: Expr)
+    requires
+        !(of.says is Compare || of.says is In || of.says is Like),
+        !(of.says is All || of.says is Any),
+    ensures
+        meaning::one_test(q, of) == match of.says {
+            Says::Not(x) => match meaning::one_test(q, *x) {
+                Some(t) => Some(meaning::under_not(t)),
+                None => None,
+            },
+            _ => None,
         },
-        Says::Cast(x, _) => {
-            assert(same_said(q, r, *x));
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// The one test that an expression comes down to, whose parts come down to the same.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_test_step(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        parts_said(q, r, of),
+    ensures
+        meaning::one_test(q, of) == meaning::one_test(r, of),
+{
+    hide(value);
+    hide(meaning::facts);
+    hide(meaning::folds);
+    hide(meaning::negation_truth);
+    hide(meaning::uncased);
+    hide(meaning::alone_tests);
+    hide(meaning::row_free);
+    hide(meaning::test_of);
+    lemma_reads(q, r);
+    assert forall|x: Expr, v: Value, s: Value, nots: nat| #[trigger]
+        meaning::test_of(q, x, v, s, nots) == meaning::test_of(r, x, v, s, nots) by {
+        lemma_test_alike(q, r, x, v, s, nots);
+    }
+    match of.says {
+        Says::Compare(_, x, y) => {
+            assert(same_said(q, r, *x) && same_said(q, r, *y));
+            lemma_folds_alike(q, r, *x);
+            lemma_folds_alike(q, r, *y);
+            lemma_compare_test(q, of);
+            lemma_compare_test(r, of);
+        },
+        Says::In(x, _, values) => {
+            if values@.len() == 1 {
+                assert(same_said(q, r, values@[0]));
+            }
+            lemma_in_test(q, of);
+            lemma_in_test(r, of);
+        },
+        Says::Like(like) => {
+            lemma_like_test(q, of);
+            lemma_like_test(r, of);
+        },
+        Says::All(list) | Says::Any(list) => {
+            assert(parts_of(of) =~= list@);
+            assert forall|i: int| 0 <= i < parts_of(of).len() implies same_said(
+                q,
+                r,
+                #[trigger] parts_of(of)[i],
+            ) by {
+                assert(same_said(q, r, list@[i]));
+            }
+            lemma_again_alike(q, r, of);
+            lemma_alone_alike(q, r, of);
+            lemma_logic_test(q, of);
+            lemma_logic_test(r, of);
+        },
+        _ => {
+            lemma_other_test(q, of);
+            lemma_other_test(r, of);
+        },
+    }
+}
+
+/// Which parts of an `AND` or `OR` are a test beside which the others are gone.
+#[verifier::spinoff_prover]
+proof fn lemma_alone_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        q.text == r.text,
+        of.says is All || of.says is Any,
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_said(q, r, #[trigger] parts_of(of)[i]),
+    ensures
+        meaning::alone_tests(q, of, parts_of(of).len()) == meaning::alone_tests(
+            r,
+            of,
+            parts_of(of).len(),
+        ),
+{
+    hide(value);
+    hide(same_said);
+    hide(meaning::alone_tests);
+    hide(meaning::alone_at);
+    let n = parts_of(of).len();
+    meaning::lemma_alone_tests(q, of, n);
+    meaning::lemma_alone_tests(r, of, n);
+    assert forall|i: int| 0 <= i < n implies #[trigger] meaning::alone_tests(q, of, n)[i]
+        == meaning::alone_tests(r, of, n)[i] by {
+        lemma_alone_one(q, r, of, i);
+    }
+    assert(meaning::alone_tests(q, of, n) =~= meaning::alone_tests(r, of, n));
+}
+
+/// The same of one part.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_alone_one(q: Asked, r: Asked, of: Expr, i: int)
+    requires
+        q.text == r.text,
+        of.says is All || of.says is Any,
+        0 <= i < parts_of(of).len(),
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_said(q, r, #[trigger] parts_of(of)[i]),
+    ensures
+        meaning::alone_at(q, of, i) == meaning::alone_at(r, of, i),
+{
+    let parts = parts_of(of);
+    assert(same_said(q, r, parts[i]));
+    let text = meaning::source_at(q.text, parts[i].at);
+    assert forall|j: int| #![trigger parts[j]] 0 <= j < parts.len() implies meaning::gone_beside(
+        q,
+        parts[j],
+        text,
+        of.says is All,
+    ) == meaning::gone_beside(r, parts[j], text, of.says is All) by {
+        assert(same_said(q, r, parts[j]));
+        reveal(same_left);
+    }
+    match of.says {
+        Says::All(list) | Says::Any(list) => {
+            assert(parts =~= list@);
+        },
+        _ => {},
+    }
+}
+
+/// What is said of an expression is said of what is taken away of it.
+proof fn lemma_said_left(q: Asked, r: Asked, of: Expr)
+    requires
+        same_said(q, r, of),
+    ensures
+        same_left(q, r, of),
+{
+}
+
+/// The test that an `AND` or `OR` says again, by what it turns on.
+spec fn again(q: Asked, of: Expr, gone: Seq<bool>) -> Option<meaning::OneTest> {
+    if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
+        meaning::left_beside(of, gone, column, text) {
+        let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
+            meaning::left_beside(of, gone, column, text);
+        Some(
+            meaning::OneTest {
+                x: meaning::read(q, column.1),
+                text,
+                kept: meaning::keeps_case(q, column.0[0], text),
+                made: 0,
+                nots: 0,
+            },
+        )
+    } else {
+        None
+    }
+}
+
+/// [`meaning::said_again`] is that.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_again_is(q: Asked, of: Expr)
+    ensures
+        meaning::said_again(q, of) == again(
+            q,
+            of,
+            meaning::constant_sides(q, of, meaning::sides(of)),
+        ),
+{
+    hide(meaning::left_beside);
+    reveal(meaning::said_again);
+}
+
+/// The test that an `AND` or `OR` says again.
+#[verifier::spinoff_prover]
+proof fn lemma_again_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        forall|i: int| 0 <= i < parts_of(of).len() ==> same_said(q, r, #[trigger] parts_of(of)[i]),
+    ensures
+        meaning::said_again(q, of) == meaning::said_again(r, of),
+{
+    hide(value);
+    hide(same_said);
+    hide(meaning::constant_sides);
+    assert forall|i: int| 0 <= i < parts_of(of).len() implies same_left(
+        q,
+        r,
+        #[trigger] parts_of(of)[i],
+    ) by {
+        lemma_said_left(q, r, parts_of(of)[i]);
+    }
+    lemma_constants_alike(q, r, of);
+    lemma_reads(q, r);
+    lemma_again_is(q, of);
+    lemma_again_is(r, of);
+}
+
+/// A value beside another, as the two are compared where a casing is computed.
+spec fn computed_beside(
+    q: Asked,
+    x: Expr,
+    a: Value,
+    at: Option<Text>,
+    b: Value,
+    bt: Ty,
+    bs: Option<Text>,
+) -> Truth {
+    meaning::compared(
+        q,
+        opentide_esql::reading::Compare::Eq,
+        a,
+        meaning::type_of(q.cols, x),
+        at,
+        b,
+        bt,
+        bs,
+        meaning::mapping_id(q, x),
+    )
+}
+
+/// What [`meaning::computed_equals`] compares.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_computed_is(q: Asked, of: Expr)
+    ensures
+        meaning::computed_equals(q, of) == match of.says {
+            Says::Compare(_, x, y) => computed_beside(
+                q,
+                *x,
+                value(q, *x),
+                meaning::text_literal(*x),
+                value(q, *y),
+                meaning::type_of(q.cols, *y),
+                meaning::text_literal(*y),
+            ),
+            Says::In(x, _, values) => if values@.len() == 1 {
+                computed_beside(
+                    q,
+                    *x,
+                    value(q, *x),
+                    meaning::text_literal(*x),
+                    value(q, values@[0]),
+                    meaning::type_of(q.cols, values@[0]),
+                    meaning::text_literal(values@[0]),
+                )
+            } else {
+                Truth::Unknown
+            },
+            Says::Like(like) => {
+                let said = meaning::only_text(meaning::pattern_texts(like)[0], like.is_regex)->0;
+                computed_beside(
+                    q,
+                    *like.of,
+                    value(q, *like.of),
+                    None,
+                    Value::Str(said),
+                    Ty::Text,
+                    Some(said),
+                )
+            },
+            _ => Truth::Unknown,
+        },
+{
+    hide(meaning::type_of);
+    reveal_with_fuel(meaning::computed_equals, 1);
+}
+
+/// Two values are compared alike beside both rows.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_computed_alike(
+    q: Asked,
+    r: Asked,
+    x: Expr,
+    a: Value,
+    at: Option<Text>,
+    b: Value,
+    bt: Ty,
+    bs: Option<Text>,
+)
+    requires
+        alike_rows(q, r),
+    ensures
+        computed_beside(q, x, a, at, b, bt, bs) == computed_beside(r, x, a, at, b, bt, bs),
+{
+    lemma_reads(q, r);
+    reveal(meaning::compared);
+}
+
+/// What a part of an `OR` is where its casing is computed.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_computed_step(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        parts_said(q, r, of),
+    ensures
+        meaning::computed_equals(q, of) == meaning::computed_equals(r, of),
+{
+    hide(value);
+    hide(meaning::facts);
+    hide(meaning::negation_truth);
+    hide(meaning::uncased);
+    hide(computed_beside);
+    lemma_reads(q, r);
+    lemma_computed_is(q, of);
+    lemma_computed_is(r, of);
+    match of.says {
+        Says::Compare(_, x, y) => {
+            lemma_computed_alike(
+                q,
+                r,
+                *x,
+                value(q, *x),
+                meaning::text_literal(*x),
+                value(q, *y),
+                meaning::type_of(q.cols, *y),
+                meaning::text_literal(*y),
+            );
+        },
+        Says::In(x, _, values) => {
+            if values@.len() == 1 {
+                assert(same_said(q, r, values@[0]));
+                lemma_computed_alike(
+                    q,
+                    r,
+                    *x,
+                    value(q, *x),
+                    meaning::text_literal(*x),
+                    value(q, values@[0]),
+                    meaning::type_of(q.cols, values@[0]),
+                    meaning::text_literal(values@[0]),
+                );
+            }
+        },
+        Says::Like(like) => {
+            let said = meaning::only_text(meaning::pattern_texts(like)[0], like.is_regex)->0;
+            lemma_computed_alike(
+                q,
+                r,
+                *like.of,
+                value(q, *like.of),
+                None,
+                Value::Str(said),
+                Ty::Text,
+                Some(said),
+            );
         },
         _ => {},
     }
@@ -1194,6 +2222,7 @@ proof fn lemma_negation_step(q: Asked, r: Asked, of: Expr)
         told(q, r, of),
         parts_said(q, r, of),
         value(q, of) == value(r, of),
+        meaning::one_test(q, of) == meaning::one_test(r, of),
     ensures
         meaning::negation_truth(q, of) == meaning::negation_truth(r, of),
 {
@@ -1208,8 +2237,12 @@ proof fn lemma_negation_step(q: Asked, r: Asked, of: Expr)
     lemma_told(q, r, of);
     lemma_told_parts(q, r, of);
     lemma_no_lone(of);
-    lemma_no_test(q, of);
-    lemma_no_test(r, of);
+    if let Some(t) = meaning::one_test(q, of) {
+        lemma_casing_truth_alike(q, r, meaning::under_not(t));
+        lemma_negated_test_is(q, of);
+        lemma_negated_test_is(r, of);
+        return;
+    }
     lemma_negation_is(q, of);
     lemma_negation_is(r, of);
     let (eq, ne) = (opentide_esql::reading::Compare::Eq, opentide_esql::reading::Compare::Ne);
@@ -1471,6 +2504,10 @@ proof fn lemma_same_said(q: Asked, r: Asked, of: Expr)
         _ => {},
     }
     lemma_value_step(q, r, of);
+    lemma_told(q, r, of);
+    lemma_left_step(q, r, of);
+    lemma_test_step(q, r, of);
+    lemma_computed_step(q, r, of);
     lemma_negation_step(q, r, of);
     lemma_facts_step(q, r, of);
     reveal(same_said);
@@ -1612,6 +2649,69 @@ proof fn lemma_settled_alike(q: Asked, r: Asked, of: Expr)
     reveal(same_settled);
 }
 
+/// The value of a side, which is no `IN` of one text said twice.
+proof fn lemma_side_alike(q: Asked, r: Asked, x: Expr)
+    requires
+        told(q, r, x),
+    ensures
+        value(q, x) == value(r, x),
+        !meaning::lone_in(x),
+{
+    hide(told);
+    hide(value);
+    hide(meaning::lone_in);
+    lemma_told(q, r, x);
+    lemma_no_lone(x);
+    lemma_same_said(q, r, x);
+}
+
+/// Whether a side of an `AND` or `OR` holds a list, and which do.
+#[verifier::spinoff_prover]
+proof fn lemma_sides_listed(q: Asked, r: Asked, of: Expr)
+    requires
+        told(q, r, of),
+        of.says is All || of.says is Any,
+    ensures
+        meaning::values_to(q, of, meaning::sides(of)) == meaning::values_to(
+            r,
+            of,
+            meaning::sides(of),
+        ),
+        meaning::lists_side(q, of) == meaning::lists_side(r, of),
+{
+    hide(told);
+    hide(proved);
+    hide(value);
+    hide(meaning::some_list);
+    hide(meaning::lone_in);
+    hide(meaning::values_to);
+    hide(meaning::value_at);
+    lemma_told_parts(q, r, of);
+    let n = meaning::sides(of);
+    match of.says {
+        Says::All(list) => {
+            assert forall|i: int| 0 <= i < n implies #[trigger] meaning::value_at(q, of, i)
+                == meaning::value_at(r, of, i) by {
+                lemma_side_alike(q, r, list@[i]);
+                lemma_all_part_is(q, of, list@, i);
+                lemma_all_part_is(r, of, list@, i);
+            }
+        },
+        Says::Any(list) => {
+            assert forall|i: int| 0 <= i < n implies #[trigger] meaning::value_at(q, of, i)
+                == meaning::value_at(r, of, i) by {
+                lemma_side_alike(q, r, list@[i]);
+                lemma_any_value_is(q, of, list@, i);
+                lemma_any_value_is(r, of, list@, i);
+            }
+        },
+        _ => {},
+    }
+    lemma_each_alike(q, r, of, n);
+    meaning::lemma_lists_side(q, of);
+    meaning::lemma_lists_side(r, of);
+}
+
 /// The truths of the parts of an `AND` and of an `OR` where rows are chosen.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
@@ -1621,8 +2721,12 @@ proof fn lemma_filtered_parts(q: Asked, r: Asked, of: Expr, parts: Seq<Expr>)
         parts == super::fits::parts_of(of),
         forall|i: int|
             0 <= i < parts.len() ==> told(q, r, #[trigger] parts[i]) && same_settled(q, r, parts[i])
-                && filtered(q, parts[i]) == filtered(r, parts[i]),
+                && filtered(q, parts[i]) == filtered(r, parts[i]) && meaning::computed_equals(
+                q,
+                parts[i],
+            ) == meaning::computed_equals(r, parts[i]),
     ensures
+        meaning::dropped_sides(q, of, parts.len()) == meaning::dropped_sides(r, of, parts.len()),
         meaning::filtered_all(q, of, parts.len()) == meaning::filtered_all(r, of, parts.len()),
         meaning::filtered_any(q, of, parts.len()) == meaning::filtered_any(r, of, parts.len()),
 {
@@ -1631,6 +2735,11 @@ proof fn lemma_filtered_parts(q: Asked, r: Asked, of: Expr, parts: Seq<Expr>)
     hide(meaning::decided);
     hide(meaning::open_in);
     let n = parts.len();
+    assert forall|i: int| 0 <= i < n implies #[trigger] meaning::dropped_sides(q, of, n)[i]
+        == meaning::dropped_sides(r, of, n)[i] by {
+        assert(same_settled(q, r, parts[i]));
+    }
+    assert(meaning::dropped_sides(q, of, n) =~= meaning::dropped_sides(r, of, n));
     meaning::lemma_filtered_all(q, of, n);
     meaning::lemma_filtered_all(r, of, n);
     meaning::lemma_filtered_any(q, of, n);
@@ -1640,8 +2749,8 @@ proof fn lemma_filtered_parts(q: Asked, r: Asked, of: Expr, parts: Seq<Expr>)
         == meaning::filtered_any_part(r, of, i) by {
         assert(told(q, r, parts[i]));
         lemma_told(q, r, parts[i]);
-        lemma_plain_part(q, parts, i);
-        lemma_plain_part(r, parts, i);
+        lemma_no_lone(parts[i]);
+        lemma_others_alike(q, r, parts, i);
         match of.says {
             Says::All(list) => {
                 assert(parts =~= list@);
@@ -1692,45 +2801,401 @@ proof fn lemma_filtered_alike(q: Asked, r: Asked, of: Expr)
     match of.says {
         Says::Not(x) => {
             lemma_filtered_alike(q, r, *x);
-            lemma_told(q, r, *x);
-            lemma_no_test(q, *x);
-            lemma_no_test(r, *x);
+            lemma_same_said(q, r, *x);
+            assert(same_said(q, r, *x));
         },
         Says::All(list) => {
             let parts = super::fits::parts_of(of);
             assert(parts =~= list@);
             assert forall|i: int| 0 <= i < parts.len() implies told(q, r, #[trigger] parts[i])
-                && same_settled(q, r, parts[i]) && filtered(q, parts[i]) == filtered(
+                && same_settled(q, r, parts[i]) && filtered(q, parts[i]) == filtered(r, parts[i])
+                && meaning::computed_equals(q, parts[i]) == meaning::computed_equals(
                 r,
                 parts[i],
             ) by {
                 assert(told(q, r, list@[i]));
+                lemma_same_said(q, r, list@[i]);
+                assert(same_said(q, r, list@[i]));
                 lemma_filtered_alike(q, r, list@[i]);
                 lemma_settled_alike(q, r, list@[i]);
             }
             lemma_filtered_parts(q, r, of, parts);
+            lemma_sides_listed(q, r, of);
         },
         Says::Any(list) => {
             let parts = super::fits::parts_of(of);
             assert(parts =~= list@);
             assert forall|i: int| 0 <= i < parts.len() implies told(q, r, #[trigger] parts[i])
-                && same_settled(q, r, parts[i]) && filtered(q, parts[i]) == filtered(
+                && same_settled(q, r, parts[i]) && filtered(q, parts[i]) == filtered(r, parts[i])
+                && meaning::computed_equals(q, parts[i]) == meaning::computed_equals(
                 r,
                 parts[i],
             ) by {
                 assert(told(q, r, list@[i]));
+                lemma_same_said(q, r, list@[i]);
+                assert(same_said(q, r, list@[i]));
                 lemma_filtered_alike(q, r, list@[i]);
                 lemma_settled_alike(q, r, list@[i]);
             }
             lemma_filtered_parts(q, r, of, parts);
+            lemma_sides_listed(q, r, of);
         },
         _ => {},
     }
 }
 
+// One test of a casing -------------------------------------------------------------------
+/// A casing gives the same of both rows where what stands under it is proved.
+#[verifier::spinoff_prover]
+proof fn lemma_casing_alike(q: Asked, r: Asked, whole: Expr, at: Expr)
+    requires
+        alike_rows(q, r),
+        reads_proved(whole),
+        reads_under(whole, argument(at)),
+        events_alike(q, r, at),
+        meaning::is_casing(at),
+    ensures
+        value(q, at) == value(r, at),
+        meaning::uncased(q, at) == meaning::uncased(r, at),
+    decreases at,
+{
+    hide(proved);
+    hide(meaning::call_value);
+    let x = argument(at);
+    assert(at.says matches Says::Call(c) && c.args@.len() == 1 && c.args@[0] == x);
+    lemma_reads_under(at);
+    assert(everywhere(at, event_told(q, r)));
+    assert(everywhere(x, event_told(q, r)));
+    if meaning::is_casing(x) {
+        lemma_reads_under_step(whole, x);
+        lemma_casing_alike(q, r, whole, x);
+    } else {
+        assert(proved(x));
+        assert(told(q, r, x));
+        lemma_same_said(q, r, x);
+    }
+    assert(event_alike(q, r, at)) by {
+        reveal_with_fuel(everywhere, 2);
+        assert(event_told(q, r)(at));
+    }
+    if let Says::Call(c) = at.says {
+        assert(meaning::value_at(q, at, 0) == meaning::value_at(r, at, 0)) by {
+            assert(value(q, c.args@[0]) == value(r, c.args@[0]));
+        }
+        lemma_each_alike(q, r, at, 1);
+        lemma_call_alike(q, r, at, meaning::values_to(q, at, 1));
+        reveal_strlit("case");
+        reveal_strlit("to_lower");
+        reveal_strlit("to_upper");
+        assert(c.name@ != "case"@) by {
+            assert("case"@.len() == 4 && "to_lower"@.len() == 8 && "to_upper"@.len() == 8);
+        }
+    }
+}
+
+/// The sides of one test of a casing: one is a casing, and the other a text.
+spec fn casing_sides(of: Expr) -> Option<(Expr, Expr)> {
+    match of.says {
+        Says::Compare(_, x, y) => Some((*x, *y)),
+        Says::In(x, _, values) => Some((*x, values@[0])),
+        _ => None,
+    }
+}
+
+/// Whether a side gives the same of both rows, and is no test by itself.
+spec fn side_alike(q: Asked, r: Asked, x: Expr) -> bool {
+    &&& value(q, x) == value(r, x)
+    &&& meaning::uncased(q, x) == meaning::uncased(r, x)
+    &&& meaning::one_test(q, x) is None
+    &&& meaning::one_test(r, x) is None
+    &&& !(x.says is Bool)
+    &&& !(x.says is In)
+}
+
+/// The side that is a casing, of the test `of`.
+proof fn lemma_casing_side(q: Asked, r: Asked, x: Expr)
+    requires
+        alike_rows(q, r),
+        reads_proved(x),
+        events_alike(q, r, x),
+        meaning::is_casing(x),
+    ensures
+        side_alike(q, r, x),
+{
+    lemma_reads_under(x);
+    lemma_casing_alike(q, r, x, x);
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// The side that is a text.
+proof fn lemma_text_side(q: Asked, r: Asked, x: Expr)
+    requires
+        meaning::text_literal(x) is Some,
+    ensures
+        side_alike(q, r, x),
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// Each side gives the same of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_sides_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        one_casing(of),
+        events_alike(q, r, of),
+    ensures
+        casing_sides(of) matches Some((x, y)) && side_alike(q, r, x) && side_alike(q, r, y),
+{
+    hide(side_alike);
+    hide(reads_proved);
+    hide(value);
+    hide(meaning::uncased);
+    reveal_with_fuel(everywhere, 2);
+    match of.says {
+        Says::Compare(_, x, y) => {
+            if casing_side(*x, *y) == *x && meaning::is_casing(*x) {
+                lemma_casing_side(q, r, *x);
+                lemma_text_side(q, r, *y);
+            } else {
+                lemma_casing_side(q, r, *y);
+                lemma_text_side(q, r, *x);
+            }
+        },
+        Says::In(x, _, values) => {
+            let v = values@[0];
+            assert(events_alike(q, r, v));
+            if in_left_casing(*x, v) {
+                lemma_casing_side(q, r, *x);
+                lemma_text_side(q, r, v);
+            } else {
+                lemma_casing_side(q, r, v);
+                lemma_text_side(q, r, *x);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The test that a casing beside a value is, of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_test_alike(q: Asked, r: Asked, x: Expr, v: Value, s: Value, nots: nat)
+    requires
+        alike_rows(q, r),
+    ensures
+        meaning::test_of(q, x, v, s, nots) == meaning::test_of(r, x, v, s, nots),
+{
+    lemma_reads(q, r);
+}
+
+/// What one test of a casing is to the engine is the same of both rows.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_one_test_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        one_casing(of),
+        casing_sides(of) matches Some((x, y)) && side_alike(q, r, x) && side_alike(q, r, y),
+    ensures
+        meaning::one_test(q, of) == meaning::one_test(r, of),
+        !meaning::lone_in(of),
+{
+    hide(meaning::test_of);
+    hide(meaning::row_free);
+    hide(reads_proved);
+    reveal_with_fuel(meaning::one_test, 1);
+    let (x, y) = casing_sides(of)->0;
+    assert forall|nots: nat| #[trigger]
+        meaning::test_of(q, x, meaning::uncased(q, x), value(q, y), nots) == meaning::test_of(
+            r,
+            x,
+            meaning::uncased(r, x),
+            value(r, y),
+            nots,
+        ) by {
+        lemma_test_alike(q, r, x, meaning::uncased(q, x), value(q, y), nots);
+    }
+    assert forall|nots: nat| #[trigger]
+        meaning::test_of(q, y, meaning::uncased(q, y), value(q, x), nots) == meaning::test_of(
+            r,
+            y,
+            meaning::uncased(r, y),
+            value(r, x),
+            nots,
+        ) by {
+        lemma_test_alike(q, r, y, meaning::uncased(q, y), value(q, x), nots);
+    }
+}
+
+/// What the engine makes of such a test is the same of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_casing_truth_alike(q: Asked, r: Asked, t: meaning::OneTest)
+    requires
+        alike_rows(q, r),
+    ensures
+        meaning::casing_truth(q, t) == meaning::casing_truth(r, t),
+{
+    lemma_reads(q, r);
+}
+
+/// An `IN` of one value is the comparison with it.
+#[verifier::spinoff_prover]
+proof fn lemma_in_one_is(q: Asked, of: Expr)
+    requires
+        of.says matches Says::In(_, _, values) && values@.len() == 1,
+    ensures
+        of.says matches Says::In(x, is_not, values) ==> value(q, of) == meaning::as_value(
+            beside(
+                q,
+                if is_not {
+                    opentide_esql::reading::Compare::Ne
+                } else {
+                    opentide_esql::reading::Compare::Eq
+                },
+                *x,
+                values@[0],
+            ),
+        ),
+{
+}
+
+/// One test of a casing is the same of both rows, and so is `NOT` of it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_one_casing_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        one_casing(of),
+        events_alike(q, r, of),
+    ensures
+        value(q, of) == value(r, of),
+        meaning::negation_truth(q, of) == meaning::negation_truth(r, of),
+        meaning::one_test(q, of) == meaning::one_test(r, of),
+{
+    hide(value);
+    hide(meaning::uncased);
+    hide(meaning::negation_truth);
+    hide(events_alike);
+    hide(reads_proved);
+    hide(beside);
+    lemma_sides_alike(q, r, of);
+    lemma_one_test_alike(q, r, of);
+    let (x, y) = casing_sides(of)->0;
+    let (eq, ne) = (opentide_esql::reading::Compare::Eq, opentide_esql::reading::Compare::Ne);
+    lemma_sides_beside(q, r, eq, x, y);
+    lemma_sides_beside(q, r, ne, x, y);
+    if let Says::Compare(..) = of.says {
+        lemma_compare_is(q, of);
+        lemma_compare_is(r, of);
+    } else {
+        lemma_in_one_is(q, of);
+        lemma_in_one_is(r, of);
+    }
+    if let Some(t) = meaning::one_test(q, of) {
+        lemma_casing_truth_alike(q, r, meaning::under_not(t));
+        lemma_negated_test_is(q, of);
+        lemma_negated_test_is(r, of);
+    } else {
+        lemma_negation_is(q, of);
+        lemma_negation_is(r, of);
+    }
+}
+
+/// A comparison of two sides that give the same.
+proof fn lemma_sides_beside(
+    q: Asked,
+    r: Asked,
+    op: opentide_esql::reading::Compare,
+    x: Expr,
+    y: Expr,
+)
+    requires
+        alike_rows(q, r),
+        side_alike(q, r, x),
+        side_alike(q, r, y),
+    ensures
+        beside(q, op, x, y) == beside(r, op, x, y),
+{
+    hide(value);
+    hide(meaning::uncased);
+    lemma_comparison_alike(
+        q,
+        r,
+        op,
+        x,
+        y,
+        value(q, x),
+        value(q, y),
+        meaning::uncased(q, x),
+        meaning::uncased(q, y),
+    );
+}
+
+/// `NOT` of one test of a casing.
+#[verifier::spinoff_prover]
+proof fn lemma_negated_test_is(q: Asked, of: Expr)
+    requires
+        meaning::one_test(q, of) is Some,
+        !meaning::lone_in(of),
+    ensures
+        meaning::negation_truth(q, of) == meaning::casing_truth(
+            q,
+            meaning::under_not(meaning::one_test(q, of)->0),
+        ),
+{
+    hide(meaning::lone_in);
+    hide(meaning::casing_truth);
+}
+
+/// What a `WHERE` of one test of a casing takes, and of `NOT` of one.
+#[verifier::spinoff_prover]
+proof fn lemma_tested_is(q: Asked, of: Expr)
+    requires
+        tests_casing(of),
+    ensures
+        filtered(q, of) == meaning::as_truth(value(q, of)),
+        of.says matches Says::Not(x) ==> value(q, of) == meaning::as_value(
+            meaning::negation_truth(q, *x),
+        ),
+{
+    hide(reads_proved);
+    if let Says::Not(x) = of.says {
+        assert(x.says is Compare || x.says is In);
+        assert(!meaning::is_logic(*x));
+    }
+}
+
+/// A `WHERE` of one test of a casing, or of `NOT` of one, keeps both rows or neither.
+#[verifier::spinoff_prover]
+proof fn lemma_tested_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        tests_casing(of),
+        events_alike(q, r, of),
+    ensures
+        filtered(q, of) == filtered(r, of),
+{
+    hide(one_casing);
+    hide(value);
+    hide(filtered);
+    hide(meaning::negation_truth);
+    lemma_tested_is(q, of);
+    lemma_tested_is(r, of);
+    if one_casing(of) {
+        lemma_one_casing_alike(q, r, of);
+    } else if let Says::Not(x) = of.says {
+        assert(events_alike(q, r, *x)) by {
+            reveal_with_fuel(everywhere, 2);
+        }
+        lemma_one_casing_alike(q, r, *x);
+    }
+}
+
 // A row with and without the keys of a sort -------------------------------------------------
-/// What the event meets does not turn on the keys of a sort: a premise on the text of a
-/// `KQL` or a `QSTR` alone.
+/// What an expression gives does not turn on the keys of a sort, as [`events_alike`] says
+/// it. It is a premise on the text of a `KQL` or a `QSTR` and on the column that a
+/// `FIELD_EXTRACT` reads. Of an expression with a test of a casing of a column
+/// (`fits::column_test`) it is the whole of it: it comes to the same on both rows.
 pub(super) open spec fn events_mind_no_sort(t: Told, cols: Columns, of: Expr) -> bool {
     forall|row: Record| #[trigger]
         tidy_row(cols, row) ==> events_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of)
@@ -1795,23 +3260,31 @@ pub(super) proof fn lemma_same_value(t: Told, cols: Columns, of: Expr, row: Reco
     ensures
         value(asked(t, cols, unsorted(row)), of) == value(asked(t, cols, row), of),
 {
+    let (q, r) = (asked(t, cols, row), asked(t, cols, unsorted(row)));
     lemma_unsorted_alike(t, cols, row);
-    lemma_same_said(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    assert(told(q, r, of));
+    lemma_same_said(q, r, of);
 }
 
-/// A `WHERE` in which nothing waits keeps a tidy row whether or not the keys of a sort are
+/// A `WHERE` in which nothing waits, or that is one test of a casing, keeps a tidy row whether or not the keys of a sort are
 /// in it.
 pub(super) proof fn lemma_same_kept(t: Told, cols: Columns, of: Expr, row: Record)
     requires
         apart(cols),
         super::columns_proof::flat_row(row),
-        proved(of),
+        proved(of) || tests_casing(of),
         events_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of),
     ensures
         meaning::kept(asked(t, cols, unsorted(row)), of) == meaning::kept(asked(t, cols, row), of),
 {
-    lemma_unsorted_alike(t, cols, row);
-    lemma_filtered_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    if !proved(of) {
+        lemma_unsorted_alike(t, cols, row);
+        lemma_tested_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    } else {
+        lemma_unsorted_alike(t, cols, row);
+        assert(told(asked(t, cols, row), asked(t, cols, unsorted(row)), of));
+        lemma_filtered_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    }
 }
 
 } // verus!

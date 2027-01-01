@@ -112,6 +112,8 @@ pub mod joined;
 #[cfg(verus_keep_ghost)]
 pub mod keyed;
 #[cfg(verus_keep_ghost)]
+pub mod lists;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
@@ -121,6 +123,8 @@ pub mod met;
 pub mod orders;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
+#[cfg(verus_keep_ghost)]
+pub mod partitioned;
 #[cfg(verus_keep_ghost)]
 pub mod parts;
 #[cfg(verus_keep_ghost)]

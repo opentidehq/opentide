@@ -12,9 +12,9 @@ use super::super::extended::item_value;
 use super::super::grouped::{all_differ, lemma_flat_ok};
 use super::super::meaning::tables::grouped::{
     Gets, aggregate_at, aggregates_of, arg_star, at_a_row, better, gets_of, gets_value,
-    gives_several, has_a_star, has_star, in_a_group, is_grouping, keys_at, keys_of, member,
-    of_group, picked_row, picks_a_row, rows_at, same_keys, several_of, shows_alike, stop_of,
-    summary_row, takes_whole, values_at,
+    gives_a_row, gives_several, gives_the_row, has_star, in_a_group, is_grouping, keys_at, keys_of,
+    member, of_group, picked_row, picks_a_row, rows_at, same_keys, several_of, shows_alike,
+    stop_of, summary_row, values_at,
 };
 use super::super::meaning::tables::rows::names_of;
 use super::super::meaning::tables::{cell, on_row};
@@ -48,19 +48,29 @@ pub(super) open spec fn keys_fates(t: Tabled, rows: Seq<Record>, names: Seq<Text
     rows.map_values(|row: Record| fates_of(cells_of(t, row, names)))
 }
 
-/// The outcomes of the value that a row is picked by, at each row of a group.
-pub(super) open spec fn x_fates(t: Tabled, members: Seq<Record>, x: Text) -> Seq<Fate<Value>> {
-    members.map_values(|row: Record| Ok::<Value, Stop>(cell(t, row, x)))
+/// The outcomes of the value that a row is picked by, at each row of a group: none for
+/// `take_any`.
+pub(super) open spec fn x_fates(t: Tabled, members: Seq<Record>, x: Option<Text>) -> Seq<
+    Fate<Value>,
+> {
+    match x {
+        Some(x) => members.map_values(|row: Record| Ok::<Value, Stop>(cell(t, row, x))),
+        None => Seq::empty(),
+    }
 }
 
 /// What the aggregate gives of a picked row: its `x`, then every other column.
-pub(super) open spec fn said_cells(t: Tabled, row: Record, by: Seq<Text>) -> Seq<Value> {
-    cells_of(t, row, seq![by.last()] + others(t, by))
+pub(super) open spec fn said_cells(t: Tabled, row: Record, by: Seq<Text>, shown: Shown) -> Seq<
+    Value,
+> {
+    cells_of(t, row, x_list(by, shown) + after(t, by, shown))
 }
 
 /// The same as an outcome.
-pub(super) open spec fn said_of(t: Tabled, row: Record, by: Seq<Text>) -> Fate<Seq<Value>> {
-    Ok::<Seq<Value>, Stop>(said_cells(t, row, by))
+pub(super) open spec fn said_of(t: Tabled, row: Record, by: Seq<Text>, shown: Shown) -> Fate<
+    Seq<Value>,
+> {
+    Ok::<Seq<Value>, Stop>(said_cells(t, row, by, shown))
 }
 
 /// What a column's name may come to is its cell.
@@ -88,27 +98,34 @@ pub(super) proof fn lemma_name_said(q: Asked, t: Tabled, row: Record, e: Expr, n
     }
 }
 
-/// The keys at each row are its cells.
-pub(super) proof fn lemma_keys_said(q: Asked, t: Tabled, s: Stage, rows: Seq<Record>)
+/// The same where the list of one that picks is not the stage's.
+pub(super) proof fn lemma_keys_said_of(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    aggs: Seq<Item>,
+    rows: Seq<Record>,
+)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
-        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+        picks_rows(keys_of(s), aggs),
+        picks_from(t, picked_by(keys_of(s), aggs), shown_of(aggs)),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
                 t,
                 #[trigger] rows[i],
-                picked_by(keys_of(s), aggregates_of(s)),
+                picked_by(keys_of(s), aggs),
+                shown_of(aggs),
             ),
     ensures
         ({
-            let ks = keys_fates(t, rows, picked_by(keys_of(s), aggregates_of(s)).drop_last());
+            let ks = keys_fates(t, rows, few_of(picked_by(keys_of(s), aggs), shown_of(aggs)));
             keys_at(q, t, s, rows, ks) && stop_of(ks.flatten()) is None
         }),
 {
-    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    let keys = keys_of(s);
     let by = picked_by(keys, aggs);
-    let few = by.drop_last();
+    let few = few_of(by, shown_of(aggs));
     let ks = keys_fates(t, rows, few);
     assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] ks[i]).len() == keys.len()
         && forall|j: int|
@@ -125,7 +142,7 @@ pub(super) proof fn lemma_keys_said(q: Asked, t: Tabled, s: Stage, rows: Seq<Rec
             let name = few[j];
             assert(key_column(keys[j]) is Some);
             assert(name == by[j] && by[j] == key_column(keys[j])->0);
-            assert(picks_at(t, rows[i], by));
+            assert(picks_at(t, rows[i], by, shown_of(aggs)));
             assert(is_simple(cell(t, rows[i], by[j])));
             assert(found(t.columns, by[j]) is Some);
             lemma_name_said(q, t, rows[i], item_value(keys[j]), name);
@@ -135,6 +152,32 @@ pub(super) proof fn lemma_keys_said(q: Asked, t: Tabled, s: Stage, rows: Seq<Rec
     assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks[i].len() implies (
     #[trigger] ks[i][j]) is Ok by {}
     lemma_flat_ok(ks);
+}
+
+/// The keys at each row are its cells.
+pub(super) proof fn lemma_keys_said(q: Asked, t: Tabled, s: Stage, rows: Seq<Record>)
+    requires
+        s.is is Summarize,
+        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
+        forall|i: int|
+            0 <= i < rows.len() ==> picks_at(
+                t,
+                #[trigger] rows[i],
+                picked_by(keys_of(s), aggregates_of(s)),
+                shown_of(aggregates_of(s)),
+            ),
+    ensures
+        ({
+            let ks = keys_fates(
+                t,
+                rows,
+                few_of(picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
+            );
+            keys_at(q, t, s, rows, ks) && stop_of(ks.flatten()) is None
+        }),
+{
+    lemma_keys_said_of(q, t, s, aggregates_of(s), rows);
 }
 
 /// Plain values of one key are one.
@@ -165,18 +208,19 @@ proof fn lemma_two_to(n: nat)
 }
 
 /// The keys of two rows are one exactly where their cells are.
-proof fn lemma_rows_keys(t: Tabled, a: Record, b: Record, by: Seq<Text>)
+proof fn lemma_rows_keys(t: Tabled, a: Record, b: Record, by: Seq<Text>, shown: Shown)
     requires
-        by.len() > 0,
-        picks_at(t, a, by),
-        picks_at(t, b, by),
+        shown.ordered ==> by.len() > 0,
+        few_of(by, shown).len() > 0,
+        picks_at(t, a, by, shown),
+        picks_at(t, b, by, shown),
     ensures
         same_keys(
-            fates_of(cells_of(t, a, by.drop_last())),
-            fates_of(cells_of(t, b, by.drop_last())),
-        ) <==> is_one_group(t, a, b, by.drop_last()),
+            fates_of(cells_of(t, a, few_of(by, shown))),
+            fates_of(cells_of(t, b, few_of(by, shown))),
+        ) <==> is_one_group(t, a, b, few_of(by, shown)),
 {
-    let few = by.drop_last();
+    let few = few_of(by, shown);
     let (x, y) = (cells_of(t, a, few), cells_of(t, b, few));
     if same_keys(fates_of(x), fates_of(y)) {
         assert forall|j: int| 0 <= j < few.len() implies x[j] == y[j] by {
@@ -196,48 +240,51 @@ pub(super) proof fn lemma_groups_said(
     rows: Seq<Record>,
     by: Seq<Text>,
     groups: Seq<Seq<int>>,
+    shown: Shown,
 )
     requires
-        by.len() > 1,
-        forall|i: int| 0 <= i < rows.len() ==> picks_at(t, #[trigger] rows[i], by),
-        groups_rows(t, rows, by.drop_last(), groups),
+        shown.ordered ==> by.len() > 0,
+        few_of(by, shown).len() > 0,
+        forall|i: int| 0 <= i < rows.len() ==> picks_at(t, #[trigger] rows[i], by, shown),
+        groups_rows(t, rows, few_of(by, shown), groups),
     ensures
-        is_grouping(keys_fates(t, rows, by.drop_last()), true, groups),
+        is_grouping(keys_fates(t, rows, few_of(by, shown)), true, groups),
 {
-    let few = by.drop_last();
+    let few = few_of(by, shown);
     let ks = keys_fates(t, rows, few);
     assert forall|g: int, k: int, m: int|
         0 <= g < groups.len() && 0 <= k < m < groups[g].len() implies #[trigger] groups[g][k]
         < #[trigger] groups[g][m] && same_keys(ks[groups[g][k]], ks[groups[g][m]]) by {
         let (a, b) = (groups[g][k], groups[g][m]);
-        assert(picks_at(t, rows[a], by) && picks_at(t, rows[b], by));
-        lemma_rows_keys(t, rows[a], rows[b], by);
+        assert(picks_at(t, rows[a], by, shown) && picks_at(t, rows[b], by, shown));
+        lemma_rows_keys(t, rows[a], rows[b], by, shown);
     }
     assert forall|g: int, h: int| 0 <= g < h < groups.len() implies !same_keys(
         ks[(#[trigger] groups[g])[0]],
         ks[(#[trigger] groups[h])[0]],
     ) by {
         let (a, b) = (groups[g][0], groups[h][0]);
-        assert(picks_at(t, rows[a], by) && picks_at(t, rows[b], by));
-        lemma_rows_keys(t, rows[a], rows[b], by);
+        assert(picks_at(t, rows[a], by, shown) && picks_at(t, rows[b], by, shown));
+        lemma_rows_keys(t, rows[a], rows[b], by, shown);
     }
     assert forall|i: int| 0 <= i < ks.len() implies #[trigger] in_a_group(groups, i) by {
         assert(in_a_group(groups, i));
     }
 }
 
-/// The aggregate takes a row whole.
-pub(super) proof fn lemma_takes_whole_row(aggs: Seq<Item>)
+/// The aggregate gives the row that it picks.
+pub(super) proof fn lemma_gives_the_row(aggs: Seq<Item>)
     requires
         aggs.len() == 1,
         pick_of(aggs[0]) is Some,
     ensures
-        takes_whole(aggs),
+        gives_the_row(aggs),
 {
+    letters!["arg_max" "arg_min" "percentiles" "take_any" "any"];
     let c = call_of(aggs);
-    assert(arg_star(c.args@[1]));
-    assert(has_star(c, c.args@.len() as int));
-    assert(has_a_star(aggs[0]));
+    assert(c.name@ != "percentiles"@);
+    assert(gives_several(item_value(aggs[0])));
+    assert(gives_a_row(aggs[0]));
 }
 
 /// Filters by tests that say the same of each place are one.
@@ -330,6 +377,108 @@ proof fn lemma_best_of(
     assert(at_a_row(q.group->0, pos, ys));
 }
 
+/// What the aggregate takes after `x` is the cell of the picked row in that column.
+proof fn lemma_got(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    few: Seq<Record>,
+    row: Record,
+    m: int,
+)
+    requires
+        picks_rows(keys, aggs),
+        picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
+        picks_at(t, row, picked_by(keys, aggs), shown_of(aggs)),
+        x_list(picked_by(keys, aggs), shown_of(aggs)).len() <= m < x_list(
+            picked_by(keys, aggs),
+            shown_of(aggs),
+        ).len() + after(t, picked_by(keys, aggs), shown_of(aggs)).len(),
+    ensures
+        ({
+            let c = call_of(aggs);
+            let gets = gets_of(t, keys, c, c.args@.len());
+            let by = picked_by(keys, aggs);
+            let name = after(t, by, shown_of(aggs))[m - x_list(by, shown_of(aggs)).len()];
+            &&& m < gets.len()
+            &&& gets_value(
+                of_group(q, t, few),
+                t,
+                item_value(aggs[0]),
+                row,
+                gets[m],
+                Ok::<Value, Stop>(cell(t, row, name)),
+            )
+        }),
+{
+    let (by, shown) = (picked_by(keys, aggs), shown_of(aggs));
+    lemma_pick_gets(t, keys, aggs);
+    if shown.names is Some {
+        let c = call_of(aggs);
+        let rest = after(t, by, shown);
+        let k = x_list(by, shown).len();
+        let name = rest[m - k];
+        let a = match c.args@[m] {
+            Argument::Of(a) => a,
+            _ => arbitrary(),
+        };
+        assert(argument_column(c.args@[(m - k) + k]) == Some(rest[m - k]));
+        assert(c.args@[m] == Argument::Of(a) && column_said(a) == Some(name));
+        assert(name == named_in(shown)[m - k]);
+        assert(found(t.columns, named_in(shown)[m - k]) is Some);
+        assert(one(cell(t, row, named_in(shown)[m - k])) == cell(t, row, name));
+        lemma_name_said(q, t, row, a, name);
+        assert(member(of_group(q, t, few), row) == on_row(q, t, row));
+    }
+}
+
+/// What is picked of a group is what the call alone may give of it.
+pub(super) proof fn lemma_picked_said(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    rows: Seq<Record>,
+    members: Seq<int>,
+    pick: int,
+)
+    requires
+        picks_rows(keys, aggs),
+        picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
+        forall|i: int|
+            0 <= i < rows.len() ==> picks_at(
+                t,
+                #[trigger] rows[i],
+                picked_by(keys, aggs),
+                shown_of(aggs),
+            ),
+        forall|k: int| 0 <= k < members.len() ==> 0 <= #[trigger] members[k] < rows.len(),
+        is_best(
+            t,
+            rows,
+            members,
+            pick,
+            greatest_of(aggs),
+            x_of(picked_by(keys, aggs), shown_of(aggs)),
+        ),
+    ensures
+        several_of(
+            of_group(q, t, rows_at(rows, members)),
+            t,
+            keys,
+            item_value(aggs[0]),
+            x_fates(t, rows_at(rows, members), x_of(picked_by(keys, aggs), shown_of(aggs))),
+            said_of(t, rows[pick], picked_by(keys, aggs), shown_of(aggs)),
+        ),
+{
+    if shown_of(aggs).ordered {
+        lemma_best_said(q, t, keys, aggs, rows, members, pick);
+    } else {
+        lemma_any_said(q, t, keys, aggs, rows, members, pick);
+    }
+}
+
 /// What the aggregate gives a group is what it gives of the picked row.
 pub(super) proof fn lemma_aggregate_said(
     q: Asked,
@@ -342,12 +491,13 @@ pub(super) proof fn lemma_aggregate_said(
     requires
         s.is is Summarize,
         picks_rows(keys_of(s), aggregates_of(s)),
-        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
                 t,
                 #[trigger] rows[i],
                 picked_by(keys_of(s), aggregates_of(s)),
+                shown_of(aggregates_of(s)),
             ),
         forall|k: int| 0 <= k < members.len() ==> 0 <= #[trigger] members[k] < rows.len(),
         is_best(
@@ -356,7 +506,7 @@ pub(super) proof fn lemma_aggregate_said(
             members,
             pick,
             greatest_of(aggregates_of(s)),
-            picked_by(keys_of(s), aggregates_of(s)).last(),
+            x_of(picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         ),
     ensures
         aggregate_at(
@@ -365,13 +515,70 @@ pub(super) proof fn lemma_aggregate_said(
             s,
             rows_at(rows, members),
             0,
-            x_fates(t, rows_at(rows, members), picked_by(keys_of(s), aggregates_of(s)).last()),
-            said_of(t, rows[pick], picked_by(keys_of(s), aggregates_of(s))),
+            x_fates(
+                t,
+                rows_at(rows, members),
+                x_of(picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
+            ),
+            said_of(
+                t,
+                rows[pick],
+                picked_by(keys_of(s), aggregates_of(s)),
+                shown_of(aggregates_of(s)),
+            ),
         ),
 {
-    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    let aggs = aggregates_of(s);
+    let e = item_value(aggs[0]);
+    assert(aggs[0].gives == Gives::Unnamed(e));
+    letters!["arg_max" "arg_min" "percentiles" "take_any" "any"];
+    assert(gives_several(e));
+    lemma_picked_said(q, t, keys_of(s), aggs, rows, members, pick);
+}
+
+/// The same of `arg_max` and `arg_min`.
+proof fn lemma_best_said(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    rows: Seq<Record>,
+    members: Seq<int>,
+    pick: int,
+)
+    requires
+        picks_rows(keys, aggs),
+        picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
+        forall|i: int|
+            0 <= i < rows.len() ==> picks_at(
+                t,
+                #[trigger] rows[i],
+                picked_by(keys, aggs),
+                shown_of(aggs),
+            ),
+        forall|k: int| 0 <= k < members.len() ==> 0 <= #[trigger] members[k] < rows.len(),
+        is_best(
+            t,
+            rows,
+            members,
+            pick,
+            greatest_of(aggs),
+            x_of(picked_by(keys, aggs), shown_of(aggs)),
+        ),
+        shown_of(aggs).ordered,
+    ensures
+        several_of(
+            of_group(q, t, rows_at(rows, members)),
+            t,
+            keys,
+            item_value(aggs[0]),
+            x_fates(t, rows_at(rows, members), x_of(picked_by(keys, aggs), shown_of(aggs))),
+            said_of(t, rows[pick], picked_by(keys, aggs), shown_of(aggs)),
+        ),
+{
     let by = picked_by(keys, aggs);
     let x = by.last();
+    let shown = shown_of(aggs);
     let c = call_of(aggs);
     let e = item_value(aggs[0]);
     assert(aggs[0].gives == Gives::Unnamed(e));
@@ -381,27 +588,27 @@ pub(super) proof fn lemma_aggregate_said(
     assert(picks_a_row(c.name@));
     let few = rows_at(rows, members);
     let here = of_group(q, t, few);
-    let xs = x_fates(t, few, x);
+    let xs = x_fates(t, few, Some(x));
     let pos = choose|k: int| 0 <= k < members.len() && members[k] == pick;
     assert(0 <= pos < members.len() && members[pos] == pick);
     assert(few[pos] == rows[pick]);
-    assert forall|k: int| 0 <= k < few.len() implies picks_at(t, #[trigger] few[k], by) by {
+    assert forall|k: int| 0 <= k < few.len() implies picks_at(t, #[trigger] few[k], by, shown) by {
         assert(few[k] == rows[members[k]]);
-        assert(picks_at(t, rows[members[k]], by));
+        assert(picks_at(t, rows[members[k]], by, shown));
     }
     assert(found(t.columns, by[by.len() - 1]) is Some);
     let a = match c.args@[0] {
         Argument::Of(a) => a,
         _ => arbitrary(),
     };
-    assert(c.args@.len() == 2 && column_said(a) == Some(x) && c.args@[0] == Argument::Of(a));
+    assert(c.args@.len() >= 2 && column_said(a) == Some(x) && c.args@[0] == Argument::Of(a));
     assert(values_at(here, e, 0, xs)) by {
         reveal(values_at);
         assert forall|k: int| 0 <= k < few.len() implies match c.args@[0] {
             Argument::Of(a) => value(member(here, few[k]), a)(#[trigger] xs[k]),
             _ => false,
         } by {
-            assert(picks_at(t, few[k], by));
+            assert(picks_at(t, few[k], by, shown));
             lemma_name_said(q, t, few[k], a, x);
             assert(member(here, few[k]) == on_row(q, t, few[k]));
         }
@@ -409,10 +616,12 @@ pub(super) proof fn lemma_aggregate_said(
     assert forall|k: int| 0 <= k < xs.len() implies (#[trigger] xs[k]) is Ok by {}
     assert(stop_of(xs) is None);
     let gets = gets_of(t, keys, c, c.args@.len());
-    lemma_gets(t, s);
-    let names = seq![x] + others(t, by);
-    let ys = fates_of(said_cells(t, rows[pick], by));
-    let f = said_of(t, rows[pick], by);
+    lemma_pick_gets(t, keys, aggs);
+    assert(gets.len() == 1 + after(t, by, shown).len() && gets[0] == Gets::Arg(0));
+    assert(x_list(by, shown) == seq![x]);
+    let names = seq![x] + after(t, by, shown);
+    let ys = fates_of(said_cells(t, rows[pick], by, shown));
+    let f = said_of(t, rows[pick], by, shown);
     assert(picked_row(here, t, e, rows[pick], gets, ys, f)) by {
         assert forall|m: int| 0 <= m < gets.len() implies gets_value(
             here,
@@ -425,16 +634,16 @@ pub(super) proof fn lemma_aggregate_said(
             assert(ys[m] == Ok::<Value, Stop>(cell(t, rows[pick], names[m])));
             if m == 0 {
                 assert(gets[m] == Gets::Arg(0));
-                assert(picks_at(t, few[pos], by));
+                assert(picks_at(t, few[pos], by, shown));
                 lemma_name_said(q, t, rows[pick], a, x);
                 assert(member(here, rows[pick]) == on_row(q, t, rows[pick]));
             } else {
-                assert(gets[m] == Gets::Column(others(t, by)[m - 1]));
+                lemma_got(q, t, keys, aggs, few, rows[pick], m);
             }
         }
         assert forall|m: int| 0 <= m < ys.len() implies (#[trigger] ys[m]) is Ok by {}
         assert(stop_of(ys) is None);
-        assert(ys.map_values(|y: Fate<Value>| y->Ok_0) =~= said_cells(t, rows[pick], by));
+        assert(ys.map_values(|y: Fate<Value>| y->Ok_0) =~= said_cells(t, rows[pick], by, shown));
     }
     assert(ys.len() > 0 && ys[0] == xs[pos]);
     let greatest = greatest_of(aggs);
@@ -452,6 +661,88 @@ pub(super) proof fn lemma_aggregate_said(
         assert(few[k] == rows[members[k]]);
     }
     lemma_best_of(here, t, keys, e, c, xs, ys, pos, f);
+}
+
+/// The same of `take_any`.
+proof fn lemma_any_said(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    rows: Seq<Record>,
+    members: Seq<int>,
+    pick: int,
+)
+    requires
+        picks_rows(keys, aggs),
+        picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
+        forall|i: int|
+            0 <= i < rows.len() ==> picks_at(
+                t,
+                #[trigger] rows[i],
+                picked_by(keys, aggs),
+                shown_of(aggs),
+            ),
+        forall|k: int| 0 <= k < members.len() ==> 0 <= #[trigger] members[k] < rows.len(),
+        is_best(
+            t,
+            rows,
+            members,
+            pick,
+            greatest_of(aggs),
+            x_of(picked_by(keys, aggs), shown_of(aggs)),
+        ),
+        !shown_of(aggs).ordered,
+    ensures
+        several_of(
+            of_group(q, t, rows_at(rows, members)),
+            t,
+            keys,
+            item_value(aggs[0]),
+            x_fates(t, rows_at(rows, members), x_of(picked_by(keys, aggs), shown_of(aggs))),
+            said_of(t, rows[pick], picked_by(keys, aggs), shown_of(aggs)),
+        ),
+{
+    let by = picked_by(keys, aggs);
+    let shown = shown_of(aggs);
+    let c = call_of(aggs);
+    let e = item_value(aggs[0]);
+    assert(aggs[0].gives == Gives::Unnamed(e));
+    letters!["arg_max" "arg_min" "argmax" "argmin" "percentiles" "take_any" "any"];
+    assert(c.name@ == "take_any"@);
+    assert(gives_several(e));
+    assert(c.name@ != "percentiles"@);
+    assert(!picks_a_row(c.name@));
+    let few = rows_at(rows, members);
+    let here = of_group(q, t, few);
+    let pos = choose|k: int| 0 <= k < members.len() && members[k] == pick;
+    assert(0 <= pos < members.len() && members[pos] == pick);
+    assert(few[pos] == rows[pick]);
+    let gets = gets_of(t, keys, c, c.args@.len());
+    lemma_pick_gets(t, keys, aggs);
+    let names = after(t, by, shown);
+    assert(x_list(by, shown) =~= Seq::empty());
+    let ys = fates_of(said_cells(t, rows[pick], by, shown));
+    let f = said_of(t, rows[pick], by, shown);
+    assert(x_list(by, shown) + names =~= names);
+    assert(picked_row(here, t, e, rows[pick], gets, ys, f)) by {
+        assert forall|m: int| 0 <= m < gets.len() implies gets_value(
+            here,
+            t,
+            e,
+            rows[pick],
+            gets[m],
+            #[trigger] ys[m],
+        ) by {
+            assert(ys[m] == Ok::<Value, Stop>(cell(t, rows[pick], names[m])));
+            assert(picks_at(t, rows[pick], by, shown));
+            lemma_got(q, t, keys, aggs, few, rows[pick], m);
+        }
+        assert forall|m: int| 0 <= m < ys.len() implies (#[trigger] ys[m]) is Ok by {}
+        assert(stop_of(ys) is None);
+        assert(ys.map_values(|y: Fate<Value>| y->Ok_0) =~= said_cells(t, rows[pick], by, shown));
+    }
+    assert(at_a_row(few, pos, ys));
 }
 
 /// No aggregate's outcome is a stop.
@@ -506,22 +797,28 @@ pub(super) proof fn lemma_pick_in(
 }
 
 /// The keys of the first row and what is said of the picked one are the picked one's cells.
-pub(super) proof fn lemma_made_values(t: Tabled, first: Record, row: Record, by: Seq<Text>)
+pub(super) proof fn lemma_made_values(
+    t: Tabled,
+    first: Record,
+    row: Record,
+    by: Seq<Text>,
+    shown: Shown,
+)
     requires
-        by.len() > 0,
-        cells_of(t, first, by.drop_last()) == cells_of(t, row, by.drop_last()),
+        shown.ordered ==> by.len() > 0,
+        cells_of(t, first, few_of(by, shown)) == cells_of(t, row, few_of(by, shown)),
     ensures
-        cells_of(t, first, by.drop_last()) + said_cells(t, row, by) == cells_of(
+        cells_of(t, first, few_of(by, shown)) + said_cells(t, row, by, shown) == cells_of(
             t,
             row,
-            names_for(t, by),
+            names_for(t, by, shown),
         ),
 {
-    assert(by =~= by.drop_last() + seq![by.last()]);
-    assert(cells_of(t, row, by.drop_last()) + said_cells(t, row, by) =~= cells_of(
+    assert(by =~= few_of(by, shown) + x_list(by, shown));
+    assert(cells_of(t, row, few_of(by, shown)) + said_cells(t, row, by, shown) =~= cells_of(
         t,
         row,
-        names_for(t, by),
+        names_for(t, by, shown),
     ));
 }
 
@@ -548,7 +845,7 @@ proof fn lemma_row_of(names: Seq<Text>, values: Seq<Value>, n: nat)
 }
 
 /// A row of a `summarize` holds each of its columns.
-proof fn lemma_row_holds(names: Seq<Text>, values: Seq<Value>)
+pub(super) proof fn lemma_row_holds(names: Seq<Text>, values: Seq<Value>)
     requires
         names.len() == values.len(),
         all_differ(names),
@@ -579,29 +876,38 @@ proof fn lemma_row_holds(names: Seq<Text>, values: Seq<Value>)
 }
 
 /// A row shows in each column what a row of its cells does.
-pub(super) proof fn lemma_row_shows(t: Tabled, u: Tabled, row: Record, by: Seq<Text>)
+pub(super) proof fn lemma_row_shows(t: Tabled, u: Tabled, row: Record, by: Seq<Text>, shown: Shown)
     requires
         in_order(row),
         t.stored == Map::<Text, Text>::empty(),
         u.stored == Map::<Text, Text>::empty(),
-        all_differ(names_for(t, by)),
-        u.columns.len() == names_for(t, by).len(),
+        all_differ(names_for(t, by, shown)),
+        u.columns.len() == names_for(t, by, shown).len(),
         forall|c: int|
-            0 <= c < names_for(t, by).len() ==> (#[trigger] u.columns[c]).0 == names_for(t, by)[c]
-                && found(u.columns, names_for(t, by)[c]) == found(t.columns, names_for(t, by)[c])
-                && crate::esql::value::doubled(names_for(t, by)[c]) == names_for(t, by)[c],
+            0 <= c < names_for(t, by, shown).len() ==> (#[trigger] u.columns[c]).0 == names_for(
+                t,
+                by,
+                shown,
+            )[c] && found(u.columns, names_for(t, by, shown)[c]) == found(
+                t.columns,
+                names_for(t, by, shown)[c],
+            ) && crate::esql::value::doubled(names_for(t, by, shown)[c]) == names_for(
+                t,
+                by,
+                shown,
+            )[c],
     ensures
         shows_alike(
             u,
             row,
             summary_row(
-                names_for(t, by),
-                cells_of(t, row, names_for(t, by)),
-                names_for(t, by).len(),
+                names_for(t, by, shown),
+                cells_of(t, row, names_for(t, by, shown)),
+                names_for(t, by, shown).len(),
             ),
         ),
 {
-    let names = names_for(t, by);
+    let names = names_for(t, by, shown);
     let values = cells_of(t, row, names);
     let made = summary_row(names, values, names.len());
     assert forall|c: int| 0 <= c < names.len() implies doubled(#[trigger] names[c]) == names[c] by {

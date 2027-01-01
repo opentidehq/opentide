@@ -348,7 +348,7 @@ pub(super) proof fn lemma_field_worth(q: Asked, part: Part, path: Path, depth: n
     requires
         part.is == Kind::Field(path),
         of_event(path),
-        depth < 2,
+        depth < super::meaning::depth_limit(),
         q.fields == Map::<_, Value>::empty(),
         !q.grouped,
         q.totals == Map::<_, Value>::empty(),
@@ -623,6 +623,25 @@ proof fn lemma_as_held(ctx: Ctx, p: Picks, i: int, x: Text)
         assert(known(h, named(part)));
         lemma_again(ctx, p, h, i, x);
     }
+}
+
+/// A placeholder that a line assigns holds a value.
+pub(super) proof fn lemma_held_there(ctx: Ctx, p: Picks, x: Text)
+    requires
+        plain_lines(ctx.query),
+        all_given(ctx, p),
+        assigns(ctx.query, x),
+    ensures
+        member_of(ctx, p).held.values.contains_key(x),
+        !(one(member_of(ctx, p).held.values[x]) is Missing),
+{
+    let h = member_of(ctx, p).held;
+    let n = ctx.query.events@.len();
+    let i = choose|i: int| #[trigger] defines(ctx.query, i, x);
+    lemma_bindings(ctx, p, n);
+    assert(h.values.contains_key(x));
+    let j = choose|j: int| 0 <= j < n && #[trigger] holds_of(ctx, p, h, x, j);
+    assert(defines(ctx.query, j, x));
 }
 
 // ---- What the lowering makes of the lines
@@ -1304,7 +1323,7 @@ pub(super) open spec fn handed_all(
 }
 
 /// The premise of the theorems of `linked` and `by_window`, from the lines.
-proof fn lemma_all_stood(
+pub(super) proof fn lemma_all_stood(
     l: Lowering,
     events: Events,
     window: Option<Window>,
@@ -1644,7 +1663,7 @@ pub(super) open spec fn sorts_query(
 /// lines that assign a placeholder. This is what [`lemma_sorted_lines`] asks.
 pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query, r: Events)
     requires
-        are_sorted(l, is, query.events@, r),
+        are_sorted(l, is, query.events@, query.condition@, r),
         plain_lines(query),
         one_each(l, query),
     ensures
@@ -1663,7 +1682,7 @@ pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query,
         used: Seq<bool>,
         had: Events,
     | #[trigger]
-        sorted_from(l, mid, is, query.events@, lines, used, had, r);
+        sorted_from(l, mid, is, query.events@, query.condition@, lines, used, had, r);
     let at = lemma_sorted_query(l, mid, is, query, lines, used, had, r);
     assert(sorts_query(query, lines, at, used));
 }
@@ -1680,7 +1699,7 @@ pub(super) proof fn lemma_sorted_query(
     r: Events,
 ) -> (at: Seq<int>)
     requires
-        sorted_from(l, mid, is, query.events@, lines, used, had, r),
+        sorted_from(l, mid, is, query.events@, query.condition@, lines, used, had, r),
         plain_lines(query),
         one_each(l, query),
     ensures

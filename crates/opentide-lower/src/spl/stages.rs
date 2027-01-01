@@ -6,15 +6,21 @@ use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
 };
 use super::columns::Columns;
+#[cfg(verus_keep_ghost)]
+use super::expression::cut_free;
 use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
-use super::flows::cols_of;
+use super::flows::{cols_of, lemma_aside_goes_on};
 use super::pins::put;
-use super::plain::{Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
+use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
+#[cfg(verus_keep_ghost)]
+use super::tallied::tallied_so;
 use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
@@ -58,8 +64,16 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             stage_said(*old(self), table, *final(self), r.table, *of, first),
+            told_stage(cols_of(table), *of) && stops_on(*of) && !first && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
+                ==> carries(*old(self), table, *final(self), r.table),
+            first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats)),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
+        proof! {
+            reveal(super::beside_rows::told_eventstats);
+            reveal_strlit("stats");
+            reveal_strlit("eventstats");
+        }
         let done = match &of.does {
             Does::Search(Some(search)) if !first => {
                 Ok(super::searched::searched(self, search, table))
@@ -114,6 +128,10 @@ impl Lowering<'_> {
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),
             Does::Top(_) => super::ranked::topped(self, of, table),
+            Does::Tstats(tstats) if first => match super::tallied::tallied(self, of, tstats) {
+                Some(table) => Ok(table),
+                None => Err(table),
+            },
             _ => Err(table),
         };
         match done {
@@ -130,7 +148,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             match r {
-                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Ok(to) => (forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first))
+                    && carries(*old(self), table, *final(self), to),
                 Err(from) => !(of.does matches Does::Where(_) && told_stage(cols_of(table), *of)),
             },
     )]
@@ -147,6 +166,8 @@ impl Lowering<'_> {
             assert forall|first: bool| stage_said(*old(self), from, *self, to, *of, first) by {
                 lemma_where(*old(self), from, *self, to, *of, first, c, told);
             }
+            lemma_aside_goes_on(*self, *old(self));
+            lemma_carries_over(*old(self), from, *self, to);
         }
         Ok(to)
     }
@@ -155,7 +176,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             match r {
-                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Ok(to) => (forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first))
+                    && carries(*old(self), table, *final(self), to),
                 Err(from) => !(of.does matches Does::Eval(_) && told_stage(cols_of(table), *of)),
             },
     )]
@@ -231,6 +253,7 @@ impl Lowering<'_> {
             assert forall|first: bool| stage_said(was, from, *self, table, *of, first) by {
                 lemma_eval(was, from, *self, table, *of, first, parts);
             }
+            assert(carries(was, from, *self, table)) by { reveal(evaluated); }
         }
         Ok(table)
     }
@@ -240,6 +263,8 @@ impl Lowering<'_> {
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let name = of.name.as_str();
+        #[cfg(test)]
+        super::untold::note("stage", name);
         match &of.does {
             Does::Search(search) => {
                 // Every other one that is not the first is lowered by now.
@@ -382,18 +407,6 @@ impl Lowering<'_> {
                 None => Argument::Of(Term::text(written)),
             })
             .collect()
-    }
-
-    /// The events, which `index=` and the other terms narrow.
-    // unproved(pending #5244)
-    fn events(&mut self, search: &Search) -> Table {
-        let table = Table::events(plan(&["events".to_owned()]));
-        self.loose = false;
-        let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
-        let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let table = self.window(table, search, false);
-        self.timed.clear();
-        table.with(|plan| plan.filter(test))
     }
 
     // unproved(pending #5244)
