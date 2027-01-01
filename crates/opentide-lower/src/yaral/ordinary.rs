@@ -83,6 +83,7 @@ use super::meaning::stages::groups::{Span, keeps, nanos, spans_of};
 use super::meaning::stages::reads::variables;
 use super::members::{member_of, options_of, row_of_member};
 use super::paired::{Link, spine, vars_of};
+use super::partly::{about, given_there, handed_there, is_there, one_there};
 use super::parts::preorder;
 use super::plans::only_filters;
 use super::query::{Events, Window, are_sorted, defined_from, is_bare, sorted_from};
@@ -792,7 +793,7 @@ proof fn lemma_again_says(
         made_right(m, ctx.query),
         plain_query(ctx),
         joins_all(m, ctx, l, chain, vars, feds),
-        all_given(ctx, p),
+        given_there(ctx, p),
         0 <= a < chain.len(),
         p.contains_key(vars[a]),
         0 <= g < m.by.filters[chain[a].0 as int].len(),
@@ -880,6 +881,7 @@ proof fn lemma_again_says(
     assert(f.reads.bound[h].0@ == mark(l, n));
     assert((of.gives)(n, a) == cols[h]);
     assert(defines(ctx.query, cols[h], x));
+    assert(is_there(ctx.query, p, cols[h]));
     lemma_given_own(ctx, p, v, cols[h]);
     assert(!(one(held.values[x]) is Missing));
     lemma_again(ctx, only(v, b), held, j, x);
@@ -1335,6 +1337,9 @@ pub(super) proof fn lemma_handed(
         assert(m.had.filters@[i]@.len() == m.by.filters[i].len());
         assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + m.sorting.filters[i].len());
     }
+    assert(given_there(ctx, p)) by {
+        reveal(all_given);
+    }
     assert forall|a: int, k: int|
         0 <= a < chain.len() && 0 <= k < feds[a].tests.len() implies sifts_so(
         l,
@@ -1655,6 +1660,204 @@ proof fn lemma_all_handed(
             assert(q.dom().contains(vars[a]));
         }
         lemma_handed(m, ctx, l, chain, vars, feds, zeros, x, q);
+    }
+}
+
+// ---- Where some events may be absent
+/// Whether the filters of the zero values of `match` say what they should of events of which some
+/// may be absent: each stands on one of the first `n` inputs, which have to be there, by a
+/// placeholder that a line gives it, and holds where the placeholder has no zero value.
+pub(super) open spec fn zeros_there(
+    m: Made,
+    ctx: Ctx,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    n: int,
+) -> bool {
+    forall|a: int, g: int|
+        #![trigger zeros(a, g)]
+        0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g < feds[a].tests.len()
+            ==> {
+            let y = zeros(a, g);
+            &&& a < n
+            &&& exists|i: int| #[trigger] defines(ctx.query, i, y) && about(ctx.query, i) == vars[a]
+            &&& forall|p: Picks| #[trigger]
+                given_there(ctx, p) && p.contains_key(vars[a]) && one_there(ctx, p, y) ==> (
+                feds[a].hold)(g, p[vars[a]]) == !zero_held(member_of(ctx, p).held, y)
+        }
+}
+
+/// The lines were handed on to the inputs of the events that are there, whichever are: the
+/// premise `partly::handed_there`, from what the lowering made of them.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_handed_there(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    n: int,
+    x: Said,
+    p: Picks,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_query(ctx),
+        ordinary_lines(ctx.query),
+        finds_inputs(m.was, ctx.query),
+        joins_all(m, ctx, l, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
+        zeros_there(m, ctx, chain, vars, feds, zeros, n),
+        x.held == held_of(l, feds),
+        given_there(ctx, p),
+        n <= vars.len(),
+        forall|a: int| 0 <= a < n ==> p.contains_key(#[trigger] vars[a]),
+    ensures
+        m.last.pairs@.len() == 0,
+        has_lines(l, m.last, ctx, chain, feds, lines_from(m, l, chain, zeros)),
+        handed_there(l, ctx, chain, vars, feds, x, lines_from(m, l, chain, zeros), p),
+{
+    hide(holds);
+    hide(defined);
+    hide(compared);
+    hide(given_by);
+    hide(sifts_so);
+    hide(has_lines);
+    hide(made_right);
+    hide(placed);
+    hide(columns_own);
+    hide(zeros_right);
+    hide(plain_query);
+    hide(ordinary_lines);
+    hide(finds_inputs);
+    hide(given_there);
+    hide(one_there);
+    hide(zero_held);
+    hide(asks_zero);
+    hide(member_of);
+    let of = lines_from(m, l, chain, zeros);
+    let query = ctx.query;
+    let names = l.placeholders.entries();
+    lemma_handed_has(m, ctx, l, chain, vars, feds, zeros);
+    assert(m.last.pairs@.len() == 0) by {
+        reveal(made_right);
+        lemma_no_others(m);
+    }
+    assert forall|a: int, k: int|
+        #![trigger (of.filters)(a, k)]
+        0 <= a < chain.len() && 0 <= k < feds[a].tests.len() implies match (of.filters)(a, k) {
+        Sifts::Line(i) | Sifts::Again(i) => about(query, i) == vars[a] && (p.contains_key(vars[a])
+            ==> sifts_so(
+            l,
+            ctx,
+            chain,
+            of,
+            p,
+            a,
+            (of.filters)(a, k),
+            (feds[a].hold)(k, p[vars[a]]),
+        )),
+        Sifts::Zero(y) => asks_zero(ctx, y) && p.contains_key(vars[a]) && (one_there(ctx, p, y)
+            ==> (feds[a].hold)(k, p[vars[a]]) == !zero_held(member_of(ctx, p).held, y)) && exists|
+            i: int,
+        |
+            is_there(query, p, i) && #[trigger] defines(query, i, y),
+    } by {
+        let i = chain[a].0 as int;
+        lemma_filter_about(m, ctx, l, chain, vars, feds, i, k);
+        if k < m.by.filters[i].len() {
+            if p.contains_key(vars[a]) {
+                lemma_handed_columns(m, ctx, l, chain, vars, feds, zeros, a);
+                lemma_again_says(m, ctx, l, chain, vars, feds, zeros, p, a, k);
+            }
+        } else if k < m.now.filters@[i]@.len() {
+            if p.contains_key(vars[a]) {
+                lemma_line_says(m, ctx, l, chain, vars, feds, zeros, p, a, k);
+            }
+        } else {
+            let y = zeros(a, k);
+            assert(asks_zero(ctx, y)) by {
+                reveal(zeros_right);
+            }
+            let e = choose|e: int| #[trigger] defines(query, e, y) && about(query, e) == vars[a];
+            assert(is_there(query, p, e));
+        }
+    }
+    assert forall|e: int, a: int|
+        0 <= e < names.len() && 0 <= a < chain.len() && #[trigger] given_to(
+            l,
+            chain,
+            e,
+            a,
+        ) implies defines(query, (of.gives)(e, a), names[e].0@) && about(query, (of.gives)(e, a))
+        == vars[a] && (p.contains_key(vars[a]) ==> (x.held)(e, a, p[vars[a]]) == given_by(
+        ctx,
+        p,
+        (of.gives)(e, a),
+    )) by {
+        let (f, cols) = (feds[a], cols_of(m, chain[a].0 as int));
+        assert(placed(l, chain, a, f));
+        lemma_handed_columns(m, ctx, l, chain, vars, feds, zeros, a);
+        assert(about(query, (of.gives)(e, a)) == vars[a]) by {
+            reveal(placed);
+            reveal(columns_own);
+            let k = choose|k: int|
+                0 <= k < f.names.len() && (#[trigger] f.names[k])@ == #[trigger] mark(l, e);
+            assert(f.reads.bound[k].0@ == mark(l, e));
+            assert((of.gives)(e, a) == cols[k]);
+        }
+        if p.contains_key(vars[a]) {
+            lemma_held_own(l, ctx, chain, vars, feds, of, p, cols, e, a);
+        }
+    }
+}
+
+/// A filter of an input that is of a line is of one about its variable.
+#[verifier::spinoff_prover]
+proof fn lemma_filter_about(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    i: int,
+    g: int,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_query(ctx),
+        ordinary_lines(ctx.query),
+        finds_inputs(m.was, ctx.query),
+        0 <= i < m.was.inputs@.len(),
+        0 <= g,
+    ensures
+        m.by.filters[i].len() <= m.now.filters@[i]@.len(),
+        g < m.now.filters@[i]@.len() ==> about(ctx.query, filter_line(m, i, g)) == var_of(m, i),
+{
+    hide(holds);
+    hide(compared);
+    hide(sorted_told);
+    hide(reads_right);
+    lemma_same_sizes(m);
+    lemma_sorted_sizes(m);
+    assert(m.had.filters@[i]@.len() == m.by.filters[i].len());
+    assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + m.sorting.filters[i].len());
+    if g < m.by.filters[i].len() {
+        let wrote = m.by.filters[i];
+        assert(just_those(wrote, m.steps.len() as int, test_on(m.steps, i)));
+        assert(test_on(m.steps, i)(wrote[g]));
+        lemma_step_line(m, ctx.query, wrote[g]);
+    } else if g < m.now.filters@[i]@.len() {
+        let sorted = m.sorting.filters[i];
+        let h = g - m.by.filters[i].len();
+        assert(just_those(sorted, m.lines.len() as int, filters_on(m.sorting.places, i)));
+        assert(filters_on(m.sorting.places, i)(sorted[h]));
+        lemma_below(m, ctx.query, i, sorted[h]);
     }
 }
 

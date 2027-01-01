@@ -595,7 +595,7 @@ pub(super) open spec fn all_start(feds: Seq<Fed>, panes: Seq<Option<Lie>>, start
 }
 
 /// A row that a join takes of an input with windows has the start of its own.
-proof fn lemma_pane_start(f: Fed, l: Lie, start: int, u: Tuple, b: Bound)
+pub(super) proof fn lemma_pane_start(f: Fed, l: Lie, start: int, u: Tuple, b: Bound)
     requires
         paned_row(f, Some(l), start, u, b),
         has_own(f.reads.input.source),
@@ -1289,7 +1289,7 @@ proof fn lemma_start_known(
 }
 
 /// A row of the joins is in a window if any one of its events is.
-proof fn lemma_start_whole(
+pub(super) proof fn lemma_start_whole(
     l: Lowering,
     events: Events,
     window: Window,
@@ -1365,7 +1365,7 @@ proof fn lemma_start_whole(
 }
 
 /// The rows of one window are those of the inputs there, whose `$ws` is its start.
-proof fn lemma_one_told(
+pub(super) proof fn lemma_one_told(
     l: Lowering,
     events: Events,
     window: Window,
@@ -1616,7 +1616,7 @@ pub(super) proof fn lemma_links_inside(
 }
 
 /// A row of the joins is in a window where the row of each input is.
-proof fn lemma_all_inside(
+pub(super) proof fn lemma_all_inside(
     l: Lowering,
     chain: Chained,
     links: Seq<Link>,
@@ -1696,7 +1696,7 @@ proof fn lemma_all_inside(
 }
 
 /// The rows of one input in every window and in one.
-proof fn lemma_input_inside(
+pub(super) proof fn lemma_input_inside(
     ctx: MeansCtx,
     asked: Matched,
     sp: Span,

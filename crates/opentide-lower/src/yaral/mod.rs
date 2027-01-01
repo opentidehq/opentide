@@ -20,6 +20,8 @@ mod aggs;
 mod aggs_read;
 #[cfg(verus_keep_ghost)]
 mod allowed;
+#[cfg(verus_keep_ghost)]
+mod alone;
 mod apart;
 mod arrays;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +97,8 @@ mod kinds;
 mod lacked;
 #[cfg(verus_keep_ghost)]
 mod laid;
+#[cfg(verus_keep_ghost)]
+mod lefts;
 mod letters;
 #[cfg(verus_keep_ghost)]
 mod lines;
@@ -131,6 +135,8 @@ mod own_rows;
 #[cfg(verus_keep_ghost)]
 mod page;
 mod paired;
+#[cfg(verus_keep_ghost)]
+mod partly;
 mod parts;
 mod patterns;
 mod picks;
@@ -169,6 +175,8 @@ mod tail;
 #[cfg(verus_keep_ghost)]
 mod tied;
 mod times;
+#[cfg(verus_keep_ghost)]
+mod together;
 #[cfg(verus_keep_ghost)]
 mod totals;
 mod trims;
