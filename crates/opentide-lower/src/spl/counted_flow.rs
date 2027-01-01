@@ -17,17 +17,9 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
+use super::counted_amounts::{amounts_of, lemma_amounts};
 #[cfg(verus_keep_ghost)]
 use super::counted_amounts::{lemma_numbers, numbers_of_kind, small_numbers};
-#[cfg(verus_keep_ghost)]
-use super::counted_said::{lemma_present_add, reads_shares};
-#[cfg(verus_keep_ghost)]
-use super::counted_sums::lemma_numbers_add;
-#[cfg(verus_keep_ghost)]
-use crate::told::repeated::{all_in, read_of as read_by};
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::unblanked;
-use super::counted_amounts::{amounts_of, lemma_amounts};
 use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_lists::{
     as_listing, is_listed, lemma_list_told, lemma_ties_alike, lists_settled, lists_so,
@@ -40,8 +32,12 @@ use super::counted_said::{
     is_told, key_texts, keyed_groups, lemma_ask_told, lemma_out_row, lemma_read_amounts, may_read,
     may_read_one, most_values, reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
 };
+#[cfg(verus_keep_ghost)]
+use super::counted_said::{lemma_present_add, reads_shares};
 use super::counted_shares::{as_share, few_enough, is_shared, lemma_share, share_given};
 use super::counted_spreads::as_spread;
+#[cfg(verus_keep_ghost)]
+use super::counted_sums::lemma_numbers_add;
 use super::counted_sums::{are_bare, are_unclocked};
 use super::counted_table::{
     all_ready, are_out, few_texts, groups_so, has_said, is_row_of_group, key_values, lemma_grouped,
@@ -63,6 +59,8 @@ use super::flows::{
 };
 use super::held::{Whole, is_flat};
 use super::meaning::stages::rows::{at as at_name, field_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
     Asked, Function, How, Of, cells_of, grouped, held_in, names_of, numbers_in, read_of, texts_in,
     values_of,
@@ -76,6 +74,8 @@ use crate::form::Term;
 use crate::form::Value as _;
 use crate::made::{says_plan, says_term};
 use crate::told::plans::{Ground, ground, has_plans, lemma_table_of, table_of};
+#[cfg(verus_keep_ghost)]
+use crate::told::repeated::{all_in, read_of as read_by};
 use crate::told::repeated::{
     all_single, by_value, each_told_at, group_turn, is_group_row, is_group_table,
     lemma_repeated_group, pieces, ways,

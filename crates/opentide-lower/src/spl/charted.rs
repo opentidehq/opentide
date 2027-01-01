@@ -69,6 +69,8 @@ use super::meaning::stages::rows::at;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::option;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::shown_only;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
     Asked, How, all_asked, all_groups, asks_honest, cells_of, chart_spoils, copies_made_text,
     grouped as grouped_rows, groups_layout, groups_order, has_all, has_keys, honest, members,
@@ -86,8 +88,6 @@ use super::meaning::values::typing::refused;
 use super::meaning::{can_hold, known_of, place_of};
 use super::plain::Does;
 use super::plain::{Counts, Item, Pipeline, Stage};
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::shown_only;
 #[cfg(verus_keep_ghost)]
 use super::staged::stage_said;
 #[cfg(verus_keep_ghost)]

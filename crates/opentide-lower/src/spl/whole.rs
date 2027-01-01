@@ -51,6 +51,9 @@ use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 use super::beside_alike::rows_alike;
 #[cfg(verus_keep_ghost)]
 use super::beside_seen::{in_places, untied};
+use super::charted::is_order_read;
+#[cfg(verus_keep_ghost)]
+use super::charted::order_read;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -80,9 +83,6 @@ use super::meaning::stages::{
     Flow, Searched, command, fails, lemma_one_more, lemma_pipeline_as_it_is, lemma_step_as_it_is,
     nothing, of_events, pipeline, run, whole_search,
 };
-#[cfg(verus_keep_ghost)]
-use super::charted::order_read;
-use super::charted::is_order_read;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Counts, Item, Search, Tstats};
 use super::plain::{Does, Pipeline, Stage};
@@ -893,6 +893,12 @@ proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
     }
 }
 
+/// Whether each `chart` of a pipeline may be lowered with no order: one of a subsearch (`inner`) is
+/// lowered with it, of which nothing is said.
+pub(in crate::spl) open spec fn chartless(of: Pipeline, inner: bool) -> bool {
+    inner ==> forall|i: int| 0 <= i < of.stages@.len() ==> #[trigger] of.stages@[i].name@ != "chart"@
+}
+
 /// After one stage more.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -1385,7 +1391,7 @@ fn started<'q>(profile: &'static Profile, query: Query<'q>, of: &Pipeline) -> Lo
 pub(super) fn module_of(lowering: Lowering<'_>, of: &Pipeline) -> Result<Lowered, Refused> {
     let mut lowering = lowering;
     proof_decl! { let ghost was = lowering; }
-    let table = lowering.pipeline(of);
+    let table = lowering.pipeline(of, false);
     proof_decl! { let ghost (me, last) = (lowering, table); }
     let guessed = lowering.guessed;
     let lowered = match lowering.session.finish_boxing(table.plan) {
@@ -1404,10 +1410,11 @@ pub(super) fn module_of(lowering: Lowering<'_>, of: &Pipeline) -> Result<Lowered
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// Every stage, one after the other.
+    /// Every stage, one after the other. `inner`: whether it is a subsearch's, whose rows are read
+    /// in their order by what is around it.
     #[verus_spec(r =>
         ensures
-            walked(*old(self), *of, of.stages@.len(), *final(self), r),
+            chartless(*of, inner) ==> walked(*old(self), *of, of.stages@.len(), *final(self), r),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -1416,7 +1423,7 @@ impl Lowering<'_> {
             reason = "Verus has no contract for `take`"
         )
     )]
-    pub(super) fn pipeline(&mut self, of: &Pipeline) -> Table {
+    pub(super) fn pipeline(&mut self, of: &Pipeline, inner: bool) -> Table {
         proof_decl! { let ghost was = *self; }
         let negated = self.negated;
         let loose = self.loose;
@@ -1433,21 +1440,22 @@ impl Lowering<'_> {
             invariant
                 i <= of.stages@.len(),
                 i == 0 ==> *self == begin,
-                walked(begin, *of, i as nat, *self, table),
+                chartless(*of, inner) ==> walked(begin, *of, i as nat, *self, table),
             decreases of.stages@.len() - i,
         ))]
         while i < of.stages.len() {
             let stage = &of.stages[i];
             proof_decl! { let ghost (mid, from) = (*self, table); }
             let lost = self.session.made_large() || !self.guessed.is_empty();
-            let made = self.one_stage(of, i, stage, table);
+            let made = self.one_stage(of, i, stage, table, inner);
             // A stage of which nothing is proved could drop what an earlier one cut.
             if lost && !self.session.made_large() && self.guessed.is_empty() {
                 self.guessed.push(stage.at.span);
             }
             proof_decl! { let ghost (done, gave) = (*self, made.table); }
             proof! {
-                if i == 0 {
+                if !chartless(*of, inner) {
+                } else if i == 0 {
                     lemma_first(begin, *of, done, gave);
                 } else {
                     lemma_next(begin, *of, i as nat, mid, from, done, gave);
@@ -1478,7 +1486,9 @@ impl Lowering<'_> {
                 listed: given.listed,
             };
             proof! {
-                lemma_settled(begin, *of, (i + 1) as nat, done, gave, left, placed, *self, table);
+                if chartless(*of, inner) {
+                    lemma_settled(begin, *of, (i + 1) as nat, done, gave, left, placed, *self, table);
+                }
             }
             i += 1;
         }
@@ -1487,7 +1497,9 @@ impl Lowering<'_> {
         self.loose = loose;
         self.timed = timed;
         proof! {
-            lemma_around(was, begin, *of, of.stages@.len(), end, *self, table);
+            if chartless(*of, inner) {
+                lemma_around(was, begin, *of, of.stages@.len(), end, *self, table);
+            }
         }
         table
     }
@@ -1513,13 +1525,20 @@ impl Lowering<'_> {
             )),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage)
-                || stage.name@ == "chart"@ && order_read(*of, i as int),
+                || stage.name@ == "chart"@ && (inner || order_read(*of, i as int)),
             i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
-                && !(stage.name@ == "chart"@ && order_read(*of, i as int)) && has_no_element(*old(self))
+                && !(stage.name@ == "chart"@ && (inner || order_read(*of, i as int))) && has_no_element(*old(self))
                 && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
     )]
-    fn one_stage(&mut self, of: &Pipeline, i: usize, stage: &Stage, table: Table) -> Made {
+    fn one_stage(
+        &mut self,
+        of: &Pipeline,
+        i: usize,
+        stage: &Stage,
+        table: Table,
+        inner: bool,
+    ) -> Made {
         match &stage.does {
             Does::Search(Some(search)) if i == 0 => Made {
                 table: self.events(search),
@@ -1534,7 +1553,7 @@ impl Lowering<'_> {
                 }
             }
             _ => {
-                let read = stage.name.as_str() == "chart" && is_order_read(of, i);
+                let read = stage.name.as_str() == "chart" && (inner || is_order_read(of, i));
                 self.stage(stage, table, i == 0, read)
             }
         }
@@ -1544,7 +1563,7 @@ impl Lowering<'_> {
     // unproved(pending #5244): the union of two streams of events is not yet put in the whole.
     #[verus_verify(external_body)]
     fn woven_rows(&mut self, more: &Pipeline, table: Table) -> Made {
-        let inner = self.pipeline(more);
+        let inner = self.pipeline(more, true);
         unioned::union(vec![table, inner], true).into()
     }
 }

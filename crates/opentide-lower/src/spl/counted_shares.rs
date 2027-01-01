@@ -28,8 +28,6 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::counted_amounts::small_numbers;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::unblanked;
 use super::counted_flow::is_ask;
 use super::counted_gives::{lemma_present_bag, lemma_same_items};
 use super::counted_sums::{
@@ -38,6 +36,8 @@ use super::counted_sums::{
 };
 use super::counted_tests::Source;
 use super::meaning::Layout;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
     Asked, Function, exact_until, in_size, known_read, numbers_in, same_number,
 };
