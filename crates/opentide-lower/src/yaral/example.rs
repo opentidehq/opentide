@@ -24,21 +24,20 @@ use super::conditions::lines_covered;
 use super::exists::denies_none;
 use super::fits::input_of;
 use super::joins::all_there;
-use super::lines::{Steps, are_lines};
+use super::lines::are_lines;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::events::{Ctx as Pages, source_of};
 use super::meaning::stages::groups::{spans_of, window_of};
 use super::meaning::stages::reads::{match_by, variables};
-use super::ordinary::{Made as Lines, ordinary_lines};
+use super::ordinary::ordinary_lines;
 use super::query::{Read, has_joins};
 use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told};
-use super::ruled::{Given, Grouped, is_asked, is_fed, is_grouped};
+use super::ruled::{is_asked, is_fed_so};
 use super::started::{is_new, joins_two, names_plain, starts_plainly};
 use super::stood::{keeps_case, plain_lines};
-use super::tied::are_tied;
-use super::whole::{Joining, Made, Whole, is_plan_of, says_values};
-use crate::told::{rows::within, second};
+use super::whole::{Made, Whole, is_plan_of, says_values};
+use crate::told::second;
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
@@ -151,34 +150,6 @@ fn example(at: ByteSpan) -> (r: Query)
     r
 }
 
-/// Whether however the code joined the events, the world gives the joins their rows.
-spec fn is_fed_so<'a, 's, 'p>(
-    of: Whole<'a, 's>,
-    made: Made<'a, 's>,
-    ctx: Pages,
-    asked: Window,
-    w: World,
-    at: Scope,
-) -> bool {
-    forall|
-        steps: Steps<'a, 's>,
-        parts: Seq<Part>,
-        lines: Lines<'a, 's, 'p>,
-        join: Joining<'a, 's, 'p>,
-    | #[trigger]
-        are_tied(of, made, ctx.query, steps, parts, lines, join) ==> exists|f: Given, g: Grouped|
-         #[trigger]
-            is_grouped(g, f, ctx, w, at, of, made, steps, lines, join) && is_fed(
-                f,
-                ctx,
-                w,
-                asked,
-                made.window->0,
-                lines,
-                join,
-            ) && within(at, f.s)
-}
-
 /// What [`is_asked`] still asks of the rule where the code has lowered it: of the lowering what is
 /// no theorem yet, and of the world all.
 spec fn is_left_asked<'a, 's, 'p>(
@@ -254,36 +225,12 @@ proof fn lemma_lines_asked(
         aggregates_alone(query),
         window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64),
 {
-    hide(input_of);
-    hide(has_function);
-    hide(names_told);
-    hide(is_rule_of_two);
-    hide(may_lack);
-    hide(groups_read);
-    hide(plain_lines);
-    hide(ordinary_lines);
-    hide(starts_plainly);
-    hide(joins_two);
-    hide(names_plain);
-    hide(match_by);
-    hide(window_of);
-    hide(are_lines);
-    hide(lines_covered);
-    hide(denies_none);
-    hide(aggregates_alone);
-    hide(super::ordinary::finds_inputs);
-    hide(super::stood::one_each);
-    hide(super::plans::ends_there);
-    hide(super::group_row::in_turn);
-    assert(window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64)) by {
-        reveal(is_rule_of_two);
-    }
+    assert(window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64));
     lemma_rule_asked(l, query, a, b, login, id, ip);
 }
 
 /// The rule meets what `ruled::lemma_rule_gives` asks of it but for what is left.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(100)]
 proof fn lemma_mostly_asked<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     of: Whole<'a, 's>,
@@ -311,59 +258,7 @@ proof fn lemma_mostly_asked<'a, 's, 'p>(
         is_asked(before, of, made, j, ctx, read, asked, w, at),
         aggregates_alone(ctx.query),
 {
-    hide(is_plan_of);
-    hide(has_joins);
-    hide(is_rule_of_two);
-    hide(names_told);
-    hide(is_new);
-    hide(all_there);
-    hide(timed_unsplit);
-    hide(says_values);
-    hide(spans_of);
-    hide(are_tied);
-    hide(is_grouped);
-    hide(is_fed);
-    hide(starts_plainly);
-    hide(joins_two);
-    hide(names_plain);
-    hide(are_lines);
-    hide(lines_covered);
-    hide(denies_none);
-    hide(aggregates_alone);
-    hide(ordinary_lines);
-    hide(plain_lines);
-    hide(may_lack);
-    hide(groups_read);
-    hide(variables);
-    hide(source_of);
-    hide(keeps_case);
-    hide(input_of);
-    hide(has_function);
-    hide(match_by);
-    hide(window_of);
-    hide(is_fed_so);
-    hide(btree_set_inv);
-    hide(within);
     lemma_lines_asked(made.first, ctx.query, a, b, login, id, ip);
-    assert(forall|
-        steps: Steps<'a, 's>,
-        parts: Seq<Part>,
-        lines: Lines<'a, 's, 'p>,
-        join: Joining<'a, 's, 'p>,
-    | #[trigger]
-        are_tied(of, made, ctx.query, steps, parts, lines, join) ==> exists|f: Given, g: Grouped|
-         #[trigger]
-            is_grouped(g, f, ctx, w, at, of, made, steps, lines, join) && is_fed(
-                f,
-                ctx,
-                w,
-                asked,
-                made.window->0,
-                lines,
-                join,
-            ) && within(at, f.s)) by {
-        reveal(is_fed_so);
-    }
 }
 
 } // verus!

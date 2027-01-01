@@ -25,7 +25,7 @@ use super::group_row::{comes_before, lemma_before_on, lemma_steps_before};
 use super::handing::own_value;
 use super::joins::{all_there, joined_as};
 use super::lines::{Steps, are_lines, columns_of, steps_through};
-use super::linked::{Chained, placed};
+use super::linked::placed;
 use super::meaning::asked::Asked;
 use super::meaning::holds;
 use super::meaning::stages::events::{Bound, Ctx as Pages};
@@ -34,7 +34,7 @@ use super::ordinary::{
     made_right, ordinary_lines, own_ask, var_of,
 };
 use super::paired::{spine, vars_of};
-use super::query::{Read, has_joins, is_read, read_by};
+use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
     are_found, is_new, joins_two, lemma_joins_plainly, lemma_starts, nothing_later, starts_plainly,
@@ -137,7 +137,6 @@ pub(super) open spec fn are_tied(
 
 /// A query whose joins are plain is made of its lines.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     of: Whole<'a, 's>,
@@ -164,22 +163,6 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         are_tied(of, made, query, r.0, r.1, r.2, r.3),
         joins_plainly(made.last, read.events, query, made.window),
 {
-    hide(starts_plainly);
-    hide(joins_two);
-    hide(all_there);
-    hide(proved_in);
-    hide(are_lines);
-    hide(are_conditions);
-    hide(made_right);
-    hide(lines_covered);
-    hide(ordinary_lines);
-    hide(plain_lines);
-    hide(one_each);
-    hide(steps_through);
-    hide(spine);
-    hide(finds_inputs);
-    hide(super::query::are_sorted);
-    hide(super::plans::only_filters);
     let n = query.outcome@.len() as int;
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
@@ -194,7 +177,6 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     assert(grows(steps.at[n], made.last));
     assert(proved_in(made.last)) by {
         assert(proved_in(steps.at[n]));
-        reveal(proved_in);
     }
     lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
     let parts = choose|parts: Seq<Part>| #[trigger]
@@ -225,9 +207,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
     }
     assert(are_named(lines, join, query)) by {
-        assert(nothing_later(query) && query.setup@.len() == 0) by {
-            reveal(starts_plainly);
-        }
+        assert(nothing_later(query) && query.setup@.len() == 0);
         assert(lines.was.inputs@.len() == lines.was.inputs.len());
         assert forall|i: int| 0 <= i < lines.was.inputs@.len() implies (
         #[trigger] join.l.inputs@[i]).var == lines.was.inputs@[i].var && join.l.inputs@[i].shown
@@ -251,7 +231,6 @@ proof fn lemma_same_inputs(m: Lines, query: Query)
             0 <= i < m.was.inputs@.len() ==> (#[trigger] m.l.inputs@[i]).var == m.was.inputs@[i].var
                 && m.l.inputs@[i].shown == m.was.inputs@[i].shown,
 {
-    hide(super::stood::defined);
     assert(m.mid.inputs == m.was.inputs);
 }
 
@@ -318,17 +297,9 @@ pub(super) proof fn lemma_feds_made(ctx: Pages, lines: Lines, join: Joining, giv
             feds_made(lines, ctx, join, given),
         ),
 {
-    hide(placed);
-    hide(is_joined);
-    hide(vars_of);
-    hide(var_of);
-    hide(fed_of);
-    hide(fed_with);
     let r = feds_made(lines, ctx, join, given);
     assert(r.len() == given.len());
-    assert(vars_of(join.links).len() == join.chain.len()) by {
-        reveal(vars_of);
-    }
+    assert(vars_of(join.links).len() == join.chain.len());
     assert forall|a: int| 0 <= a < join.chain.len() implies fed_of(
         lines,
         ctx,
@@ -367,12 +338,6 @@ pub(super) proof fn lemma_rows_read(
             query.condition@,
         ),
 {
-    hide(made_right);
-    hide(steps_through);
-    hide(joined_as);
-    hide(spine);
-    hide(super::conditions::lines_ready);
-    hide(fits);
     let n = query.outcome@.len() as int;
     assert(widens(made.last, of.l));
     lemma_before_on(steps.at[n], made.last, of.l);

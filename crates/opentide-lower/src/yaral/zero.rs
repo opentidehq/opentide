@@ -14,7 +14,6 @@
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope, Stop, each as each_of, taken};
-use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred};
 use opentide_semantics::module as means;
@@ -22,7 +21,7 @@ use opentide_semantics::spelled::{lemma_pred, nth_term};
 use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 use opentide_semantics::text::fold;
 use opentide_semantics::truth::any;
-use opentide_semantics::value::{Text, Value, key, lemma_one_is_settled, one, scaled, two_to};
+use opentide_semantics::value::{Text, Value, lemma_one_is_settled, one, scaled, two_to};
 use opentide_yaral::reading::Sign;
 use vstd::prelude::*;
 
@@ -43,7 +42,7 @@ use crate::made::{
 };
 use crate::tested::lemma_yes;
 use crate::told::{alike, gives, lemma_each, tells, true_when, worth};
-use crate::words::{As, Case, Elements, Quantor, Truth};
+use crate::words::{Case, Elements, Quantor, Truth};
 
 /// The names of a test's options, letter by letter.
 macro_rules! letters {
