@@ -13,13 +13,17 @@ use opentide_semantics::env::{Fate, Stop, as_map, each_row};
 use opentide_semantics::value::{Record, Text, Value, column, with};
 use vstd::prelude::*;
 
+use super::applied_plan::{covers_added, covers_adds};
 use super::applied_rows::{
     fits, lemma_applied_stages, lemma_from, lemma_made, lemma_one_step, lemma_parts, run, said_of,
     stage_at, table_of,
 };
 use super::applied_sparse::{dotless, lemma_alike_padded, lemma_put, padded, plain_columns};
-use super::applied_where::{adds_only, is_added, lemma_each_all, lemma_same_shape_after};
-use super::extended::{all_new, is_new, item_name};
+use super::applied_where::{
+    adds_only, covers_pipeline, is_added, lemma_each_all, lemma_same_shape_after,
+};
+use super::computed::covers_computed;
+use super::extended::{all_new, covers_extend, is_new, item_name};
 use super::meaning::tables::expanded::{
     applied, applied_stages, applies, apply_at, apply_rows, expand_at, expanded, expands,
     expansion, given_back, is_listed, list_key, list_name, list_values, listed_row, merged,
@@ -32,6 +36,7 @@ use super::meaning::tables::named::{
 use super::meaning::tables::rows::{alike, alike_rows, exactly, has_column, picks, read_as, then};
 use super::meaning::tables::shapes::{columns_typed, item_types};
 use super::meaning::{Asked, Tabled, kept_as};
+use super::spread::covers_expand;
 use super::staged::{after_stage, after_stages};
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::Type;
@@ -142,6 +147,91 @@ pub(in crate::kql) open spec fn projects(
     &&& t.stored == Map::<Text, Text>::empty()
     &&& plain_names(t, x, adds, items)
     &&& holds_no(t, x, dropped(t, x, adds, items))
+}
+
+// ------------------------------------------------------------------ what is covered
+/// The stages before the last one.
+pub(in crate::kql) open spec fn adds_of(stages: Seq<Stage>) -> Seq<Stage> {
+    stages.drop_last()
+}
+
+/// Whether a name that the `project` gives and something before it sets is a column of the
+/// table: the code keeps such a column in its place, and any other it would put elsewhere
+/// than `mv-apply` does.
+pub(in crate::kql) open spec fn given_in_place(
+    t: Tabled,
+    x: Expand,
+    adds: Seq<Stage>,
+    items: Seq<Item>,
+) -> bool {
+    forall|name: Text|
+        #![trigger touched(t, x, adds, name)]
+        touched(t, x, adds, name) && given(items, name) ==> has_column(t.columns, name)
+}
+
+/// Whether no stage sets a column of the table's name: it would go, and `mv-apply` keeps it.
+pub(in crate::kql) open spec fn adds_apart(t: Tabled, adds: Seq<Stage>) -> bool {
+    forall|name: Text| #[trigger] added(adds, name) ==> !has_column(t.columns, name)
+}
+
+/// Whether the proof covers an `mv-apply` of `where`, `extend` and then one `project`: what it
+/// asks of the same with an `extend` of the items, `e`, in the place of the `project`, what
+/// `mv-expand` of the lists asks, that the stages are covered, and that what is set can be
+/// dropped.
+pub(in crate::kql) open spec fn covers_applied_projected(q: Asked, t: Tabled, s: Stage) -> bool {
+    s.is matches Does::Apply(x, stages, _) && stages@.len() > 0 && (stages@.last().is matches Does::Project(
+        of,
+    ) && {
+        let adds = adds_of(stages@);
+        let e = Stage { is: Does::Extend(of), at: stages@.last().at };
+        let u = expanded(q, t, s);
+        &&& covers_pipeline(q, t, s, x, adds.push(e))
+        &&& covers_expand(q, t, x) || covers_computed(q, t, x)
+        &&& covers_adds(q, u, adds)
+        &&& covers_extend(q, after_stages(q, u, adds, adds.len()), of@)
+        &&& plain_names(t, x, adds, of@)
+        &&& holds_no(t, x, dropped(t, x, adds, of@))
+        &&& given_in_place(t, x, adds, of@)
+        &&& adds_apart(t, adds)
+    })
+}
+
+/// What is covered meets what the theorem of the rows asks.
+pub(in crate::kql) proof fn lemma_projected_premises(q: Asked, t: Tabled, s: Stage)
+    requires
+        covers_applied_projected(q, t, s),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && (stages@.last().is matches Does::Project(of)
+            && projects(
+            q,
+            t,
+            s,
+            x,
+            adds_of(stages@),
+            of@,
+            stages@.last(),
+            Stage { is: Does::Extend(of), at: stages@.last().at },
+        )),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let p = stages@.last();
+        let adds = adds_of(stages@);
+        assert(stages@ =~= adds.push(p));
+        if let Does::Project(of) = p.is {
+            let e = Stage { is: Does::Extend(of), at: p.at };
+            let u = expanded(q, t, s);
+            assert(fits(q, t, s, adds.push(e)));
+            assert(adds_new(adds)) by {
+                assert forall|k: int| 0 <= k < adds.len() implies match (#[trigger] adds[k]).is {
+                    Does::Where(Some(_)) => true,
+                    Does::Extend(items) => all_new(items@),
+                    _ => false,
+                } by {
+                    assert(covers_added(q, after_stages(q, u, adds, k as nat), adds[k]));
+                }
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ the names of the items
