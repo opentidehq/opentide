@@ -2333,7 +2333,8 @@ pub(super) fn tallied(me: &mut Lowering, of: &Stage, tstats: &Tstats) -> Option<
         assert(sources@[0]@ == source_of(*tstats));
         assert(sources@.map_values(|n: String| n@) =~= seq![source_of(*tstats)]);
     }
-    if !are_keys(names, &table) || !are_asks(&asks, names, &table, false) || !has_each(&asks) {
+    if !are_keys(names, &table, false) || !are_asks(&asks, names, &table, false) || !has_each(&asks)
+    {
         return None;
     }
     let fill = filling_of(of);

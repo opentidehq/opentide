@@ -1031,6 +1031,7 @@ proof fn lemma_groups_of(
     requires
         groups_said(was, from, me, mid, counts),
         texts_of(counts.by->0@) == by,
+        !super::counted_said::has_clock(cols_of(from), by),
         all_asked(counts.items@) == all,
         super::counted_turns::turns_known(from.order, all),
         cut_free(me, was),
@@ -1105,6 +1106,9 @@ proof fn lemma_top_may(
     let all = seq![counts_all(asks, text)];
     assert(super::counted_turns::turns_known(from.order, all)) by {
         reveal(counts_all);
+    }
+    assert(!super::counted_said::has_clock(cols, asks.by + asks.fields)) by {
+        reveal(told_top);
     }
     lemma_groups_of(was, me, from, mid, counts, asks.by + asks.fields, all, may);
     lemma_top_flow(me, cols, mid, to, of, first, words, text, keys, may);

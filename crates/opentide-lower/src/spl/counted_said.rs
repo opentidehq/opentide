@@ -102,16 +102,30 @@ pub(in crate::spl) open spec fn is_said(cols: Layout, a: Asked) -> bool {
     is_told(cols, a) || is_turned(a) || is_listed(cols, a)
 }
 
-/// Whether the keys and the aggregates of a table are such that it is proved: no key is a time,
-/// and without keys one aggregate counts.
-pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
+/// Whether the keys and the aggregates of a table are such that it is proved: without keys one
+/// aggregate counts.
+pub(in crate::spl) open spec fn keyed_groups(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+) -> bool {
     &&& keys_said(by)
     &&& names_of(asks).no_duplicates()
     &&& forall|j: int|
         0 <= j < asks.len() ==> is_said(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
-    &&& forall|i: int| 0 <= i < by.len() ==> !(known_of(cols, #[trigger] by[i]).kind is Time)
     &&& by.len() == 0 ==> exists|j: int|
         0 <= j < asks.len() && counts_always((#[trigger] asks[j]).function)
+}
+
+/// Whether one of the keys is a time.
+pub(in crate::spl) open spec fn has_clock(cols: Layout, by: Seq<Text>) -> bool {
+    exists|i: int| 0 <= i < by.len() && known_of(cols, #[trigger] by[i]).kind is Time
+}
+
+/// Whether they are so and no key is a time.
+pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
+    &&& keyed_groups(cols, by, asks)
+    &&& forall|i: int| 0 <= i < by.len() ==> !(known_of(cols, #[trigger] by[i]).kind is Time)
 }
 
 /// Whether the aggregates are proved beside these keys, each under a name of its own.
@@ -143,6 +157,15 @@ pub(in crate::spl) open spec fn key_column(was: Column) -> Column {
         },
         list: false,
         evaluated: was.evaluated,
+    }
+}
+
+/// What is known of a key's column where a time stays one.
+pub(in crate::spl) open spec fn clock_column(was: Column) -> Column {
+    if was.kind is Time {
+        Column { kind: Kind::Time, list: false, evaluated: was.evaluated }
+    } else {
+        key_column(was)
     }
 }
 
@@ -180,6 +203,26 @@ pub(in crate::spl) open spec fn grouped_cols(
     &&& after.known.dom() == by.to_set().union(names_of(asks).to_set())
     &&& forall|i: int|
         0 <= i < by.len() ==> after.known[#[trigger] by[i]] == key_column(known_of(cols, by[i]))
+    &&& forall|j: int|
+        0 <= j < asks.len() ==> after.known[(#[trigger] asks[j]).name] == ask_column(cols, asks[j])
+}
+
+/// What is known of the columns after where a key that is a time stays one.
+pub(in crate::spl) open spec fn clocked_cols(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    after: Layout,
+) -> bool {
+    &&& after.closed && !after.arrival && after.elements == cols.elements
+    &&& after.clock == if after.known.contains_key("_time"@) {
+        Clock::Column
+    } else {
+        Clock::Gone
+    }
+    &&& after.known.dom() == by.to_set().union(names_of(asks).to_set())
+    &&& forall|i: int|
+        0 <= i < by.len() ==> after.known[#[trigger] by[i]] == clock_column(known_of(cols, by[i]))
     &&& forall|j: int|
         0 <= j < asks.len() ==> after.known[(#[trigger] asks[j]).name] == ask_column(cols, asks[j])
 }
@@ -836,7 +879,7 @@ pub(in crate::spl) proof fn lemma_group_cells(
     most: spec_fn(int) -> nat,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         is_texts(by.len())(k),
         said.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> well(cols, asks[j], #[trigger] said[j], most(j)),
@@ -946,7 +989,7 @@ pub(in crate::spl) proof fn lemma_out_row(
     most: spec_fn(int) -> nat,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         is_out(row, by, asks, k, said),
@@ -1000,7 +1043,7 @@ pub(in crate::spl) proof fn lemma_known_cell(
     most: spec_fn(int) -> nat,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         is_out(row, by, asks, k, said),
         said.len() == asks.len(),

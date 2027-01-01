@@ -17,7 +17,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
-use super::counted_said::{ask_column, grouped_cols, key_column};
+use super::counted_said::{ask_column, clock_column, clocked_cols};
 #[cfg(verus_keep_ghost)]
 use super::extracted::rex_reads;
 #[cfg(verus_keep_ghost)]
@@ -73,7 +73,7 @@ pub(in crate::spl) open spec fn stats_layout(
         by.to_set().union(names_of(asks).to_set()),
         |n: Text|
             if by.contains(n) {
-                key_column(known_of(cols, n))
+                clock_column(known_of(cols, n))
             } else {
                 let j = choose|j: int| 0 <= j < asks.len() && (#[trigger] asks[j]).name == n;
                 ask_column(cols, asks[j])
@@ -180,6 +180,10 @@ pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || kind >= 2,
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
+        Does::Counts(counts) => forall|j: int|
+            0 <= j < all_asked(counts.items@).len() && super::counted_turns::by_order(
+                (#[trigger] all_asked(counts.items@)[j]).function,
+            ) ==> kind >= 1,
         _ => true,
     }
 }
@@ -229,7 +233,7 @@ pub(in crate::spl) proof fn lemma_stats_layout(
     after: Layout,
 )
     requires
-        grouped_cols(cols, by, asks, after),
+        clocked_cols(cols, by, asks, after),
     ensures
         after == stats_layout(cols, by, asks),
 {
@@ -238,7 +242,7 @@ pub(in crate::spl) proof fn lemma_stats_layout(
         == said.known[n] by {
         if by.contains(n) {
             let i = choose|i: int| 0 <= i < by.len() && by[i] == n;
-            assert(after.known[by[i]] == key_column(known_of(cols, by[i])));
+            assert(after.known[by[i]] == clock_column(known_of(cols, by[i])));
         } else {
             assert(names_of(asks).contains(n));
             let k = choose|k: int| 0 <= k < names_of(asks).len() && names_of(asks)[k] == n;

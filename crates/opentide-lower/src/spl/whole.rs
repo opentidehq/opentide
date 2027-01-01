@@ -140,11 +140,15 @@ pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage)
     of.does matches Does::Search(Some(search)) ==> first_ready(g, whole, search)
 }
 
-/// Whether the rows that each stage may give are within what the next is proved for.
+/// Whether the rows that each stage may give are within what the next is proved for, in the
+/// columns that the search says ([`cols_at`]).
 pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
     let s = asks_of(g, whole);
     forall|n: nat, f: Flow| #[trigger]
-        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) ==> {
+        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) && f.cols == cols_at(
+            of,
+            n,
+        ) ==> {
             &&& forall|i: int|
                 0 <= i < f.rows.len() ==> in_reach(
                     s,
@@ -396,6 +400,7 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
 
 /// After one stage more.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_next(
     was: Lowering,
     of: Pipeline,
@@ -418,6 +423,10 @@ proof fn lemma_next(
     ensures
         walked(was, of, n + 1, me, to),
 {
+    hide(runs_at);
+    hide(super::staged::runs_for);
+    hide(super::staged::told_stage);
+    hide(super::laid::order_next);
     reveal(walked);
     let whole = was.whole();
     let stage = of.stages@[n as int];
@@ -454,6 +463,7 @@ proof fn lemma_next(
                         )
                 } by {
                     assert(ready(g, whole, of));
+                    assert(f.cols == cols_at(of, n));
                     assert(run(asks_of(g, whole), of, n, f));
                 }
             }
