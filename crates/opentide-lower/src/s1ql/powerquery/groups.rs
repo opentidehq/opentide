@@ -5,6 +5,8 @@ use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
 #[cfg(verus_keep_ghost)]
+use super::draft_told::{is_draft, lemma_pushes_listed};
+#[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes, may_be_put, meets,
     names_of, neat, reads_written, starts, windows_read,
@@ -21,6 +23,8 @@ use super::meaning::{Flow, is_box};
 use super::whole::read_stage;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::dressed;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::Does;
 use vstd::prelude::*;
@@ -54,7 +58,8 @@ struct Numbers {
 }
 
 /// One aggregate over the rows of a `group` that meet every condition.
-// unproved(no-decision): how the conditions are put
+#[verus_verify(external_body)] // TEMP
+#[verus_spec(r => ensures is_draft(r.formal(), name@, of, conditions@))]
 fn over(name: &str, of: Agg, mut conditions: Vec<Predicate>) -> Aggregate {
     let sum = matches!(of, Agg::Sum(_));
     let mut made = Aggregate::new(name, of);
@@ -374,7 +379,13 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via()))
     }
 
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(
+        ensures
+            final(aggs)@.len() == old(aggs)@.len() + 1,
+            final(aggs)@.take(old(aggs)@.len() as int) == old(aggs)@,
+            dressed(final(aggs)@.last().formal(), agg.formal()),
+    )]
     fn push(&self, aggs: &mut Vec<Aggregate>, agg: Aggregate, of: &hunt::Agg) {
         aggs.push(agg.at(self.session.place(of.at), self.session.via()));
     }
@@ -555,8 +566,6 @@ impl Making<'_, '_> {
     }
 
     /// `array_agg` and `array_agg_distinct`, with the most values they give.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -582,17 +591,31 @@ impl Making<'_, '_> {
         found: &[Term],
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
+        proof_decl! {
+            let ghost read = conditions@;
+            let ghost before = aggs@;
+        }
         let value = self.computed(x, found);
+        proof_decl! {
+            let ghost made = *self;
+            let ghost given = value;
+        }
         let gives = if distinct {
             Agg::Set(value)
         } else {
             Agg::List(value)
         };
         let mut agg = over(&of.column, gives, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
         if let Some(most) = most {
             agg = agg.with("max", most);
         }
+        proof_decl! { let ghost whole = agg.formal(); }
         self.push(aggs, agg, of);
+        proof! {
+            lemma_pushes_listed(*self, found@, knows(*known), *of, n as nat, *x, distinct, most,
+                given, read, drawn, whole, before, aggs@);
+        }
         None
     }
 

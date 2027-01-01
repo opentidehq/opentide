@@ -5,6 +5,8 @@
 #[cfg(verus_keep_ghost)]
 mod agg_picked_told;
 #[cfg(verus_keep_ghost)]
+mod draft_told;
+#[cfg(verus_keep_ghost)]
 mod agg_told;
 #[cfg(verus_keep_ghost)]
 mod capture_told;
