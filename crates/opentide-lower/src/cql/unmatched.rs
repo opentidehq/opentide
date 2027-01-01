@@ -67,10 +67,28 @@ pub open spec fn mark() -> Record {
 /// Whether a plan marks one of the rows of the reference `file` whose `column`
 /// the test `cond` takes for the value passed in as `name`.
 pub open spec fn marks(w: World, p: means::Plan, cond: Predicate, file: Text) -> bool {
+    picks(w, p, cond, file, mark())
+}
+
+/// Whether these columns are what gives the row `found`: the mark, or nothing.
+pub open spec fn sets_for(set: Seq<(Text, means::Term)>, found: Record) -> bool {
+    if found == mark() {
+        set.len() == 1 && set[0].0 == "$hit"@ && set[0].1 == means::Term::Const(Value::Bool(true))
+    } else {
+        found == Seq::<(Text, Value)>::empty() && set.len() == 0
+    }
+}
+
+/// The same of a plan that gives `found` for the row it takes.
+pub open spec fn picks(
+    w: World,
+    p: means::Plan,
+    cond: Predicate,
+    file: Text,
+    found: Record,
+) -> bool {
     p matches means::Plan::Map { input, set, keep, drop } && {
-        &&& set.len() == 1 && set[0].0 == "$hit"@ && set[0].1 == means::Term::Const(
-            Value::Bool(true),
-        )
+        &&& sets_for(set, found)
         &&& keep matches Some(names) && names.names.len() == 0 && names.like.len() == 0
         &&& drop.names.len() == 0 && drop.like.len() == 0
         &&& *input matches means::Plan::Keep { input, n, per, order, ties, past } && {
@@ -89,9 +107,9 @@ pub open spec fn marks(w: World, p: means::Plan, cond: Predicate, file: Text) ->
 
 /// What the plan gives where `v` is passed in: a mark where a row meets, and
 /// nothing else.
-pub open spec fn marked(w: World, file: Text, column: Text, v: Value) -> Table {
+pub open spec fn marked(w: World, file: Text, column: Text, v: Value, found: Record) -> Table {
     if has_meeting(rows_of(w, file), column, v) {
-        seq![Tuple { row: mark(), behind: Set::empty() }]
+        seq![Tuple { row: found, behind: Set::empty() }]
     } else {
         Seq::empty()
     }
@@ -149,7 +167,7 @@ proof fn lemma_rows_taken(
 
 /// What the apply's plan gives.
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-proof fn lemma_marked(
+pub proof fn lemma_marked(
     w: World,
     p: means::Plan,
     at: Scope,
@@ -158,10 +176,11 @@ proof fn lemma_marked(
     column: Text,
     file: Text,
     v: Value,
+    found: Record,
 )
     requires
         keys_alike(cond, name, column),
-        marks(w, p, cond, file),
+        picks(w, p, cond, file, found),
         at.params.contains_pair(name, v),
         one_string(v),
         forall|i: int|
@@ -169,7 +188,7 @@ proof fn lemma_marked(
                 cell_of(#[trigger] rows_of(w, file)[i], column),
             ),
     ensures
-        table(w, p, at) == Ok::<Table, Stop>(marked(w, file, column, v)),
+        table(w, p, at) == Ok::<Table, Stop>(marked(w, file, column, v, found)),
 {
     let keep = *p->Map_input;
     let filtered = *keep->Keep_input;
@@ -189,8 +208,8 @@ proof fn lemma_marked(
         1int
     });
 
-    let values = |row: Record| seq![Value::Bool(true)];
     let set = p->Map_set;
+    let values = |row: Record| Seq::new(set.len(), |k: int| Value::Bool(true));
     assert forall|here: Scope, k: int|
         within(here, at) && 0 <= k < set.len() implies #[trigger] gives(
         w,
@@ -203,8 +222,13 @@ proof fn lemma_marked(
     lemma_map_tells(w, p, at, values);
     let drop = p->Map_drop;
     let stays = p->Map_keep;
-    assert forall|t: Tuple| #[trigger] set_on(t.row, set, stays, drop, values(t.row)) == mark() by {
-        lemma_only_mark(t.row, set, stays, drop);
+    assert forall|t: Tuple| #[trigger] set_on(t.row, set, stays, drop, values(t.row)) == found by {
+        if found == mark() {
+            lemma_only_mark(t.row, set, stays, drop);
+            assert(values(t.row) =~= seq![Value::Bool(true)]);
+        } else {
+            lemma_nothing_set(t.row, set, stays, drop, values(t.row));
+        }
     }
     let made = table(w, p, at)->Ok_0;
     assert(made.len() == first.len());
@@ -218,7 +242,7 @@ proof fn lemma_marked(
         unbacked(all).lemma_filter_contains_rev(|t: Tuple| holds(t.row), one);
         assert(one.behind == Set::<Seq<char>>::empty());
     }
-    assert(made =~= marked(w, file, column, v));
+    assert(made =~= marked(w, file, column, v, found));
 }
 
 /// Some row is kept exactly when some row meets.
@@ -278,6 +302,35 @@ proof fn lemma_only_mark(
     let added = Seq::new(set.len(), |k: int| (set[k].0, seq![Value::Bool(true)][k]));
     assert(added.drop_last() =~= Seq::<(Text, Value)>::empty());
     assert(over(left, added) =~= mark());
+}
+
+/// A `map` that sets nothing and keeps nothing gives the empty row.
+proof fn lemma_nothing_set(
+    row: Record,
+    set: Seq<(Text, means::Term)>,
+    keep: Option<means::Naming>,
+    drop: means::Naming,
+    values: Seq<Value>,
+)
+    requires
+        set.len() == 0,
+        keep matches Some(names) && names.names.len() == 0 && names.like.len() == 0,
+        drop.names.len() == 0 && drop.like.len() == 0,
+    ensures
+        set_on(row, set, keep, drop, values) == Seq::<(Text, Value)>::empty(),
+{
+    let left = staying(row, keep, drop);
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
+    if left.len() > 0 {
+        let c = left[0];
+        assert(left.contains(c));
+    }
+    assert(left =~= Seq::<(Text, Value)>::empty());
+    reveal_with_fuel(opentide_semantics::value::over, 2);
+    let added = Seq::new(set.len(), |k: int| (set[k].0, values[k]));
+    assert(added =~= Seq::<(Text, Value)>::empty());
+    assert(over(left, added) =~= Seq::<(Text, Value)>::empty());
 }
 
 /// The place of a name is one of the record's.
@@ -508,7 +561,7 @@ pub proof fn lemma_unmatched(
     let plan = *apply->Apply_plan;
     let name = params[0].0;
     let values = |row: Record| seq![key(row)];
-    let inner = |given: Record| marked(w, file, column, given[0].1);
+    let inner = |given: Record| marked(w, file, column, given[0].1, mark());
     let place = at.part(0);
     assert forall|here: Scope, k: int|
         within(here, place) && good(here.row) && 0 <= k < params.len() implies #[trigger] gives(
@@ -529,7 +582,7 @@ pub proof fn lemma_unmatched(
     ) by {
         let v = key(row);
         lemma_one_passed(params, v);
-        lemma_marked(w, plan, here, cond, name, column, file, v);
+        lemma_marked(w, plan, here, cond, name, column, file, v, mark());
     }
     lemma_apply_known(w, apply, place, values, good, inner);
     lemma_unmet_rows(w, p, at, r);
@@ -569,7 +622,7 @@ pub proof fn lemma_unmatched(
 }
 
 /// What is passed in by one parameter is its value, under its name.
-proof fn lemma_one_passed(params: Seq<(Text, means::Term)>, v: Value)
+pub proof fn lemma_one_passed(params: Seq<(Text, means::Term)>, v: Value)
     requires
         params.len() == 1,
     ensures

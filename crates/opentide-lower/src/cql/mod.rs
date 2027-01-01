@@ -39,6 +39,7 @@ mod holding;
 mod join;
 mod json;
 mod keyed_test;
+mod matched;
 mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;

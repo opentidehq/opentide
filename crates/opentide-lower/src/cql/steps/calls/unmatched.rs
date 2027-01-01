@@ -60,7 +60,7 @@ use super::super::super::stages::read::joins::{
     defined_table, file_rows, join_not_means, looked_up, rows_tried,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::unmatched::{has_meeting, lemma_unmatched, marks};
+use super::super::super::unmatched::{has_meeting, lemma_unmatched, mark, marks, picks};
 #[cfg(verus_keep_ghost)]
 use super::super::super::unmatched_said::{lemma_cell, lemma_unmatched_stage, unmatched};
 #[cfg(verus_keep_ghost)]
@@ -101,6 +101,20 @@ verus! {
 /// The column that marks a row found.
 pub open spec fn hit() -> Text {
     "$hit"@
+}
+
+/// The row that marks a row found.
+pub(super) open spec fn mark_row() -> Record {
+    mark()
+}
+
+/// What the run for a row of the file gives of it.
+pub(super) open spec fn row_found(marked: bool) -> Record {
+    if marked {
+        mark()
+    } else {
+        Seq::empty()
+    }
 }
 
 /// What is known of a row before the lookup: that of the flow, and that it has no mark.
@@ -399,7 +413,7 @@ proof fn lemma_unmatched_flows(
 }
 
 /// A table that sits behind the filter sits behind the stage, in the wider shape.
-proof fn lemma_as_stage(
+pub(super) proof fn lemma_as_stage(
     g: Ground,
     s: Shape,
     t: Shape,
@@ -723,8 +737,18 @@ proof fn lemma_not_written(args: Seq<(Text, Arg)>, name: Text)
     }
 }
 
-/// The plan that marks a row of the reference `file` that the test takes.
-proof fn lemma_marks(
+/// Whether these are the columns that give the row `found`: the mark, or nothing.
+pub(super) open spec fn sets_said(set: Seq<(String, Term)>, found: Record) -> bool {
+    if found == mark() {
+        set.len() == 1 && set[0].0@ == hit() && forall|x: means::Term| #[trigger]
+            says_term(set[0].1.formal(), x) ==> x == means::Term::Const(Value::Bool(true))
+    } else {
+        found == Seq::<(Text, Value)>::empty() && set.len() == 0
+    }
+}
+
+/// The plan that gives `found` for a row of the reference `file` that the test takes.
+proof fn lemma_picks(
     w: World,
     p: means::Plan,
     j_ref: formal::Json,
@@ -740,6 +764,7 @@ proof fn lemma_marks(
     b_map: formal::Json,
     set: Seq<(String, Term)>,
     keep: Seq<String>,
+    found: Record,
 )
     requires
         says_plan(b_map, p),
@@ -770,13 +795,10 @@ proof fn lemma_marks(
             "map"@,
             seq![("input"@, j_keep), ("set"@, each_pair(set)), ("keep"@, each(keep))],
         ),
-        set.len() == 1,
-        set[0].0@ == hit(),
-        forall|x: means::Term| #[trigger]
-            says_term(set[0].1.formal(), x) ==> x == means::Term::Const(Value::Bool(true)),
+        sets_said(set, found),
         keep.len() == 0,
     ensures
-        marks(w, p, cond, file),
+        picks(w, p, cond, file, found),
 {
     lemma_projects(b_map, j_keep, set, keep, p);
     assert(keep.map_values(|n: String| n@) =~= Seq::<Text>::empty());
@@ -879,14 +901,22 @@ impl Lowerer<'_> {
         node
     }
 
-    /// The plan that marks one of the rows of the file that the test takes.
+    /// The plan that takes one of the rows of the file that the test takes, and marks it
+    /// where it is asked to.
     #[verus_spec(r =>
         ensures
             forall|w: World, p: means::Plan| #[trigger]
-                says_plan(r.formal(), p) ==> #[trigger] marks(w, p, test, file@),
+                says_plan(r.formal(), p) ==> #[trigger] picks(w, p, test, file@, row_found(marked)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn marked_rows(&self, file: &str, column: &str, test: Predicate, at: ByteSpan) -> Plan {
+    pub(super) fn one_row_of(
+        &self,
+        file: &str,
+        column: &str,
+        test: Predicate,
+        marked: bool,
+        at: ByteSpan,
+    ) -> Plan {
         proof_decl! { let ghost cond = test; }
         let held: Vec<String> = vec![column.to_owned()];
         proof_decl! { let ghost held_columns = held@; }
@@ -917,10 +947,12 @@ impl Lowerer<'_> {
         let first = placed::plan(&self.s, first, at);
         proof_decl! { let ghost j_keep = first.formal(); }
 
-        let made = Term::constant(Constant::Bool(true));
-        let yes = placed::term(&self.s, made, at);
-        proof_decl! { let ghost yes_term = yes; }
-        let set: Vec<(String, Term)> = vec![("$hit".to_owned(), yes)];
+        let mut set: Vec<(String, Term)> = Vec::new();
+        if marked {
+            let made = Term::constant(Constant::Bool(true));
+            let yes = placed::term(&self.s, made, at);
+            set.push(("$hit".to_owned(), yes));
+        }
         proof_decl! { let ghost set_said = set@; }
         let none: Vec<String> = Vec::new();
         proof_decl! { let ghost none_said = none@; }
@@ -928,13 +960,17 @@ impl Lowerer<'_> {
         proof_decl! { let ghost b_map = mark.formal(); }
         let mark = placed::plan(&self.s, mark, at);
         proof! {
-            assert(set_said[0].0@ == hit() && set_said[0].1 == yes_term);
-            assert forall|x: means::Term| #[trigger] says_term(yes_term.formal(), x) implies x
-                == means::Term::Const(Value::Bool(true)) by {}
+            assert(sets_said(set_said, row_found(marked))) by {
+                if marked {
+                    assert(mark_row()[0].0 == hit());
+                } else {
+                    assert(row_found(marked).len() != mark_row().len());
+                }
+            }
             assert forall|w: World, p: means::Plan| #[trigger]
-                says_plan(mark.formal(), p) implies #[trigger] marks(w, p, cond, file@) by {
+                says_plan(mark.formal(), p) implies #[trigger] picks(w, p, cond, file@, row_found(marked)) by {
                 assert(says_plan(b_map, p));
-                lemma_marks(w, p, j_ref, b_ref, held_columns, file@, cond, j_filter, b_filter, j_keep, b_keep, no_keys, b_map, set_said, none_said);
+                lemma_picks(w, p, j_ref, b_ref, held_columns, file@, cond, j_filter, b_filter, j_keep, b_keep, no_keys, b_map, set_said, none_said, row_found(marked));
             }
         }
         mark
@@ -991,7 +1027,7 @@ impl Lowerer<'_> {
                 let q = *p->Filter_input;
                 assert(says_plan(j_apply, q));
                 assert(says_plan(b_apply, q));
-                lemma_applies(b_apply, from, params_said, marked, q);
+                lemma_applies(b_apply, from, params_said, marked, true, q);
             }
         }
         kept
@@ -1079,7 +1115,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost key_term = key; }
         let test = self.exact_key("key0", column_name, at);
         proof_decl! { let ghost cond = test; }
-        let mark = self.marked_rows(file, column_name, test, at);
+        let mark = self.one_row_of(file, column_name, test, true, at);
         proof_decl! { let ghost marked = mark.formal(); }
         let not = self.no_hit(call.at, written);
         proof_decl! { let ghost none_found = not; }
@@ -1122,7 +1158,8 @@ impl Lowerer<'_> {
                 let q = *p->Filter_input;
                 let plan = *q->Apply_plan;
                 assert(says_plan(marked, plan));
-                assert(marks(w, plan, cond, file_));
+                assert(picks(w, plan, cond, file_, row_found(true)));
+                assert(row_found(true) == super::super::super::unmatched::mark());
             }
             lemma_lookup(last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, key_term, "key0"@);
             flow.said@ = behind(was, stage);
@@ -1146,12 +1183,22 @@ impl Lowerer<'_> {
 
 verus! {
 
+/// The kind of an `apply`: with `optional`, a row without any stays.
+pub(super) open spec fn kind_of(optional: bool) -> crate::words::JoinKind {
+    if optional {
+        crate::words::JoinKind::Left
+    } else {
+        crate::words::JoinKind::Inner
+    }
+}
+
 /// The node of the `apply` over the input.
-proof fn lemma_applies(
+pub(super) proof fn lemma_applies(
     b: formal::Json,
     input: formal::Json,
     params: Seq<(String, Term)>,
     plan: formal::Json,
+    optional: bool,
     p: means::Plan,
 )
     requires
@@ -1164,7 +1211,7 @@ proof fn lemma_applies(
                 ("input"@, input),
                 ("params"@, each_pair(params)),
                 ("plan"@, plan),
-                ("kind"@, crate::words::JoinKind::Left.formal()),
+                ("kind"@, kind_of(optional).formal()),
             ],
         ),
     ensures
@@ -1172,7 +1219,7 @@ proof fn lemma_applies(
             && says_plan(input, *read) && said.len() == 1 && said[0].0 == params[0].0@ && says_term(
             params[0].1.formal(),
             said[0].1,
-        ) && says_plan(plan, *inner) && left && max is None,
+        ) && says_plan(plan, *inner) && left == optional && max is None,
 {
     reveal_strlit("node");
     reveal_strlit("input");
@@ -1184,7 +1231,7 @@ proof fn lemma_applies(
         ("input"@, input),
         ("params"@, each_pair(params)),
         ("plan"@, plan),
-        ("kind"@, crate::words::JoinKind::Left.formal()),
+        ("kind"@, kind_of(optional).formal()),
     ];
     lemma_node(b, "apply"@, of);
     assert(of[0].0 == "input"@ && of[1].0 == "params"@ && of[2].0 == "plan"@ && of[3].0 == "kind"@);
