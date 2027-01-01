@@ -95,7 +95,7 @@ pub(super) fn too_tall(at: ByteSpan) -> Plan {
 }
 
 /// Whether a plan nests past what a module may.
-// unproved(pending #5246): it claims nothing
+// unproved(pending #5246): it claims nothing; `height` walks the draft by iterators.
 #[verus_verify(external_body)]
 pub(super) fn is_tall(plan: &Plan) -> bool {
     height(plan.draft()) > TALL
@@ -366,7 +366,7 @@ fn reads_one(set: &[(String, Term)], name: &str, term: &Term) -> bool {
 }
 
 /// Whether a term reads a column of this name.
-// unproved(pending #5246)
+// unproved(pending #5246): it walks the draft by iterators.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
