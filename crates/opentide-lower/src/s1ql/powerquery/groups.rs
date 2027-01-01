@@ -1,11 +1,12 @@
 //! `group` and `top`, and the aggregates they take.
 
-use std::cmp::Ordering;
+use std::cmp::Ordering as Stands;
 
 use opentide_mir::{Kind as Is, Value as Number, read_number, stand};
 use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
+#[cfg(verus_keep_ghost)]
 use super::super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::written_number;
@@ -159,8 +160,8 @@ fn over(name: &str, of: Agg, conditions: Vec<Predicate>) -> Aggregate {
 )]
 fn percentage(digits: &str) -> Option<Json> {
     let p = read_number(digits)?;
-    let below = matches!(stand(&p, &Number::Int(0)), Ordering::Less);
-    let above = matches!(stand(&p, &Number::Int(100)), Ordering::Greater);
+    let below = matches!(stand(&p, &Number::Int(0)), Stands::Less);
+    let above = matches!(stand(&p, &Number::Int(100)), Stands::Greater);
     match p {
         Number::Int(n) if !below && !above => Some(int(n)),
         Number::Real(bits) if !below && !above => Some(Json {
@@ -1152,7 +1153,7 @@ impl Making<'_, '_> {
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    #[verifier::spinoff_prover]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             agg_read(*of),
