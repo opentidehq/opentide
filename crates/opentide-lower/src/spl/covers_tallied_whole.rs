@@ -192,6 +192,10 @@ proof fn lemma_counted_ready(g: Ground, whole: Whole, of: Pipeline)
     hide(super::tallied::tally_ready);
     lemma_counted_later(g, whole, of);
     if let Does::Tstats(tstats) = of.stages@[0].does {
+        // No option says a span, so the search is a tally.
+        assert(!super::tallied::told_spans(of.stages@[0], tstats)) by {
+            reveal(super::tallied::told_spans);
+        }
         check_bare(of.stages@[0], tstats);
         check_ready(g, whole, of.stages@[0], tstats);
     }
