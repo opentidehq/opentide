@@ -33,10 +33,6 @@ use super::{call_in, counts_rows, differs, gathers, rows_cols, stats_row_ok};
 use crate::told::groups::each::{is_end, is_past, is_ranked, is_told, pair_in, pairs_of};
 use crate::told::there;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether an aggregate takes the value of one row: one that is [`named`] or [`stamped`].
@@ -163,7 +159,7 @@ proof fn lemma_end_key(b: Value, last: bool)
 {
     let all = listed(b).map_values(|x: Value| as_sorted(x));
     assert(all =~= listed(b)) by {
-        assert forall|i: int| 0 <= i < all.len() implies all[i] == listed(b)[i] by {
+        assert forall|i: int| 0 <= i < all.len() implies #[trigger] all[i] == listed(b)[i] by {
             assert(listed(b).contains(listed(b)[i]));
         }
     }

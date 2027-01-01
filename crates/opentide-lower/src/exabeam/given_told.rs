@@ -27,10 +27,6 @@ use crate::told::rows::{lemma_filter_within, within};
 use crate::told::{kept, lemma_each, true_when};
 use crate::words::BoxRows;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A written reference to a plan is read as one.

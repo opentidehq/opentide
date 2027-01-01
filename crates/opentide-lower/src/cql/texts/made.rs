@@ -63,12 +63,6 @@ use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::{run, strings};
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What the functions of the module give

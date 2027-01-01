@@ -63,10 +63,6 @@ use opentide_semantics::env::as_map;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Method, OfOne, Over};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What is proved -------------------------------------------------------------------

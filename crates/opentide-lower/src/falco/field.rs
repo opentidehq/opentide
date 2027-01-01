@@ -45,12 +45,6 @@ use crate::made::{plainly, says_term};
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, value_in, worth};
 use crate::words::{Depends, Repeats};
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The type of a value, as libsinsp declares it.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]

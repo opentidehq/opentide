@@ -36,10 +36,6 @@ use crate::told::worth;
 use crate::told::{gives as term_gives, lemma_each};
 use opentide_esql::reading::{Expr, Field};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A plan that gives still gives where the session has more plans in front of those it
@@ -868,7 +864,7 @@ pub(super) proof fn lemma_found(
             fields,
             flags,
             k,
-            table(v, p_in, at2),
+            #[trigger] table(v, p_in, at2),
         );
     match table(v, p_in, at2) {
         Err(_) => {
@@ -974,10 +970,10 @@ proof fn lemma_field_worth(
         assert(singles_hold(asked(h.t, c_k, rows[j].row)));
         lemma_worth_row(l, r, term, made1, h, w, here, c_k, name, e, flag, rows[j].row);
     }
-    assert forall|j: int| 0 <= j < rows.len() implies (flag ==> !(value(
+    assert forall|j: int| 0 <= j < rows.len() && flag implies !(value(
         asked(h.t, c_k, #[trigger] rows[j].row),
         e,
-    ) is List)) by {
+    ) is List) by {
         let here = at.part(9).on(j as nat, rows[j].row).part(0);
         assert(singles_hold(asked(h.t, c_k, rows[j].row)));
         lemma_worth_row(l, r, term, made1, h, w, here, c_k, name, e, flag, rows[j].row);
@@ -1366,7 +1362,7 @@ pub(super) proof fn lemma_take_push(f: Seq<bool>, flags: Seq<bool>, flag: bool, 
         f[i as int] == flag,
 {
     assert(f.take(i as int) =~= flags) by {
-        assert forall|j: int| 0 <= j < i implies f.take(i as int)[j] == flags[j] by {
+        assert forall|j: int| 0 <= j < i implies f.take(i as int)[j] == #[trigger] flags[j] by {
             assert(f.take((i + 1) as int)[j] == flags.push(flag)[j]);
         }
     }
@@ -1410,7 +1406,7 @@ pub(super) proof fn lemma_eval_step(
         mid.env == before.env,
         proved(fields[i as int].value) ==> gives_expr(before, r, fields[i as int].value, plain()),
         // its name, the column, the map that sets it
-        forall|t: Told| t.text == start.text@ ==> named_by(t, fields[i as int]) == name,
+        forall|t: Told| t.text == start.text@ ==> #[trigger] named_by(t, fields[i as int]) == name,
         own@ == doubled(name),
         r.term == term,
         made.stored@ == doubled(name),

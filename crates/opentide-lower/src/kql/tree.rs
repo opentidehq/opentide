@@ -221,7 +221,7 @@ impl Reach {
                         reveal_with_fuel(found_but, 2);
                         assert(!same || over.ensures((&one.stands,), true));
                         assert forall|r: Stands| found_but(one.before, name@, over, r)
-                            implies found_but(*self, name@, over, r) by {
+                            implies #[trigger] found_but(*self, name@, over, r) by {
                             assert(found_but(*at, name@, over, r));
                         }
                     }
@@ -799,14 +799,14 @@ pub(super) open spec fn found_but<F: Fn(&Stands) -> bool>(
 /// Passing over none is not passing over.
 proof fn lemma_found_by_no_one(at: &Reach, name: Seq<char>)
     ensures
-        forall|r: Stands| found_but(*at, name, no_one, r) ==> found(*at, name, r),
+        forall|r: Stands| found_but(*at, name, no_one, r) ==> #[trigger] found(*at, name, r),
     decreases *at,
 {
     match &at.0 {
         Some(one) => {
             lemma_found_by_no_one(&one.before, name);
             assert(forall|b: bool| no_one.ensures((&one.stands,), b) ==> b == false);
-            assert forall|r: Stands| found_but(*at, name, no_one, r) implies found(
+            assert forall|r: Stands| found_but(*at, name, no_one, r) implies #[trigger] found(
                 *at,
                 name,
                 r,

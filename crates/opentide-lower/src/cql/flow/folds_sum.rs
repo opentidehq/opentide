@@ -932,7 +932,9 @@ pub(in crate::cql) proof fn lemma_sum_said(
         lemma_present_cast(meant);
         let theirs = through(turn, base);
         assert(theirs =~= meant.map_values(|x: Value| real_of(x))) by {
-            assert forall|j: int| 0 <= j < theirs.len() implies theirs[j] == real_of(meant[j]) by {
+            assert forall|j: int| 0 <= j < theirs.len() implies #[trigger] theirs[j] == real_of(
+                meant[j],
+            ) by {
                 assert(0 <= turn[j] < base.len());
                 assert(base[turn[j]] == real_of(other[turn[j]]));
             }

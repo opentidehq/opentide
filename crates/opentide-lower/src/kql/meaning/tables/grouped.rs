@@ -1266,7 +1266,9 @@ pub(in crate::kql) open spec fn keys_at(
 /// Whether two rows' keys are one: "keys keep a null as a value of its own".
 pub(in crate::kql) open spec fn same_keys(a: Seq<Fate<Value>>, b: Seq<Fate<Value>>) -> bool {
     a.len() == b.len() && forall|j: int|
-        0 <= j < a.len() ==> key(#[trigger] a[j]->Ok_0) == key(b[j]->Ok_0)
+        #![trigger a[j]]
+        #![trigger b[j]]
+        0 <= j < a.len() ==> key(a[j]->Ok_0) == key(b[j]->Ok_0)
 }
 
 /// Whether some group has this row.

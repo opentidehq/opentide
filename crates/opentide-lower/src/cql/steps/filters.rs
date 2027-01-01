@@ -263,7 +263,7 @@ impl Lowerer<'_> {
             proof_decl! { let ghost i = it.index@ as int; }
             proof! {
                 assert(all[i].0@ == one[i].0);
-                let k = choose|k: int| 0 <= k < of.len() && of[k].0 == (#[trigger] one[i]).0;
+                let k = choose|k: int| 0 <= k < of.len() && (#[trigger] of[k]).0 == (#[trigger] one[i]).0;
                 assert(can_set(layout, of[k].0));
             }
             let (old, _) = self.field(&name, cols, at);

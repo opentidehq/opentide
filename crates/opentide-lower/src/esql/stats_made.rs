@@ -116,14 +116,9 @@ use opentide_semantics::test::{compare, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::two_to;
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 /// Whether a lowering is that of the rows that the aggregates of another read.
 pub(super) open spec fn of_rows(beside: Lower<'_>, rows: Lower<'_>) -> bool {

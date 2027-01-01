@@ -40,7 +40,7 @@ use crate::form::Value as _;
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 /// Whether every field has a name, in a query of this text.
 pub(super) open spec fn all_named(text: Seq<char>, of: Stats) -> bool {

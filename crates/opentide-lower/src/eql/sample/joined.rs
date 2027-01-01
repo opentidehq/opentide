@@ -450,14 +450,14 @@ proof fn lemma_rows_read(
                 asks,
             )[n],
         forall|n: int|
-            0 <= n < q.terms@.len() && says_of(work.log_of(w), q)[n].len() > 0 ==> s.list is Each
-                && s.missing == if optional {
+            0 <= n < q.terms@.len() && (#[trigger] says_of(work.log_of(w), q)[n]).len() > 0
+                ==> s.list is Each && s.missing == if optional {
                 MissingKey::Same
             } else {
                 MissingKey::Drop
             },
         forall|n: int|
-            0 <= n < q.terms@.len() && says_of(work.log_of(w), q)[n].len() == 0 ==> (
+            0 <= n < q.terms@.len() && (#[trigger] says_of(work.log_of(w), q)[n]).len() == 0 ==> (
             s.missing is Same || s.missing is Drop),
     ensures
         is_read(work.log_of(w), q, s, rd, holds_of(work.log_of(w), w, asks)),
@@ -478,7 +478,7 @@ proof fn lemma_rows_read(
         s.list,
         values_of(rd.keys[n], log.events[i].row),
         k,
-    )) == (is_of_step(log, q.by@, terms, n, log.events[i].row) && has_key(
+    )) == (is_of_step(log, q.by@, terms, n, log.events[i].row) && #[trigger] has_key(
         log,
         keys_at(q.by@, terms[n]),
         log.events[i].row,
@@ -607,8 +607,16 @@ pub(in crate::eql) proof fn lemma_sample_run(
     let bys = Seq::new(n_steps, |n: int| keys[n].terms@);
     let tables = tables_of(log, w, asks);
     let says_keys = says_of(log, q);
-    assert forall|n: int| 0 <= n < n_steps implies has_table(w, inputs_j[n], tables[n])
-        && are_worth(w, bys[n], says_keys[n]) by {}
+    assert forall|n: int|
+        #![trigger inputs_j[n]]
+        #![trigger tables[n]]
+        #![trigger bys[n]]
+        #![trigger says_keys[n]]
+        0 <= n < n_steps implies has_table(w, inputs_j[n], tables[n]) && are_worth(
+        w,
+        bys[n],
+        says_keys[n],
+    ) by {}
     assert(mj matches Some(c) ==> exists|k: MissingKey|
         (k is Same || k is Drop) && c == #[trigger] k.formal()) by {
         if let Some(c) = missing {
@@ -638,8 +646,9 @@ pub(in crate::eql) proof fn lemma_sample_run(
     } else {
         MissingKey::Drop
     };
-    assert forall|n: int| 0 <= n < n_steps && says_keys[n].len() > 0 implies s.list is Each
-        && s.missing == lists by {
+    assert forall|n: int|
+        0 <= n < n_steps && (#[trigger] says_keys[n]).len() > 0 implies s.list is Each && s.missing
+        == lists by {
         assert(keys[n].terms@.len() > 0);
         let c = missing->Some_0;
         assert(c.formal() == lists.formal());

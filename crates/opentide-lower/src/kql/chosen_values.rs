@@ -34,11 +34,6 @@ use crate::told::outcomes::{
     told_value, worth_any,
 };
 
-/// Names, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ what is asked of a value

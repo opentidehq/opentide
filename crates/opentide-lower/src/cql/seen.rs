@@ -119,7 +119,9 @@ pub open spec fn seen(query: Text, cols: Layout, q: Asked, w: World, s: Scope) -
 /// Where a condition or a value stands: the text of the query, and what the pipeline
 /// has made of the columns.
 pub ghost struct Place {
+    /// The text of the query.
     pub query: Text,
+    /// What the pipeline has made of the columns up to this place.
     pub cols: Layout,
 }
 

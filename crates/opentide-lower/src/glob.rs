@@ -3,6 +3,13 @@
 //! What is proved: the test this writes holds of a value when one of its texts is
 //! the pattern's, part by part, whatever characters the parts have. A pattern with
 //! `*` alone is [`crate::pattern`]'s.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};

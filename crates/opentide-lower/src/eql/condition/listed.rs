@@ -2783,9 +2783,8 @@ proof fn lemma_read_from(
     if literals is Some {
         let all = literals->0;
         assert(meant(all@) =~= listed_literals(values)) by {
-            assert forall|i: int| 0 <= i < values.len() implies meant(all@)[i] == listed_literals(
-                values,
-            )[i] by {
+            assert forall|i: int| 0 <= i < values.len() implies meant(all@)[i]
+                == #[trigger] listed_literals(values)[i] by {
                 assert(listed_literals(values)[i] == all@[i].means());
             }
         }

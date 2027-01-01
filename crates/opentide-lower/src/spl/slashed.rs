@@ -36,12 +36,6 @@ use crate::told::{alike, gives, lemma_each, lemma_text_worth, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
 
-/// The names of keys and words, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// `replace` as it is read without options.

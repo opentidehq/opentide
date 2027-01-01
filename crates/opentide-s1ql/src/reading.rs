@@ -926,7 +926,7 @@ fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32, cx: &mut Cx) -> Optio
 }
 
 // unproved(library): it reads a `rowan` tree or the catalogue
-fn field_says(of: &ast::Field, at: ByteSpan, levels: u32, cx: &Cx) -> Says {
+fn field_says(of: &ast::Field, at: ByteSpan, levels: u32, cx: &mut Cx) -> Says {
     field_name(of).map_or(Says::Refused, |name| cx.name(name, at, levels))
 }
 

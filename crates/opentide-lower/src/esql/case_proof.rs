@@ -142,7 +142,7 @@ proof fn lemma_first_known_filter(types: Seq<Ty>, p: spec_fn(Ty) -> bool)
     if types.len() > 0 {
         let before = types.drop_last();
         lemma_first_known_filter(before, p);
-        reveal_with_fuel(Seq::<Ty>::filter, 2);
+        reveal_with_fuel(Seq::<_>::filter, 2);
         assert(types =~= before.push(types.last()));
         lemma_first_known_push(before, types.last());
         let kept = before.filter(p);
@@ -152,7 +152,7 @@ proof fn lemma_first_known_filter(types: Seq<Ty>, p: spec_fn(Ty) -> bool)
             assert(types.filter(p) =~= seq![types.last()]);
         }
     } else {
-        reveal_with_fuel(Seq::<Ty>::filter, 1);
+        reveal_with_fuel(Seq::<_>::filter, 1);
     }
 }
 
@@ -194,7 +194,7 @@ pub(super) proof fn lemma_case_type(cols: meaning::Columns, of: Expr, c: Call)
             },
     );
     assert(values =~= vals(cols, c.args@)) by {
-        assert forall|i: int| 0 <= i < n implies values[i] == vals(cols, c.args@)[i] by {
+        assert forall|i: int| 0 <= i < n implies #[trigger] values[i] == vals(cols, c.args@)[i] by {
             assert(types[i] == meaning::type_at(cols, of, i));
         }
     }
@@ -1181,8 +1181,8 @@ proof fn lemma_case_question(
     lemma_widened_len(cases, made, wide);
     lemma_case_chosen(args, made, last_made, r, of, q, w, at);
     if r.one {
-        assert forall|j: int| 0 <= j < thens.len() implies ((#[trigger] thens[j]).one ==> !(
-        meaning::value(q, args[2 * j + 1]) is List)) by {
+        assert forall|j: int| 0 <= j < thens.len() && (#[trigger] thens[j]).one implies !(
+        meaning::value(q, args[2 * j + 1]) is List) by {
             lemma_case_at(l, args, stands, cases, made, thens, wide, of, q, w, at, j);
         }
         lemma_not_list(q, of, args, thens, last, 0);

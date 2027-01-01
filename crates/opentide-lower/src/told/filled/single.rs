@@ -65,12 +65,6 @@ use crate::made::{lemma_json, plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a value may stand for another where a list is read: it is that value, or
@@ -311,7 +305,10 @@ proof fn lemma_list_call(
 {
     if f is ListConcat {
         assert(us.map_values(|v: Value| listed(v)) =~= vs.map_values(|v: Value| listed(v))) by {
-            assert forall|i: int| 0 <= i < us.len() implies listed(us[i]) == listed(vs[i]) by {
+            assert forall|i: int|
+                #![trigger us[i]]
+                #![trigger vs[i]]
+                0 <= i < us.len() implies listed(us[i]) == listed(vs[i]) by {
                 assert(reads_alike(gets, us[i], vs[i]));
             }
         }
