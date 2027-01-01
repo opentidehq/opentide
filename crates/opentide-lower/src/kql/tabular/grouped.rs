@@ -10,7 +10,7 @@ use super::asks::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Aggregate, Constant, Keys, Term};
+use crate::form::{Aggregate, Constant, Keys, Predicate, Term};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
@@ -19,8 +19,8 @@ use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
     Made, Summing, Tail, aggregate_name, all_differ, all_names, all_suit, argument_title, asked_of,
-    columns_so, ends_one, ends_so, group_members, is_agg, is_asked, is_base, key_name,
-    lemma_ends_with, lemma_ends_without, lemma_groups, lemma_is_agg, lemma_one_more_call,
+    columns_so, ends_one, ends_so, group_members, is_agg, is_asked, is_base, is_whole, key_name,
+    keys_so, lemma_ends_with, lemma_ends_without, lemma_groups, lemma_is_agg, lemma_one_more_call,
     lemma_said_asked, lemma_sums, made_ty, made_type, makes_groups, name_with, names_first,
     names_nothing, own_name, reads_from, rest_made, said, suits_made, sum_names, summing,
     tells_groups, tells_sums, walks_calls, walks_sums, which_of,
@@ -445,6 +445,23 @@ pub(super) fn are_told(keys: &[Item], aggs: &[Item]) -> bool {
     true
 }
 
+/// Of one aggregate as it is walked: the rows it takes, and the value it reads.
+pub(super) type Walk = (Option<Predicate>, Option<(Term, Type)>);
+
+verus! {
+
+/// Whether this is what was walked of each aggregate.
+pub(super) open spec fn are_walked(walked: Seq<Walk>, calls: Seq<Made>) -> bool {
+    &&& walked.len() == calls.len()
+    &&& forall|j: int|
+        0 <= j < walked.len() ==> calls[j] == (Made {
+            meets: (#[trigger] walked[j]).0,
+            value: walked[j].1,
+        })
+}
+
+} // verus!
+
 #[verus_verify]
 impl Kql<'_> {
     /// `summarize` with such items: one row for each different key, and without a key one row
@@ -505,72 +522,59 @@ impl Kql<'_> {
         r
     }
 
-    /// One row for each different key of such keys, with what is asked of its rows.
+    /// The keys of a group, walked: each column with its term, and the columns by their types.
     #[verus_spec(r =>
-        with Ghost(sg): Ghost<Summing>
+        with -> keyed: Ghost<Seq<(Term, Type)>>
         requires
-            sg.keys == keys@,
-            tells_sums(sg),
-            asks@.len() == sg.asks.len(),
-            forall|j: int| 0 <= j < asks@.len() ==> (#[trigger] asks@[j]).0@ == sg.asks[j].name && asks@[j].1.said() == sg.asks[j].said,
+            forall|i: int| 0 <= i < keys@.len() ==> key_name(#[trigger] keys@[i]) is Some,
         ensures
-            walks_sums(*old(self), table, *final(self), r, sg),
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one node: its keys, its tests, its aggregates and what it leaves"
+            r.0@.len() == keys@.len(),
+            r.1@.len() == keys@.len(),
+            keyed@.len() == keys@.len(),
+            forall|j: int| 0 <= j < keys@.len() ==> Some((#[trigger] r.0@[j]).0@) == key_name(keys@[j]) && r.0@[j].1 == keyed@[j].0,
+            forall|j: int| 0 <= j < keys@.len() ==> Some((#[trigger] r.1@[j]).0@) == key_name(keys@[j]) && r.1@[j].1 == keyed@[j].1,
+            walks_terms(*old(self), *old(row), *final(self), *final(row), values_in(keys@), keyed@),
     )]
     #[expect(
         clippy::manual_map,
         reason = "a proof reads no closure that changes what it takes"
     )]
-    pub(super) fn gathered(
+    pub(super) fn keys_walked(
         &mut self,
-        table: Table,
+        row: &mut Row<'_>,
         keys: &[Item],
-        asks: Vec<(String, Asks<'_>)>,
-    ) -> Table {
-        proof_decl! { let ghost was = table; }
-        let mut row = Row::of(&table);
+    ) -> (Vec<(String, Term)>, Columns) {
         proof_decl! {
-            let ghost row0 = row;
+            let ghost row0 = *row;
             let ghost mut made: Seq<(Term, Type)> = Seq::empty();
-            let ghost every = sum_names(sg);
-            let ghost said_of_all = asked_of(sg);
         }
         let mut by: Vec<(String, Term)> = Vec::new();
         let mut columns: Columns = Vec::new();
         let mut i = 0;
         proof! {
-            assert(walks_terms(*self, row0, *self, row, values_in(keys@).take(0), made));
+            assert(walks_terms(*self, row0, *self, *row, values_in(keys@).take(0), made));
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= keys@.len(),
-                every == sum_names(sg),
-                said_of_all == asked_of(sg),
-                sg.keys == keys@,
-                asks@.len() == sg.asks.len(),
-                forall|j: int| 0 <= j < asks@.len() ==> (#[trigger] asks@[j]).0@ == sg.asks[j].name && asks@[j].1.said() == sg.asks[j].said,
-                tells_sums(sg),
+                forall|j: int| 0 <= j < keys@.len() ==> key_name(#[trigger] keys@[j]) is Some,
                 by@.len() == i,
                 made.len() == i,
                 columns@.len() == i,
-                forall|j: int| 0 <= j < i ==> (#[trigger] by@[j]).0@ == every[j] && by@[j].1 == made[j].0,
-                forall|j: int| 0 <= j < i ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == made[j].1,
-                walks_terms(*old(self), row0, *self, row, values_in(keys@).take(i as int), made),
+                forall|j: int| 0 <= j < i ==> Some((#[trigger] by@[j]).0@) == key_name(keys@[j]) && by@[j].1 == made[j].0,
+                forall|j: int| 0 <= j < i ==> Some((#[trigger] columns@[j]).0@) == key_name(keys@[j]) && columns@[j].1 == made[j].1,
+                walks_terms(*old(self), row0, *self, *row, values_in(keys@).take(i as int), made),
             decreases keys@.len() - i,
         ))]
         while i < keys.len() {
-            proof! { assert(key_name(sg.keys[i as int]) is Some); }
+            proof! { assert(key_name(keys@[i as int]) is Some); }
             if let Some((name, value)) = key_of(&keys[i]) {
-                proof_decl! { let ghost (k1, row1, sofar) = (*self, row, made); }
-                let (term, ty) = self.term(value, &mut row);
+                proof_decl! { let ghost (k1, row1, sofar) = (*self, *row, made); }
+                let (term, ty) = self.term(value, row);
                 proof! {
                     assert(values_in(keys@)[i as int] == *value);
-                    lemma_one_more_term(*old(self), row0, k1, row1, *self, row, values_in(keys@), i as int, sofar, (term, ty));
+                    lemma_one_more_term(*old(self), row0, k1, row1, *self, *row, values_in(keys@), i as int, sofar, (term, ty));
                     made = sofar.push((term, ty));
-                    assert(every[i as int] == name@);
                 }
                 columns.push((name.clone(), ty));
                 by.push((name.clone(), term));
@@ -578,19 +582,123 @@ impl Kql<'_> {
             i += 1;
         }
         proof! { assert(values_in(keys@).take(i as int) =~= values_in(keys@)); }
-        proof_decl! { let ghost row1 = row; }
-        // What an aggregate asks is walked apart from the keys.
-        let mut row = Row::of(&table);
+        proof_with! { |= Ghost(made) }
+        (by, columns)
+    }
+
+    /// What the aggregates of a group ask, walked: of each the rows it takes and the value it
+    /// reads. Their names are read by nothing here.
+    #[verus_spec(r =>
+        with -> walked: Ghost<Seq<Made>>
+        ensures
+            are_walked(r@, walked@),
+            walked@.len() == asks@.len(),
+            walks_calls(*old(self), *old(row), *final(self), *final(row), asks@.map_values(|a: (String, Asks<'_>)| a.1.said()), walked@),
+    )]
+    #[expect(
+        clippy::manual_map,
+        reason = "a proof reads no closure that changes what it takes"
+    )]
+    pub(super) fn calls_walked(
+        &mut self,
+        row: &mut Row<'_>,
+        asks: &[(String, Asks<'_>)],
+    ) -> Vec<Walk> {
         proof_decl! {
-            let ghost mid = *self;
-            let ghost rowb = row;
+            let ghost rowb = *row;
             let ghost mut calls: Seq<Made> = Seq::empty();
+            let ghost said_of_all = asks@.map_values(|a: (String, Asks<'_>)| a.1.said());
+        }
+        proof! {
+            assert(walks_calls(*self, rowb, *self, *row, said_of_all.take(0), calls));
+        }
+        let mut walked: Vec<Walk> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= asks@.len(),
+                said_of_all == asks@.map_values(|a: (String, Asks<'_>)| a.1.said()),
+                calls.len() == n,
+                are_walked(walked@, calls),
+                walks_calls(*old(self), rowb, *self, *row, said_of_all.take(n as int), calls),
+            decreases asks@.len() - n,
+        ))]
+        while n < asks.len() {
+            let one_asks = &asks[n].1;
+            proof_decl! {
+                let ghost (k1, row1b, sofar) = (*self, *row, calls);
+                let ghost mut one = Made { meets: None, value: None };
+            }
+            let meets = match one_asks.test {
+                Some(test) => Some(self.test(test, row)),
+                None => None,
+            };
+            proof_decl! { let ghost (km, rowm) = (*self, *row); }
+            let value = match one_asks.value {
+                Some(value) => Some(self.term(value, row)),
+                None => None,
+            };
+            proof! {
+                assert(said_of_all[n as int] == one_asks.said());
+                one = Made { meets, value };
+                lemma_one_more_call(*old(self), rowb, k1, row1b, km, rowm, *self, *row, said_of_all, n as int, sofar, one);
+                calls = sofar.push(one);
+            }
+            walked.push((meets, value));
+            n += 1;
+        }
+        proof! { assert(said_of_all.take(n as int) =~= said_of_all); }
+        proof_with! { |= Ghost(calls) }
+        walked
+    }
+
+    /// The `group` of such keys with these aggregates under their names, and the columns made
+    /// after it.
+    #[verus_spec(r =>
+        with Ghost(sg): Ghost<Summing>, Ghost(made): Ghost<Seq<(Term, Type)>>, Ghost(calls): Ghost<Seq<Made>>
+            -> node: Ghost<(Seq<opentide_semantics::json::Json>, Tail)>
+        requires
+            tells_sums(sg),
+            asks@.len() == sg.asks.len(),
+            forall|j: int| 0 <= j < asks@.len() ==> (#[trigger] asks@[j]).0@ == sg.asks[j].name && asks@[j].1.said() == sg.asks[j].said,
+            by@.len() == sg.keys.len(),
+            columns@.len() == sg.keys.len(),
+            made.len() == sg.keys.len(),
+            forall|j: int| 0 <= j < sg.keys.len() ==> Some((#[trigger] by@[j]).0@) == key_name(sg.keys[j]) && by@[j].1 == made[j].0,
+            forall|j: int| 0 <= j < sg.keys.len() ==> Some((#[trigger] columns@[j]).0@) == key_name(sg.keys[j]) && columns@[j].1 == made[j].1,
+            are_walked(walked@, calls),
+            calls.len() == asks@.len(),
+            forall|j: int| 0 <= j < asks@.len() ==> is_whole(#[trigger] calls[j], asked_of(sg)[j]),
+        ensures
+            keys_so(by@, sg.keys, made),
+            table.order@.len() == 0 && all_suit(calls, asked_of(sg)) ==> makes_groups(table, r, sg, by@, made, calls, node@.0, node@.1),
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one node: its aggregates and what it leaves"
+    )]
+    pub(super) fn node_of(
+        &self,
+        table: Table,
+        by: Vec<(String, Term)>,
+        mut columns: Columns,
+        asks: &[(String, Asks<'_>)],
+        walked: Vec<Walk>,
+    ) -> Table {
+        proof_decl! {
+            let ghost was = table;
+            let ghost every = sum_names(sg);
+            let ghost said_of_all = asked_of(sg);
+            let ghost whole = walked@;
             // Of a table with an order, a list has more to say, and nothing is claimed.
             let ghost plain = was.order@.len() == 0;
         }
         proof! {
-            assert(walks_calls(mid, rowb, *self, row, said_of_all.take(0), calls));
+            assert forall|j: int| 0 <= j < sg.keys.len() implies (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == made[j].1 by {
+                assert(key_name(sg.keys[j]) is Some);
+            }
         }
+        let mut walked = walked;
         let mut each_of: Vec<Aggregate> = Vec::new();
         let mut more = More::none();
         proof_decl! { let ghost mut picked: Seq<int> = Seq::empty(); }
@@ -600,50 +708,45 @@ impl Kql<'_> {
                 n <= asks@.len(),
                 every == sum_names(sg),
                 said_of_all == asked_of(sg),
-                sg.keys == keys@,
                 asks@.len() == sg.asks.len(),
                 forall|j: int| 0 <= j < asks@.len() ==> (#[trigger] asks@[j]).0@ == sg.asks[j].name && asks@[j].1.said() == sg.asks[j].said,
                 tells_sums(sg),
-                made.len() == keys@.len(),
+                made.len() == sg.keys.len(),
                 plain == (was.order@.len() == 0),
                 table == was,
+                calls.len() == asks@.len(),
+                are_walked(whole, calls),
+                walked@ == whole.skip(n as int),
+                forall|j: int| 0 <= j < asks@.len() ==> is_whole(#[trigger] calls[j], said_of_all[j]),
                 each_of@.len() == n,
-                calls.len() == n,
-                walks_calls(mid, rowb, *self, row, said_of_all.take(n as int), calls),
-                columns@.len() == keys@.len() + n,
-                plain && (forall|j: int| 0 <= j < n ==> suits_made(#[trigger] calls[j], said_of_all[j])) ==> ends_so(more.set@, picked, every.skip(keys@.len() as int), calls, said_of_all.take(n as int)),
-                forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], said_of_all[j]) ==> is_agg(each_of@[j].formal(), every[keys@.len() + j], said_of_all[j], calls[j]),
-                forall|j: int| 0 <= j < keys@.len() ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == made[j].1,
-                forall|j: int| 0 <= j < n ==> (#[trigger] columns@[keys@.len() + j]).0@ == every[keys@.len() + j],
-                forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], said_of_all[j]) ==> columns@[keys@.len() + j].1 == made_type(calls[j], said_of_all[j]),
+                columns@.len() == sg.keys.len() + n,
+                plain && (forall|j: int| 0 <= j < n ==> suits_made(#[trigger] calls[j], said_of_all[j])) ==> ends_so(more.set@, picked, every.skip(sg.keys.len() as int), calls.take(n as int), said_of_all.take(n as int)),
+                forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], said_of_all[j]) ==> is_agg(each_of@[j].formal(), every[sg.keys.len() + j], said_of_all[j], calls[j]),
+                forall|j: int| 0 <= j < sg.keys.len() ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == made[j].1,
+                forall|j: int| 0 <= j < n ==> (#[trigger] columns@[sg.keys.len() + j]).0@ == every[sg.keys.len() + j],
+                forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], said_of_all[j]) ==> columns@[sg.keys.len() + j].1 == made_type(calls[j], said_of_all[j]),
             decreases asks@.len() - n,
         ))]
         while n < asks.len() {
             {
                 let (name, one_asks) = (&asks[n].0, &asks[n].1);
                 proof_decl! {
-                    let ghost (k1, row1b, sofar) = (*self, row, calls);
-                    let ghost mut one = Made { meets: None, value: None };
+                    let ghost one = calls[n as int];
+                    let ghost sofar = calls.take(n as int);
                 }
                 proof! {
                     assert(sg.asks[n as int].name == name@);
-                    assert(every[keys@.len() + n] == name@);
+                    assert(every[sg.keys.len() + n] == name@);
                     assert(said_of_all[n as int] == one_asks.said());
                     assert(is_asked(sg.asks[n as int].said));
+                    assert(is_whole(calls[n as int], said_of_all[n as int]));
+                    assert(walked@[0] == whole[n as int]);
                 }
-                let meets = match one_asks.test {
-                    Some(test) => Some(self.test(test, &mut row)),
-                    None => None,
-                };
-                proof_decl! { let ghost (km, rowm) = (*self, row); }
-                let value = match one_asks.value {
-                    Some(value) => Some(self.term(value, &mut row)),
-                    None => None,
-                };
+                let (meets, value) = walked.remove(0);
                 proof! {
-                    one = Made { meets, value };
-                    lemma_one_more_call(mid, rowb, k1, row1b, km, rowm, *self, row, said_of_all, n as int, sofar, one);
-                    calls = sofar.push(one);
+                    assert(one == (Made { meets, value }));
+                    assert(walked@ =~= whole.skip(n + 1));
+                    assert(calls.take(n + 1) =~= sofar.push(one));
                 }
                 let ty = match &value {
                     Some((_, ty)) => *ty,
@@ -698,7 +801,6 @@ impl Kql<'_> {
                 proof! {
                     let e = said_of_all[n as int];
                     assert(e == one_asks.said());
-                    assert forall|j: int| 0 <= j < n implies calls[j] == #[trigger] sofar[j] by {}
                     assert(calls[n as int] == one);
                     if plain && suits_made(one, said_of_all[n as int]) {
                         assert(reads_from(one_asks.which, one, from));
@@ -712,12 +814,10 @@ impl Kql<'_> {
                         lemma_is_agg(base, dressed_of, agg.formal(), name@, e, one, from);
                     }
                     if forall|j: int| 0 <= j < n + 1 ==> suits_made(#[trigger] calls[j], said_of_all[j]) {
-                        assert forall|j: int| 0 <= j < n implies suits_made(#[trigger] sofar[j], said_of_all[j]) by {
-                            assert(calls[j] == sofar[j]);
-                        }
+                        assert forall|j: int| 0 <= j < n implies suits_made(#[trigger] calls[j], said_of_all[j]) by {}
                         assert(suits_made(calls[n as int], said_of_all[n as int]));
                         if plain {
-                            let others = every.skip(keys@.len() as int);
+                            let others = every.skip(sg.keys.len() as int);
                             assert(others[n as int] == name@);
                             if rest_made(one, said_of_all[n as int]) is Some {
                                 let last = more.set@.last();
@@ -766,8 +866,9 @@ impl Kql<'_> {
         }
         proof! {
             assert(said_of_all.take(n as int) =~= said_of_all);
-            assert forall|i: int| 0 <= i < keys@.len() implies Some((#[trigger] given[i]).0@) == key_name(keys@[i]) by {
-                assert(key_name(keys@[i]) is Some);
+            assert(calls.take(n as int) =~= calls);
+            assert forall|i: int| 0 <= i < sg.keys.len() implies Some((#[trigger] given[i]).0@) == key_name(sg.keys[i]) by {
+                assert(Some(given[i].0@) == key_name(sg.keys[i]));
             }
             if plain && all_suit(calls, said_of_all) {
                 let j = was.plan.formal();
@@ -777,7 +878,7 @@ impl Kql<'_> {
                 let last = ("aggs"@, opentide_semantics::json::Json::List(told));
                 let on = ("on_empty"@, OnEmpty::Row.formal());
                 assert(each(each_of@)->List_0 =~= told);
-                if keys@.len() > 0 {
+                if sg.keys.len() > 0 {
                     assert(head + seq![missing] + seq![last] + none =~= group_members(j, given, told));
                 } else {
                     assert(crate::made::each_pair(given)->List_0 =~= Seq::empty());
@@ -786,25 +887,79 @@ impl Kql<'_> {
                 let rest = every.skip(made.len() as int);
                 assert forall|k: int| 0 <= k < told.len() implies is_agg(#[trigger] told[k], rest[k], said_of_all[k], calls[k]) by {
                     assert(suits_made(calls[k], said_of_all[k]));
-                    assert(rest[k] == every[keys@.len() + k]);
+                    assert(rest[k] == every[sg.keys.len() + k]);
                 }
                 assert(columns_so(typed, sg, made, calls)) by {
-                    assert forall|i: int| 0 <= i < every.len() implies (#[trigger] known(typed)[i]) == (every[i], if i < keys@.len() { made[i].1 } else { made_type(calls[i - keys@.len()], said_of_all[i - keys@.len()]) }) by {
-                        if i >= keys@.len() {
-                            let k = i - keys@.len();
+                    assert forall|i: int| 0 <= i < every.len() implies (#[trigger] known(typed)[i]) == (every[i], if i < sg.keys.len() { made[i].1 } else { made_type(calls[i - sg.keys.len()], said_of_all[i - sg.keys.len()]) }) by {
+                        if i >= sg.keys.len() {
+                            let k = i - sg.keys.len();
                             assert(suits_made(calls[k], said_of_all[k]));
-                            assert(typed[keys@.len() + k].0@ == every[keys@.len() + k]);
+                            assert(typed[sg.keys.len() + k].0@ == every[sg.keys.len() + k]);
                         }
                     }
                     assert(known(typed) =~= Seq::new(
                         every.len(),
-                        |i: int| (every[i], if i < keys@.len() { made[i].1 } else { made_type(calls[i - keys@.len()], said_of_all[i - keys@.len()]) }),
+                        |i: int| (every[i], if i < sg.keys.len() { made[i].1 } else { made_type(calls[i - sg.keys.len()], said_of_all[i - sg.keys.len()]) }),
                     ));
                 }
                 assert(said_of_all.take(n as int) =~= said_of_all);
                 assert(makes_groups(was, r, sg, given, made, calls, told, tail));
             }
-            lemma_sums(*old(self), was, row0, mid, row1, rowb, *self, row, sg, given, made, calls, told, tail, r);
+        }
+        proof_with! { |= Ghost((told, tail)) }
+        r
+    }
+
+    /// One row for each different key of such keys, with what is asked of its rows.
+    #[verus_spec(r =>
+        with Ghost(sg): Ghost<Summing>
+        requires
+            sg.keys == keys@,
+            tells_sums(sg),
+            asks@.len() == sg.asks.len(),
+            forall|j: int| 0 <= j < asks@.len() ==> (#[trigger] asks@[j]).0@ == sg.asks[j].name && asks@[j].1.said() == sg.asks[j].said,
+        ensures
+            walks_sums(*old(self), table, *final(self), r, sg),
+    )]
+    pub(super) fn gathered(
+        &mut self,
+        table: Table,
+        keys: &[Item],
+        asks: Vec<(String, Asks<'_>)>,
+    ) -> Table {
+        proof_decl! {
+            let ghost was = table;
+            let ghost said_of_all = asks@.map_values(|a: (String, Asks<'_>)| a.1.said());
+        }
+        proof! {
+            assert(said_of_all =~= asked_of(sg));
+            assert forall|i: int| 0 <= i < keys@.len() implies key_name(#[trigger] keys@[i]) is Some by {
+                assert(key_name(sg.keys[i]) is Some);
+            }
+        }
+        let mut row = Row::of(&table);
+        proof_decl! { let ghost row0 = row; }
+        proof_decl! { let ghost made: Seq<(Term, Type)>; }
+        proof_with! { => Ghost(made) }
+        let (by, columns) = self.keys_walked(&mut row, keys);
+        proof_decl! {
+            let ghost row1 = row;
+            let ghost mid = *self;
+        }
+        // What an aggregate asks is walked apart from the keys.
+        let mut row = Row::of(&table);
+        proof_decl! { let ghost rowb = row; }
+        proof_decl! { let ghost calls: Seq<Made>; }
+        proof_with! { => Ghost(calls) }
+        let walked = self.calls_walked(&mut row, &asks);
+        proof_decl! {
+            let ghost given = by@;
+            let ghost node: (Seq<opentide_semantics::json::Json>, Tail);
+        }
+        proof_with! { Ghost(sg), Ghost(made), Ghost(calls) => Ghost(node) }
+        let r = self.node_of(table, by, columns, &asks, walked);
+        proof! {
+            lemma_sums(*old(self), was, row0, mid, row1, rowb, *self, row, sg, given, made, calls, node.0, node.1, r);
         }
         r
     }
