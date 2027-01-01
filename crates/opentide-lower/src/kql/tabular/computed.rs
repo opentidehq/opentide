@@ -484,7 +484,124 @@ impl Kql<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::as_hidden;
+    use opentide_core::ByteSpan;
+
+    use super::{as_hidden, whole_value};
+    use crate::form::Plan;
+    use crate::kql::tree::{
+        Argument, Call, Expand, Expr, Gives, Item, Name, Reach, Says, Stands,
+    };
+    use crate::kql::types::{Table, Type};
+
+    fn expr(says: Says) -> Expr {
+        let at = ByteSpan::new(0, 0);
+        Expr {
+            at,
+            outer: at,
+            says,
+        }
+    }
+
+    fn name(text: &str) -> Expr {
+        expr(Says::Name(Name {
+            text: text.to_owned(),
+            at: ByteSpan::new(0, 0),
+            stands: Stands::Nothing,
+        }))
+    }
+
+    fn call(function: &str, args: Vec<Expr>) -> Expr {
+        expr(Says::Call(Call {
+            at: ByteSpan::new(0, 0),
+            name: function.to_owned(),
+            stands: Stands::Nothing,
+            args: args.into_iter().map(Argument::Of).collect(),
+            reach: Reach::default(),
+        }))
+    }
+
+    /// `mv-apply x = <value>`.
+    fn of(value: Expr) -> Expand {
+        let item = Item {
+            at: ByteSpan::new(0, 0),
+            gives: Gives::Named("x".to_owned(), Some(value)),
+        };
+        Expand {
+            as_arrays: false,
+            index: None,
+            lists: vec![(item, None)],
+            limit: None,
+            copied: false,
+        }
+    }
+
+    fn table(columns: &[(&str, Type)], open: bool) -> Table {
+        let columns: Vec<_> = columns
+            .iter()
+            .map(|&(name, ty)| (name.to_owned(), ty))
+            .collect();
+        let names = columns.iter().map(|(name, _)| name.clone()).collect();
+        Table::new(Plan::reference("T", names), columns, open)
+    }
+
+    const COLUMNS: [(&str, Type); 2] = [("d", Type::Dyn), ("s", Type::Str)];
+
+    fn member() -> Expr {
+        expr(Says::Member(Box::new(name("d")), "a".to_owned()))
+    }
+
+    /// A member, an element, a `split` and a text column read as JSON stand for all of a list.
+    #[test]
+    fn a_value_that_stands_for_all_of_a_list_is_taken() {
+        let element = expr(Says::Index(Box::new(name("d")), Box::new(name("s"))));
+        let parsed = ["parse_json", "todynamic", "parsejson"];
+        let mut values = vec![member(), element, call("split", vec![name("s"), name("s")])];
+        values.extend(parsed.map(|one| call(one, vec![name("s")])));
+        let table = table(&COLUMNS, false);
+        for (i, value) in values.into_iter().enumerate() {
+            assert!(whole_value(&table, &of(value)), "{i}");
+        }
+    }
+
+    /// A column, a call that may give one back, and a parse of anything but a text column are
+    /// not.
+    #[test]
+    fn a_value_that_may_be_a_column_is_not_taken() {
+        let values = vec![
+            name("d"),
+            name("s"),
+            call("iff", vec![name("s"), name("d"), name("d")]),
+            call("parse_json", vec![call("tostring", vec![name("d")])]),
+            call("parse_json", vec![name("d")]),
+            call("parse_json", vec![name("s"), name("s")]),
+        ];
+        let table = table(&COLUMNS, false);
+        for (i, value) in values.into_iter().enumerate() {
+            assert!(!whole_value(&table, &of(value)), "{i}");
+        }
+    }
+
+    /// Nor a list with a type, a number or a limit, one of two, or one of a table that is open
+    /// or has the column that the list is set in.
+    #[test]
+    fn more_than_the_one_value_is_not_taken() {
+        let closed = table(&COLUMNS, false);
+        let mut typed = of(member());
+        typed.lists[0].1 = Some(Type::Str);
+        assert!(!whole_value(&closed, &typed));
+        let mut numbered = of(member());
+        numbered.index = Some("i".to_owned());
+        assert!(!whole_value(&closed, &numbered));
+        let mut limited = of(member());
+        limited.limit = Some(name("s"));
+        assert!(!whole_value(&closed, &limited));
+        let mut two = of(member());
+        two.lists.extend(of(member()).lists);
+        assert!(!whole_value(&closed, &two));
+        let taken = [COLUMNS[0], COLUMNS[1], ("list::x", Type::Long)];
+        assert!(!whole_value(&table(&taken, false), &of(member())));
+        assert!(!whole_value(&table(&COLUMNS, true), &of(member())));
+    }
 
     #[test]
     fn a_list_has_a_column_of_the_lowerings_own() {

@@ -636,6 +636,8 @@ mod tests {
         assert_eq!(taken(&table(&["d"], true), &renamed("x")), None);
         assert_eq!(taken(&table(&["e"], false), &renamed("x")), None);
         // Where the column has its lists as they came, a new name changes nothing of that.
+        let mut plain = plain;
+        plain.copies = Copies::of_source();
         let pairs = direct_column(&plain, &renamed("x")).expect("the column as it is");
         assert_eq!(pairs, [("d".to_owned(), "x".to_owned())]);
     }
