@@ -4,8 +4,8 @@
 //!
 //! Verus: proved in #5242
 //!
-//! Of an `apply` over a plan that gives each row with its keys set and the names gone, and a
-//! plan that finds the groups. That those two plans are what [`Lower::inline_stats`] writes is
+//! Of an `apply` over a plan whose rows read as the input's with the keys set and the names gone
+//! ([`reads_based`]), and a plan that finds the groups. That those two plans are what [`Lower::inline_stats`] writes is
 //! not said here.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -18,7 +18,7 @@ use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::merged;
 use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over, value_at, with};
-use opentide_semantics::words::{ListKey, MissingKey};
+use opentide_semantics::words::{Clash, ListKey, MissingKey};
 use vstd::prelude::*;
 
 use super::super::super::columns_proof::{flat, flat_row, lemma_doubled_one, lemma_flat_reads};
@@ -38,7 +38,7 @@ use super::looked::{
 };
 use crate::told::applied::{beside, lemma_all_rows_given, lemma_keys, lemma_with_map, passed_in};
 use crate::told::groups::{is_grouped, keys_in, lemma_different};
-use crate::told::joined::{lemma_apply_runs, run_gives, run_place};
+use crate::told::joined::{lemma_apply_runs, lemma_pair_columns, run_gives, run_place};
 use crate::told::rows::set_on;
 use crate::told::unordered::lemma_product_has;
 use crate::told::{gives, lemma_plain_gives};
@@ -295,6 +295,31 @@ pub(super) open spec fn based(
     )
 }
 
+/// Whether a row reads under every name as one of [`based`], behind the same events. A row of
+/// the plan need not be the same record: it has no column for a key that is its own and that
+/// the row lacks, where `based` has a null.
+pub(super) open spec fn reads_based(row: Tuple, of: Tuple) -> bool {
+    &&& row.behind == of.behind
+    &&& forall|s: Text| #[trigger] value_at(row.row, s) == value_at(of.row, s)
+}
+
+/// A row that has the columns of another reads as it does beside what is found.
+proof fn lemma_beside_alike(a: Record, b: Record, more: Record, bare: Record)
+    requires
+        forall|s: Text| #[trigger] value_at(a, s) == value_at(b, s),
+        reads_alike(merged(b, more), bare, Seq::empty()),
+    ensures
+        reads_alike(merged(a, more), bare, Seq::empty()),
+{
+    assert forall|s: Text| #[trigger]
+        one(value_at(merged(a, more), s)) == one(value_at(rendered(bare, Seq::empty()), s)) by {
+        lemma_pair_columns(a, more, Clash::Right, s);
+        lemma_pair_columns(b, more, Clash::Right, s);
+        assert(value_at(a, s) == value_at(b, s));
+        assert(one(value_at(merged(b, more), s)) == one(value_at(rendered(bare, Seq::empty()), s)));
+    }
+}
+
 /// The row that the `apply` gives for a row of the input.
 #[verifier::spinoff_prover]
 proof fn lemma_one_row(
@@ -326,7 +351,7 @@ proof fn lemma_one_row(
         forall|k: int|
             0 <= k < set.len() ==> (#[trigger] set[k]).0 == stored_all(titles(t, of.by@))[k],
         drop.names == stored_all(titles(t, of.gives@)) && drop.like.len() == 0,
-        base == based(t, cols, rows, of, set, drop)[i],
+        reads_based(base, based(t, cols, rows, of, set, drop)[i]),
         flat_row(base.row),
     ensures
         run_gives(
@@ -378,6 +403,10 @@ proof fn lemma_one_row(
         assert forall|k: int| 0 <= k < keys.len() implies #[trigger] values[k] == own[k] by {
             super::looked::lemma_based_at(rows[i].row, keys, own, names, set, drop, keys[k]);
             lemma_flat_reads(base.row, keys[k]);
+            assert(value_at(base.row, keys[k]) == value_at(
+                based(t, cols, rows, of, set, drop)[i].row,
+                keys[k],
+            ));
             assert(flat(own[k]) && one(own[k]) == own[k]);
         }
     }
@@ -447,6 +476,12 @@ proof fn lemma_one_row(
     }
     assert(in_order(rows[i].row));
     lemma_row_reads(t, cols, rows, of, rows[i].row, all_said, meant, set, drop);
+    lemma_beside_alike(
+        base.row,
+        based(t, cols, rows, of, set, drop)[i].row,
+        found.row,
+        put_all(keyed_row(t, cols, rows, of.by@, rows[i].row), titles(t, of.gives@), meant),
+    );
     assert(behind_inline(rows, groups, i, out.behind)) by {
         reveal(are_those);
         lemma_places(t, cols, rows, of, groups, said, given, i);
@@ -490,6 +525,7 @@ pub(super) proof fn lemma_inline_rows(
     at: Scope,
     set: Seq<(Text, means::Term)>,
     drop: means::Naming,
+    base: Table,
 )
     requires
         of.by@.len() > 0,
@@ -500,9 +536,11 @@ pub(super) proof fn lemma_inline_rows(
         forall|k: int|
             0 <= k < set.len() ==> (#[trigger] set[k]).0 == stored_all(titles(t, of.by@))[k],
         drop.names == stored_all(titles(t, of.gives@)) && drop.like.len() == 0,
+        base.len() == before.rows.len(),
         forall|i: int|
-            0 <= i < before.rows.len() ==> flat_row(
-                (#[trigger] based(t, before.cols, before.rows, of, set, drop)[i]).row,
+            0 <= i < base.len() ==> flat_row((#[trigger] base[i]).row) && reads_based(
+                base[i],
+                based(t, before.cols, before.rows, of, set, drop)[i],
             ),
         p matches means::Plan::Apply { input, params, plan, left, max, .. } && {
             &&& left
@@ -515,9 +553,7 @@ pub(super) proof fn lemma_inline_rows(
                         means::Term::Field(stored_all(titles(t, of.by@))[k], None),
                     ),
             )
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(
-                based(t, before.cols, before.rows, of, set, drop),
-            )
+            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(base)
             &&& exists|groups_plan: means::Plan|
                 {
                     &&& #[trigger] is_finding(
@@ -556,7 +592,6 @@ pub(super) proof fn lemma_inline_rows(
             &&& forall|there: Scope| #[trigger]
                 table(w, groups_plan, there) == Ok::<Table, Stop>(given)
         };
-    let base = based(t, cols, rows, of, set, drop);
     let values = |r: Record| handed(keys, r);
     let every = |r: Record| true;
     assert forall|here: Scope, k: int|
@@ -589,7 +624,10 @@ pub(super) proof fn lemma_inline_rows(
         o: (Tuple, Seq<Value>),
     | #[trigger]
         one_of(i, o) by {
-        assert(flat_row(base[i].row));
+        assert(flat_row(base[i].row) && reads_based(
+            base[i],
+            based(t, cols, rows, of, set, drop)[i],
+        ));
         let o = lemma_one_row(
             t,
             cols,
