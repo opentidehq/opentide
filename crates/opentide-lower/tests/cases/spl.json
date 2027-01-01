@@ -10538,5 +10538,53 @@
       {"n": "3", "x": "1970-01-01T03:00:00Z"},
       {"n": "4", "x": "1970-01-01T04:00:00Z"}
     ]
+  },
+  {
+    "name": "chart: its first rows by the number a key starts with",
+    "query": "| makeresults | eval v=split(\"3,30,200\",\",\") | chart count by v | head 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "3", "count": 1},
+      {"v": "30", "count": 1}
+    ]
+  },
+  {
+    "name": "chart: its rows turned round",
+    "query": "| makeresults | eval v=split(\"b,a,9,!\",\",\") | chart count by v | reverse | head 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head", "command::reverse"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "b", "count": 1},
+      {"v": "a", "count": 1}
+    ]
+  },
+  {
+    "name": "chart: a text before the digits is first",
+    "query": "| makeresults | eval v=split(\"b,10,9,a,!\",\",\") | mvexpand v | chart count by v | head 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head", "command::mvexpand"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "!", "count": 1},
+      {"v": "9", "count": 1}
+    ]
+  },
+  {
+    "name": "chart: its last rows, over the field",
+    "query": "| makeresults | eval v=split(\"b,10,9,a,!\",\",\") | mvexpand v | chart count over v | tail 2",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::chart", "aggregate::count", "command::head", "command::mvexpand", "command::tail"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"v": "b", "count": 1},
+      {"v": "a", "count": 1}
+    ]
   }
 ]

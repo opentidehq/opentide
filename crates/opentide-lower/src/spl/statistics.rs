@@ -6,7 +6,7 @@ use super::columns::Columns;
 use super::pins::put;
 use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
-use super::stages::says;
+use super::stages::{natural, says};
 use super::table::{Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, plan};
 use crate::form::{
@@ -59,6 +59,19 @@ fn key_column(of: Column) -> Column {
 fn sorted(keys: &[String]) -> Running {
     let read = |name: &String| (Term::field(&own(name), None), false);
     Running::By(keys.iter().map(read).collect())
+}
+
+/// The rows of a `chart` by one field: by its key as `sort` compares a text, and then by the
+/// key itself. A time stands by the time.
+// unproved(pending #5244)
+fn charted(name: &str, kind: Kind) -> Running {
+    let read = Term::field(&own(name), None);
+    let mut keys: Vec<(Term, bool)> = Vec::new();
+    if kind != Kind::Time {
+        keys.extend(natural(&read).map(|term| (term, false)));
+    }
+    keys.push((read, false));
+    Running::By(keys)
 }
 
 /// The rows with what the aggregates are computed into.
@@ -168,7 +181,10 @@ impl Lowering<'_> {
         };
         let mut after = self.grouped(&names, made, table);
         if name == "chart" {
-            after.order = Running::Unknown;
+            after.order = match names.as_slice() {
+                [one] => charted(one, after.column(one).kind),
+                _ => Running::Unknown,
+            };
         }
         Ok(after)
     }
