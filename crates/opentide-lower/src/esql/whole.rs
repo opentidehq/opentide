@@ -498,24 +498,19 @@ proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told
 // The query ---------------------------------------------------------------------------------
 /// Whether the order of a query's rows is that of its `SORT`s, or none. The rows of a `TS` in a
 /// query without a `SORT` or `STATS` come newest first to the first cut
-/// ([`sorted_before`](super::stages::sorted_before), `ended`), which the lowering does not say:
-/// its plan allows any of the rows. The theorem leaves such a query out.
+/// ([`sorted_before`](super::stages::sorted_before), `ended`). The reader writes a `SORT` for
+/// that, so no query that it reads is left out.
 pub(super) open spec fn is_ordered(of: Pipeline) -> bool {
     super::stages::reads_series(of) ==> super::stages::orders_in(of, of.steps@.len())
 }
 
-/// The cut is the one that [`ended`](super::stages::ended) makes, but for a `TS` with a
-/// `STATS`, of which the engine gives more rows; no such `STATS` is in the theorem.
+/// The cut is the one that [`ended`](super::stages::ended) makes.
 proof fn lemma_cut_meant(of: Query, context: Context)
-    requires
-        !super::stages::series_stats(of.main.steps@),
     ensures
         ({
-            let most = super::stages::most_rows(
-                super::stages::series_stats(of.main.steps@),
-                of.is_limited || context.limit is Some,
-            );
-            last_cut(context, of.is_limited) as int == match context.limit {
+            let series = super::stages::series_stats(of.main.steps@);
+            let most = super::stages::most_rows(series, of.is_limited || context.limit is Some);
+            last_cut(context, of.is_limited, series) as int == match context.limit {
                 Some(n) => if n < most {
                     n as int
                 } else {
@@ -572,7 +567,7 @@ impl Lower<'_> {
         ensures
             is_begun(*old(self), query.main) && is_ordered(query.main)
                 ==> exists|been: Seq<Been<'_>>, turns: Turns| #[trigger] answers(
-                    *old(self), query.main, last_cut(context, query.is_limited) as int, been, turns,
+                    *old(self), query.main, last_cut(context, query.is_limited, super::stages::series_stats(query.main.steps@)) as int, been, turns,
                     *final(self), r.formal(),
                 ),
     )]
@@ -597,7 +592,7 @@ impl Lower<'_> {
                 assert(starts(first, begun, query.main));
                 let of = query.main;
                 let n = of.steps@.len();
-                let cut = last_cut(context, query.is_limited) as int;
+                let cut = last_cut(context, query.is_limited, super::stages::series_stats(query.main.steps@)) as int;
                 let been = choose|been: Seq<Been<'_>>| #[trigger] super::steps::leads_by(
                     first, first_most(None, of), of, been, n, mid, had, made,
                 );

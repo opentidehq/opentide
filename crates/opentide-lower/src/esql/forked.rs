@@ -88,6 +88,6 @@ impl Lower<'_> {
             branches.push((made, std::mem::take(&mut self.env)));
         }
         self.carried.clear();
-        self.united(branches)
+        self.united(branches, true)
     }
 }

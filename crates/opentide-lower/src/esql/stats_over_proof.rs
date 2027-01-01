@@ -160,7 +160,7 @@ pub(super) open spec fn split_upto(
     &&& forall|i: int|
         0 <= i < n ==> {
             &&& named(text, #[trigger] alone[i]) == named(text, of[i])
-            &&& alone[i].only == of[i].only
+            &&& alone[i].only == of[i].only && alone[i].is_filter == of[i].is_filter
             &&& alone[i].value == of[i].value || places.contains(i)
         }
 }
@@ -199,6 +199,7 @@ pub(super) proof fn lemma_split_more(
         alone.drop_last() == held,
         named(text, alone[n]) == named(text, of[n]),
         alone[n].only == of[n].only,
+        alone[n].is_filter == of[n].is_filter,
         after == computed && places == at && alone[n].value == of[n].value || after.len()
             == computed.len() + 1 && after.drop_last() == computed && places == at.push(n)
             && field_split(text, of[n], alone[n], after.last()),
@@ -220,7 +221,7 @@ pub(super) proof fn lemma_split_more(
     }
     assert forall|i: int| 0 <= i < n + 1 implies {
         &&& named(text, #[trigger] alone[i]) == named(text, of[i])
-        &&& alone[i].only == of[i].only
+        &&& alone[i].only == of[i].only && alone[i].is_filter == of[i].is_filter
         &&& alone[i].value == of[i].value || places.contains(i)
     } by {
         if i < n {
@@ -1608,7 +1609,8 @@ pub(super) open spec fn split_read(
         0 <= i < of.gives@.len() ==> {
             &&& title(t, #[trigger] of.gives@[i]) == Some(titles(t, of.gives@)[i])
             &&& title(t, inner.gives@[i]) == Some(titles(t, of.gives@)[i])
-            &&& inner.gives@[i].only == of.gives@[i].only
+            &&& inner.gives@[i].only == of.gives@[i].only && inner.gives@[i].is_filter
+                == of.gives@[i].is_filter
             &&& is_aggregate_call(inner.gives@[i].value)
             &&& key_written(t, of.by@, inner.gives@[i].value) is None
             &&& !is_key(titles(t, of.by@), doubled(titles(t, of.gives@)[i]))
@@ -1721,6 +1723,7 @@ proof fn lemma_field_over(
     requires
         spined(f.value, name, alone.value, to),
         f.only == alone.only,
+        f.is_filter == alone.is_filter,
         spine_ok(t, kc, by, f.value),
         is_aggregate_call(alone.value),
         key_written(t, by, alone.value) is None,
@@ -1738,7 +1741,11 @@ proof fn lemma_field_over(
     let read_rows = members.filter(
         |r: Record|
             match alone.only {
-                Some(condition) => meaning::kept(asked(t, kc, r), condition),
+                Some(condition) => super::stages::reads_only(
+                    asked(t, kc, r),
+                    alone.is_filter,
+                    condition,
+                ),
                 None => true,
             },
     );
@@ -1929,6 +1936,7 @@ proof fn lemma_field_same(
     requires
         a.value == b.value,
         a.only == b.only,
+        a.is_filter == b.is_filter,
         field_is(t, kc, by, a, members, key_row, v),
     ensures
         field_is(t, kc, by, b, members, key_row, v),

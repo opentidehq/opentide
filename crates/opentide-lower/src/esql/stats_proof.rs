@@ -28,19 +28,21 @@ use self::tidied::lemma_tidy_group;
 use super::chained_proof::tidy_flow;
 use super::columns_proof::{flat as is_flat, flat_row, tidy_row};
 use super::evaluated_proof::plain;
+use super::expr::Stands;
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     covered, proved, said_of, said_single, singles_hold, steady, steady_under, typed, written_only,
 };
 use super::meaning::{
-    Columns, kept, mapping_id, number_type, row_free, single, stored, type_of, whole_type,
+    Columns, mapping_id, number_type, row_free, single, stored, type_of, whole_type,
 };
 use super::staged::{How, singles};
 use super::stages::{
     Flow, Told, all_titled, as_sorted, asked, asks_order, call_is, column_of_rows, empties,
     field_is, group_values, has_aggregate, is_aggregate_call, is_extreme, key_columns, key_term,
     key_written, keyed_row, may_empty, maybe_over_constant, on, over_constant, over_single,
-    over_value, put, put_all, read_values, row_keys_of, stats_command, stats_groups, title, titles,
-    unfolded, within as part_of,
+    over_value, put, put_all, read_values, reads_only, row_keys_of, stats_command, stats_groups,
+    title, titles, unfolded, within as part_of,
 };
 use super::stats_values::{
     flat, is_plain, lemma_extreme_taken, lemma_present_taken, lemma_read_rows,
@@ -337,23 +339,30 @@ pub(super) open spec fn written_alike(
         ).contains(b) && key(a) == key(b) ==> a == b
 }
 
+/// How the condition of an aggregate stands: as one that chooses rows where the engine makes
+/// it a `WHERE` of the query, and as a value elsewhere.
+pub(super) open spec fn only_stands(is_filter: bool) -> Stands {
+    Stands { choosing: is_filter, several: false, under_not: false }
+}
+
 /// What it asks of the condition of an aggregate: the lowering and the meaning agree on it,
-/// it says the same on the row with its keys set, and it keeps the rows it is true of.
+/// and it says the same on the row with its keys set.
 pub(super) open spec fn only_ok(
     t: Told,
     cols: Columns,
     of: Stats,
     rows: Table,
+    is_filter: bool,
     c: Expr,
     row: Record,
 ) -> bool {
     let q = asked(t, cols, row);
-    &&& covered(q, false, c) && steady_under(q, plain(), c)
-    &&& said_of(q, c, plain()) is True <==> kept(q, c)
-    &&& kept(asked(t, rows_cols(t, cols, of), keyed_row(t, cols, rows, of.by@, row)), c) == kept(
-        q,
+    &&& covered(q, is_filter, c) && steady_under(q, only_stands(is_filter), c)
+    &&& reads_only(
+        asked(t, rows_cols(t, cols, of), keyed_row(t, cols, rows, of.by@, row)),
+        is_filter,
         c,
-    )
+    ) == reads_only(q, is_filter, c)
 }
 
 /// What the proof asks of the engine where a `STATS` has a `COUNT_DISTINCT`: of any of the
@@ -429,7 +438,7 @@ pub(super) open spec fn parts_ok(
         0 <= i < of.gives@.len() ==> {
             let f = of.gives@[i];
             &&& !counts_rows(call_in(f.value)) ==> arg_ok(t, cols, of, rows, call_in(f.value), row)
-            &&& f.only matches Some(c) ==> only_ok(t, cols, of, rows, c, row)
+            &&& f.only matches Some(c) ==> only_ok(t, cols, of, rows, f.is_filter, c, row)
         }
 }
 
@@ -1126,7 +1135,7 @@ pub(super) open spec fn only_of(t: Told, cols: Columns, f: Field) -> Option<
     spec_fn(Record) -> bool,
 > {
     match f.only {
-        Some(c) => Some(|row: Record| kept(asked(t, cols, row), c)),
+        Some(c) => Some(|row: Record| reads_only(asked(t, cols, row), f.is_filter, c)),
         None => None,
     }
 }
@@ -1281,7 +1290,11 @@ proof fn lemma_agg_reads(
         records == members.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
         forall|r: Record| #[trigger]
             keep(r) == match of.gives@[i].only {
-                Some(c) => kept(asked(t, rows_cols(t, cols, of), r), c),
+                Some(c) => reads_only(
+                    asked(t, rows_cols(t, cols, of), r),
+                    of.gives@[i].is_filter,
+                    c,
+                ),
                 None => true,
             },
     ensures
@@ -1295,12 +1308,12 @@ proof fn lemma_agg_reads(
     assert(records =~= members.map_values(record));
     match f.only {
         Some(c) => {
-            let stays = |n: int| kept(asked(t, cols, rows[n].row), c);
+            let stays = |n: int| reads_only(asked(t, cols, rows[n].row), f.is_filter, c);
             assert forall|k: int| 0 <= k < members.len() implies keep(record(#[trigger] members[k]))
                 == stays(members[k]) by {
                 let row = rows[members[k]].row;
                 assert(stats_row_ok(t, cols, of, rows, row));
-                assert(only_ok(t, cols, of, rows, c, row));
+                assert(only_ok(t, cols, of, rows, f.is_filter, c, row));
             }
             lemma_kept_members(members, records, record, keep, stays);
             lemma_filter_of(members, stays);
@@ -1935,14 +1948,14 @@ pub(super) proof fn lemma_field_is(
     assert forall|keep: spec_fn(Record) -> bool|
         (forall|r: Record| #[trigger]
             keep(r) == match f.only {
-                Some(c) => kept(asked(t, kc, r), c),
+                Some(c) => reads_only(asked(t, kc, r), f.is_filter, c),
                 None => true,
             }) implies #[trigger] records.filter(keep) == got by {
         lemma_agg_reads(t, cols, of, rows, i, members, read, records, keep);
     }
     let keep = |r: Record|
         match f.only {
-            Some(condition) => kept(asked(t, kc, r), condition),
+            Some(condition) => reads_only(asked(t, kc, r), f.is_filter, condition),
             None => true,
         };
     lemma_agg_reads(t, cols, of, rows, i, members, read, records, keep);

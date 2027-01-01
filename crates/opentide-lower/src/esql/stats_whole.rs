@@ -62,8 +62,8 @@ use super::stats_proof::tidied::lemma_stats_tidy;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, has_keys,
-    is_stats_node, key_ready, lemma_stats_table, name_of, reads_one, rows_cols, stats_cols,
-    stats_ready, stats_row_ok, stats_step,
+    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, reads_one, rows_cols,
+    stats_cols, stats_ready, stats_row_ok, stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -174,7 +174,7 @@ pub(super) open spec fn all_ready(l: Lower<'_>, gives: Seq<Field>) -> bool {
 pub(super) open spec fn only_made(l: Lower<'_>, only: Option<Predicate>, f: Field) -> bool {
     &&& only is None <==> f.only is None
     &&& only matches Some(p) ==> exists|under: Lower<'_>| #[trigger]
-        of_rows(l, under) && truth_of(under, p, f.only->Some_0, plain())
+        of_rows(l, under) && truth_of(under, p, f.only->Some_0, only_stands(f.is_filter))
 }
 
 /// Whether an aggregate is written as that of a field, under a name.
@@ -476,7 +476,7 @@ proof fn lemma_one_more(
                 under,
                 p,
                 f.only->Some_0,
-                plain(),
+                only_stands(f.is_filter),
             )),
         l1.aggs is Some,
         l1.text@ == l0.text@,
@@ -533,7 +533,7 @@ proof fn lemma_one_more(
                 under,
                 only->Some_0,
                 f.only->Some_0,
-                plain(),
+                only_stands(f.is_filter),
             ));
         assert(of_rows(start, under));
     }
@@ -2050,7 +2050,7 @@ impl Lower<'_> {
                 Some(only) => Some(self.condition_of_rows(
                     only,
                     Stands {
-                        choosing: false,
+                        choosing: field.is_filter,
                         several: false,
                         under_not: false,
                     },
