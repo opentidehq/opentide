@@ -2314,3 +2314,21 @@ fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
         );
     }
 }
+
+#[test]
+fn the_letters_of_a_java_pattern_of_digits_are_read_as_java_has_them() {
+    for (pattern, format) in [
+        ("yyyy-MM-dd HH:mm:ss.SSS", "%Y-%m-%d %H:%M:%S.%3f"),
+        ("yyyy-MM-dd'T'HH:mm:ss", "%Y-%m-%dT%H:%M:%S"),
+        ("d/M/yyyy HH:mm", "%-d/%-m/%Y %H:%M"),
+        ("yyyy ''%''", "%Y '%%'"),
+    ] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{pattern}\", field=t, timezone=UTC)"
+        ));
+        assert!(
+            lowered.contains(&format!("\"format\":\"{format}\"")),
+            "{pattern}: {lowered}"
+        );
+    }
+}

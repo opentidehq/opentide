@@ -53,6 +53,7 @@ use opentide_cql::reading::Call;
 mod dates;
 mod epochs;
 mod made;
+pub(super) mod pattern;
 pub(super) mod shown;
 mod stamps;
 mod weeks;
@@ -137,43 +138,6 @@ pub(super) fn zone_of(written: &str) -> Option<String> {
     crate::zone::is_name(written).then(|| written.to_owned())
 }
 
-/// A pattern of dates and times in the letters of `strftime`, for the few
-/// letters that say the same in both. The vendor guesses a year that is not
-/// written from the time it reads the event, so a pattern without one is not
-/// among them.
-fn strftime(java: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut year = false;
-    let mut rest = java;
-    while let Some(c) = rest.chars().next() {
-        if c == '\'' {
-            let (quoted, after) = rest.get(1..)?.split_once('\'')?;
-            out.push_str(&quoted.replace('%', "%%"));
-            rest = after;
-            continue;
-        }
-        let run = rest.len() - rest.trim_start_matches(c).len();
-        let letter = match (c, run) {
-            ('y', 4) => "%Y",
-            ('M', 2) => "%m",
-            ('d', 2) => "%d",
-            ('H', 2) => "%H",
-            ('m', 2) => "%M",
-            ('s', 2) => "%S",
-            _ if c.is_ascii_alphabetic() || matches!(c, '[' | ']' | '%') => return None,
-            _ => {
-                out.push(c);
-                rest = rest.get(c.len_utf8()..)?;
-                continue;
-            }
-        };
-        year |= letter == "%Y";
-        out.push_str(letter);
-        rest = rest.get(run..)?;
-    }
-    year.then_some(out)
-}
-
 /// Where the four digits of `%Y` stand in a text of a format of `strftime`: so many
 /// characters after its start, or so many before its end. `None` where neither is
 /// fixed, and where the year stands twice.
@@ -190,6 +154,11 @@ fn year_at(format: &str) -> Option<YearAt> {
                 }
                 '%' => Some(1),
                 'b' => Some(3),
+                // `%3f`, `%6f` and `%9f`.
+                digit @ ('3' | '6' | '9') => {
+                    letters.next()?;
+                    digit.to_digit(10).map(i64::from)
+                }
                 'm' | 'd' | 'H' | 'M' | 'S' => Some(2),
                 // One digit or two: `-d` and the like.
                 '-' => {
@@ -668,12 +637,11 @@ impl Lowerer<'_> {
                 // Without a zone in the text or the call there is no time.
                 let zone = zone_of(&call.literal("timezone")?)?;
                 let zone = zone.as_str();
-                let (text, format, fits) = match strftime(&format) {
-                    Some(format) => (value, format, None),
-                    None => {
-                        let (text, format, fits) = self.month_text(&format, value, call.at)?;
-                        (text, format, Some(fits))
-                    }
+                let (text, format, fits) = if month_pattern(&format).is_some() {
+                    let (text, format, fits) = self.month_text(&format, value, call.at)?;
+                    (text, format, Some(fits))
+                } else {
+                    (value, pattern::translated(&format)?, None)
                 };
                 return self.dated_millis(call, cols, text, &format, zone, fits);
             }
