@@ -121,25 +121,11 @@ pub open spec fn loose_pattern(table: Value) -> Value {
 
 /// When the predicate that `key_test` makes of a key is true, where the key's value is `event` and
 /// the row of the table has `table` in the key's column.
-pub open spec fn code_key(
-    s: Hunted,
-    how: How,
-    text: bool,
-    case: Case,
-    event: Value,
-    table: Value,
-) -> bool {
+pub open spec fn code_key(s: Hunted, how: How, case: Case, event: Value, table: Value) -> bool {
     let (a, b) = (one(event), one(table));
-    let loose = read_as_texts(s, text);
+    let loose = read_as_texts(s);
     match how {
-        How::Exact => {
-            let (x, y) = if loose {
-                (printed(s, a), printed(s, b))
-            } else {
-                (a, b)
-            };
-            truth(s.env, s.own, means::Op::Eq, Case::Exact, false, y, x)
-        },
+        How::Exact => truth(s.env, s.own, means::Op::Eq, Case::Exact, loose, b, a),
         How::Anycase => truth(s.env, s.own, means::Op::Eq, case, loose, b, a),
         How::Wildcard => truth(
             s.env,
@@ -415,12 +401,12 @@ pub(super) proof fn lemma_not_single(v: Value)
 
 /// The code's test is the meaning's.
 #[verifier::spinoff_prover]
-pub proof fn lemma_code_key(s: Hunted, how: How, text: bool, case: Case, event: Value, table: Value)
+pub proof fn lemma_code_key(s: Hunted, how: How, case: Case, event: Value, table: Value)
     ensures
-        code_key(s, how, text, case, event, table) == key_matches(s, how, text, case, event, table),
+        code_key(s, how, case, event, table) == key_matches(s, how, case, event, table),
 {
     let (a, b) = (one(event), one(table));
-    let loose = read_as_texts(s, text);
+    let loose = read_as_texts(s);
     let empty = Value::List(Seq::empty());
     opentide_semantics::value::lemma_one_is_settled(event);
     opentide_semantics::value::lemma_one_is_settled(table);
@@ -434,7 +420,6 @@ pub proof fn lemma_code_key(s: Hunted, how: How, text: bool, case: Case, event: 
     assert(one(x) == x && one(y) == y);
     match how {
         How::Exact => {
-            lemma_equals(s.env, s.own, Case::Exact, y, x);
             assert(folded(Case::Exact, x) == x && folded(Case::Exact, y) == y) by {
                 if let Value::Str(t) = x {
                     assert(fold(Case::Exact, t) == t);
@@ -445,6 +430,9 @@ pub proof fn lemma_code_key(s: Hunted, how: How, text: bool, case: Case, event: 
             }
             if key(x) == key(y) {
                 lemma_keys_apart(Case::Exact, x, y);
+            }
+            if !loose {
+                lemma_equals(s.env, s.own, Case::Exact, b, a);
             }
         },
         How::Anycase => {
@@ -574,6 +562,18 @@ pub proof fn lemma_whole_value(e: Env, own: Map<Text, Text>, p: means::Test, x: 
 }
 
 // ---- The order by the longest prefix
+/// The number that the order has for a range: the prefix that it writes, and else 128.
+pub open spec fn code_length(v: Value) -> int {
+    match v {
+        Value::Ip(..) => 128,
+        Value::Str(text) => match read_network(text) {
+            Some((_, _, Some(prefix))) => prefix as int,
+            _ => 128,
+        },
+        _ => 0,
+    }
+}
+
 /// Whether a cell is one that an address can be in: an address, or a text that writes a network.
 pub open spec fn is_range(v: Value) -> bool {
     match v {
@@ -845,6 +845,12 @@ pub(super) proof fn lemma_second(parts: Value)
     assert(opentide_semantics::number::fraction(Value::Int(1)) == (1int, 1int));
     assert(opentide_semantics::text::fits(1));
     assert(opentide_semantics::number::whole(Value::Int(1)) == Some(1int));
+    let items = listed(parts);
+    assert(opentide_semantics::function::get(parts, Value::Int(1)) == if 0 <= 1 < items.len() {
+        items[1]
+    } else {
+        Value::Missing
+    });
 }
 
 /// The prefix of a range is what those give.
@@ -852,8 +858,8 @@ pub proof fn lemma_prefix_steps(range: Value)
     requires
         is_range(range),
     ensures
-        number_of(range) is Missing ==> prefix_length(range) == 128,
-        !(number_of(range) is Missing) ==> number_of(range) == Value::Int(prefix_length(range)),
+        number_of(range) is Missing ==> code_length(range) == 128,
+        !(number_of(range) is Missing) ==> number_of(range) == Value::Int(code_length(range)),
 {
     assert(one(range) == range);
     match range {

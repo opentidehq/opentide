@@ -686,3 +686,13 @@ fn a_second_lookup_does_not_keep_the_values_of_the_first() {
     let made = lowered("| lookup c from t by a = x | lookup d from u by b = y");
     assert_eq!(made.matches(r#""const":null"#).count(), 2, "{made}");
 }
+
+/// A table that `savelookup` saved holds numbers, so an `=` key asks whether a number matches
+/// the text of its digits also where the event's value is known to be a text.
+#[test]
+fn an_equals_key_of_a_text_has_the_open_test() {
+    let made = lowered("| lookup c from t by a = lower(x)");
+    for part in ["lookup-key-type", r#""as":"string""#] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}

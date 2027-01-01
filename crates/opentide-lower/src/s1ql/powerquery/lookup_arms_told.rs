@@ -26,9 +26,7 @@ use super::super::meaning::case_of;
 use super::flows::{Hunting, carries, hunted};
 use super::lookup_read_told::*;
 use super::lookup_told::*;
-use super::meaning::combine::{
-    has_pattern, key_matches, like, prefix_length, printed, read_as_texts,
-};
+use super::meaning::combine::{has_pattern, key_matches, like, printed, read_as_texts};
 use super::meaning::{Hunted, second};
 use super::meaning::{cell, on};
 use crate::called::{lemma_arguments_give, lemma_call_gives};
@@ -60,7 +58,6 @@ pub(super) open spec fn tells_key(
     names: Names,
     of: Hunting,
     how: How,
-    text: bool,
     param: Text,
     column: Text,
 ) -> bool {
@@ -74,7 +71,6 @@ pub(super) open spec fn tells_key(
             code_key(
                 hunted(ground(w), of),
                 how,
-                text,
                 case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false),
                 v,
                 cell(here.row, column),
@@ -89,11 +85,9 @@ pub open spec fn reads_key(held: Term, value: Term, param: Text, column: Text) -
         here.params.contains_pair(param, v) ==> #[trigger] worth(w, value, here, v)
 }
 
-/// `=` of a text.
-pub(super) proof fn lemma_key_text(
+/// `=`.
+pub(super) proof fn lemma_key_exact(
     r: Predicate,
-    first: formal::Json,
-    whole: formal::Json,
     made: formal::Json,
     held: Term,
     value: Term,
@@ -104,18 +98,10 @@ pub(super) proof fn lemma_key_text(
 )
     requires
         reads_key(held, value, param, column),
-        compares(
-            first,
-            held.formal(),
-            Op::Eq(None),
-            formal::Json::List(seq![value.formal()]),
-            crate::words::Truth::False.formal(),
-        ),
-        put_in(first, "elements"@, Elements::Whole.formal(), whole),
-        put_in(whole, "both_missing"@, crate::words::Truth::True.formal(), made),
-        dressed(r.formal(), made),
+        whole_test(made, held.formal(), Op::Eq(None), value.formal()),
+        answers_texts(r, names, made, made),
     ensures
-        tells_key(r, names, of, How::Exact, true, param, column),
+        tells_key(r, names, of, How::Exact, param, column),
 {
     assert forall|w: World, here: Scope, v: Value|
         #![trigger carries(w, names), here.params.contains_pair(param, v)]
@@ -127,123 +113,6 @@ pub(super) proof fn lemma_key_text(
         code_key(
             hunted(ground(w), of),
             How::Exact,
-            true,
-            case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false),
-            v,
-            cell(here.row, column),
-        ),
-    ) by {
-        let x = one(cell(here.row, column));
-        assert(worth(w, held, here, x));
-        assert(worth(w, value, here, v));
-        lemma_exact_reads(w);
-        lemma_whole_predicate(
-            w,
-            r,
-            first,
-            whole,
-            made,
-            made,
-            held,
-            Op::Eq(None),
-            value,
-            here,
-            x,
-            v,
-            means::Op::Eq,
-            Case::Exact,
-            false,
-        );
-        opentide_semantics::value::lemma_one_is_settled(cell(here.row, column));
-        opentide_semantics::value::lemma_one_is_settled(v);
-        lemma_truth_one(
-            w.env,
-            w.module.tokenizers,
-            means::Op::Eq,
-            Case::Exact,
-            false,
-            x,
-            cell(here.row, column),
-            v,
-            one(v),
-        );
-    }
-}
-
-/// `=` of what is not known to be a text: the two as they are, or as texts.
-pub(super) proof fn lemma_key_either(
-    r: Predicate,
-    made: formal::Json,
-    why: Unknown,
-    a: Predicate,
-    b: Predicate,
-    held: Term,
-    value: Term,
-    held_text: Term,
-    value_text: Term,
-    bare_held: Term,
-    call_held: formal::Json,
-    held_args: Seq<Term>,
-    bare_value: Term,
-    call_value: formal::Json,
-    value_args: Seq<Term>,
-    names: Names,
-    of: Hunting,
-    param: Text,
-    column: Text,
-)
-    requires
-        reads_key(held, value, param, column),
-        dressed(held_text.formal(), bare_held.formal()),
-        call_held == call_json("cast"@, crate::made::each(held_args)),
-        put_in(call_held, "to"@, formal::Json::Str("string"@), bare_held.formal()),
-        held_args.len() == 1,
-        held_args[0].formal() == held.formal(),
-        dressed(value_text.formal(), bare_value.formal()),
-        call_value == call_json("cast"@, crate::made::each(value_args)),
-        put_in(call_value, "to"@, formal::Json::Str("string"@), bare_value.formal()),
-        value_args.len() == 1,
-        value_args[0].formal() == value.formal(),
-        forall|w: World, at: Scope, x: Value, y: Value|
-            #![trigger worth(w, held, at, x), worth(w, value, at, y)]
-            worth(w, held, at, x) && worth(w, value, at, y) ==> true_when(
-                w,
-                a,
-                at,
-                truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, y),
-            ),
-        forall|w: World, at: Scope, x: Value, y: Value|
-            #![trigger worth(w, held_text, at, x), worth(w, value_text, at, y)]
-            worth(w, held_text, at, x) && worth(w, value_text, at, y) ==> true_when(
-                w,
-                b,
-                at,
-                truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, y),
-            ),
-        dressed(r.formal(), made),
-        forall|p: means::Predicate| #[trigger]
-            says(made, p) ==> (p matches means::Predicate::Open(open) && opens(
-                open,
-                why,
-                a.formal(),
-                b.formal(),
-            )),
-        forall|w: World| #[trigger]
-            carries(w, names) ==> why.name() == "powerquery"@ + seq![':'] + "lookup-key-type"@,
-    ensures
-        tells_key(r, names, of, How::Exact, false, param, column),
-{
-    assert forall|w: World, here: Scope, v: Value|
-        #![trigger carries(w, names), here.params.contains_pair(param, v)]
-        carries(w, names) && here.elements == Map::<Text, Value>::empty()
-            && here.params.contains_pair(param, v) implies true_when(
-        w,
-        r,
-        here,
-        code_key(
-            hunted(ground(w), of),
-            How::Exact,
-            false,
             case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false),
             v,
             cell(here.row, column),
@@ -251,12 +120,11 @@ pub(super) proof fn lemma_key_either(
     ) by {
         let s = hunted(ground(w), of);
         let x = one(cell(here.row, column));
+        let op = Op::Eq(None);
         assert(worth(w, held, here, x));
         assert(worth(w, value, here, v));
-        lemma_text_cast(w, held_text, bare_held, call_held, held_args, held, here, x);
-        lemma_text_cast(w, value_text, bare_value, call_value, value_args, value, here, v);
-        lemma_printed(s, cell(here.row, column));
-        lemma_printed(s, v);
+        lemma_exact_reads(w);
+        assert(text_asked(w, names, made, held, op, value, here, x, v, means::Op::Eq, Case::Exact));
         opentide_semantics::value::lemma_one_is_settled(cell(here.row, column));
         opentide_semantics::value::lemma_one_is_settled(v);
         lemma_truth_one(
@@ -264,28 +132,11 @@ pub(super) proof fn lemma_key_either(
             w.module.tokenizers,
             means::Op::Eq,
             Case::Exact,
-            false,
+            read_as_texts(s),
             x,
             cell(here.row, column),
             v,
             one(v),
-        );
-        let hb = printed(s, x);
-        let vb = printed(s, v);
-        assert(worth(w, held_text, here, hb));
-        assert(worth(w, value_text, here, vb));
-        lemma_open_text(
-            w,
-            r,
-            made,
-            why,
-            a.formal(),
-            b.formal(),
-            a,
-            b,
-            here,
-            truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, v),
-            truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, hb, vb),
         );
     }
 }
@@ -300,7 +151,6 @@ pub(super) proof fn lemma_key_anycase(
     value: Term,
     names: Names,
     of: Hunting,
-    text: bool,
     param: Text,
     column: Text,
 )
@@ -308,7 +158,7 @@ pub(super) proof fn lemma_key_anycase(
         reads_key(held, value, param, column),
         op matches Op::Eq(Some(c)) && c.formal() == case,
         whole_test(made, held.formal(), op, value.formal()),
-        answers_texts(r, names, made, made, text),
+        answers_texts(r, names, made, made),
         forall|w: World, here: Scope, c: means::Choice<Case>|
             #![trigger carries(w, names), taken(w.env, c), here.row]
             carries(w, names) && here.elements == Map::<Text, Value>::empty() && form::option::<
@@ -318,7 +168,7 @@ pub(super) proof fn lemma_key_anycase(
                 false,
             ),
     ensures
-        tells_key(r, names, of, How::Anycase, text, param, column),
+        tells_key(r, names, of, How::Anycase, param, column),
 {
     assert forall|w: World, here: Scope, v: Value|
         #![trigger carries(w, names), here.params.contains_pair(param, v)]
@@ -330,7 +180,6 @@ pub(super) proof fn lemma_key_anycase(
         code_key(
             hunted(ground(w), of),
             How::Anycase,
-            text,
             case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false),
             v,
             cell(here.row, column),
@@ -358,7 +207,7 @@ pub(super) proof fn lemma_key_anycase(
             w.module.tokenizers,
             means::Op::Eq,
             c,
-            read_as_texts(s, text),
+            read_as_texts(s),
             x,
             cell(here.row, column),
             v,
@@ -382,7 +231,6 @@ pub(super) proof fn lemma_key_glob(
     loose: Term,
     names: Names,
     of: Hunting,
-    text: bool,
     param: Text,
     column: Text,
 )
@@ -402,12 +250,11 @@ pub(super) proof fn lemma_key_glob(
         whole_test(made_loose, value.formal(), op2, loose.formal()),
         forall|w: World, here: Scope| #[trigger]
             worth(w, pattern, here, strict_pattern(one(cell(here.row, column)))),
-        !text ==> forall|w: World, here: Scope| #[trigger]
+        forall|w: World, here: Scope| #[trigger]
             worth(w, loose, here, loose_pattern(one(cell(here.row, column)))),
-        text ==> made_loose == made && op2 == op && loose == pattern,
-        answers_texts(r, names, made, made_loose, text),
+        answers_texts(r, names, made, made_loose),
     ensures
-        tells_key(r, names, of, How::Wildcard, text, param, column),
+        tells_key(r, names, of, How::Wildcard, param, column),
 {
     assert forall|w: World, here: Scope, v: Value|
         #![trigger carries(w, names), here.params.contains_pair(param, v)]
@@ -419,7 +266,6 @@ pub(super) proof fn lemma_key_glob(
         code_key(
             hunted(ground(w), of),
             How::Wildcard,
-            text,
             case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false),
             v,
             cell(here.row, column),
@@ -434,11 +280,7 @@ pub(super) proof fn lemma_key_glob(
         let m = means::Op::Glob(means::Choice::Set(Wildcards::Sql));
         let b = one(cell(here.row, column));
         let y = strict_pattern(b);
-        let y2 = if text {
-            y
-        } else {
-            loose_pattern(b)
-        };
+        let y2 = loose_pattern(b);
         assert(worth(w, value, here, v));
         assert(worth(w, pattern, here, y));
         assert(worth(w, loose, here, y2));
@@ -448,8 +290,8 @@ pub(super) proof fn lemma_key_glob(
         assert(text_asked(w, names, made_loose, value, op2, loose, here, v, y2, m, c));
         opentide_semantics::value::lemma_one_is_settled(cell(here.row, column));
         opentide_semantics::value::lemma_one_is_settled(v);
-        assert(loose_run(w.env, text) == read_as_texts(s, text));
-        if loose_run(w.env, text) {
+        assert(loose_run(w.env) == read_as_texts(s));
+        if loose_run(w.env) {
             lemma_truth_one(w.env, w.module.tokenizers, m, c, true, one(v), v, y2, y2);
         } else {
             lemma_truth_one(w.env, w.module.tokenizers, m, c, false, one(v), v, y, y);
@@ -466,7 +308,6 @@ pub(super) proof fn lemma_key_cidr(
     value: Term,
     names: Names,
     of: Hunting,
-    text: bool,
     param: Text,
     column: Text,
 )
@@ -482,7 +323,7 @@ pub(super) proof fn lemma_key_cidr(
         put_in(first, "elements"@, Elements::Whole.formal(), made),
         dressed(r.formal(), made),
     ensures
-        tells_key(r, names, of, How::Cidr, text, param, column),
+        tells_key(r, names, of, How::Cidr, param, column),
 {
     assert forall|w: World, here: Scope, v: Value|
         #![trigger carries(w, names), here.params.contains_pair(param, v)]
@@ -494,7 +335,6 @@ pub(super) proof fn lemma_key_cidr(
         code_key(
             hunted(ground(w), of),
             How::Cidr,
-            text,
             case_of(on(hunted(ground(w), of), here.row, Seq::empty()), false),
             v,
             cell(here.row, column),

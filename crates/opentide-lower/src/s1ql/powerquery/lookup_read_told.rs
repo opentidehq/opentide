@@ -25,9 +25,7 @@ use super::super::calls::{casting, comes, lemma_cast_made, lemma_core};
 use super::super::meaning::case_of;
 use super::flows::{Hunting, carries, hunted};
 use super::lookup_told::*;
-use super::meaning::combine::{
-    has_pattern, key_matches, like, prefix_length, printed, read_as_texts,
-};
+use super::meaning::combine::{has_pattern, key_matches, like, printed, read_as_texts};
 use super::meaning::{Hunted, second};
 use super::meaning::{cell, on};
 use crate::called::{lemma_arguments_give, lemma_call_gives};
@@ -54,9 +52,9 @@ macro_rules! letters {
 verus! {
 
 // ---- What `key_test` makes, read
-/// Whether a run reads the two sides of a key as texts, where the key is not known to be one.
-pub open spec fn loose_run(e: Env, text: bool) -> bool {
-    !text && (e.opened)("powerquery:"@ + "lookup-key-type"@).nth == 1
+/// Whether a run reads the two sides of a key as texts.
+pub open spec fn loose_run(e: Env) -> bool {
+    (e.opened)("powerquery:"@ + "lookup-key-type"@).nth == 1
 }
 
 /// Whether a value is the test of one value, whole, that a `lookup` starts from.
@@ -209,7 +207,6 @@ pub open spec fn answers_texts(
     names: Names,
     j: formal::Json,
     loose: formal::Json,
-    text: bool,
 ) -> bool {
     forall|
         w: World,
@@ -245,7 +242,7 @@ pub open spec fn answers_texts(
             w,
             r,
             at,
-            if loose_run(w.env, text) {
+            if loose_run(w.env) {
                 truth(w.env, w.module.tokenizers, m, c, true, x2, y2)
             } else {
                 truth(w.env, w.module.tokenizers, m, c, false, x, y)
@@ -645,51 +642,6 @@ pub proof fn lemma_glob_reads(w: World, why: Unknown, op: Op)
     }
 }
 
-/// A `cast` to a text of a term is worth what its value prints as.
-pub(super) proof fn lemma_text_cast(
-    w: World,
-    r: Term,
-    made: Term,
-    call: formal::Json,
-    args: Seq<Term>,
-    of: Term,
-    at: Scope,
-    v: Value,
-)
-    requires
-        dressed(r.formal(), made.formal()),
-        call == call_json("cast"@, crate::made::each(args)),
-        put_in(call, "to"@, formal::Json::Str("string"@), made.formal()),
-        args.len() == 1,
-        args[0].formal() == of.formal(),
-        worth(w, of, at, v),
-    ensures
-        worth(
-            w,
-            r,
-            at,
-            match opentide_semantics::json::as_text(one(v)) {
-                Some(t) => Value::Str(t),
-                None => Value::Missing,
-            },
-        ),
-{
-    let text = opentide_semantics::words::Kind::Str;
-    let f = casting(text);
-    assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && terms_say(crate::made::each(args), xs) && g
-        == f) by {
-        reveal_strlit("string");
-        text.lemma_reads();
-        lemma_cast_made(call, made.formal(), crate::made::each(args), text, x);
-    }
-    let u = super::super::meaning::core(w.env, f, seq![v]);
-    lemma_core(w.env, f, f, seq![v]);
-    assert(worth(w, args[0], at, v));
-    lemma_called_worth(w, r, made, args, f, at, seq![v], u);
-    lemma_cast_text(w.env, v);
-}
-
 /// [`truth`] is the same of a value and of what it is read as.
 pub proof fn lemma_truth_one(
     e: Env,
@@ -856,14 +808,6 @@ pub proof fn lemma_chosen_worth(
             v,
         );
     }
-}
-
-/// A range is read as itself.
-pub proof fn lemma_range_one(v: Value)
-    ensures
-        is_range(one(v)) ==> one(one(v)) == one(v) && prefix_length(one(v)) == prefix_length(v),
-{
-    opentide_semantics::value::lemma_one_is_settled(v);
 }
 
 } // verus!

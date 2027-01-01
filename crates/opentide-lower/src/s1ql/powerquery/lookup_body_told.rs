@@ -8,6 +8,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_s1ql::hunt::{Does, How, Key, Lookup, Stage};
+use opentide_semantics::address::read_network;
 use opentide_semantics::canonical::get;
 use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{Scope, Stop, Table as Tuples, Tuple, as_map, is_order};
@@ -27,8 +28,7 @@ use opentide_semantics::words::{Dir, Place};
 use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
 
-use super::super::kind::Kind;
-use super::super::meaning::{case_of, kind_of, value};
+use super::super::meaning::{case_of, value};
 use super::flows::{
     Hunting, Knows, Ordering, after_knows, beside, carries, commands, flow_of, found_at, hunted,
     is_ours, is_plain, keeps_order, lemma_made_less, lemma_placed, lemma_then,
@@ -36,10 +36,10 @@ use super::flows::{
     rank_of, starts, ways_of, widens, windows_read,
 };
 use super::lookup_read_told::lemma_dressed_worth;
-use super::lookup_told::{code_key, is_range, lemma_code_key};
+use super::lookup_told::{code_key, code_length, is_range, lemma_code_key};
 use super::meaning::combine::{
     enriched, key_matches, last_range, looked_up, prefix_length, row_matches, taken_from,
-    taken_row, takes_at,
+    taken_row, takes_at, whole_prefix,
 };
 use super::meaning::{Flow, Hunted, cell, is_box, on, seen};
 use super::order_told::{lemma_count_set, reads_column};
@@ -185,7 +185,6 @@ pub open spec fn key_told(
             code_key(
                 hunted(ground(w), hunting),
                 key.how,
-                kind_of(key.value) == Some(Kind::Text),
                 case_of(on(hunted(ground(w), hunting), here.row, Seq::empty()), false),
                 v,
                 cell(here.row, key.column@),
@@ -228,7 +227,7 @@ pub open spec fn longest(order: Order, column: Text) -> bool {
             w,
             order.0@[0].0,
             here,
-            Value::Int(prefix_length(cell(here.row, column))),
+            Value::Int(code_length(one(cell(here.row, column)))),
         )
 }
 
@@ -270,16 +269,8 @@ pub proof fn lemma_last_network(by: Seq<Key>, n: int)
 }
 
 /// What a key's test is proved to say is what is asked of it.
-pub proof fn lemma_key_told(
-    test: Predicate,
-    names: Names,
-    hunting: Hunting,
-    key: Key,
-    name: Text,
-    is_string: bool,
-)
+pub proof fn lemma_key_told(test: Predicate, names: Names, hunting: Hunting, key: Key, name: Text)
     requires
-        is_string == (kind_of(key.value) == Some(Kind::Text)),
         forall|w: World, here: Scope, v: Value|
             #![trigger carries(w, names), here.params.contains_pair(name, v)]
             carries(w, names) && plain(here) && here.params.contains_pair(name, v) ==> true_when(
@@ -289,7 +280,6 @@ pub proof fn lemma_key_told(
                 code_key(
                     hunted(ground(w), hunting),
                     key.how,
-                    is_string,
                     case_of(on(hunted(ground(w), hunting), here.row, Seq::empty()), false),
                     v,
                     cell(here.row, key.column@),
@@ -351,7 +341,6 @@ pub proof fn lemma_meets_one(names: Names, hunting: Hunting, by: Seq<Key>, one: 
         let held = code_key(
             s,
             by[0].how,
-            kind_of(by[0].value) == Some(Kind::Text),
             case_of(on(s, here.row, Seq::empty()), false),
             v,
             cell(here.row, by[0].column@),
@@ -362,7 +351,6 @@ pub proof fn lemma_meets_one(names: Names, hunting: Hunting, by: Seq<Key>, one: 
                 assert forall|i: int| 0 <= i < by.len() implies key_matches(
                     s,
                     (#[trigger] by[i]).how,
-                    kind_of(by[i].value) == Some(Kind::Text),
                     case_of(q, false),
                     value(q, by[i].value),
                     cell(here.row, by[i].column@),
@@ -379,14 +367,12 @@ proof fn lemma_key_matched(s: Hunted, key: Key, row: Record, found: Seq<Value>, 
         code_key(
             s,
             key.how,
-            kind_of(key.value) == Some(Kind::Text),
             case_of(on(s, table, Seq::empty()), false),
             value(on(s, row, found), key.value),
             cell(table, key.column@),
         ) == key_matches(
             s,
             key.how,
-            kind_of(key.value) == Some(Kind::Text),
             case_of(on(s, row, found), false),
             value(on(s, row, found), key.value),
             cell(table, key.column@),
@@ -396,7 +382,6 @@ proof fn lemma_key_matched(s: Hunted, key: Key, row: Record, found: Seq<Value>, 
     lemma_code_key(
         s,
         key.how,
-        kind_of(key.value) == Some(Kind::Text),
         case_of(on(s, row, found), false),
         value(on(s, row, found), key.value),
         cell(table, key.column@),
@@ -446,7 +431,6 @@ pub proof fn lemma_meets_all(
                 key_matches(
                     s,
                     by[i].how,
-                    kind_of(by[i].value) == Some(Kind::Text),
                     case_of(q, false),
                     value(q, by[i].value),
                     cell(here.row, by[i].column@),
@@ -463,7 +447,6 @@ pub proof fn lemma_meets_all(
                 assert forall|i: int| 0 <= i < by.len() implies key_matches(
                     s,
                     (#[trigger] by[i]).how,
-                    kind_of(by[i].value) == Some(Kind::Text),
                     case_of(q, false),
                     value(q, by[i].value),
                     cell(here.row, by[i].column@),
@@ -679,8 +662,8 @@ proof fn lemma_one_kept(
             exists|m: int|
                 0 <= m < rows.len() && out == seq![#[trigger] rows[m]] && (order.0@.len() > 0
                     ==> forall|i: int|
-                    0 <= i < rows.len() ==> prefix_length(cell((#[trigger] rows[i]).row, column))
-                        <= prefix_length(cell(rows[m].row, column)))
+                    0 <= i < rows.len() ==> code_length(one(cell((#[trigger] rows[i]).row, column)))
+                        <= code_length(one(cell(rows[m].row, column))))
         })),
 {
     lemma_keep_read(j, from, count, order, p);
@@ -694,7 +677,7 @@ proof fn lemma_one_kept(
             if order.0@.len() == 0 {
                 Seq::<Value>::empty()
             } else {
-                seq![Value::Int(prefix_length(cell(row, column)))]
+                seq![Value::Int(code_length(one(cell(row, column))))]
             };
         let good = |row: Record| order.0@.len() > 0 ==> is_range(one(cell(row, column)));
         assert forall|here: Scope, i: int|
@@ -710,7 +693,7 @@ proof fn lemma_one_kept(
                 w,
                 order.0@[0].0,
                 here,
-                Value::Int(prefix_length(cell(here.row, column))),
+                Value::Int(code_length(one(cell(here.row, column)))),
             ));
         }
         lemma_keep_sorted_on(w, p, at, values, good);
@@ -761,16 +744,16 @@ proof fn lemma_first_longest(
         is_order(turn, rows.len()),
         is_sorted(rows, turn, seq![(Dir::Desc, Place::Last)], values),
         forall|row: Record| #[trigger]
-            values(row) == seq![Value::Int(prefix_length(cell(row, column)))],
+            values(row) == seq![Value::Int(code_length(one(cell(row, column))))],
     ensures
         forall|i: int|
-            0 <= i < rows.len() ==> prefix_length(cell((#[trigger] rows[i]).row, column))
-                <= prefix_length(cell(rows[turn[0]].row, column)),
+            0 <= i < rows.len() ==> code_length(one(cell((#[trigger] rows[i]).row, column)))
+                <= code_length(one(cell(rows[turn[0]].row, column))),
 {
     let ways = seq![(Dir::Desc, Place::Last)];
-    assert forall|i: int| 0 <= i < rows.len() implies prefix_length(
-        cell((#[trigger] rows[i]).row, column),
-    ) <= prefix_length(cell(rows[turn[0]].row, column)) by {
+    assert forall|i: int| 0 <= i < rows.len() implies code_length(
+        one(cell((#[trigger] rows[i]).row, column)),
+    ) <= code_length(one(cell(rows[turn[0]].row, column))) by {
         crate::told::lemma_is_order(turn, rows.len());
         assert(turn.contains(i));
         let b = choose|b: int| 0 <= b < turn.len() && turn[b] == i;
@@ -778,8 +761,8 @@ proof fn lemma_first_longest(
             let x = as_keys(values(rows[turn[0]].row));
             let y = as_keys(values(rows[turn[b]].row));
             assert(!(stands(ways, x, y, ways.len()) is After));
-            let p = prefix_length(cell(rows[turn[0]].row, column));
-            let q = prefix_length(cell(rows[i].row, column));
+            let p = code_length(one(cell(rows[turn[0]].row, column)));
+            let q = code_length(one(cell(rows[i].row, column)));
             let unit = opentide_semantics::value::two_to(1074) as int;
             assert(x =~= seq![opentide_semantics::value::Key::Number(p * unit)]);
             assert(y =~= seq![opentide_semantics::value::Key::Number(q * unit)]);
@@ -959,16 +942,21 @@ proof fn lemma_inner(
         }
     }
     assert(ranged == (order.0@.len() > 0));
+    // The family of the address that the network key compares.
+    let six = family(one(value(on(s, row, found), of.by@[c].value)));
     if c >= 0 {
-        assert forall|i: int| 0 <= i < some.len() implies is_range(
-            one(cell((#[trigger] some[i]).row, column)),
-        ) by {
+        assert forall|i: int| 0 <= i < some.len() implies {
+            &&& is_range(one(cell((#[trigger] some[i]).row, column)))
+            &&& prefix_length(cell(some[i].row, column)) == capped(
+                code_length(one(cell(some[i].row, column))),
+                six,
+            )
+        } by {
             assert(matching(some[i].row));
             let q = on(s, row, found);
             assert(of.by@[c].how is Cidr);
             lemma_matched_range(
                 s,
-                kind_of(of.by@[c].value) == Some(Kind::Text),
                 case_of(q, false),
                 value(q, of.by@[c].value),
                 cell(some[i].row, column),
@@ -1009,8 +997,8 @@ proof fn lemma_inner(
         let m = choose|m: int|
             0 <= m < some.len() && one_of == seq![#[trigger] some[m]] && (order.0@.len() > 0
                 ==> forall|i: int|
-                0 <= i < some.len() ==> prefix_length(cell((#[trigger] some[i]).row, column))
-                    <= prefix_length(cell(some[m].row, column)));
+                0 <= i < some.len() ==> code_length(one(cell((#[trigger] some[i]).row, column)))
+                    <= code_length(one(cell(some[m].row, column))));
         let j = from[m];
         assert(some[m] == all[j]);
         assert(all[j].row == table[j]);
@@ -1025,6 +1013,9 @@ proof fn lemma_inner(
             let i = choose|i: int| 0 <= i < from.len() && from[i] == other;
             assert(some[i] == all[other]);
             assert(column == of.by@[last].column@);
+            assert(code_length(one(cell(some[i].row, column))) <= code_length(
+                one(cell(some[m].row, column)),
+            ));
         }
         assert(taken_row(s, of, row, found, j));
         let t = one_of[0];
@@ -1224,20 +1215,40 @@ proof fn lemma_kept_from(rows: Tuples, keep: spec_fn(Record) -> bool) -> (from: 
     }
 }
 
-/// A value that a network key matches is a range.
+/// The family of an address or of a network.
+spec fn family(v: Value) -> bool {
+    match one(v) {
+        Value::Ip(six, _) => six,
+        Value::Str(text) => read_network(text) matches Some((six, _, _)) && six,
+        _ => false,
+    }
+}
+
+/// A number of the order, up to all the bits of the family.
+spec fn capped(length: int, six: bool) -> int {
+    if length > whole_prefix(six) {
+        whole_prefix(six)
+    } else {
+        length
+    }
+}
+
+/// A value that a network key matches is a range of the address's family, whose length is its
+/// number of the order, up to all its bits.
 proof fn lemma_matched_range(
     s: Hunted,
-    text: bool,
     case: opentide_semantics::words::Case,
     event: Value,
     table: Value,
 )
     requires
-        key_matches(s, How::Cidr, text, case, event, table),
+        key_matches(s, How::Cidr, case, event, table),
     ensures
         is_range(one(table)),
+        prefix_length(table) == capped(code_length(one(table)), family(one(event))),
 {
     lemma_one_is_settled(table);
+    lemma_one_is_settled(event);
     assert(in_network(one(one(event)), one(one(table))) is True);
 }
 

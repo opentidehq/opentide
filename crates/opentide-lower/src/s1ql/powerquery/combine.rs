@@ -3,7 +3,7 @@
 
 #[cfg(verus_keep_ghost)]
 use super::super::calls::{casting, lemma_cast_made};
-use super::super::kind::{Kind, kind_of};
+use super::super::kind::Kind;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::case_of;
 #[cfg(verus_keep_ghost)]
@@ -18,9 +18,7 @@ use super::found_told::{
     found_one, lemma_dataset, lemma_finds, lemma_found_more, lemma_one_found, taken_read,
 };
 #[cfg(verus_keep_ghost)]
-use super::lookup_arms_told::{
-    lemma_key_anycase, lemma_key_cidr, lemma_key_either, lemma_key_glob, lemma_key_text,
-};
+use super::lookup_arms_told::{lemma_key_anycase, lemma_key_cidr, lemma_key_exact, lemma_key_glob};
 #[cfg(verus_keep_ghost)]
 use super::lookup_body_told::{
     hidden, key_told, lemma_key_told, lemma_lookup, lemma_meets_all, lemma_meets_one, lemma_null,
@@ -35,17 +33,16 @@ use super::lookup_pattern_told::{
 use super::lookup_read_told::{
     answers_texts, choose_first, lemma_called_worth, lemma_chosen_worth, lemma_cidr_predicate,
     lemma_dressed_worth, lemma_exact_reads, lemma_get_comes, lemma_glob_reads, lemma_int_comes,
-    lemma_made_whole, lemma_open_text, lemma_passed_read, lemma_plain_functions, lemma_range_one,
-    lemma_split_comes, lemma_text_cast, lemma_truth_one, lemma_whole_predicate, loose_run,
-    op_reads, text_asked,
+    lemma_made_whole, lemma_open_text, lemma_passed_read, lemma_plain_functions, lemma_split_comes,
+    lemma_text_cast, lemma_truth_one, lemma_whole_predicate, loose_run, op_reads, text_asked,
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_told::{
-    code_key, doubled, is_range, lemma_prefix_steps, lemma_printed, loose_pattern, number_of,
-    parts_of, strict_pattern, truth,
+    code_key, code_length, doubled, is_range, lemma_prefix_steps, lemma_printed, loose_pattern,
+    number_of, parts_of, strict_pattern, truth,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::combine::{prefix_length, printed, read_as_texts};
+use super::meaning::combine::{printed, read_as_texts};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, cell, is_box, on, second};
 use super::order::{carried_keys, has, numbered};
@@ -530,18 +527,17 @@ impl Making<'_, '_> {
             let param = numbered("k", i);
             proof_decl! { let ghost (was, before, tested) = (*self, params@, tests@); }
             params.push((param.clone(), self.computed(&key.value, found)));
-            let is_string = matches!(kind_of(&key.value), Some(Kind::Text));
-            let test = self.key_test(&key.column, key.how, &param, is_string, at);
+            let test = self.key_test(&key.column, key.how, &param, at);
             proof! {
                 assert forall|w: World, here: Scope, v: Value|
                     #![trigger carries(w, all_names), here.params.contains_pair(param@, v)]
                     carries(w, all_names) && plain(here) && here.params.contains_pair(param@, v)
                         implies true_when(w, test, here, code_key(hunted(ground(w), hunt), key.how,
-                            is_string, case_of(on(hunted(ground(w), hunt), here.row,
-                            Seq::empty()), false), v, cell(here.row, key.column@))) by {
+                            case_of(on(hunted(ground(w), hunt), here.row, Seq::empty()), false),
+                            v, cell(here.row, key.column@))) by {
                     assert(carries(w, names_of(*self)));
                 }
-                lemma_key_told(test, all_names, hunt, by@[i as int], param@, is_string);
+                lemma_key_told(test, all_names, hunt, by@[i as int], param@);
             }
             tests.push(test);
             if matches!(key.how, How::Cidr) {
@@ -776,8 +772,7 @@ impl Making<'_, '_> {
         Ok(r)
     }
 
-    /// Whether a row of the table is one for the value, which may be known to be
-    /// a text.
+    /// Whether a row of the table is one for the value.
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         ensures
@@ -785,18 +780,11 @@ impl Making<'_, '_> {
                 #![trigger carries(w, names_of(*self)), here.params.contains_pair(param@, v)]
                 carries(w, names_of(*self)) && plain(here) && here.params.contains_pair(param@, v)
                     ==> true_when(w, r, here, code_key(hunted(ground(w), hunting(*self)), how,
-                        is_string, case_of(on(hunted(ground(w), hunting(*self)), here.row,
-                        Seq::empty()), false), v, cell(here.row, column@))),
+                        case_of(on(hunted(ground(w), hunting(*self)), here.row, Seq::empty()),
+                        false), v, cell(here.row, column@))),
     )]
     #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
-    fn key_test(
-        &self,
-        column: &str,
-        how: How,
-        param: &str,
-        is_string: bool,
-        at: ByteSpan,
-    ) -> Predicate {
+    fn key_test(&self, column: &str, how: How, param: &str, at: ByteSpan) -> Predicate {
         let field = Term::field(column, None);
         proof_decl! { let ghost bare_held = field.formal(); }
         let held = self.term_at(field, at);
@@ -812,7 +800,7 @@ impl Making<'_, '_> {
             lemma_passed_read(v_term, bare_value, param@);
         }
         match how {
-            How::Exact if is_string => {
+            How::Exact => {
                 let values = vec![value];
                 proof_decl! { let ghost listed = values@; }
                 let test = Predicate::test(held, Op::Eq(None), values, Truth::False);
@@ -821,51 +809,12 @@ impl Making<'_, '_> {
                     assert(made::each(listed)->List_0 =~= seq![v_term.formal()]);
                 }
                 let test = test.elements(Elements::Whole);
-                // Measured and documented: null matches null.
-                proof_decl! { let ghost whole = test.formal(); }
-                let both = test.both_missing(Truth::True);
-                proof_decl! { let ghost made = both.formal(); }
-                let r = self.pred_at(both, at);
                 proof! {
-                    lemma_key_text(r, first, whole, made, h, v_term, names, of, param@, column@);
+                    lemma_made_whole(test.formal(), h.formal(), Op::Eq(None), v_term.formal());
                 }
-                r
-            }
-            How::Exact => {
-                // A table of a CSV file holds texts.
-                let why = self.session.unknown("lookup-key-type");
-                let of_held = vec![held.again()];
-                proof_decl! { let ghost held_args = of_held@; }
-                let call = Term::call("cast", of_held);
-                proof_decl! { let ghost call_held = call.formal(); }
-                let made_held = call.with("to", "string");
-                proof_decl! { let ghost bare_held_text = made_held; }
-                proof_decl! { let ghost made_held_json = made_held.formal(); }
-                let held_text = self.term_at(made_held, at);
-                let of_value = vec![value.again()];
-                proof_decl! { let ghost value_args = of_value@; }
-                let call = Term::call("cast", of_value);
-                proof_decl! { let ghost call_value = call.formal(); }
-                let made_value = call.with("to", "string");
-                proof_decl! { let ghost made_value_json = made_value.formal(); }
-                proof_decl! { let ghost bare_value_text = made_value; }
-                let value_text = self.term_at(made_value, at);
-                proof_decl! { let ghost (ht, vt) = (held_text, value_text); }
-                let strict = self.both_or_equal(held, value, at);
-                let loose = self.both_or_equal(held_text, value_text, at);
-                proof_decl! { let ghost (a, b) = (strict, loose); }
-                let open = Predicate::open(&why, strict, loose);
-                proof_decl! { let ghost made = open.formal(); }
-                let r = self.pred_at(open, at);
-                proof! {
-                    assert forall|w: World| #[trigger] carries(w, names) implies why.name()
-                        == "powerquery"@ + seq![':'] + "lookup-key-type"@ by {
-                        assert((names.given)(ground(w)));
-                    }
-                    lemma_key_either(r, made, why, a, b, h, v_term, ht, vt, bare_held_text,
-                        call_held, held_args, bare_value_text, call_value, value_args, names, of,
-                        param@, column@);
-                }
+                proof_decl! { let ghost made = test.formal(); }
+                let r = self.number_as_text(test, None, at);
+                proof! { lemma_key_exact(r, made, h, v_term, names, of, param@, column@); }
                 r
             }
             How::Anycase => {
@@ -884,7 +833,7 @@ impl Making<'_, '_> {
                 let test = test.elements(Elements::Whole);
                 proof! { lemma_made_whole(test.formal(), h.formal(), o, v_term.formal()); }
                 proof_decl! { let ghost made = test.formal(); }
-                let r = self.number_as_text(test, None, is_string, at);
+                let r = self.number_as_text(test, None, at);
                 proof! {
                     assert forall|w: World, here: Scope, c: means::Choice<Case>|
                         #![trigger carries(w, names), taken(w.env, c), here.row]
@@ -897,8 +846,8 @@ impl Making<'_, '_> {
                         assert(lower.fits(on(hunted(ground(w), of), here.row, Seq::empty()), w,
                             here));
                     }
-                    lemma_key_anycase(r, cased.formal(), o, made, h, v_term, names, of, is_string,
-                        param@, column@);
+                    lemma_key_anycase(r, cased.formal(), o, made, h, v_term, names, of, param@,
+                        column@);
                 }
                 r
             }
@@ -921,37 +870,25 @@ impl Making<'_, '_> {
                 }
                 let test = test.elements(Elements::Whole);
                 proof! { lemma_made_whole(test.formal(), v_term.formal(), o, p_term.formal()); }
-                proof_decl! {
-                    let ghost made = test.formal();
-                    let ghost mut made_loose = made;
-                    let ghost mut o2 = o;
-                    let ghost mut l_term = p_term;
+                proof_decl! { let ghost made = test.formal(); }
+                let case = Choice::open(&why, Case::Exact, Case::Ascii);
+                let op = Op::Glob(case, Wildcards::Sql);
+                proof_decl! { let ghost o2 = op; }
+                let pattern = self.text_pattern(held, at);
+                proof_decl! { let ghost l_term = pattern; }
+                let values = vec![pattern];
+                proof_decl! { let ghost listed = values@; }
+                let texts = Predicate::test(value, op, values, Truth::False);
+                proof_decl! { let ghost first = texts.formal(); }
+                proof! {
+                    assert(made::each(listed)->List_0 =~= seq![l_term.formal()]);
                 }
-                let texts = if is_string {
-                    None
-                } else {
-                    let case = Choice::open(&why, Case::Exact, Case::Ascii);
-                    let op = Op::Glob(case, Wildcards::Sql);
-                    let pattern = self.text_pattern(held, at);
-                    proof! {
-                        o2 = op;
-                        l_term = pattern;
-                    }
-                    let values = vec![pattern];
-                    proof_decl! { let ghost listed = values@; }
-                    let test = Predicate::test(value, op, values, Truth::False);
-                    proof_decl! { let ghost first = test.formal(); }
-                    proof! {
-                        assert(made::each(listed)->List_0 =~= seq![l_term.formal()]);
-                    }
-                    let test = test.elements(Elements::Whole);
-                    proof! {
-                        lemma_made_whole(test.formal(), v_term.formal(), o2, l_term.formal());
-                        made_loose = test.formal();
-                    }
-                    Some(test)
-                };
-                let r = self.number_as_text(test, texts, is_string, at);
+                let texts = texts.elements(Elements::Whole);
+                proof! {
+                    lemma_made_whole(texts.formal(), v_term.formal(), o2, l_term.formal());
+                }
+                proof_decl! { let ghost made_loose = texts.formal(); }
+                let r = self.number_as_text(test, Some(texts), at);
                 proof! {
                     assert forall|w: World| #[trigger] carries(w, names) implies why.name()
                         == "powerquery"@ + seq![':'] + "wildcard-key-case"@ by {
@@ -963,16 +900,13 @@ impl Making<'_, '_> {
                         assert(worth(w, h, here, value::one(cell(here.row, column@))));
                         assert(worth(w, given, here, value::one(cell(here.row, column@))));
                     }
-                    if !is_string {
-                        assert forall|w: World, here: Scope| #[trigger] worth(w, l_term, here,
-                            loose_pattern(value::one(cell(here.row, column@)))) by {
-                            opentide_semantics::value::lemma_one_is_settled(
-                                cell(here.row, column@));
-                            assert(worth(w, h, here, value::one(cell(here.row, column@))));
-                        }
+                    assert forall|w: World, here: Scope| #[trigger] worth(w, l_term, here,
+                        loose_pattern(value::one(cell(here.row, column@)))) by {
+                        opentide_semantics::value::lemma_one_is_settled(cell(here.row, column@));
+                        assert(worth(w, h, here, value::one(cell(here.row, column@))));
                     }
                     lemma_key_glob(r, why, o, o2, made, made_loose, h, v_term, p_term, l_term,
-                        names, of, is_string, param@, column@);
+                        names, of, param@, column@);
                 }
                 r
             }
@@ -988,66 +922,24 @@ impl Making<'_, '_> {
                 proof_decl! { let ghost made = test.formal(); }
                 let r = self.pred_at(test, at);
                 proof! {
-                    lemma_key_cidr(r, first, made, h, v_term, names, of, is_string, param@,
-                        column@);
+                    lemma_key_cidr(r, first, made, h, v_term, names, of, param@, column@);
                 }
                 r
             }
         }
     }
 
-    #[verus_spec(r =>
-        ensures
-            forall|w: World, at: Scope, x: Value, y: Value|
-                #![trigger worth(w, held, at, x), worth(w, value, at, y)]
-                worth(w, held, at, x) && worth(w, value, at, y) ==> true_when(w, r, at,
-                    truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, y)),
-    )]
-    fn both_or_equal(&self, held: Term, value: Term, at: ByteSpan) -> Predicate {
-        proof_decl! { let ghost (h, v) = (held, value); }
-        let values = vec![value];
-        proof_decl! { let ghost listed = values@; }
-        let test = Predicate::test(held, Op::Eq(None), values, Truth::False);
-        proof_decl! { let ghost first = test.formal(); }
-        proof! {
-            assert(made::each(listed)->List_0 =~= seq![v.formal()]);
-        }
-        let test = test.elements(Elements::Whole);
-        proof_decl! { let ghost whole = test.formal(); }
-        let both = test.both_missing(Truth::True);
-        proof_decl! { let ghost made = both.formal(); }
-        let r = self.pred_at(both, at);
-        proof! {
-            assert forall|w: World, at: Scope, x: Value, y: Value|
-                #![trigger worth(w, h, at, x), worth(w, v, at, y)]
-                worth(w, h, at, x) && worth(w, v, at, y) implies true_when(w, r, at,
-                    truth(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, false, x, y))
-            by {
-                lemma_exact_reads(w);
-                lemma_whole_predicate(w, r, first, whole, made, made, h, Op::Eq(None), v, at, x,
-                    y, means::Op::Eq, Case::Exact, false);
-            }
-        }
-        r
-    }
-
-    /// A test of a key's text, where the event may have a number: whether that
-    /// is matched by its digits, or by nothing, no page says. Null matches null.
+    /// A test of a key: whether a number is matched by the text of its digits, or
+    /// by no text, no page says. Null matches null.
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         ensures
             answers_texts(r, names_of(*self), test.formal(), match &texts {
                 Some(texts) => texts.formal(),
                 None => test.formal(),
-            }, is_string),
+            }),
     )]
-    fn number_as_text(
-        &self,
-        test: Predicate,
-        texts: Option<Predicate>,
-        is_string: bool,
-        at: ByteSpan,
-    ) -> Predicate {
+    fn number_as_text(&self, test: Predicate, texts: Option<Predicate>, at: ByteSpan) -> Predicate {
         proof_decl! {
             let ghost whole = test.formal();
             let ghost whole_loose = match &texts {
@@ -1058,29 +950,6 @@ impl Making<'_, '_> {
         }
         let strict = test.both_missing(Truth::True);
         proof_decl! { let ghost made = strict.formal(); }
-        if is_string {
-            let r = self.pred_at(strict, at);
-            proof! {
-                assert forall|
-                    w: World, at: Scope, of: Term, op: Op, value: Term, x: Value, y: Value,
-                    of2: Term, op2: Op, value2: Term, x2: Value, y2: Value, m: means::Op, c: Case,
-                |
-                    #![trigger text_asked(w, names, whole, of, op, value, at, x, y, m, c),
-                        text_asked(w, names, whole_loose, of2, op2, value2, at, x2, y2, m, c)]
-                    text_asked(w, names, whole, of, op, value, at, x, y, m, c) && text_asked(w,
-                        names, whole_loose, of2, op2, value2, at, x2, y2, m, c)
-                    implies true_when(w, r, at, if loose_run(w.env, is_string) {
-                        truth(w.env, w.module.tokenizers, m, c, true, x2, y2)
-                    } else {
-                        truth(w.env, w.module.tokenizers, m, c, false, x, y)
-                    }) by {
-                    let first = choose_first(whole, of.formal(), op, value.formal());
-                    lemma_whole_predicate(w, r, first, whole, made, made, of, op, value, at, x, y,
-                        m, c, false);
-                }
-            }
-            return r;
-        }
         let why = self.session.unknown("lookup-key-type");
         let other = match texts {
             Some(texts) => texts.both_missing(Truth::True),
@@ -1104,7 +973,7 @@ impl Making<'_, '_> {
                     text_asked(w, names, whole_loose, of2, op2, value2, at, x2, y2, m, c)]
                 text_asked(w, names, whole, of, op, value, at, x, y, m, c) && text_asked(w,
                     names, whole_loose, of2, op2, value2, at, x2, y2, m, c)
-                implies true_when(w, r, at, if loose_run(w.env, is_string) {
+                implies true_when(w, r, at, if loose_run(w.env) {
                     truth(w.env, w.module.tokenizers, m, c, true, x2, y2)
                 } else {
                     truth(w.env, w.module.tokenizers, m, c, false, x, y)
@@ -1299,7 +1168,7 @@ impl Making<'_, '_> {
             forall|w: World, here: Scope|
                 is_range(value::one(cell(here.row, column@)))
                     ==> #[trigger] worth(w, r.0@[0].0, here,
-                        Value::Int(prefix_length(cell(here.row, column@)))),
+                        Value::Int(code_length(value::one(cell(here.row, column@))))),
     )]
     fn longest_prefix(&self, column: &str, at: ByteSpan) -> Order {
         let field = Term::field(column, None);
@@ -1348,9 +1217,8 @@ impl Making<'_, '_> {
             assert forall|w: World, here: Scope|
                 is_range(value::one(cell(here.row, column@)))
                     implies #[trigger] worth(w, last, here,
-                        Value::Int(prefix_length(cell(here.row, column@)))) by {
+                        Value::Int(code_length(value::one(cell(here.row, column@))))) by {
                 let range = value::one(cell(here.row, column@));
-                lemma_range_one(cell(here.row, column@));
                 assert(worth(w, range_term, here, range));
                 lemma_text_worth(w, bare_slash, here, "/"@);
                 lemma_dressed_worth(w, slash_term, bare_slash, here, Value::Str("/"@));
@@ -1396,8 +1264,7 @@ impl Making<'_, '_> {
                 lemma_either_comes(w.env, number_of(range), Value::Int(128));
                 lemma_prefix_steps(range);
                 lemma_called_worth(w, last, last_made, last_args, coalesce, here,
-                    seq![number_of(range), Value::Int(128)],
-                    Value::Int(prefix_length(cell(here.row, column@))));
+                    seq![number_of(range), Value::Int(128)], Value::Int(code_length(range)));
             }
         }
         r
@@ -1405,31 +1272,133 @@ impl Making<'_, '_> {
 }
 
 /// The columns of the table that a `lookup` reads.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|a: int, b: int| 0 <= a < b < r@.len() ==> (#[trigger] r@[a])@ != (#[trigger] r@[b])@,
+        forall|a: int|
+            0 <= a < r@.len() ==> read_by(by@, by@.len() as int, (#[trigger] r@[a])@) || read_taken(
+                taken@, taken@.len() as int, r@[a]@),
+        forall|k: int| 0 <= k < by@.len() ==> listed_in(r@, (#[trigger] by@[k]).column@),
+        forall|k: int| 0 <= k < taken@.len() ==> listed_in(r@, (#[trigger] taken@[k]).0@),
+)]
 fn read_columns(by: &[Key], taken: &[(String, String)]) -> Vec<String> {
     let mut columns: Vec<String> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= by@.len(),
+            once(columns@),
+            forall|a: int|
+                0 <= a < columns@.len() ==> read_by(by@, i as int, (#[trigger] columns@[a])@),
+            forall|k: int| 0 <= k < i ==> listed_in(columns@, (#[trigger] by@[k]).column@),
         decreases by@.len() - i,
     ))]
     while i < by.len() {
+        proof_decl! { let ghost was = columns@; }
         add(&mut columns, &by[i].column);
+        proof! {
+            lemma_added(was, columns@, by@[i as int].column@);
+            assert forall|a: int| 0 <= a < columns@.len() implies read_by(by@, i + 1,
+                (#[trigger] columns@[a])@) by {
+                if a < was.len() {
+                    assert(columns@[a] == was[a]);
+                    assert(read_by(by@, i as int, was[a]@));
+                }
+            }
+        }
         i += 1;
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= taken@.len(),
+            once(columns@),
+            forall|a: int|
+                0 <= a < columns@.len() ==> read_by(
+                    by@,
+                    by@.len() as int,
+                    (#[trigger] columns@[a])@,
+                ) || read_taken(taken@, i as int, columns@[a]@),
+            forall|k: int|
+                0 <= k < by@.len() ==> listed_in(columns@, (#[trigger] by@[k]).column@),
+            forall|k: int| 0 <= k < i ==> listed_in(columns@, (#[trigger] taken@[k]).0@),
         decreases taken@.len() - i,
     ))]
     while i < taken.len() {
+        proof_decl! { let ghost was = columns@; }
         add(&mut columns, &taken[i].0);
+        proof! {
+            lemma_added(was, columns@, taken@[i as int].0@);
+            assert forall|a: int| 0 <= a < columns@.len() implies read_by(by@, by@.len() as int,
+                (#[trigger] columns@[a])@) || read_taken(taken@, i + 1, columns@[a]@) by {
+                if a < was.len() {
+                    assert(columns@[a] == was[a]);
+                }
+            }
+        }
         i += 1;
     }
     columns
 }
+
+#[cfg(verus_keep_ghost)]
+vstd::prelude::verus! {
+
+/// Whether one of the first `n` keys is of a column.
+spec fn read_by(by: Seq<Key>, n: int, name: Text) -> bool {
+    exists|k: int| 0 <= k < n && (#[trigger] by[k]).column@ == name
+}
+
+/// Whether one of the first `n` columns taken is this one.
+spec fn read_taken(taken: Seq<(String, String)>, n: int, name: Text) -> bool {
+    exists|k: int| 0 <= k < n && (#[trigger] taken[k]).0@ == name
+}
+
+spec fn listed_in(columns: Seq<String>, name: Text) -> bool {
+    exists|a: int| 0 <= a < columns.len() && (#[trigger] columns[a])@ == name
+}
+
+/// Whether no name is there twice.
+spec fn once(columns: Seq<String>) -> bool {
+    forall|a: int, b: int|
+        0 <= a < b < columns.len() ==> (#[trigger] columns[a])@ != (#[trigger] columns[b])@
+}
+
+/// What `add` leaves has what it had, and the name.
+proof fn lemma_added(was: Seq<String>, now: Seq<String>, name: Text)
+    requires
+        once(was),
+        listed_in(was, name) ==> now == was,
+        !listed_in(was, name) ==> now.len() == was.len() + 1 && now.drop_last() == was
+            && now.last()@ == name,
+    ensures
+        once(now),
+        listed_in(now, name),
+        was.len() <= now.len(),
+        forall|a: int| 0 <= a < was.len() ==> #[trigger] now[a] == was[a],
+        forall|a: int| 0 <= a < now.len() ==> a < was.len() || (#[trigger] now[a])@ == name,
+        forall|other: Text| listed_in(was, other) ==> #[trigger] listed_in(now, other),
+{
+    if !listed_in(was, name) {
+        assert(now[was.len() as int]@ == name);
+        assert forall|a: int| 0 <= a < was.len() implies #[trigger] now[a] == was[a] by {
+            assert(now.drop_last()[a] == now[a]);
+        }
+        assert forall|a: int, b: int| 0 <= a < b < now.len() implies (#[trigger] now[a])@ != (
+        #[trigger] now[b])@ by {
+            assert(now[a] == was[a]);
+            if b < was.len() {
+                assert(now[b] == was[b]);
+            }
+        }
+    }
+    assert forall|other: Text| listed_in(was, other) implies #[trigger] listed_in(now, other) by {
+        let a = choose|a: int| 0 <= a < was.len() && (#[trigger] was[a])@ == other;
+        assert(now[a] == was[a]);
+    }
+}
+
+} // verus!
 
 /// Adds a name that is not yet there.
 #[verus_spec(
