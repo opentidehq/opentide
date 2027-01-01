@@ -761,6 +761,53 @@ impl Lowerer<'_> {
         Some(test)
     }
 
+    /// The condition as `array:filter()` asks it of each element, which is there:
+    /// [`Lowerer::element_passes`] where the element goes by its name.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
+                ==> cols.layout().elements[other] != var@,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+                #![trigger old(self).place(*cols).sees(q, w, s), here.element(i, var@, u)]
+                old(self).place(*cols).sees(q, w, s) && crate::told::alike(here, s) && one_string(u) ==> true_when(
+                    w,
+                    p,
+                    here.element(i, var@, u),
+                    passes_condition(bound_to(q, var@, u), *condition, old(self).depth as nat),
+                ),
+    )]
+    pub(super) fn element_filter(
+        &mut self,
+        condition: &Arg,
+        var: &str,
+        cols: &Columns,
+    ) -> Option<Predicate> {
+        let inner = cols.around_element(var);
+        proof! { assert(old(self).place(inner) == inside(old(self).place(*cols), var@)); }
+        let r = self.element_passes(condition, &inner)?;
+        proof! {
+            let of = old(self).place(*cols);
+            let depth = old(self).depth as nat;
+            assert forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+                #![trigger of.sees(q, w, s), here.element(i, var@, u)]
+                of.sees(q, w, s) && crate::told::alike(here, s) && one_string(u) implies true_when(
+                    w,
+                    r,
+                    here.element(i, var@, u),
+                    passes_condition(bound_to(q, var@, u), *condition, depth),
+                ) by {
+                lemma_inside(of, q, w, s, here, i, var@, u);
+                let p = bound_to(q, var@, u);
+                assert(old(self).place(inner).sees(p, w, here.element(i, var@, u)));
+            }
+        }
+        Some(r)
+    }
+
     /// The condition of an element: a pipeline of filters, or one filter's call.
     #[verus_spec(r =>
         requires

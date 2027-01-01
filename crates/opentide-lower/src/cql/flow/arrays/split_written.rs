@@ -112,7 +112,7 @@ proof fn lemma_says_itself(d: Text)
 }
 
 /// The last `[` of a name whose tail has none.
-proof fn lemma_last_open(head: Text, tail: Text)
+pub(in crate::cql) proof fn lemma_last_open(head: Text, tail: Text)
     requires
         forall|i: int| 0 <= i < tail.len() ==> #[trigger] tail[i] != '[',
     ensures
