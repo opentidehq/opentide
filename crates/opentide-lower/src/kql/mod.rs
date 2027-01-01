@@ -25,7 +25,11 @@ mod aggregate;
 mod arithmetic;
 #[cfg(verus_keep_ghost)]
 mod beside;
+#[cfg(verus_keep_ghost)]
+mod called;
 mod calling;
+#[cfg(verus_keep_ghost)]
+mod calling_tables;
 mod calls;
 #[cfg(verus_keep_ghost)]
 mod captured;
@@ -90,7 +94,11 @@ mod patterned;
 #[cfg(verus_keep_ghost)]
 mod picked;
 #[cfg(verus_keep_ghost)]
+mod printed;
+#[cfg(verus_keep_ghost)]
 mod projected;
+#[cfg(verus_keep_ghost)]
+mod ranged;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod renamed;
@@ -149,12 +157,14 @@ use crate::words::{BoxRows, Dir, Place};
 use copies::Copies;
 #[cfg(verus_keep_ghost)]
 use frame::reads_alike;
+#[cfg(verus_keep_ghost)]
+use frame::{declares_tables, last_held};
 use kinds::Kinds;
 #[cfg(verus_keep_ghost)]
 use sorted::order_is_read;
 #[cfg(verus_keep_ghost)]
 use sourced::{answers, lemma_answers, names_of_query};
-use tree::{Expr, Let};
+use tree::{Expr, Let, Of};
 use types::{Columns, Table, Type};
 
 /// The most expansions inside one another: Kusto's functions do not call
@@ -484,16 +494,18 @@ impl<'q> Kql<'q> {
         ensures
             final(self).s == old(self).s,
             final(self).work >= old(self).work,
+            final(self).given == old(self).given,
             final(self).level == old(self).level,
             final(self).catalog == old(self).catalog,
             final(self).names == old(self).names,
             final(self).ordered == old(self).ordered,
-            old(self).made@.len() == 0 ==> final(self).made@.len() == 0,
+            old(self).made@.len() == 0 || !declares_tables(lets@) ==> final(self).made
+                == old(self).made,
     )]
     fn declare(&mut self, lets: &[Rc<Let>], depth: usize) {
         self.takes(work_of_lets(lets, &self.depths));
         bind_lets(lets, &mut self.lets, &mut self.bound);
-        if !self.made.is_empty() {
+        if !self.made.is_empty() && has_tables(lets) {
             forget_lets(lets, &mut self.made);
         }
         set_depths(lets, depth, &mut self.depths);
@@ -538,6 +550,29 @@ fn bind_lets(lets: &[Rc<Let>], all: &mut Vec<(String, ByteSpan)>, bound: &mut BT
         all.push((one.name.clone(), one.at));
         bound.insert(one.name.clone());
     }
+}
+
+/// Whether some `let`s stand for another thing than a value: only those are made once.
+#[verus_spec(r =>
+    ensures
+        r == declares_tables(lets@),
+)]
+fn has_tables(lets: &[Rc<Let>]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= lets@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] lets@[k]).of is Value,
+        decreases lets@.len() - i,
+    ))]
+    while i < lets.len() {
+        if !matches!(lets[i].of, Of::Value(_)) {
+            proof! { assert(!(lets@[i as int].of is Value)); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// What some `let`s became before is not what they are now.
@@ -602,18 +637,6 @@ fn ignored_apart(
 }
 
 impl Kql<'_> {
-    fn held(&self, number: usize) -> Option<&Held> {
-        let found = self.given.iter().find(|(one, _)| *one == number);
-        found.map(|(_, held)| held)
-    }
-
-    fn give(&mut self, number: usize, held: Held) {
-        match self.given.iter_mut().find(|(one, _)| *one == number) {
-            Some(entry) => entry.1 = held,
-            None => self.given.push((number, held)),
-        }
-    }
-
     /// What answers whether a name or a call is of a table.
     fn kinds<R>(&self, ask: impl FnOnce(Kinds<'_>) -> R) -> R {
         let is_table_given = |number| matches!(self.held(number), Some(Held::Rows(..)));
@@ -623,8 +646,7 @@ impl Kql<'_> {
         })
     }
 
-    /// An answer does not depend on a value, whatever is in it: the expression,
-    /// and the arguments and `let`s that its names stand for.
+    /// An answer does not depend on a value ([`leave_unread`]).
     fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
         leave_unread(&mut self.ignored, of, value, because);
     }
@@ -645,6 +667,43 @@ impl Kql<'_> {
     )]
     fn takes(&mut self, parts: usize) {
         self.work = self.work.saturating_add(parts);
+    }
+
+    /// What a number of the query stands for: what it was given last.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(held) => last_held(self.given@, number as nat) == Some(*held),
+                None => last_held(self.given@, number as nat) is None,
+            },
+    )]
+    fn held(&self, number: usize) -> Option<&Held> {
+        let mut i = self.given.len();
+        proof! { assert(self.given@.take(i as int) =~= self.given@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.given@.len(),
+                last_held(self.given@, number as nat) == last_held(self.given@.take(i as int), number as nat),
+            decreases i,
+        ))]
+        while i > 0 {
+            i -= 1;
+            proof! { assert(self.given@.take(i as int + 1).drop_last() =~= self.given@.take(i as int)); }
+            if self.given[i].0 == number {
+                return Some(&self.given[i].1);
+            }
+        }
+        None
+    }
+
+    /// A number of the query stands for something from here on.
+    #[verus_spec(
+        ensures
+            *final(self) == (Kql { given: final(self).given, ..*old(self) }),
+            final(self).given@ == old(self).given@.push((number, held)),
+    )]
+    fn give(&mut self, number: usize, held: Held) {
+        self.given.push((number, held));
     }
 
     /// Counts the columns of a table that are looked for, one after another,

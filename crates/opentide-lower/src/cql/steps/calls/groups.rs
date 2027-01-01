@@ -370,6 +370,8 @@ impl Lowerer<'_> {
                 ) && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
             !r ==> *final(flow) == *old(flow),
     )]
+    // Its own solver: beside the rest of the module it runs out of time.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     #[expect(clippy::collapsible_if, reason = "what Verus reads")]
     pub(in crate::cql) fn group_count_step(

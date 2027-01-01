@@ -1,5 +1,5 @@
 //! What is said of a `tstats` is said of some: `told_tstats` has `tstats count where index=main
-//! a=b by h`, and the run of [`covers_whole`](super::covers_whole), with its one event, is within
+//! a=b by x`, and the run of [`covers_whole`](super::covers_whole), with its one event, is within
 //! what that is proved for.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -61,14 +61,14 @@ use crate::told::plans::Ground;
 
 verus! {
 
-/// Whether a stage is `tstats count where index=main a=b by h`, of a data model or not, and with
+/// Whether a stage is `tstats count where index=main a=b by x`, of a data model or not, and with
 /// `summariesonly=t` or without.
 pub(in crate::spl) open spec fn is_it(of: Stage, tstats: Tstats) -> bool {
     &&& quiet(of)
     &&& !tstats.has_macro && !(tstats.source is Other) && is_one(source_of(tstats))
     &&& tstats.terms matches Some(search) && is_first(search)
     &&& tstats.items@.len() == 1 && is_count(tstats.items@[0])
-    &&& tstats.by matches Some(by) && texts_of(by@) == seq!["h"@]
+    &&& tstats.by matches Some(by) && texts_of(by@) == seq!["x"@]
 }
 
 /// Something is said of it.
@@ -85,17 +85,17 @@ pub(in crate::spl) proof fn check_told(of: Stage, tstats: Tstats)
     hide(super::meaning::stages::statistics::asked);
     hide(super::begun::told_first);
     reveal(told_tstats);
-    reveal_strlit("h");
+    reveal_strlit("x");
     reveal_strlit("count");
     reveal_strlit("_time");
     reveal_strlit("_indextime");
-    let (items, by) = (tstats.items@, seq!["h"@]);
+    let (items, by) = (tstats.items@, seq!["x"@]);
     lemma_its_count(items);
     lemma_its_terms(tstats.terms->0);
     let all = all_asked(items);
     let cols = of_events();
     assert(names_of(all) =~= seq!["count"@]);
-    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(by[0] == "x"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
     assert(!said_again(all, 0));
     assert(told_groups(cols, by, all));

@@ -1,5 +1,5 @@
 //! That the theorem of [`super::whole`] is of searches that begin with `tstats`: its premises hold
-//! together for `| tstats count where index=main a=b by h | where count>5`, one event that the
+//! together for `| tstats count where index=main a=b by x | where count>5`, one event that the
 //! first stage counts, and any module that spells its tokenizers.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -56,13 +56,13 @@ spec fn is_over(of: Expr) -> bool {
     }
 }
 
-/// Whether a stage is `tstats count where index=main a=b by h`, over the events.
+/// Whether a stage is `tstats count where index=main a=b by x`, over the events.
 spec fn is_tally(of: Stage) -> bool {
     of.does matches Does::Tstats(tstats) && is_it(of, tstats) && of.options@.len() == 0
         && tstats.source is Events
 }
 
-/// Whether a search is `| tstats count where index=main a=b by h | where count>5`.
+/// Whether a search is `| tstats count where index=main a=b by x | where count>5`.
 spec fn is_counted(of: Pipeline) -> bool {
     &&& of.stages@.len() == 2
     &&& is_tally(of.stages@[0])

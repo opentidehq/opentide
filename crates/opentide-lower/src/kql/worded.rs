@@ -15,7 +15,7 @@ use vstd::prelude::*;
 
 use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{choice_named, is_call, is_column, is_literal, types_said, values_said};
-use super::frame::{asked, covered, goes_on, had_room, values_of};
+use super::frame::{asked, covered, goes_on, ready, values_of};
 use super::meaning::calls::{
     as_texts, builtin, builtin_type, delimiting, extracted, joined_all, joining, odd_rewrite,
     replaced_pattern, split_text, substring, swapped_all, trimmed, typed_by,
@@ -311,7 +311,7 @@ pub(in crate::kql) open spec fn walks_word(
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) ==> {
             &&& goes_on(before, after)
             &&& row1 == row0
-            &&& had_room(before, after) && fits_word(
+            &&& ready(q, before, after) && fits_word(
                 q,
                 word,
                 values_said(q, of),

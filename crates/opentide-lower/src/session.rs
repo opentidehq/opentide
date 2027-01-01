@@ -291,6 +291,15 @@ impl Session<'_> {
         proof! { assert(self.large@.drop_last() =~= old(self).large@); }
     }
 
+    /// How many parts were too large for a module.
+    #[verus_spec(r =>
+        ensures
+            r == self.large().len(),
+    )]
+    pub(crate) const fn marks(&self) -> usize {
+        self.large.len()
+    }
+
     /// Takes the marks of what was too large, for a while.
     #[verus_spec(r =>
         ensures
@@ -1075,7 +1084,6 @@ fn set_one_aside(all: &mut Vec<LeftOut>, outline: &mut Outline, one: LeftOut) {
 }
 
 /// The name of a part that a plan was too deep for.
-// unproved(no-promise): a name that nothing else has, which `Session::eased` asks
 #[verus_verify(external_body)]
 fn part_name(of: usize) -> String {
     format!("part::{of}")

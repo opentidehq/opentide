@@ -1,7 +1,7 @@
 //! That the theorem of [`super::whole`] is of searches with more than two stages: it asks of each
 //! one what the stages before it make of the columns.
 //!
-//! The search is `index=main a=b | eval a=b | where x=1 | stats count by h`.
+//! The search is `index=main a=b | eval a=b | where x=1 | stats count by x`.
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
@@ -70,17 +70,17 @@ spec fn is_eval(of: Stage) -> bool {
     }
 }
 
-/// Whether a stage is `stats count by h`.
+/// Whether a stage is `stats count by x`.
 spec fn is_stats(of: Stage) -> bool {
     &&& of.name@ == "stats"@ && of.options@.len() == 0
     &&& of.does matches Does::Counts(counts) && {
         &&& !counts.has_where && counts.over@.len() == 0
-        &&& counts.by matches Some(by) && texts_of(by@) == seq!["h"@]
+        &&& counts.by matches Some(by) && texts_of(by@) == seq!["x"@]
         &&& counts.items@.len() == 1 && is_count(counts.items@[0])
     }
 }
 
-/// Whether a search is `index=main a=b | eval a=b | where x=1 | stats count by h`.
+/// Whether a search is `index=main a=b | eval a=b | where x=1 | stats count by x`.
 spec fn is_chain(of: Pipeline) -> bool {
     &&& of.stages@.len() == 4
     &&& of.stages@[0].does matches Does::Search(Some(search)) && is_first(search)
@@ -96,14 +96,14 @@ proof fn lemma_its_cols(of: Pipeline)
         is_chain(of),
     ensures
         cols_at(of, 1) == of_events(),
-        !cols_at(of, 3).known.contains_key("h"@),
+        !cols_at(of, 3).known.contains_key("x"@),
         cols_at(of, 3).elements == of_events().elements,
 {
     reveal_with_fuel(cols_at, 3);
     reveal_with_fuel(eval_layout, 2);
     reveal_strlit("a");
-    reveal_strlit("h");
-    assert("a"@[0] != "h"@[0]);
+    reveal_strlit("x");
+    assert("a"@[0] != "x"@[0]);
 }
 
 /// Something is said of it, and each of its stages stops where the one before does.

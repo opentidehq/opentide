@@ -21,12 +21,13 @@
 //!   `staged::told_stage` does not name;
 //! - a run whose window Splunk refuses, of a search that begins with `tstats`;
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
-//!   known (`laid::runs_at`);
-//! - what the reader makes of the text, and the rows of a `list` whose order Splunk leaves open
+//!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
+//!   stand equal: `sort`, `stats`, a `dedup` with `sortby`, `mvexpand` or another `reverse`;
+//! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose order Splunk leaves open
 //!   ([`lists_within`]).
 //!
 //! That the module's tokenizers have the patterns of a search (`words::spelled`) is part of what is
-//! proved. `untold` counts the searches that the theorem is of.
+//! proved. `untold` counts searches that the theorem is of.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop, Table as Tuples, is_order};
 #[cfg(verus_keep_ghost)]

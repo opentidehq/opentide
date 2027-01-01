@@ -18,6 +18,8 @@ use crate::words::BoxRows;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::boxes::*;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::boxes_said::{lemma_named_written, lemma_unnamed_written};
+#[cfg(verus_keep_ghost)]
 use super::super::flow::columns::{can_set, lemma_columns_apart};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::layouts::sets_in;
@@ -30,7 +32,7 @@ use super::super::flow::{self, Shape, a_row, answers_rows, fit};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Layout, column_of};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::boxes::{any_events, left_open};
+use super::super::stages::read::boxes::left_open;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::writable;
 use super::super::{Columns, Event, Flow, Lowerer};
@@ -90,6 +92,8 @@ proof fn lemma_row_answered(
     v: Value,
 )
     requires
+        forall|name: Text| #[trigger]
+            cols.lists.contains(column_of(name)) ==> name.len() > 0 && name.last() == ']',
         fit(g, s, row),
         answers_rows(v),
         s.query == query,
@@ -113,6 +117,7 @@ proof fn lemma_row_answered(
                 Some(of) => Some(of.to_set()),
                 None => None,
             },
+            v,
             row,
             over(
                 row,
@@ -131,6 +136,7 @@ proof fn lemma_row_answered(
         Some(of) => {
             let new = over(row, opentide_semantics::meaning::added(v, Some(stored_as(of))));
             lemma_answered_row(g, query, cols, row, v, of);
+            lemma_named_written(g, query, cols, t.cols, row, v, of);
             assert forall|name: Text| #[trigger]
                 present.difference(of.to_set()).contains(name) implies !(value_at(
                 new,
@@ -149,6 +155,7 @@ proof fn lemma_row_answered(
         },
         None => {
             lemma_answered_any(g, query, cols, row, v);
+            lemma_unnamed_written(g, query, cols, t.cols, row, v);
         },
     }
 }
@@ -162,14 +169,14 @@ impl<'q> Lowerer<'q> {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
-    /// A stage of which only the text is known: any events at all may be behind it.
+    /// A stage of which only the text is known: what LogScale answers for it is behind it.
     #[verus_spec(
         requires
             old(flow).told(self.query@, self.plans()),
             old(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
         ensures
             final(flow).told(self.query@, self.plans()),
-            final(flow).may() == flow::behind(old(flow).may(), any_events()),
+            final(flow).may() == flow::behind(old(flow).may(), left_open(name@, BoxRows::Any, None)),
             final(flow).cols.layout() == after_any(old(flow).cols.layout()),
             final(flow).cols.kept() == (Set::<Seq<char>>::empty(), Seq::<flow::ways::Way>::empty(), false),
             final(flow).aggregated == old(flow).aggregated,
@@ -190,7 +197,7 @@ impl<'q> Lowerer<'q> {
             old(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
         ensures
             final(flow).told(self.query@, self.plans()),
-            final(flow).may() == flow::behind(old(flow).may(), any_events()),
+            final(flow).may() == flow::behind(old(flow).may(), left_open(of.name@, BoxRows::Any, None)),
             final(flow).cols.layout() == after_any(old(flow).cols.layout()),
             final(flow).cols.kept() == (Set::<Seq<char>>::empty(), Seq::<flow::ways::Way>::empty(), false),
             final(flow).aggregated == old(flow).aggregated,
@@ -229,8 +236,13 @@ impl<'q> Lowerer<'q> {
                 lemma_fields_alone(g, query, t.cols, row);
                 assert(all_there(Set::empty(), row));
             }
-            lemma_box_any(node.formal(), under.formal(), names, boxed, None, s, t, was.said@);
-            let made = flow::behind(was.said@, any_events());
+            assert forall|name: Text| #[trigger]
+                t.cols.lists.contains(column_of(name)) implies name.len() > 0 && name.last()
+                == ']' by {
+                super::super::lemma_no_field_of_a_list(flow.cols, name);
+            }
+            lemma_box_any(node.formal(), under.formal(), names, boxed, s, t, was.said@);
+            let made = flow::behind(was.said@, left_open(boxed.name@, BoxRows::Any, None));
             flow.said@ = made;
             lemma_as_flows(flow.plan.formal(), node.formal(), names, t, made);
         }
@@ -248,13 +260,14 @@ impl<'q> Lowerer<'q> {
             final(self).query == old(self).query,
             final(self).depth == old(self).depth,
             final(flow).told(final(self).query@, final(self).plans()),
-            exists|rows: BoxRows, fields: Option<Set<Text>>|
-                final(flow).may() == flow::behind(old(flow).may(), #[trigger] left_open(rows, fields)),
+            exists|name: Text, rows: BoxRows, fields: Option<Set<Text>>|
+                final(flow).may() == flow::behind(old(flow).may(), #[trigger] left_open(name, rows, fields)),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
             between(*old(flow), *final(flow)),
     )]
     pub(in crate::cql) fn box_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let of = self.signed(call, &flow.cols);
+        proof_decl! { let ghost named = of.name@; }
         let (rows, sets) = self.shaped(call);
         let aggregates = aggregate_call(call);
         let can = match &sets {
@@ -263,11 +276,11 @@ impl<'q> Lowerer<'q> {
         };
         if matches!(rows, BoxRows::Any) || !can {
             self.boxed_step(flow, at, of, BoxRows::Any);
-            proof! { assert(left_open(BoxRows::Any, None) == any_events()); }
+            proof! { assert(flow.may() == flow::behind(old(flow).may(), left_open(named, BoxRows::Any, None))); }
         } else {
             proof_decl! { let ghost fields = fields_in(sets); }
             self.row_box(flow, at, of, rows, sets);
-            proof! { assert(flow.may() == flow::behind(old(flow).may(), left_open(rows, fields))); }
+            proof! { assert(flow.may() == flow::behind(old(flow).may(), left_open(named, rows, fields))); }
         }
         if aggregates {
             flow.aggregated = true;
@@ -285,7 +298,7 @@ impl<'q> Lowerer<'q> {
                 0 <= i < names@.len() ==> can_set(old(flow).cols.layout(), (#[trigger] names@[i])@),
         ensures
             final(flow).told(self.query@, self.plans()),
-            final(flow).may() == flow::behind(old(flow).may(), left_open(rows, fields_in(sets))),
+            final(flow).may() == flow::behind(old(flow).may(), left_open(of.name@, rows, fields_in(sets))),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
             final(flow).aggregated == old(flow).aggregated,
             between(*old(flow), *final(flow)),
@@ -361,12 +374,18 @@ impl<'q> Lowerer<'q> {
             assert forall|i: int| 0 <= i < keys.len() implies own(#[trigger] keys[i]) by {
                 assert(own(was.cols.kept().1[i].0));
             }
+            assert forall|name: Text| #[trigger]
+                was.cols.layout().lists.contains(column_of(name)) implies name.len() > 0
+                && name.last() == ']' by {
+                super::super::lemma_no_field_of_a_list(was.cols, name);
+            }
             assert forall|g: Ground, row: Record, v: Value|
                 fit(g, s, row) && answers_rows(v) implies #[trigger] answered_as(
                 g,
                 s,
                 t,
                 open,
+                v,
                 row,
                 over(row, opentide_semantics::meaning::added(v, under_sets)),
             ) by {
@@ -385,7 +404,7 @@ impl<'q> Lowerer<'q> {
                 was.said@,
                 keys,
             );
-            let made = flow::behind(was.said@, left_open(rows, open));
+            let made = flow::behind(was.said@, left_open(boxed.name@, rows, open));
             flow.said@ = made;
             lemma_as_flows(flow.plan.formal(), node.formal(), names, t, made);
         }

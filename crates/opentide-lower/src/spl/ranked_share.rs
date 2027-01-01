@@ -860,6 +860,21 @@ proof fn lemma_part_ready(s: Searched, to: Layout, of: Ranked, rows: Seq<Record>
     assert(super::counted_tests::rows_reached(s, to, asks, rows));
 }
 
+/// No list is asked for, so none has to be settled.
+#[verifier::spinoff_prover]
+proof fn lemma_no_lists(whole: Whole, to: Layout, of: Ranked, may: spec_fn(Ground, Flow) -> bool)
+    ensures
+        super::counted_lists::lists_settled(whole, to, part_asks(of), may),
+{
+    hide(held_in);
+    hide(asks_of);
+    let asks = part_asks(of);
+    assert(asks.len() == 2 && asks[0].function is Count && asks[1].function is Greatest);
+    assert forall|j: int| 0 <= j < asks.len() implies !((#[trigger] asks[j]).function is List) by {
+        assert(j == 0 || j == 1);
+    }
+}
+
 /// Each table with the number is one that can be counted.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
@@ -876,6 +891,7 @@ proof fn lemma_part_few(whole: Whole, cols: Layout, of: Ranked, may: spec_fn(Gro
             numbered_of(whole, cols, of, may),
         ),
 {
+    hide(super::counted_lists::lists_settled);
     hide(beside_cols);
     hide(rows_in);
     hide(asks_of);
@@ -888,6 +904,7 @@ proof fn lemma_part_few(whole: Whole, cols: Layout, of: Ranked, may: spec_fn(Gro
     let to = beside_cols(cols, Seq::empty(), all_asks(of), 1);
     let asks = part_asks(of);
     let more = numbered_of(whole, cols, of, may);
+    lemma_no_lists(whole, to, of, more);
     assert forall|g: Ground, f: Flow| #[trigger]
         more(g, f) && f.cols == to implies super::counted_table::few_texts(
         asks_of(g, whole),
