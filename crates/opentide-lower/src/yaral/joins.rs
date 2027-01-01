@@ -24,17 +24,21 @@ use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
 
 use super::absent::Chain;
 #[cfg(verus_keep_ghost)]
+use super::absent::{all_worth, inputs_of as chain_inputs, rotation_keeps, there_terms};
+#[cfg(verus_keep_ghost)]
 use super::absent::{kept, meets_said};
 #[cfg(verus_keep_ghost)]
 use super::absent_all::left_spine;
 use super::carried::carried;
 #[cfg(verus_keep_ghost)]
-use super::carried::carries;
+use super::carried::{above, carries, is_listed};
 use super::carried::{column_term, names_of, under};
 use super::columns::begins_ph;
 #[cfg(verus_keep_ghost)]
 use super::columns::reads;
 use super::exists::ROW;
+#[cfg(verus_keep_ghost)]
+use super::exists::counted_input;
 use super::expr::has_input;
 use super::fields::{Input, Source};
 #[cfg(verus_keep_ghost)]
@@ -54,6 +58,8 @@ use super::read_rows::over_input;
 #[cfg(verus_keep_ghost)]
 use super::read_rows::reads_over;
 use super::sliding::slides;
+#[cfg(verus_keep_ghost)]
+use super::steps::{is_step, set_members};
 use super::windows::{hopped, tumbled};
 #[cfg(verus_keep_ghost)]
 use super::windows::{hops_over, tumbles};
@@ -66,9 +72,11 @@ use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predic
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
+use crate::made::{constant_says, each, lemma_dressed_term};
+#[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_literal_tells, second, tells, true_when, worth};
+use crate::told::{lemma_literal_tells, second, tells, there as there_is, true_when, worth};
 use crate::words::{JoinKind, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -383,15 +391,38 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether the rows of an input without ids get a number each: where they are copied, and
-    /// those of a data table that the condition counts, `#table > 1`.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// those of a data table that the condition counts, `#table > 1` ([`is_numbered`]).
+    #[verus_spec(r =>
+        ensures
+            r == is_numbered(*self, input as int),
+    )]
     fn numbers(&self, input: usize) -> bool {
-        self.has_no_id(input)
-            && (self.copies()
-                || matches!(self.inputs[input].source, Source::Table(_))
-                    && (self.counts.iter())
-                        .any(|(name, _)| self.input_counted(name) == Some(input)))
+        if !self.has_no_id(input) {
+            return false;
+        }
+        if self.copies() {
+            return true;
+        }
+        if !matches!(self.inputs[input].source, Source::Table(_)) {
+            return false;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.counts@.len(),
+                input < self.inputs@.len(),
+                self.inputs@[input as int].source is Table,
+                !copies_rows(*self),
+                forall|n: int| 0 <= n < i ==> counted_input(*self, (#[trigger] self.counts@[n]).0@) != Some(input as int),
+            decreases self.counts@.len() - i,
+        ))]
+        while i < self.counts.len() {
+            if matches!(self.input_counted(self.counts[i].0.as_str()), Some(k) if k == input) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The rows of the source of an input, before anything is read of them: of events and
@@ -522,7 +553,8 @@ impl Lowering<'_, '_> {
             input < self.inputs@.len() && input < events.bound@.len() ==> exists|mark: Option<(String, Term)>, names: Seq<String>|
                 #[trigger] carries(self.inputs@[input as int], r.formal(), plan.formal(), mark, names)
                     && names_of_bound(names, events.bound@[input as int]@)
-                    && (has_own(self.inputs@[input as int].source) ==> mark is None),
+                    && (has_own(self.inputs@[input as int].source) ==> mark is None)
+                    && (btree_set_inv(&self.optional) ==> is_mark_of(*self, input, mark)),
     )]
     pub(super) fn projected(
         &self,
@@ -535,17 +567,7 @@ impl Lowering<'_, '_> {
             return plan;
         }
         let one = &self.inputs[input];
-        let marked = self.has_no_id(input);
-        let mark = if marked && self.numbers(input) {
-            Some((ROW.to_owned(), Term::field(ROW, None).at(at, &[])))
-        } else if marked && self.optional.contains(&input) {
-            Some((
-                ROW.to_owned(),
-                Term::constant(Constant::Bool(true)).at(at, &[]),
-            ))
-        } else {
-            None
-        };
+        let mark = self.mark_of(input, at);
         let mut bound: Vec<String> = Vec::new();
         if input < events.bound.len() {
             let all = &events.bound[input];
@@ -606,35 +628,128 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The columns of an input under its variable's name, each with its value, as
-    /// `projected` has them. Those of the placeholders keep their own names.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
-    pub(super) fn under_name(&self, input: usize, at: ByteSpan) -> Vec<(String, Term)> {
-        let one = &self.inputs[input];
-        let mut set: Vec<(String, Term)> = names_of(one)
-            .listed()
-            .iter()
-            .filter(|name| !begins_ph(name))
-            .map(|name| (under(one, name), column_term(name, at)))
-            .collect();
+    /// The column that tells the rows of an input apart, or says that one is there
+    /// ([`is_mark_of`]).
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> is_mark_of(*self, input, r),
+            input < self.inputs@.len() && has_own(self.inputs@[input as int].source) ==> r is None,
+    )]
+    fn mark_of(&self, input: usize, at: ByteSpan) -> Option<(String, Term)> {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
         let marked = self.has_no_id(input);
         if marked && self.numbers(input) {
-            set.push((under(one, ROW), column_term(ROW, at)));
+            Some((ROW.to_owned(), column_term(ROW, at)))
         } else if marked && self.optional.contains(&input) {
-            let there = Term::constant(Constant::Bool(true)).at(at, &[]);
-            set.push((under(one, ROW), there));
+            Some((ROW.to_owned(), constant_true(at)))
+        } else {
+            None
+        }
+    }
+
+    /// The columns of an input under its variable's name, each with its value, as
+    /// `projected` has them ([`is_under`]): those that a join carries but the placeholders',
+    /// which keep their own names, and the mark that `projected` gives.
+    #[verus_spec(r =>
+        requires
+            input < self.inputs@.len(),
+        ensures
+            btree_set_inv(&self.optional) ==> is_under(*self, input, r@),
+    )]
+    pub(super) fn under_name(&self, input: usize, at: ByteSpan) -> Vec<(String, Term)> {
+        let one = &self.inputs[input];
+        let held = names_of(one);
+        let names = held.listed();
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        proof! { assert(names@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                are_own_columns(*one, set@, names@.take(i as int)),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            let name = names[i].as_str();
+            proof_decl! { let ghost before = set@; }
+            proof! {
+                assert(names@.take(i + 1).drop_last() =~= names@.take(i as int));
+                assert(names@.take(i + 1).last() == names@[i as int]);
+            }
+            if !begins_ph(name) {
+                set.push((under(one, name), column_term(name, at)));
+                proof! { assert(set@.drop_last() =~= before); }
+            }
+            i += 1;
+        }
+        proof! {
+            assert(names@.take(i as int) =~= names@);
+            assert(lists_carried(*one, names@)) by {
+                assert forall|name: Text| #[trigger] is_listed(*one, name) <==> exists|k: int|
+                    0 <= k < names@.len() && (#[trigger] names@[k])@ == name by {
+                    assert(held.has(name) <==> is_listed(*one, name));
+                }
+            }
+        }
+        proof_decl! { let ghost own = set@; }
+        let mark = self.mark_of(input, at);
+        proof_decl! { let ghost marked = mark; }
+        if let Some(mark) = mark {
+            set.push((under(one, mark.0.as_str()), mark.1));
+        }
+        proof! {
+            if btree_set_inv(&self.optional) {
+                if marked is Some {
+                    assert(set@.drop_last() =~= own);
+                }
+                assert(under_as(*self, input, set@, names@, marked));
+            }
         }
         set
     }
 
     /// The rows of the input of `beside_tables` for a join: what `projected` gives
     /// them, beside every column that they have.
-    // unproved(pending #5246): it claims nothing, as `under_name` does not
-    #[verus_spec]
+    #[verus_spec(r =>
+        requires
+            input < self.inputs@.len(),
+        ensures
+            btree_set_inv(&self.optional) ==> exists|set: Seq<(String, Term)>| #[trigger]
+                is_under(*self, input, set) && is_step(r.formal(), "map"@, set_members(plan.formal(), set)),
+    )]
     fn beside_own(&self, input: usize, plan: Plan, at: ByteSpan) -> Plan {
-        plan.map(self.under_name(input, at)).at(at, &[])
+        proof_decl! { let ghost from = plan.formal(); }
+        let set = self.under_name(input, at);
+        proof_decl! { let ghost columns = set@; }
+        let made = plan.map(set);
+        proof_decl! { let ghost bare = made.formal(); }
+        let r = made.at(at, &[]);
+        proof! {
+            assert(is_node(bare, "map"@, set_members(from, columns)));
+            assert(dressed(r.formal(), bare));
+        }
+        r
     }
+}
+
+/// The constant `true`, where the query writes it.
+#[verus_spec(r =>
+    ensures
+        says_true(r),
+)]
+fn constant_true(at: ByteSpan) -> Term {
+    let bare = Term::constant(Constant::Bool(true));
+    proof_decl! { let ghost given = bare.formal(); }
+    let r = bare.at(at, &[]);
+    proof! {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Const(v)
+            && constant_says(Constant::Bool(true).says(), v)) by {
+            lemma_dressed_term(r.formal(), given, x);
+        }
+    }
+    r
 }
 
 /// The filters of an input, each where it says that it is written.
@@ -1407,21 +1522,71 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The zeros of every input, where each may be absent.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// The zeros of every input, where each may be absent: those of each input of `order`, in
+    /// its order ([`zeroed_in_turn`]); nothing of no rows.
+    #[verus_spec(r =>
+        ensures
+            match result {
+                None => r is None,
+                Some(joined) => r matches Some(made) && zeroed_in_turn(*self, made.formal(), joined.formal(), order@),
+            },
+    )]
     fn with_all_zeros(&self, result: Option<Plan>, order: &[usize], at: ByteSpan) -> Option<Plan> {
-        result.map(|joined| {
-            order
-                .iter()
-                .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
-        })
+        let Some(joined) = result else {
+            return None;
+        };
+        proof_decl! { let ghost from = joined.formal(); }
+        let mut made = joined;
+        let mut i = 0;
+        proof! { assert(order@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= order@.len(),
+                zeroed_in_turn(*self, made.formal(), from, order@.take(i as int)),
+            decreases order@.len() - i,
+        ))]
+        while i < order.len() {
+            proof_decl! { let ghost before = made.formal(); }
+            made = self.zeros_above(made, order[i], at);
+            proof! {
+                assert(order@.take(i + 1).drop_last() =~= order@.take(i as int));
+                assert(order@.take(i + 1).last() == order@[i as int]);
+                assert(zeroed_in_turn(*self, before, from, order@.take(i as int)));
+                assert(zeroed_in_turn(*self, before, from, order@.take(i + 1).drop_last()));
+                assert(zeroed_one(*self, order@.take(i + 1).last(), made.formal(), before));
+                assert(zeroed_in_turn(*self, made.formal(), from, order@.take(i + 1)));
+            }
+            i += 1;
+        }
+        proof! { assert(order@.take(i as int) =~= order@); }
+        Some(made)
     }
 
     /// The rows so far with the inputs of several chains, which go around one circle: those that
-    /// each chain keeps.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// each chain keeps. Of the chains that give a plan ([`chain_ran`]), each one's under the
+    /// filter of [`Self::keeps`] for its number ([`are_kept`], [`keeps_said`]); one alone as it
+    /// is, several as a `union` in their order, and `result` where there is none.
+    #[verus_spec(r =>
+        ensures
+            exists|got: Seq<Option<formal::Json>>, tests: Seq<Predicate>, parts: Seq<Plan>|
+                #![trigger are_kept(parts, got, tests)]
+                {
+                    &&& got.len() == chains@.len() && tests.len() == chains@.len()
+                    &&& none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len()
+                        ==> forall|n: int| 0 <= n < chains@.len() ==> chain_ran(
+                            *self, *events, window_of(window), plans@, chains@[n]@, taken@,
+                            rows_in(result), #[trigger] got[n])
+                    &&& forall|n: int| 0 <= n < chains@.len() ==> keeps_said(*self, n, chains@[n]@, #[trigger] tests[n])
+                    &&& are_kept(parts, got, tests)
+                    &&& parts.len() > 1 ==> (r matches Some(made) && is_step(
+                        made.formal(),
+                        "union"@,
+                        seq![("inputs"@, each(parts))],
+                    ))
+                    &&& parts.len() == 1 ==> r == Some(parts[0])
+                    &&& parts.len() == 0 ==> r == result
+                },
+    )]
     #[expect(
         clippy::too_many_arguments,
         reason = "those of `chained`, for several chains"
@@ -1437,16 +1602,92 @@ impl Lowering<'_, '_> {
         at: ByteSpan,
     ) -> Option<Plan> {
         let mut made: Vec<Plan> = Vec::new();
-        for (n, chain) in chains.iter().enumerate() {
-            let start = result.as_ref().map(Plan::again);
+        proof_decl! {
+            let ghost sized = none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len();
+            let ghost of = window_of(window);
+            let ghost mut got: Seq<Option<formal::Json>> = Seq::empty();
+            let ghost mut tests: Seq<Predicate> = Seq::empty();
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= chains@.len(),
+                got.len() == n,
+                tests.len() == n,
+                of == window_of(window),
+                sized == (none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len()),
+                sized ==> forall|m: int| 0 <= m < n ==> chain_ran(
+                    *self, *events, of, plans@, chains@[m]@, taken@, rows_in(result), #[trigger] got[m]),
+                forall|m: int| 0 <= m < n ==> keeps_said(*self, m, chains@[m]@, #[trigger] tests[m]),
+                are_kept(made@, got, tests),
+            decreases chains@.len() - n,
+        ))]
+        while n < chains.len() {
+            let chain = &chains[n];
+            let start = match &result {
+                Some(plan) => Some(plan.again()),
+                None => None,
+            };
+            proof_decl! {
+                let ghost before = made@;
+                let ghost (had, asked) = (got, tests);
+            }
             let plan = self.chained(start, chain, taken, plans, events, window);
-            made.extend(plan.map(|plan| plan.filter(self.keeps(n, chain, at)).at(at, &[])));
+            let test = self.keeps(n, chain, at);
+            proof_decl! { let ghost (answer, kept) = (rows_in(plan), test); }
+            proof! { assert(keeps_said(*self, n as int, chains@[n as int]@, kept)); }
+            if let Some(plan) = plan {
+                proof_decl! { let ghost from = plan.formal(); }
+                let filtered = plan.filter(test);
+                proof_decl! { let ghost bare = filtered.formal(); }
+                let filtered = filtered.at(at, &[]);
+                proof! {
+                    assert(is_node(bare, "filter"@, seq![("input"@, from), ("where"@, kept.formal())]));
+                    assert(dressed(filtered.formal(), bare));
+                }
+                made.push(filtered);
+                proof! { assert(made@.drop_last() =~= before); }
+            }
+            proof! {
+                got = got.push(answer);
+                tests = tests.push(kept);
+                assert(got.drop_last() =~= had);
+                assert(tests.drop_last() =~= asked);
+                assert(are_kept(made@, got, tests));
+                if sized {
+                    assert forall|m: int| 0 <= m < n + 1 implies chain_ran(
+                        *self, *events, of, plans@, chains@[m]@, taken@, rows_in(result), #[trigger] got[m]) by {
+                        if m < n {
+                            assert(got[m] == had[m]);
+                        }
+                    }
+                }
+                assert forall|m: int| 0 <= m < n + 1 implies keeps_said(*self, m, chains@[m]@, #[trigger] tests[m]) by {
+                    if m < n {
+                        assert(tests[m] == asked[m]);
+                    }
+                }
+            }
+            n += 1;
         }
-        if made.len() > 1 {
-            Some(Plan::union(made).at(at, &[]))
+        proof_decl! { let ghost parts = made@; }
+        let r = if made.len() > 1 {
+            let union = Plan::union(made);
+            proof_decl! { let ghost bare = union.formal(); }
+            let union = union.at(at, &[]);
+            proof! {
+                assert(dressed(union.formal(), bare));
+            }
+            Some(union)
+        } else if made.len() == 1 {
+            made.pop()
         } else {
-            made.pop().or(result)
+            result
+        };
+        proof! {
+            assert(are_kept(parts, got, tests));
         }
+        r
     }
 
     /// The keys of the join of an input with some others: the placeholders and the equalities that
@@ -1644,9 +1885,12 @@ impl Lowering<'_, '_> {
         r
     }
 
-    /// The rows so far with each input of a chain joined to them.
+    /// The rows so far with each input of a chain joined to them, one after the other
+    /// ([`chain_ran`]).
     #[verus_spec(r =>
         ensures
+            none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len() ==> chain_ran(
+                *self, *events, window_of(window), plans@, chain@, taken@, rows_in(result), rows_in(r)),
             result is None && taken@.len() == 0 && none_alone(*self) && !is_full(*self) && chain@.len() > 0
                 && all_need(*self, chain@)
                 && plans@.len() == self.inputs@.len()
@@ -1679,10 +1923,14 @@ impl Lowering<'_, '_> {
         let mut result = result;
         let mut taken = copy_of(taken);
         let mut i = 0;
+        proof! { assert(chain@.take(0) =~= Seq::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= chain@.len(),
                 of == window_of(window),
+                sized == (none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len()),
+                sized ==> taken@ == taken_after(had, chain@.take(i as int), plans@.len() as int),
+                sized ==> chain_ran(*self, *events, of, plans@, chain@.take(i as int), had, rows_in(start), rows_in(result)),
                 right || alone ==> none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len(),
                 right ==> all_need(*self, chain@),
                 right ==> taken@ == inputs_of(chain@, i as int),
@@ -1698,8 +1946,20 @@ impl Lowering<'_, '_> {
         ))]
         while i < chain.len() {
             let input = chain[i].0;
-            proof! { if right { assert(chain@[i as int].0 < self.inputs@.len()); } }
+            proof_decl! { let ghost (was, held) = (rows_in(result), taken@); }
+            proof! {
+                if right { assert(chain@[i as int].0 < self.inputs@.len()); }
+                assert(chain@.take(i + 1).drop_last() =~= chain@.take(i as int));
+                assert(chain@.take(i + 1).last() == chain@[i as int]);
+            }
             if input >= plans.len() {
+                proof! {
+                    if sized {
+                        assert(chain_ran(*self, *events, of, plans@, chain@.take(i + 1).drop_last(), had, rows_in(start), was));
+                        assert(chain_one(*self, *events, of, plans@, chain@.take(i + 1).last(), held, was, was));
+                        assert(chain_ran(*self, *events, of, plans@, chain@.take(i + 1), had, rows_in(start), was));
+                    }
+                }
                 i += 1;
                 continue;
             }
@@ -1716,6 +1976,13 @@ impl Lowering<'_, '_> {
                 }
                 taken.push(input);
                 result = Some(plan);
+                proof! {
+                    if sized {
+                        assert(chain_ran(*self, *events, of, plans@, chain@.take(i + 1).drop_last(), had, rows_in(start), was));
+                        assert(chain_one(*self, *events, of, plans@, chain@.take(i + 1).last(), held, was, rows_in(result)));
+                        assert(chain_ran(*self, *events, of, plans@, chain@.take(i + 1), had, rows_in(start), rows_in(result)));
+                    }
+                }
                 i += 1;
                 continue;
             };
@@ -1748,11 +2015,24 @@ impl Lowering<'_, '_> {
                     }
                 }
             }
+            proof_decl! { let ghost got = joined.formal(); }
             taken.push(input);
             result = Some(joined);
+            proof! {
+                if sized {
+                    let link = choose|link: Link| #[trigger] joined_by(
+                        *self, *events, of, input, chain@[i as int].1@, held, (got, before, own), link);
+                    assert(was == Some(before));
+                    assert(rows_in(result) == Some(got));
+                    assert(chain_ran(*self, *events, of, plans@, chain@.take(i + 1).drop_last(), had, rows_in(start), was));
+                    assert(chain_one(*self, *events, of, plans@, chain@.take(i + 1).last(), held, was, rows_in(result)));
+                    assert(chain_ran(*self, *events, of, plans@, chain@.take(i + 1), had, rows_in(start), rows_in(result)));
+                }
+            }
             i += 1;
         }
         proof! {
+            assert(chain@.take(i as int) =~= chain@);
             if right && chain@.len() > 0 {
                 assert(chain_links(*self, *events, of, plans@, chain@, links));
             }
@@ -1952,6 +2232,275 @@ pub(super) open spec fn window_of(window: Option<&Window>) -> Option<Window> {
     match window {
         Some(w) => Some(*w),
         None => None,
+    }
+}
+
+// ---- The columns of an input
+/// Whether a search has several rows of one event or entity ([`Lowering::copies`]).
+pub(super) open spec fn copies_rows(l: Lowering) -> bool {
+    l.search && l.rows && exists|i: int|
+        0 <= i < l.inputs@.len() && #[trigger] l.inputs@[i].unnests_some()
+}
+
+/// Whether the rows of an input get a number each: it has no ids, and its rows are copied or it
+/// is a data table that something of `counts` counts.
+pub(super) open spec fn is_numbered(l: Lowering, input: int) -> bool {
+    0 <= input < l.inputs@.len() && !has_own(l.inputs@[input].source) && (copies_rows(l)
+        || l.inputs@[input].source is Table && exists|n: int|
+        0 <= n < l.counts@.len() && counted_input(l, (#[trigger] l.counts@[n]).0@) == Some(input))
+}
+
+/// Whether a term says the constant `true`.
+pub(super) open spec fn says_true(t: Term) -> bool {
+    forall|x: means::Term| #[trigger]
+        says_term(t.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+            Constant::Bool(true).says(),
+            v,
+        ))
+}
+
+/// Whether a mark, named before the variable's name is put before it, is that of an input: the
+/// row's number under `ROW` where it is numbered; `true` where it has no ids, no number and may be
+/// absent; else none.
+pub(super) open spec fn is_mark_of(l: Lowering, input: usize, mark: Option<(String, Term)>) -> bool {
+    if is_numbered(l, input as int) {
+        mark matches Some(m) && m.0@ == ROW@ && reads(m.1, means::Term::Field(ROW@, None))
+    } else if 0 <= input < l.inputs@.len() && !has_own(l.inputs@[input as int].source)
+        && l.optional@.contains(input) {
+        mark matches Some(m) && m.0@ == ROW@ && says_true(m.1)
+    } else {
+        mark is None
+    }
+}
+
+/// Whether some names are those of the columns of an input ([`is_listed`]), and no other.
+pub(super) open spec fn lists_carried(one: Input, names: Seq<String>) -> bool {
+    forall|name: Text| #[trigger]
+        is_listed(one, name) <==> exists|k: int| 0 <= k < names.len() && (#[trigger] names[k])@ == name
+}
+
+/// Whether some columns are one for each of some names but the placeholders', in their order:
+/// the column of that name, under the variable's.
+pub(super) open spec fn are_own_columns(
+    one: Input,
+    set: Seq<(String, Term)>,
+    names: Seq<String>,
+) -> bool
+    decreases names.len(),
+{
+    if names.len() == 0 {
+        set.len() == 0
+    } else if "$ph."@.is_prefix_of(names.last()@) {
+        are_own_columns(one, set, names.drop_last())
+    } else {
+        set.len() > 0 && set.last().0@ == above(one, names.last()@) && reads(
+            set.last().1,
+            means::Term::Field(names.last()@, None),
+        ) && are_own_columns(one, set.drop_last(), names.drop_last())
+    }
+}
+
+/// Whether some columns are those of an input under its name, for these names and this mark, which
+/// is the last where there is one.
+pub(super) open spec fn under_as(
+    l: Lowering,
+    input: usize,
+    set: Seq<(String, Term)>,
+    names: Seq<String>,
+    mark: Option<(String, Term)>,
+) -> bool {
+    let one = l.inputs@[input as int];
+    lists_carried(one, names) && is_mark_of(l, input, mark) && match mark {
+        None => are_own_columns(one, set, names),
+        Some(m) => set.len() > 0 && set.last().0@ == above(one, m.0@) && set.last().1 == m.1
+            && are_own_columns(one, set.drop_last(), names),
+    }
+}
+
+/// Whether some columns are those of an input under its name.
+pub(super) open spec fn is_under(l: Lowering, input: usize, set: Seq<(String, Term)>) -> bool {
+    exists|names: Seq<String>, mark: Option<(String, Term)>| #[trigger]
+        under_as(l, input, set, names, mark)
+}
+
+// ---- The joins of several chains
+/// Whether a plan is another once more.
+pub(super) open spec fn same_plan(a: Option<Plan>, b: Option<Plan>) -> bool {
+    match b {
+        Some(plan) => a matches Some(other) && other.formal() == plan.formal(),
+        None => a is None,
+    }
+}
+
+/// What some rows are, if there are any.
+pub(super) open spec fn rows_in(plan: Option<Plan>) -> Option<formal::Json> {
+    match plan {
+        Some(plan) => Some(plan.formal()),
+        None => None,
+    }
+}
+
+/// The inputs taken after a chain: those of before, and each of the chain that has a plan.
+pub(super) open spec fn taken_after(
+    taken: Seq<usize>,
+    chain: Seq<(usize, Vec<Predicate>)>,
+    plans: int,
+) -> Seq<usize>
+    decreases chain.len(),
+{
+    if chain.len() == 0 {
+        taken
+    } else if chain.last().0 < plans {
+        taken_after(taken, chain.drop_last(), plans).push(chain.last().0)
+    } else {
+        taken_after(taken, chain.drop_last(), plans)
+    }
+}
+
+/// Whether some rows are others with one input of a chain: the same where it has no plan, its
+/// plan where there are none, and else those joined with it ([`joined_by`]).
+pub(super) open spec fn chain_one(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    plans: Seq<Plan>,
+    one: (usize, Vec<Predicate>),
+    taken: Seq<usize>,
+    mid: Option<formal::Json>,
+    r: Option<formal::Json>,
+) -> bool {
+    let (input, given) = one;
+    if input >= plans.len() {
+        r == mid
+    } else {
+        match mid {
+            None => r == Some(plans[input as int].formal()),
+            Some(left) => r matches Some(j) && exists|link: Link| #[trigger]
+                joined_by(
+                    l,
+                    events,
+                    window,
+                    input,
+                    given@,
+                    taken,
+                    (j, left, plans[input as int].formal()),
+                    link,
+                ),
+        }
+    }
+}
+
+/// What the rows so far are with each input of a chain, one after the other ([`chain_one`]).
+pub(super) open spec fn chain_ran(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    plans: Seq<Plan>,
+    chain: Seq<(usize, Vec<Predicate>)>,
+    taken: Seq<usize>,
+    start: Option<formal::Json>,
+    r: Option<formal::Json>,
+) -> bool
+    decreases chain.len(),
+{
+    if chain.len() == 0 {
+        r == start
+    } else {
+        exists|mid: Option<formal::Json>|
+            {
+                &&& #[trigger] chain_one(
+                    l,
+                    events,
+                    window,
+                    plans,
+                    chain.last(),
+                    taken_after(taken, chain.drop_last(), plans.len() as int),
+                    mid,
+                    r,
+                )
+                &&& chain_ran(l, events, window, plans, chain.drop_last(), taken, start, mid)
+            }
+    }
+}
+
+/// What the test of [`Lowering::keeps`] says for the chain of this number.
+pub(super) open spec fn keeps_said(
+    l: Lowering,
+    n: int,
+    chain: Seq<(usize, Vec<Predicate>)>,
+    r: Predicate,
+) -> bool {
+    exists|used: Seq<(usize, Term)>|
+        #![trigger there_terms(l, Ctx::Above, used)]
+        {
+            &&& there_terms(l, Ctx::Above, used)
+            &&& forall|k: int|
+                0 <= k < used.len() ==> chain_inputs(chain).contains((#[trigger] used[k]).0)
+            &&& forall|w: World, s: Scope, v: spec_fn(usize) -> Value|
+                #![trigger all_worth(w, used, s, v)]
+                all_worth(w, used, s, v) ==> true_when(
+                    w,
+                    r,
+                    s,
+                    rotation_keeps(n, chain_inputs(chain), |x: usize| there_is(v(x))),
+                )
+        }
+}
+
+/// Whether some plans are those of the chains that gave one, in the order of the chains, each
+/// under the filter of its chain.
+pub(super) open spec fn are_kept(
+    parts: Seq<Plan>,
+    got: Seq<Option<formal::Json>>,
+    tests: Seq<Predicate>,
+) -> bool
+    decreases got.len(),
+{
+    if got.len() == 0 {
+        parts.len() == 0
+    } else {
+        match got.last() {
+            None => are_kept(parts, got.drop_last(), tests.drop_last()),
+            Some(plan) => parts.len() > 0 && is_step(
+                parts.last().formal(),
+                "filter"@,
+                seq![("input"@, plan), ("where"@, tests.last().formal())],
+            ) && are_kept(parts.drop_last(), got.drop_last(), tests.drop_last()),
+        }
+    }
+}
+
+/// Whether some rows are others with the zeros of one input: the same where there is no such one.
+pub(super) open spec fn zeroed_one(
+    l: Lowering,
+    input: usize,
+    j: formal::Json,
+    from: formal::Json,
+) -> bool {
+    if input < l.inputs@.len() {
+        zeros_set(j, from, l.inputs@[input as int])
+    } else {
+        j == from
+    }
+}
+
+/// Whether some rows are others with the zeros of each input of some, one input after the other.
+pub(super) open spec fn zeroed_in_turn(
+    l: Lowering,
+    j: formal::Json,
+    from: formal::Json,
+    order: Seq<usize>,
+) -> bool
+    decreases order.len(),
+{
+    if order.len() == 0 {
+        j == from
+    } else {
+        exists|m: formal::Json|
+            {
+                &&& #[trigger] zeroed_one(l, order.last(), j, m)
+                &&& zeroed_in_turn(l, m, from, order.drop_last())
+            }
     }
 }
 
