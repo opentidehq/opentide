@@ -3245,6 +3245,11 @@ pub open spec fn ended(t: Told, of: Query, put: Option<nat>, last: Flow, after: 
         },
         None => most,
     };
+    ended_at(t, of, cut, last, after)
+}
+
+/// The same, where this many rows are kept.
+pub open spec fn ended_at(t: Told, of: Query, cut: int, last: Flow, after: Flow) -> bool {
     exists|arranged: Table|
         #![trigger taken_first(arranged, cut)]
         {
