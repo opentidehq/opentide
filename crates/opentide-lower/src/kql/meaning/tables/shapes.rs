@@ -20,14 +20,16 @@ use super::super::values::anything;
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Bound, Tabled, found, outside, type_of};
 #[cfg(verus_keep_ghost)]
-use super::finds::{clashes, common, is_said, is_smart, smart_columns, tag_first, with_others};
+use super::finds::{
+    clashes, common, is_said, is_smart, smart_columns, tag_first, tags, with_others,
+};
 #[cfg(verus_keep_ghost)]
 use super::named::{fresh, gives_many, items_of, made_names, name_by};
 #[cfg(verus_keep_ghost)]
 use super::rows::{boxed_table, has_column, names_of, refused, refused_table, set_column};
 #[cfg(verus_keep_ghost)]
 use super::{
-    after, columns_of, count_of, fewer, fills_rows, fitting, on_row, range_type, renamed,
+    after, columns_of, count_of, fewer, fills_rows, fitting, let_asks, on_row, range_type, renamed,
     search_tag, workspace,
 };
 #[cfg(verus_keep_ghost)]
@@ -43,7 +45,7 @@ pub(in crate::kql) open spec fn shape_of(
     open: bool,
     stored: Map<Text, Text>,
 ) -> Tabled {
-    Tabled { columns, open, stored, may: refused(), given: q.given }
+    Tabled { columns, open, stored, may: refused(), given: q.given, untold: false }
 }
 
 // ------------------------------------------------------------------ the pipeline
@@ -73,7 +75,10 @@ pub(in crate::kql) open spec fn shape_named(q: Asked, n: Name) -> Tabled
     match n.stands {
         Stands::Nothing => workspace(q, n.text@),
         Stands::Let(l) => match l.of {
-            Of::Table(t) => Tabled { given: q.given, ..shape(outside(q), t) },
+            Of::Table(t) => Tabled {
+                given: q.given,
+                ..shape(let_asks(q, l.at.start as int, t), t)
+            },
             Of::Function(f) => if f.takes@.len() == 0 {
                 match f.body {
                     Body::Table(t) => Tabled { given: q.given, ..shape(outside(q), t) },
@@ -113,7 +118,7 @@ pub(in crate::kql) open spec fn shape_table_named(q: Asked, x: Expr) -> Option<T
                     None
                 },
                 Stands::Let(l) => match l.of {
-                    Of::Table(t) => Some(shape(outside(q), t)),
+                    Of::Table(t) => Some(shape(let_asks(q, l.at.start as int, t), t)),
                     _ => None,
                 },
                 Stands::Nothing => None,
@@ -669,6 +674,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                         stored: super::joined::join_stored(before, right, kind),
                         may: refused(),
                         given: right.given,
+                        untold: before.untold || right.untold,
                     }
                 },
                 None => refused_table(before),
@@ -709,7 +715,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             columns: before.columns + columns_of(columns@),
             ..before
         },
-        Does::Search(..) => Tabled { columns: tag_first(before.columns, "$table"@), ..before },
+        Does::Search(..) => if tags(q) {
+            Tabled { columns: tag_first(before.columns, "$table"@), ..before }
+        } else {
+            before
+        },
         Does::Invoke(_) => shape_invoked(q, before, s),
         Does::Unread(_, keeps) => match keeps {
             super::super::super::tree::Keeps::Each => Tabled { open: true, ..before },

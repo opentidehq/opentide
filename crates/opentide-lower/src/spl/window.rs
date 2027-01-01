@@ -1186,6 +1186,9 @@ impl Lowering<'_> {
                 } else {
                     window_is(w, on, *of, tstats, source_in(p)->Source_window)
                 },
+            !has_index(*of) ==> forall|p: means::Plan, q: means::Plan|
+                #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q) ==> p is Source,
             has_index(*of) ==> forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> {
                 &&& p is Filter
                 &&& forall|on: On, w: World, at: Scope|

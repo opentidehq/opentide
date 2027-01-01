@@ -1632,10 +1632,12 @@ impl Term {
         ensures
             plainly(r.formal()),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Row,
+            get(r.formal(), "row"@) is Some,
     )]
     pub fn row() -> Self {
         let r = object(vec![("row", text("values"))]);
         proof! {
+            reveal_strlit("row");
             assert(json(r)->Object_0 =~= seq![("row"@, formal::Json::Str("values"@))]);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x == means::Term::Row by {

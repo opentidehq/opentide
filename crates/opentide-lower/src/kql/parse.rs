@@ -12,6 +12,14 @@
 //! Verus: pending #5243
 
 #[cfg(verus_keep_ghost)]
+use crate::kql::patterned::covered_type;
+#[cfg(verus_keep_ghost)]
+use crate::kql::rows::no_constant;
+#[cfg(verus_keep_ghost)]
+use crate::kql::scanned::all_scannable;
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lazy::{Bit, Must, bit_text, body, escaped, is_sign, sign_of};
@@ -24,11 +32,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::parsed::{is_spaces, may_stop, texts_from};
 #[cfg(verus_keep_ghost)]
+use super::meaning::texts::text_of as meant;
+#[cfg(verus_keep_ghost)]
 use super::patterned::{
-    all_bits, all_plain, bit_at, bit_of, fate, first_bits, fitting, is_closed, is_plain, is_sought,
-    lemma_closed_text, lemma_escaped_more, lemma_group_taken, lemma_last_piece, lemma_one_more_bit,
-    lemma_test_fits, must_of, named, pattern_of, taken_of, takes_group, tests_fit, truth,
+    all_bits, all_plain, bit_at, bit_of, column_types, fate, first_bits, fitting, is_closed,
+    is_plain, is_sought, lemma_closed_text, lemma_escaped_more, lemma_group_taken,
+    lemma_last_piece, lemma_one_more_bit, lemma_plain_bits, lemma_test_fits, must_of, named,
+    pattern_of, taken_of, takes_group, tests_fit, truth,
 };
+#[cfg(verus_keep_ghost)]
+use super::sure::{all_covered, is_sure};
 use super::tree::Piece;
 use super::types::Type;
 use crate::exabeam::glyphs;
@@ -60,12 +73,12 @@ impl Written {
     }
 }
 
-/// Whether some columns are those that some pieces name, each a text.
+/// Whether some columns are those that some pieces name, each of its type.
 pub(super) open spec fn names_texts(columns: Seq<(String, Type)>, parts: Seq<Piece>) -> bool {
     &&& columns.len() == named(parts).len()
     &&& forall|k: int|
         0 <= k < columns.len() ==> (#[trigger] columns[k]).0@ == named(parts)[k] && columns[k].1
-            == Type::Str
+            == column_types(parts)[k]
 }
 
 } // verus!
@@ -74,7 +87,8 @@ pub(super) open spec fn names_texts(columns: Seq<(String, Type)>, parts: Seq<Pie
 #[verus_spec(r =>
     ensures
         all_plain(parts@) ==> (r matches Some(of) && of.is_of(parts@)),
-        r matches Some(of) ==> of.is_of(parts@) ==> names_texts(of.columns@, parts@),
+        all_scannable(parts@) ==> r is Some,
+        r matches Some(of) ==> names_texts(of.columns@, parts@),
 )]
 pub(super) fn pattern(parts: &[Piece]) -> Option<Written> {
     let mut columns: Vec<(String, Type)> = Vec::new();
@@ -88,7 +102,8 @@ pub(super) fn pattern(parts: &[Piece]) -> Option<Written> {
         invariant
             n <= parts@.len(),
             stops == may_stop(parts@.take(n as int)),
-            all_plain(parts@) ==> text@ == "(?s)^"@ + body(first_bits(parts@, n as int), false) && names_texts(columns@, parts@.take(n as int)),
+            names_texts(columns@, parts@.take(n as int)),
+            all_plain(parts@) ==> text@ == "(?s)^"@ + body(first_bits(parts@, n as int), false),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
@@ -104,6 +119,7 @@ pub(super) fn pattern(parts: &[Piece]) -> Option<Written> {
         }
         let spaced = group_at(parts, n);
         if !piece(part, spaced, &mut text) {
+            proof! { assert(parts@[n as int] == *part); }
             return None;
         }
         if let Piece::Column(name, ty, _) = part {
@@ -134,6 +150,7 @@ pub(super) fn pattern(parts: &[Piece]) -> Option<Written> {
             }
             lemma_closed_text(all_bits(parts@));
             assert(is_closed(parts@) == !stops);
+            lemma_plain_bits(parts@);
             assert(text@ =~= pattern_of(parts@));
         }
     }
@@ -155,7 +172,7 @@ pub(super) fn pattern(parts: &[Piece]) -> Option<Written> {
             None => must_of(parts@, n as int) == Must::Any,
         },
 )]
-fn group_at(parts: &[Piece], n: usize) -> Option<&'static str> {
+pub(super) fn group_at(parts: &[Piece], n: usize) -> Option<&'static str> {
     let column = match &parts[n] {
         Piece::Column(_, ty, _) => ty.is(Type::Str),
         _ => false,
@@ -261,12 +278,13 @@ pub(super) fn group_behind(parts: &[Piece], from: usize) -> Option<&'static str>
     requires
         spaced is Some ==> of is Column,
     ensures
+        (*of matches Piece::Column(_, ty, _) ==> ty == Type::Str || covered_type(ty)) && !(*of is Unread) ==> r,
         is_plain(*of) ==> r && final(out)@ == old(out)@ + match spaced {
             Some(group) => group@,
             None => bit_text(bit_of(*of, Must::Any)),
         },
 )]
-fn piece(of: &Piece, spaced: Option<&str>, out: &mut String) -> bool {
+pub(super) fn piece(of: &Piece, spaced: Option<&str>, out: &mut String) -> bool {
     match of {
         Piece::Skip => {
             out.push_str(".*?");
@@ -302,6 +320,7 @@ fn piece(of: &Piece, spaced: Option<&str>, out: &mut String) -> bool {
 #[verus_spec(r =>
     ensures
         ty == Type::Str ==> (r matches Some(group) && group@ == seq!['(', '.', '*', '?', ')']),
+        covered_type(ty) ==> r is Some,
 )]
 fn group_of(ty: Type) -> Option<&'static str> {
     proof! {
@@ -360,7 +379,7 @@ const fn is_punctuation(c: char) -> bool {
 /// Whether the pattern matches a text.
 #[verus_spec(r =>
     ensures
-        forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts)
+        forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0
             ==> tests_fit(parts, text, r),
 )]
 pub(super) fn matches(of: &Written, text: Term) -> Predicate {
@@ -371,10 +390,11 @@ pub(super) fn matches(of: &Written, text: Term) -> Predicate {
     let r = Predicate::test(text, op, values, Truth::False);
     proof! {
         reveal_strlit("");
-        assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts)
+        assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0
             implies tests_fit(parts, x, r) by {
             assert forall|relaxed: bool, w: World, at: Scope, f: Fate<Value>|
-                #[trigger] worth_any(w, x, at, fate(f)) && (f matches Ok(v) ==> v is Str)
+                #[trigger] worth_any(w, x, at, fate(f)) && (f matches Ok(v) ==> v is Str && is_sure(
+                    parts, meant(v))) && all_covered(parts, relaxed)
                     implies may_be(w, r, at, truth(#[trigger] fitting(parts, relaxed, f))) by {
                 lemma_test_fits(w, r, x, op, given, at, f, parts, relaxed);
             }
@@ -386,14 +406,16 @@ pub(super) fn matches(of: &Written, text: Term) -> Predicate {
 /// What one group takes, `""` where nothing matches.
 #[verus_spec(r =>
     ensures
-        forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts) && n > 0
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && n > 0
             ==> takes_group(parts, n - 1, text, r),
 )]
 pub(super) fn group(of: &Written, n: i64, text: Term) -> Term {
     proof_decl! { let ghost x = text; }
     let r = super::texts::captured_by(&of.text, of.case, n, text);
     proof! {
-        assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts) && n > 0
+        assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && n > 0
             implies takes_group(parts, n - 1, x, r) by {
             assert forall|w: World, at: Scope, f: Fate<Value>|
                 #[trigger] worth_any(w, x, at, fate(f)) && (f matches Ok(v) ==> v is Str)

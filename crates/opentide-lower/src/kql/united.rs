@@ -47,7 +47,7 @@ use super::shared_columns::{
 };
 use super::sourced::{
     covers_source, covers_workspace, knows, lemma_as_map_last, lemma_found_there,
-    lemma_gives_outside, lemma_knows_on, lemma_leg_shapes, lemma_map_read, lemma_remembers_outside,
+    lemma_gives_outside, lemma_knows_on, lemma_leg_shapes, lemma_map_read, lemma_remembers_alike,
     makes, names_of_query, reads_kept, same_columns, sets_kept, walks_source,
 };
 use super::staged::{
@@ -3107,7 +3107,7 @@ pub(in crate::kql) proof fn lemma_knows_outside(k: Kql, q: Asked)
         knows(k, outside(q)) == knows(k, q),
 {
     let o = outside(q);
-    lemma_remembers_outside(k.s.named(), k.made@, q);
+    lemma_remembers_alike(k.s.named(), k.made@, q, outside(q));
     if knows(k, o) {
         assert forall|name: Text| #[trigger]
             (q.catalog)(name) == super::sourced::catalog_says(k.catalog, name) by {

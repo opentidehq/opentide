@@ -40,6 +40,8 @@ use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::held::is_flat;
 #[cfg(verus_keep_ghost)]
+use super::laid::runs_like;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     assigned_layout, eval_layout, eval_row, eval_said, is_assignment, put as put_in_row, same_rows,
 };
@@ -65,6 +67,8 @@ use super::plain::Assigned;
 use super::plain::{Does, Expr, Join, Says, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, lemma_at, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_eased, lemma_carries_placed, lemma_carries_put};
 #[cfg(verus_keep_ghost)]
 use super::table::{Column, Table};
 #[cfg(verus_keep_ghost)]
@@ -818,6 +822,10 @@ pub(in crate::spl) open spec fn evaluated(
 ) -> bool {
     let cols = cols_of(from);
     &&& goes_on(me, was)
+    &&& carries(was, from, me, table)
+    &&& runs_like(from.order, table.order)
+    &&& told_eval(cols, parts) && cut_free(me, was) && was.elements() == Map::<Text, Text>::empty()
+        ==> cols_of(table) == eval_layout(cols, parts, n)
     &&& told_eval(cols, parts) && cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool|
      #[trigger]
         flows(was, from, may) && eval_reached(was.whole(), cols, parts, may) ==> {
@@ -843,6 +851,40 @@ pub(in crate::spl) proof fn lemma_evaluated_none(me: Lowering, table: Table, par
         lemma_wider_flow(me, table, may, with_cols(cols, may));
         lemma_none_yet(me, table, parts, with_cols(cols, may));
     }
+}
+
+/// The column that an assignment writes is the one that its expression says.
+#[verifier::spinoff_prover]
+proof fn lemma_assigned_layout(
+    me: Lowering,
+    from: Table,
+    cols: Layout,
+    parts: Seq<Assigned>,
+    n: nat,
+    val: super::expression::Val,
+    column: Column,
+)
+    requires
+        n < parts.len(),
+        told_eval(cols, parts),
+        me.elements() == Map::<Text, Text>::empty(),
+        cols_of(from) == eval_layout(cols, parts, n),
+        value_said(me, from, parts[n as int].value->0, val),
+        column == (Column { kind: val.kind, list: val.list, evaluated: true }),
+    ensures
+        set_layout(cols_of(from), parts[n as int].name@, column) == eval_layout(cols, parts, n + 1),
+{
+    let a = parts[n as int];
+    let (name, of) = (a.name@, a.value->0);
+    let now = cols_of(from);
+    assert(told_covered(now, of)) by {
+        lemma_whole_part(cols, parts, n as int);
+    }
+    assert(column == known(now, of)) by {
+        reveal(told_known);
+        lemma_made_by(now, of);
+    }
+    assert(eval_layout(cols, parts, n + 1) == assigned_layout(now, name, of));
 }
 
 /// And after one more, where `val` is what the lowering made of its expression.
@@ -877,6 +919,21 @@ pub(in crate::spl) proof fn lemma_evaluated_more(
     let cols = cols_of(from);
     lemma_aside_goes_on(after, me);
     lemma_goes_on_after(after, me, was);
+    lemma_carries_put(me, table, after, to, parts[n as int].name@, val.term, column);
+    assert(runs_like(table.order, to.order) && cols_of(to) == set_layout(
+        cols_of(table),
+        parts[n as int].name@,
+        column,
+    )) by {
+        reveal(put_from);
+    }
+    if told_eval(cols, parts) && cut_free(after, was) && was.elements() == Map::<
+        Text,
+        Text,
+    >::empty() {
+        lemma_goes_on_same(me, was);
+        lemma_assigned_layout(me, table, cols, parts, n, val, column);
+    }
     if told_eval(cols, parts) && cut_free(after, was) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && eval_reached(was.whole(), cols, parts, may) implies flows(
@@ -914,7 +971,8 @@ pub(in crate::spl) proof fn lemma_evaluated_eased(
         after == (Lowering { session: after.session, ..me }),
         to == (Table { plan: to.plan, ..placed }),
         to.plan == placed.plan && after.session.named() == me.session.named() || exists|name: Text|
-            after.session.named() == me.session.named().push((name, placed.plan.formal()))
+            !crate::session::is_named(me.session.named(), name) && name != "main"@
+                && after.session.named() == me.session.named().push((name, placed.plan.formal()))
                 && #[trigger] crate::session::refers(to.plan.formal(), name),
         after.session.speaks() == me.session.speaks(),
         after.session.alone() == me.session.alone(),
@@ -925,6 +983,8 @@ pub(in crate::spl) proof fn lemma_evaluated_eased(
 {
     reveal(evaluated);
     lemma_eased(me, placed, after, to);
+    lemma_carries_placed(me, table, placed);
+    lemma_carries_eased(me, placed, after, to);
     lemma_goes_on_after(after, me, was);
     let cols = cols_of(from);
     if told_eval(cols, parts) && cut_free(after, was) {

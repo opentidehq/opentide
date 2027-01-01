@@ -21,6 +21,8 @@ mod read_bits;
 mod read_row;
 mod read_tokens;
 mod real;
+pub mod shapes;
+mod shapes_real;
 mod tree;
 
 use vstd::prelude::*;
