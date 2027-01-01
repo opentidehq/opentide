@@ -73,7 +73,7 @@ pub(in crate::spl) open spec fn compares(of: Asked, name: Text, value: Text) -> 
 }
 
 /// Whether the terms are `index=main a=b`.
-spec fn is_first(of: Search) -> bool {
+pub(in crate::spl) open spec fn is_first(of: Search) -> bool {
     &&& of.times@.len() == 0
     &&& has_its_terms(of)
 }
@@ -467,7 +467,7 @@ proof fn lemma_first_heard(on: On, of: Search)
 
 /// The second stage is told of, whatever is known of the columns.
 #[verifier::spinoff_prover]
-proof fn lemma_second_told(cols: super::meaning::Layout, of: Expr)
+pub(in crate::spl) proof fn lemma_second_told(cols: super::meaning::Layout, of: Expr)
     requires
         is_second(of),
     ensures
@@ -482,7 +482,7 @@ proof fn lemma_second_told(cols: super::meaning::Layout, of: Expr)
 
 /// It looks at nothing that is out of reach.
 #[verifier::spinoff_prover]
-proof fn lemma_second_reached(of: Expr)
+pub(in crate::spl) proof fn lemma_second_reached(of: Expr)
     requires
         is_second(of),
     ensures
@@ -515,7 +515,7 @@ pub(in crate::spl) proof fn check_told(of: Pipeline)
 
 /// The second stage looks at nothing out of reach, whatever rows it is given.
 #[verifier::spinoff_prover]
-proof fn lemma_stage_reached(
+pub(in crate::spl) proof fn lemma_stage_reached(
     s: super::meaning::stages::Searched,
     cols: super::meaning::Layout,
     of: super::plain::Stage,
@@ -534,7 +534,11 @@ proof fn lemma_stage_reached(
 
 /// The run is within what the first stage is proved for.
 #[verifier::spinoff_prover]
-proof fn lemma_first_ready(g: crate::told::plans::Ground, whole: Whole, of: Search)
+pub(in crate::spl) proof fn lemma_first_ready(
+    g: crate::told::plans::Ground,
+    whole: Whole,
+    of: Search,
+)
     requires
         is_first(of),
         g.run == its_run(),

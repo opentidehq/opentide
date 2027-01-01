@@ -55,6 +55,8 @@ mod counted_sums;
 mod counted_table;
 mod counted_tests;
 #[cfg(verus_keep_ghost)]
+mod covers_chain;
+#[cfg(verus_keep_ghost)]
 mod covers_commands;
 #[cfg(verus_keep_ghost)]
 mod covers_joins;

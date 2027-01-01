@@ -6,7 +6,8 @@
 //! under no premise of what its plan gives, so that no table can be made up of which it is false.
 //!
 //! [`lays_out`] names the stages of which this is said. Only the last stage of a proved search may
-//! be another: `convert`, `nomv`, `mvexpand`, `bin`, `lookup`, `top`, `rare` and `eventstats`.
+//! be another: `nomv`, `bin`, `lookup`, `top`, `rare` and `eventstats`. After a `convert` nothing is
+//! said of the order.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -25,7 +26,8 @@ use super::flows::cols_of;
 use super::kept::kept_layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
-    eval_layout, group_names, rename_items, rename_layout, texts_written,
+    conversions, converted_layout, eval_layout, group_names, rename_items, rename_layout,
+    texts_written,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::shown_only;
@@ -37,6 +39,8 @@ use super::meaning::{Layout, known_of, stages::of_events};
 use super::pins::set_layout;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Columns, Does, Pipeline, Stage};
+#[cfg(verus_keep_ghost)]
+use super::spread_told::spread_cols;
 #[cfg(verus_keep_ghost)]
 use super::staged::runs_for;
 #[cfg(verus_keep_ghost)]
@@ -53,14 +57,18 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Search(_) | Does::Where(_) | Does::Regex(_) | Does::Head(_) => true,
         Does::Sort(_) | Does::Dedup(_) | Does::Unread | Does::Eval(_) => true,
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
-        Does::Makemv(_) => true,
+        Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
         Does::Counts(_) => of.name@ == "stats"@,
         _ => false,
     }
 }
 
 /// The columns after a `stats`: its groups and its aggregates, and no other.
-pub(in crate::spl) open spec fn stats_layout(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> Layout {
+pub(in crate::spl) open spec fn stats_layout(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+) -> Layout {
     let known = Map::new(
         by.to_set().union(names_of(asks).to_set()),
         |n: Text|
@@ -105,7 +113,16 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             texts_written(cols, group_names(reads.pattern), reads.all)
         },
         Does::Makemv(makemv) => set_layout(cols, makemv.field->0@, any_text()),
-        Does::Counts(counts) => stats_layout(cols, texts_of(counts.by->0@), all_asked(counts.items@)),
+        Does::Mvexpand(Some(name)) => spread_cols(cols, name@),
+        Does::Convert(words) => {
+            let all = conversions(words@)->0;
+            converted_layout(cols, all, all.len())
+        },
+        Does::Counts(counts) => stats_layout(
+            cols,
+            texts_of(counts.by->0@),
+            all_asked(counts.items@),
+        ),
         _ => cols,
     }
 }
@@ -150,7 +167,8 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             1
         },
-        Does::Sort(_) | Does::Counts(_) => 1,
+        Does::Sort(_) | Does::Counts(_) | Does::Mvexpand(_) => 1,
+        Does::Convert(_) => 0,
         _ => before,
     }
 }

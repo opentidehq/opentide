@@ -1,10 +1,11 @@
 //! A whole search: what its module gives is what Splunk would give.
 //!
-//! A pipeline is a walk over its stages: each one begins with the lowering and the table that the
-//! one before left. Where something is said of every stage of the walk ([`told_walk`]), its last
-//! table gives rows that the written meaning (`stages::pipeline`) allows, by one step for each
-//! stage (`lemma_next`): `stages::run` of the first `n` stages is what may be, and
-//! `staged::stage_said` carries it over the next.
+//! Something is said of a search where something is said of each of its stages, for the columns
+//! and the order that the stages before it leave ([`told_whole`]). Both are read from the search
+//! alone ([`super::laid`]), so that no lowering and no table is in the condition. The lowering's
+//! tables then have those columns (`walked`), and the last one gives rows that the written meaning
+//! (`stages::pipeline`) allows, by one step for each stage (`lemma_next`): `stages::run` of the
+//! first `n` stages is what may be, and `staged::stage_said` carries it over the next.
 //!
 //! What is proved ([`search_said`]): for a run of Splunk's that is within what the stages are
 //! proved for ([`ready`]), the plan `main` of the module gives the rows of a table that
@@ -18,6 +19,8 @@
 //! Left out, by name:
 //! - a search that does not begin with `search`, and one with a stage that `staged::told_stage`
 //!   does not name;
+//! - one with another stage after one whose columns `laid::lays_out` does not say (`bin`, `lookup`,
+//!   `top`, `rare`, `eventstats`, `nomv`);
 //! - that the module's tokenizers have the patterns that the lowering gives them
 //!   (`words::spelled`), which is a premise.
 #[cfg(verus_keep_ghost)]
