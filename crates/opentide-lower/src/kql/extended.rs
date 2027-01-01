@@ -1015,6 +1015,150 @@ proof fn lemma_extend(
     }
 }
 
+/// Whether the plan of `to` is a `map` that sets these terms over the plan of `from`, of which
+/// any `map` with more on what it drops gives, without that, what the `extend` of the items
+/// allows, over rows that are each in the order of their names.
+pub(in crate::kql) open spec fn sets_beside(
+    before: Kql,
+    from: Table,
+    to: Table,
+    set: Seq<(String, Term)>,
+    q: Asked,
+    t: Tabled,
+    of: Seq<Item>,
+) -> bool {
+    &&& is_node(
+        to.plan.formal(),
+        "map"@,
+        seq![("input"@, from.plan.formal()), ("set"@, each_pair(set))],
+    )
+    &&& set.len() == of.len()
+    &&& forall|i: int| 0 <= i < of.len() ==> (#[trigger] set[i]).0@ == item_name(of[i])
+    &&& forall|s: Stage, w: World, p: means_as::Plan, at: Scope|
+        (s.is matches Does::Extend(items) && items@ == of) && sets_over(p, from, set) && runs(
+            q,
+            w,
+            before.s.named(),
+        ) && bare(at) ==> {
+            &&& #[trigger] gives_so(q, after_stage(q, t, s), w, without_drop(p), at)
+            &&& table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+                0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)
+        }
+}
+
+/// Whether a plan is a `map` of these terms over the plan of `from`, which keeps all that it
+/// does not drop.
+pub(in crate::kql) open spec fn sets_over(
+    p: means_as::Plan,
+    from: Table,
+    set: Seq<(String, Term)>,
+) -> bool {
+    p matches means_as::Plan::Map { input, set: sets, keep, drop } && keep is None && says_plan(
+        from.plan.formal(),
+        *input,
+    ) && sets.len() == set.len() && forall|i: int|
+        0 <= i < set.len() ==> (#[trigger] sets[i]).0 == set[i].0@ && says_term(
+            set[i].1.formal(),
+            sets[i].1,
+        )
+}
+
+/// What the walk of covered items promises of the plan it makes, for a `map` that also drops.
+/// It is said of any `extend` of the items.
+pub(in crate::kql) open spec fn walks_beside(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Item>,
+) -> bool {
+    forall|q: Asked, w: World, t: Tabled, s: Stage|
+        #![trigger beside_asked(before, from, q, w, t, s)]
+        beside_asked(before, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
+            && had_room(before, after) ==> exists|set: Seq<(String, Term)>| #[trigger]
+            sets_beside(before, from, to, set, q, t, of)
+}
+
+/// Whether the walk of the items is asked of a table.
+pub(in crate::kql) open spec fn beside_asked(
+    before: Kql,
+    from: Table,
+    q: Asked,
+    w: World,
+    t: Tabled,
+    s: Stage,
+) -> bool {
+    &&& at_work(before, from, q, t)
+    &&& sees(q, w)
+    &&& s.is matches Does::Extend(items) && covers_extend(q, t, items@)
+    &&& stands(before, from, q, t)
+}
+
+/// What the lowering of `extend` makes lets a `map` drop besides.
+pub(in crate::kql) proof fn lemma_beside(
+    k: Kql,
+    from: Table,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Seq<Item>,
+    set: Seq<(String, Term)>,
+    made: Seq<(Term, Type)>,
+    columns: Seq<(String, Type)>,
+    to: Table,
+)
+    requires
+        walks_terms(k, row0, after, row1, values_in(of), made),
+        row0.columns@ == from.columns@,
+        row0.open == from.open,
+        row0.side is None,
+        row0.search is None,
+        row0.aggregates is None,
+        sets_so(set, of, made),
+        row1 == row0 && from.copies.keeps_none() ==> is_wider(from, to, set, columns),
+    ensures
+        walks_beside(k, from, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled, s: Stage|
+        #![trigger beside_asked(k, from, q, w, t, s)]
+        beside_asked(k, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
+            && had_room(k, after) implies exists|set: Seq<(String, Term)>| #[trigger]
+        sets_beside(k, from, to, set, q, t, of) by {
+        assert(items_of(s) == of);
+        assert(reads_table(k, row0, q, t));
+        lemma_extend_goes_on(k, row0, after, row1, s, made, q, w, t);
+        assert forall|s2: Stage, w2: World, p: means_as::Plan, at: Scope|
+            (s2.is matches Does::Extend(items) && items@ == of) && sets_over(p, from, set) && runs(
+                q,
+                w2,
+                k.s.named(),
+            ) && bare(at) implies {
+            &&& #[trigger] gives_so(q, after_stage(q, t, s2), w2, without_drop(p), at)
+            &&& table(w2, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+                0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)
+        } by {
+            assert(items_of(s2) == of);
+            assert(covers_extend(q, t, items_of(s2)));
+            lemma_extend_beside(
+                k,
+                row0,
+                after,
+                row1,
+                s2,
+                set,
+                made,
+                from.plan.formal(),
+                q,
+                t,
+                w2,
+                p,
+                at,
+            );
+        }
+        assert(sets_beside(k, from, to, set, q, t, of));
+    }
+}
+
 // ------------------------------------------------------------------ the step of the walk
 /// Whether columns are set to the terms made of some items.
 pub(in crate::kql) open spec fn sets_so(
