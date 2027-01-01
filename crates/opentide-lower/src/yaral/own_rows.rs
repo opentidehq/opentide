@@ -13,6 +13,7 @@ use opentide_semantics::value::{Record, Text, Value, column, holds, one, place, 
 use opentide_yaral::reading::{Path, Step as Raw};
 use vstd::prelude::*;
 
+use super::beside::{gives_some, lemma_value_in, value_in};
 use super::fields::Input;
 use super::fits::{
     comes_from, input_of, lemma_value_under, located, own_root, path_fits, path_value, plain,
@@ -51,24 +52,6 @@ pub(super) open spec fn sets_over(
         exists|m: formal::Json| #[trigger]
             dressed(j, m) && is_node(m, "map"@, seq![("input"@, from), ("set"@, each_pair(set))])
     }
-}
-
-/// Whether each column that is set is that of one of some paths, which are proved of this
-/// event.
-pub(super) open spec fn told_by(
-    set: Seq<(String, Term)>,
-    paths: Seq<(Seq<Step>, bool)>,
-    root: Root,
-    of: Seen,
-) -> bool {
-    &&& set.len() == paths.len()
-    &&& forall|k: int|
-        0 <= k < set.len() ==> (#[trigger] set[k]).0@ == spelled(paths[k].0) && told_of(
-            of,
-            root,
-            paths[k].0,
-            paths[k].1,
-        )
 }
 
 /// Whether a row has the value of each path of an event that a column is set for, in that
@@ -143,29 +126,6 @@ proof fn lemma_value_whole(q: Asked, of: Seen, root: Root, under: Seq<Step>, all
     }
 }
 
-/// Two paths that are proved and have one column have one value.
-proof fn lemma_one_value(
-    q: Asked,
-    of: Seen,
-    root: Root,
-    a: Seq<Step>,
-    all_a: bool,
-    b: Seq<Step>,
-    all_b: bool,
-)
-    requires
-        told_of(of, root, a, all_a),
-        told_of(of, root, b, all_b),
-        spelled(a) == spelled(b),
-    ensures
-        event_value(q, of, root, a, all_a) == event_value(q, of, root, b, all_b),
-{
-    lemma_spelled_unique(a, b);
-    if last_repeated(start(root), a) {
-        assert(repeated_at(start(root), a, a.len() - 1));
-    }
-}
-
 /// A path of an input is one that its row fits, where the row has the value of the path in
 /// the path's column.
 pub(super) proof fn lemma_own_fits(
@@ -225,14 +185,25 @@ pub(super) proof fn lemma_own_fits(
     );
 }
 
-/// The values of the columns of a row.
-pub(super) open spec fn values_of(
+/// Whether some values are those of some columns: each has a value of the path of an event
+/// whose column it is, where that is proved.
+spec fn values_told(
     q: Asked,
     root: Root,
-    paths: Seq<(Seq<Step>, bool)>,
     of: Seen,
-) -> Seq<Value> {
-    Seq::new(paths.len(), |k: int| event_value(q, of, root, paths[k].0, paths[k].1))
+    set: Seq<(String, Term)>,
+    values: Seq<Value>,
+) -> bool {
+    &&& values.len() == set.len()
+    &&& forall|under: Seq<Step>, all: bool, k: int|
+        #![trigger event_value(q, of, root, under, all), set[k]]
+        0 <= k < set.len() && set[k].0@ == spelled(under) && told_of(of, root, under, all)
+            ==> values[k] == event_value(q, of, root, under, all)
+}
+
+/// The values of the columns that are set in a row.
+spec fn values_set(w: World, set: Seq<(String, Term)>, at: Scope, row: Record) -> Seq<Value> {
+    Seq::new(set.len(), |k: int| value_in(w, set[k].1, Scope { row, ..at }))
 }
 
 /// A row with those columns set has the values.
@@ -243,10 +214,10 @@ proof fn lemma_row_set(
     of: Seen,
     set: Seq<(String, Term)>,
     named: Seq<(Text, means::Term)>,
-    paths: Seq<(Seq<Step>, bool)>,
+    values: Seq<Value>,
 )
     requires
-        told_by(set, paths, root, of),
+        values_told(q, root, of, set, values),
         named.len() == set.len(),
         forall|k: int| 0 <= k < set.len() ==> (#[trigger] named[k]).0 == set[k].0@,
         one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
@@ -261,12 +232,11 @@ proof fn lemma_row_set(
                 named,
                 None,
                 means::Naming { names: Seq::empty(), like: Seq::empty() },
-                values_of(q, root, paths, of),
+                values,
             ),
         ),
 {
     let nothing = means::Naming { names: Seq::empty(), like: Seq::empty() };
-    let values = values_of(q, root, paths, of);
     let more = Seq::new(named.len(), |k: int| (named[k].0, values[k]));
     let row = set_on(of.event, named, None, nothing, values);
     lemma_all_stay(of.event);
@@ -293,7 +263,8 @@ proof fn lemma_row_set(
         let p = place(more, name);
         assert(named[p].0 == set[p].0@);
         assert(more[p] == (named[p].0, values[p]));
-        lemma_one_value(q, of, root, under, all, paths[p].0, paths[p].1);
+        assert(set[p].0@ == spelled(under));
+        assert(values[p] == event_value(q, of, root, under, all));
         lemma_value_whole(q, of, root, under, all);
         lemma_whole_column(row, name);
     }
@@ -339,13 +310,13 @@ pub(super) proof fn lemma_all_stay(row: Record)
 }
 
 /// What the rows of an input are: one for each of its source, with the same events behind
-/// it, that holds the value of each path in its own column.
+/// it, that holds the value of each path that is proved in its own column. Of the other
+/// columns that are set it is only asked that they have some value.
 pub(super) proof fn lemma_own_rows(
     q: Asked,
     w: World,
     root: Root,
     set: Seq<(String, Term)>,
-    paths: Seq<(Seq<Step>, bool)>,
     sees: spec_fn(Record) -> Seen,
     from: formal::Json,
     j: formal::Json,
@@ -365,14 +336,12 @@ pub(super) proof fn lemma_own_rows(
                 under,
                 all,
             ) ==> worth(w, set[k].1, here, event_value(q, of, root, under, all)),
+        forall|k: int, here: Scope|
+            #![trigger gives_some(w, set[k].1, here)]
+            0 <= k < set.len() ==> gives_some(w, set[k].1, here),
         p matches means::Plan::Map { input, .. } ==> (table(w, *input, at.part(0)) matches Ok(rows)
             ==> forall|i: int|
-            0 <= i < rows.len() ==> sees((#[trigger] rows[i]).row).event == rows[i].row && told_by(
-                set,
-                paths,
-                root,
-                sees(rows[i].row),
-            )),
+            0 <= i < rows.len() ==> sees((#[trigger] rows[i]).row).event == rows[i].row),
     ensures
         p matches means::Plan::Map { input, .. } && says_plan(from, *input) && match table(
             w,
@@ -393,8 +362,8 @@ pub(super) proof fn lemma_own_rows(
 {
     lemma_set_node(j, from, set, p);
     let named = p->Map_set;
-    let values = |row: Record| values_of(q, root, paths, sees(row));
-    let good = |row: Record| sees(row).event == row && told_by(set, paths, root, sees(row));
+    let values = |row: Record| values_set(w, set, at, row);
+    let good = |row: Record| true;
     assert forall|here: Scope, k: int|
         within(here, at) && good(here.row) && 0 <= k < named.len() implies #[trigger] gives(
         w,
@@ -402,12 +371,12 @@ pub(super) proof fn lemma_own_rows(
         here,
         values(here.row)[k],
     ) by {
-        let of = sees(here.row);
-        assert(set[k].0@ == spelled(paths[k].0));
-        let v = event_value(q, of, root, paths[k].0, paths[k].1);
-        assert(worth(w, set[k].1, here, v));
+        let there = Scope { row: here.row, ..at };
         assert(named[k].0 == set[k].0@);
         assert(says_term(set[k].1.formal(), named[k].1));
+        assert(gives_some(w, set[k].1, there));
+        let v = choose|v: Value| #[trigger] worth(w, set[k].1, there, v);
+        lemma_value_in(w, set[k].1, named[k].1, there, here, v);
     }
     lemma_map_on(w, p, at, values, good);
     if let Ok(rows) = table(w, *p->Map_input, at.part(0)) {
@@ -422,19 +391,38 @@ pub(super) proof fn lemma_own_rows(
             set,
             table(w, p, at)->Ok_0[i].row,
         ) by {
-            lemma_row_set(q, root, sees(rows[i].row), set, named, paths);
+            let row = rows[i].row;
+            let of = sees(row);
+            let there = Scope { row, ..at };
+            assert forall|under: Seq<Step>, all: bool, k: int|
+                #![trigger event_value(q, of, root, under, all), set[k]]
+                0 <= k < set.len() && set[k].0@ == spelled(under) && told_of(
+                    of,
+                    root,
+                    under,
+                    all,
+                ) implies values(row)[k] == event_value(q, of, root, under, all) by {
+                assert(named[k].0 == set[k].0@);
+                assert(says_term(set[k].1.formal(), named[k].1));
+                let v = event_value(q, of, root, under, all);
+                assert(worth(w, set[k].1, there, v));
+                lemma_value_in(w, set[k].1, named[k].1, there, there, v);
+            }
+            lemma_row_set(q, root, of, set, named, values(row));
         }
     }
 }
 
 /// The rows of an input of which nothing is unnested, whose plan is `j` over that of its
 /// source (`Input::plan`): each is a row of the source, with the value of each path that
-/// the input has a column for, in that column.
+/// the input has a column for and that is proved of the row (`own::told_of`), in that column.
+/// A column of another path only has to have some value, which each of a laid out input has
+/// (`laid::lemma_laid_gives`), so that one such path, or one event that lacks what the proof
+/// of a path asks, leaves the others.
 pub(super) proof fn lemma_input_rows(
     q: Asked,
     w: World,
     input: Input,
-    paths: Seq<(Seq<Step>, bool)>,
     sees: spec_fn(Record) -> Seen,
     from: formal::Json,
     j: formal::Json,
@@ -454,12 +442,10 @@ pub(super) proof fn lemma_input_rows(
             *source,
             at.part(0),
         ) matches Ok(rows) ==> forall|i: int|
-            0 <= i < rows.len() ==> sees((#[trigger] rows[i]).row).event == rows[i].row && told_by(
-                input.depths@[0].0@,
-                paths,
-                own_root(input.source),
-                sees(rows[i].row),
-            )),
+            0 <= i < rows.len() ==> sees((#[trigger] rows[i]).row).event == rows[i].row),
+        forall|k: int, here: Scope|
+            #![trigger gives_some(w, input.depths@[0].0@[k].1, here)]
+            0 <= k < input.depths@[0].0@.len() ==> gives_some(w, input.depths@[0].0@[k].1, here),
     ensures
         p matches means::Plan::Map { input: source, .. } && says_plan(from, *source) && match table(
             w,
@@ -493,7 +479,7 @@ pub(super) proof fn lemma_input_rows(
         ) implies worth(w, set[k].1, here, event_value(q, of, root, under, all)) by {
         assert(set_right(input.source, set[k].0@, set[k].1));
     }
-    lemma_own_rows(q, w, root, set, paths, sees, from, m, p, at);
+    lemma_own_rows(q, w, root, set, sees, from, m, p, at);
 }
 
 /// What a `map` that sets columns alone is read as.

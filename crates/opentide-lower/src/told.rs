@@ -100,6 +100,8 @@ pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 #[cfg(verus_keep_ghost)]
+pub mod met;
+#[cfg(verus_keep_ghost)]
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]
 pub mod parts;

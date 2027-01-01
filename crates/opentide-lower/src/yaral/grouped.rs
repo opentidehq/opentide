@@ -6,7 +6,8 @@
 //! order ([`rows_fit`]): that the inputs and the joins give those is proved elsewhere. Each is
 //! of one window, or of none where `match` has none: a row that is in several hops is there
 //! once for each. A window before or after an event is not this: the module groups by that
-//! event too, the pages by the window alone.
+//! event too, the pages by the window alone. `window.first` and `window.last` read their rows in
+//! an order, which changes nothing of the others (`told::groups::ended`, [`super::ended`]).
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -30,7 +31,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{asked_values, leaves_zeros, lemma_gives_total, read_of};
 #[cfg(verus_keep_ghost)]
+use super::counts::{lemma_count_told, tells_apart};
+#[cfg(verus_keep_ghost)]
+use super::ended::{ends_fit, is_end_agg, is_end_name, lemma_end_told, reads_end};
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::Typing;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::conditions::count_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::data::is_zero;
 #[cfg(verus_keep_ghost)]
@@ -38,7 +45,11 @@ use super::meaning::stages::events::{Ctx, Member, asked_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::groups::{Group, GroupKey, Span, grouped, key_of, with_member};
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::outcomes::is_aggregated;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::{self, argument, column, is_total};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::match_by;
 #[cfg(verus_keep_ghost)]
 use super::meaning::value;
 #[cfg(verus_keep_ghost)]
@@ -46,9 +57,12 @@ use super::totals::{are_single, is_agg_of, is_same};
 #[cfg(verus_keep_ghost)]
 use crate::told::gives;
 #[cfg(verus_keep_ghost)]
+use crate::told::groups::ended::{
+    all_any, are_said, as_any, ends_on, is_row_ended, lemma_group_ended, one_said,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::groups::{
-    counted, has_key, in_a_group, is_grouped, is_row_where, is_said, keys_by, lemma_group_on,
-    lemma_one_key_in, read_on, rises,
+    counted, has_key, in_a_group, is_grouped, is_said, keys_by, lemma_one_key_in, read_on, rises,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
@@ -157,7 +171,7 @@ pub open spec fn are_groups(
 }
 
 /// A row more of a new key is a group more.
-proof fn lemma_new_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>, m: Member)
+pub proof fn lemma_new_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>, m: Member)
     requires
         !has_group(groups, key),
     ensures
@@ -211,7 +225,7 @@ proof fn lemma_joins_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>
 
 /// The groups of the pages are those of the keys.
 #[verifier::spinoff_prover]
-proof fn lemma_grouped(
+pub proof fn lemma_grouped(
     ctx: Ctx,
     span: Option<Span>,
     windows: Seq<Option<Span>>,
@@ -486,7 +500,30 @@ pub open spec fn match_key(span: Option<Span>, values: Seq<Value>) -> GroupKey {
     GroupKey { span, values: as_keys(values), rows: Map::empty(), held: Map::empty() }
 }
 
-/// Whether the keys of a row are its values of `match`, which are `many`, and its window.
+/// Whether a group is of the events that a row has: a rule's without `match`, and a search's of
+/// events. Its key is no value that a row shows.
+pub open spec fn is_by_events(ctx: Ctx) -> bool {
+    match_by(ctx.query).len() == 0 && !(ctx.base.search && is_aggregated(ctx.query))
+}
+
+/// The key of a row that has one.
+pub open spec fn key_at(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    i: int,
+) -> GroupKey {
+    key_of(ctx, windows[i], members[i])->Some_0.0
+}
+
+/// Whether the values of a group's key are the values of `match` and the window that the group
+/// has, where it is not by the events.
+pub open spec fn shows_key(ctx: Ctx, shown: Seq<Value>, g: Group) -> bool {
+    is_by_events(ctx) || as_keys(shown) == g.key.values + as_keys(bounds(g.key.span))
+}
+
+/// Whether the keys of a row are its values of `match`, which are `many`, and its window. A
+/// search that aggregates without `match` has none of either, and one group.
 pub open spec fn keyed_as(
     ctx: Ctx,
     span: Option<Span>,
@@ -536,15 +573,64 @@ proof fn lemma_one_match(a: Seq<Value>, s: Option<Span>, b: Seq<Value>, t: Optio
     }
 }
 
+/// The key of a row has its window.
+proof fn lemma_key_span(ctx: Ctx, span: Option<Span>, m: Member)
+    ensures
+        key_of(ctx, span, m) matches Some(k) ==> k.0.span == span,
+{
+}
+
 /// Whether a group of the module's rows and one of the pages' have one key and the same rows.
-pub open spec fn same_group(members: Seq<Member>, of: keys::Group, g: Group) -> bool {
-    &&& as_keys(of.values) == g.key.values + as_keys(bounds(g.key.span))
+pub open spec fn same_group(ctx: Ctx, members: Seq<Member>, of: keys::Group, g: Group) -> bool {
+    &&& shows_key(ctx, of.values, g)
     &&& g.members == of.rows.map_values(|i: int| members[i])
 }
 
-/// Whether each group of the module that is of a window is one of the pages' for it.
+/// Whether a row has a key in its window. One without an event of a thing that `match` groups by
+/// has none in the pages.
+pub open spec fn keyed_in(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    i: int,
+) -> bool {
+    key_of(ctx, windows[i], members[i]) is Some
+}
+
+/// Whether the keys of the rows that have one in the pages are their values of `match` and the
+/// bounds of their windows, or tell their events apart where the groups are of those, and no
+/// other row has such keys in the module: it has no value there.
+pub open spec fn are_keyed(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    many: nat,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < rows.len() && #[trigger] keyed_in(ctx, windows, members, i) && !is_by_events(ctx)
+            ==> keyed_as(ctx, windows[i], members[i], values(rows[i].row), many)
+    &&& is_by_events(ctx) ==> forall|i: int, j: int|
+        0 <= i < rows.len() && 0 <= j < rows.len() && #[trigger] keyed_in(ctx, windows, members, i)
+            && #[trigger] keyed_in(ctx, windows, members, j) ==> (as_keys(values(rows[i].row))
+            == as_keys(values(rows[j].row)) <==> key_at(ctx, windows, members, i) == key_at(
+            ctx,
+            windows,
+            members,
+            j,
+        ))
+    &&& forall|i: int, j: int|
+        0 <= i < rows.len() && 0 <= j < rows.len() && #[trigger] keyed_in(ctx, windows, members, i)
+            && !#[trigger] keyed_in(ctx, windows, members, j) ==> as_keys(values(rows[i].row))
+            != as_keys(values(rows[j].row))
+}
+
+/// Whether each group of the module that is of a window, and whose rows have a key in the
+/// pages, is one of the pages' for it.
 #[verifier::opaque]
 pub open spec fn are_pages(
+    ctx: Ctx,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
     span: Option<Span>,
@@ -552,19 +638,112 @@ pub open spec fn are_pages(
     all: Seq<Group>,
 ) -> bool {
     forall|g: int|
-        0 <= g < groups.len() && windows[(#[trigger] groups[g]).rows[0]] == span ==> exists|h: int|
-            0 <= h < all.len() && same_group(members, groups[g], #[trigger] all[h])
+        0 <= g < groups.len() && windows[(#[trigger] groups[g]).rows[0]] == span && keyed_in(
+            ctx,
+            windows,
+            members,
+            groups[g].rows[0],
+        ) ==> exists|h: int|
+            0 <= h < all.len() && same_group(ctx, members, groups[g], #[trigger] all[h])
+                && all[h].key == key_at(ctx, windows, members, groups[g].rows[0])
 }
 
-/// Whether a group of the pages is one of the module's.
-pub open spec fn is_made(members: Seq<Member>, groups: Seq<keys::Group>, one: Group) -> bool {
-    exists|g: int| 0 <= g < groups.len() && same_group(members, #[trigger] groups[g], one)
+/// Whether a row is of a window and has a key there.
+pub open spec fn has_key_at(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    i: int,
+    span: Option<Span>,
+    key: GroupKey,
+) -> bool {
+    windows[i] == span && keyed_in(ctx, windows, members, i) && key_at(ctx, windows, members, i)
+        == key
+}
+
+/// Whether a group of the pages in a window is one of the module's, whose first row has its key.
+pub open spec fn is_made(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    span: Option<Span>,
+    groups: Seq<keys::Group>,
+    one: Group,
+) -> bool {
+    exists|g: int|
+        0 <= g < groups.len() && same_group(ctx, members, #[trigger] groups[g], one) && has_key_at(
+            ctx,
+            windows,
+            members,
+            groups[g].rows[0],
+            span,
+            one.key,
+        )
 }
 
 /// Whether each group of the pages is one of the module's.
 #[verifier::opaque]
-pub open spec fn are_made(members: Seq<Member>, groups: Seq<keys::Group>, all: Seq<Group>) -> bool {
-    forall|h: int| 0 <= h < all.len() ==> is_made(members, groups, #[trigger] all[h])
+pub open spec fn are_made(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    span: Option<Span>,
+    groups: Seq<keys::Group>,
+    all: Seq<Group>,
+) -> bool {
+    forall|h: int|
+        0 <= h < all.len() ==> is_made(ctx, windows, members, span, groups, #[trigger] all[h])
+}
+
+/// Two groups of the module whose first rows have a key are not of one window and one key.
+pub proof fn lemma_first_apart(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    many: nat,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    keys: spec_fn(Record) -> Seq<Seq<Value>>,
+    groups: Seq<keys::Group>,
+    g: int,
+    h: int,
+)
+    requires
+        members.len() == rows.len(),
+        windows.len() == rows.len(),
+        is_grouped(rows, keys, groups),
+        are_keyed(ctx, windows, members, many, rows, values),
+        forall|i: int|
+            0 <= i < rows.len() ==> keys((#[trigger] rows[i]).row) == seq![
+                ones(values(rows[i].row)),
+            ],
+        0 <= g < h < groups.len(),
+        keyed_in(ctx, windows, members, groups[g].rows[0]),
+        keyed_in(ctx, windows, members, groups[h].rows[0]),
+    ensures
+        windows[groups[g].rows[0]] != windows[groups[h].rows[0]] || key_at(
+            ctx,
+            windows,
+            members,
+            groups[g].rows[0],
+        ) != key_at(ctx, windows, members, groups[h].rows[0]),
+{
+    hide(key_of);
+    hide(is_by_events);
+    let (i, j) = (groups[g].rows[0], groups[h].rows[0]);
+    assert(groups[g].rows.contains(i) && groups[h].rows.contains(j));
+    let of = |i: int| values(rows[i].row);
+    lemma_keys_ones(of(i));
+    lemma_keys_ones(of(j));
+    assert(keys(rows[i].row)[0] == ones(of(i)));
+    assert(keys(rows[j].row)[0] == ones(of(j)));
+    assert(as_keys(groups[g].values) != as_keys(groups[h].values));
+    assert(as_keys(of(i)) != as_keys(of(j)));
+    if windows[i] == windows[j] && !is_by_events(ctx) {
+        assert(keyed_as(ctx, windows[i], members[i], of(i), many));
+        assert(keyed_as(ctx, windows[j], members[j], of(j), many));
+        lemma_one_match(of(i), windows[i], of(j), windows[j], many);
+    }
 }
 
 /// Rows that have one key each, the values of `match` and the bounds of their window, are put
@@ -585,14 +764,7 @@ pub proof fn lemma_same_groups(
         members.len() == rows.len(),
         windows.len() == rows.len(),
         is_grouped(rows, keys, groups),
-        forall|i: int|
-            0 <= i < rows.len() ==> keyed_as(
-                ctx,
-                windows[i],
-                #[trigger] members[i],
-                values(rows[i].row),
-                many,
-            ),
+        are_keyed(ctx, windows, members, many, rows, values),
         forall|i: int, j: int|
             0 <= i < rows.len() && 0 <= j < rows.len() ==> one_kind(
                 #[trigger] windows[i],
@@ -603,16 +775,17 @@ pub proof fn lemma_same_groups(
                 ones(values(rows[i].row)),
             ],
     ensures
-        are_pages(windows, members, span, groups, pages(ctx, windows, members, span)),
-        are_made(members, groups, pages(ctx, windows, members, span)),
+        are_pages(ctx, windows, members, span, groups, pages(ctx, windows, members, span)),
+        are_made(ctx, windows, members, span, groups, pages(ctx, windows, members, span)),
 {
     hide(key_of);
+    hide(is_by_events);
     hide(grouped);
     let n = members.len();
     let all = pages(ctx, windows, members, span);
     lemma_grouped(ctx, span, windows, members, n);
     let of = |i: int| values(rows[i].row);
-    let mine = |i: int| match_key(windows[i], of(i).take(many as int));
+    let mine = |i: int| key_at(ctx, windows, members, i);
     assert forall|i: int, key: GroupKey| 0 <= i < n implies #[trigger] is_at(
         ctx,
         span,
@@ -620,9 +793,7 @@ pub proof fn lemma_same_groups(
         members,
         i,
         key,
-    ) == (windows[i] == span && key == mine(i)) by {
-        assert(keyed_as(ctx, windows[i], members[i], values(rows[i].row), many));
-    }
+    ) == (windows[i] == span && keyed_in(ctx, windows, members, i) && key == mine(i)) by {}
     // A row is in a group of the module where its key is that of the group's.
     assert forall|g: int, i: int| 0 <= g < groups.len() implies (#[trigger] groups[g].rows.contains(
         i,
@@ -635,47 +806,72 @@ pub proof fn lemma_same_groups(
     }
     assert forall|g: int, h: int, i: int|
         0 <= g < groups.len() && 0 <= h < all.len() && #[trigger] groups[g].rows.contains(i)
-            && windows[i] == span && (#[trigger] all[h]).key == mine(i) implies same_group(
+            && windows[i] == span && keyed_in(ctx, windows, members, i) && (#[trigger] all[h]).key
+            == mine(i) implies same_group(ctx, members, groups[g], all[h]) && is_at(
+        ctx,
+        span,
+        windows,
         members,
-        groups[g],
-        all[h],
+        groups[g].rows[0],
+        all[h].key,
     ) by {
         lemma_rows_with(ctx, span, windows, members, n, all[h].key);
         let at = rows_with(ctx, span, windows, members, n, all[h].key);
-        assert(keyed_as(ctx, windows[i], members[i], values(rows[i].row), many));
+        assert(is_by_events(ctx) || keyed_as(
+            ctx,
+            windows[i],
+            members[i],
+            values(rows[i].row),
+            many,
+        ));
         assert forall|j: int| #[trigger] groups[g].rows.contains(j) <==> at.contains(j) by {
-            if 0 <= j < n {
-                assert(keyed_as(ctx, windows[j], members[j], values(rows[j].row), many));
+            if 0 <= j < n && keyed_in(ctx, windows, members, j) {
                 assert(one_kind(windows[j], windows[i]));
-                lemma_one_match(of(j), windows[j], of(i), windows[i], many);
+                if !is_by_events(ctx) {
+                    assert(keyed_as(ctx, windows[j], members[j], values(rows[j].row), many));
+                    lemma_one_match(of(j), windows[j], of(i), windows[i], many);
+                }
                 assert(is_at(ctx, span, windows, members, j, all[h].key) == (windows[j] == span
                     && all[h].key == mine(j)));
+                lemma_key_span(ctx, windows[j], members[j]);
+                lemma_key_span(ctx, windows[i], members[i]);
                 assert(mine(j) == mine(i) ==> windows[j] == windows[i]);
             }
         }
         lemma_one_rise(groups[g].rows, at);
-        assert(as_keys(of(i)) =~= as_keys(of(i).take(many as int)) + as_keys(bounds(span)));
+        assert(groups[g].rows.contains(groups[g].rows[0]));
+        assert(at.contains(groups[g].rows[0]));
+        if !is_by_events(ctx) {
+            assert(as_keys(of(i)) =~= as_keys(of(i).take(many as int)) + as_keys(bounds(span)));
+        }
     }
-    assert(are_pages(windows, members, span, groups, all)) by {
+    assert(are_pages(ctx, windows, members, span, groups, all)) by {
         reveal(are_pages);
         assert forall|g: int|
-            0 <= g < groups.len() && windows[(#[trigger] groups[g]).rows[0]] == span implies exists|
-            h: int,
-        |
-            0 <= h < all.len() && same_group(members, groups[g], #[trigger] all[h]) by {
+            0 <= g < groups.len() && windows[(#[trigger] groups[g]).rows[0]] == span && keyed_in(
+                ctx,
+                windows,
+                members,
+                groups[g].rows[0],
+            ) implies exists|h: int|
+            0 <= h < all.len() && same_group(ctx, members, groups[g], #[trigger] all[h])
+                && all[h].key == key_at(ctx, windows, members, groups[g].rows[0]) by {
             let i = groups[g].rows[0];
             assert(groups[g].rows.contains(i));
             assert(is_at(ctx, span, windows, members, i, mine(i)));
             assert(key_of(ctx, span, members[i]) is Some);
             assert(has_group(all, mine(i)));
             let h = choose|h: int| 0 <= h < all.len() && (#[trigger] all[h]).key == mine(i);
-            assert(same_group(members, groups[g], all[h]));
+            assert(same_group(ctx, members, groups[g], all[h]));
         }
     }
-    assert(are_made(members, groups, all)) by {
+    assert(are_made(ctx, windows, members, span, groups, all)) by {
         reveal(are_made);
         assert forall|h: int| 0 <= h < all.len() implies is_made(
+            ctx,
+            windows,
             members,
+            span,
             groups,
             #[trigger] all[h],
         ) by {
@@ -693,7 +889,10 @@ pub proof fn lemma_same_groups(
                     ones(of(i)),
                 );
             assert(groups[g].rows.contains(i));
-            assert(same_group(members, groups[g], all[h]));
+            assert(same_group(ctx, members, groups[g], all[h]));
+            let first = groups[g].rows[0];
+            assert(is_at(ctx, span, windows, members, first, all[h].key));
+            assert(all[h].key == mine(first));
         }
     }
 }
@@ -769,9 +968,7 @@ proof fn lemma_asked_values(ctx: Ctx, members: Seq<Member>, call: Call)
 }
 
 /// Whether the rows below the `group` are those of the pages: one for each, in one order, with
-/// the values of `match`, which are `many`, and the bounds of its window for its keys, and for
-/// each function of `outcome` the value that it reads, where the aggregate reads a row exactly
-/// where the function does.
+/// the values of `match`, which are `many`, and the bounds of its window for its keys.
 pub open spec fn rows_fit(
     ctx: Ctx,
     windows: Seq<Option<Span>>,
@@ -779,60 +976,111 @@ pub open spec fn rows_fit(
     many: nat,
     rows: Table,
     values: spec_fn(Record) -> Seq<Value>,
-    calls: Seq<Call>,
-    read: Seq<Option<spec_fn(Record) -> Value>>,
-    only: Seq<Option<spec_fn(Record) -> bool>>,
 ) -> bool {
     &&& members.len() == rows.len()
     &&& windows.len() == rows.len()
-    &&& forall|i: int|
-        0 <= i < rows.len() ==> keyed_as(
-            ctx,
-            windows[i],
-            #[trigger] members[i],
-            values(rows[i].row),
-            many,
-        )
+    &&& are_keyed(ctx, windows, members, many, rows, values)
     &&& forall|i: int, j: int|
         0 <= i < rows.len() && 0 <= j < rows.len() ==> one_kind(
             #[trigger] windows[i],
             #[trigger] windows[j],
         )
-    &&& forall|i: int, k: int|
-        #![trigger members[i], calls[k]]
-        0 <= i < rows.len() && 0 <= k < calls.len() ==> {
-            &&& (read[k]->Some_0)(rows[i].row) == value_read(ctx, members[i], calls[k])
-            &&& is_read(ctx, members[i], calls[k]) == passes(only[k], rows[i].row)
-        }
 }
 
-/// Whether the values that each function reads of a group are ones for which the lowering
-/// gives what the pages say ([`is_same`]).
-pub open spec fn values_fit(ctx: Ctx, g: Group, calls: Seq<Call>) -> bool {
-    forall|k: int|
-        0 <= k < calls.len() ==> {
-            let xs = asked_values(ctx, g.members, #[trigger] calls[k]);
-            are_single(xs) && is_same(calls[k].name@, xs)
-        }
+/// What an aggregate of the `group` is in the pages.
+pub ghost enum Aim {
+    /// What a function of `outcome` gives.
+    Total(Call),
+    /// What `#name` counts in `condition`.
+    Count(Text),
+    /// Something that nothing here speaks of.
+    Open,
+}
+
+/// Whether an aggregate is the one that the lowering makes of what it is in the pages, and has
+/// below the `group` what that reads: of a function its value on each row, where the aggregate
+/// reads a row exactly where the function does. It is asked of each aggregate by itself.
+pub open spec fn reads_aim(
+    ctx: Ctx,
+    members: Seq<Member>,
+    rows: Table,
+    w: World,
+    aim: Aim,
+    a: means::Aggregate,
+    read: Option<spec_fn(Record) -> Value>,
+    by: spec_fn(Record) -> Seq<Value>,
+    only: Option<spec_fn(Record) -> bool>,
+) -> bool {
+    match aim {
+        Aim::Total(call) => if is_end_name(call.name@) {
+            &&& is_end_agg(w, call, a)
+            &&& read is Some
+            &&& reads_end(ctx, members, rows, call, read->Some_0, by, only)
+        } else {
+            &&& is_agg_of(ctx.base.env, ctx.base.search, call.name@, a)
+            &&& argument(call, 0) is Some
+            &&& read is Some
+            &&& forall|i: int|
+                0 <= i < rows.len() ==> {
+                    &&& (read->Some_0)((#[trigger] rows[i]).row) == value_read(
+                        ctx,
+                        members[i],
+                        call,
+                    )
+                    &&& is_read(ctx, members[i], call) == passes(only, rows[i].row)
+                }
+        },
+        Aim::Count(name) => {
+            &&& a.agg is Distinct
+            &&& read is Some
+            &&& tells_apart(ctx, members, rows, name, read->Some_0, only)
+        },
+        Aim::Open => true,
+    }
+}
+
+/// Whether the values that a function reads of a group are ones for which the lowering gives
+/// what the pages say ([`is_same`]).
+pub open spec fn values_fit(ctx: Ctx, members: Seq<Member>, call: Call) -> bool {
+    if is_end_name(call.name@) {
+        ends_fit(ctx, members, call)
+    } else {
+        let xs = asked_values(ctx, members, call);
+        are_single(xs) && is_same(call.name@, xs)
+    }
+}
+
+/// Whether a value is what the pages say that an aggregate gives of the rows of a group, where
+/// this group has values for which the lowering gives that.
+pub open spec fn is_told(ctx: Ctx, members: Seq<Member>, aim: Aim, v: Value) -> bool {
+    match aim {
+        Aim::Total(call) => values_fit(ctx, members, call) ==> is_total(ctx, members, call, v),
+        Aim::Count(name) => v == Value::Int(count_of(ctx, members, name) as int),
+        Aim::Open => true,
+    }
+}
+
+/// The columns of a group's keys.
+pub open spec fn keys_shown(names: Seq<Text>, shown: Seq<Value>) -> Record {
+    over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(shown[c]))))
 }
 
 /// Whether a row shows a group of the pages: its values of `match` and its window under their
-/// names, and under each aggregate's a value that the function may have over the group.
+/// names, whatever the aggregates are, and under each aggregate's what [`is_told`] says of it.
 pub open spec fn shows_group(
     ctx: Ctx,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     g: Group,
     t: Tuple,
 ) -> bool {
     exists|shown: Seq<Value>, said: Seq<Value>|
         #![trigger shown.len(), said.len()]
-        as_keys(shown) == g.key.values + as_keys(bounds(g.key.span)) && said.len() == aggs.len()
-            && (forall|k: int|
-            0 <= k < aggs.len() ==> is_total(ctx, g.members, calls[k], #[trigger] said[k])) && t.row
+        shows_key(ctx, shown, g) && said.len() == aggs.len() && (forall|k: int|
+            0 <= k < aggs.len() ==> is_told(ctx, g.members, aims[k], #[trigger] said[k])) && t.row
             == over(
-            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(shown[c])))),
+            keys_shown(names, shown),
             Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
         )
 }
@@ -890,7 +1138,7 @@ proof fn lemma_reads_group(
 }
 
 /// Two tests that say the same of the rows there are leave the same.
-proof fn lemma_reads_some(
+pub(super) proof fn lemma_reads_some(
     at: Seq<int>,
     len: nat,
     f: spec_fn(int) -> bool,
@@ -919,91 +1167,138 @@ proof fn lemma_reads_some(
     }
 }
 
+/// What an aggregate says of the rows of a group is what the pages say of it.
+#[verifier::spinoff_prover]
+proof fn lemma_told(
+    ctx: Ctx,
+    members: Seq<Member>,
+    rows: Table,
+    at: Seq<int>,
+    w: World,
+    aim: Aim,
+    a: means::Aggregate,
+    read: Option<spec_fn(Record) -> Value>,
+    by: spec_fn(Record) -> Seq<Value>,
+    only: Option<spec_fn(Record) -> bool>,
+    v: Value,
+)
+    requires
+        w.env == ctx.base.env,
+        members.len() == rows.len(),
+        reads_aim(ctx, members, rows, w, aim, a, read, by, only),
+        forall|i: int| 0 <= i < at.len() ==> 0 <= #[trigger] at[i] < rows.len(),
+        one_said(w, a, rows, counted(rows, at, only), read, by, v),
+    ensures
+        is_told(ctx, at.map_values(|i: int| members[i]), aim, v),
+{
+    hide(is_total);
+    hide(is_agg_of);
+    hide(is_same);
+    hide(asked_values);
+    hide(is_said);
+    hide(is_end_agg);
+    hide(is_read);
+    hide(value_read);
+    hide(tells_apart);
+    hide(count_of);
+    if let Aim::Count(name) = aim {
+        assert(as_any(a) == a);
+        assert(read == Some(read->Some_0));
+        lemma_count_told(ctx, members, rows, at, name, a, read->Some_0, only, v);
+    }
+    if let Aim::Total(call) = aim {
+        let of = at.map_values(|i: int| members[i]);
+        if values_fit(ctx, of, call) && is_end_name(call.name@) {
+            lemma_end_told(ctx, members, w, rows, at, call, a, read->Some_0, by, only, v);
+        } else if values_fit(ctx, of, call) {
+            let value = read->Some_0;
+            lemma_reads_group(ctx, members, rows, at, call, value, only);
+            assert(as_any(a) == a) by {
+                reveal(is_agg_of);
+            }
+            assert(read == Some(value));
+            lemma_gives_total(ctx, of, call, a, rows, counted(rows, at, only), value, v);
+        }
+    }
+}
+
 /// The row of a group of the module shows the group of the pages that has its rows.
 #[verifier::spinoff_prover]
 proof fn lemma_shows(
     ctx: Ctx,
-    windows: Seq<Option<Span>>,
+    w: World,
     members: Seq<Member>,
-    many: nat,
     rows: Table,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    values: spec_fn(Record) -> Seq<Value>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     of: keys::Group,
     g: Group,
     t: Tuple,
 )
     requires
-        rows_fit(ctx, windows, members, many, rows, values, calls, read, only),
-        calls.len() == aggs.len(),
+        w.env == ctx.base.env,
+        members.len() == rows.len(),
         forall|k: int|
-            0 <= k < aggs.len() ==> is_agg_of(
-                ctx.base.env,
-                ctx.base.search,
-                (#[trigger] calls[k]).name@,
-                aggs[k],
-            ) && argument(calls[k], 0) is Some && read[k] is Some,
+            0 <= k < aggs.len() ==> reads_aim(
+                ctx,
+                members,
+                rows,
+                w,
+                aims[k],
+                #[trigger] aggs[k],
+                read[k],
+                placed[k],
+                only[k],
+            ),
         forall|i: int| 0 <= i < of.rows.len() ==> 0 <= #[trigger] of.rows[i] < rows.len(),
-        same_group(members, of, g),
-        values_fit(ctx, g, calls),
-        is_row_where(ctx.base.env, rows, names, aggs, read, only, of, t),
+        same_group(ctx, members, of, g),
+        is_row_ended(w, rows, names, aggs, read, placed, only, of, t),
     ensures
-        shows_group(ctx, names, aggs, calls, g, t),
+        shows_group(ctx, names, aggs, aims, g, t),
 {
-    hide(is_total);
-    hide(key_of);
-    hide(is_agg_of);
-    hide(is_same);
-    hide(asked_values);
-    hide(is_said);
-    hide(is_read);
-    hide(value_read);
+    hide(is_told);
+    hide(reads_aim);
+    hide(shows_key);
+    hide(one_said);
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
-        said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_said(
-                ctx.base.env,
-                aggs[k],
-                rows,
-                counted(rows, of.rows, only[k]),
-                read[k],
-                #[trigger] said[k],
-            )) && t.row == over(
+        said.len() == aggs.len() && are_said(w, rows, aggs, read, placed, only, of.rows, said)
+            && t.row == over(
             over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
             Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
         );
-    assert forall|k: int| 0 <= k < aggs.len() implies is_total(
+    assert forall|k: int| 0 <= k < aggs.len() implies is_told(
         ctx,
         g.members,
-        calls[k],
+        aims[k],
         #[trigger] said[k],
     ) by {
-        let value = read[k]->Some_0;
-        let call = calls[k];
-        assert forall|i: int| 0 <= i < rows.len() implies {
-            &&& value((#[trigger] rows[i]).row) == value_read(ctx, members[i], call)
-            &&& is_read(ctx, members[i], call) == passes(only[k], rows[i].row)
-        } by {
-            assert(members[i] == members[i] && calls[k] == call);
-        }
-        lemma_reads_group(ctx, members, rows, of.rows, call, value, only[k]);
-        assert(read[k] == Some(value));
-        lemma_gives_total(
+        assert(reads_aim(ctx, members, rows, w, aims[k], aggs[k], read[k], placed[k], only[k]));
+        lemma_told(
             ctx,
-            g.members,
-            call,
-            aggs[k],
+            members,
             rows,
-            counted(rows, of.rows, only[k]),
-            value,
+            of.rows,
+            w,
+            aims[k],
+            aggs[k],
+            read[k],
+            placed[k],
+            only[k],
             said[k],
         );
     }
-    assert(as_keys(of.values).len() == of.values.len() && said.len() == aggs.len());
+    assert(shows_key(ctx, of.values, g));
+    let shown = of.values;
+    assert(shown.len() == of.values.len() && said.len() == aggs.len());
+    assert(keys_shown(names, shown) =~= over(
+        Seq::empty(),
+        Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c]))),
+    ));
 }
 
 /// Whether a row shows one of the groups of the pages.
@@ -1011,11 +1306,102 @@ pub open spec fn shows_some(
     ctx: Ctx,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     all: Seq<Group>,
     t: Tuple,
 ) -> bool {
-    exists|h: int| 0 <= h < all.len() && shows_group(ctx, names, aggs, calls, #[trigger] all[h], t)
+    exists|h: int| 0 <= h < all.len() && shows_group(ctx, names, aggs, aims, #[trigger] all[h], t)
+}
+
+/// Whether a row shows the one of the groups of the pages that has a key.
+pub open spec fn shows_keyed(
+    ctx: Ctx,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    aims: Seq<Aim>,
+    all: Seq<Group>,
+    key: GroupKey,
+    t: Tuple,
+) -> bool {
+    exists|h: int|
+        0 <= h < all.len() && (#[trigger] all[h]).key == key && shows_group(
+            ctx,
+            names,
+            aggs,
+            aims,
+            all[h],
+            t,
+        )
+}
+
+/// Whether the rows of the `group` and the groups of the pages are one for one: `first` has for
+/// each row a joined row of its group. A row whose joined row has a key in the pages shows the
+/// group of that key in that window, no two are of one window and one key, and each group of
+/// each window has its row. The others are of rows that have no key in the pages.
+pub open spec fn one_each(
+    ctx: Ctx,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    aims: Seq<Aim>,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    out: Table,
+    first: Seq<int>,
+) -> bool {
+    &&& first.len() == out.len()
+    &&& forall|n: int| 0 <= n < out.len() ==> 0 <= #[trigger] first[n] < rows.len()
+    &&& forall|n: int|
+        0 <= n < out.len() ==> if keyed_in(ctx, windows, members, first[n]) {
+            shows_keyed(
+                ctx,
+                names,
+                aggs,
+                aims,
+                pages(ctx, windows, members, windows[first[n]]),
+                key_at(ctx, windows, members, first[n]),
+                #[trigger] out[n],
+            )
+        } else {
+            is_odd(ctx, names, windows, members, rows, values, out[n])
+        }
+    &&& forall|n: int, m: int|
+        0 <= n < m < out.len() && keyed_in(ctx, windows, members, #[trigger] first[n]) && keyed_in(
+            ctx,
+            windows,
+            members,
+            #[trigger] first[m],
+        ) ==> windows[first[n]] != windows[first[m]] || key_at(ctx, windows, members, first[n])
+            != key_at(ctx, windows, members, first[m])
+    &&& forall|span: Option<Span>| #[trigger]
+        have_rows(ctx, windows, members, span, first, pages(ctx, windows, members, span))
+}
+
+/// Whether each group of the pages in a window has a joined row of its own.
+pub open spec fn have_rows(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    span: Option<Span>,
+    first: Seq<int>,
+    all: Seq<Group>,
+) -> bool {
+    forall|h: int|
+        0 <= h < all.len() ==> has_row(ctx, windows, members, span, first, (#[trigger] all[h]).key)
+}
+
+/// Whether one of some joined rows is of a window and has a key there.
+pub open spec fn has_row(
+    ctx: Ctx,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    span: Option<Span>,
+    first: Seq<int>,
+    key: GroupKey,
+) -> bool {
+    exists|n: int|
+        0 <= n < first.len() && has_key_at(ctx, windows, members, #[trigger] first[n], span, key)
 }
 
 /// Whether one of the rows shows a group of the pages.
@@ -1023,11 +1409,11 @@ pub open spec fn is_shown(
     ctx: Ctx,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     g: Group,
     out: Table,
 ) -> bool {
-    exists|n: int| 0 <= n < out.len() && shows_group(ctx, names, aggs, calls, g, #[trigger] out[n])
+    exists|n: int| 0 <= n < out.len() && shows_group(ctx, names, aggs, aims, g, #[trigger] out[n])
 }
 
 /// Whether a row shows one of the groups that the pages make in a window.
@@ -1035,35 +1421,46 @@ pub open spec fn shows_one(
     ctx: Ctx,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
     row: Tuple,
 ) -> bool {
     exists|span: Option<Span>|
-        shows_some(ctx, names, aggs, calls, #[trigger] pages(ctx, windows, members, span), row)
+        shows_some(ctx, names, aggs, aims, #[trigger] pages(ctx, windows, members, span), row)
 }
 
-/// Whether each row of the `group` shows one of the groups that the pages make in a window.
+/// Whether a row is of rows that have no key in the pages, with the keys of such a row.
+pub open spec fn is_odd(
+    ctx: Ctx,
+    names: Seq<Text>,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    t: Tuple,
+) -> bool {
+    exists|i: int, rest: Record|
+        0 <= i < rows.len() && !#[trigger] keyed_in(ctx, windows, members, i) && t.row
+            == #[trigger] over(keys_shown(names, ones(values(rows[i].row))), rest)
+}
+
+/// Whether each row of the `group` shows one of the groups that the pages make in a window, or
+/// is of rows that have no key in the pages, which leave them out.
 pub open spec fn rows_show(
     ctx: Ctx,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
     out: Table,
 ) -> bool {
     forall|n: int|
-        0 <= n < out.len() ==> shows_one(
-            ctx,
-            names,
-            aggs,
-            calls,
-            windows,
-            members,
-            #[trigger] out[n],
-        )
+        0 <= n < out.len() ==> is_odd(ctx, names, windows, members, rows, values, out[n])
+            || shows_one(ctx, names, aggs, aims, windows, members, #[trigger] out[n])
 }
 
 /// Whether each group of the pages is shown by a row.
@@ -1071,17 +1468,23 @@ pub open spec fn groups_shown(
     ctx: Ctx,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     all: Seq<Group>,
     out: Table,
 ) -> bool {
-    forall|h: int| 0 <= h < all.len() ==> is_shown(ctx, names, aggs, calls, #[trigger] all[h], out)
+    forall|h: int| 0 <= h < all.len() ==> is_shown(ctx, names, aggs, aims, #[trigger] all[h], out)
+}
+
+/// The first row of each group of the module.
+pub open spec fn firsts(groups: Seq<keys::Group>) -> Seq<int> {
+    groups.map_values(|of: keys::Group| of.rows[0])
 }
 
 /// The rows of all the groups of the module show the groups of the pages.
 #[verifier::spinoff_prover]
 proof fn lemma_rows_show(
     ctx: Ctx,
+    w: World,
     span: Option<Span>,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
@@ -1091,79 +1494,93 @@ proof fn lemma_rows_show(
     aggs: Seq<means::Aggregate>,
     values: spec_fn(Record) -> Seq<Value>,
     by: spec_fn(Record) -> Seq<Seq<Value>>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     groups: Seq<keys::Group>,
     all: Seq<Group>,
     out: Table,
 )
     requires
-        rows_fit(ctx, windows, members, many, rows, values, calls, read, only),
+        w.env == ctx.base.env,
+        rows_fit(ctx, windows, members, many, rows, values),
         is_grouped(rows, by, groups),
-        calls.len() == aggs.len(),
+        aims.len() == aggs.len(),
         forall|k: int|
-            0 <= k < aggs.len() ==> is_agg_of(
-                ctx.base.env,
-                ctx.base.search,
-                (#[trigger] calls[k]).name@,
-                aggs[k],
-            ) && argument(calls[k], 0) is Some && read[k] is Some,
+            0 <= k < aggs.len() ==> reads_aim(
+                ctx,
+                members,
+                rows,
+                w,
+                aims[k],
+                #[trigger] aggs[k],
+                read[k],
+                placed[k],
+                only[k],
+            ),
+        members.len() == rows.len(),
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
-                ctx.base.env,
+            0 <= g < groups.len() ==> is_row_ended(
+                w,
                 rows,
                 names,
                 aggs,
                 read,
+                placed,
                 only,
                 groups[g],
                 #[trigger] out[g],
             ),
-        forall|h: int| 0 <= h < all.len() ==> values_fit(ctx, #[trigger] all[h], calls),
-        are_pages(windows, members, span, groups, all),
-        are_made(members, groups, all),
+        are_pages(ctx, windows, members, span, groups, all),
+        are_made(ctx, windows, members, span, groups, all),
     ensures
         forall|n: int|
-            0 <= n < out.len() && windows[groups[n].rows[0]] == span ==> shows_some(
+            0 <= n < out.len() && windows[groups[n].rows[0]] == span && keyed_in(
+                ctx,
+                windows,
+                members,
+                groups[n].rows[0],
+            ) ==> shows_keyed(
                 ctx,
                 names,
                 aggs,
-                calls,
+                aims,
                 all,
+                key_at(ctx, windows, members, groups[n].rows[0]),
                 #[trigger] out[n],
             ),
-        groups_shown(ctx, names, aggs, calls, all, out),
+        groups_shown(ctx, names, aggs, aims, all, out),
+        have_rows(ctx, windows, members, span, firsts(groups), all),
 {
     hide(key_of);
-    hide(is_agg_of);
-    hide(values_fit);
+    hide(reads_aim);
     hide(shows_group);
-    hide(is_row_where);
+    hide(is_row_ended);
     hide(same_group);
     hide(rows_fit);
     assert forall|g: int, h: int|
         0 <= g < groups.len() && 0 <= h < all.len() && #[trigger] same_group(
+            ctx,
             members,
             groups[g],
             all[h],
-        ) implies shows_group(ctx, names, aggs, calls, all[h], out[g]) by {
+        ) implies shows_group(ctx, names, aggs, aims, all[h], out[g]) by {
         assert forall|i: int| 0 <= i < groups[g].rows.len() implies 0
             <= #[trigger] groups[g].rows[i] < rows.len() by {
             assert(groups[g].rows.contains(groups[g].rows[i]));
         }
         lemma_shows(
             ctx,
-            windows,
+            w,
             members,
-            many,
             rows,
             names,
             aggs,
-            values,
-            calls,
+            aims,
             read,
+            placed,
             only,
             groups[g],
             all[h],
@@ -1171,33 +1588,55 @@ proof fn lemma_rows_show(
         );
     }
     assert forall|n: int|
-        0 <= n < out.len() && windows[groups[n].rows[0]] == span implies shows_some(
+        0 <= n < out.len() && windows[groups[n].rows[0]] == span && keyed_in(
+            ctx,
+            windows,
+            members,
+            groups[n].rows[0],
+        ) implies shows_keyed(
         ctx,
         names,
         aggs,
-        calls,
+        aims,
         all,
+        key_at(ctx, windows, members, groups[n].rows[0]),
         #[trigger] out[n],
     ) by {
         reveal(are_pages);
         assert(groups[n] == groups[n]);
         let h = choose|h: int|
-            0 <= h < all.len() && same_group(members, groups[n], #[trigger] all[h]);
-        assert(shows_group(ctx, names, aggs, calls, all[h], out[n]));
+            0 <= h < all.len() && same_group(ctx, members, groups[n], #[trigger] all[h])
+                && all[h].key == key_at(ctx, windows, members, groups[n].rows[0]);
+        assert(shows_group(ctx, names, aggs, aims, all[h], out[n]));
     }
     assert forall|h: int| 0 <= h < all.len() implies is_shown(
         ctx,
         names,
         aggs,
-        calls,
+        aims,
         #[trigger] all[h],
         out,
     ) by {
         reveal(are_made);
-        assert(is_made(members, groups, all[h]));
+        assert(is_made(ctx, windows, members, span, groups, all[h]));
         let g = choose|g: int|
-            0 <= g < groups.len() && same_group(members, #[trigger] groups[g], all[h]);
-        assert(shows_group(ctx, names, aggs, calls, all[h], out[g]));
+            0 <= g < groups.len() && same_group(ctx, members, #[trigger] groups[g], all[h]);
+        assert(shows_group(ctx, names, aggs, aims, all[h], out[g]));
+    }
+    assert forall|h: int| 0 <= h < all.len() implies has_row(
+        ctx,
+        windows,
+        members,
+        span,
+        firsts(groups),
+        (#[trigger] all[h]).key,
+    ) by {
+        reveal(are_made);
+        assert(is_made(ctx, windows, members, span, groups, all[h]));
+        let g = choose|g: int|
+            0 <= g < groups.len() && same_group(ctx, members, #[trigger] groups[g], all[h])
+                && has_key_at(ctx, windows, members, groups[g].rows[0], span, all[h].key);
+        assert(firsts(groups)[g] == groups[g].rows[0]);
     }
 }
 
@@ -1205,6 +1644,7 @@ proof fn lemma_rows_show(
 #[verifier::spinoff_prover]
 proof fn lemma_span_shown(
     ctx: Ctx,
+    w: World,
     span: Option<Span>,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
@@ -1214,64 +1654,73 @@ proof fn lemma_span_shown(
     aggs: Seq<means::Aggregate>,
     values: spec_fn(Record) -> Seq<Value>,
     by: spec_fn(Record) -> Seq<Seq<Value>>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     groups: Seq<keys::Group>,
     out: Table,
 )
     requires
-        rows_fit(ctx, windows, members, many, rows, values, calls, read, only),
+        w.env == ctx.base.env,
+        rows_fit(ctx, windows, members, many, rows, values),
         is_grouped(rows, by, groups),
-        calls.len() == aggs.len(),
+        aims.len() == aggs.len(),
         forall|k: int|
-            0 <= k < aggs.len() ==> is_agg_of(
-                ctx.base.env,
-                ctx.base.search,
-                (#[trigger] calls[k]).name@,
-                aggs[k],
-            ) && argument(calls[k], 0) is Some && read[k] is Some,
+            0 <= k < aggs.len() ==> reads_aim(
+                ctx,
+                members,
+                rows,
+                w,
+                aims[k],
+                #[trigger] aggs[k],
+                read[k],
+                placed[k],
+                only[k],
+            ),
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
-                ctx.base.env,
+            0 <= g < groups.len() ==> is_row_ended(
+                w,
                 rows,
                 names,
                 aggs,
                 read,
+                placed,
                 only,
                 groups[g],
                 #[trigger] out[g],
             ),
-        forall|h: int|
-            0 <= h < pages(ctx, windows, members, span).len() ==> values_fit(
-                ctx,
-                #[trigger] pages(ctx, windows, members, span)[h],
-                calls,
-            ),
         forall|i: int|
             0 <= i < rows.len() ==> by((#[trigger] rows[i]).row) == seq![ones(values(rows[i].row))],
     ensures
-        groups_shown(ctx, names, aggs, calls, pages(ctx, windows, members, span), out),
+        groups_shown(ctx, names, aggs, aims, pages(ctx, windows, members, span), out),
         forall|n: int|
-            0 <= n < out.len() && windows[groups[n].rows[0]] == span ==> shows_some(
+            0 <= n < out.len() && windows[groups[n].rows[0]] == span && keyed_in(
+                ctx,
+                windows,
+                members,
+                groups[n].rows[0],
+            ) ==> shows_keyed(
                 ctx,
                 names,
                 aggs,
-                calls,
+                aims,
                 pages(ctx, windows, members, span),
+                key_at(ctx, windows, members, groups[n].rows[0]),
                 #[trigger] out[n],
             ),
+        have_rows(ctx, windows, members, span, firsts(groups), pages(ctx, windows, members, span)),
 {
     hide(pages);
-    hide(is_agg_of);
-    hide(values_fit);
-    hide(is_row_where);
+    hide(reads_aim);
+    hide(is_row_ended);
     hide(is_grouped);
-    hide(keyed_as);
+    hide(are_keyed);
     lemma_same_groups(ctx, span, windows, members, many, rows, values, by, groups);
     lemma_rows_show(
         ctx,
+        w,
         span,
         windows,
         members,
@@ -1281,8 +1730,9 @@ proof fn lemma_span_shown(
         aggs,
         values,
         by,
-        calls,
+        aims,
         read,
+        placed,
         only,
         groups,
         pages(ctx, windows, members, span),
@@ -1290,10 +1740,72 @@ proof fn lemma_span_shown(
     );
 }
 
+/// A group whose first row has no key in the pages has the keys of that row.
+proof fn lemma_is_odd(
+    ctx: Ctx,
+    w: World,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    by: spec_fn(Record) -> Seq<Seq<Value>>,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    groups: Seq<keys::Group>,
+    g: int,
+    t: Tuple,
+)
+    requires
+        w.env == ctx.base.env,
+        is_grouped(rows, by, groups),
+        0 <= g < groups.len(),
+        !keyed_in(ctx, windows, members, groups[g].rows[0]),
+        is_row_ended(w, rows, names, aggs, read, placed, only, groups[g], t),
+        forall|i: int|
+            0 <= i < rows.len() ==> by((#[trigger] rows[i]).row) == seq![ones(values(rows[i].row))],
+    ensures
+        is_odd(ctx, names, windows, members, rows, values, t),
+{
+    let i = groups[g].rows[0];
+    assert(groups[g].rows.contains(i));
+    assert(by(rows[i].row).contains(groups[g].values));
+    assert(by(rows[i].row) == seq![ones(values(rows[i].row))]);
+    assert(groups[g].values == ones(values(rows[i].row)));
+    let said = choose|said: Seq<Value>|
+        #![trigger said.len()]
+        said.len() == aggs.len() && are_said(
+            w,
+            rows,
+            aggs,
+            read,
+            placed,
+            only,
+            groups[g].rows,
+            said,
+        ) && t.row == over(
+            over(
+                Seq::empty(),
+                Seq::new(names.len(), |c: int| (names[c], with_ints(groups[g].values[c]))),
+            ),
+            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
+        );
+    assert(said.len() == aggs.len());
+    let rest = Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k]));
+    assert(t.row == over(keys_shown(names, ones(values(rows[i].row))), rest));
+}
+
 /// A `group` by the values of `match` and the bounds of the window gives a row for each group
-/// that the pages make in each window, and no other: its key, and for each aggregate a value
-/// that the pages allow for the function over the rows of the group. No two of the groups have
-/// one key, so none has two rows. `many` is how many things `match` groups by.
+/// that the pages make in each window, with its key, and no other but for rows that have no key
+/// in the pages. That holds whatever the aggregates are. Under each aggregate that is told of
+/// ([`reads_aim`]) it has a value that the pages allow for the function over the rows of the
+/// group, if the function has values there that the lowering gives that for ([`values_fit`]): it
+/// is asked of each aggregate and of each group by itself. The rows and the groups of the pages
+/// are one for one ([`one_each`]). `many` is how many things `match` groups by. A search that aggregates
+/// without `match` has no key and one group, of all the rows; of a rule without `match`, whose
+/// groups are of the events that a row has, the columns of the keys are not spoken of.
 #[verifier::spinoff_prover]
 pub proof fn lemma_group_gives(
     ctx: Ctx,
@@ -1304,8 +1816,9 @@ pub proof fn lemma_group_gives(
     p: means::Plan,
     at: Scope,
     values: spec_fn(Record) -> Seq<Value>,
-    calls: Seq<Call>,
+    aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     good: spec_fn(Record) -> bool,
     rows: Table,
@@ -1313,57 +1826,75 @@ pub proof fn lemma_group_gives(
     requires
         w.env == ctx.base.env,
         p matches means::Plan::Group { input, names, keys, aggs, max_groups, .. } && {
-            &&& names.len() > 0 && names.len() == keys.terms.len()
+            &&& names.len() == keys.terms.len() && (names.len() > 0 || rows.len() > 0)
             &&& max_groups is None
             &&& taken(w.env, keys.list) is Whole
-            &&& keys.missing matches Some(missing) && taken(w.env, missing) is Same
+            &&& keys.missing matches Some(missing) ==> taken(w.env, missing) is Same
             &&& forall|here: Scope, k: int|
                 within(here, at) && good(here.row) && 0 <= k < keys.terms.len()
                     ==> #[trigger] gives(w, keys.terms[k], here, values(here.row)[k])
             &&& forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len()
-            &&& read_on(w, aggs, at, read, only, good)
+            &&& read_on(w, all_any(aggs), at, read, only, good)
+            &&& ends_on(w, aggs, at, placed, good)
             &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(rows)
-            &&& calls.len() == aggs.len()
+            &&& aims.len() == aggs.len()
             &&& forall|k: int|
-                0 <= k < aggs.len() ==> is_agg_of(
-                    w.env,
-                    ctx.base.search,
-                    (#[trigger] calls[k]).name@,
-                    aggs[k],
-                ) && argument(calls[k], 0) is Some && read[k] is Some
+                0 <= k < aggs.len() ==> reads_aim(
+                    ctx,
+                    members,
+                    rows,
+                    w,
+                    aims[k],
+                    #[trigger] aggs[k],
+                    read[k],
+                    placed[k],
+                    only[k],
+                )
         },
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
-        rows_fit(ctx, windows, members, many, rows, values, calls, read, only),
-        forall|span: Option<Span>, h: int|
-            0 <= h < pages(ctx, windows, members, span).len() ==> values_fit(
-                ctx,
-                #[trigger] pages(ctx, windows, members, span)[h],
-                calls,
-            ),
+        rows_fit(ctx, windows, members, many, rows, values),
     ensures
         p matches means::Plan::Group { names, aggs, .. } && table(w, p, at) matches Ok(out)
-            && rows_show(ctx, names, aggs, calls, windows, members, out) && forall|
+            && rows_show(ctx, names, aggs, aims, windows, members, rows, values, out) && forall|
             span: Option<Span>,
         |
             groups_shown(
                 ctx,
                 names,
                 aggs,
-                calls,
+                aims,
                 #[trigger] pages(ctx, windows, members, span),
                 out,
             ),
+        table(w, p, at) matches Ok(out) && exists|first: Seq<int>|
+            #![trigger first.len()]
+            one_each(
+                ctx,
+                p->Group_names,
+                p->Group_aggs,
+                aims,
+                windows,
+                members,
+                rows,
+                values,
+                out,
+                first,
+            ),
 {
     hide(pages);
-    hide(is_agg_of);
-    hide(values_fit);
-    hide(shows_some);
-    hide(is_row_where);
+    hide(reads_aim);
+    hide(shows_keyed);
+    hide(have_rows);
+    hide(is_odd);
+    hide(shows_group);
+    hide(key_of);
+    hide(is_row_ended);
     hide(is_grouped);
     hide(rows_fit);
     hide(read_on);
+    hide(ends_on);
     hide(groups_shown);
-    lemma_group_on(w, p, at, values, read, only, good);
+    lemma_group_ended(w, p, at, values, read, placed, only, good, rows);
     if let means::Plan::Group { names, keys, aggs, on_empty, .. } = p {
         let out = table(w, p, at)->Ok_0;
         let by = keys_by(w.env, keys, values);
@@ -1373,12 +1904,13 @@ pub proof fn lemma_group_gives(
                 &&& out.len() == groups.len()
                 &&& is_grouped(rows, by, groups)
                 &&& forall|g: int|
-                    0 <= g < groups.len() ==> is_row_where(
-                        w.env,
+                    0 <= g < groups.len() ==> is_row_ended(
+                        w,
                         rows,
                         names,
                         aggs,
                         read,
+                        placed,
                         only,
                         groups[g],
                         #[trigger] out[g],
@@ -1390,25 +1922,33 @@ pub proof fn lemma_group_gives(
             lemma_one_key_in(values(rows[i].row));
         }
         assert forall|span: Option<Span>|
-            groups_shown(
+            groups_shown(ctx, names, aggs, aims, #[trigger] pages(ctx, windows, members, span), out)
+                && have_rows(
                 ctx,
-                names,
-                aggs,
-                calls,
-                #[trigger] pages(ctx, windows, members, span),
-                out,
+                windows,
+                members,
+                span,
+                firsts(groups),
+                pages(ctx, windows, members, span),
             ) && forall|n: int|
-                0 <= n < out.len() && windows[groups[n].rows[0]] == span ==> shows_some(
+                0 <= n < out.len() && windows[groups[n].rows[0]] == span && keyed_in(
+                    ctx,
+                    windows,
+                    members,
+                    groups[n].rows[0],
+                ) ==> shows_keyed(
                     ctx,
                     names,
                     aggs,
-                    calls,
+                    aims,
                     pages(ctx, windows, members, span),
+                    key_at(ctx, windows, members, groups[n].rows[0]),
                     #[trigger] out[n],
                 ) by {
-            assert(rows_fit(ctx, windows, members, many, rows, values, calls, read, only));
+            assert(rows_fit(ctx, windows, members, many, rows, values));
             lemma_span_shown(
                 ctx,
+                w,
                 span,
                 windows,
                 members,
@@ -1418,25 +1958,138 @@ pub proof fn lemma_group_gives(
                 aggs,
                 values,
                 by,
-                calls,
+                aims,
                 read,
+                placed,
                 only,
                 groups,
                 out,
             );
         }
-        assert forall|n: int| 0 <= n < out.len() implies shows_one(
+        assert forall|n: int| 0 <= n < out.len() implies is_odd(
             ctx,
             names,
-            aggs,
-            calls,
             windows,
             members,
-            #[trigger] out[n],
-        ) by {
-            let span = windows[groups[n].rows[0]];
-            assert(shows_some(ctx, names, aggs, calls, pages(ctx, windows, members, span), out[n]));
+            rows,
+            values,
+            out[n],
+        ) || shows_one(ctx, names, aggs, aims, windows, members, #[trigger] out[n]) by {
+            let i = groups[n].rows[0];
+            let span = windows[i];
+            if keyed_in(ctx, windows, members, i) {
+                let all = pages(ctx, windows, members, span);
+                let key = key_at(ctx, windows, members, i);
+                assert(shows_keyed(ctx, names, aggs, aims, all, key, out[n]));
+                assert(shows_some(ctx, names, aggs, aims, all, out[n])) by {
+                    reveal(shows_keyed);
+                }
+            } else {
+                lemma_is_odd(
+                    ctx,
+                    w,
+                    windows,
+                    members,
+                    rows,
+                    values,
+                    by,
+                    names,
+                    aggs,
+                    read,
+                    placed,
+                    only,
+                    groups,
+                    n,
+                    out[n],
+                );
+            }
         }
+        let first = firsts(groups);
+        assert(rows_fit(ctx, windows, members, many, rows, values));
+        assert(one_each(ctx, names, aggs, aims, windows, members, rows, values, out, first)) by {
+            assert forall|n: int| 0 <= n < out.len() implies 0 <= #[trigger] first[n] < rows.len()
+                && first[n] == groups[n].rows[0] by {
+                reveal(is_grouped);
+                assert(groups[n].rows.contains(groups[n].rows[0]));
+            }
+            assert forall|n: int| 0 <= n < out.len() implies if keyed_in(
+                ctx,
+                windows,
+                members,
+                first[n],
+            ) {
+                shows_keyed(
+                    ctx,
+                    names,
+                    aggs,
+                    aims,
+                    pages(ctx, windows, members, windows[first[n]]),
+                    key_at(ctx, windows, members, first[n]),
+                    #[trigger] out[n],
+                )
+            } else {
+                is_odd(ctx, names, windows, members, rows, values, out[n])
+            } by {
+                let i = first[n];
+                assert(i == groups[n].rows[0]);
+                let all = pages(ctx, windows, members, windows[i]);
+                assert(groups_shown(ctx, names, aggs, aims, all, out));
+                if !keyed_in(ctx, windows, members, i) {
+                    lemma_is_odd(
+                        ctx,
+                        w,
+                        windows,
+                        members,
+                        rows,
+                        values,
+                        by,
+                        names,
+                        aggs,
+                        read,
+                        placed,
+                        only,
+                        groups,
+                        n,
+                        out[n],
+                    );
+                }
+            }
+            assert forall|n: int, m: int|
+                0 <= n < m < out.len() && keyed_in(ctx, windows, members, #[trigger] first[n])
+                    && keyed_in(
+                    ctx,
+                    windows,
+                    members,
+                    #[trigger] first[m],
+                ) implies windows[first[n]] != windows[first[m]] || key_at(
+                ctx,
+                windows,
+                members,
+                first[n],
+            ) != key_at(ctx, windows, members, first[m]) by {
+                reveal(rows_fit);
+                lemma_first_apart(ctx, windows, members, many, rows, values, by, groups, n, m);
+            }
+            assert forall|span: Option<Span>| #[trigger]
+                have_rows(
+                    ctx,
+                    windows,
+                    members,
+                    span,
+                    first,
+                    pages(ctx, windows, members, span),
+                ) by {
+                assert(groups_shown(
+                    ctx,
+                    names,
+                    aggs,
+                    aims,
+                    pages(ctx, windows, members, span),
+                    out,
+                ));
+            }
+        }
+        assert(first.len() == out.len());
     }
 }
 

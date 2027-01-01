@@ -37,8 +37,8 @@ use super::expr::{
 use super::fields::{self, Zero};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    fits, grows, input_grows, input_of, lemma_fits_elsewhere, lemma_fits_fewer, lemma_same_input,
-    lemma_same_located, listing, steps_at, widens,
+    fits, grows, has_counted, input_grows, input_of, lemma_fits_elsewhere, lemma_fits_fewer,
+    lemma_same_input, lemma_same_located, listing, steps_at, widens,
 };
 use super::funcs::string_of;
 #[cfg(verus_keep_ghost)]
@@ -271,6 +271,10 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost bare = made; }
         let r = made.at(self.session.place(expr.at), &[]);
         proof! {
+            assert forall|name: Seq<char>| #[trigger] has_counted(read, name) implies has_counted(*self, name) by {
+                assert(has_counted(under, name));
+                assert(has_counted(tested, name));
+            }
             lemma_grows_on(was, read, *self);
             assert forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]

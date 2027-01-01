@@ -13,12 +13,16 @@ use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
 use vstd::prelude::*;
 
 use super::clauses::written_of;
-use super::compare::{Compare, grouped_fields};
+use super::compare::Compare;
 use super::expr::conjuncts_of;
 use super::fields::{self, Raw, Source};
+#[cfg(verus_keep_ghost)]
+use super::keyed::{names_part, names_parts};
 use super::kinds::Typed;
+#[cfg(verus_keep_ghost)]
+use super::lines::assigned;
 use super::named::Named;
-use super::{Ctx, Lowering, Matched, walk};
+use super::{Lowering, Matched, walk};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
@@ -44,18 +48,26 @@ pub(super) fn said(line: &Line) -> Option<&Part> {
 }
 
 /// The comparison a line is, where no parentheses stand around it.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((left, sign, right)) => line.says matches Says::Part(part) && part.at == line.at
+                && (part.is matches Kind::Compare(a, by, b, _) && *a == *left && by == sign && *b == *right),
+            None => assigned(*line) is None,
+        },
+)]
 pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
     match &line.says {
         Says::Part(Part {
             at,
             is: Kind::Compare(left, sign, right, _),
-        }) if *at == line.at => Some((left, *sign, right)),
+        }) if at.start == line.at.start && at.end == line.at.end => Some((left, *sign, right)),
         _ => None,
     }
 }
 
 /// A condition of `events`, and the inputs it reads.
+#[verus_verify]
 pub(super) struct Conjunct<'p> {
     pub(super) part: &'p Part,
     pub(super) reads: BTreeSet<usize>,
@@ -64,6 +76,7 @@ pub(super) struct Conjunct<'p> {
 }
 
 /// An equality between two inputs, the key of a join.
+#[verus_verify]
 pub(super) struct Pair {
     pub(super) left: usize,
     pub(super) right: usize,
@@ -244,7 +257,13 @@ pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
 }
 
 /// The name of a bare `$x`.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(name) => part.is matches Kind::Variable(of) && of@ == name@,
+            None => !(part.is is Variable),
+        },
+)]
 pub(super) fn bare_variable(part: &Part) -> Option<String> {
     match &part.is {
         Kind::Variable(name) => Some(name.clone()),
@@ -335,6 +354,7 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
 }
 
 /// The inputs' filters, and the order in which they are joined.
+#[verus_verify]
 pub(super) struct Events<'p> {
     pub(super) filters: Vec<Vec<Predicate>>,
     /// Columns that stand for placeholders, set on an input in this order.
@@ -353,6 +373,8 @@ pub(super) struct Rest {
 }
 
 /// The window of `match`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone)]
 pub(super) struct Window {
     pub(super) seconds: i64,
@@ -360,6 +382,8 @@ pub(super) struct Window {
     pub(super) at: ByteSpan,
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum WindowKind {
     Tumbling,
@@ -368,6 +392,8 @@ pub(super) enum WindowKind {
     Before(usize),
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Outcomes {
     pub(super) aggregates: Vec<Aggregate>,
     /// Columns made after the group, in their order.
@@ -376,18 +402,91 @@ pub(super) struct Outcomes {
     pub(super) rows: Vec<(String, Term, ByteSpan)>,
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Conditions {
     /// The filters above the group or above the joins.
     pub(super) filters: Vec<(Predicate, ByteSpan)>,
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
-    /// The names `match` groups by, with the expression that reads each.
+    /// The names `match` groups by, with the expression that reads each: one for each thing
+    /// that `match` lists, in its order, where it lists no name twice.
     ///
     /// A field has its path for a name, after its event variable where `match`
     /// has the same path of another one too.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            parts.matched@.len() == 1 && r@.len() == parts.matched@[0].by@.len() ==> names_parts(
+                r@,
+                parts.matched@[0].by@,
+            ),
+            forall|i: int, j: int|
+                0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::collapsible_if,
+            clippy::manual_map,
+            reason = "Verus reads no let chains, and follows a match further than a closure"
+        )
+    )]
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
+        self.match_fields(parts);
+        let mut out: Vec<(String, Option<&Part>)> = Vec::new();
+        let mut c = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                c <= parts.matched@.len(),
+                c == 0 ==> out@.len() == 0,
+                c == 1 ==> out@.len() <= parts.matched@[0].by@.len() && (out@.len()
+                    == parts.matched@[0].by@.len() ==> names_parts(out@, parts.matched@[0].by@)),
+                forall|i: int, j: int|
+                    0 <= i < j < out@.len() ==> (#[trigger] out@[i]).0@ != (#[trigger] out@[j]).0@,
+            decreases parts.matched@.len() - c,
+        ))]
+        while c < parts.matched.len() {
+            let by = &parts.matched[c].by;
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    c < parts.matched@.len(),
+                    *by == parts.matched@[c as int].by,
+                    i <= by@.len(),
+                    c == 0 ==> out@.len() <= i && (out@.len() == i ==> forall|k: int|
+                        0 <= k < i ==> names_part(#[trigger] out@[k], by@[k])),
+                    forall|i: int, j: int|
+                        0 <= i < j < out@.len() ==> (#[trigger] out@[i]).0@ != (#[trigger] out@[j]).0@,
+                decreases by@.len() - i,
+            ))]
+            while i < by.len() {
+                let field = &by[i];
+                let found = match &field.is {
+                    Kind::Variable(name) => Some((name.clone(), None)),
+                    Kind::Field(path) => match self.grouped_by(path) {
+                        Some(column) => Some((column.to_owned(), Some(field))),
+                        None => None,
+                    },
+                    _ => None,
+                };
+                if let Some(one) = found {
+                    if !is_named(&out, one.0.as_str()) {
+                        out.push(one);
+                    }
+                }
+                i += 1;
+            }
+            c += 1;
+        }
+        out
+    }
+
+    /// The fields that `match` groups by, each with the column of the groups that has it.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn match_fields(&mut self, parts: &Query) {
         let fields: BTreeSet<(&str, String)> = (parts.matched.iter())
             .flat_map(|clause| &clause.by)
             .filter_map(|field| match &field.is {
@@ -407,24 +506,29 @@ impl Lowering<'_, '_> {
                 },
             });
         }
-        let mut out: Vec<(String, Option<&Part>)> = Vec::new();
-        for clause in &parts.matched {
-            for field in &clause.by {
-                let (name, expr) = match &field.is {
-                    Kind::Variable(name) => (name.clone(), None),
-                    Kind::Field(path) => match self.grouped_by(path) {
-                        Some(column) => (column.to_owned(), Some(field)),
-                        None => continue,
-                    },
-                    _ => continue,
-                };
-                if !out.iter().any(|(n, _)| *n == name) {
-                    out.push((name, expr));
-                }
-            }
-        }
-        out
     }
+}
+
+/// Whether one of some names is this one.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < names@.len() && (#[trigger] names@[i]).0@ == name@,
+)]
+fn is_named(names: &[(String, Option<&Part>)], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k]).0@ != name@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].0.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 #[verus_verify]
@@ -497,83 +601,7 @@ impl Lowering<'_, '_> {
             self.tell(conjunct, 0);
         }
         let used = self.definitions(parts, &conjuncts, &mut out);
-        for (expr, used) in conjuncts.into_iter().zip(used) {
-            if used {
-                continue;
-            }
-            let mut fields = self.fields_of(expr);
-            // `ip` and the like stand for fields without a variable.
-            if walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some())) {
-                fields.extend(self.input_named(""));
-            }
-            let mut reads = self.reads_of(expr);
-            reads.extend(&fields);
-            let mut needs = self.needs_of(expr);
-            needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
-            needs.sort();
-            needs.dedup();
-            // Of one input, or of each that has all the variables, unless others
-            // have them together too.
-            let on = match fields.first() {
-                Some(input) => vec![*input],
-                None => self.said_of(expr),
-            };
-            let input = on.first().copied().unwrap_or(0);
-            let alone = !fields.is_empty() || needs.is_empty() || self.settles(input, expr);
-            if reads.len() < 2 && alone {
-                let made = self.truth(expr, Ctx::Below(input), 0);
-                // A variable has one name on each input.
-                for input in on {
-                    if let Some(filters) = out.filters.get_mut(input) {
-                        filters.push(made.again());
-                    }
-                }
-                continue;
-            }
-            let one = Conjunct {
-                part: expr,
-                reads,
-                needs,
-            };
-            // A key of a join says nothing of an input that may be absent, but of
-            // the one it is joined by.
-            let absent: Vec<_> = one.open(&self.optional).collect();
-            let plain = absent.is_empty() || matches!(absent[..], [set] if set.len() == 1);
-            match self.pair_of(expr).filter(|_| plain) {
-                Some(pair) => out.pairs.push(pair),
-                None => out.wheres.push(one),
-            }
-        }
+        self.sort_lines(&conjuncts, &used, &mut out);
         out
-    }
-
-    /// An equality between two inputs, which is a key of their join.
-    // unproved(pending #5246)
-    pub(super) fn pair_of(&mut self, expr: &Part) -> Option<Pair> {
-        let Kind::Compare(left, Sign::Eq, right, false) = &expr.is else {
-            return None;
-        };
-        if self.search {
-            return None;
-        }
-        let (a, b) = (self.reads_of(left), self.reads_of(right));
-        let (&[a], &[b]) = (
-            a.into_iter().collect::<Vec<_>>().as_slice(),
-            b.into_iter().collect::<Vec<_>>().as_slice(),
-        ) else {
-            return None;
-        };
-        if a == b {
-            return None;
-        }
-        let at = self.session.place(expr.at);
-        // A key is read over the columns that each side of the join has.
-        let left = self.value(left, Ctx::Above, 0).at(at, &[]);
-        let right = self.value(right, Ctx::Above, 0).at(at, &[]);
-        Some(Pair {
-            left: a,
-            right: b,
-            terms: (left, right),
-        })
     }
 }

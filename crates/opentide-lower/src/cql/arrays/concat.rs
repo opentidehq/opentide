@@ -230,6 +230,7 @@ impl Lowerer<'_> {
                 ==> exists|v: Value| #[trigger] worth(w, r, s, v) && held(q, name@, from as int,
                     match to { Some(t) => Some(t as int), None => None }, v),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn run_of_elements(
         &mut self,
         name: &str,

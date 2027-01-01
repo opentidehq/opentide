@@ -129,6 +129,7 @@ fn a_saved_search_of_tables_alone_is_a_box() {
 
 /// A name that a saved search has, and the query has not, is the query's: `parseTimestamp()` also
 /// writes `@error`, which is left out, so a query that names it gets the box, wherever it is.
+/// Else the text is read as a time, with a box only for those that do not read as one.
 #[test]
 fn what_a_saved_search_names_is_what_the_query_names() {
     let boxed = |body: &str| {
@@ -136,7 +137,8 @@ fn what_a_saved_search_names_is_what_the_query_names() {
             "parseTimestamp(field=ts) | $s()",
             &with(&[("s", body.to_owned())]),
         );
-        module.contains("\"box\":\"parseTimestamp\"")
+        assert!(module.contains("\"box\":\"parseTimestamp\""), "{module}");
+        !module.contains("\"to\":\"time\"")
     };
     assert!(boxed("y := @error"));
     assert!(!boxed("y=1"));

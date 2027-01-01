@@ -170,13 +170,13 @@ impl Lowering<'_> {
     )]
     fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
-            ("cidrmatch" | "match" | "like" | "in" | "isint", _) => {
-                self.coded_conditions(of, name, args, table)
+            ("cidrmatch" | "match" | "like" | "isint", _) => {
+                self.coded_conditions(name, args, table)
             }
-            ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "replace" | "tostring", _) => {
+            ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "tostring", _) => {
                 self.coded_texts(of, name, args, table)
             }
-            ("split" | "mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
+            ("mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
                 self.coded_lists(of, name, args, table)
             }
             ("tonumber" | "round" | "log" | "min" | "max", _) => {

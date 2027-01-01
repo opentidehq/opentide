@@ -30,9 +30,9 @@ use super::fields::{self, Raw, Source, Zero};
 use super::fields::{enum_as, keyed, open_repeats};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
-    is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, listing, located,
-    names_itself, path_fits, plain, read_term, read_typing, source_root, stage_fits, steps_at,
+    carried_name, comes_from, fits, grows, has, input_from, input_grows, input_of, is_bound_of,
+    lemma_same_input, lemma_same_located, lemma_same_plain, listing, located, names_itself,
+    path_fits, plain, read_term, read_typing, source_root, stage_fits, stands_here, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -85,7 +85,7 @@ impl Lowering<'_, '_> {
             ctx != Ctx::Grouped ==> forall|q: Asked, w: World, s: Scope, table: String, name: String|
                 #![trigger fits(*final(self), ctx, q, w, s), column_value(q, table@, name@)]
                 expr.is == Kind::Column(table, name) && fits(*final(self), ctx, q, w, s)
-                    && reads_table(*old(self), table@, ctx) ==> worth(
+                    && reads_table(*old(self), table@, ctx, q) ==> worth(
                     w,
                     r,
                     s,
@@ -140,7 +140,7 @@ impl Lowering<'_, '_> {
                     assert forall|q: Asked, w: World, s: Scope, table: String, name: String|
                         #![trigger fits(*self, ctx, q, w, s), column_value(q, table@, name@)]
                         expr.is == Kind::Column(table, name) && fits(*self, ctx, q, w, s)
-                            && reads_table(was, table@, ctx) implies worth(
+                            && reads_table(was, table@, ctx, q) implies worth(
                         w,
                         r,
                         s,
@@ -504,7 +504,7 @@ impl Lowering<'_, '_> {
     ensures
         r == "$ph."@.is_prefix_of(name@),
 )]
-fn begins_ph(name: &str) -> bool {
+pub(super) fn begins_ph(name: &str) -> bool {
     proof! { reveal_strlit("$ph."); }
     let r = name.unicode_len() >= 4
         && name.get_char(0) == '$'
@@ -608,6 +608,7 @@ pub(super) proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
         is.optional == was.optional,
         is.matched == was.matched,
         is.quantified == was.quantified,
+        is.counts == was.counts,
     ensures
         grows(was, is),
 {
@@ -633,7 +634,7 @@ pub(super) open spec fn reads_column(
     ctx: Ctx,
     q: Asked,
 ) -> bool {
-    plain(l, path) && (located(l, path) matches Some((i, steps)) && here(ctx, i) && {
+    plain(l, path) && (located(l, path) matches Some((i, steps)) && stands_here(l, ctx, q, i) && {
         let source = l.inputs@[i].source;
         let written = written_as(steps);
         if names_itself(source) && own_name(written) is Some {
@@ -655,8 +656,9 @@ pub(super) open spec fn reads_column(
 }
 
 /// Whether the input of a table is a data table.
-pub(super) open spec fn reads_table(l: Lowering, table: Text, ctx: Ctx) -> bool {
-    input_of(l, "%"@ + table) matches Some(i) && here(ctx, i) && l.inputs@[i].source is Table
+pub(super) open spec fn reads_table(l: Lowering, table: Text, ctx: Ctx, q: Asked) -> bool {
+    input_of(l, "%"@ + table) matches Some(i) && stands_here(l, ctx, q, i)
+        && l.inputs@[i].source is Table
 }
 
 /// The variable of the input that is found is the one asked for.
@@ -692,7 +694,7 @@ proof fn lemma_table_worth(
         all_said(typed.steps@) == seq![Said::Field(name, false)],
         grows(was, is),
         fits(is, ctx, q, w, s),
-        reads_table(was, table, ctx),
+        reads_table(was, table, ctx, q),
         ({
             let written = written_as(all_said(typed.steps@));
             let column = read_name(all_said(typed.steps@), whole);

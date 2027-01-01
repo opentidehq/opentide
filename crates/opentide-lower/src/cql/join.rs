@@ -3,7 +3,7 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use vstd::prelude::verus_verify;
+use vstd::prelude::*;
 
 use crate::form::{
     Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
@@ -19,8 +19,14 @@ use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 /// The rows of a subquery `join()` reads unless told.
 const SUBQUERY_ROWS: u32 = 100_000;
 
+/// The most that it may be told to read: "Minimum 1", "Maximum 200000".
+const MOST_SUBQUERY_ROWS: u32 = 200_000;
+
 /// The keys `selfJoin()` keeps unless told.
 const KEYS: u32 = 20_000;
+
+/// The most that it may be told to keep: "Minimum 1", "Variable default: 1,000,000".
+const MOST_KEYS: u32 = 1_000_000;
 
 /// The rows of a table one event can match with `nrows=max`.
 const MATCHES: u32 = 500;
@@ -41,6 +47,14 @@ fn subquery(arg: &Arg) -> Option<&Pipeline> {
         Some(Kind::Subquery(sub)) => sub.as_ref(),
         _ => None,
     }
+}
+
+/// The number of rows that a parameter asks for: from one, up to the most that its page
+/// allows. No page says what another number does.
+// unproved(parsing): the standard library reads the number.
+fn count_up_to(text: &str, most: u32) -> Option<u32> {
+    let rows = text.parse().ok()?;
+    (1..=most).contains(&rows).then_some(rows)
 }
 
 impl Lowerer<'_> {
@@ -116,17 +130,17 @@ impl Lowerer<'_> {
         let Some(source) = self.subquery_source(call) else {
             return false;
         };
-        let number = |parameter: &str, default: u32| match call.get(parameter) {
+        let number = |parameter: &str, default: u32, most: u32| match call.get(parameter) {
             None => Some(Limit::by(From::Default, default)),
-            Some(a) => a.literal()?.parse().ok().map(Limit::stated),
+            Some(a) => count_up_to(&a.literal()?, most).map(Limit::stated),
         };
         let (Some(pipeline), Some(fields), Some(keys), Some(include), Some(max), Some(rows)) = (
             call.get("query").and_then(subquery),
             self.listed(call, "field"),
             self.listed(call, "key"),
             self.included(call),
-            number("max", 1),
-            number("limit", SUBQUERY_ROWS),
+            number("max", 1, u32::MAX),
+            number("limit", SUBQUERY_ROWS, MOST_SUBQUERY_ROWS),
         ) else {
             return false;
         };
@@ -267,7 +281,7 @@ impl Lowerer<'_> {
             None => Some(Limit::by(From::Default, KEYS)),
             Some(limit) => limit
                 .literal()
-                .and_then(|n| n.parse().ok())
+                .and_then(|n| count_up_to(&n, MOST_KEYS))
                 .map(Limit::stated),
         };
         // No page says what the two of them give together, or neither.
@@ -416,14 +430,14 @@ impl Lowerer<'_> {
         true
     }
 
-    /// `defineTable()`: a table a later `match()` reads.
+    /// `defineTable()` with a window of its own: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let name = call.literal("name");
         let include = self.included(call).filter(|i| !i.is_empty());
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
         let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
-            name.clone(),
+            name,
             include,
             pipeline,
             self.subquery_source(call),
@@ -431,17 +445,7 @@ impl Lowerer<'_> {
                 && !whole
                 && self.depth < DEPTH / 4,
         ) else {
-            // No lookup file is meant where the name is read.
-            if let Some(name) = name {
-                let table = Table {
-                    plan: None,
-                    columns: None,
-                    at: self.s.place(at),
-                };
-                if let Some(old) = self.tables.insert(name, table) {
-                    self.unread(&old);
-                }
-            }
+            self.shadow_table(call, at);
             return self.box_call(call, flow, at);
         };
         let mut sub = self.inner(pipeline, source);
@@ -460,15 +464,26 @@ impl Lowerer<'_> {
             self.unread(&old);
         }
     }
+}
 
+#[verus_verify]
+impl Lowerer<'_> {
     /// A table nothing reads changes no alert.
+    #[verus_spec(
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+    )]
     pub(super) fn unread(&mut self, table: &Table) {
         if table.plan.is_some() {
             self.s
                 .leave_out(table.at, "no stage reads the table it defines");
         }
     }
+}
 
+impl Lowerer<'_> {
     /// The rows of a table: one the query defines, or a lookup file.
     pub(super) fn table_rows(
         &mut self,
@@ -514,7 +529,7 @@ impl Lowerer<'_> {
             None => Some(None),
             Some(n) => n
                 .literal()
-                .and_then(|n| n.parse().ok())
+                .and_then(|n| count_up_to(&n, u32::MAX))
                 .map(|n| Some(Limit::stated(n))),
         };
         let (Some(files), Some(include), Some(rows), true) = (
@@ -648,7 +663,7 @@ impl Lowerer<'_> {
             None => Limit::by(From::Default, 1),
             Some(n) => match n.literal()?.as_str() {
                 "max" => Limit::stated(MATCHES),
-                n => Limit::stated(n.parse().ok()?),
+                n => Limit::stated(count_up_to(n, MATCHES)?),
             },
         };
         let known = matches!(mode.as_str(), "string" | "glob" | "cidr");

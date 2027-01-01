@@ -7,10 +7,14 @@ mod branches;
 mod ends;
 mod exists;
 mod group_counts;
+mod group_functions;
 mod groups;
+mod joined;
+mod lists;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod tables;
 mod ungrouped;
 
 use super::super::given::in_backticks;
@@ -658,6 +662,7 @@ impl Lowerer<'_> {
                 }, old(self).depth as nat, s, final(flow).cols.layout())
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn call_step(
         &mut self,
         call: &Call,
@@ -706,6 +711,7 @@ impl Lowerer<'_> {
                 }, old(self).depth as nat, s, final(flow).cols.layout())
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn negated_step(
         &mut self,
         call: &Call,
@@ -830,6 +836,7 @@ impl Lowerer<'_> {
                 shorthand_means(old(self).query@, old(flow).cols.layout(), *field, *called, old(self).depth as nat, s, final(flow).cols.layout())
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn shorthand_step(
         &mut self,
         field: &Arg,
@@ -997,7 +1004,9 @@ impl Lowerer<'_> {
                 }
             }
             Family::Join => {
-                self.join_entry(call, flow, at);
+                if !self.define_step(call, flow, at) && !self.join_step(call, flow, at) {
+                    self.join_entry(call, flow, at);
+                }
                 proof! {
                     let s = choose|s: Stage|
                         (join_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
