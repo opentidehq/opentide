@@ -757,7 +757,11 @@ pub proof fn lemma_find(s: Text, by: char, from: nat)
 }
 
 /// `concat`.
-proof fn lemma_concat(e: Env, values: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(crate) proof fn lemma_concat(
+    e: Env,
+    values: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     requires
         values.len() > 0,
     ensures

@@ -40,7 +40,8 @@ use super::super::super::meaning::{
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::arrays::{
-    in_any_order, listed_run, reordered, split_args, split_lists, split_means, unnumbered, values_end,
+    in_any_order, listed_run, reordered, split_args, split_lists, split_means, unnumbered,
+    values_end,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::named::{agree_on, on_named, query_name};

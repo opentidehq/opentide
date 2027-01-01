@@ -482,6 +482,28 @@ spec fn list_columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::list_column(name))
 }
 
+/// A name that does not end in `]` is no list's column, and `@id` holds a number only
+/// where the numbers have it.
+proof fn lemma_no_list_name(cols: Columns, name: Text)
+    requires
+        name.len() > 0,
+        name.last() != ']',
+    ensures
+        !cols.layout().lists.contains(name),
+{
+    lemma_no_list_is(cols.lists.of(), name);
+}
+
+/// A number column is one that the numbers name.
+proof fn lemma_number_name(cols: Columns, name: Text)
+    ensures
+        cols.layout().numbers.contains(meaning::column_of(name)) == cols.numbers.of().contains(
+            name,
+        ),
+{
+    lemma_columns_of(cols.numbers.of(), name);
+}
+
 /// The column of an array ends in `]`, so no other name is one.
 proof fn lemma_no_list_is(names: Set<Text>, column: Text)
     requires
