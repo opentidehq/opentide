@@ -44,11 +44,6 @@ use crate::told::{
 };
 use crate::words::{As, Elements};
 
-/// The names of functions and members, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What `key_test` makes, read

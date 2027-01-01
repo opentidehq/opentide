@@ -13,6 +13,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 use opentide_semantics::module::CaptureGroup;
 use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::words::OnFail;
 use opentide_semantics::words::Word;
 use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Dialect, NoMatch, TextUnit};
 use vstd::prelude::*;
@@ -228,6 +229,29 @@ pub(in crate::kql) proof fn lemma_made_get(r: Term, args: Seq<Term>)
         && crate::made::terms_say(each_written(args), xs)) by {
         let deep = lemma_called(r.formal(), "get"@, each_written(args), x);
         reveal(form::function_form);
+    }
+}
+
+/// A call of `parse_json`.
+pub(in crate::kql) proof fn lemma_made_parse_json(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("parse_json"@, each_written(args)),
+    ensures
+        made_call(
+            r,
+            means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) },
+            args,
+        ),
+{
+    each_reveal!();
+    lemma_calls("parse_json"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::ParseJson {
+        on_fail: means::Choice::Set(OnFail::Missing),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "parse_json"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::parse_json_form);
     }
 }
 

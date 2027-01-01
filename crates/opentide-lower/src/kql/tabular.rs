@@ -20,7 +20,7 @@ use super::frame::{known, walks_terms};
 #[cfg(verus_keep_ghost)]
 use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
-use super::narrowed::lemma_narrowed;
+use super::narrowed::{lemma_narrowed, lemma_reordered};
 #[cfg(verus_keep_ghost)]
 use super::picked::beside::{Walked, is_walked_beside, lemma_beside};
 #[cfg(verus_keep_ghost)]
@@ -28,13 +28,15 @@ use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
 use super::picked::{greatest_of, picked_by, shown_of};
 #[cfg(verus_keep_ghost)]
+use super::placed::{lemma_resolved, lemma_spread_names, lemma_spread_placed};
+#[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
-use super::spread::lemma_spread;
+use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
     lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
@@ -47,6 +49,8 @@ use super::united::lemma_union_stage;
 use super::{Kql, copies};
 use crate::form::{Term, under};
 use crate::words::BoxRows;
+#[cfg(verus_keep_ghost)]
+use lists::_VERUS_VERIFIED_number_name;
 
 mod added;
 pub(in crate::kql) mod after;
@@ -57,11 +61,12 @@ mod beside;
 mod chosen;
 mod columns;
 mod computed;
-mod cut;
+pub(super) mod cut;
 mod distinct;
 mod expand;
 pub(super) mod grouped;
 mod join;
+mod keyed;
 mod lists;
 mod narrowed;
 mod parse;
@@ -89,9 +94,13 @@ pub(super) struct Item {
     pub(super) plain: bool,
 }
 
-/// The column of a `search` that says which table a row is of.
+/// The column of a `search` that says which table a row is of: `$table`, which its result has.
 #[verus_verify]
-pub(super) const TABLE: &str = "$table";
+pub(super) const TABLE: &str = "$$table";
+
+/// The same while the rows are still looked through, and for a `find`, which gives it under
+/// another name: a column of the module's own, in which no search of a whole row looks.
+pub(super) const SEARCHED: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
 pub(super) fn field_of(term: &Term) -> Option<&str> {
@@ -273,6 +282,10 @@ impl Kql<'_> {
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 7nat,
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
         let at = of.at;
@@ -293,14 +306,21 @@ impl Kql<'_> {
                 }
                 table
             }
-            Does::Reorder => {
+            Does::Reorder(columns, _) => {
                 self.s
                     .leave_out(at, "the order of the columns changes no alert");
-                proof! {
-                    lemma_same_rows(*old(self), was, *self, *of);
-                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                if narrowed::are_known(&table.columns, columns) {
+                    let r = narrowed::reordered(table, columns);
+                    proof! {
+                        lemma_reordered(*old(self), was, *self, r, columns@, *of);
+                        lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    }
+                    r
+                } else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    r
                 }
-                table
             }
             Does::Render => {
                 self.s.leave_out(at, "it draws the rows and changes none");
@@ -356,6 +376,14 @@ impl Kql<'_> {
                 }
                 r
             }
+            Does::ParseKv(given) => {
+                let r = self.keyed(table, given, at);
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             Does::Extend(_) | Does::Project(_) | Does::Fewer(..) => {
                 let r = self.other_stage(of, table);
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
@@ -371,6 +399,7 @@ impl Kql<'_> {
             !(of.is is Extend),
             !(of.is is Project),
             !(of.is is Parse),
+            !(of.is is ParseKv),
             !(of.is is Fewer),
             !(of.is is Rename),
             !(of.is is Where),
@@ -499,9 +528,23 @@ impl Kql<'_> {
                     return r;
                 };
                 let then = lists::casts_of(self.s.followed(), expand, &pairs);
-                let r = lists::spread(table, expand, pairs, then);
+                // The number's name is found over the columns as the lists leave them.
+                proof_decl! {
+                    let ghost columns = spread_columns(known(table.columns@), *expand, expand.lists@.len());
+                }
                 proof! {
-                    lemma_spread(*self, was, r, *expand, *of);
+                    lemma_spread_names(known(table.columns@), *expand, pairs@);
+                    vstd::std_specs::vec::axiom_spec_len(&table.columns);
+                    vstd::std_specs::vec::axiom_spec_len(&pairs);
+                }
+                let number = {
+                    proof_with! { Ghost(columns) }
+                    lists::number_name(&table.columns, &pairs, expand.index.as_ref())
+                };
+                let r = lists::spread(table, expand, pairs, then, number.as_ref());
+                proof! {
+                    lemma_resolved(columns, *expand, number);
+                    lemma_spread_placed(*self, was, r, *expand, *of, number);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
                 r
@@ -568,9 +611,10 @@ impl Kql<'_> {
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Reorder | Does::Render | Does::Parse(_) => {
+            Does::Where(_) | Does::Serialize | Does::Render | Does::Parse(_) | Does::ParseKv(_) => {
                 table
             }
+            Does::Reorder(columns, ranks) => Self::ranked(table, columns, ranks),
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
                 let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));
@@ -600,15 +644,6 @@ impl Kql<'_> {
             Does::Join(join) => self.joined(table, join, at),
             Does::Expand(lists) => self.expanded_rows(table, lists, at),
             Does::Apply(lists, stages, names) => self.applied(table, lists, stages, names, at),
-            Does::ParseKv(given) => {
-                let names: Vec<String> = given.iter().map(|(n, _)| n.clone()).collect();
-                let mut table = self.unlowered("parse-kv", at, table, BoxRows::Each);
-                table.plan = table.plan.sets(names);
-                for (name, ty) in given {
-                    table.set(name, *ty);
-                }
-                self.never_missing(table)
-            }
             Does::Search(exact, predicate, called) => {
                 self.any_search_stage(table, predicate.as_ref(), *exact, called, at)
             }

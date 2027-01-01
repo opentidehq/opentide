@@ -19,17 +19,19 @@ use super::applied_sparse::{dotless, lemma_gives_back, plain_columns};
 use super::extended::item_value;
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, cells_at, elements, expanded, expanded_row, expands,
-    expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
-    longest, merged, put_columns, rows_expanded, stages_of, sub_table, well_listed,
+    expansion, given_back, is_listed, is_unnamed, list_key, list_name, list_values, listed_columns,
+    listed_row, longest, merged, names_once, put_columns, rows_expanded, stages_of, sub_table,
+    well_listed,
 };
 use super::meaning::tables::named::{items_of, made_names};
 use super::meaning::tables::rows::{Rows, alike_rows, exactly, has_column, set_column};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::tables::{at_row, on_row};
-use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
+use super::meaning::{Asked, Tabled, found, test, type_of, value};
 use super::staged::after_stages;
 use super::tree::{Does, Expand, Gives, Says, Stage};
 use super::types::Type;
+use crate::esql::value::doubled;
 use crate::told::applied::{
     lemma_column_there, lemma_filter_in_order, lemma_less_map, lemma_same_columns,
     lemma_with_in_order, lemma_with_map, less,
@@ -141,7 +143,7 @@ pub(in crate::kql) open spec fn listed_of(row: Record, name: Text, made: Record)
 /// derived from what `covers_where` and `covers_extend` promise.
 pub(in crate::kql) open spec fn covers_apply(q: Asked, t: Tabled, s: Stage) -> bool {
     s.is matches Does::Apply(x, stages, _) && {
-        &&& well_listed(t, x) && !x.as_arrays
+        &&& well_listed(t, x) && !x.as_arrays && names_once(t.columns, x) && x.index is None
         &&& adds_only(stages@) && plain_stages(q, t, x, stages@)
         &&& alone(q, t, x, stages@) && quiet(q, t, x, stages@) && lively(q, t, x, stages@)
         &&& quiet_lists(q, t, s)
@@ -355,7 +357,8 @@ proof fn lemma_sets_all(base: Seq<(Text, Type)>, more: Seq<(Text, Type)>, n: nat
 /// stages, and so are whether it is open and how its columns are stored.
 pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
     requires
-        s.is matches Does::Apply(x, stages, _) && well_listed(t, x) && adds_only(stages@),
+        s.is matches Does::Apply(x, stages, _) && well_listed(t, x) && adds_only(stages@)
+            && names_once(t.columns, x) && x.index is None,
         apart(t.columns),
     ensures
         s.is matches Does::Apply(_, stages, _) && ({
@@ -373,9 +376,6 @@ pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
         let start = sub_table(t, x, Seq::empty());
         let from = expanded(q, t, s);
         lemma_listed_grow(t, x, x.lists@.len());
-        if let Some(index) = x.index {
-            lemma_set_grows(t.columns, listed_columns(t, x, x.lists@.len()), index@, Type::Long);
-        }
         assert forall|k: int| 0 <= k < n implies !((#[trigger] of[k]).is is Sort) by {
             assert(is_added(of[k]));
         }
@@ -475,7 +475,7 @@ pub(in crate::kql) open spec fn is_plain_where(t: Tabled, s: Stage, b: Text, l: 
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
-        &&& b != l && kept_as(Map::empty(), b) == b && kept_as(Map::empty(), l) == l
+        &&& b != l && doubled(b) == b && doubled(l) == l
         &&& dotless(b) && dotless(l)
         &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
         &&& t.stored == Map::<Text, Text>::empty() && !t.open
@@ -495,12 +495,12 @@ pub(in crate::kql) open spec fn is_where_beside(
         &&& !x.as_arrays && x.index is None && x.limit is None
         &&& x.lists@.len() == 1 && x.lists@[0].1 is None
         &&& x.lists@[0].0.gives is Unnamed || (x.lists@[0].0.gives matches Gives::Named(_, Some(_)))
-        &&& list_name(t, x.lists@[0].0) == Some(new)
+        &&& list_name(t, x.lists@[0].0) == Some(new) && !is_unnamed(t.columns, x.lists@[0].0)
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
-        &&& b != l && kept_as(Map::empty(), b) == b && b != new
-        &&& kept_as(Map::empty(), l) == l && kept_as(Map::empty(), new) == new
+        &&& b != l && doubled(b) == b && b != new
+        &&& doubled(l) == l && doubled(new) == new
         &&& dotless(b) && dotless(l) && dotless(new)
         &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
         &&& t.stored == Map::<Text, Text>::empty() && !t.open
@@ -618,8 +618,10 @@ proof fn lemma_plain_test(
 /// No row's expansion turns the rule off, where the value of the list does not.
 proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<Seq<Record>>)
     requires
-        s.is matches Does::Apply(x, _, _) && x.limit is None && x.lists@.len() == 1
-            && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
+        s.is matches Does::Apply(x, _, _) && x.limit is None && x.index is None && names_once(
+            t.columns,
+            x,
+        ) && x.lists@.len() == 1 && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
         x.lists@[0].0.gives matches Gives::Named(_, Some(_)))),
         stays_on(q, t, s),
         expands(q, t, s, row, g),
@@ -663,6 +665,9 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: 
         let listed = set_column(t.columns, new, Type::Dyn);
         lemma_beside_columns(t, s, b, l, new);
         assert(well_listed(t, x));
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
         assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == listed by {}
         assert(table_of(q, t, x, of, 0) == sub_table(t, x, Seq::empty()));
         assert(plain_stages(q, t, x, of)) by {

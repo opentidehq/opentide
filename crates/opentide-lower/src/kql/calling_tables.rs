@@ -278,6 +278,7 @@ proof fn lemma_entered(
         inner.s.large().len() >= k.s.large().len(),
         inner.work >= k.work,
         inner.names == k.names,
+        inner.told == k.told,
         inner.ordered == k.ordered,
         inner.catalog == k.catalog,
         inner.made == k.made,
@@ -361,7 +362,45 @@ proof fn lemma_knows_there(k: Kql, begun: Kql, q: Asked, there: Asked)
     assert(given_everywhere(begun.given@, there.given, there));
 }
 
+/// The rows of a call of such a function are those of its body.
+#[verifier::spinoff_prover]
+proof fn lemma_call_gives(q: Asked, e: Expr, c: Call, t: Tabular)
+    requires
+        e.says matches Says::Call(x) && x == c,
+        own_function(c) matches Some(f) && f.body == Body::Table(t),
+    ensures
+        tables::called_table(q, e) == (Tabled { given: q.given, ..tabled(in_body(q, c), t) }),
+{
+    // Only that it is the same body matters, not what its stages give.
+    hide(tables::staged);
+}
+
+/// What the coverage of such a call says.
+#[verifier::spinoff_prover]
+proof fn lemma_call_asks(q: Asked, e: Expr, c: Call, t: Tabular)
+    requires
+        e.says matches Says::Call(x) && x == c,
+        own_function(c) matches Some(f) && f.body == Body::Table(t),
+        covers_table_call(q, e),
+    ensures
+        fits_call(outside(q), c),
+        forall|row: Record| #[trigger] fits_at(q, c, row),
+        covers_tabular(in_body(q, c), t),
+        !sorts(t.stages@),
+{
+    // What each of them says does not matter here: it is the same word on both sides.
+    hide(super::staged::covers_stage);
+    hide(covers_source);
+    hide(tabled);
+    hide(sorts);
+    hide(same_columns);
+    hide(fits_call);
+    hide(fits_at);
+    hide(shape_called);
+}
+
 /// What the proof asks of a covered call.
+#[verifier::spinoff_prover]
 proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
     requires
         of.is matches Primary::Call(x) && *x == e,
@@ -375,8 +414,17 @@ proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
         !sorts(t.stages@),
         source(q, of) == (Tabled { given: q.given, ..tabled(in_body(q, c), t) }),
 {
+    // What a pipeline covers and gives is the same word on both sides: it is not opened here.
+    hide(covers_tabular);
+    hide(tabled);
+    hide(sorts);
+    hide(fits_call);
+    hide(fits_at);
+    hide(shape_called);
     assert(covers_table_call(q, e));
     assert(source(q, of) == tables::called_table(q, e));
+    lemma_call_asks(q, e, c, t);
+    lemma_call_gives(q, e, c, t);
 }
 
 /// The walk of a covered call is that of its body.
@@ -413,6 +461,7 @@ pub(in crate::kql) proof fn lemma_called_source(
         after.s.large() == done.s.large(),
         after.work >= done.work,
         after.names == done.names,
+        after.told == done.told,
         after.ordered == done.ordered,
         after.catalog == done.catalog,
         after.made == done.made,
@@ -457,6 +506,7 @@ proof fn lemma_begun(k: Kql, inner: Kql, begun: Kql, q: Asked, w: World, there: 
         inner.s.follows() == k.s.follows(),
         inner.s.named() == k.s.named(),
         inner.names == k.names,
+        inner.told == k.told,
         inner.ordered == k.ordered,
         inner.catalog == k.catalog,
         inner.made == k.made,
@@ -499,6 +549,7 @@ proof fn lemma_result(
         after.s.large() == done.s.large(),
         after.work >= done.work,
         after.names == done.names,
+        after.told == done.told,
         after.ordered == done.ordered,
         after.catalog == done.catalog,
         after.made == done.made,
