@@ -15,6 +15,8 @@ mod absent;
 mod absent_all;
 #[cfg(verus_keep_ghost)]
 mod absent_rows;
+#[cfg(verus_keep_ghost)]
+mod absently;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;

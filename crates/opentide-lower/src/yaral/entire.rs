@@ -346,15 +346,13 @@ pub(super) proof fn lemma_groups_of(
         window.kind is Before),
         forall|i: int| 0 <= i < windows.len() ==> spans(ctx).contains(#[trigger] windows[i]),
         forall|span: Option<Span>| #[trigger]
-            members_at(windows, members, members.len(), span) == of(span),
+            pages(ctx, windows, members, span) == grouped(ctx, span, of(span)),
         orders(ctx, of),
     ensures
         are_groups_of(ctx, groups),
 {
     use super::grouped::key_at;
 
-    assert forall|span: Option<Span>| #[trigger]
-        pages(ctx, windows, members, span) == grouped(ctx, span, of(span)) by {}
     assert forall|n: int| 0 <= n < groups.len() implies has_pivot(ctx, #[trigger] groups[n])
         && exists|span: Option<Span>| #[trigger]
         spans(ctx).contains(span) && grouped(ctx, span, of(span)).contains(groups[n]) by {
@@ -936,6 +934,10 @@ proof fn lemma_found_rows_of(
     assert(windows.len() == members.len() && forall|i: int|
         0 <= i < windows.len() ==> spans(ctx).contains(#[trigger] windows[i])) by {
         reveal(rows_of_members);
+    }
+    assert forall|span: Option<Span>| #[trigger]
+        pages(ctx, windows, members, span) == grouped(ctx, span, of(span)) by {
+        assert(members_at(windows, members, members.len(), span) == of(span));
     }
     lemma_groups_of(ctx, windows, members, of, groups, first);
 }
