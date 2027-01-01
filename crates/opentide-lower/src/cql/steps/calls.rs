@@ -5,6 +5,8 @@
 //! `pending_holds`, which its proof is to take over.
 mod branches;
 mod collects;
+#[cfg(verus_keep_ghost)]
+mod collects_all;
 mod distinct;
 mod either;
 mod ends;
