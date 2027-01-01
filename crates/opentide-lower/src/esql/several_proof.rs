@@ -18,7 +18,7 @@ use super::fits::{cols_of, extends};
 use super::meaning::Columns;
 use super::sorted::Pipe;
 use super::sorted_proof::turned;
-use super::sources_proof::{events_ok, from_columns, from_may, is_indexed, metadata_of, says_ecs};
+use super::sources_proof::{events_ok, from_columns, from_may, metadata_of, reads_well};
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{Flow, Told, all_rows, asked, of_subquery};
 use super::steps::{Been, all_ready, is_for, leads_by, led_by, source_of, starts};
@@ -101,22 +101,13 @@ pub(super) open spec fn main_part(t: Told, ecs: bool, of: Source) -> Seq<Part> {
     }
 }
 
-/// Whether a `FROM` of several parts is one that is proved, in a lowering at its start: its
-/// metadata is what each event has, and each subquery starts with a `FROM` of indices.
+/// Whether a `FROM` of several parts is one that is proved, in a lowering at its start:
+/// each subquery starts with a `FROM` of indices.
 pub(super) open spec fn starts_several(l: Lower<'_>, of: Source) -> bool {
     &&& l.env.columns.0@.len() == 0
     &&& l.aggs is None
     &&& l.carried@.len() == 0
-    &&& has_plain_metadata(of)
     &&& forall|i: int| 0 <= i < of.subqueries@.len() ==> is_led(#[trigger] of.subqueries@[i])
-}
-
-/// Whether its metadata is what each event has.
-pub(super) open spec fn has_plain_metadata(of: Source) -> bool {
-    forall|j: int|
-        0 <= j < of.metadata@.len() ==> super::sources_proof::plain_metadata(
-            (#[trigger] of.metadata@[j])@,
-        )
 }
 
 /// Whether the subqueries were lowered one after the other, from `first` on.
@@ -141,7 +132,7 @@ pub(super) open spec fn named_before(first: Lower<'_>, runs: Seq<Run<'_>>, i: in
 /// What is asked of an engine, so that the parts give what they say.
 pub(super) open spec fn all_runs_ready(t: Told, ecs: bool, of: Source, runs: Seq<Run<'_>>) -> bool {
     &&& events_ok(t)
-    &&& of.indices@.len() > 0 ==> says_ecs(of, ecs)
+    &&& of.indices@.len() > 0 ==> reads_well(t, of, ecs)
     &&& forall|i: int|
         0 <= i < of.subqueries@.len() ==> run_ready(t, #[trigger] runs[i], of.subqueries@[i])
 }
@@ -338,7 +329,7 @@ proof fn lemma_one_part(
     if i < main {
         assert(is_main(inputs[0], first, of));
         assert(parts[0] == main_part(t, ecs, of)[0]);
-        assert(events_ok(h.t));
+        assert(reads_well(h.t, of, ecs));
     } else {
         let k = i - main;
         let sub = of.subqueries@[k];
@@ -482,8 +473,8 @@ pub(super) open spec fn is_main(input: (Plan, Env), first: Lower<'_>, of: Source
     &&& cols_of(input.1) == cols
     &&& input.1.series == of.is_series
     &&& forall|h: How|
-        #![trigger events_ok(h.t)]
-        events_ok(h.t) && says_ecs(of, first.env.ecs) ==> gives(
+        #![trigger reads_well(h.t, of, first.env.ecs)]
+        reads_well(h.t, of, first.env.ecs) ==> gives(
             input.0.formal(),
             h,
             cols,

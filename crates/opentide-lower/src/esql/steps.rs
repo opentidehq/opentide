@@ -89,9 +89,7 @@ use super::sorting_proof::{covers_sort, keys_static};
 #[cfg(verus_keep_ghost)]
 use super::sorts_proof::{mixed_step, sort_left};
 #[cfg(verus_keep_ghost)]
-use super::sources_proof::{
-    events_ok, from_may, is_plain, made_of_row, row_ready, row_start, says_ecs,
-};
+use super::sources_proof::{from_may, is_plain, made_of_row, reads_well, row_ready, row_start};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, covers, gives, gives_so, is_read, then, where_step};
 #[cfg(verus_keep_ghost)]
@@ -523,7 +521,7 @@ pub(super) open spec fn is_for(
             &&& eval_given(How { t, named: first.s.named() }, first, fields@)
             &&& row_ready(t, fields@)
         },
-        _ => events_ok(t) && says_ecs(source_of(of), first.env.ecs),
+        _ => reads_well(t, source_of(of), first.env.ecs),
     }
 }
 
@@ -1354,7 +1352,7 @@ impl Lower<'_> {
                             &&& gives(bare, h, cols_of(mid.env), source.is_series, turned(Seq::empty(), from_may(t, source)))
                             &&& tidy(bare, h, cols_of(mid.env))
                         } by {
-                            assert(events_ok(How { t, named: mid.s.named() }.t));
+                            assert(reads_well(How { t, named: mid.s.named() }.t, source_of(*of), first.env.ecs));
                         }
                     }
                     broadcast use {lemma_extends_refl, lemma_extends_trans};

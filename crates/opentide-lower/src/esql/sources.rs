@@ -23,6 +23,10 @@ use super::fits::{cols_of, extends, known_of};
 #[cfg(verus_keep_ghost)]
 use super::flags_proof::says_flags;
 #[cfg(verus_keep_ghost)]
+use super::metadata_proof::{
+    asks_row, lemma_metadata_push, lemma_others_push, others, writes_metadata,
+};
+#[cfg(verus_keep_ghost)]
 use super::several_proof::{
     Run, are_parts, count_main, in_line, is_led, is_main, is_several, lemma_is_several,
     named_before, ran, starts_several,
@@ -32,9 +36,9 @@ use super::sorted::Pipe;
 use super::sorted_proof::turned;
 #[cfg(verus_keep_ghost)]
 use super::sources_proof::{
-    events_ok, from_columns, from_may, is_indexed, is_one_row, is_plain, lemma_gives_from,
-    lemma_gives_row, lemma_made_of_row, lemma_row_covers, made_of_row, metadata_of, one_row,
-    plain_metadata, row_start, says_ecs, writes_rows,
+    columns_upto, from_columns, from_may, is_indexed, is_one_row, is_plain, lemma_columns_all,
+    lemma_columns_plain, lemma_gives_from, lemma_gives_row, lemma_made_of_row, lemma_row_covers,
+    made_of_row, metadata_of, one_row, reads_well, row_start, writes_rows,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
@@ -76,37 +80,69 @@ fn names(of: &[String], name: &str) -> bool {
     false
 }
 
-/// Whether a source is of indices alone, with no metadata but `_id` and `_index`, which
-/// the module's events have.
+/// Whether a source is of indices alone.
 #[verus_spec(r =>
     ensures
         r == is_plain(*of),
 )]
 fn plain(of: &Source) -> bool {
-    !of.indices.is_empty() && of.subqueries.is_empty() && plain_names(&of.metadata)
+    !of.indices.is_empty() && of.subqueries.is_empty()
 }
 
-/// Whether metadata is what each event has.
+/// The metadata that no event has, as columns, and what sets them: the engine is asked for each.
 #[verus_spec(r =>
+    requires
+        known_of(old(columns).0@) == columns_upto(metadata_of(of@), 0),
     ensures
-        r == forall|j: int| 0 <= j < of@.len() ==> plain_metadata((#[trigger] of@[j])@),
+        known_of(final(columns).0@) == from_columns(metadata_of(of@), true).known,
+        writes_metadata(r@, metadata_of(of@)),
 )]
-fn plain_names(of: &[String]) -> bool {
+fn set_metadata(of: &[String], columns: &mut Columns) -> Vec<(String, Term)> {
+    proof_decl! { let ghost asked = metadata_of(of@); }
+    let mut set: Vec<(String, Term)> = Vec::new();
+    proof! {
+        assert(asked.take(0) =~= Seq::empty());
+        reveal(Seq::filter);
+    }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of@.len(),
-            forall|j: int| 0 <= j < i ==> plain_metadata((#[trigger] of@[j])@),
-        decreases of@.len() - i,
-    ))]
+            invariant
+                i <= of@.len(),
+                asked == metadata_of(of@),
+                known_of(columns.0@) == columns_upto(asked, i as int),
+                writes_metadata(set@, asked.take(i as int)),
+            decreases of@.len() - i,
+        ))]
     while i < of.len() {
-        if of[i].as_str() != "_id" && of[i].as_str() != "_index" {
-            proof! { assert(!plain_metadata(of@[i as int]@)); }
-            return false;
+        let field = &of[i];
+        proof! {
+            assert(asked.take((i + 1) as int) =~= asked.take(i as int).push(asked[i as int]));
+            lemma_others_push(asked.take(i as int), asked[i as int]);
+            lemma_metadata_push(others(asked.take(i as int)), asked[i as int]);
+        }
+        proof_decl! { let ghost (had, before) = (set@, columns.0@); }
+        if field.as_str() != "_id" && field.as_str() != "_index" {
+            // A document has one of each, but for the names of its ignored fields.
+            let column = Column::made(field, Ty::Unknown, field.as_str() != "_ignored");
+            let question = Boxed::new(field, Why::Closed, vec![Argument::Row]);
+            let term = Term::boxed(question);
+            proof! { assert(asks_row(term, asked[i as int])); }
+            set.push((stored(field), term));
+            columns.insert(field.clone(), column);
+            proof! {
+                assert(seq![asked[i as int]][0] == asked[i as int]);
+                assert(seq![asked[i as int]].to_set().contains(asked[i as int]));
+                assert(known_of(columns.0@) =~= columns_upto(asked, i + 1));
+                assert forall|k: int| 0 <= k < had.len() implies set@[k] == had[k] by {}
+            }
         }
         i += 1;
     }
-    true
+    proof! {
+        assert(asked.take(asked.len() as int) =~= asked);
+        lemma_columns_all(asked);
+    }
+    set
 }
 
 #[verus_verify]
@@ -126,8 +162,8 @@ impl Lower<'_> {
                 &&& final(self).env.series == of.is_series
                 &&& final(self).aggs == old(self).aggs
                 &&& cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs)
-                &&& forall|h: How| #![trigger events_ok(h.t)]
-                    events_ok(h.t) && says_ecs(*of, old(self).env.ecs) ==> gives(
+                &&& forall|h: How| #![trigger reads_well(h.t, *of, old(self).env.ecs)]
+                    reads_well(h.t, *of, old(self).env.ecs) ==> gives(
                         r.formal(),
                         h,
                         cols_of(final(self).env),
@@ -145,17 +181,17 @@ impl Lower<'_> {
         self.of_indices(of, at)
     }
 
-    /// The rows of the indices of a `FROM`, whose metadata each event has.
+    /// The rows of the indices of a `FROM`. Each event has `_id` and `_index`; of other
+    /// metadata, which no event has, the engine is asked.
     #[verus_spec(r =>
         requires
             is_indexed(*of),
-            old(self).env.columns.0@.len() == 0,
         ensures
             *final(self) == (Lower { env: final(self).env, ..*old(self) }),
             final(self).env.series == of.is_series,
             cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs),
-            forall|h: How| #![trigger events_ok(h.t)]
-                events_ok(h.t) && says_ecs(*of, old(self).env.ecs) ==> gives(
+            forall|h: How| #![trigger reads_well(h.t, *of, old(self).env.ecs)]
+                reads_well(h.t, *of, old(self).env.ecs) ==> gives(
                     r.formal(),
                     h,
                     cols_of(final(self).env),
@@ -170,7 +206,7 @@ impl Lower<'_> {
             let ghost ecs = self.env.ecs;
             let ghost asked = metadata_of(of.metadata@);
         }
-        let r = plan.at(self.s.place(at), self.s.via());
+        let placed = plan.at(self.s.place(at), self.s.via());
         let mut columns = Columns(Vec::new());
         proof! {
             reveal_with_fuel(known_of, 1);
@@ -198,6 +234,11 @@ impl Lower<'_> {
             };
             columns.insert("_index".to_owned(), column);
         }
+        proof! {
+            lemma_columns_plain(asked);
+            assert(known_of(columns.0@) =~= columns_upto(asked, 0));
+        }
+        let set = set_metadata(&of.metadata, &mut columns);
         self.env = Env {
             columns,
             open: true,
@@ -205,62 +246,27 @@ impl Lower<'_> {
             clock: false,
             series: of.is_series,
         };
+        proof_decl! { let ghost (bare, written) = (placed.formal(), set@); }
+        let r = if set.is_empty() {
+            placed
+        } else {
+            placed.map(set)
+        };
         proof! {
-            assert(cols_of(self.env).known =~= from_columns(asked, ecs).known);
+            assert(cols_of(self.env).known == from_columns(asked, ecs).known);
             assert(cols_of(self.env) == from_columns(asked, ecs));
-            assert forall|h: How| #![trigger events_ok(h.t)]
-                events_ok(h.t) && says_ecs(*of, ecs) implies gives(
+            assert forall|h: How| #![trigger reads_well(h.t, *of, ecs)]
+                reads_well(h.t, *of, ecs) implies gives(
                     r.formal(), h, cols_of(self.env), of.is_series,
                     turned(Seq::empty(), from_may(h.t, *of)),
                 ) && tidy(r.formal(), h, cols_of(self.env)) by {
-                lemma_gives_from(node, r.formal(), h, *of, ecs);
+                lemma_gives_from(node, bare, written, r.formal(), h, *of, ecs);
             }
         }
         r
     }
 
-    /// The rows of the indices of a `FROM`, with metadata that no event has: the engine makes
-    /// it.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).text@ == old(self).text@,
-    )]
-    fn with_metadata(&mut self, of: &Source, at: ByteSpan) -> Plan {
-        let mut env = std::mem::take(&mut self.env);
-        env.open = true;
-        env.clock = true;
-        env.series = of.is_series;
-        let mut set = Vec::new();
-        for field in &of.metadata {
-            let column = match field.as_str() {
-                "_id" => Column {
-                    stored: "$id".to_owned(),
-                    ty: Ty::Text,
-                    one: true,
-                },
-                "_index" => Column {
-                    stored: "$source".to_owned(),
-                    ty: Ty::Text,
-                    one: true,
-                },
-                // The engine makes these; no event has them.
-                _ => {
-                    let of = Boxed::new(field, Why::Closed, vec![Argument::Row]);
-                    set.push((stored(field), Term::boxed(of)));
-                    // A document has one of each, but for the names of its ignored fields.
-                    Column::made(field, Ty::Unknown, field != "_ignored")
-                }
-            };
-            env.columns.insert(field.clone(), column);
-        }
-        self.env = env;
-        let plan = Plan::source(&of.indices).at(self.s.place(at), self.s.via());
-        if set.is_empty() { plan } else { plan.map(set) }
-    }
-
-    /// A `FROM` of several inputs, or with metadata that no event has.
+    /// A `FROM` of several inputs.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -276,11 +282,7 @@ impl Lower<'_> {
         }
         let mut inputs: Vec<(Plan, Env)> = Vec::new();
         if !of.indices.is_empty() {
-            let plan = if plain_names(&of.metadata) && self.env.columns.0.is_empty() {
-                self.of_indices(of, at)
-            } else {
-                self.with_metadata(of, at)
-            };
+            let plan = self.of_indices(of, at);
             inputs.push((plan, self.env_taken()));
         }
         let mut n = 0;
@@ -529,8 +531,8 @@ impl Lower<'_> {
                     &&& final(self).last_cut == old(self).last_cut
                     &&& final(self).env.series == of.is_series
                     &&& final(self).aggs == old(self).aggs
-                    &&& forall|h: How| #![trigger events_ok(h.t)]
-                        events_ok(h.t) && says_ecs(of, old(self).env.ecs) ==> gives(
+                    &&& forall|h: How| #![trigger reads_well(h.t, of, old(self).env.ecs)]
+                        reads_well(h.t, of, old(self).env.ecs) ==> gives(
                             r.formal(),
                             h,
                             cols_of(final(self).env),
