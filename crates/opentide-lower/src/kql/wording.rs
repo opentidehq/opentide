@@ -1450,7 +1450,10 @@ impl Kql<'_> {
         r == word_type(word),
 )]
 fn type_made(word: Wording) -> Type {
-    if matches!(word, Wording::Split | Wording::Part | Wording::ExtractAll) {
+    if matches!(
+        word,
+        Wording::Split | Wording::Part | Wording::ExtractAll | Wording::Held
+    ) {
         Type::Dyn
     } else {
         Type::Str
