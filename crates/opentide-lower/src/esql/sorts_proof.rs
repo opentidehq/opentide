@@ -36,8 +36,8 @@ use super::sorted_proof::{
 };
 use super::sorting_proof::{
     all_ways, covers_sort, flags_hold, key_marks, key_row_ok, key_static, key_value, key_ways,
-    keys_row_ok, keys_static, lemma_marks_flat, lemma_marks_order, marks, single, sort_good,
-    takes_two,
+    keys_row_given, keys_row_ok, keys_static, lemma_keys_given, lemma_marks_flat,
+    lemma_marks_order, marks, single, sort_good, takes_two,
 };
 use super::staged::{How, gives, gives_so, is_read, then};
 use super::stages::{Flow, Told, asked, of_events, picks, rearranged, rows_order};
@@ -821,6 +821,8 @@ proof fn lemma_rows_more(j: Json, h: How, more: How, cols: Columns, of: Seq<Sort
 {
     hide(tidy_row);
     hide(keys_row_ok);
+    hide(keys_row_given);
+    hide(proved);
     reveal(tidy);
     reveal(covers_sort);
     assert forall|w: World| is_read(more, w) implies #[trigger] is_read(h, w) by {
@@ -841,11 +843,14 @@ proof fn lemma_sort_rows(
         gives(j, h, cols, series, may),
         tidy(j, h, cols),
         covers_sort(j, h, cols, of),
+        forall|i: int| 0 <= i < of.len() ==> proved((#[trigger] of[i]).by),
     ensures
         rows_good(j, h, sort_good(h.t, cols, of)),
 {
     hide(tidy_row);
     hide(keys_row_ok);
+    hide(keys_row_given);
+    hide(proved);
     hide(singles_hold);
     reveal(gives);
     reveal(tidy);
@@ -858,6 +863,15 @@ proof fn lemma_sort_rows(
     |
         0 <= i < rows.len() ==> sort_good(h.t, cols, of)((#[trigger] rows[i]).row)) by {
         assert(gives_so(p, h, w, at, cols, series, may));
+        if let Ok(rows) = table(w, p, at) {
+            assert forall|i: int| 0 <= i < rows.len() implies sort_good(h.t, cols, of)(
+                (#[trigger] rows[i]).row,
+            ) by {
+                assert(tidy_row(cols, rows[i].row));
+                assert(keys_row_given(h.t, cols, of, rows[i].row));
+                lemma_keys_given(h.t, cols, of, rows[i].row);
+            }
+        }
     }
 }
 
@@ -1026,6 +1040,10 @@ pub(super) proof fn lemma_sort_made(
     let made = sort_made(names, h.t, cols, of, flags);
     lemma_gives_more(input, h, more, cols, series, turned(old, may));
     lemma_rows_more(input, h, more, cols, of);
+    assert forall|i: int| 0 <= i < of.len() implies proved((#[trigger] of[i]).by) by {
+        reveal(keys_static);
+        assert(key_static(h.t, cols, of[i], flags[i]));
+    }
     lemma_sort_rows(input, more, cols, series, of, turned(old, may));
     lemma_sort_remakes(l, input, node, set, more, of, flags);
     assert(ways(by) == all_ways(cols, of, flags)) by {

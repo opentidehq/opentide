@@ -40,6 +40,8 @@ mod counted;
 #[cfg(verus_keep_ghost)]
 mod cut;
 #[cfg(verus_keep_ghost)]
+mod datatable;
+#[cfg(verus_keep_ghost)]
 mod distinct;
 mod element;
 #[cfg(verus_keep_ghost)]

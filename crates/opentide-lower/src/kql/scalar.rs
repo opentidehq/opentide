@@ -1229,7 +1229,7 @@ impl Kql<'_> {
             walks_terms(*old(self), *old(row), *final(self), *final(row), of@, r@),
         decreases of@, 0nat,
     )]
-    fn values(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<(Term, Type)> {
+    pub(super) fn values(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<(Term, Type)> {
         proof_decl! { let ghost k = *self; let ghost row0 = *row; }
         let mut all: Vec<(Term, Type)> = Vec::with_capacity(of.len());
         let mut i = 0;

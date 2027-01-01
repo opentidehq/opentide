@@ -1096,7 +1096,11 @@ pub(super) open spec fn uncased_says(q: Asked, l: Like) -> Truth {
 }
 
 /// The texts of a list that pass, where two ways to ask agree on each of it.
-proof fn lemma_filter_alike(s: Seq<Text>, f: spec_fn(Text) -> bool, g: spec_fn(Text) -> bool)
+pub(super) proof fn lemma_filter_alike(
+    s: Seq<Text>,
+    f: spec_fn(Text) -> bool,
+    g: spec_fn(Text) -> bool,
+)
     requires
         forall|i: int| 0 <= i < s.len() ==> f(#[trigger] s[i]) == g(s[i]),
     ensures
