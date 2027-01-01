@@ -11,7 +11,7 @@ use super::sort_reads::reads_as;
 #[cfg(verus_keep_ghost)]
 use super::sort_terms::lemma_one_one;
 #[cfg(verus_keep_ghost)]
-use super::ways::number_key;
+use super::ways::{number_key, real_key};
 #[cfg(verus_keep_ghost)]
 use crate::called::{
     lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
@@ -408,6 +408,90 @@ pub proof fn lemma_number_choice(
                 lemma_case(w, ps, at, 1);
                 lemma_case(w, ps, at, 2);
                 lemma_pred(w, second, at.part(1));
+                lemma_const(w, Value::Missing, at.part(0));
+            }
+        }
+    }
+}
+
+/// The double a value is: what one case and what is left give, in turn.
+pub proof fn lemma_real_choice(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    says_of: Says,
+    boolean: Predicate,
+    none: Term,
+    double: Term,
+    chosen: Term,
+    cases: Seq<(Predicate, Term)>,
+    made: Term,
+)
+    requires
+        forall|w: World, here: Scope|
+            has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) ==> true_when(
+                w,
+                boolean,
+                here,
+                one(says_of(asked(ground(w), query, cols, here.row))) is Bool,
+            ),
+        forall|y: means::Term| #[trigger]
+            says_term(none.formal(), y) ==> y == means::Term::Const(Value::Missing),
+        reads_as(
+            names,
+            query,
+            cols,
+            double,
+            says_of,
+            |e: Env, v: Value| cast(v, Kind::Real, None, Fraction::Cut),
+        ),
+        cases == seq![(boolean, none)],
+        forall|x: means::Term| #[trigger]
+            says_term(chosen.formal(), x) ==> (x matches means::Term::Choose(ps, rest)
+                && crate::made::cases_say(cases, ps) && (rest matches Some(y) && says_term(
+                double.formal(),
+                *y,
+            ))),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> says_term(chosen.formal(), x),
+    ensures
+        reads_as(names, query, cols, made, says_of, |e: Env, v: Value| real_key(v)),
+{
+    assert forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies worth(
+        w,
+        made,
+        here,
+        real_key(says_of(asked(ground(w), query, cols, here.row))),
+    ) by {
+        let v = says_of(asked(ground(w), query, cols, here.row));
+        let u = real_key(v);
+        let near = cast(v, Kind::Real, None, Fraction::Cut);
+        assert(worth(w, double, here, near));
+        assert(true_when(w, boolean, here, one(v) is Bool));
+        assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            u,
+        ) by {
+            let ps = x->Choose_0;
+            let rest = x->Choose_1;
+            assert(says(cases[0].0.formal(), ps[0].0));
+            assert(says_term(cases[0].1.formal(), ps[0].1));
+            let first = ps[0].0;
+            let y = *(rest->Some_0);
+            assert(tells(w, first, here, one(v) is Bool));
+            assert(gives(w, y, here, near));
+            reveal(gives);
+            reveal(tells);
+            assert forall|at: Scope| #[trigger] alike(at, here) implies (
+            opentide_semantics::meaning::term(w, x, at) matches Ok(t) && t == u) by {
+                assert(alike(at.part(0), here));
+                assert(alike(at.part(ps.len()), here));
+                lemma_choose(w, ps, rest, at);
+                lemma_case(w, ps, at, 0);
+                lemma_case(w, ps, at, 1);
                 lemma_const(w, Value::Missing, at.part(0));
             }
         }
