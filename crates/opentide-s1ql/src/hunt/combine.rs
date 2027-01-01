@@ -1,15 +1,18 @@
 //! What puts rows together: `join`, `union`, and the tables of `lookup` and
 //! `dataset`.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
+//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
 
 use std::collections::HashSet;
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
+use vstd::prelude::*;
 
-use super::context::{Cx, Kind};
+#[cfg(verus_keep_ghost)]
+use super::context::is_among;
+use super::context::{Cx, Kind, has_text};
 use super::read::{MOST_QUERIES, Made, closed, pipeline, unsupported};
 use super::{Branch, Does, Given, How, Hunt, Join, Keeps, Key, Lookup, Unread};
 use crate::ast;
@@ -135,6 +138,8 @@ fn lookup_keys(cx: &mut Cx, of: &ast::LookupStage, at: ByteSpan) -> Option<Vec<K
 }
 
 /// A query of a `join` or a `union` as it is put with the others.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 struct Query {
     name: Option<String>,
     hunt: Hunt,
@@ -145,32 +150,194 @@ struct Query {
 
 type Kinds = Vec<(String, Option<Kind>)>;
 
+verus! {
+
+/// What the first entry of a name says, and nothing where there is none.
+spec fn first_kind(kinds: Seq<(String, Option<Kind>)>, name: Seq<char>) -> Option<Kind>
+    decreases kinds.len(),
+{
+    if kinds.len() == 0 {
+        None
+    } else if kinds[0].0@ == name {
+        kinds[0].1
+    } else {
+        first_kind(kinds.skip(1), name)
+    }
+}
+
+/// Whether one of some columns has this name after.
+spec fn gives_name(columns: Seq<Given>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < columns.len() && (#[trigger] columns[i]).name@ == name
+}
+
+/// Whether an entry of this name is a time.
+spec fn timed(kinds: Seq<(String, Option<Kind>)>, name: Seq<char>) -> bool {
+    exists|i: int|
+        0 <= i < kinds.len() && (#[trigger] kinds[i]).0@ == name && kinds[i].1 == Some(Kind::Time)
+}
+
+/// An entry with a time of this name as the number it is.
+spec fn untimed_entry(entry: (String, Option<Kind>), name: Seq<char>) -> (String, Option<Kind>) {
+    if entry.0@ == name && entry.1 == Some(Kind::Time) {
+        (entry.0, Some(Kind::Number))
+    } else {
+        entry
+    }
+}
+
+/// The kinds with each time of this name a number.
+spec fn untimed_kinds(kinds: Seq<(String, Option<Kind>)>, name: Seq<char>) -> Seq<
+    (String, Option<Kind>),
+> {
+    kinds.map_values(|entry: (String, Option<Kind>)| untimed_entry(entry, name))
+}
+
+/// The columns, each of this name counted where `was` says that a time of it was one.
+spec fn untimed_columns(columns: Seq<Given>, name: Seq<char>, was: bool) -> Seq<Given> {
+    columns.map_values(
+        |given: Given| Given { counted: given.counted || (was && given.name@ == name), ..given },
+    )
+}
+
+} // verus!
+#[verus_verify]
 impl Query {
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    /// What the first entry of this name says the column holds.
+    #[verus_spec(r => ensures r == first_kind(self.kinds@, column@))]
     fn kind(&self, column: &str) -> Option<Kind> {
-        let found = self.kinds.iter().find(|(name, _)| name == column);
-        found.and_then(|(_, kind)| *kind)
+        let mut i = 0;
+        proof! { assert(self.kinds@.skip(0) =~= self.kinds@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.kinds@.len(),
+                first_kind(self.kinds@, column@)
+                    == first_kind(self.kinds@.skip(i as int), column@),
+            decreases self.kinds@.len() - i,
+        ))]
+        while i < self.kinds.len() {
+            proof! {
+                assert(self.kinds@.skip(i as int)[0] == self.kinds@[i as int]);
+                assert(self.kinds@.skip(i as int).skip(1) =~= self.kinds@.skip(i + 1));
+            }
+            if self.kinds[i].0.as_str() == column {
+                return self.kinds[i].1;
+            }
+            i += 1;
+        }
+        None
     }
 
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    /// Whether one of its columns has this name after.
+    #[verus_spec(r => ensures r == gives_name(self.columns@, column@))]
     fn has(&self, column: &str) -> bool {
-        self.columns.iter().any(|given| given.name == column)
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.columns@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.columns@[k]).name@ != column@,
+            decreases self.columns@.len() - i,
+        ))]
+        while i < self.columns.len() {
+            if self.columns[i].name.as_str() == column {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Makes a column that is a time the number it is.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_spec(
+        ensures
+            final(self).name == old(self).name,
+            final(self).hunt == old(self).hunt,
+            final(self).kinds@ == untimed_kinds(old(self).kinds@, column@),
+            final(self).columns@ == untimed_columns(
+                old(self).columns@,
+                column@,
+                timed(old(self).kinds@, column@),
+            ),
+    )]
     fn untimed(&mut self, column: &str) {
-        for (name, kind) in &mut self.kinds {
-            if name == column && *kind == Some(Kind::Time) {
-                *kind = Some(Kind::Number);
-                for given in &mut self.columns {
-                    given.counted |= given.name == column;
+        proof_decl! {
+            let ghost kinds = self.kinds@;
+            let ghost columns = self.columns@;
+            let ghost mut was = false;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= kinds.len(),
+                self.name == old(self).name,
+                self.hunt == old(self).hunt,
+                self.kinds@.len() == kinds.len(),
+                self.columns@.len() == columns.len(),
+                forall|k: int|
+                    0 <= k < i ==> #[trigger] self.kinds@[k] == untimed_entry(kinds[k], column@),
+                forall|k: int| i <= k < kinds.len() ==> #[trigger] self.kinds@[k] == kinds[k],
+                was <==> exists|k: int|
+                    0 <= k < i && (#[trigger] kinds[k]).0@ == column@
+                        && kinds[k].1 == Some(Kind::Time),
+                forall|k: int|
+                    0 <= k < columns.len() ==> #[trigger] self.columns@[k]
+                        == untimed_columns(columns, column@, was)[k],
+            decreases kinds.len() - i,
+        ))]
+        while i < self.kinds.len() {
+            if self.kinds[i].0.as_str() == column && matches!(self.kinds[i].1, Some(Kind::Time)) {
+                self.kinds[i].1 = Some(Kind::Number);
+                let mut j = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        j <= columns.len(),
+                        self.name == old(self).name,
+                        self.hunt == old(self).hunt,
+                        self.columns@.len() == columns.len(),
+                        self.kinds@.len() == kinds.len(),
+                        forall|k: int|
+                            0 <= k <= i ==> #[trigger] self.kinds@[k]
+                                == untimed_entry(kinds[k], column@),
+                        forall|k: int|
+                            i < k < kinds.len() ==> #[trigger] self.kinds@[k] == kinds[k],
+                        forall|k: int|
+                            0 <= k < j ==> #[trigger] self.columns@[k]
+                                == untimed_columns(columns, column@, true)[k],
+                        forall|k: int|
+                            j <= k < columns.len() ==> #[trigger] self.columns@[k]
+                                == untimed_columns(columns, column@, was)[k],
+                    decreases columns.len() - j,
+                ))]
+                while j < self.columns.len() {
+                    let same = self.columns[j].name.as_str() == column;
+                    self.columns[j].counted = self.columns[j].counted || same;
+                    j += 1;
                 }
+                proof! { was = true; }
             }
+            i += 1;
+        }
+        proof! {
+            assert(was == timed(kinds, column@));
+            assert(self.kinds@ =~= untimed_kinds(kinds, column@));
+            assert(self.columns@ =~= untimed_columns(columns, column@, was));
         }
     }
 
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    /// One more column, which is not counted.
+    #[verus_spec(
+        ensures
+            final(self).name == old(self).name,
+            final(self).hunt == old(self).hunt,
+            final(self).columns@.len() == old(self).columns@.len() + 1,
+            final(self).columns@.drop_last() == old(self).columns@,
+            final(self).columns@.last().from@ == from@,
+            final(self).columns@.last().name@ == name@,
+            !final(self).columns@.last().counted,
+            final(self).kinds@.len() == old(self).kinds@.len() + 1,
+            final(self).kinds@.drop_last() == old(self).kinds@,
+            final(self).kinds@.last().0@ == name@,
+            final(self).kinds@.last().1 == kind,
+    )]
     fn gives(&mut self, from: &str, name: &str, kind: Option<Kind>) {
         self.columns.push(Given {
             from: from.to_owned(),
@@ -178,6 +345,10 @@ impl Query {
             counted: false,
         });
         self.kinds.push((name.to_owned(), kind));
+        proof! {
+            assert(self.columns@.drop_last() =~= old(self).columns@);
+            assert(self.kinds@.drop_last() =~= old(self).kinds@);
+        }
     }
 
     fn branch(self) -> Branch {
@@ -188,28 +359,467 @@ impl Query {
     }
 }
 
+verus! {
+
+/// Whether the entry at a place is before `(q, e)`, in the order of the queries and of the
+/// entries of each.
+spec fn before(queries: Seq<Query>, q: int, e: int, a: int, b: int) -> bool {
+    &&& 0 <= a < queries.len()
+    &&& 0 <= b < queries[a].kinds@.len()
+    &&& a < q || (a == q && b < e)
+}
+
+/// Whether an entry before `(q, e)` has this name.
+spec fn met(queries: Seq<Query>, q: int, e: int, name: Seq<char>) -> bool {
+    exists|a: int, b: int| #[trigger] before(queries, q, e, a, b) && queries[a].kinds@[b].0@ == name
+}
+
+/// Whether every entry of this name before `(q, e)` says this kind.
+spec fn all_say(queries: Seq<Query>, q: int, e: int, name: Seq<char>, kind: Kind) -> bool {
+    forall|a: int, b: int| #[trigger]
+        before(queries, q, e, a, b) && queries[a].kinds@[b].0@ == name ==> queries[a].kinds@[b].1
+            == Some(kind)
+}
+
+/// Whether one of some entries has this name.
+spec fn has_entry(kinds: Seq<(String, Option<Kind>)>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < kinds.len() && (#[trigger] kinds[i]).0@ == name
+}
+
+/// `found` is what the entries before `(q, e)` agree on.
+spec fn summed(found: Seq<(String, Option<Kind>)>, queries: Seq<Query>, q: int, e: int) -> bool {
+    &&& forall|i: int, j: int|
+        0 <= i < j < found.len() ==> (#[trigger] found[i]).0@ != (#[trigger] found[j]).0@
+    &&& forall|name: Seq<char>| #[trigger] has_entry(found, name) <==> met(queries, q, e, name)
+    &&& forall|i: int, kind: Kind|
+        0 <= i < found.len() ==> (#[trigger] all_say(queries, q, e, (#[trigger] found[i]).0@, kind)
+            <==> found[i].1 == Some(kind))
+}
+
+/// Whether one of the first `q` queries, or one of the first `c` columns of the next, has this
+/// name.
+spec fn listed(queries: Seq<Query>, q: int, c: int, name: Seq<char>) -> bool {
+    exists|a: int, b: int|
+        0 <= a < queries.len() && 0 <= b < queries[a].columns@.len() && (a < q || (a == q && b < c))
+            && (#[trigger] queries[a].columns@[b]).name@ == name
+}
+
+} // verus!
+/// Whether two columns hold the same, as far as it is known.
+#[verus_spec(r => ensures r == (a == b))]
+const fn same_kind(a: Option<Kind>, b: Option<Kind>) -> bool {
+    matches!(
+        (a, b),
+        (None, None)
+            | (Some(Kind::Number), Some(Kind::Number))
+            | (Some(Kind::Text), Some(Kind::Text))
+            | (Some(Kind::Bool), Some(Kind::Bool))
+            | (Some(Kind::Time), Some(Kind::Time))
+            | (Some(Kind::List), Some(Kind::List))
+            | (Some(Kind::Mixed), Some(Kind::Mixed))
+    )
+}
+
+/// Adds the entry at `(q, e)` to what the entries before it agree on.
+#[verus_spec(
+    requires
+        0 <= q < queries@.len(),
+        0 <= e < queries@[q as int].kinds@.len(),
+        summed(old(found)@, queries@, q as int, e as int),
+    ensures
+        summed(final(found)@, queries@, q as int, e + 1),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+fn agrees(found: &mut Kinds, queries: &[Query], q: usize, e: usize) {
+    let name = &queries[q].kinds[e].0;
+    let kind = queries[q].kinds[e].1;
+    proof_decl! {
+        let ghost was = found@;
+        let ghost all = queries@;
+        let ghost new = name@;
+    }
+    proof! {
+        // What is before the next place is what was, and this entry.
+        assert forall|a: int, b: int| #[trigger] before(all, q as int, e + 1, a, b) <==> (before(
+            all,
+            q as int,
+            e as int,
+            a,
+            b,
+        ) || (a == q && b == e)) by {}
+        assert(before(all, q as int, e + 1, q as int, e as int));
+        assert forall|n: Seq<char>| #[trigger] met(all, q as int, e + 1, n) <==> (met(
+            all,
+            q as int,
+            e as int,
+            n,
+        ) || n == new) by {
+            if met(all, q as int, e as int, n) {
+                let (a, b) = choose|a: int, b: int|
+                    #[trigger] before(all, q as int, e as int, a, b) && all[a].kinds@[b].0@ == n;
+                assert(before(all, q as int, e + 1, a, b));
+            }
+        }
+        assert forall|n: Seq<char>, k: Kind|
+            #[trigger] all_say(all, q as int, e + 1, n, k) <==> (all_say(
+                all,
+                q as int,
+                e as int,
+                n,
+                k,
+            ) && (n == new ==> kind == Some(k))) by {
+            if all_say(all, q as int, e + 1, n, k) {
+                assert forall|a: int, b: int|
+                    #[trigger] before(all, q as int, e as int, a, b) && all[a].kinds@[b].0@ == n
+                    implies all[a].kinds@[b].1 == Some(k) by {
+                    assert(before(all, q as int, e + 1, a, b));
+                }
+            }
+        }
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= found@.len(),
+            found@ == was,
+            forall|k: int| 0 <= k < i ==> (#[trigger] was[k]).0@ != new,
+            name@ == new,
+        decreases found@.len() - i,
+    ))]
+    while i < found.len() {
+        if found[i].0 == *name {
+            if !same_kind(found[i].1, kind) {
+                found[i].1 = None;
+            }
+            proof! {
+                let now = found@;
+                assert(was[i as int].0@ == new);
+                assert(now.len() == was.len());
+                assert forall|k: int| 0 <= k < now.len() implies (#[trigger] now[k]).0 == was[k].0
+                    && (k != i ==> now[k].1 == was[k].1) by {}
+                assert forall|n: Seq<char>| #[trigger] has_entry(now, n) <==> met(
+                    all,
+                    q as int,
+                    e + 1,
+                    n,
+                ) by {
+                    assert(has_entry(now, n) == has_entry(was, n)) by {
+                        if has_entry(was, n) {
+                            let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k]).0@ == n;
+                            assert(now[k].0@ == n);
+                        }
+                        if has_entry(now, n) {
+                            let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k]).0@ == n;
+                            assert(was[k].0@ == n);
+                        }
+                    }
+                    assert(has_entry(was, new));
+                }
+                assert forall|j: int, k: Kind| 0 <= j < now.len() implies (#[trigger] all_say(
+                    all,
+                    q as int,
+                    e + 1,
+                    (#[trigger] now[j]).0@,
+                    k,
+                ) <==> now[j].1 == Some(k)) by {
+                    assert(now[j].0 == was[j].0);
+                    assert(all_say(all, q as int, e as int, was[j].0@, k) <==> was[j].1 == Some(k));
+                    if j != i {
+                        assert(was[j].0@ != new);
+                    }
+                }
+            }
+            return;
+        }
+        i += 1;
+    }
+    proof! {
+        // No entry before this one has its name, so it says what all of them do.
+        assert(!has_entry(was, new));
+        assert(!met(all, q as int, e as int, new));
+    }
+    found.push((name.clone(), kind));
+    proof! {
+        let now = found@;
+        assert(now[was.len() as int].0@ == new);
+        assert forall|k: int| 0 <= k < was.len() implies #[trigger] now[k] == was[k] by {}
+        assert forall|n: Seq<char>| #[trigger] has_entry(now, n) <==> met(
+            all,
+            q as int,
+            e + 1,
+            n,
+        ) by {
+            if has_entry(was, n) {
+                let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k]).0@ == n;
+                assert(now[k].0@ == n);
+            }
+            if has_entry(now, n) && n != new {
+                let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k]).0@ == n;
+                assert(was[k].0@ == n);
+            }
+        }
+        assert forall|j: int, k: Kind| 0 <= j < now.len() implies (#[trigger] all_say(
+            all,
+            q as int,
+            e + 1,
+            (#[trigger] now[j]).0@,
+            k,
+        ) <==> now[j].1 == Some(k)) by {
+            if j < was.len() {
+                assert(now[j] == was[j]);
+                assert(was[j].0@ != new);
+                assert(all_say(all, q as int, e as int, was[j].0@, k) <==> was[j].1 == Some(k));
+            } else {
+                assert(all_say(all, q as int, e as int, new, k)) by {
+                    assert forall|a: int, b: int|
+                        #[trigger] before(all, q as int, e as int, a, b) && all[a].kinds@[b].0@
+                            == new implies all[a].kinds@[b].1 == Some(k) by {
+                        assert(met(all, q as int, e as int, new));
+                    }
+                }
+            }
+        }
+        assert forall|a: int, b: int| 0 <= a < b < now.len() implies (#[trigger] now[a]).0@ != (
+        #[trigger] now[b]).0@ by {
+            if b == was.len() {
+                assert(was[a].0@ != new);
+            }
+        }
+    }
+}
+
 /// What is known of the columns of several queries: what every query that has the
-/// column says.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+/// column says. Each name of theirs is once, with a kind where every entry of the name
+/// says that kind.
+#[verus_spec(r =>
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
+        forall|name: Seq<char>| #[trigger] has_entry(r@, name) <==> exists|q: int|
+            0 <= q < queries@.len() && has_entry((#[trigger] queries@[q]).kinds@, name),
+        forall|i: int, kind: Kind|
+            0 <= i < r@.len() ==> ((#[trigger] r@[i]).1 == Some(kind) <==> #[trigger] all_say(
+                queries@,
+                queries@.len() as int,
+                0,
+                r@[i].0@,
+                kind,
+            )),
+)]
 fn agreed(queries: &[Query]) -> Kinds {
     let mut found: Kinds = Vec::new();
-    for (name, kind) in queries.iter().flat_map(|query| &query.kinds) {
-        match found.iter_mut().find(|(have, _)| have == name) {
-            Some((_, have)) if have != kind => *have = None,
-            Some(_) => {}
-            None => found.push((name.clone(), *kind)),
+    let mut q = 0;
+    proof! {
+        assert forall|n: Seq<char>| #[trigger] has_entry(found@, n) <==> met(queries@, 0, 0, n) by {}
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            q <= queries@.len(),
+            summed(found@, queries@, q as int, 0),
+        decreases queries@.len() - q,
+    ))]
+    while q < queries.len() {
+        let mut e = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                q < queries@.len(),
+                e <= queries@[q as int].kinds@.len(),
+                summed(found@, queries@, q as int, e as int),
+            decreases queries@[q as int].kinds@.len() - e,
+        ))]
+        while e < queries[q].kinds.len() {
+            agrees(&mut found, queries, q, e);
+            e += 1;
+        }
+        proof! {
+            let (all, n) = (queries@, queries@[q as int].kinds@.len() as int);
+            assert forall|a: int, b: int| #[trigger] before(all, q + 1, 0, a, b) <==> before(
+                all,
+                q as int,
+                n,
+                a,
+                b,
+            ) by {}
+            assert forall|name: Seq<char>| #[trigger] met(all, q + 1, 0, name) <==> met(
+                all,
+                q as int,
+                n,
+                name,
+            ) by {
+                if met(all, q + 1, 0, name) {
+                    let (a, b) = choose|a: int, b: int|
+                        #[trigger] before(all, q + 1, 0, a, b) && all[a].kinds@[b].0@ == name;
+                    assert(before(all, q as int, n, a, b));
+                }
+                if met(all, q as int, n, name) {
+                    let (a, b) = choose|a: int, b: int|
+                        #[trigger] before(all, q as int, n, a, b) && all[a].kinds@[b].0@ == name;
+                    assert(before(all, q + 1, 0, a, b));
+                }
+            }
+            assert forall|name: Seq<char>, k: Kind| #[trigger] all_say(all, q + 1, 0, name, k)
+                == all_say(all, q as int, n, name, k) by {
+                if all_say(all, q + 1, 0, name, k) {
+                    assert forall|a: int, b: int|
+                        #[trigger] before(all, q as int, n, a, b) && all[a].kinds@[b].0@ == name
+                        implies all[a].kinds@[b].1 == Some(k) by {
+                        assert(before(all, q + 1, 0, a, b));
+                    }
+                }
+                if all_say(all, q as int, n, name, k) {
+                    assert forall|a: int, b: int|
+                        #[trigger] before(all, q + 1, 0, a, b) && all[a].kinds@[b].0@ == name
+                        implies all[a].kinds@[b].1 == Some(k) by {
+                        assert(before(all, q as int, n, a, b));
+                    }
+                }
+            }
+        }
+        q += 1;
+    }
+    proof! {
+        assert forall|name: Seq<char>| #[trigger] has_entry(found@, name) <==> exists|a: int|
+            0 <= a < queries@.len() && has_entry((#[trigger] queries@[a]).kinds@, name) by {
+            let n = queries@.len() as int;
+            assert(has_entry(found@, name) <==> met(queries@, n, 0, name));
+            if met(queries@, n, 0, name) {
+                let (a, b) = choose|a: int, b: int|
+                    #[trigger] before(queries@, n, 0, a, b) && queries@[a].kinds@[b].0@ == name;
+                assert(has_entry(queries@[a].kinds@, name));
+            }
+            if exists|a: int|
+                0 <= a < queries@.len() && has_entry((#[trigger] queries@[a]).kinds@, name) {
+                let a = choose|a: int|
+                    0 <= a < queries@.len() && has_entry((#[trigger] queries@[a]).kinds@, name);
+                let b = choose|b: int|
+                    0 <= b < queries@[a].kinds@.len() && (#[trigger] queries@[a].kinds@[b]).0@
+                        == name;
+                assert(before(queries@, n, 0, a, b));
+            }
         }
     }
     found
 }
 
 /// The names of the columns of several queries, each once.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+#[verus_spec(r =>
+    ensures
+        forall|i: int, j: int| 0 <= i < j < r@.len() ==> (#[trigger] r@[i])@ != (#[trigger] r@[j])@,
+        forall|name: Seq<char>| #[trigger] is_among(r@, name) <==> exists|q: int|
+            0 <= q < queries@.len() && gives_name((#[trigger] queries@[q]).columns@, name),
+)]
 fn all_columns(queries: &[Query]) -> Vec<String> {
-    let mut names = Vec::new();
-    for given in queries.iter().flat_map(|query| &query.columns) {
-        if !names.contains(&given.name) {
-            names.push(given.name.clone());
+    let mut names: Vec<String> = Vec::new();
+    let mut q = 0;
+    proof! {
+        assert forall|n: Seq<char>| #[trigger] is_among(names@, n) <==> listed(queries@, 0, 0, n) by {}
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            q <= queries@.len(),
+            forall|i: int, j: int|
+                0 <= i < j < names@.len() ==> (#[trigger] names@[i])@ != (#[trigger] names@[j])@,
+            forall|n: Seq<char>| #[trigger] is_among(names@, n) <==> listed(queries@, q as int, 0, n),
+        decreases queries@.len() - q,
+    ))]
+    while q < queries.len() {
+        let mut c = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                q < queries@.len(),
+                c <= queries@[q as int].columns@.len(),
+                forall|i: int, j: int|
+                    0 <= i < j < names@.len() ==> (#[trigger] names@[i])@ != (#[trigger] names@[j])@,
+                forall|n: Seq<char>| #[trigger] is_among(names@, n)
+                    <==> listed(queries@, q as int, c as int, n),
+            decreases queries@[q as int].columns@.len() - c,
+        ))]
+        while c < queries[q].columns.len() {
+            let given = &queries[q].columns[c];
+            proof_decl! {
+                let ghost was = names@;
+                let ghost new = given.name@;
+            }
+            proof! {
+                assert forall|n: Seq<char>| #[trigger] listed(queries@, q as int, c + 1, n) <==> (
+                listed(queries@, q as int, c as int, n) || n == new) by {
+                    if listed(queries@, q as int, c as int, n) {
+                        let (a, b) = choose|a: int, b: int|
+                            0 <= a < queries@.len() && 0 <= b < queries@[a].columns@.len() && (a < q
+                                || (a == q && b < c)) && (#[trigger] queries@[a].columns@[b]).name@
+                                == n;
+                        assert(queries@[a].columns@[b].name@ == n);
+                    }
+                    if n == new {
+                        assert(queries@[q as int].columns@[c as int].name@ == n);
+                    }
+                }
+            }
+            if !has_text(&names, &given.name) {
+                names.push(given.name.clone());
+                proof! {
+                    assert(names@[was.len() as int]@ == new);
+                    assert forall|n: Seq<char>| #[trigger] is_among(names@, n) <==> (is_among(was, n)
+                        || n == new) by {
+                        if is_among(was, n) {
+                            let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k])@ == n;
+                            assert(names@[k]@ == n);
+                        }
+                        if is_among(names@, n) && n != new {
+                            let k = choose|k: int|
+                                0 <= k < names@.len() && (#[trigger] names@[k])@ == n;
+                            assert(was[k]@ == n);
+                        }
+                    }
+                }
+            }
+            c += 1;
+        }
+        proof! {
+            let n = queries@[q as int].columns@.len() as int;
+            assert forall|name: Seq<char>| #[trigger] listed(queries@, q + 1, 0, name) == listed(
+                queries@,
+                q as int,
+                n,
+                name,
+            ) by {
+                if listed(queries@, q + 1, 0, name) {
+                    let (a, b) = choose|a: int, b: int|
+                        0 <= a < queries@.len() && 0 <= b < queries@[a].columns@.len() && (a < q + 1
+                            || (a == q + 1 && b < 0)) && (#[trigger] queries@[a].columns@[b]).name@
+                            == name;
+                    assert(queries@[a].columns@[b].name@ == name);
+                }
+                if listed(queries@, q as int, n, name) {
+                    let (a, b) = choose|a: int, b: int|
+                        0 <= a < queries@.len() && 0 <= b < queries@[a].columns@.len() && (a < q || (
+                        a == q && b < n)) && (#[trigger] queries@[a].columns@[b]).name@ == name;
+                    assert(queries@[a].columns@[b].name@ == name);
+                }
+            }
+        }
+        q += 1;
+    }
+    proof! {
+        assert forall|name: Seq<char>| #[trigger] is_among(names@, name) <==> exists|a: int|
+            0 <= a < queries@.len() && gives_name((#[trigger] queries@[a]).columns@, name) by {
+            let n = queries@.len() as int;
+            assert(is_among(names@, name) <==> listed(queries@, n, 0, name));
+            if listed(queries@, n, 0, name) {
+                let (a, b) = choose|a: int, b: int|
+                    0 <= a < queries@.len() && 0 <= b < queries@[a].columns@.len() && (a < n || (a
+                        == n && b < 0)) && (#[trigger] queries@[a].columns@[b]).name@ == name;
+                assert(gives_name(queries@[a].columns@, name));
+            }
+            if exists|a: int|
+                0 <= a < queries@.len() && gives_name((#[trigger] queries@[a]).columns@, name) {
+                let a = choose|a: int|
+                    0 <= a < queries@.len() && gives_name((#[trigger] queries@[a]).columns@, name);
+                let b = choose|b: int|
+                    0 <= b < queries@[a].columns@.len() && (#[trigger] queries@[a].columns@[b]).name@
+                        == name;
+                assert(queries@[a].columns@[b].name@ == name);
+            }
         }
     }
     names
