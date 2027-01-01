@@ -786,13 +786,8 @@ proof fn lemma_filed_after(was: Lowering, of: Pipeline, me: Lowering, table: Tab
         may(g, f) && f.cols == cols_of(table) && rows_in(g, whole, f) && (whole.runs)(
             g,
         ) implies more(g, f) by {
-        let before = choose|b: Flow| b == nothing() && #[trigger] command(
-            asks_of(g, whole),
-            stage,
-            true,
-            b,
-            f,
-        );
+        let before = choose|b: Flow|
+            b == nothing() && #[trigger] command(asks_of(g, whole), stage, true, b, f);
         assert(command(asks_of(g, whole), stage, true, nothing(), f));
         lemma_first_run(asks_of(g, whole), of, f);
     }

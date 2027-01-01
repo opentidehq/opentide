@@ -123,12 +123,7 @@ pub(in crate::spl) open spec fn made_may(whole: Whole, of: Stage) -> spec_fn(Gro
 }
 
 /// What the first stage promises where it is one.
-pub(in crate::spl) open spec fn made_so(
-    was: Lowering,
-    me: Lowering,
-    to: Table,
-    of: Stage,
-) -> bool {
+pub(in crate::spl) open spec fn made_so(was: Lowering, me: Lowering, to: Table, of: Stage) -> bool {
     told_made(of) ==> {
         &&& goes_on(me, was)
         &&& cols_of(to) == made_cols() && to.order is Unknown
@@ -178,9 +173,8 @@ proof fn lemma_the_row(g: Ground, whole: Whole, of: Stage, f: Flow)
         lemma_column_of(n, time);
     }
     assert(column_of(time) == time);
-    assert forall|at: Text| #[trigger] read(on, at) == one(cell(row, at)) && is_flat(
-        read(on, at),
-    ) by {
+    assert forall|at: Text| #[trigger]
+        read(on, at) == one(cell(row, at)) && is_flat(read(on, at)) by {
         lemma_reads_itself(row, at);
     }
     assert forall|at: Text| at != time implies #[trigger] cell(row, at) is Missing by {
@@ -196,7 +190,10 @@ proof fn lemma_the_row(g: Ground, whole: Whole, of: Stage, f: Flow)
             assert(read(on, time) == Value::Time(g.run.now));
             assert(listed(Value::Time(g.run.now)) =~= seq![Value::Time(g.run.now)]);
         }
-        assert forall|n: Text| !#[trigger] may_have(cols, n) implies read(on, column_of(n)) is Missing by {
+        assert forall|n: Text| !#[trigger] may_have(cols, n) implies read(
+            on,
+            column_of(n),
+        ) is Missing by {
             assert(column_of(n) != time);
         }
         assert forall|n: Text| !cols.known.contains_key(n) implies can_hold(
@@ -312,9 +309,8 @@ proof fn lemma_made_flows(me: Lowering, table: Table, of: Stage)
         cols_of(table) == made_cols(),
         table.order is Unknown,
         forall|w: World, p: means::Plan, at: Scope| #[trigger]
-            says_plan(table.plan.formal(), p) ==> (#[trigger] gives_table(w, p, at) matches Ok(
-                rows,
-            ) && rows.len() == 1 && rows[0].row == made_row(w.run.now)),
+            says_plan(table.plan.formal(), p) ==> (#[trigger] gives_table(w, p, at) matches Ok(rows)
+                && rows.len() == 1 && rows[0].row == made_row(w.run.now)),
     ensures
         flows(me, table, made_may(me.whole(), of)),
 {

@@ -159,7 +159,10 @@ pub(in crate::spl) open spec fn file_runs(whole: Whole, name: Text, columns: Seq
 }
 
 /// What the meaning allows of an `inputlookup` that begins a search.
-pub(in crate::spl) open spec fn file_made(whole: Whole, of: Stage) -> spec_fn(Ground, Flow) -> bool {
+pub(in crate::spl) open spec fn file_made(whole: Whole, of: Stage) -> spec_fn(
+    Ground,
+    Flow,
+) -> bool {
     given(whole, of, true, |g: Ground, b: Flow| b == nothing())
 }
 
@@ -176,8 +179,11 @@ pub(in crate::spl) open spec fn filed_so(
         &&& cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> {
             &&& cols_of(to) == file_cols()
             &&& (forall|g: Ground| #[trigger]
-                (was.whole().runs)(g) ==> file_in_reach(asks_of(g, was.whole()), asks))
-                ==> flows(me, to, file_made(was.whole(), of))
+                (was.whole().runs)(g) ==> file_in_reach(asks_of(g, was.whole()), asks)) ==> flows(
+                me,
+                to,
+                file_made(was.whole(), of),
+            )
         }
     }
 }
@@ -1391,12 +1397,13 @@ proof fn lemma_of_file(
     }
     if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
         assert(cols_of(to) == file_cols());
-        if forall|g: Ground| #[trigger]
-            (whole.runs)(g) ==> file_in_reach(asks_of(g, whole), asks) {
+        if forall|g: Ground| #[trigger] (whole.runs)(g) ==> file_in_reach(asks_of(g, whole), asks) {
             let may = |g: Ground, b: Flow| b == nothing();
             assert(file_reached(whole, asks, may)) by {
-                assert forall|g: Ground| #[trigger] as_splunk(g) && (whole.runs)(g) implies (
-                exists|f: Flow| #[trigger] may(g, f)) && file_in_reach(asks_of(g, whole), asks) by {
+                assert forall|g: Ground| #[trigger] as_splunk(g) && (whole.runs)(g) implies (exists|
+                    f: Flow,
+                | #[trigger]
+                    may(g, f)) && file_in_reach(asks_of(g, whole), asks) by {
                     assert(may(g, nothing()));
                 }
             }
@@ -1460,10 +1467,7 @@ proof fn lemma_file_gives(
     assert forall|g: Ground, f: Flow| #[trigger]
         mid(g, f) && f.cols == cols_of(to) && rows_in(g, me.whole(), f) && (me.whole().runs)(
             g,
-        ) implies more(
-        g,
-        f,
-    ) by {
+        ) implies more(g, f) by {
         let s = asks_of(g, whole);
         let f0 = if asks.terms is None {
             f
@@ -1480,9 +1484,7 @@ proof fn lemma_file_gives(
             lemma_stays_all(f0.rows, keep);
         }
         assert(same_rows(f.cols, f.rows, f0.rows.filter(keep)));
-        assert forall|i: int| 0 <= i < f.rows.len() implies is_plain_row(
-            #[trigger] f.rows[i],
-        ) by {
+        assert forall|i: int| 0 <= i < f.rows.len() implies is_plain_row(#[trigger] f.rows[i]) by {
             assert(is_row(g, me.whole(), f.cols, f.rows[i]));
         }
         lemma_file_command(s, of, asks, before, f0.rows, keep, f);
