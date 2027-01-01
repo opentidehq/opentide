@@ -59,6 +59,12 @@ const PARTS: usize = 100;
     ensures
         match r {
             Some((least, parts)) => of.is matches Kind::Of(asked, inner) && parts@ == inner@
+                && least == (match asked {
+                    Least::Any => 1,
+                    Least::All => parts@.len(),
+                    Least::Number(n) => n as nat,
+                    Least::Past => usize::MAX as nat,
+                })
                 && forall|found: nat| found <= parts@.len() <= 100 ==> #[trigger] enough(asked, found, parts@.len()) == (found >= least),
             None => !(of.is is Of),
         },

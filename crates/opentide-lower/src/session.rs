@@ -207,6 +207,10 @@ impl<'q> Session<'q> {
     /// What the query writes at a place.
     #[must_use]
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r@ == self.written_at(at),
+    )]
     pub fn written(&self, at: ByteSpan) -> &'q str {
         self.text.get(at.start..at.end).unwrap_or_default()
     }
@@ -1232,6 +1236,15 @@ fn said(broken: &Broken, query: &str) -> String {
         Broken::Stage(at) => format!("the draft has no `{}`", there(at)),
     }
 }
+
+verus! {
+
+impl Session<'_> {
+    /// What the query writes at a place, as [`Session::written`] reads it; nothing is said of it.
+    pub uninterp spec fn written_at(self, at: ByteSpan) -> Seq<char>;
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {
