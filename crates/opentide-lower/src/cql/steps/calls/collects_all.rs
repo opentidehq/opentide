@@ -12,15 +12,19 @@ use vstd::prelude::*;
 use super::super::super::flow;
 use super::super::super::flow::aggregates::members::{said_in, says_in};
 use super::super::super::flow::columns::lemma_columns_apart;
+use super::super::super::flow::fit;
 use super::super::super::flow::folds::{
-    Holds, Said, folded, grouped_row, row_of, says_at, says_of,
+    Holds, Said, folded, grouped_row, lemma_folds_flows, read_from, row_event, row_of, says_at,
+    says_of,
 };
 use super::super::super::flow::folds_collect::{
     lemma_put_together, put_together, says_collected, says_texts, texts_listed,
 };
+use super::super::super::flow::folds_count::a_row_of_none;
 use super::super::super::flow::folds_list::{
-    Worth, all_read_as, columns_named, lemma_in_list_row, lemma_list_flows, own_names, said_by,
-    shown, shown_all, stands, typed,
+    Worth, all_read_as, columns_named, headed, lemma_column_gives, lemma_in_list_row,
+    lemma_list_flows, lemma_list_row, none_rows, only_field, own_names, part, reads_as_column,
+    said_by, shown, shown_all, stands, typed,
 };
 use super::super::super::flow::folds_noughts::{
     lemma_folded_dressed, lemma_folded_mapped, lemma_grouped_columns, lemma_shown_of_none,
@@ -31,9 +35,10 @@ use super::super::super::flow::maps::{
 };
 use super::super::super::flow::ways::by_keys;
 use super::super::super::meaning::column_of;
-use super::super::super::stages::Events;
 use super::super::super::stages::aggregates;
 use super::super::super::stages::read::aggregates::{Reading, alone, gathered, stats_of};
+use super::super::super::stages::read::columns::rows_asked;
+use super::super::super::stages::{Event, Events};
 use crate::form::{Term, Value as _};
 use crate::made::each_pair;
 use crate::made::nodes::is_node;
@@ -81,7 +86,7 @@ pub(super) proof fn lemma_of_from_in(
 }
 
 /// The row behind the two `map`s holds what the functions of the list say.
-spec fn listed_said(names: Seq<Text>, worths: Seq<Worth>) -> Holds {
+pub(super) open spec fn listed_said(names: Seq<Text>, worths: Seq<Worth>) -> Holds {
     |g: Ground, read: Events, row: Record|
         exists|values: Seq<Value>|
             #![trigger shown_all(g.env, read, values)]
@@ -91,8 +96,8 @@ spec fn listed_said(names: Seq<Text>, worths: Seq<Worth>) -> Holds {
 }
 
 /// A `group` of all rows that lists the texts of `collect()` under a scratch column, and the
-/// two `map`s over it, are a flow of `stats()` of the functions.
-pub(super) proof fn lemma_collected_list_flows(
+/// two `map`s over it, have a row of what the functions say.
+pub(super) proof fn lemma_collected_folded(
     node: formal::Json,
     placed: formal::Json,
     mapped: formal::Json,
@@ -103,8 +108,7 @@ pub(super) proof fn lemma_collected_list_flows(
     plans: Names,
     s: flow::Shape,
     may: flow::May,
-    t: flow::Shape,
-    of: Seq<Reading>,
+    of_none: spec_fn(Env) -> bool,
     names: Seq<Text>,
     under: Seq<Text>,
     said: Seq<Said>,
@@ -116,7 +120,7 @@ pub(super) proof fn lemma_collected_list_flows(
     limit: nat,
 )
     requires
-        folded(node, plans, s, may, |e: Env| true, grouped_row(columns_named(under), said)),
+        folded(node, plans, s, may, of_none, grouped_row(columns_named(under), said)),
         forall|p: means::Plan| #[trigger] says_plan(placed, p) ==> says_plan(node, p),
         is_node(mapped, "map"@, seq![("input"@, placed), ("set"@, each_pair(set))]),
         forall|p: means::Plan| #[trigger] says_plan(again, p) ==> says_plan(mapped, p),
@@ -151,14 +155,9 @@ pub(super) proof fn lemma_collected_list_flows(
                 here,
                 put_together(value_at(here.row, column_of(scratch)), separator),
             ),
-        all_read_as(of, names, worths),
-        t.cols == sets_in(gathered(), typed(names, worths)),
-        t.by == by_keys(Seq::empty(), false),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
     ensures
-        flow::flows(dropped, plans, t, flow::behind(may, alone(stats_of(of)))),
+        folded(dropped, plans, s, may, of_none, listed_said(names, worths)),
 {
-    let of_none = |e: Env| true;
     let cols = columns_named(under);
     let first = grouped_row(cols, said);
     let scratched = column_of(scratch);
@@ -431,6 +430,99 @@ pub(super) proof fn lemma_collected_list_flows(
         none,
         any,
     );
+}
+
+/// The same in a list of functions, whose `group` has a row also of no events.
+pub(super) proof fn lemma_collected_list_flows(
+    node: formal::Json,
+    placed: formal::Json,
+    mapped: formal::Json,
+    again: formal::Json,
+    dropped: formal::Json,
+    set: Seq<(String, Term)>,
+    drop: Seq<String>,
+    plans: Names,
+    s: flow::Shape,
+    may: flow::May,
+    t: flow::Shape,
+    of: Seq<Reading>,
+    names: Seq<Text>,
+    under: Seq<Text>,
+    said: Seq<Said>,
+    worths: Seq<Worth>,
+    c: int,
+    scratch: Text,
+    field: Text,
+    separator: Text,
+    limit: nat,
+)
+    requires
+        folded(node, plans, s, may, |e: Env| true, grouped_row(columns_named(under), said)),
+        forall|p: means::Plan| #[trigger] says_plan(placed, p) ==> says_plan(node, p),
+        is_node(mapped, "map"@, seq![("input"@, placed), ("set"@, each_pair(set))]),
+        forall|p: means::Plan| #[trigger] says_plan(again, p) ==> says_plan(mapped, p),
+        is_node(
+            dropped,
+            "map"@,
+            seq![
+                ("input"@, again),
+                ("set"@, each_pair(Seq::empty())),
+                ("drop"@, crate::made::each(drop)),
+            ],
+        ),
+        0 <= c < names.len(),
+        names[c] == field,
+        under == names.update(c, scratch),
+        own_names(names),
+        own_names(under),
+        !names.contains(scratch),
+        worths.len() == names.len(),
+        worths[c] == Worth::Collected(field, limit, separator),
+        forall|i: int| 0 <= i < names.len() && i != c ==> !((#[trigger] worths[i]) is Count),
+        said.len() == names.len(),
+        said[c] == says_texts(field, limit),
+        forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
+        set.len() == 1,
+        set[0].0@ == column_of(field),
+        drop.map_values(|one: String| one@) == seq![column_of(scratch)],
+        forall|w: World, here: Scope|
+            holds(here.row, column_of(scratch)) ==> #[trigger] crate::told::worth(
+                w,
+                set[0].1,
+                here,
+                put_together(value_at(here.row, column_of(scratch)), separator),
+            ),
+        all_read_as(of, names, worths),
+        t.cols == sets_in(gathered(), typed(names, worths)),
+        t.by == by_keys(Seq::empty(), false),
+        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+    ensures
+        flow::flows(dropped, plans, t, flow::behind(may, alone(stats_of(of)))),
+{
+    let of_none = |e: Env| true;
+    let last = listed_said(names, worths);
+    lemma_collected_folded(
+        node,
+        placed,
+        mapped,
+        again,
+        dropped,
+        set,
+        drop,
+        plans,
+        s,
+        may,
+        of_none,
+        names,
+        under,
+        said,
+        worths,
+        c,
+        scratch,
+        field,
+        separator,
+        limit,
+    );
     assert forall|g: Ground, read: Events, row: Record|
         #![trigger last(g, read, row)]
         last(g, read, row) implies exists|values: Seq<Value>|
@@ -440,6 +532,89 @@ pub(super) proof fn lemma_collected_list_flows(
         |
             0 <= i < names.len() ==> said_by(#[trigger] worths[i])(g.env, read, values[i]) by {}
     lemma_list_flows(dropped, plans, s, may, of_none, last, t, of, names, worths);
+}
+
+/// The one row of a `group` that lists the texts of `collect()`, as the two `map`s leave it,
+/// is what `collect()` as a stage gives.
+pub(super) proof fn lemma_collected_alone_flows(
+    j: formal::Json,
+    plans: Names,
+    s: flow::Shape,
+    may: flow::May,
+    t: flow::Shape,
+    reading: Reading,
+    name: Text,
+    w: Worth,
+)
+    requires
+        folded(j, plans, s, may, a_row_of_none(), listed_said(seq![name], seq![w])),
+        name.len() > 0,
+        w is Collected,
+        reads_as_column(reading, name, w),
+        t.cols == sets_in(gathered(), typed(seq![name], seq![w])),
+        t.by == by_keys(Seq::empty(), false),
+        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+    ensures
+        flow::flows(j, plans, t, flow::behind(may, alone(reading))),
+{
+    let of_none = a_row_of_none();
+    let names = seq![name];
+    let worths = seq![w];
+    let holds = listed_said(names, worths);
+    let to = typed(names, worths);
+    assert(names[0] == name && worths[0] == w);
+    assert forall|g: Ground, read: Events, row: Record|
+        #![trigger read_from(g, s, read), holds(g, read, row)]
+        (read.len() > 0 || of_none(g.env)) && read_from(g, s, read) && holds(
+            g,
+            read,
+            row,
+        ) implies fit(g, t, row) && (reading.gives)(
+        rows_asked(g),
+        read,
+        seq![row_event(g, t, row)],
+    ) by {
+        let values = choose|values: Seq<Value>|
+            #![trigger shown_all(g.env, read, values)]
+            values.len() == names.len() && stands(names, shown_all(g.env, read, values), row)
+                && forall|i: int|
+                0 <= i < names.len() ==> said_by(#[trigger] worths[i])(g.env, read, values[i]);
+        let q = rows_asked(g);
+        let v = values[0];
+        assert(said_by(worths[0])(q.env, read, v));
+        lemma_column_gives(w, name, q, read, v);
+        assert(!none_rows(g.env, read));
+        let made = shown_all(g.env, read, values);
+        assert(made =~= seq![v]);
+        assert(headed(to, names));
+        assert(own_names(names));
+        lemma_list_row(g, t, names, to, made, row);
+        let event = row_event(g, t, row);
+        assert(event(names[0]) == v);
+        assert(event =~= only_field(name, v)) by {
+            assert forall|n: Text| #[trigger] event(n) == only_field(name, v)(n) by {
+                if n != name {
+                    assert(!names.contains(n));
+                }
+            }
+        }
+        assert(part(q.env, read, name, v) =~= seq![event]);
+        assert((t.also)(g, row));
+    }
+    assert forall|g: Ground| !of_none(g.env) implies #[trigger] (reading.gives)(
+        rows_asked(g),
+        Seq::empty(),
+        Seq::empty(),
+    ) by {
+        let q = rows_asked(g);
+        let none = Seq::<Event>::empty();
+        let kept = Seq::<Text>::empty();
+        assert(aggregates::collected(none, name, w->Collected_1, kept)) by {
+            assert forall|x: Text| !#[trigger] aggregates::held(none, name, x) by {}
+        }
+        lemma_column_gives(w, name, q, none, Value::Missing);
+    }
+    lemma_folds_flows(j, plans, s, may, of_none, holds, t, reading);
 }
 
 } // verus!
