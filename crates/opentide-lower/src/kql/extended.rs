@@ -1075,7 +1075,9 @@ pub(in crate::kql) open spec fn walks_beside(
     forall|q: Asked, w: World, t: Tabled, s: Stage|
         #![trigger beside_asked(before, from, q, w, t, s)]
         beside_asked(before, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
-            && had_room(before, after) ==> exists|set: Seq<(String, Term)>| #[trigger]
+            && had_room(before, after) ==> after.s.named() == before.s.named() && exists|
+            set: Seq<(String, Term)>,
+        | #[trigger]
             sets_beside(before, from, to, set, q, t, of)
 }
 
@@ -1122,7 +1124,9 @@ pub(in crate::kql) proof fn lemma_beside(
     assert forall|q: Asked, w: World, t: Tabled, s: Stage|
         #![trigger beside_asked(k, from, q, w, t, s)]
         beside_asked(k, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
-            && had_room(k, after) implies exists|set: Seq<(String, Term)>| #[trigger]
+            && had_room(k, after) implies after.s.named() == k.s.named() && exists|
+        set: Seq<(String, Term)>,
+    | #[trigger]
         sets_beside(k, from, to, set, q, t, of) by {
         assert(items_of(s) == of);
         assert(reads_table(k, row0, q, t));

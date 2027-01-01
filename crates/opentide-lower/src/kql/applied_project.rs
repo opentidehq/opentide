@@ -204,6 +204,7 @@ pub(in crate::kql) proof fn lemma_projected_premises(q: Asked, t: Tabled, s: Sta
     requires
         covers_applied_projected(q, t, s),
     ensures
+        !t.open,
         s.is matches Does::Apply(x, stages, _) && (stages@.last().is matches Does::Project(of)
             && projects(
             q,
@@ -293,7 +294,7 @@ proof fn lemma_apart(names: Seq<Text>, n: nat)
 }
 
 /// A stage of new names makes them, and Kusto takes it.
-proof fn lemma_names(columns: Seq<(Text, Type)>, s: Stage, items: Seq<Item>)
+pub(in crate::kql) proof fn lemma_names(columns: Seq<(Text, Type)>, s: Stage, items: Seq<Item>)
     requires
         (s.is matches Does::Extend(of) && of@ == items) || (s.is matches Does::Project(of) && of@
             == items),
@@ -804,7 +805,13 @@ proof fn lemma_each_pair(
     }
 }
 
-proof fn lemma_same_start(q: Asked, t: Tabled, a: Seq<Stage>, b: Seq<Stage>, n: nat)
+pub(in crate::kql) proof fn lemma_same_start(
+    q: Asked,
+    t: Tabled,
+    a: Seq<Stage>,
+    b: Seq<Stage>,
+    n: nat,
+)
     requires
         n <= a.len(),
         n <= b.len(),
