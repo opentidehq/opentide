@@ -570,16 +570,22 @@ pub(super) proof fn lemma_told_less(
 
 /// The keys and tests of a join that is read are read.
 #[verifier::spinoff_prover]
-proof fn lemma_link_read(j: formal::Json, p: means::Plan, m: formal::Json, link: Link)
+pub(super) proof fn lemma_link_read(
+    j: formal::Json,
+    p: means::Plan,
+    kind: JoinKind,
+    m: formal::Json,
+    link: Link,
+)
     requires
-        joins(j, JoinKind::Inner, m, link.plan, link.keys, link.tests),
+        joins(j, kind, m, link.plan, link.keys, link.tests),
         says_plan(j, p),
     ensures
         link_read(link),
         p is Join,
         says_plan(m, *p->Join_left),
 {
-    assert(joins_as(p, JoinKind::Inner, m, link.plan, link.keys, link.tests));
+    assert(joins_as(p, kind, m, link.plan, link.keys, link.tests));
     let on = p->Join_on;
     assert forall|k: int| 0 <= k < link.keys.len() implies term_read((#[trigger] link.keys[k]).0)
         && term_read(link.keys[k].1) by {
@@ -615,7 +621,7 @@ pub(super) proof fn lemma_links_read(j: formal::Json, p: means::Plan, links: Seq
                 links,
                 n - 1,
             );
-        lemma_link_read(j, p, m, link);
+        lemma_link_read(j, p, JoinKind::Inner, m, link);
         lemma_links_read(m, *p->Join_left, links, n - 1);
     }
 }
@@ -827,6 +833,94 @@ pub(super) proof fn lemma_left(
     rows
 }
 
+/// What is asked of a row on the left of a join: it shows a row of each of the first inputs, and
+/// has the placeholders of the first of them that has each.
+pub(super) open spec fn shows_left(
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    i: int,
+    t: Tuple,
+    p: Picks,
+    rows: Seq<Tuple>,
+) -> bool {
+    &&& rows.len() == i
+    &&& forall|k: int|
+        0 <= k < i ==> own(k, #[trigger] rows[k], p[vars[k]]) && shows(
+            input_at(l, chain, k),
+            t.row,
+            rows[k].row,
+        ) && p.dom().contains(vars[k])
+    &&& forall|n: int, k: int|
+        0 <= n < l.placeholders.entries().len() && #[trigger] is_first(l, chain, n, k) && k < i
+            ==> value_at(t.row, mark(l, n)) == one((x.held)(n, k, p[vars[k]])) && !(value_at(
+            t.row,
+            mark(l, n),
+        ) is Missing)
+}
+
+/// Whether a row is so of some rows: that of some picks is ([`lemma_left`]), and so is one with
+/// the columns of other inputs beside them.
+pub(super) open spec fn stands_left(
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    i: int,
+    t: Tuple,
+    p: Picks,
+) -> bool {
+    exists|rows: Seq<Tuple>| #[trigger] shows_left(l, chain, vars, own, x, i, t, p, rows)
+}
+
+/// The rows that it shows.
+proof fn lemma_stood(
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    i: int,
+    t: Tuple,
+    p: Picks,
+) -> (rows: Seq<Tuple>)
+    requires
+        stands_left(l, chain, vars, own, x, i, t, p),
+    ensures
+        shows_left(l, chain, vars, own, x, i, t, p, rows),
+{
+    choose|rows: Seq<Tuple>| #[trigger] shows_left(l, chain, vars, own, x, i, t, p, rows)
+}
+
+/// The row of some picks is so.
+pub(super) proof fn lemma_picks_stand(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    chain: Chained,
+    vars: Seq<Text>,
+    w: World,
+    s: Scope,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    i: int,
+    t: Tuple,
+    p: Picks,
+)
+    requires
+        all_told(l, events, window, chain, vars, w, s, own, x),
+        0 < i < chain.len(),
+        joint(vars, own, i)(t, p),
+    ensures
+        stands_left(l, chain, vars, own, x, i, t, p),
+{
+    let rows = lemma_left(l, events, window, chain, vars, w, s, own, x, i, t, p);
+    assert(shows_left(l, chain, vars, own, x, i, t, p, rows));
+}
+
 // ---- One join
 /// An input shares a placeholder with those before it where one of them has it too.
 proof fn lemma_shares(l: Lowering, chain: Chained, n: int, i: int)
@@ -886,7 +980,7 @@ proof fn lemma_held_key(
     requires
         all_told(l, events, window, chain, vars, w, s, own, x),
         0 < i < chain.len(),
-        joint(vars, own, i)(t, p),
+        stands_left(l, chain, vars, own, x, i, t, p),
         own(i, u, b),
         0 <= n < l.placeholders.entries().len(),
         is_first(l, chain, n, k),
@@ -899,7 +993,7 @@ proof fn lemma_held_key(
         value_in(w, key.0, Scope { row: t.row, ..s }) == one((x.held)(n, k, p[vars[k]])),
         value_in(w, key.1, Scope { row: u.row, ..s }) == one((x.held)(n, i, b)),
 {
-    let rows = lemma_left(l, events, window, chain, vars, w, s, own, x, i, t, p);
+    let rows = lemma_stood(l, chain, vars, own, x, i, t, p);
     let name = l.placeholders.entries()[n].0@;
     let (a, z) = (Scope { row: t.row, ..s }, Scope { row: u.row, ..s });
     assert(mark(l, n) == "$ph."@ + name);
@@ -960,7 +1054,7 @@ proof fn lemma_side_key(
     requires
         all_told(l, events, window, chain, vars, w, s, own, x),
         0 < i < chain.len(),
-        joint(vars, own, i)(t, p),
+        stands_left(l, chain, vars, own, x, i, t, p),
         own(i, u, b),
         0 <= m < events.pairs@.len(),
         ties(events.pairs@[m], chain[i].0, inputs_of(chain, i)),
@@ -980,7 +1074,7 @@ proof fn lemma_side_key(
             &&& term_read(key.1) ==> value_in(w, key.1, Scope { row: u.row, ..s }) == d
         }),
 {
-    let rows = lemma_left(l, events, window, chain, vars, w, s, own, x, i, t, p);
+    let rows = lemma_stood(l, chain, vars, own, x, i, t, p);
     let pair = events.pairs@[m];
     let at = lemma_places(chain, pair, i);
     let k = if at.1 == i {
@@ -1048,7 +1142,7 @@ proof fn lemma_window_key(
         all_told(l, events, window, chain, vars, w, s, own, x),
         starts_told(l, window, chain, own, start),
         0 < i < chain.len(),
-        joint(vars, own, i)(t, p),
+        stands_left(l, chain, vars, own, x, i, t, p),
         own(i, u, b),
         window matches Some(of) && in_blocks(of),
         of_window(l, chain[i].0, inputs_of(chain, i), key),
@@ -1058,7 +1152,7 @@ proof fn lemma_window_key(
         value_in(w, key.0, Scope { row: t.row, ..s }) == one(start),
         value_in(w, key.1, Scope { row: u.row, ..s }) == one(start),
 {
-    let rows = lemma_left(l, events, window, chain, vars, w, s, own, x, i, t, p);
+    let rows = lemma_stood(l, chain, vars, own, x, i, t, p);
     let taken = inputs_of(chain, i);
     let k = choose|k: int|
         0 <= k < taken.len() && may_time(l, (#[trigger] taken[k]) as int) && (forall|m: int|
@@ -1110,7 +1204,7 @@ proof fn lemma_keys_where(
         all_told(l, events, window, chain, vars, w, s, own, x),
         starts_told(l, window, chain, own, start),
         0 < i < chain.len(),
-        joint(vars, own, i)(t, p),
+        stands_left(l, chain, vars, own, x, i, t, p),
         own(i, u, b),
         keys_said(l, events, window, chain[i].0, inputs_of(chain, i), keys),
         forall|k: int|
@@ -1325,7 +1419,7 @@ proof fn lemma_slid_test(
     requires
         all_told(l, events, window, chain, vars, w, s, own, x),
         0 < i < chain.len(),
-        joint(vars, own, i)(t, p),
+        stands_left(l, chain, vars, own, x, i, t, p),
         own(i, u, b),
         slides_to(l, window, chain[i].0, test),
     ensures
@@ -1338,7 +1432,7 @@ proof fn lemma_slid_test(
             in_window(l, window, chain, vars, w, x, 0, i, p.insert(vars[i], b)),
         ),
 {
-    let rows = lemma_left(l, events, window, chain, vars, w, s, own, x, i, t, p);
+    let rows = lemma_stood(l, chain, vars, own, x, i, t, p);
     let of = window->0;
     let pivot = chain[0].0;
     let right = chain[i].0;
@@ -1400,7 +1494,8 @@ proof fn lemma_tests_where(
     requires
         all_told(l, events, window, chain, vars, w, s, own, x),
         0 < i < chain.len(),
-        joint(vars, own, i)(t, p),
+        stands_left(l, chain, vars, own, x, i, t, p),
+        chain[i].1@.len() > 0 ==> joint(vars, own, i)(t, p),
         own(i, u, b),
         tests_said(l, window, chain[i].0, inputs_of(chain, i), chain[i].1@, tests),
         forall|k: int| 0 <= k < tests.len() ==> test_read(#[trigger] tests[k]),
@@ -1526,7 +1621,7 @@ proof fn lemma_keys_give(
         all_told(l, events, window, chain, vars, w, s, own, x),
         0 < i < chain.len(),
         if left {
-            joint(vars, own, i)(t, p)
+            stands_left(l, chain, vars, own, x, i, t, p)
         } else {
             own(i, u, b)
         },
@@ -1556,7 +1651,7 @@ proof fn lemma_keys_give(
         let pair = events.pairs@[m];
         let at = lemma_places(chain, pair, i);
         if left {
-            let rows = lemma_left(l, events, window, chain, vars, w, s, own, x, i, t, p);
+            let rows = lemma_stood(l, chain, vars, own, x, i, t, p);
             let o = if at.1 == i {
                 at.0
             } else {
@@ -1611,6 +1706,117 @@ pub(super) proof fn lemma_link_tells(
 {
     let is_left = joint(vars, own, i);
     let is_right = |u: Tuple, b: Bound| own(i, u, b);
+    assert forall|t: Tuple, p: Picks, k: int|
+        #![trigger is_left(t, p), link.keys[k]]
+        is_left(t, p) && 0 <= k < link.keys.len() implies gives_some(
+        w,
+        link.keys[k].0,
+        Scope { row: t.row, ..s },
+    ) by {
+        let b = arbitrary::<Bound>();
+        lemma_picks_stand(l, events, window, chain, vars, w, s, own, x, i, t, p);
+        lemma_keys_give(
+            l,
+            events,
+            window,
+            chain,
+            vars,
+            w,
+            s,
+            own,
+            x,
+            i,
+            t,
+            p,
+            t,
+            b,
+            link.keys,
+            k,
+            true,
+        );
+    }
+    assert forall|u: Tuple, b: Bound, k: int|
+        #![trigger is_right(u, b), link.keys[k]]
+        is_right(u, b) && 0 <= k < link.keys.len() implies gives_some(
+        w,
+        link.keys[k].1,
+        Scope { row: u.row, ..s },
+    ) by {
+        let p = arbitrary::<Picks>();
+        lemma_keys_give(
+            l,
+            events,
+            window,
+            chain,
+            vars,
+            w,
+            s,
+            own,
+            x,
+            i,
+            u,
+            p,
+            u,
+            b,
+            link.keys,
+            k,
+            false,
+        );
+    }
+    assert forall|t: Tuple, p: Picks, u: Tuple, b: Bound, k: int|
+        #![trigger is_left(t, p), is_right(u, b), link.tests[k]]
+        is_left(t, p) && is_right(u, b) && 0 <= k < link.tests.len() implies decided(
+        w,
+        link.tests[k],
+        between(s, t.row, u.row),
+    ) by {
+        lemma_picks_stand(l, events, window, chain, vars, w, s, own, x, i, t, p);
+        lemma_tests_where(l, events, window, chain, vars, w, s, own, x, i, t, p, u, b, link.tests);
+    }
+}
+
+/// The keys and tests of a join are told of other rows on its left than those of picks, where each
+/// of them stands as one of picks does ([`stands_left`]) and the join was given no condition.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_left_told(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    chain: Chained,
+    vars: Seq<Text>,
+    w: World,
+    s: Scope,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    i: int,
+    link: Link,
+    is_left: spec_fn(Tuple, Picks) -> bool,
+)
+    requires
+        all_told(l, events, window, chain, vars, w, s, own, x),
+        0 < i < chain.len(),
+        chain[i].1@.len() == 0,
+        link_on(l, events, window, chain, i, link),
+        link_read(link),
+        link.var == vars[i],
+        forall|t: Tuple, p: Picks| #[trigger]
+            is_left(t, p) ==> stands_left(l, chain, vars, own, x, i, t, p),
+    ensures
+        link_tells(w, link.keys, link.tests, s, is_left, |u: Tuple, b: Bound| own(i, u, b)),
+        forall|start: Value| #[trigger]
+            starts_told(l, window, chain, own, start) ==> link_told(
+                w,
+                link.keys,
+                link.tests,
+                s,
+                is_left,
+                |u: Tuple, b: Bound| own(i, u, b),
+                link.var,
+                |p: Picks| may_join(l, events, window, chain, vars, w, x)(i, p),
+            ),
+{
+    let is_right = |u: Tuple, b: Bound| own(i, u, b);
+    let meets = may_join(l, events, window, chain, vars, w, x);
     assert forall|t: Tuple, p: Picks, k: int|
         #![trigger is_left(t, p), link.keys[k]]
         is_left(t, p) && 0 <= k < link.keys.len() implies gives_some(
@@ -1676,6 +1882,63 @@ pub(super) proof fn lemma_link_tells(
     ) by {
         lemma_tests_where(l, events, window, chain, vars, w, s, own, x, i, t, p, u, b, link.tests);
     }
+    assert forall|start: Value| #[trigger]
+        starts_told(l, window, chain, own, start) implies link_told(
+        w,
+        link.keys,
+        link.tests,
+        s,
+        is_left,
+        is_right,
+        link.var,
+        |p: Picks| meets(i, p),
+    ) by {
+        assert forall|t: Tuple, p: Picks, u: Tuple, b: Bound| #[trigger]
+            is_left(t, p) && #[trigger] is_right(u, b) implies pass(
+            w,
+            link.keys,
+            link.tests,
+            s,
+            t.row,
+            u.row,
+        ) == meets(i, p.insert(link.var, b)) by {
+            lemma_keys_where(
+                l,
+                events,
+                window,
+                chain,
+                vars,
+                w,
+                s,
+                own,
+                x,
+                i,
+                t,
+                p,
+                u,
+                b,
+                start,
+                link.keys,
+            );
+            lemma_tests_where(
+                l,
+                events,
+                window,
+                chain,
+                vars,
+                w,
+                s,
+                own,
+                x,
+                i,
+                t,
+                p,
+                u,
+                b,
+                link.tests,
+            );
+        }
+    }
 }
 
 /// The keys and tests of each join are told: they let an event stand beside those before it
@@ -1729,6 +1992,7 @@ pub(super) proof fn lemma_links_told(
             t.row,
             u.row,
         ) == meets(i, p.insert(link.var, b)) by {
+            lemma_picks_stand(l, events, window, chain, vars, w, s, own, x, i, t, p);
             lemma_keys_where(
                 l,
                 events,

@@ -46,6 +46,8 @@ use super::meaning::stages::events::{Ctx, Member};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::{argument, cap, column, is_total, zeros_left_out};
 #[cfg(verus_keep_ghost)]
+use super::needs::reads_every;
+#[cfg(verus_keep_ghost)]
 use super::totals::{are_single, is_agg_of, is_same, lemma_names, lemma_total};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Agg, Aggregate, From, Term, Value as _};
@@ -409,9 +411,9 @@ pub(super) proof fn lemma_total_but(
         is_total_of(was, mid, first, name, column, of, depth),
         grows(mid, is),
         made == first || exists|p: formal::Json| #[trigger]
-            put_in(first.formal(), "where"@, p, made.formal()) && !leaves_none(was),
+            put_in(first.formal(), "where"@, p, made.formal()) && !reads_every(was, of),
     ensures
-        is_total_but(was, is, made, name, column, of, depth, leaves_none(was)),
+        is_total_but(was, is, made, name, column, of, depth, reads_every(was, of)),
 {
     lemma_option_names();
     let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
