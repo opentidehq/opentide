@@ -520,8 +520,11 @@ pub open spec fn eval_element(
 }
 
 /// What `array:eval()` makes of one event: "Evaluates the function argument on all values
-/// in the array"; "The output array is always compacted" (functions-array-eval). Whether
-/// elements past those written stay is the profile's `eval_target`.
+/// in the array" "overwriting the array"; "The output array is always compacted"
+/// (functions-array-eval). As of `array:filter()`, nothing is said of a field named as the
+/// output array ([`but_for_the_name`]) or of an array with more elements than a number
+/// names, and an array held as fields with more elements than are read is LogScale's
+/// ([`filtered_as_a_whole`]).
 pub open spec fn eval_does(
     query: Text,
     cols: Layout,
@@ -531,18 +534,27 @@ pub open spec fn eval_does(
     to: Text,
     tests: Seq<Step>,
     assignment: opentide_cql::reading::Assignment,
+    at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && rows::array_eval(
-                rows_asked(g),
-                x,
-                array,
-                var,
-                eval_element(q, depth, var, to, tests, assignment),
-                to,
-                y,
-            )
+        {
+            ||| unnumbered(x, array)
+            ||| exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, to) {
+                    filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
+                } else {
+                    exists|made: Event| #[trigger]
+                        but_for_the_name(made, y, to) && rows::array_eval(
+                            rows_asked(g),
+                            x,
+                            array,
+                            var,
+                            eval_element(q, depth, var, to, tests, assignment),
+                            to,
+                            made,
+                        )
+                }
+        }
 }
 
 /// `array:eval()` as a stage.
@@ -554,7 +566,7 @@ pub open spec fn array_eval_means(
     stage: Stage,
 ) -> bool {
     eval_args(call) matches Some((array, var, to, tests, assignment)) && stage == each_by(
-        eval_does(query, before, depth, array, var, to, tests, assignment),
+        eval_does(query, before, depth, array, var, to, tests, assignment, call.at),
     )
 }
 

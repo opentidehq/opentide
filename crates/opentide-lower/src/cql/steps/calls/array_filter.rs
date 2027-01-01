@@ -117,6 +117,8 @@ use crate::told::tells;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_settle_tells, true_when, worth};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -470,7 +472,7 @@ spec fn no_step_writes(steps: Seq<Step>, n: int) -> bool {
 }
 
 /// The values of an array held as fields: those before the first index that has none.
-spec fn held_items(q: Asked, array: Text) -> Seq<Value> {
+pub(super) open spec fn held_items(q: Asked, array: Text) -> Seq<Value> {
     Seq::new(first_from(of_asked(q), array, 0), |i: int| field(q, nth(array, i as nat)))
 }
 
@@ -494,7 +496,7 @@ spec fn fields_kept(
 /// A list of the array's elements, which has no gap, is those values where the array has
 /// no more elements than are read.
 #[verifier::spinoff_prover]
-proof fn lemma_held_items(q: Asked, array: Text, v: Value)
+pub(super) proof fn lemma_held_items(q: Asked, array: Text, v: Value)
     requires
         array.len() > 0,
         !q.cols.lists.contains(list_column(array)),
@@ -556,7 +558,14 @@ proof fn lemma_held_items(q: Asked, array: Text, v: Value)
 }
 
 /// An event with more elements than are read is one whose count is past the last.
-proof fn lemma_longer(g: Ground, query: Text, cols: Layout, row: Record, array: Text, to: Text)
+pub(super) proof fn lemma_longer(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+    to: Text,
+)
     requires
         array.len() > 0,
         !cols.lists.contains(list_column(array)),
@@ -586,7 +595,7 @@ proof fn lemma_longer(g: Ground, query: Text, cols: Layout, row: Record, array: 
 }
 
 /// LogScale's answer, one string, written to the column of the output array.
-proof fn lemma_asked_written(
+pub(super) proof fn lemma_asked_written(
     g: Ground,
     query: Text,
     cols: Layout,
@@ -757,7 +766,7 @@ fn without_regex(filter: &Filter, depth: usize) -> bool {
 
 /// Whether a stage of a function is a test that writes no field.
 #[verus_spec(r => ensures r ==> plain_test(*step))]
-fn writes_none(step: &Step) -> bool {
+pub(super) fn writes_none(step: &Step) -> bool {
     match &step.is {
         Written::Filter(filter) => without_regex(filter, 0),
         Written::Call(call) | Written::Not(call) => {
@@ -967,7 +976,13 @@ impl Lowerer<'_> {
                 true_when(w, test, s, c) && worth(w, one, s, a) && worth(w, other, s, b)
                     ==> worth(w, r, s, if c { a } else { b }),
     )]
-    fn filtered_or_asked(&self, test: Predicate, one: Term, other: Term, at: ByteSpan) -> Term {
+    pub(super) fn filtered_or_asked(
+        &self,
+        test: Predicate,
+        one: Term,
+        other: Term,
+        at: ByteSpan,
+    ) -> Term {
         proof_decl! { let ghost (t, first, second) = (test, one, other); }
         let cases = vec![(test, one)];
         proof_decl! { let ghost cases_g = cases@; }
@@ -1298,6 +1313,8 @@ impl Lowerer<'_> {
                     super::super::super::lemma_plans_vendors(*self);
                     assert((names.given)(g));
                     assert(vendors(g));
+                    assert(admits(w.module, w.env) && ground(w) == g);
+                    assert(a_run(g));
                     assert((s.also)(g, row));
                     assert(sound(g, query, cols, row));
                     lemma_one_column(row, new, of, to@, says(q));
@@ -1334,6 +1351,11 @@ impl Lowerer<'_> {
 
 verus! {
 
+/// Whether some run of some module has this ground.
+pub(super) open spec fn a_run(g: Ground) -> bool {
+    exists|w: World| admits(w.module, w.env) && #[trigger] ground(w) == g
+}
+
 /// Whether a row that has what `says` does in the list column of `to` is one of the flow
 /// behind, and what `does` asks behind the one before.
 pub(super) open spec fn gives_as(
@@ -1345,7 +1367,7 @@ pub(super) open spec fn gives_as(
 ) -> bool {
     forall|g: Ground, row: Record, new: Record|
         #![trigger list_set(row, new, to, says(asked(g, query, cols, row))), sound(g, query, cols, row)]
-        sound(g, query, cols, row) && vendors(g) && list_set(
+        sound(g, query, cols, row) && vendors(g) && a_run(g) && list_set(
             row,
             new,
             to,

@@ -203,7 +203,8 @@ impl Lowerer<'_> {
         if !(call.name.as_str() == "array:append"
             && (self.append_fields(call, flow, at) || self.append_listed(call, flow, at))
             || call.name.as_str() == "array:filter"
-                && (self.filter_listed(call, flow, at) || self.filter_fields(call, flow, at)))
+                && (self.filter_listed(call, flow, at) || self.filter_fields(call, flow, at))
+            || call.name.as_str() == "array:eval" && self.eval_array(call, flow, at))
         {
             self.array_step_other(call, flow, at);
         }

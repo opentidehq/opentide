@@ -17154,41 +17154,12 @@
   ]
  },
  {
-  "name": "elements past those array:eval writes stay",
-  "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0], b[1]])",
-  "covers": [
-   "function::array:eval"
-  ],
-  "says": "hand",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
-  "events": [
-   {
-    "fields": {
-     "q[0]": "x",
-     "b[0]": "was",
-     "b[1]": "old"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "b[0]": "X",
-    "b[1]": "old"
-   }
-  ],
-  "environment": {
-   "open": {
-    "cql:eval_target": 0
-   }
-  }
- },
- {
   "name": "elements past those array:eval writes are gone",
   "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0], b[1]])",
   "covers": [
    "function::array:eval"
   ],
-  "says": "hand",
+  "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
   "events": [
    {
@@ -17203,12 +17174,7 @@
    {
     "b[0]": "X"
    }
-  ],
-  "environment": {
-   "open": {
-    "cql:eval_target": 1
-   }
-  }
+  ]
  },
  {
   "name": "the intersection with a row that has no array",
