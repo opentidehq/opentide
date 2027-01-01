@@ -1520,7 +1520,7 @@ proof fn check_a_where_is_covered(q: Asked, u: Tabled, of: Seq<Stage>, b: Text)
         of.len() == 1,
         of[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@ == b,
         found(u.columns, b) == Some(Type::Bool),
-        u.stored == Map::<Text, Text>::empty() && kept_as(Map::empty(), b) == b,
+        u.stored == Map::<Text, Text>::empty() && doubled(b) == b,
         fits_row(q, u, Seq::empty()),
     ensures
         covers_adds(q, u, of),

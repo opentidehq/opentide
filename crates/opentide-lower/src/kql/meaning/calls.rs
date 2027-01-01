@@ -17,6 +17,8 @@ use super::values::{
 #[cfg(verus_keep_ghost)]
 use super::{Asked, either_type, found, loose, number_type, read, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
+#[cfg(verus_keep_ghost)]
 use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth, told_value};
@@ -217,7 +219,10 @@ pub(in crate::kql) open spec fn builtin_type(
         first
     } else if name == "column_ifexists"@ || name == "columnifexists"@ {
         match first_constant {
-            Some(Value::Str(column)) if found(columns, column) is Some => found(columns, column)->0,
+            Some(Value::Str(column)) if found(columns, doubled(column)) is Some => found(
+                columns,
+                doubled(column),
+            )->0,
             _ => if types.len() > 1 {
                 types[1]
             } else {
@@ -278,11 +283,13 @@ pub(in crate::kql) open spec fn reparsed(q: Asked, x: Comes) -> Comes {
 /// `[1,` stay texts. A column of no known type may be a string, which is
 /// parsed.
 ///
-/// Known differences (#5624): a `dynamic` string that the query writes may also
-/// be parsed. A text that names a key twice stays a text, where KQL reads the
-/// last over rows (`print` of constants reads the first, and its `tostring` has
-/// both); so does one of a number past the greatest double, which KQL reads as
-/// an infinity.
+/// A text that names a key twice, and one of a number past the greatest double,
+/// is what the engine is asked (the row's box): KQL reads the last over rows
+/// (`print` of constants reads the first, and its `tostring` has both), and an
+/// infinity (#6159).
+///
+/// Known difference (#5624): a `dynamic` string that the query writes may also
+/// be parsed.
 pub(in crate::kql) open spec fn parsed(q: Asked, a: Comes, from: Type, written: bool) -> Comes {
     if from == Type::Str {
         either_revived(by_row(q, "function"@, "parse_json"@, seq![a]))
@@ -896,6 +903,19 @@ pub(in crate::kql) open spec fn at_path(text: Text, steps: Seq<Value>) -> Comes 
     }
 }
 
+/// The same in what the row that opens a text says: of one that a module does not read (a key
+/// twice, a number past the greatest double) what the engine is asked (#6159).
+pub(in crate::kql) open spec fn at_path_by_row(q: Asked, text: Comes, steps: Seq<Value>) -> Comes {
+    bind(
+        by_row(q, "conversion"@, "string::json"@, seq![text]),
+        |v: Value|
+            mapped(
+                readings(walked(just(v), steps), Type::Dyn, false, false),
+                |at: Value| path_text(at),
+            ),
+    )
+}
+
 // ------------------------------------------------------------------ trims and arrays
 /// Without one match of the pattern at the start, as measured.
 pub(in crate::kql) open spec fn without_start(pattern: Text, s: Text) -> Option<Text> {
@@ -1309,10 +1329,10 @@ pub(in crate::kql) open spec fn builtin(
         }
     } else if (name == "column_ifexists"@ || name == "columnifexists"@) && n == 2 {
         match consts[0] {
-            Some(Value::Str(column)) => match found(q.columns, column) {
-                Some(ty) => read(q, column, ty),
+            Some(Value::Str(column)) => match found(q.columns, doubled(column)) {
+                Some(ty) => read(q, doubled(column), ty),
                 None => if q.open {
-                    either(read(q, column, Type::Unknown), args[1])
+                    either(read(q, doubled(column), Type::Unknown), args[1])
                 } else {
                     args[1]
                 },
@@ -1378,7 +1398,10 @@ pub(in crate::kql) open spec fn builtin(
                 path.drop_first(),
             ) is Some {
                 let steps = path_steps(path.drop_first())->0;
-                let found = bind(text(1), |s: Value| at_path(text_of(s), steps));
+                let found = either(
+                    bind(text(1), |s: Value| at_path(text_of(s), steps)),
+                    at_path_by_row(q, text(1), steps),
+                );
                 let typed_found = if n == 3 && to == Type::Dyn {
                     // As measured, a text there is read too: `{"a":"{}"}` gives a bag.
                     parsed(q, found, Type::Str, false)
