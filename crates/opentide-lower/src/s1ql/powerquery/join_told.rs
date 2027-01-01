@@ -89,7 +89,6 @@ pub open spec fn joined_by(of: Join, n: int) -> spec_fn(Hunted, Flow) -> bool {
             first_steps(s, of, n, subs, steps) && steps[n - 1] == records(f)
 }
 
-
 // ---- Numbers that a test picks
 /// The numbers below `n` that `f` is true of, in their order.
 pub open spec fn chosen(n: nat, f: spec_fn(int) -> bool) -> Seq<int>
@@ -186,8 +185,7 @@ pub open spec fn covers(
     ok: spec_fn((int, int), Record) -> bool,
 ) -> bool {
     &&& from.len() == rows.len()
-    &&& forall|k: int|
-        0 <= k < from.len() ==> want(#[trigger] from[k]) && ok(from[k], rows[k])
+    &&& forall|k: int| 0 <= k < from.len() ==> want(#[trigger] from[k]) && ok(from[k], rows[k])
     &&& forall|k: int, l: int| 0 <= k < l < from.len() ==> #[trigger] from[k] != #[trigger] from[l]
     &&& forall|p: (int, int)| #[trigger] want(p) ==> from.contains(p)
 }
@@ -325,8 +323,14 @@ proof fn lemma_covers_each(
             }
         }
         lemma_covers_both(
-            rows.take(m).flatten(), from.take(m).flatten(), before, rows[m], from[m], last,
-            want, ok,
+            rows.take(m).flatten(),
+            from.take(m).flatten(),
+            before,
+            rows[m],
+            from[m],
+            last,
+            want,
+            ok,
         );
         rows.take(m).lemma_flatten_push(rows[m]);
         from.take(m).lemma_flatten_push(from[m]);
@@ -576,10 +580,7 @@ proof fn lemma_step(
     let ok = |p: (int, int), row: Record| pair_row(s, branch, a, sub, p, row);
     // The pairs of each left row.
     let hit = |l: int| |j: int| meets(l, src[j]);
-    let froms = Seq::new(
-        n,
-        |l: int| chosen(src.len(), hit(l)).map_values(|j: int| (l, src[j])),
-    );
+    let froms = Seq::new(n, |l: int| chosen(src.len(), hit(l)).map_values(|j: int| (l, src[j])));
     let tables = Seq::new(
         n,
         |l: int| pairs_for(MissingKey::Same, left[l], right, lv, rv, Clash::Left),
@@ -594,8 +595,7 @@ proof fn lemma_step(
     ) by {
         let one = left[l];
         let test = |row: Record| is_pair_of(MissingKey::Same, lv(one.row), rv(row));
-        let both = |j: int|
-            paired(one.row, right[j].row, Clash::Left);
+        let both = |j: int| paired(one.row, right[j].row, Clash::Left);
         lemma_kept_chosen(right, test);
         assert forall|j: int| 0 <= j < right.len() implies #[trigger] hit(l)(j) == test(
             right[j].row,
@@ -626,7 +626,12 @@ proof fn lemma_step(
             assert(hit(l)(j));
         }
         lemma_covers_chosen(
-            src.len(), hit(l), |j: int| (l, src[j]), both, |p: (int, int)| wants(l, p), ok,
+            src.len(),
+            hit(l),
+            |j: int| (l, src[j]),
+            both,
+            |p: (int, int)| wants(l, p),
+            ok,
         );
     }
     let paired_want = |p: (int, int)| 0 <= p.0 < n && wants(p.0, p);
@@ -763,6 +768,7 @@ proof fn lemma_step(
         lemma_covers_chosen(m, single, |r: int| (-1int, r), of_row, others_want, ok);
     }
     // Together.
+
     let all = step_rows(of.keeps, left, right, alone, lv, rv);
     let from = match of.keeps {
         Keeps::None => froms.flatten(),
@@ -776,28 +782,44 @@ proof fn lemma_step(
     } else {
         assert forall|p: (int, int)| !(#[trigger] paired_want(p) && without_want(p)) by {}
         if of.keeps is Left {
-            assert forall|p: (int, int)| #[trigger] want(p) == (paired_want(p) || without_want(
-                p,
-            )) by {}
+            assert forall|p: (int, int)| #[trigger]
+                want(p) == (paired_want(p) || without_want(p)) by {}
             lemma_covers_both(
-                cols(pairs), froms.flatten(), paired_want, cols(without), without_from,
-                without_want, want, ok,
+                cols(pairs),
+                froms.flatten(),
+                paired_want,
+                cols(without),
+                without_from,
+                without_want,
+                want,
+                ok,
             );
             assert(cols(all) =~= cols(pairs) + cols(without));
         } else {
             assert forall|p: (int, int)| #[trigger]
                 first_two(p) == (paired_want(p) || without_want(p)) by {}
             lemma_covers_both(
-                cols(pairs), froms.flatten(), paired_want, cols(without), without_from,
-                without_want, first_two, ok,
+                cols(pairs),
+                froms.flatten(),
+                paired_want,
+                cols(without),
+                without_from,
+                without_want,
+                first_two,
+                ok,
             );
             assert forall|p: (int, int)| !(#[trigger] first_two(p) && others_want(p)) by {}
-            assert forall|p: (int, int)| #[trigger] want(p) == (first_two(p) || others_want(
-                p,
-            )) by {}
+            assert forall|p: (int, int)| #[trigger]
+                want(p) == (first_two(p) || others_want(p)) by {}
             lemma_covers_both(
-                cols(pairs) + cols(without), froms.flatten() + without_from, first_two,
-                cols(others), others_from, others_want, want, ok,
+                cols(pairs) + cols(without),
+                froms.flatten() + without_from,
+                first_two,
+                cols(others),
+                others_from,
+                others_want,
+                want,
+                ok,
             );
             assert(cols(all) =~= cols(pairs) + cols(without) + cols(others));
         }
@@ -857,14 +879,7 @@ proof fn lemma_both_row(
 }
 
 /// The columns of a row of the right alone.
-proof fn lemma_alone_row(
-    s: Hunted,
-    of: Branch,
-    left: Seq<Record>,
-    sub: Flow,
-    r: int,
-    row: Record,
-)
+proof fn lemma_alone_row(s: Hunted, of: Branch, left: Seq<Record>, sub: Flow, r: int, row: Record)
     requires
         0 <= r,
         gives_row(s, of, sub, r, row),
@@ -879,7 +894,6 @@ proof fn lemma_alone_row(
         name,
     ) by {}
 }
-
 
 // ---- Which rows of a query's table the rows so far take
 /// The keys of the row of this number.
@@ -909,11 +923,8 @@ pub open spec fn firsts(rows: Tuples, keys: Seq<String>, turn: Seq<int>, src: Se
 
 /// Whether one that `src` numbers has the key of the row `r`.
 pub open spec fn has_first(rows: Tuples, keys: Seq<String>, src: Seq<int>, r: int) -> bool {
-    exists|j: int| 0 <= j < src.len() && key_at(rows, keys, #[trigger] src[j]) == key_at(
-        rows,
-        keys,
-        r,
-    )
+    exists|j: int|
+        0 <= j < src.len() && key_at(rows, keys, #[trigger] src[j]) == key_at(rows, keys, r)
 }
 
 /// An order of as many rows has each of them.
@@ -967,15 +978,7 @@ proof fn lemma_every_partners(
         &&& (of.every || first_match(s, branch, first, keys, left[l], sub, turn, r))
             == src.contains(r)
         &&& exists|j: int|
-            0 <= j < src.len() && matched(
-                s,
-                branch,
-                first,
-                keys,
-                left[l],
-                sub,
-                #[trigger] src[j],
-            )
+            0 <= j < src.len() && matched(s, branch, first, keys, left[l], sub, #[trigger] src[j])
     } by {
         assert(src[r] == r);
         assert(src.contains(r));
@@ -1099,15 +1102,7 @@ proof fn lemma_first_partners(
         &&& (of.every || first_match(s, branch, first, keys, left[l], sub, turn, r))
             == src.contains(r)
         &&& exists|j: int|
-            0 <= j < src.len() && matched(
-                s,
-                branch,
-                first,
-                keys,
-                left[l],
-                sub,
-                #[trigger] src[j],
-            )
+            0 <= j < src.len() && matched(s, branch, first, keys, left[l], sub, #[trigger] src[j])
     } by {
         let mine = as_keys(key_values(first)(left[l]));
         let meets = |x: int| matched(s, branch, first, keys, left[l], sub, x);
@@ -1192,9 +1187,8 @@ proof fn lemma_best_firsts(
 {
     assert forall|row: Record| (#[trigger] of_key(row)).len() == 1 by {}
     let turn = lemma_picks_first(rows, of_key, by, values, groups, picks, out);
-    assert forall|row: Record| as_keys(#[trigger] ones(key_values(keys)(row))) == as_keys(
-        key_values(keys)(row),
-    ) by {
+    assert forall|row: Record|
+        as_keys(#[trigger] ones(key_values(keys)(row))) == as_keys(key_values(keys)(row)) by {
         let values = key_values(keys)(row);
         assert(as_keys(ones(values)) =~= as_keys(values)) by {
             assert forall|k: int| 0 <= k < values.len() implies key(one(#[trigger] values[k]))
@@ -1371,14 +1365,7 @@ proof fn lemma_projected_stands(
 
 // ---- The rows after one query more
 /// The rows of a step after what the queries before it may give are what those and it may.
-proof fn lemma_one_more(
-    s: Hunted,
-    of: Join,
-    i: int,
-    left: Tuples,
-    sub: Flow,
-    out: Tuples,
-)
+proof fn lemma_one_more(s: Hunted, of: Join, i: int, left: Tuples, sub: Flow, out: Tuples)
     requires
         1 <= i < of.queries@.len(),
         joined_by(of, i)(s, flow_of(s, new_table(true), left)),
@@ -1417,22 +1404,20 @@ proof fn lemma_one_more(
     assert(rows[i] == records(after));
 }
 
-
 // ---- What the nodes are read as
 /// Whether the keys of a `join` are the columns `first` of one side and `keys` of the other, a
 /// missing one matching a missing one and a list being one value.
 pub open spec fn on_says(on: Keys<(Term, Term)>, first: Seq<String>, keys: Seq<String>) -> bool {
     &&& on.of().len() == first.len() == keys.len()
     &&& forall|k: int|
-        0 <= k < first.len() ==> reads_column((#[trigger] on.of()[k]).0, first[k]@)
-            && reads_column(on.of()[k].1, keys[k]@)
+        0 <= k < first.len() ==> reads_column((#[trigger] on.of()[k]).0, first[k]@) && reads_column(
+            on.of()[k].1,
+            keys[k]@,
+        )
     &&& on.options() == if first.len() == 0 {
         Seq::<(Text, formal::Json)>::empty()
     } else {
-        seq![
-            ("missing_key"@, MissingKey::Same.formal()),
-            ("list_key"@, ListKey::Whole.formal()),
-        ]
+        seq![("missing_key"@, MissingKey::Same.formal()), ("list_key"@, ListKey::Whole.formal())]
     }
 }
 
@@ -1443,12 +1428,8 @@ pub open spec fn join_members(
     right: formal::Json,
     on: Keys<(Term, Term)>,
 ) -> Seq<(Text, formal::Json)> {
-    seq![
-        ("kind"@, kind.formal()),
-        ("left"@, left),
-        ("right"@, right),
-        ("on"@, each_equal(on.of())),
-    ] + on.options()
+    seq![("kind"@, kind.formal()), ("left"@, left), ("right"@, right), ("on"@, each_equal(on.of()))]
+        + on.options()
 }
 
 /// Whether a plan is the `join` that is written.
@@ -1521,17 +1502,15 @@ proof fn lemma_join_node(
     reveal_strlit("names");
     reveal_strlit("clash");
     assert("node"@.len() == 4 && "kind"@.len() == 4 && "left"@.len() == 4 && "on"@.len() == 2);
-    assert("right"@.len() == 5 && "where"@.len() == 5 && "names"@.len() == 5
-        && "clash"@.len() == 5);
+    assert("right"@.len() == 5 && "where"@.len() == 5 && "names"@.len() == 5 && "clash"@.len()
+        == 5);
     assert("missing_key"@.len() == 11 && "list_key"@.len() == 8);
     assert("node"@[0] == 'n' && "kind"@[0] == 'k' && "left"@[0] == 'l');
-    assert("right"@[0] == 'r' && "where"@[0] == 'w' && "names"@[0] == 'n'
-        && "clash"@[0] == 'c');
+    assert("right"@[0] == 'r' && "where"@[0] == 'w' && "names"@[0] == 'n' && "clash"@[0] == 'c');
     assert(members[0].0 == "kind"@ && members[1].0 == "left"@ && members[2].0 == "right"@
         && members[3].0 == "on"@);
     if first.len() > 0 {
-        assert(members.len() == 6 && members[4].0 == "missing_key"@ && members[5].0
-            == "list_key"@);
+        assert(members.len() == 6 && members[4].0 == "missing_key"@ && members[5].0 == "list_key"@);
     } else {
         assert(members.len() == 4);
     }
@@ -1714,10 +1693,7 @@ proof fn lemma_join_gives(
                         },
                 ),
         );
-        let other = Seq::new(
-            a.len(),
-            |i: int| pairs_for(MissingKey::Same, a[i], b, lv, rv, clash),
-        );
+        let other = Seq::new(a.len(), |i: int| pairs_for(MissingKey::Same, a[i], b, lv, rv, clash));
         assert forall|i: int| 0 <= i < a.len() implies #[trigger] one[i] == other[i] by {
             let test = |row: Record| is_pair_of(MissingKey::Same, lv(a[i].row), rv(row));
             assert forall|r: Tuple| #[trigger] renamed(r.row, names) == r.row by {
@@ -1856,8 +1832,8 @@ proof fn lemma_without(
             reveal_strlit("keep_like");
             reveal_strlit("drop");
             reveal_strlit("drop_like");
-            assert("input"@.len() == 5 && "node"@.len() == 4 && "set"@.len() == 3
-                && "keep"@.len() == 4 && "drop"@.len() == 4);
+            assert("input"@.len() == 5 && "node"@.len() == 4 && "set"@.len() == 3 && "keep"@.len()
+                == 4 && "drop"@.len() == 4);
             assert("node"@[0] == 'n' && "keep"@[0] == 'k' && "drop"@[0] == 'd');
             assert("keep_like"@.len() == 9 && "drop_like"@.len() == 9);
             assert("keep_like"@[0] == 'k' && "drop_like"@[0] == 'd');
@@ -1926,26 +1902,19 @@ proof fn lemma_without(
     }
 }
 
-
 // ---- The `keep` of one row of each key
 /// The members of that `keep`.
-pub open spec fn keep_members(
-    from: formal::Json,
-    per: Keys<Term>,
-    order: Order,
-) -> Seq<(Text, formal::Json)> {
-    seq![
-        ("input"@, from),
-        ("n"@, by_whom(1u32.formal(), From::Engine)),
-        ("per"@, each(per.of())),
-    ] + per.options() + seq![("order"@, order.formal())]
+pub open spec fn keep_members(from: formal::Json, per: Keys<Term>, order: Order) -> Seq<
+    (Text, formal::Json),
+> {
+    seq![("input"@, from), ("n"@, by_whom(1u32.formal(), From::Engine)), ("per"@, each(per.of()))]
+        + per.options() + seq![("order"@, order.formal())]
 }
 
 /// Whether `per` are the columns `keys`, a missing one matching a missing one.
 pub open spec fn per_says(per: Keys<Term>, keys: Seq<String>) -> bool {
     &&& per.of().len() == keys.len()
-    &&& forall|k: int|
-        0 <= k < keys.len() ==> reads_column(#[trigger] per.of()[k], keys[k]@)
+    &&& forall|k: int| 0 <= k < keys.len() ==> reads_column(#[trigger] per.of()[k], keys[k]@)
     &&& per.options() == if keys.len() == 0 {
         Seq::<(Text, formal::Json)>::empty()
     } else {
@@ -2038,16 +2007,13 @@ proof fn lemma_keep_node(
     assert("input"@[0] == 'i' && "order"@[0] == 'o');
     assert(members[0].0 == "input"@ && members[1].0 == "n"@ && members[2].0 == "per"@);
     if keys.len() > 0 {
-        assert(members.len() == 5 && members[3].0 == "missing_key"@ && members[4].0
-            == "order"@);
+        assert(members.len() == 5 && members[3].0 == "missing_key"@ && members[4].0 == "order"@);
     } else {
         assert(members.len() == 4 && members[3].0 == "order"@);
     }
     let count = by_whom(1u32.formal(), From::Engine);
-    assert(get(bare, "input"@) == Some(from) && get(bare, "n"@) == Some(count) && get(
-        bare,
-        "per"@,
-    ) == Some(each(per.of())) && get(bare, "order"@) == Some(order.formal()) && get(
+    assert(get(bare, "input"@) == Some(from) && get(bare, "n"@) == Some(count) && get(bare, "per"@)
+        == Some(each(per.of())) && get(bare, "order"@) == Some(order.formal()) && get(
         bare,
         "ties"@,
     ) is None && get(bare, "past"@) is None && get(bare, "list_key"@) is None && (keys.len() > 0
@@ -2157,7 +2123,14 @@ proof fn lemma_keep_gives(
         let (groups, picks) = choose|groups: Seq<Group>, picks: Seq<int>| #[trigger]
             is_best_of_each(rows, of_key, directions(w.env, ranks), values, groups, picks, out);
         let turn = lemma_best_firsts(
-            rows, keys, directions(w.env, ranks), values, of_key, groups, picks, out,
+            rows,
+            keys,
+            directions(w.env, ranks),
+            values,
+            of_key,
+            groups,
+            picks,
+            out,
         );
         (turn, picks)
     } else {
@@ -2171,12 +2144,7 @@ proof fn lemma_in_turn(s: Hunted, known: Knows, rows: Tuples, sub: Flow, turn: S
     requires
         stands_as(sub, flow_of(s, known, rows)),
         is_order(turn, rows.len()),
-        is_sorted(
-            rows,
-            turn,
-            ways_of(s, known),
-            |row: Record| rank_of(s, known, row),
-        ),
+        is_sorted(rows, turn, ways_of(s, known), |row: Record| rank_of(s, known, row)),
     ensures
         in_turn(sub, turn),
 {
@@ -2219,14 +2187,7 @@ proof fn lemma_a_turn(f: Flow) -> (turn: Seq<int>)
 }
 
 /// The rows of a `join` that takes every match, of the tables of its two sides.
-proof fn lemma_every_step(
-    s: Hunted,
-    of: Join,
-    i: int,
-    left: Tuples,
-    known: Knows,
-    right: Tuples,
-)
+proof fn lemma_every_step(s: Hunted, of: Join, i: int, left: Tuples, known: Knows, right: Tuples)
     requires
         1 <= i < of.queries@.len(),
         !join_is_box(of),
@@ -2309,12 +2270,7 @@ proof fn lemma_first_step(
         given_by(of.queries@[i], true)(s, flow_of(s, known, rows)),
         names matches Some(names) ==> texts_of(names) == given_names(of.queries@[i]),
         is_order(turn, rows.len()),
-        is_sorted(
-            rows,
-            turn,
-            ways_of(s, known),
-            |row: Record| rank_of(s, known, row),
-        ),
+        is_sorted(rows, turn, ways_of(s, known), |row: Record| rank_of(s, known, row)),
         firsts(rows, of.on@[i]@, turn, src),
         right.len() == src.len(),
         forall|j: int|
@@ -2341,12 +2297,8 @@ proof fn lemma_first_step(
     let branch = of.queries@[i];
     let keys = of.on@[i]@;
     let sub = choose|sub: Flow| #[trigger]
-        pipeline(s, branch.hunt, false, sub) && gives_rows(
-            s,
-            branch,
-            sub,
-            flow_of(s, known, rows),
-        ) && (true ==> stands_as(sub, flow_of(s, known, rows)));
+        pipeline(s, branch.hunt, false, sub) && gives_rows(s, branch, sub, flow_of(s, known, rows))
+            && (true ==> stands_as(sub, flow_of(s, known, rows)));
     lemma_right_rows(s, of, i, sub, known, rows);
     lemma_in_turn(s, known, rows, sub, turn);
     assert(has_keys(of, i));
@@ -2397,7 +2349,6 @@ proof fn lemma_first_step(
     );
     lemma_one_more(s, of, i, left, sub, out);
 }
-
 
 // ---- A plan under a name that is evaluated once
 /// Every `ref` to the last plan of some names gives the one table that the plan does.
@@ -2477,13 +2428,14 @@ proof fn lemma_deeper_carries(w: World, more: Names, less: Names)
         assert(less.plans[i] == more.plans[i]);
     }
     assert forall|left: nat, name: Text, a: RunId, b: RunId|
-        w.module.once.contains(name) && w.module.plans.contains_key(name)
-            implies #[trigger] once_table(
+        w.module.once.contains(name) && w.module.plans.contains_key(
+            name,
+        ) implies #[trigger] once_table(deeper, left, name, a) == #[trigger] once_table(
         deeper,
         left,
         name,
-        a,
-    ) == #[trigger] once_table(deeper, left, name, b) by {
+        b,
+    ) by {
         assert(World { left, ..deeper } == World { left, ..w });
         assert(once_table(w, left, name, a) == once_table(w, left, name, b));
     }
@@ -2530,13 +2482,18 @@ pub proof fn lemma_every_case(
         assert(plain(at.part(0)) && plain(at.part(1)));
         lemma_flows_at(w, l, at.part(0), left, plans, hunting, new_table(true), joined_by(of, i));
         lemma_flows_at(
-            w, rr, at.part(1), right, plans, hunting, known, given_by(of.queries@[i], false),
+            w,
+            rr,
+            at.part(1),
+            right,
+            plans,
+            hunting,
+            known,
+            given_by(of.queries@[i], false),
         );
         let a = gives_table(w, l, at.part(0))->Ok_0;
         let b = gives_table(w, rr, at.part(1))->Ok_0;
-        lemma_join_gives(
-            w, p, at, of.keeps, left, right, on, of.on@[0]@, of.on@[i]@, a, b,
-        );
+        lemma_join_gives(w, p, at, of.keeps, left, right, on, of.on@[0]@, of.on@[i]@, a, b);
         lemma_every_step(s, of, i, a, known, b);
     }
 }
@@ -2597,20 +2554,36 @@ pub proof fn lemma_first_case(
         let (kp, there) = lemma_without(w, fp, at.part(1), first, kept_j, names);
         let (per, keep_bare) = choose|per: Keys<Term>, keep_bare: formal::Json|
             #![trigger is_node(keep_bare, "keep"@, keep_members(right, per, order))]
-            per_says(per, keys) && is_node(
-                keep_bare,
-                "keep"@,
-                keep_members(right, per, order),
-            ) && dressed(kept_j, keep_bare);
+            per_says(per, keys) && is_node(keep_bare, "keep"@, keep_members(right, per, order))
+                && dressed(kept_j, keep_bare);
         lemma_keep_node(w, kp, kept_j, right, order, per, keep_bare, keys);
         let q = *kp->Keep_input;
         assert(plain(there.part(0)));
         lemma_flows_at(
-            w, q, there.part(0), right, plans, hunting, known, given_by(of.queries@[i], true),
+            w,
+            q,
+            there.part(0),
+            right,
+            plans,
+            hunting,
+            known,
+            given_by(of.queries@[i], true),
         );
         let rows = gives_table(w, q, there.part(0))->Ok_0;
         let (turn, src) = lemma_keep_gives(
-            w, kp, there, kept_j, right, order, per, keep_bare, keys, plans, hunting, known, rows,
+            w,
+            kp,
+            there,
+            kept_j,
+            right,
+            order,
+            per,
+            keep_bare,
+            keys,
+            plans,
+            hunting,
+            known,
+            rows,
         );
         let b = gives_table(w, fp, at.part(1))->Ok_0;
         lemma_join_gives(w, p, at, of.keeps, left, first, on, of.on@[0]@, keys, a, b);
@@ -2627,9 +2600,7 @@ pub proof fn lemma_first_case(
 
 /// Whether a plan is a `ref` of this name, with its place in the query.
 pub open spec fn refers_placed(j: formal::Json, name: Text) -> bool {
-    exists|bare: formal::Json|
-        #![trigger dressed(j, bare)]
-        dressed(j, bare) && refers(bare, name)
+    exists|bare: formal::Json| #![trigger dressed(j, bare)] dressed(j, bare) && refers(bare, name)
 }
 
 /// A `union` of two plans as it is written.
@@ -2772,8 +2743,24 @@ pub proof fn lemma_outer_case(
         flow_of(hunted(ground(w), hunting), new_table(true), rows),
     )) by {
         lemma_outer_at(
-            w, p, at, r, o, left_name, right_name, order, names, on, back, before, mid, plans,
-            hunting, of, i, known,
+            w,
+            p,
+            at,
+            r,
+            o,
+            left_name,
+            right_name,
+            order,
+            names,
+            on,
+            back,
+            before,
+            mid,
+            plans,
+            hunting,
+            of,
+            i,
+            known,
         );
     }
 }
@@ -2841,14 +2828,31 @@ proof fn lemma_outer_at(
     assert(plain(at_j) && plain(at_a));
     // The first matches.
     lemma_join_node(
-        w, jp, o.joined, o.joined_bare, JoinKind::Left, o.left_ref, o.first, on, first_keys,
+        w,
+        jp,
+        o.joined,
+        o.joined_bare,
+        JoinKind::Left,
+        o.left_ref,
+        o.first,
+        on,
+        first_keys,
         keys,
     );
     let (lp, fp) = (*jp->Join_left, *jp->Join_right);
     assert(plain(at_j.part(0)) && plain(at_j.part(1)));
     lemma_once_read(
-        w, lp, at_j.part(0), o.left_ref, left_name, o.left, before, mid, hunting,
-        new_table(true), left_may,
+        w,
+        lp,
+        at_j.part(0),
+        o.left_ref,
+        left_name,
+        o.left,
+        before,
+        mid,
+        hunting,
+        new_table(true),
+        left_may,
     );
     let a = gives_table(w, lp, at_j.part(0))->Ok_0;
     let kept_j = choose|kept_j: formal::Json|
@@ -2857,51 +2861,91 @@ proof fn lemma_outer_at(
     let (kp, there) = lemma_without(w, fp, at_j.part(1), o.first, kept_j, names);
     let (per, keep_bare) = choose|per: Keys<Term>, keep_bare: formal::Json|
         #![trigger is_node(keep_bare, "keep"@, keep_members(o.right_ref, per, order))]
-        per_says(per, keys) && is_node(
-            keep_bare,
-            "keep"@,
-            keep_members(o.right_ref, per, order),
-        ) && dressed(kept_j, keep_bare);
+        per_says(per, keys) && is_node(keep_bare, "keep"@, keep_members(o.right_ref, per, order))
+            && dressed(kept_j, keep_bare);
     lemma_keep_node(w, kp, kept_j, o.right_ref, order, per, keep_bare, keys);
     let q = *kp->Keep_input;
     assert(plain(there.part(0)));
     lemma_once_read(
-        w, q, there.part(0), o.right_ref, right_name, o.right, mid, plans, hunting, known,
+        w,
+        q,
+        there.part(0),
+        o.right_ref,
+        right_name,
+        o.right,
+        mid,
+        plans,
+        hunting,
+        known,
         right_may,
     );
     let rows = gives_table(w, q, there.part(0))->Ok_0;
     let (turn, src) = lemma_keep_gives(
-        w, kp, there, kept_j, o.right_ref, order, per, keep_bare, keys, plans, hunting, known,
+        w,
+        kp,
+        there,
+        kept_j,
+        o.right_ref,
+        order,
+        per,
+        keep_bare,
+        keys,
+        plans,
+        hunting,
+        known,
         rows,
     );
     let b = gives_table(w, fp, at_j.part(1))->Ok_0;
-    lemma_join_gives(
-        w, jp, at_j, Keeps::Left, o.left_ref, o.first, on, first_keys, keys, a, b,
-    );
+    lemma_join_gives(w, jp, at_j, Keeps::Left, o.left_ref, o.first, on, first_keys, keys, a, b);
     // The rows of the right alone.
     lemma_join_node(
-        w, ap, o.alone, o.alone_bare, JoinKind::Anti, o.right_alone, o.left_again, back, keys,
+        w,
+        ap,
+        o.alone,
+        o.alone_bare,
+        JoinKind::Anti,
+        o.right_alone,
+        o.left_again,
+        back,
+        keys,
         first_keys,
     );
     let (wp, gp) = (*ap->Join_left, *ap->Join_right);
     assert(plain(at_a.part(0)) && plain(at_a.part(1)));
-    let (again, here) = lemma_without(
-        w, wp, at_a.part(0), o.right_alone, o.right_again, names,
-    );
+    let (again, here) = lemma_without(w, wp, at_a.part(0), o.right_alone, o.right_again, names);
     let right_bare = choose|bare: formal::Json|
         #![trigger dressed(o.right_again, bare)]
         dressed(o.right_again, bare) && refers(bare, right_name);
     lemma_dressed_plan(o.right_again, right_bare, again);
     lemma_once_read(
-        w, again, here, right_bare, right_name, o.right, mid, plans, hunting, known, right_may,
+        w,
+        again,
+        here,
+        right_bare,
+        right_name,
+        o.right,
+        mid,
+        plans,
+        hunting,
+        known,
+        right_may,
     );
     let left_bare = choose|bare: formal::Json|
         #![trigger dressed(o.left_again, bare)]
         dressed(o.left_again, bare) && refers(bare, left_name);
     lemma_dressed_plan(o.left_again, left_bare, gp);
     lemma_once_read(
-        w, gp, at_a.part(1), left_bare, left_name, o.left, before, mid, hunting,
-        new_table(true), left_may,
+        w,
+        gp,
+        at_a.part(1),
+        left_bare,
+        left_name,
+        o.left,
+        before,
+        mid,
+        hunting,
+        new_table(true),
+        left_may,
     );
     let alone = gives_table(w, wp, at_a.part(0))->Ok_0;
     lemma_anti_gives(w, ap, at_a, o.right_alone, o.left_again, back, keys, first_keys, alone, a);
@@ -2941,12 +2985,7 @@ proof fn lemma_outer_at(
 
 // ---- The first query, and the last
 /// What the plan of the first query gives is what the first query of the join may.
-pub proof fn lemma_first_query(
-    j: formal::Json,
-    names: Names,
-    hunting: Hunting,
-    of: Join,
-)
+pub proof fn lemma_first_query(j: formal::Json, names: Names, hunting: Hunting, of: Join)
     requires
         of.queries@.len() >= 1,
         flows(j, names, hunting, new_table(true), given_by(of.queries@[0], false)),
@@ -2974,12 +3013,7 @@ pub proof fn lemma_first_query(
 }
 
 /// The rows after the last query are a new table of what the `join` may give.
-pub proof fn lemma_last_query(
-    j: formal::Json,
-    names: Names,
-    hunting: Hunting,
-    of: Join,
-)
+pub proof fn lemma_last_query(j: formal::Json, names: Names, hunting: Hunting, of: Join)
     requires
         !join_is_box(of),
         flows(j, names, hunting, new_table(true), joined_by(of, of.queries@.len() as int)),
@@ -3016,7 +3050,6 @@ pub proof fn lemma_last_query(
         assert(some_tables(subs));
     }
 }
-
 
 // ---- What a `join` that is lowered has
 /// Each name that the query at `i` gives is one that a command may give a column.

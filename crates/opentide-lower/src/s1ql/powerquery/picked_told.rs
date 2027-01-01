@@ -55,13 +55,7 @@ proof fn lemma_stands_longer(
 }
 
 /// One more direction, upwards over a boolean, decides between rows that tie: false is first.
-proof fn lemma_stands_marked(
-    by: Seq<(Dir, Place)>,
-    a: Seq<Value>,
-    b: Seq<Value>,
-    x: bool,
-    y: bool,
-)
+proof fn lemma_stands_marked(by: Seq<(Dir, Place)>, a: Seq<Value>, b: Seq<Value>, x: bool, y: bool)
     requires
         a.len() == by.len(),
         b.len() == by.len(),
@@ -87,12 +81,9 @@ proof fn lemma_stands_marked(
 }
 
 /// A row's values, and one more that is false where the row is a pick.
-spec fn marked(
-    rows: Tuples,
-    values: spec_fn(Record) -> Seq<Value>,
-    picks: Seq<int>,
-    i: int,
-) -> Seq<Value> {
+spec fn marked(rows: Tuples, values: spec_fn(Record) -> Seq<Value>, picks: Seq<int>, i: int) -> Seq<
+    Value,
+> {
     values(rows[i].row).push(Value::Bool(!picks.contains(i)))
 }
 

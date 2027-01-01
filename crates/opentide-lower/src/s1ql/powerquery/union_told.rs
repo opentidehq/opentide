@@ -252,8 +252,7 @@ proof fn lemma_renamed_row(
         sub.clock == (!k.fresh && !k.defined.contains("timestamp"@)),
         listed.len() == values.len(),
         of.columns@.len() <= listed.len(),
-        forall|j: int|
-            0 <= j < of.columns@.len() ==> #[trigger] listed[j] == of.columns@[j].name@,
+        forall|j: int| 0 <= j < of.columns@.len() ==> #[trigger] listed[j] == of.columns@[j].name@,
         forall|j: int|
             0 <= j < of.columns@.len() ==> #[trigger] values[j] == taken_read(
                 s,
@@ -264,8 +263,7 @@ proof fn lemma_renamed_row(
         forall|j: int, i: int|
             of.columns@.len() <= j < listed.len() && 0 <= i < of.columns@.len()
                 ==> #[trigger] listed[j] != #[trigger] listed[i],
-        forall|j: int|
-            of.columns@.len() <= j < listed.len() ==> !seen(#[trigger] listed[j]),
+        forall|j: int| of.columns@.len() <= j < listed.len() ==> !seen(#[trigger] listed[j]),
         forall|name: Text| #[trigger] texts_of(keeps).contains(name) ==> !seen(name),
     ensures
         ({
@@ -392,12 +390,17 @@ pub proof fn lemma_renamed(
             let s = hunted(ground(w), of);
             if j < n {
                 assert(column_read(of, query, k, all[j].1, j));
-                assert(worth(w, all[j].1, here, taken_read(
-                    s,
-                    query.columns@[j].counted,
-                    here.row,
-                    read_at(k, query.columns@[j].from@),
-                )));
+                assert(worth(
+                    w,
+                    all[j].1,
+                    here,
+                    taken_read(
+                        s,
+                        query.columns@[j].counted,
+                        here.row,
+                        read_at(k, query.columns@[j].from@),
+                    ),
+                ));
             } else {
                 let i = lemma_carried_theirs(names, of, k, mine, all, keeps, j);
                 lemma_nth("$keep"@, i as nat);
@@ -415,7 +418,8 @@ pub proof fn lemma_renamed(
     let may = from_query(query.hunt, false);
     let more = given_by(query, stood);
     assert forall|w: World| #[trigger] carries(w, names) implies exists|found: Seq<Value>|
-        #[trigger] found_at(w, Seq::empty(), found) && any(hunted(ground(w), of), found) by {
+     #[trigger]
+        found_at(w, Seq::empty(), found) && any(hunted(ground(w), of), found) by {
         assert(found_at(w, Seq::empty(), Seq::empty()));
         assert(any(hunted(ground(w), of), Seq::empty()));
     }
@@ -444,8 +448,10 @@ pub proof fn lemma_renamed(
                 == query.columns@[j].name@ by {
                 assert(listed[j] == all[j].0@);
             }
-            assert forall|j: int| n <= j < listed.len() implies is_copy(k, #[trigger] listed[j])
-                by {
+            assert forall|j: int| n <= j < listed.len() implies is_copy(
+                k,
+                #[trigger] listed[j],
+            ) by {
                 let i = lemma_carried_theirs(names, of, k, mine, all, keeps, j);
                 assert(listed[j] == all[j].0@);
                 assert(key_copied(k, i));
@@ -459,8 +465,9 @@ pub proof fn lemma_renamed(
                     );
                 lemma_nth_key(i as nat);
             }
-            assert forall|j: int, i: int| n <= j < listed.len() && 0 <= i < n implies
-                #[trigger] listed[j] != #[trigger] listed[i] by {
+            assert forall|j: int, i: int|
+                n <= j < listed.len() && 0 <= i < n implies #[trigger] listed[j]
+                != #[trigger] listed[i] by {
                 assert(is_ours(listed[j]));
                 assert(listed[i] == query.columns@[i].name@);
                 assert(given_names(query)[i] == listed[i]);
@@ -469,8 +476,9 @@ pub proof fn lemma_renamed(
             assert forall|j: int| n <= j < listed.len() implies !seen(#[trigger] listed[j]) by {
                 assert(is_ours(listed[j]));
             }
-            assert forall|name: Text| #[trigger] texts_of(keeps).contains(name) implies !seen(name)
-                by {
+            assert forall|name: Text| #[trigger] texts_of(keeps).contains(name) implies !seen(
+                name,
+            ) by {
                 if ordered {
                     let l = choose|l: int| 0 <= l < keeps.len() && texts_of(keeps)[l] == name;
                     assert(keeps_key(k, keeps[l]));
@@ -590,8 +598,8 @@ proof fn lemma_places(of: Seq<Tuples>)
                 assert(all[k] == before[k]);
             }
         }
-        assert forall|q: int, r: int| 0 <= q < of.len() && 0 <= r < of[q].len() implies
-            #[trigger] all.contains((q, r)) by {
+        assert forall|q: int, r: int|
+            0 <= q < of.len() && 0 <= r < of[q].len() implies #[trigger] all.contains((q, r)) by {
             if q < n {
                 assert(rest[q] == of[q]);
                 assert(before.contains((q, r)));
