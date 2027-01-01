@@ -581,8 +581,8 @@ pub(super) fn row_text(
         let r = settled(profile, tested, values, !negated).written(written);
         proof! {
             lemma_row_unsaid(rows, op, written@, (x, tl), input, Quantor::Any, r);
-            assert forall|s: Text| is_word(written@, s) && looks_as(op, written@) && input[0].1 == Type::Str
-                && #[trigger] constant_in(input[0].0) == Some(Value::Str(s)) implies row_finds(
+            assert forall|s: Text| #[trigger] is_word(written@, s) && looks_as(op, written@) && input[0].1 == Type::Str
+                && constant_in(input[0].0) == Some(Value::Str(s)) implies row_finds(
                 rows,
                 written@,
                 input[0].0,
@@ -652,8 +652,8 @@ fn searched_row(
             value,
             r,
         ) by {
-            assert forall|s: Text| is_word(written@, s) && looks_as(op, written@) && value.1 == Type::Str
-                && #[trigger] constant_in(value.0) == Some(Value::Str(s)) implies row_finds(
+            assert forall|s: Text| #[trigger] is_word(written@, s) && looks_as(op, written@) && value.1 == Type::Str
+                && constant_in(value.0) == Some(Value::Str(s)) implies row_finds(
                 rows,
                 written@,
                 value.0,
@@ -1219,14 +1219,14 @@ fn with_present(present: Option<Predicate>, negated: bool, test: Predicate) -> P
         plainly(row.formal()),
     ensures
         forall|s: Text|
-            values@.len() == 1 && s.len() > 0 && #[trigger] constant_in(values@[0]) == Some(
+            values@.len() == 1 && s.len() > 0 && constant_in(values@[0]) == Some(
                 Value::Str(s),
-            ) && number_searched(s) is None ==> row_shaped(row, op, values@, negated, r.formal()),
+            ) && #[trigger] number_searched(s) is None ==> row_shaped(row, op, values@, negated, r.formal()),
 )]
 fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
     proof! {
-        assert forall|s: Text| values@.len() == 1 && #[trigger] constant_in(values@[0]) == Some(
-            Value::Str(s),
+        assert forall|s: Text| values@.len() == 1 && constant_in(values@[0]) == Some(
+            #[trigger] Value::Str(s),
         ) implies constant_text(values@[0]) == Some(s) by {
             lemma_text_constant(values@[0], s);
         }
@@ -1253,7 +1253,7 @@ fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
         r is None ==> exists|i: int| 0 <= i < values@.len() && constant_text((#[trigger] values@[i])) is None,
         (forall|i: int| 0 <= i < values@.len() ==> constant_text((#[trigger] values@[i])) is Some) ==> r is Some,
         forall|s: Text|
-            values@.len() == 1 && #[trigger] constant_text(values@[0]) == Some(s) && number_searched(s)
+            values@.len() == 1 && constant_text(values@[0]) == Some(s) && #[trigger] number_searched(s)
                 is None ==> (r matches Some(of) && of@.len() == 0),
 )]
 fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
@@ -1264,7 +1264,7 @@ fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
             i <= values@.len(),
             forall|k: int| 0 <= k < i ==> constant_text((#[trigger] values@[k])) is Some,
             forall|s: Text|
-                values@.len() == 1 && #[trigger] constant_text(values@[0]) == Some(s) && number_searched(s)
+                values@.len() == 1 && constant_text(values@[0]) == Some(s) && #[trigger] number_searched(s)
                     is None ==> numbers@.len() == 0,
         decreases values@.len() - i,
     ))]
@@ -1998,8 +1998,8 @@ pub(super) closed spec fn row_says(
     value: (Term, Type),
     r: Predicate,
 ) -> bool {
-    looks_as(op, written) && value.1 == Type::Str ==> forall|s: Text|
-        is_word(written, s) && #[trigger] constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
+    looks_as(op, written) && value.1 == Type::Str ==> forall|s: Text| #[trigger]
+        is_word(written, s) && constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
             rows,
             written,
             value.0,
@@ -2016,14 +2016,10 @@ proof fn lemma_row_said(
     r: Predicate,
 )
     requires
-        forall|s: Text|
-            is_word(written, s) && looks_as(op, written) && value.1 == Type::Str
-                && #[trigger] constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
-                rows,
-                written,
+        forall|s: Text| #[trigger]
+            is_word(written, s) && looks_as(op, written) && value.1 == Type::Str && constant_in(
                 value.0,
-                r,
-            ),
+            ) == Some(Value::Str(s)) ==> row_finds(rows, written, value.0, r),
     ensures
         row_says(rows, op, written, row, value, r),
 {
