@@ -92,8 +92,8 @@ pub open spec fn with_carried(of: Knows) -> Knows {
 }
 
 /// Whether a plan gives the rows of a query, and an order reads the one that they are in, for
-/// a `join`, where that is asked for: not by one that takes every match. `names` are the query's columns,
-/// where those of the order are beside them.
+/// a `join`, where that is asked for: not by one that takes every match. `names` are the
+/// query's columns, where those of the order are beside them.
 pub open spec fn is_ranked(
     plan: Plan,
     order: Order,
@@ -226,7 +226,8 @@ proof fn lemma_gives_some(of: Branch, name: Text, j: int)
     decreases of.columns@.len() - j,
 {
     if exists|l: int| j < l < of.columns@.len() && (#[trigger] of.columns@[l]).name@ == name {
-        let l = choose|l: int| j < l < of.columns@.len() && (#[trigger] of.columns@[l]).name@ == name;
+        let l = choose|l: int|
+            j < l < of.columns@.len() && (#[trigger] of.columns@[l]).name@ == name;
         lemma_gives_some(of, name, l);
     } else {
         assert(gives_at(of, name, j));
@@ -690,8 +691,12 @@ pub proof fn lemma_union(
                         flow_of(s, known, tables[q]),
                     ),
         );
-        assert forall|q: int| 0 <= q < n implies pipeline(s, queries[q].hunt, false, #[trigger] subs[q])
-            && gives_rows(s, queries[q], subs[q], flow_of(s, known, tables[q])) by {
+        assert forall|q: int| 0 <= q < n implies pipeline(
+            s,
+            queries[q].hunt,
+            false,
+            #[trigger] subs[q],
+        ) && gives_rows(s, queries[q], subs[q], flow_of(s, known, tables[q])) by {
             assert(gives_table(w, inputs[q], input_at(at, q as nat)) is Ok);
             let f = flow_of(s, known, tables[q]);
             assert(given_by(queries[q], false)(s, f));
