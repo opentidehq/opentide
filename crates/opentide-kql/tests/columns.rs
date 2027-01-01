@@ -854,6 +854,16 @@ fn the_number_of_an_mv_expand_takes_a_name_that_is_free() {
         "{table} | mv-apply with_itemindex=k x = split(s, ',') on (where k1 > 0 and k > 0)"
     );
     assert!(column_errors(&applied).is_empty());
+    // A list that the schema does not know has its name all the same.
+    for query in [
+        "SigninLogs | mv-expand with_itemindex=Zebras Zebras | where Zebras has 'x'",
+        "SigninLogs | mv-expand with_itemindex=Zebras Zebras | where Zebras1 > 0",
+        "A_CL | mv-expand with_itemindex=a a | where a has 'x' and a1 > 0",
+    ] {
+        let mut found = analyze(query, Dialect::Sentinel).diagnostics;
+        found.retain(|d| d.code != codes::KQL_UNKNOWN_TABLE);
+        assert!(found.is_empty(), "{query}: {found:?}");
+    }
 }
 
 #[test]

@@ -2157,6 +2157,12 @@ impl<'a> Pass<'a> {
                         if let Some(column) = Arc::make_mut(&mut out.columns).get_mut(name) {
                             column.type_name = Some(to_type.clone());
                             column.made_by = Some(made_by);
+                        } else {
+                            // Not one that the schema knows, but the stage has it now.
+                            out.set(Column {
+                                made_by: Some(made_by),
+                                ..Column::new(name, Some(to_type.clone()))
+                            });
                         }
                     }
                     None => out.make_open(),
