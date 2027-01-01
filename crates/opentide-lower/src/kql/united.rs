@@ -2,8 +2,8 @@
 //! them, each row with the texts that its table lacks as "".
 //!
 //! The tables are walked one after the other ([`gathers`]), each a source of its own. Covered
-//! are those that give no name two types, without `kind=inner` and `withsource`
-//! ([`unites`]).
+//! are those that give no name two types, without `kind=inner` ([`unites`]). The column of
+//! `withsource` is in [`super::tagged`].
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -24,9 +24,9 @@ use vstd::prelude::*;
 use super::Kql;
 use super::frame::{had_room, known, reads_alike};
 use super::meaning::tables::joined::{
-    are_union_rows, clashes, columns_for, columns_in, columns_until, has_typed, is_named_row,
-    is_union_row, legs, more_names, more_types, names_in, source_legs, tag_of, texts_among,
-    types_in, union_columns, union_gives, union_row, union_rows, unioned,
+    are_union_rows, clashes, columns_for, columns_in, columns_until, has_typed, in_none,
+    is_named_row, is_union_row, legs, more_names, more_types, names_in, source_legs, tag_of,
+    texts_among, types_in, union_columns, union_gives, union_row, union_rows, unioned,
 };
 use super::meaning::tables::named::same_but_nulls;
 use super::meaning::tables::rows::{in_order_of, names_of, reorders};
@@ -43,13 +43,19 @@ use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, covers_stage, extends,
     fits_row, gives, gives_so, lemma_more_named, moves_on, runs, sees, stands, walks_stage, works,
 };
+use super::tagged::{
+    all_tagged, are_tagged, gives_leg, known_in, leg_gives, lemma_leg_plain, lemma_leg_tagged,
+    lemma_tag_first, lemma_tag_free, lemma_tagged_is, names_legs, tag_apart, tags_of, with_tag,
+};
 use super::tree::{Does, Leg, Primary, Source, Stage, Union};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
 use crate::form::{Plan, Term, Value as _};
 use crate::made::nodes::{is_node, lemma_union_says};
 use crate::made::{each as each_plan, each_pair, lemma_under, says_plan, says_term};
-use crate::told::applied::{lemma_column_there, lemma_over_in_order, lemma_over_map};
+use crate::told::applied::{
+    lemma_column_there, lemma_over_in_order, lemma_over_map, lemma_with_in_order,
+};
 use crate::told::rows::{lemma_map_on, within};
 use crate::told::windowed::{input_at, lemma_union_rows};
 use crate::told::{gives as term_gives, lemma_all_stay, worth};
@@ -93,14 +99,15 @@ pub(in crate::kql) open spec fn covers_union(q: Asked, first: Option<Tabled>, of
     decreases of,
 {
     &&& !of.inner
-    &&& of.tag is None
+    &&& of.tag is Some ==> names_legs(of.legs@)
+    &&& tag_apart(tables_of(q, first, of.legs@, of.legs@.len()), tags_of(first is Some, of))
     &&& unites(q, tables_of(q, first, of.legs@, of.legs@.len()))
     &&& forall|k: int| 0 <= k < of.legs@.len() ==> covers_source(q, (#[trigger] of.legs@[k]).of)
 }
 
 /// What the lowering makes of one.
 pub(in crate::kql) open spec fn united(q: Asked, first: Option<Tabled>, of: Union) -> Tabled {
-    unioned(q, tables_of(q, first, of.legs@, of.legs@.len()), false, None)
+    unioned(q, tables_of(q, first, of.legs@, of.legs@.len()), false, tags_of(first is Some, of))
 }
 
 // ------------------------------------------------------------------ what the walk promises
@@ -1052,20 +1059,22 @@ proof fn lemma_texts_there(q: Asked, u: Tabled, row: Record)
     }
 }
 
-/// Where no name is of two types, a row of a `union` is the row with its texts.
+/// Where no name is of two types, a row of a `union` is the row with its table's name and its
+/// texts.
 proof fn lemma_row_of(
     names: vstd::set::Set<Text>,
     of: Seq<Seq<(Text, Type)>>,
     columns: Seq<(Text, Type)>,
     known: Seq<(Text, Type)>,
     row: Record,
+    tag: Option<(Text, Text)>,
 )
     requires
         forall|name: Text| !#[trigger] clashes(of, name),
     ensures
-        union_row(names, of, columns, known, false, None, row) == as_kql_has(
+        union_row(names, of, columns, known, false, tag, row) == as_kql_has(
             texts_among(names, known, known.len()),
-            row,
+            with_tag(tag, row),
         ),
 {
 }
@@ -1086,22 +1095,18 @@ proof fn lemma_in_turn(
     fates: Seq<Fate<Seq<Record>>>,
     rows: Seq<Seq<Record>>,
     f: Fate<Seq<Record>>,
+    tags: Option<(Text, Seq<Text>)>,
 )
     requires
-        union_gives(
-            q.names,
-            all,
-            union_columns(columns_in(all), false),
-            false,
-            None,
-            fates,
-            rows,
-            f,
-        ),
+        unites(q, all),
+        tag_apart(all, tags),
+        merges(columns_in(all), all.len(), 0, union_columns(columns_in(all), false)),
+        union_gives(q.names, all, known_in(all, tags), false, tags, fates, rows, f),
     ensures
-        (unioned(q, all, false, None).may)(f),
+        (unioned(q, all, false, tags).may)(f),
 {
-    let may = union_rows(q.names, all, union_columns(columns_in(all), false), false, None);
+    let may = union_rows(q.names, all, known_in(all, tags), false, tags);
+    lemma_tagged_is(q, all, tags);
     assert(may(f));
     match f {
         Err(_) => {
@@ -1135,7 +1140,7 @@ proof fn lemma_alone_here(q: Asked, all: Seq<Tabled>, w: World, p: means_as::Pla
             let fates = seq![f];
             assert(fates[0] == f);
             assert(union_gives(q.names, all, known, false, None, fates, Seq::empty(), f));
-            lemma_in_turn(q, all, fates, Seq::empty(), f);
+            lemma_in_turn(q, all, fates, Seq::empty(), f, None);
         },
         Ok(got) => {
             let rows = bare_rows(got);
@@ -1157,12 +1162,12 @@ proof fn lemma_alone_here(q: Asked, all: Seq<Tabled>, w: World, p: means_as::Pla
                 lemma_alone_fits(q, all, rows[j]);
                 lemma_found_all(known);
                 lemma_texts_there(q, u, rows[j]);
-                lemma_row_of(q.names, columns_in(all), all[0].columns, known, rows[j]);
+                lemma_row_of(q.names, columns_in(all), all[0].columns, known, rows[j], None);
                 assert(is_named_row(all[0].stored, rows[j], rows[j]));
             }
             assert(are_union_rows(q.names, all, known, false, None, fates[0], each[0], 0));
             assert(union_gives(q.names, all, known, false, None, fates, each, f));
-            lemma_in_turn(q, all, fates, each, f);
+            lemma_in_turn(q, all, fates, each, f, None);
         },
     }
 }
@@ -1259,14 +1264,18 @@ proof fn lemma_together_here(
     p: means_as::Plan,
     at: Scope,
     f: Fate<Seq<Record>>,
+    tags: Option<(Text, Seq<Text>)>,
 )
     requires
         unites(q, all),
+        tag_apart(all, tags),
+        merges(columns_in(all), all.len(), 0, union_columns(columns_in(all), false)),
         p matches means_as::Plan::Union { inputs, tag } && tag is None && inputs.len() == all.len()
             && forall|i: int|
-            0 <= i < inputs.len() ==> gives_so(
+            0 <= i < inputs.len() ==> leg_gives(
                 q,
                 all[i],
+                tag_of(tags, i),
                 w,
                 #[trigger] inputs[i],
                 input_at(at, i as nat),
@@ -1274,28 +1283,41 @@ proof fn lemma_together_here(
         f == match table(w, p, at) {
             Err(stop) => Err::<Seq<Record>, Stop>(stop),
             Ok(rows) => {
-                let known = union_columns(columns_in(all), false);
+                let known = known_in(all, tags);
                 Ok(set_in(texts_among(q.names, known, known.len()), bare_rows(rows)))
             },
         },
     ensures
-        (unioned(q, all, false, None).may)(f),
-        f matches Ok(rows) ==> all_fit(q, unioned(q, all, false, None), rows),
+        (unioned(q, all, false, tags).may)(f),
+        f matches Ok(rows) ==> all_fit(q, unioned(q, all, false, tags), rows),
 {
-    let u = unioned(q, all, false, None);
-    let known = union_columns(columns_in(all), false);
+    let u = unioned(q, all, false, tags);
+    let known = known_in(all, tags);
     let kept = texts_among(q.names, known, known.len());
     let inputs = p->Union_inputs;
+    lemma_tagged_is(q, all, tags);
+    let hads = Seq::new(
+        all.len(),
+        |i: int|
+            choose|had: Seq<Record>| #[trigger]
+                are_tagged(
+                    q,
+                    all[i],
+                    tag_of(tags, i),
+                    had,
+                    bare_rows(table(w, inputs[i], input_at(at, i as nat))->Ok_0),
+                ),
+    );
     let fates = Seq::new(
         all.len(),
         |i: int|
             match table(w, inputs[i], input_at(at, i as nat)) {
-                Ok(rows) => Ok::<Seq<Record>, Stop>(bare_rows(rows)),
+                Ok(rows) => Ok::<Seq<Record>, Stop>(hads[i]),
                 Err(stop) => Err::<Seq<Record>, Stop>(stop),
             },
     );
     assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i].may)(fates[i]) by {
-        assert(gives_so(q, all[i], w, inputs[i], input_at(at, i as nat)));
+        assert(leg_gives(q, all[i], tag_of(tags, i), w, inputs[i], input_at(at, i as nat)));
     }
     lemma_union_told(w, p, at);
     match table(w, p, at) {
@@ -1304,8 +1326,8 @@ proof fn lemma_together_here(
                 0 <= i < inputs.len() && #[trigger] table(w, inputs[i], input_at(at, i as nat))
                     == Err::<Tuples, Stop>(stop);
             assert(fates[i] == Err::<Seq<Record>, Stop>(stop));
-            assert(union_gives(q.names, all, known, false, None, fates, Seq::empty(), f));
-            lemma_in_turn(q, all, fates, Seq::empty(), f);
+            assert(union_gives(q.names, all, known, false, tags, fates, Seq::empty(), f));
+            lemma_in_turn(q, all, fates, Seq::empty(), f, tags);
         },
         Ok(got) => {
             let tabs = choose|tabs: Seq<Tuples>| #[trigger]
@@ -1319,39 +1341,45 @@ proof fn lemma_together_here(
                 all,
                 known,
                 false,
-                None,
+                tags,
                 fates[i],
                 each[i],
                 i,
             ) && all_fit(q, u, each[i]) by {
-                assert(gives_so(q, all[i], w, inputs[i], input_at(at, i as nat)));
+                assert(leg_gives(q, all[i], tag_of(tags, i), w, inputs[i], input_at(at, i as nat)));
                 assert(table(w, inputs[i], input_at(at, i as nat)) == Ok::<Tuples, Stop>(tabs[i]));
-                let had = bare_rows(tabs[i]);
+                let (had, got, tag) = (hads[i], bare_rows(tabs[i]), tag_of(tags, i));
+                assert(are_tagged(q, all[i], tag, had, got));
                 assert(fates[i] == Ok::<Seq<Record>, Stop>(had));
+                assert(all[i].stored == Map::<Text, Text>::empty());
                 assert forall|j: int| 0 <= j < had.len() implies is_union_row(
                     q.names,
                     columns_in(all),
                     all[i],
                     known,
                     false,
-                    tag_of(None, i),
+                    tag,
                     had[j],
                     #[trigger] each[i][j],
                 ) && fits_row(q, u, each[i][j]) by {
                     assert(fits_row(q, all[i], had[j]));
-                    assert(each[i][j] == as_kql_has(kept, had[j]));
-                    lemma_texts_fit(q, u, had[j]);
+                    assert(got[j] == with_tag(tag, had[j]));
+                    assert(each[i][j] == as_kql_has(kept, got[j]));
+                    if let Some((name, called)) = tag {
+                        lemma_with_in_order(had[j], name, Value::Str(called));
+                    }
+                    lemma_texts_fit(q, u, got[j]);
                     lemma_same_itself(each[i][j]);
-                    lemma_row_of(q.names, columns_in(all), all[i].columns, known, had[j]);
+                    lemma_row_of(q.names, columns_in(all), all[i].columns, known, had[j], tag);
                     assert(is_named_row(all[i].stored, had[j], had[j]));
                 }
             }
             assert forall|i: int| 0 <= i < each.len() implies all_fit(q, u, #[trigger] each[i]) by {
-                assert(are_union_rows(q.names, all, known, false, None, fates[i], each[i], i));
+                assert(are_union_rows(q.names, all, known, false, tags, fates[i], each[i], i));
             }
             lemma_each_fits(q, u, each);
-            assert(union_gives(q.names, all, known, false, None, fates, each, f));
-            lemma_in_turn(q, all, fates, each, f);
+            assert(union_gives(q.names, all, known, false, tags, fates, each, f));
+            lemma_in_turn(q, all, fates, each, f, tags);
         },
     }
 }
@@ -1433,30 +1461,41 @@ proof fn lemma_together(
     of: Seq<Table>,
     r: Table,
     named: Seq<(Text, formal::Json)>,
+    tags: Option<(Text, Seq<Text>)>,
 )
     requires
         unites(q, all),
+        tag_apart(all, tags),
         q.names == names_of_query(names),
         of.len() == all.len(),
         all_bare(of),
         is_together(names, of, r),
-        known(r.columns@) == union_columns(columns_in(all), false),
-        merges(columns_in(all), all.len(), 0, known(r.columns@)),
+        known(r.columns@) == known_in(all, tags),
+        merges(columns_in(all), all.len(), 0, union_columns(columns_in(all), false)),
         forall|i: int|
-            0 <= i < of.len() ==> gives((#[trigger] of[i]).plan.formal(), named, q, all[i]),
+            0 <= i < of.len() ==> gives_leg(
+                (#[trigger] of[i]).plan.formal(),
+                named,
+                q,
+                all[i],
+                tag_of(tags, i),
+            ),
+        tags is None ==> gives(of[0].plan.formal(), named, q, all[0]),
     ensures
-        gives(r.plan.formal(), named, q, unioned(q, all, false, None)),
+        gives(r.plan.formal(), named, q, unioned(q, all, false, tags)),
 {
-    let u = unioned(q, all, false, None);
+    let u = unioned(q, all, false, tags);
     let kept = texts_among(q.names, u.columns, u.columns.len());
-    assert forall|i: int| 0 <= i < of.len() implies gives(
+    assert forall|i: int| 0 <= i < of.len() implies gives_leg(
         #[trigger] plans_of(of)[i].formal(),
         named,
         q,
         all[i],
+        tag_of(tags, i),
     ) by {
         assert(plans_of(of)[i] == of[i].plan);
     }
+    lemma_tagged_is(q, all, tags);
     reveal(gives);
     let j = r.plan.formal();
     if of.len() == 1 {
@@ -1489,7 +1528,7 @@ proof fn lemma_together(
             at,
         ) by {
             if kept.len() == 0 {
-                lemma_parts_give(q, all, parts, inner, named, w, p, at);
+                lemma_parts_give(q, all, parts, inner, named, w, p, at, tags);
                 if let Ok(rows) = table(w, p, at) {
                     assert(set_in(kept, bare_rows(rows)) =~= bare_rows(rows)) by {
                         assert forall|i: int| 0 <= i < rows.len() implies as_kql_has(
@@ -1513,7 +1552,7 @@ proof fn lemma_together(
                     );
                 lemma_map_read(j, inner, set, p);
                 let input = *p->Map_input;
-                lemma_parts_give(q, all, parts, inner, named, w, input, at.part(0));
+                lemma_parts_give(q, all, parts, inner, named, w, input, at.part(0), tags);
                 lemma_kept_over(w, p, at, set, kept);
             }
         }
@@ -1530,19 +1569,28 @@ proof fn lemma_parts_give(
     w: World,
     p: means_as::Plan,
     at: Scope,
+    tags: Option<(Text, Seq<Text>)>,
 )
     requires
         unites(q, all),
+        tag_apart(all, tags),
+        merges(columns_in(all), all.len(), 0, union_columns(columns_in(all), false)),
         parts.len() == all.len(),
         forall|i: int|
-            0 <= i < parts.len() ==> gives(#[trigger] parts[i].formal(), named, q, all[i]),
+            0 <= i < parts.len() ==> gives_leg(
+                #[trigger] parts[i].formal(),
+                named,
+                q,
+                all[i],
+                tag_of(tags, i),
+            ),
         is_node(j, "union"@, seq![("inputs"@, each_plan(parts))]),
         says_plan(j, p),
         runs(q, w, named),
         bare(at),
     ensures
         ({
-            let u = unioned(q, all, false, None);
+            let u = unioned(q, all, false, tags);
             let kept = texts_among(q.names, u.columns, u.columns.len());
             match table(w, p, at) {
                 Err(stop) => (u.may)(Err(stop)),
@@ -1554,33 +1602,27 @@ proof fn lemma_parts_give(
             }
         }),
 {
-    let u = unioned(q, all, false, None);
+    let u = unioned(q, all, false, tags);
     let kept = texts_among(q.names, u.columns, u.columns.len());
     lemma_union_read(j, parts, p);
     let inputs = p->Union_inputs;
-    assert forall|i: int| 0 <= i < inputs.len() implies gives_so(
+    assert forall|i: int| 0 <= i < inputs.len() implies leg_gives(
         q,
         all[i],
+        tag_of(tags, i),
         w,
         #[trigger] inputs[i],
         input_at(at, i as nat),
     ) by {
         assert(says_plan(parts[i].formal(), inputs[i]));
-        super::staged::lemma_gives(
-            parts[i].formal(),
-            named,
-            q,
-            all[i],
-            w,
-            inputs[i],
-            input_at(at, i as nat),
-        );
+        reveal(gives_leg);
     }
     let f = match table(w, p, at) {
         Err(stop) => Err::<Seq<Record>, Stop>(stop),
         Ok(rows) => Ok(set_in(kept, bare_rows(rows))),
     };
-    lemma_together_here(q, all, w, p, at, f);
+    lemma_tagged_is(q, all, tags);
+    lemma_together_here(q, all, w, p, at, f, tags);
 }
 
 // ------------------------------------------------------------------ the walk
@@ -1593,7 +1635,7 @@ pub(in crate::kql) proof fn lemma_no_union(
     of: Union,
 )
     requires
-        of.inner || of.tag is Some,
+        of.inner || (of.tag matches Some(tag) && tag@.len() == 0),
     ensures
         walks_union(k, input, after, r, of),
 {
@@ -1629,8 +1671,17 @@ pub(in crate::kql) proof fn lemma_union_past(
     }
 }
 
+/// Whether the column of `withsource` is one that none of several tables has.
+pub(in crate::kql) open spec fn is_one_more(of: Seq<Table>, tag: Option<String>) -> bool {
+    match tag {
+        Some(name) => of.len() > 1 && in_none(columns_seen(of), name@),
+        None => true,
+    }
+}
+
 /// Whether the columns of some tables tell that their `union` is not covered.
-pub(in crate::kql) open spec fn is_split(of: Seq<Table>) -> bool {
+pub(in crate::kql) open spec fn is_split(of: Seq<Table>, tag: Option<String>) -> bool {
+    ||| !is_one_more(of, tag)
     ||| exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).split@.len() > 0
     ||| exists|name: Text| #[trigger] clashes(columns_seen(of), name)
 }
@@ -1670,7 +1721,7 @@ pub(in crate::kql) proof fn lemma_union_split(
 )
     requires
         gathers(k, input, mid, tables, of.legs@, of.legs@.len()),
-        is_split(tables),
+        is_split(tables, of.tag),
         after.s == mid.s,
         after.work >= mid.work,
     ensures
@@ -1691,12 +1742,34 @@ pub(in crate::kql) proof fn lemma_union_split(
     }
 }
 
+/// Tables with their names are as bare, and as open, as they were.
+proof fn lemma_put_bare(of: Seq<Table>, put: Seq<Table>, tags: Option<(Text, Seq<Text>)>)
+    requires
+        all_bare(of),
+        all_tagged(of, put, tags),
+    ensures
+        all_bare(put),
+        (exists|i: int| 0 <= i < put.len() && (#[trigger] put[i]).open) == exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).open,
+{
+    assert forall|i: int| 0 <= i < put.len() implies (#[trigger] put[i]).copies.keeps_none()
+        && put[i].order@.len() == 0 && put[i].open == of[i].open by {
+        assert(of[i].copies.keeps_none());
+    }
+    if exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).open {
+        let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).open;
+        assert(put[i].open);
+    }
+}
+
 /// The tables together are the `union`.
 pub(in crate::kql) proof fn lemma_united(
     k: Kql,
     input: Option<Table>,
     mid: Kql,
     tables: Seq<Table>,
+    put: Seq<Table>,
+    columns: Seq<(Text, Type)>,
     after: Kql,
     r: Table,
     of: Union,
@@ -1705,8 +1778,18 @@ pub(in crate::kql) proof fn lemma_united(
         gathers(k, input, mid, tables, of.legs@, of.legs@.len()),
         after == (Kql { work: after.work, ..mid }),
         after.work >= mid.work,
-        merges(columns_seen(tables), tables.len(), 0, known(r.columns@)),
-        is_together(after.names, tables, r),
+        merges(columns_seen(tables), tables.len(), 0, columns),
+        is_one_more(tables, of.tag),
+        known(r.columns@) == match of.tag {
+            Some(name) => seq![(name@, Type::Str)] + columns,
+            None => columns,
+        },
+        (of.tag is Some ==> names_legs(of.legs@)) ==> all_tagged(
+            tables,
+            put,
+            tags_of(input is Some, of),
+        ),
+        is_together(after.names, put, r),
     ensures
         walks_union(k, input, after, r, of),
 {
@@ -1723,19 +1806,45 @@ pub(in crate::kql) proof fn lemma_united(
         assert(has_gathered(k, input, mid, tables, of.legs@, of.legs@.len(), q, first));
         if after.work < super::MOST_WORK {
             lemma_columns_seen(mid, tables, q, all);
-            lemma_merged(columns_in(all), known(r.columns@));
+            lemma_merged(columns_in(all), columns);
+            let tags = tags_of(first is Some, of);
+            if let Some((name, _)) = tags {
+                lemma_tag_free(columns_in(all), columns, name);
+                lemma_tag_first(columns, name);
+            }
+            lemma_tagged_is(q, all, tags);
+            lemma_put_bare(tables, put, tags);
             lemma_knows_on(mid, after, q);
             assert(at_work(after, r, q, united(q, first, of)));
             if begins_well(k, input, q, first) {
-                assert forall|i: int| 0 <= i < tables.len() implies gives(
-                    (#[trigger] tables[i]).plan.formal(),
+                assert forall|i: int| 0 <= i < put.len() implies gives_leg(
+                    (#[trigger] put[i]).plan.formal(),
                     after.s.named(),
                     q,
                     all[i],
+                    tag_of(tags, i),
                 ) by {
                     assert(stands(mid, tables[i], q, all[i]));
+                    assert(at_work(mid, tables[i], q, all[i]));
+                    match tags {
+                        Some((name, names)) => {
+                            lemma_leg_tagged(
+                                put[i].plan.formal(),
+                                tables[i].plan.formal(),
+                                after.s.named(),
+                                q,
+                                all[i],
+                                name,
+                                names[i],
+                            );
+                        },
+                        None => {
+                            lemma_leg_plain(put[i].plan.formal(), after.s.named(), q, all[i]);
+                        },
+                    }
                 }
-                lemma_together(q, after.names, all, tables, r, after.s.named());
+                assert(stands(mid, tables[0], q, all[0]));
+                lemma_together(q, after.names, all, put, r, after.s.named(), tags);
             }
         }
     }
@@ -1856,12 +1965,17 @@ proof fn lemma_shape_source_legs(q: Asked, s: Source, n: nat)
 }
 
 /// Tables of the same columns have a `union` of the same columns.
-proof fn lemma_union_alike(q: Asked, a: Seq<Tabled>, b: Seq<Tabled>)
+proof fn lemma_union_alike(
+    q: Asked,
+    a: Seq<Tabled>,
+    b: Seq<Tabled>,
+    tags: Option<(Text, Seq<Text>)>,
+)
     requires
         a.len() == b.len(),
         forall|i: int| 0 <= i < a.len() ==> same_columns(#[trigger] a[i], b[i]),
     ensures
-        same_columns(unioned(q, a, false, None), unioned(q, b, false, None)),
+        same_columns(unioned(q, a, false, tags), unioned(q, b, false, tags)),
 {
     assert forall|i: int| 0 <= i < a.len() implies columns_in(a)[i] == columns_in(b)[i] && a[i].open
         == b[i].open by {
@@ -1922,7 +2036,7 @@ pub(in crate::kql) proof fn lemma_union_step(q: Asked, was: Tabled, before: Tabl
         ),
 {
     if let Does::Union(u) = s.is {
-        let (o, n) = (outside(q), u.legs@.len());
+        let (o, n, tags) = (outside(q), u.legs@.len(), tags_of(true, u));
         assert(outside(o) == o);
         lemma_all_given(o, Some(before), u);
         lemma_legs(q, before, s, n);
@@ -1939,12 +2053,12 @@ pub(in crate::kql) proof fn lemma_union_step(q: Asked, was: Tabled, before: Tabl
                 assert(u.legs@[i - 1] == u.legs@[i - 1]);
             }
         }
-        lemma_union_alike(q, shapes, all);
-        lemma_union_alike(q, others, all);
-        assert(step(q, before, s) == unioned(q, all, false, None));
-        assert(shape_step(q, before, s) == unioned(q, shapes, false, None));
-        assert(shape_step(q, was, s) == unioned(q, others, false, None));
-        assert(unioned(q, all, false, None) == unioned(o, all, false, None));
+        lemma_union_alike(q, shapes, all, tags);
+        lemma_union_alike(q, others, all, tags);
+        assert(step(q, before, s) == unioned(q, all, false, tags));
+        assert(shape_step(q, before, s) == unioned(q, shapes, false, tags));
+        assert(shape_step(q, was, s) == unioned(q, others, false, tags));
+        assert(unioned(q, all, false, tags) == unioned(o, all, false, tags));
     }
 }
 
@@ -1962,7 +2076,7 @@ pub(in crate::kql) proof fn lemma_union_begins(q: Asked, s: Source)
         s.is matches Primary::Union(u) && source(q, s) == united(q, None, u),
 {
     if let Primary::Union(u) = s.is {
-        let n = u.legs@.len();
+        let (n, tags) = (u.legs@.len(), tags_of(false, u));
         lemma_all_given(q, None, u);
         lemma_source_legs(q, s, n);
         lemma_shape_source_legs(q, s, n);
@@ -1975,7 +2089,7 @@ pub(in crate::kql) proof fn lemma_union_begins(q: Asked, s: Source)
         ) by {
             assert(u.legs@[i] == u.legs@[i]);
         }
-        lemma_union_alike(q, shapes, all);
+        lemma_union_alike(q, shapes, all, tags);
     }
 }
 
@@ -2055,11 +2169,16 @@ pub(in crate::kql) proof fn lemma_union_source(k: Kql, after: Kql, r: Table, of:
     }
 }
 
-/// Two tables of the workspace are covered together where no name of a column has two types.
+/// Two tables of the workspace are covered together where no name of a column has two types,
+/// also with a column of their names.
 proof fn check_two_tables_are_covered(q: Asked, t: Tabled, s: Stage, name: Text, all: Seq<Tabled>)
     requires
-        s.is matches Does::Union(u) && !u.inner && u.tag is None && u.legs@.len() == 1 && (
-        u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name),
+        s.is matches Does::Union(u) && !u.inner && u.legs@.len() == 1 && (u.tag matches Some(tag)
+            ==> u.legs@[0].called is Some && tag@.len() > 0 && doubled(tag@) == tag@ && in_none(
+            columns_in(all),
+            tag@,
+        )) && (u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@
+            == name),
         covers_workspace(outside(q), name),
         t.given == q.given,
         t.stored == Map::<Text, Text>::empty(),

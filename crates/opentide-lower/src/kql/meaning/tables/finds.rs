@@ -46,7 +46,12 @@ verus! {
 pub(in crate::kql) open spec fn tag_first(columns: Seq<(Text, Type)>, tag: Text) -> Seq<
     (Text, Type),
 > {
-    seq![(tag, Type::Str)] + columns.filter(|c: (Text, Type)| c.0 != tag)
+    seq![(tag, Type::Str)] + columns.filter(not_called(tag))
+}
+
+/// Whether a column has another name.
+pub(in crate::kql) open spec fn not_called(name: Text) -> spec_fn((Text, Type)) -> bool {
+    |c: (Text, Type)| c.0 != name
 }
 
 /// The table of the workspace that a name stands for: its own, or that of a

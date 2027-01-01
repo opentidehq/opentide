@@ -568,7 +568,11 @@ proof fn lemma_items_at(
 }
 
 /// A `map` that names no column to keep or to drop leaves the row as it is.
-proof fn lemma_stays(row: Record, keep: Option<means_as::Naming>, drop: means_as::Naming)
+pub(in crate::kql) proof fn lemma_stays(
+    row: Record,
+    keep: Option<means_as::Naming>,
+    drop: means_as::Naming,
+)
     requires
         keep is None,
         drop.names.len() == 0,

@@ -1,7 +1,7 @@
 //! `union`: its legs, and the columns that have several types among them.
 //!
-//! A `union` whose tables give no name two types, without `kind=inner` and `withsource`, is
-//! proved to give the rows of each ([`crate::kql::united`]). The rest is not yet.
+//! A `union` whose tables give no name two types, without `kind=inner`, is proved to give the
+//! rows of each ([`crate::kql::united`]), with the names of `withsource`. The rest is not yet.
 //!
 //! Verus: pending #5243
 
@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use vstd::prelude::*;
 
+use super::beside::with_number;
 use super::columns::list_of;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -16,15 +17,19 @@ use crate::form::{Plan, Term};
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::joined::clashes;
-use crate::kql::tree::Union;
+use crate::kql::meaning::tables::joined::{clashes, leg_name, leg_names};
+#[cfg(verus_keep_ghost)]
+use crate::kql::tagged::{all_tagged, is_map, is_tagged, lemma_tag_free, names_legs, tags_of};
+use crate::kql::tree::{Leg, Union};
+#[cfg(verus_keep_ghost)]
+use crate::kql::tree::{Primary, Stands};
 use crate::kql::types::{Columns, Table, Type};
 #[cfg(verus_keep_ghost)]
 use crate::kql::united::{
-    all_bare, columns_seen, gathers, is_split, is_together, lemma_gathers_none, lemma_gathers_one,
-    lemma_merges_clash, lemma_merges_new, lemma_merges_next, lemma_merges_none, lemma_merges_same,
-    lemma_no_union, lemma_union_past, lemma_union_split, lemma_united, merges, plans_of,
-    puts_texts, walks_union,
+    all_bare, columns_seen, gathers, is_one_more, is_split, is_together, lemma_gathers_none,
+    lemma_gathers_one, lemma_merges_clash, lemma_merges_new, lemma_merges_next, lemma_merges_none,
+    lemma_merges_same, lemma_no_union, lemma_union_past, lemma_union_split, lemma_united, merges,
+    plans_of, puts_texts, walks_union,
 };
 use crate::kql::{Kql, MOST_WORK, looked_up};
 #[cfg(verus_keep_ghost)]
@@ -215,6 +220,8 @@ impl Kql<'_> {
             invariant
                 i <= of.legs@.len(),
                 given == input,
+                first == (given is Some),
+                tables@.len() == i + if first { 1int } else { 0 },
                 gathers(*old(self), given, *self, tables@, of.legs@, i as nat),
             decreases of.legs@.len() - i,
         ))]
@@ -240,12 +247,12 @@ impl Kql<'_> {
             i += 1;
         }
         proof_decl! { let ghost (mid, all) = (*self, tables@); }
-        if of.inner || of.tag.is_some() {
+        if of.inner {
             let r = self.mixed_union(of, tables, first);
             proof! { lemma_no_union(*old(self), given, *self, r, *of); }
             return r;
         }
-        let Some(columns) = self.beside(&tables) else {
+        let Some(columns) = self.beside(&tables, of) else {
             let r = self.mixed_union(of, tables, first);
             proof! { lemma_union_split(*old(self), given, mid, all, *self, r, *of); }
             return r;
@@ -257,13 +264,20 @@ impl Kql<'_> {
             }
             return r;
         }
+        proof_decl! { let ghost apart = known(columns@); }
+        let (tables, columns) = match &of.tag {
+            Some(tag) => named_by_table(of, tag, tables, columns, first),
+            None => (tables, columns),
+        };
+        proof_decl! { let ghost put = tables@; }
         let r = self.together(tables, columns);
-        proof! { lemma_united(*old(self), given, mid, all, *self, r, *of); }
+        proof! { lemma_united(*old(self), given, mid, all, put, apart, *self, r, *of); }
         r
     }
 
     /// The columns of some tables beside each other, each name once. None where a name has two
-    /// types, or a table has names of before a `union`.
+    /// types, a table has names of before a `union`, or the column of `withsource` is not one
+    /// more.
     #[verus_spec(r =>
         ensures
             *final(self) == (Kql { work: final(self).work, ..*old(self) }),
@@ -274,11 +288,11 @@ impl Kql<'_> {
                     tables@.len(),
                     0,
                     known(columns@),
-                ),
-                None => is_split(tables@),
+                ) && is_one_more(tables@, of.tag),
+                None => is_split(tables@, of.tag),
             },
     )]
-    fn beside(&mut self, tables: &[Table]) -> Option<Columns> {
+    fn beside(&mut self, tables: &[Table], of: &Union) -> Option<Columns> {
         let before = self.work;
         let mut all: Columns = Vec::new();
         proof! {
@@ -306,6 +320,17 @@ impl Kql<'_> {
                 return None;
             }
             i += 1;
+        }
+        let apart = match &of.tag {
+            Some(tag) => {
+                proof! { lemma_tag_free(columns_seen(tables@), known(all@), tag@); }
+                tables.len() > 1 && place_of(&all, tag).is_none()
+            }
+            None => true,
+        };
+        if !apart {
+            self.work = before;
+            return None;
         }
         Some(all)
     }
@@ -387,21 +412,105 @@ impl Kql<'_> {
 }
 
 /// Whether `withsource` names a column "".
-// unproved(pending #5243): `withsource` is not covered yet
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r ==> of.tag is Some,
+        r ==> (of.tag matches Some(tag) && tag@.len() == 0),
 )]
 fn names_nothing(of: &Union) -> bool {
-    of.tag.as_deref() == Some("")
+    proof! { reveal_strlit(""); }
+    match &of.tag {
+        Some(tag) => tag.as_str() == "",
+        None => false,
+    }
+}
+
+/// The tables of a `union`, the first of them the one before it where `first`, each row with
+/// the name of its table in one column more. That column is the first.
+#[verus_spec(r =>
+    requires
+        of.tag matches Some(named) && named@ == tag@,
+        tables@.len() == of.legs@.len() + if first { 1int } else { 0 },
+    ensures
+        known(r.1@) == seq![(tag@, Type::Str)] + known(columns@),
+        names_legs(of.legs@) ==> all_tagged(tables@, r.0@, tags_of(first, *of)),
+)]
+fn named_by_table(
+    of: &Union,
+    tag: &str,
+    tables: Vec<Table>,
+    mut columns: Columns,
+    first: bool,
+) -> (Vec<Table>, Columns) {
+    proof_decl! {
+        let ghost (from, was) = (tables@, columns@);
+        let ghost names = leg_names(*of, if first { Some("union_arg0"@) } else { None });
+    }
+    let mut named: Vec<Table> = Vec::with_capacity(tables.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == from,
+            from.len() == of.legs@.len() + if first { 1int } else { 0 },
+            names == leg_names(*of, if first { Some("union_arg0"@) } else { None }),
+            named@.len() == iter.index(),
+            names_legs(of.legs@) ==> forall|i: int|
+                0 <= i < named@.len() ==> is_tagged(from[i], #[trigger] named@[i], tag@, names[i]),
+    ))]
+    for table in tables {
+        let name = called(&of.legs, named.len(), first);
+        proof_decl! { let ghost one = table; }
+        let table = Kql::unordered(table);
+        proof_decl! { let ghost input = table.plan.formal(); }
+        let set = vec![(tag.to_owned(), Term::text(&name))];
+        proof_decl! { let ghost pairs = set@; }
+        let plan = table.plan.map(set);
+        proof! {
+            assert(is_map(plan.formal(), input, pairs));
+        }
+        let table = Table { plan, ..table };
+        proof! {
+            let i = named@.len() as int;
+            assert(from[i] == one);
+            if names_legs(of.legs@) {
+                assert(is_tagged(one, table, tag@, names[i]));
+            }
+        }
+        named.push(table);
+    }
+    columns.insert(0, (tag.to_owned(), Type::Str));
+    proof! {
+        assert(known(columns@) =~= seq![(tag@, Type::Str)] + known(was));
+    }
+    (named, columns)
+}
+
+/// What the column of `withsource` says of a table of the `union`: its name, or its number.
+#[verus_spec(r =>
+    requires
+        i < legs@.len() + if first { 1int } else { 0 },
+    ensures
+        first && i == 0 ==> r@ == "union_arg0"@,
+        !(first && i == 0) ==> ({
+            let k = if first { i - 1 } else { i as int };
+            (legs@[k].called is None ==> !(legs@[k].of.is matches Primary::Named(n) && n.stands is Nothing))
+                ==> r@ == leg_name(legs@[k], i as nat)
+        }),
+)]
+fn called(legs: &[Leg], i: usize, first: bool) -> String {
+    if first && i == 0 {
+        return "union_arg0".to_owned();
+    }
+    let leg = if first { &legs[i - 1] } else { &legs[i] };
+    match &leg.called {
+        Some(name) => name.clone(),
+        None => with_number("union_arg", i as u128),
+    }
 }
 
 /// The rows of the tables, the first of them the one before the `union` where `first`, with
 /// how much was looked up. A name of two types is two columns, whose names the query then
 /// writes where it wrote that one; `kind=inner` keeps the columns that every table has;
 /// `withsource` names the table of each row.
-// unproved(pending #5243): names of two types, `kind=inner` and `withsource`
+// unproved(pending #5243): names of two types and `kind=inner`
 #[verus_verify(external_body)]
 fn mixed(
     of: &Union,

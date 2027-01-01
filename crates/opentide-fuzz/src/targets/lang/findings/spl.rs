@@ -36,7 +36,7 @@
 
 use opentide_analysis::HighlightToken;
 use opentide_core::datasets::{DeclaredDatasets, scope_thread};
-use opentide_core::{Diagnostic, LineIndex, codes};
+use opentide_core::{Diagnostic, LanguageId, LineIndex, codes};
 use opentide_parse::rowan::NodeOrToken;
 use opentide_spl::{SyntaxKind, SyntaxNode};
 
@@ -262,7 +262,15 @@ fn description(hover: &str) -> Option<&str> {
 /// `signature`: at the first command after a `|`, its signature help's documentation
 /// carries the description its hover gives.
 fn signature_fault(text: &str) -> Option<String> {
-    let at = text.find("| ")? + 2;
+    // The first `| ` the lexer reads as a pipe: one in a string, a comment or an escaped
+    // word starts no command, so help there is the outer command's or call's (#5978).
+    let lexemes = super::super::lexeme_spans(LanguageId::Spl, text)?;
+    let (at, _) = text.match_indices("| ").find(|(pipe, _)| {
+        lexemes
+            .iter()
+            .any(|l| l.start == *pipe && l.end == pipe + 1)
+    })?;
+    let at = at + 2;
     let rest = text.get(at..)?;
     let word = rest.split(BLANKS).next()?;
     if word.is_empty() || !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -733,6 +741,19 @@ mod tests {
             assert!(files.contains(&bytes), "no seed file holds `{text}`");
             let (diagnostics, tokens) = analysis(text);
             exercise(text, &diagnostics, &tokens);
+        }
+    }
+
+    /// #5978: a `|` inside a string or a comment starts no command, so the help there is
+    /// not for the word after it. The next pipe the lexer reads is held all the same.
+    #[test]
+    fn signature_help_is_held_only_after_a_pipe() {
+        for text in [
+            "tTime max(\"| tstats \"",
+            "eval x=\"| tstats \"",
+            "eval x=1 ``` | tstats ```",
+        ] {
+            assert_eq!(signature_fault(text), None, "{text}");
         }
     }
 
