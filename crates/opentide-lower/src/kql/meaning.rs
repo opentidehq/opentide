@@ -52,7 +52,11 @@
 //! - a null may not be `in` a table's `dynamic(null)`, where Kusto gives null
 //!   (`texts::equals_member`);
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
-//!   (`calls::parsed`);
+//!   (`calls::parsed`); a text in JSON that names a key twice, or holds a number past the
+//!   greatest double, stays a text (`calls::parsed`), where KQL reads it;
+//! - a pattern's `\w`, `\d`, `\s` and `\b` are RE2's, of ASCII, where KQL's are Unicode's
+//!   (`texts::matches_regex`, `calls::extracted`, `calls::replaced_pattern`, `calls::trimmed`,
+//!   #5980);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
 //!   `arithmetic` rows of the profile say: null is allowed where the sum of
 //!   some run of consecutive terms of a sum of whole numbers leaves 64 bits,
@@ -68,7 +72,7 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::tree::{
-    Argument, Body, Call, Expr, Function, Name, Of, Says, Set, Sign, Stands, Tabular,
+    Argument, Body, Call, Expr, Function, Name, Of, Primary, Says, Set, Sign, Stands, Tabular,
 };
 #[cfg(verus_keep_ghost)]
 use super::types::Type;
@@ -1122,7 +1126,36 @@ pub(super) open spec fn members(q: Asked, e: Expr) -> texts::Members
             } else {
                 texts::listed_members(member_values(q, e), member_kinds(q, e))
             },
-            Set::Table(t) => texts::column_members(tables::tabled(outside(q), *t)),
+            // `in (l)` reads as a table; of a `let` of a value that the query settles it is a
+            // list of that one value.
+            Set::Table(t) => {
+                let rows = texts::column_members(tables::tabled(outside(q), *t));
+                if t.stages@.len() != 0 {
+                    rows
+                } else {
+                    match (*t.source).is {
+                        Primary::Named(n) => if found(q.columns, n.text@) is Some {
+                            rows
+                        } else {
+                            match n.stands {
+                                Stands::Let(l) => match l.of {
+                                    Of::Value(v) => if constant(outside(q), v) is Some {
+                                        texts::listed_members(
+                                            seq![value(outside(q), v)],
+                                            seq![(type_of(outside(q), v), true)],
+                                        )
+                                    } else {
+                                        rows
+                                    },
+                                    _ => rows,
+                                },
+                                _ => rows,
+                            }
+                        },
+                        _ => rows,
+                    }
+                }
+            },
         },
         _ => |m: Fate<Seq<texts::Member>>| true,
     }

@@ -81,6 +81,12 @@ pub(in crate::kql) open spec fn constant_int(of: Term) -> Option<int> {
     }
 }
 
+/// Whether a term of a whole number that can be read is one that the code reads as one: a
+/// number that 64 bits hold may be written as a longer one, which the code leaves.
+pub(in crate::kql) open spec fn is_counted(of: Term) -> bool {
+    constant_in(of) matches Some(Value::Int(n)) ==> constant_int(of) == Some(n)
+}
+
 /// The keys of a constant.
 spec fn keys_of() -> Seq<Text> {
     seq!["const"@, "type"@, "from"@]
