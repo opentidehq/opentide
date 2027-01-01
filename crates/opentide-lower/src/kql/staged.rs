@@ -25,6 +25,7 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::captured::{covers_parse, walks_parse};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
@@ -650,6 +651,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Sort(_) => !order_is_read(q.names) && can_sort(q, t, of),
         Does::Take(word, n) => covers_take(t, word@, n),
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
+        Does::Parse(p) => covers_parse(q, t, p),
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
         Does::As(_, number) => number is None,
         _ => false,
@@ -873,12 +875,13 @@ pub(in crate::kql) proof fn lemma_walked(
     reveal(walks_stage_by);
 }
 
-/// `extend` and `project` as stages.
+/// `extend`, `project` and `parse` as stages.
 pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, to: Table, of: Stage)
     requires
         match of.is {
             Does::Extend(items) => walks_extend(k, from, after, to, items@),
             Does::Project(items) => walks_project(k, from, after, to, items@),
+            Does::Parse(p) => walks_parse(k, from, after, to, p),
             _ => false,
         },
     ensures
@@ -910,6 +913,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         | Does::Reorder
         | Does::Render
         | Does::Count(_)
+        | Does::Parse(_)
         | Does::Take(..) => false,
         _ => true,
     }

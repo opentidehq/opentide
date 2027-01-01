@@ -23,6 +23,8 @@ mod aggregate;
 mod arithmetic;
 mod calling;
 mod calls;
+#[cfg(verus_keep_ghost)]
+mod captured;
 mod choosing;
 #[cfg(verus_keep_ghost)]
 mod chosen_values;
@@ -49,6 +51,8 @@ mod kinds;
 #[cfg(verus_keep_ghost)]
 mod listed;
 mod literal;
+#[cfg(verus_keep_ghost)]
+mod matched;
 #[cfg(verus_keep_ghost)]
 pub(super) mod meaning;
 #[cfg(verus_keep_ghost)]
