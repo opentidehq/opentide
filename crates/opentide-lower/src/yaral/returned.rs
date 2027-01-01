@@ -144,7 +144,7 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 /// Not all of it is of the source: it asks `ordinary::lines_ready` (in `ruled::inputs_stored`),
 /// which is of what the lowering reads of the lines. `ordinary::lemma_lines_ready` proves that for
 /// lines that compare a plain field with a literal (no `nocase`, no key), and `or` and `not` of
-/// such about one field; for the other kinds of line it is assumed.
+/// such; for the other kinds of line it is assumed.
 pub(super) open spec fn source_feeds<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     end: Lowering<'a, 's>,
