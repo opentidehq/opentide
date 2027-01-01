@@ -1095,7 +1095,7 @@ proof fn lemma_aggregate_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, 
 }
 
 /// What a module's aggregate gives of a group is what KQL's may give of it.
-pub(super) proof fn lemma_said_of(
+pub(in crate::kql) proof fn lemma_said_of(
     q: Asked,
     t: Tabled,
     it: Item,

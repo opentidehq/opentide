@@ -780,6 +780,7 @@ pub(in crate::spl) proof fn lemma_outermost(
     ensures
         outer(present(items), false, greatest, v),
         v is Missing || present(items).contains(v),
+        present(items).len() > 0 ==> present(items).contains(v),
 {
     hide(amount);
     let held = present(items);
