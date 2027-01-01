@@ -135,7 +135,7 @@ use super::whole::{
     Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, reads_time, says_values,
 };
 use super::windowed::any_row;
-use super::zero::{zero_name, zeros_listed};
+use super::zero::zero_name;
 use super::zeroed::{
     lemma_zeros_right, values_plain, values_typed, zero_hold, zeros_plain, zeros_typed,
 };
@@ -759,10 +759,7 @@ proof fn lemma_zeros_told(
             vars_of(join.links),
             feds_made(lines, ctx, join, given),
         ),
-        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx) && zeros_listed(
-            made.last,
-            ctx.query,
-        ),
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx),
     ensures
         zeros_right(
             lines,
@@ -826,10 +823,7 @@ proof fn lemma_lone_joined(
         join.links.len() == 1,
         lines_fed(f, ctx, keep, lines, join),
         plain_query(ctx),
-        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx) && zeros_listed(
-            made.last,
-            ctx.query,
-        ),
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx),
     ensures
         lone_lines(
             lines,
@@ -887,10 +881,7 @@ proof fn lemma_joins_fed(
         is_fed_joined(f, ctx, w, asked, window, lines, join),
         1 < join.links.len(),
         plain_query(ctx),
-        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx) && zeros_listed(
-            made.last,
-            ctx.query,
-        ),
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx),
     ensures
         joins_right(
             lines,
@@ -1022,12 +1013,7 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& asked.seconds matches Some(n) && n > 0
     &&& timed_unsplit(made.first)
     &&& is_new(before)
-    &&& !says_values(
-        of.l,
-        ctx.query,
-    )
-    // Left out: an entity's type in `match` (opentide#6023).
-    &&& zeros_listed(made.last, ctx.query)
+    &&& !says_values(of.l, ctx.query)
     // The world.
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
@@ -1061,7 +1047,6 @@ proof fn lemma_asked_lines<'a, 's, 'p>(
         zeros_typed(ctx),
         values_plain(ctx),
         values_typed(ctx),
-        zeros_listed(made.last, ctx.query),
         spans_of(ctx, asked).len() > 0,
         w.env == ctx.base.env,
         !(asked.kind is After) && !(asked.kind is Before),
@@ -1625,7 +1610,6 @@ proof fn lemma_asked_grouped<'a, 's, 'p>(
     hide(zeros_typed);
     hide(values_plain);
     hide(values_typed);
-    hide(zeros_listed);
     let window = made.window->0;
     if join.links.len() > 1 {
         lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);

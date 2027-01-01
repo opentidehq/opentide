@@ -82,7 +82,6 @@ use super::stood::{plain_lines, plain_query};
 use super::tail::After;
 use super::tied::lemma_query_made;
 use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
-use super::zero::zeros_listed;
 use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use super::{Ctx, Lowering};
 use crate::made::says_plan;
@@ -121,12 +120,11 @@ pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
 }
 
 /// What is asked of the lowering that `assemble` leaves, where the code is not proved: its inputs
-/// have a time and none is a stage's rows, no thing of `match` is one for which the joined rows are
-/// tested, and none has an entity's type (opentide#6023).
+/// have a time and none is a stage's rows, and no thing of `match` is one for which the joined rows
+/// are tested.
 pub(super) open spec fn leaves_right(end: Lowering, query: Query) -> bool {
     &&& timed_unsplit(end)
     &&& !says_values(end, query)
-    &&& zeros_listed(end, query)
 }
 
 /// Whether one lowering reads the columns of a row as another, but for what its inputs and the
@@ -248,7 +246,6 @@ proof fn lemma_left<'a, 's, 'p>(
         are_lines(made.first, ctx.query.outcome@, true),
         timed_unsplit(made.first),
         !says_values(of.l, ctx.query),
-        zeros_listed(made.last, ctx.query),
         reads_as(made.last, end),
         names_read(end, ctx.query),
 {

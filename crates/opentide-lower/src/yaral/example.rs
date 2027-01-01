@@ -38,7 +38,6 @@ use super::ruled::{is_asked, is_fed_so};
 use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, starts_plainly};
 use super::stood::{keeps_case, line_at, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
-use super::zero::zeros_listed;
 use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use crate::told::second;
 use opentide_semantics::env::Scope;
@@ -176,9 +175,8 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& !made.first.outcomes.has(ip)
     &&& has_function(made.first, "count"@)
     &&& timed_unsplit(made.first)
-    &&& !says_values(of.l, ctx.query)
-    &&& zeros_listed(
-        made.last,
+    &&& !says_values(
+        of.l,
         ctx.query,
     )
     // What is asked of the filters of the zero values of `match`, of the query and of the events.

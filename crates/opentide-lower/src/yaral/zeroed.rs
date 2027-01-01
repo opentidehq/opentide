@@ -61,7 +61,7 @@ use super::variables::{all_fields, from_side, read_below, zeros_known};
 use super::windowed::any_row;
 use super::zero::{
     is_typed, lemma_agree_zero, lemma_filter_names, lemma_put_zero_true, lemma_zero_is_named,
-    lemma_zero_named, zero_name, zeros_listed,
+    lemma_zero_named, zero_name,
 };
 use crate::form::{Predicate, Value as _};
 use crate::told::{alike, gives, true_when};
@@ -593,10 +593,108 @@ proof fn lemma_zero_column(
     assert(defines(ctx.query, cols_of(m, i)[g], y));
 }
 
+/// The zero value that the lowering keeps of a placeholder is that of the type of its line.
+#[verifier::spinoff_prover]
+proof fn lemma_zero_of(
+    m: Made,
+    ctx: Ctx,
+    i: int,
+    v: Text,
+    b: Bound,
+    q: super::meaning::asked::Asked,
+    world: opentide_semantics::meaning::World,
+    s: Scope,
+    y: Text,
+    c: int,
+    p: Map<Text, Bound>,
+    of: Typing,
+    found: super::Placeholder,
+    zero: super::fields::Zero,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        zeros_plain(ctx),
+        zeros_typed(ctx),
+        0 <= i < m.was.inputs@.len(),
+        in_match(ctx.query, y),
+        defines(ctx.query, c, y),
+        p == only(v, b),
+        is_choice(ctx, p),
+        typed_line(ctx, p, c, y),
+        of == type_by(ctx, p, c),
+        p.contains_key(path_of(ctx.query, c).of@),
+        q == own_ask(ctx, v, b, cols_of(m, i), cols_of(m, i).len() as int),
+        fits(m.l, super::Ctx::Below(i as usize), q, world, s),
+        m.mid.placeholders.at(y) == Some(found),
+        found.zero == Some(zero),
+    ensures
+        zero_is(zero, of),
+{
+    // The zero value is that of the type of a line, which is this one.
+    super::named::lemma_at_there(m.mid.placeholders, y);
+    let all = m.mid.placeholders.entries();
+    let n = choose|n: int| 0 <= n < all.len() && (#[trigger] all[n]).1 == found && all[n].0@ == y;
+    lemma_sides_fields(m.was, ctx.query, m.lines, m.at, m.used, m.sides);
+    assert(zeros_known(m.mid, m.sides));
+    assert(from_side(m.mid, m.sides, y, zero));
+    let j = choose|j: int|
+        0 <= j < m.sides.len() && (#[trigger] m.sides[j]).name@ == y && (
+        m.sides[j].other.is matches Kind::Field(path) && super::variables::zero_typed(
+            m.mid,
+            path,
+            zero,
+        ));
+    let side = m.sides[j];
+    assert(side_right(m.was, m.lines, side));
+    let e = m.at[side.condition as int];
+    assert(is_line(ctx.query, e) && line_at(ctx.query, e) == *m.lines[side.condition as int]);
+    lemma_side_defines(ctx.query, e, side.name@, *side.other);
+    assert(defines(ctx.query, e, y));
+    let path = path_of(ctx.query, e);
+    lemma_defined(line_at(ctx.query, e));
+    assert(side.other.is == Kind::Field(path)) by {
+        lemma_side_field(line_at(ctx.query, e), side.name@, *side.other);
+    }
+    let p2 = only(path.of@, b);
+    assert(typed_line(ctx, p2, e, y));
+    assert(plain_path(path));
+    lemma_type_free(ctx, p, p2, path);
+    assert(type_by(ctx, p2, e) == of);
+    assert(type_by(ctx, p, e) == of);
+    assert(path_type(q, path) == type_by(ctx, p, e));
+    assert(super::fits::input_of(m.was, path.of@) is Some);
+    super::boxes::lemma_grows_on(m.mid, m.is, m.l);
+    assert(m.mid.inputs == m.was.inputs);
+    assert forall|h: int| 0 <= h < m.mid.inputs@.len() implies (#[trigger] m.l.inputs@[h]).var
+        == m.mid.inputs@[h].var && m.l.inputs@[h].source == m.mid.inputs@[h].source by {
+        assert(super::fits::input_grows(m.mid.inputs@[h], m.l.inputs@[h]));
+    }
+    super::fits::lemma_same_input(m.mid.inputs@, m.l.inputs@, path.of@, 0);
+    lemma_input_named(m.mid, path.of@);
+    lemma_input_named(m.l, path.of@);
+    let at = super::fits::input_of(m.l, path.of@)->0;
+    assert(super::fits::comes_from(
+        m.l.inputs@[at].source,
+        super::meaning::fields::seen(q, m.l.inputs@[at].var@).from,
+    ));
+    lemma_read_typed(m.l, q, path);
+    assert(read_typing(m.mid, path) == read_typing(m.l, path));
+    assert(read_below(m.mid, path) == below_root(path.steps@));
+    let to = |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step);
+    assert(names_only(below_root(path.steps@).map_values(to))) by {
+        let under = below_root(path.steps@).map_values(to);
+        let whole = super::meaning::fields::steps_of(path);
+        assert forall|h: int| 0 <= h < under.len() implies (#[trigger] under[h]) is Name by {
+            assert(under[h] == whole[h] || under[h] == whole[h + 1]);
+        }
+    }
+    assert(zero_is(zero, of));
+}
+
 /// A filter of a zero value that is put names a placeholder of `match`, and is true on a row of
 /// its input just where what the line of that placeholder gives of the event is none.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 pub(super) proof fn lemma_zero_row(
     m: Made,
     ctx: Ctx,
@@ -620,7 +718,6 @@ pub(super) proof fn lemma_zero_row(
         l.placeholders == m.mid.placeholders,
         l.profile == m.l.profile,
         keys_said(l, ctx.query),
-        zeros_listed(l, ctx.query),
         0 <= i < m.now.filters@.len(),
         m.now.filters@[i]@.len() <= g < m.last.filters@[i]@.len(),
         row_is(f.reads, t, b),
@@ -690,73 +787,7 @@ pub(super) proof fn lemma_zero_row(
     lemma_given_own(ctx, p, v, c);
     let value = own_value(ctx, v, b, c);
     assert(is_typed(value, of));
-    // The zero value is that of the type of a line, which is this one.
-    super::named::lemma_at_there(m.mid.placeholders, y);
-    let all = m.mid.placeholders.entries();
-    let n = choose|n: int| 0 <= n < all.len() && (#[trigger] all[n]).1 == found && all[n].0@ == y;
-    lemma_sides_fields(m.was, ctx.query, m.lines, m.at, m.used, m.sides);
-    assert(zeros_known(m.mid, m.sides));
-    assert(from_side(m.mid, m.sides, y, zero));
-    let j = choose|j: int|
-        0 <= j < m.sides.len() && (#[trigger] m.sides[j]).name@ == y && (
-        m.sides[j].other.is matches Kind::Field(path) && super::variables::zero_typed(
-            m.mid,
-            path,
-            zero,
-        ));
-    let side = m.sides[j];
-    assert(side_right(m.was, m.lines, side));
-    let e = m.at[side.condition as int];
-    assert(is_line(ctx.query, e) && line_at(ctx.query, e) == *m.lines[side.condition as int]);
-    lemma_side_defines(ctx.query, e, side.name@, *side.other);
-    assert(defines(ctx.query, e, y));
-    let path = path_of(ctx.query, e);
-    lemma_defined(line_at(ctx.query, e));
-    assert(side.other.is == Kind::Field(path)) by {
-        lemma_side_field(line_at(ctx.query, e), side.name@, *side.other);
-    }
-    let p2 = only(path.of@, b);
-    assert(typed_line(ctx, p2, e, y));
-    assert(plain_path(path));
-    lemma_type_free(ctx, p, p2, path);
-    assert(type_by(ctx, p2, e) == of);
-    assert(type_by(ctx, p, e) == of);
-    assert(path_type(q, path) == type_by(ctx, p, e));
-    assert(super::fits::input_of(m.was, path.of@) is Some);
-    super::boxes::lemma_grows_on(m.mid, m.is, m.l);
-    assert(m.mid.inputs == m.was.inputs);
-    assert forall|h: int| 0 <= h < m.mid.inputs@.len() implies (#[trigger] m.l.inputs@[h]).var
-        == m.mid.inputs@[h].var && m.l.inputs@[h].source == m.mid.inputs@[h].source by {
-        assert(super::fits::input_grows(m.mid.inputs@[h], m.l.inputs@[h]));
-    }
-    super::fits::lemma_same_input(m.mid.inputs@, m.l.inputs@, path.of@, 0);
-    lemma_input_named(m.mid, path.of@);
-    lemma_input_named(m.l, path.of@);
-    let at = super::fits::input_of(m.l, path.of@)->0;
-    assert(super::fits::comes_from(
-        m.l.inputs@[at].source,
-        super::meaning::fields::seen(q, m.l.inputs@[at].var@).from,
-    ));
-    lemma_read_typed(m.l, q, path);
-    assert(read_typing(m.mid, path) == read_typing(m.l, path));
-    assert(read_below(m.mid, path) == below_root(path.steps@));
-    let to = |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step);
-    assert(names_only(below_root(path.steps@).map_values(to))) by {
-        let under = below_root(path.steps@).map_values(to);
-        let whole = super::meaning::fields::steps_of(path);
-        assert forall|h: int| 0 <= h < under.len() implies (#[trigger] under[h]) is Name by {
-            assert(under[h] == whole[h] || under[h] == whole[h + 1]);
-        }
-    }
-    assert(zero_is(zero, of));
-    assert(!(zero is EnumOpen)) by {
-        let w = choose|w: int|
-            0 <= w < match_by(ctx.query).len() && ((#[trigger] match_by(
-                ctx.query,
-            )[w]).is matches Kind::Variable(x) && x@ == y);
-        assert(!(l.placeholders.at(y) matches Some(found) && (found.zero matches Some(z)
-            && z is EnumOpen)));
-    }
+    lemma_zero_of(m, ctx, i, v, b, q, r.world, s, y, c, p, of, found, zero);
     // The column of the row.
     let name = "$ph."@ + y;
     assert(super::fits::placeholder_column(m.l, y, super::Ctx::Below(i as usize))) by {
@@ -780,7 +811,8 @@ pub(super) proof fn lemma_zero_row(
             i as usize,
         ) && said.formal() == filter.1.formal();
     lemma_zero_named(l, other, filter, said);
-    assert(zero is Text || zero is Int || zero is Real || zero is Bool || zero is Enum);
+    assert(zero is Text || zero is Int || zero is Real || zero is Bool || zero is Enum
+        || zero is EnumOpen);
     lemma_put_zero_true(l, y, of, filter, said, r.world, s, value);
 }
 
@@ -820,7 +852,7 @@ pub(super) proof fn lemma_zeros_right(
         keys_said(l, ctx.query),
         l.placeholders == m.mid.placeholders,
         l.profile == m.l.profile,
-        match_by(ctx.query).len() > 0 ==> !l.search && zeros_listed(l, ctx.query) && zeros_plain(
+        match_by(ctx.query).len() > 0 ==> !l.search && zeros_plain(
             ctx,
         ) && zeros_typed(ctx),
     ensures
