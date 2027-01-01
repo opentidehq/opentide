@@ -68,7 +68,13 @@ pub(in crate::kql) open spec fn is_good(q: Asked, t: Tabled, keys: Seq<Item>) ->
 }
 
 /// What is known of a key's value.
-pub(super) proof fn lemma_key_value(q: Asked, t: Tabled, keys: Seq<Item>, row: Record, k: int)
+pub(in crate::kql) proof fn lemma_key_value(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    row: Record,
+    k: int,
+)
     requires
         is_good(q, t, keys)(row),
         0 <= k < keys.len(),
@@ -97,7 +103,7 @@ pub(super) proof fn lemma_key_value(q: Asked, t: Tabled, keys: Seq<Item>, row: R
 }
 
 /// A walk of covered keys at such a row.
-pub(super) proof fn lemma_keys_mean(
+pub(in crate::kql) proof fn lemma_keys_mean(
     k: Kql,
     row0: Row,
     after: Kql,
@@ -141,7 +147,7 @@ pub(super) proof fn lemma_keys_mean(
 }
 
 /// The term of a key gives its value.
-pub(super) proof fn lemma_key_given(
+pub(in crate::kql) proof fn lemma_key_given(
     q: Asked,
     t: Tabled,
     keys: Seq<Item>,
@@ -1721,7 +1727,7 @@ pub(super) proof fn lemma_stops(q: Asked, t: Tabled, s: Stage, stop: Stop)
 }
 
 /// The rows that a step makes of ones that may come, among those in every order.
-pub(super) proof fn lemma_given(
+pub(in crate::kql) proof fn lemma_given(
     may: Rows,
     make: spec_fn(Seq<Record>) -> Rows,
     rows: Seq<Record>,

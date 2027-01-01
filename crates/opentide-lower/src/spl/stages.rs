@@ -10,7 +10,7 @@ use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
 use super::pins::put;
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Word, WordKind};
+use super::plain::{At, Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
 use super::read::{flag, unescaped};
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
@@ -21,7 +21,7 @@ use crate::form::{
 };
 use crate::profile::Lowers;
 use crate::words::{
-    As, BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
+    BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
 };
 use vstd::prelude::*;
 
@@ -29,8 +29,6 @@ use vstd::prelude::*;
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
 /// `limits.conf`, `[join] subsearch_maxout`, and `append`'s `maxout`.
 const MOST_OF_A_JOIN: u32 = 50_000;
-/// What `sort` keeps when it is given no number.
-const MOST_SORTED: u32 = 10_000;
 
 /// Whether a lookup names a table, keys and outputs, and no output twice. A
 /// text without a character is no name. One
@@ -78,6 +76,39 @@ impl Lowering<'_> {
             Does::Rex(Some(inside)) => {
                 super::extracted::extracted(self, of, inside.as_str(), table)
             }
+            Does::Head(cut) => {
+                match super::headed::headed(self.session.profile(), of, cut, table) {
+                    Ok(table) => Ok(table),
+                    Err(table) => super::turned::tailed(self.session.profile(), of, cut, table),
+                }
+            }
+            Does::Unread => match super::turned::unread(of, table) {
+                Ok(made) => return made,
+                Err(table) => Err(table),
+            },
+            Does::Dedup(dedup) => super::deduped::deduped(self, of, dedup, table),
+            Does::Makemv(makemv) => super::revalued::split_field(self, of, makemv, table),
+            Does::Nomv(field) => super::revalued::one_line_field(self, of, field, table),
+            Does::Convert(words) => super::converted::dated(self, of, words, table),
+            Does::Sort(sort) => {
+                match super::sorted::sorted(self.session.profile(), of, sort, table) {
+                    Ok((table, left_out)) => {
+                        return Made {
+                            table,
+                            left_out: if left_out {
+                                Some("an order is written in the stage that reads it")
+                            } else {
+                                None
+                            },
+                        };
+                    }
+                    Err(table) => Err(table),
+                }
+            }
+            Does::Counts(counts) => super::counted::counted(self, of, counts, table),
+            Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
+            Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
+            Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             _ => Err(table),
         };
         match done {
@@ -361,7 +392,6 @@ impl Lowering<'_> {
     }
 
     // unproved(pending #5244)
-    #[expect(clippy::too_many_lines, reason = "one arm for each command")]
     fn coded_stage(
         &mut self,
         name: &str,
@@ -384,61 +414,16 @@ impl Lowering<'_> {
             "rex" | "erex" => self.rex(of, table)?,
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
-            "reverse" => {
-                let order = match table.order {
-                    Running::By(keys) => {
-                        Running::By(keys.into_iter().map(|(t, d)| (t, !d)).collect())
-                    }
-                    Running::Unknown => Running::Unknown,
-                };
-                return Ok(Made {
-                    table: Table { order, ..table },
-                    left_out: Some("an order is written in the stage that reads it"),
-                });
-            }
-            "sort" => return self.sort(of, table),
-            "dedup" => self.dedup(of, table)?,
-            "makemv" => {
-                let Does::Makemv(makemv) = &of.does else {
-                    return Err(table);
-                };
-                let (Some(by), Some(field), true) =
-                    (&makemv.by, &makemv.field, of.options.is_empty())
-                else {
-                    return Err(table);
-                };
-                if by.is_empty() {
-                    return Err(table);
-                }
-                let read = self.field(field, &table).plain();
-                let cut = Term::call("split", vec![read, Term::text(by)]).with("lists", "each");
-                let some = is(Term::element("it"), Op::Eq(None), Term::text("")).negated();
-                let kept = Term::call("list_filter", vec![cut])
-                    .with("as", "it")
-                    .with("where", some);
-                // Where none is left the field stays, with no value: `mvexpand` drops such a row, and
-                // keeps one without the field (measured).
-                self.emptied = true;
-                put(table, field, kept, Column::TEXT)
-            }
-            "nomv" => {
-                let Does::Nomv(Some(field)) = &of.does else {
-                    return Err(table);
-                };
-                if !table.column(field).evaluated {
-                    return Err(table);
-                }
-                let read = self.field(field, &table).plain();
-                let one = Term::call("join", vec![read, Term::text("\n")]);
-                put(table, field, one, Column::one(Kind::Text))
-            }
             "mvexpand" => {
                 let limit = option("limit");
-                let (Does::Mvexpand(Some(field)), None | Some("0")) = (&of.does, limit) else {
+                let most = limit.map_or(Some(0), super::headed::count_of);
+                let (Does::Mvexpand(Some(field)), Some(most)) = (&of.does, most) else {
                     return Err(table);
                 };
-                self.mvexpand(field, &of.at, table)
+                self.mvexpand(field, i64::from(most), &of.at, table)
             }
+            // Splunk: "The 'append' command cannot be the first command in a search".
+            "append" | "join" if first => return Err(table),
             "append" | "join" => self.with_subsearch(of, table)?,
             // Splunk refuses it after some stages, such as `head`, and adds its
             // rows to those before it after others, such as `eval` (measured).
@@ -447,7 +432,9 @@ impl Lowering<'_> {
                 let Does::Multisearch(Some(parts)) = &of.does else {
                     return Err(table);
                 };
-                if parts.len() < 2 {
+                // "'multisearch' subsearches can contain only streaming commands".
+                let may = |p: &Option<Pipeline>| p.as_ref().is_some_and(super::appended::may_weave);
+                if parts.len() < 2 || !of.options.is_empty() || !parts.iter().all(may) {
                     return Err(table);
                 }
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
@@ -624,7 +611,8 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.map(set)))
     }
 
-    // unproved(pending #5244)
+    /// `head` and `tail` of a number that the meaning leaves open: 0, and `+5`.
+    // unproved(pending #5244): the meaning says nothing of them.
     fn head(&mut self, head: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Head(cut) = &of.does else {
             return Err(table);
@@ -650,159 +638,29 @@ impl Lowering<'_> {
             Some(Ok(n)) => Limit::stated(n),
             Some(Err(_)) => return Err(table),
         };
-        let profile = self.session.profile;
-        if head {
-            let order = table.running(profile);
-            return Ok(table.with(|plan| plan.keep(limit, Keys::None, order)));
-        }
-        let order = table.backwards(profile);
-        let mut table = table.with(|plan| plan.keep(limit, Keys::None, order));
-        if let Running::By(keys) = &mut table.order {
-            for (_, down) in keys {
-                *down = !*down;
-            }
-        }
-        Ok(table)
-    }
-
-    /// The keys of a sort. A text is a number or an address where it reads as
-    /// one; `""` comes before numbers, those before addresses and those before
-    /// other texts.
-    // unproved(pending #5244)
-    fn sort_keys(
-        &self,
-        items: &[Option<SortKey>],
-        turned: bool,
-        table: &Table,
-    ) -> Option<Vec<(Term, bool)>> {
-        let mut keys = Vec::new();
-        let mut all_down = false;
-        for item in items {
-            let item = item.as_ref()?;
-            // `- a b` is descending by both, and `-a b` by the first alone.
-            let down = match item.sign {
-                Some(true) => {
-                    all_down = item.apart;
-                    true
-                }
-                Some(false) => {
-                    all_down = false;
-                    false
-                }
-                None => all_down,
-            };
-            let down = down != turned;
-            let how = item.how.as_deref().unwrap_or("auto");
-            let name = item.name.as_str();
-            let of = self.field(name, table);
-            let cast = |to: &str| Term::call("cast", vec![of.plain()]).with("to", to);
-            match (how, of.kind) {
-                (_, Kind::Time) => keys.push((of.term, down)),
-                ("auto" | "num", Kind::Num) => keys.push((of.term, down)),
-                ("num", _) => keys.push((cast("real"), down)),
-                ("str", _) => keys.push((of.plain(), down)),
-                ("ip", _) => keys.push((cast("ip"), down)),
-                ("auto", _) => {
-                    let read = of.plain();
-                    keys.extend(natural(&read).map(|key| (key, down)));
-                }
-                _ => return None,
-            }
-        }
-        (!keys.is_empty()).then_some(keys)
-    }
-
-    // unproved(pending #5244)
-    fn sort(&mut self, of: &Stage, table: Table) -> Result<Made, Table> {
-        let Does::Sort(sort) = &of.does else {
-            return Err(table);
-        };
-        // `limit` wins over a number that stands by itself, wherever they are.
-        let number = match of.options.as_slice() {
-            [] => sort.number.as_deref(),
-            [one] if one.name == "limit" => Some(one.value.as_str()),
-            _ => return Err(table),
-        };
-        let limit = match number.map(str::parse::<u32>) {
-            None => Some(Limit::by(Who::Default, MOST_SORTED)),
-            Some(Ok(0)) => None,
-            Some(Ok(n)) => Some(Limit::stated(n)),
-            Some(Err(_)) => return Err(table),
-        };
-        let Some(keys) = self.sort_keys(&sort.keys, sort.turned, &table) else {
-            return Err(table);
-        };
-        let table = Table {
-            order: Running::By(keys),
-            ..table
-        };
-        match limit {
-            Some(limit) => {
-                let order = table.running(self.session.profile);
-                Ok(table
-                    .with(|plan| plan.keep(limit, Keys::None, order))
-                    .into())
-            }
-            None => Ok(Made {
-                table,
-                left_out: Some("an order is written in the stage that reads it"),
-            }),
-        }
-    }
-
-    // unproved(pending #5244)
-    fn dedup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Dedup(dedup) = &of.does else {
-            return Err(table);
-        };
-        if dedup.other {
-            return Err(table);
-        }
-        let (names, items) = (&dedup.names, &dedup.keys);
-        let mut empty = MissingKey::Drop;
-        for option in &of.options {
-            match (option.name.as_str(), flag(&option.value)) {
-                ("keepempty", Some(true)) => empty = MissingKey::Alone,
-                (_, Some(false)) => {}
-                _ => return Err(table),
-            }
-        }
-        let n = match dedup.number.as_deref().map(str::parse::<u32>) {
-            None => Limit::by(Who::Default, 1),
-            Some(Ok(n @ 1..)) => Limit::stated(n),
-            Some(_) => return Err(table),
-        };
-        if names.is_empty() {
-            return Err(table);
-        }
-        let mut table = table;
-        let keys = names.iter().map(|n| self.field(n, &table).term).collect();
-        let order = table.running(self.session.profile);
-        if !items.is_empty() {
-            // `sortby` orders what is left, and the first of each stays as it
-            // came.
-            let Some(by) = self.sort_keys(items, false, &table) else {
-                return Err(table);
-            };
-            table.order = Running::By(by);
-        }
-        let order = if items.is_empty() {
-            order
+        let table = if head {
+            table
         } else {
-            table.running(self.session.profile)
+            Table {
+                order: super::turned::from_its_end(&table.order),
+                ..table
+            }
         };
-        Ok(table.with(|plan| plan.keep(n, Keys::by(keys, empty), order)))
+        let order = table.running(self.session.profile);
+        Ok(table.with(|plan| plan.keep(limit, Keys::None, order)))
     }
 
-    // unproved(pending #5244)
-    fn mvexpand(&mut self, name: &str, at: &At, table: Table) -> Table {
+    /// A row for each value of a field, the first `most` of them where it is not 0.
+    // unproved(pending #5244): its rows run by the keys before it and then by the place of the value, so
+    // of two rows that tie the values may mix, which the meaning keeps apart.
+    fn mvexpand(&mut self, name: &str, most: i64, at: &At, table: Table) -> Table {
+        if name == "_time" && table.clock == Clock::Own || table.is_arrival(name) {
+            // The event's own time is one value.
+            return table.with(|plan| plan.map(Vec::new()));
+        }
         let field = own(name);
-        let read = table.read(name);
         let known = table.knows(name);
         let mut table = pinned(table, |read| read == field);
-        if name == "_time" && table.clock == Clock::Own {
-            table.plan = table.plan.map(vec![(field.clone(), read)]);
-        }
         let index = self.fresh("$index").replace("::", "");
         let kind = table.column(name).kind;
         table.set(name, Column::one(kind));
@@ -827,24 +685,33 @@ impl Lowering<'_> {
             "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
         );
         let (span, via) = (at.span, &at.via);
+        let place = Term::field(&index, None);
         table.with(|plan| {
-            plan.expand(
-                vec![(field.clone(), field.clone())],
-                DropKeep::Keep,
-                DropKeep::Drop,
-                Maps::One,
-            )
-            .with("index", index.as_str())
-            .at(span, via)
-            .map(vec![(field, filled)])
-            .at(span, via)
+            let all = plan
+                .expand(
+                    vec![(field.clone(), field.clone())],
+                    DropKeep::Keep,
+                    DropKeep::Drop,
+                    Maps::One,
+                )
+                .with("index", index.as_str())
+                .at(span, via);
+            let some = if most == 0 {
+                all
+            } else {
+                let there = Predicate::present(place.again());
+                let within = is(place, Op::Lt, whole(most));
+                all.filter(Predicate::some_of(vec![Predicate::not(there), within]))
+                    .at(span, via)
+            };
+            some.map(vec![(field, filled)]).at(span, via)
         })
     }
 
     // unproved(pending #5244)
     fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         match &of.does {
-            Does::Append(Some(pipeline)) => {
+            Does::Append(Some(pipeline)) if of.options.is_empty() => {
                 let inner = self.pipeline(pipeline);
                 self.slow();
                 let order = inner.running(self.session.profile);
@@ -868,8 +735,12 @@ impl Lowering<'_> {
         let mut kind = JoinKind::Inner;
         let mut max = Some(Limit::by(Who::Default, 1));
         let mut right_wins = true;
-        for option in &of.options {
-            match (option.name.as_str(), option.value.as_str()) {
+        for (i, option) in of.options.iter().enumerate() {
+            if option.joins || of.options[..i].iter().any(|o| o.name == option.name) {
+                return Err(table);
+            }
+            let value = option.value.to_ascii_lowercase();
+            match (option.name.as_str(), value.as_str()) {
                 ("type", "inner") => {}
                 ("type", "left" | "outer") => kind = JoinKind::Left,
                 ("max", "0") => max = None,
@@ -884,8 +755,8 @@ impl Lowering<'_> {
                 _ => return Err(table),
             }
         }
-        if names.is_empty() || names.iter().any(|n| n.contains('*')) {
-            // Every field that both have.
+        if !super::appended::are_keys(names) {
+            // Without a name, every field that both have; Splunk refuses one that is there twice.
             return Err(table);
         }
         let (table, inner) = (table.all_known(), self.pipeline(pipeline).all_known());
@@ -955,7 +826,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244)
+    // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
     fn lookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Lookup(Some(lookup)) = &of.does else {
             return Err(table);
@@ -965,24 +836,23 @@ impl Lowering<'_> {
         let Some(name) = name.filter(|name| fits(name, keys, outputs)) else {
             return Err(table);
         };
+        if super::filed::names_file(name) {
+            // What of a file is not proved is a box.
+            return Err(table);
+        }
         let mut read: Vec<String> = keys.iter().chain(outputs).map(|(c, _)| own(c)).collect();
         read.sort();
         read.dedup();
-        let file = name.to_lowercase().ends_with(".csv");
         let unknown = self.session.profile.unknown("lookup");
         let mut params = Vec::new();
         let mut tests = Vec::new();
-        for (i, (column, field)) in keys.iter().enumerate() {
+        for (i, (_, field)) in keys.iter().enumerate() {
+            // `transforms.conf` may match by wildcard, network or without letter case, and may
+            // give a value where nothing matches.
+            tests.push(Predicate::from_json(crate::form::Value::json(Term::any(
+                &unknown,
+            ))));
             let param = format!("k{i}");
-            let of = Term::param(&param);
-            let same = is(of, Op::Eq(None), Term::field(&own(column), None)).converted(As::Str);
-            tests.push(if file {
-                same
-            } else {
-                // `transforms.conf` may match by wildcard, network or without
-                // letter case, and may give a value where nothing matches.
-                Predicate::from_json(crate::form::Value::json(Term::any(&unknown)))
-            });
             params.push((param, self.field(field, &table).plain()));
         }
         let test = if tests.len() == 1 {
@@ -1042,6 +912,10 @@ impl Lowering<'_> {
         let Does::Inputlookup(Some(lookup)) = &of.does else {
             return Err(table);
         };
+        if !super::filed::is_where(lookup.terms.as_ref()) {
+            // A word is no test there: `where web1` keeps every row (measured).
+            return Err(table);
+        }
         // The table's columns are those the search names from here on: what
         // reads the others is a stage that names them.
         let columns: std::collections::BTreeSet<String> = lookup
@@ -1095,18 +969,23 @@ impl Lowering<'_> {
                     let call = Term::call("format_time", vec![at]).with("format", format.as_str());
                     (self.zoned(call), Kind::Str)
                 }
-                "num" => (super::table::number(read.plain()), Kind::Num),
+                "num" => (leading_number(read), Kind::Text),
                 _ => return Err(table),
             };
-            set.push((into, made));
+            let column = Column {
+                kind: made.1,
+                list: how == "num",
+                evaluated: into == field && table.column(&field).evaluated,
+            };
+            set.push((into, made.0, column));
         }
         if set.is_empty() {
             return Err(table);
         }
         let mut table = table;
         let mut terms = Vec::new();
-        for (name, (term, kind)) in set {
-            table.set(&name, Column::one(kind));
+        for (name, term, column) in set {
+            table.set(&name, column);
             terms.push((own(&name), term));
         }
         Ok(table.with(|plan| plan.map(terms)))
@@ -1133,6 +1012,13 @@ fn union(tables: Vec<Table>) -> Table {
         tables.into_iter().map(Table::all_known).collect()
     } else {
         tables
+    };
+    let tables = match <[Table; 2]>::try_from(tables) {
+        Ok([one, other]) => match super::appended::appended(one, other) {
+            Ok(both) => return both,
+            Err(two) => vec![two.0, two.1],
+        },
+        Err(tables) => tables,
     };
     let mut columns = Columns::new();
     let closed = tables.iter().all(|t| t.closed);
@@ -1200,19 +1086,41 @@ fn union(tables: Vec<Table>) -> Table {
     }
 }
 
-/// The keys Splunk's `sort` compares a text by: the number it starts with, or
-/// else the text. What starts with no number stands before or after the digits.
-// unproved(pending #5244)
-fn natural(of: &Term) -> [Term; 4] {
-    let found = Term::call("capture", vec![of.again()])
-        .with(
-            "pattern",
-            r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)",
-        )
+/// The number that a text starts with, after the blanks at its start.
+const NUMBER: &str = r"^[ \t]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
+
+/// The part of a text that [`NUMBER`] finds, or its group.
+fn numbered(of: Term, group: u32) -> Term {
+    Term::call("capture", vec![of])
+        .with("pattern", NUMBER)
         .with("dialect", Dialect::Pcre)
         .with("case", Case::Exact)
-        .with("group", 1);
-    let number = number(found);
+        .with("group", group)
+}
+
+/// `num` of `convert`: of each value the number it starts with, as it is written.
+// unproved(pending #5244): it goes by a pattern.
+fn leading_number(of: super::expression::Val) -> Term {
+    if of.list {
+        let one = numbered(Term::element("it"), 0);
+        let all = Term::call("list_map", vec![of.plain()])
+            .with("as", "it")
+            .with("do", one);
+        unless_empty(all)
+    } else {
+        let text = Term::call("cast", vec![of.plain()]).with("to", "string");
+        numbered(text, 0)
+    }
+}
+
+/// The keys Splunk's `sort` compares a text by: the number it starts with, or
+/// else the text. What starts with no number stands before or after the digits, and what is an
+/// address, `10.2.0.1`, goes among the numbers by the first of its four, and among addresses by all.
+/// Splunk compares an address with a number by `10.2`, which puts some of them in a circle: no key
+/// says that, and the whole numbers stand right here.
+// unproved(pending #5244)
+pub(super) fn natural(of: &Term) -> [Term; 4] {
+    let number = number(numbered(of.again(), 1));
     let before = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
     let place = Term::choose(
         vec![
@@ -1225,6 +1133,13 @@ fn natural(of: &Term) -> [Term; 4] {
         ],
         Some(whole(2)),
     );
+    let four = super::expression::matches(of.again(), r"^\d+\.\d+\.\d+\.\d+$");
+    let first = Term::call("capture", vec![of.again()])
+        .with("pattern", r"^(\d+)\.\d+\.\d+\.\d+$")
+        .with("dialect", Dialect::Pcre)
+        .with("case", Case::Exact)
+        .with("group", 1);
+    let number = Term::choose(vec![(four, self::number(first))], Some(number));
     let address = Term::call("cast", vec![of.again()]).with("to", "ip");
     [place, number, address, of.again()]
 }
