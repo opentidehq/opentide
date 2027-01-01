@@ -101,6 +101,8 @@ pub mod folds_row;
 #[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
+pub mod json_top;
+#[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
