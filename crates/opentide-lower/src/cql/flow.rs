@@ -107,6 +107,8 @@ pub mod layouts;
 #[cfg(verus_keep_ghost)]
 pub mod maps;
 #[cfg(verus_keep_ghost)]
+pub mod named;
+#[cfg(verus_keep_ghost)]
 pub mod orders;
 #[cfg(verus_keep_ghost)]
 pub mod parsed;

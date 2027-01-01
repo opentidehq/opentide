@@ -48,6 +48,9 @@ mod numbers;
 mod passing;
 mod patterns;
 mod place;
+// Nothing calls it before a stage that sets a query's names is proved.
+#[allow(dead_code)]
+mod query_words;
 mod read;
 mod reshape;
 mod saved;
