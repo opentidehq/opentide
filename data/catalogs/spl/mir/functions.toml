@@ -303,7 +303,7 @@ of = "eval"
 names = ["mvdedup"]
 takes = ["any"]
 gives = "list"
-code = "`list_distinct`: each value once, by its text; one value is itself, and none is no field"
+code = "`list_distinct`: each value once, where Splunk goes by texts (a number and its text are two values here); one value is itself, and none is no field"
 status = "measured"
 source = "Splunk 10.6.1: `mvdedup(l)` of b, a, b → b, a; of a field without a value → no field"
 

@@ -1604,6 +1604,11 @@ fn spl_cuts_calls_within_calls() {
         "round(round(a/b,4)*100,2)",
         "round(max(a,b)/1024,2)",
         "tonumber(tonumber(tonumber(a)))",
+        "mvzip(mvzip(mvzip(mvzip(a,b,\"|\"),c,\"|\"),d,\"|\"),e,\"|\")",
+        "mvdedup(mvappend(a,mvappend(b,mvappend(c,mvappend(d,e)))))",
+        "mvjoin(mvdedup(mvindex(mvsort(split(a,\",\")),0,-2)),\",\")",
+        "mvindex(split(mvindex(split(a,\"/\"),2),\":\"),0)",
+        "mvcount(mvdedup(mvfilter(match(a,\"x\"))))",
     ] {
         let lowered = lower("spl", &format!("index=main | eval x={value}"));
         assert!(lowered.as_drafted && lowered.large.is_empty(), "{value}");

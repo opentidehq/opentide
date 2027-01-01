@@ -745,8 +745,8 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
 }
 
 /// How deep one expression may nest: a module has 64 levels, and the plan
-/// around the expression some of them.
-const DEEP: usize = 36;
+/// around the expression the others.
+const DEEP: usize = 44;
 
 /// How large a term may be to be written twice.
 const TWICE: usize = 400;
@@ -1605,8 +1605,8 @@ mod tests {
     fn a_term_may_nest_as_deep_as_an_expression() {
         assert_eq!(levels(nested(0).draft()), 1);
         assert_eq!(levels(nested(3).draft()), 7);
-        assert!(!is_too_deep(nested(17).draft()) && !is_too_large(nested(17).draft()));
-        assert!(is_too_deep(nested(18).draft()) && is_too_large(nested(18).draft()));
+        assert!(!is_too_deep(nested(21).draft()) && !is_too_large(nested(21).draft()));
+        assert!(is_too_deep(nested(22).draft()) && is_too_large(nested(22).draft()));
     }
 
     #[test]
@@ -1620,6 +1620,6 @@ mod tests {
         assert!(!is_too_large(wide(9_998).draft()) && is_too_large(wide(9_999).draft()));
         let (long, longer) = (wide(99_998), wide(99_999));
         assert!(!is_too_large_a_choice(long.draft()) && is_too_large_a_choice(longer.draft()));
-        assert!(is_too_large_a_choice(nested(18).draft()));
+        assert!(is_too_large_a_choice(nested(22).draft()));
     }
 }

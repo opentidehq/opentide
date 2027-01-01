@@ -9084,5 +9084,18 @@
     "rows": [
       {"a": ["1,x", "2,y"], "b": ["1:x", "2:y"], "e": "1=1&2=2&a=a", "f": 2}
     ]
+  },
+  {
+    "name": "function: a list as what is between the values",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvjoin(one,l), b=mvjoin(l,one), c=mvjoin(l,gone) | table a b c",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvjoin"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: a function of texts gives nothing where one of them is a list or none",
+    "events": [
+      {"fields": {"index": "main", "one": "z", "l": "p,q"}}
+    ],
+    "rows": [
+      {"b": "pzq"}
+    ]
   }
 ]

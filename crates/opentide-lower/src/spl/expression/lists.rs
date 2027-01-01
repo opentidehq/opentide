@@ -5,7 +5,6 @@ use super::{Made, Val};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
 use crate::called::join;
-use crate::form::Predicate;
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::table::Table;
@@ -49,18 +48,20 @@ impl Lowering<'_> {
                 }
                 made_by(Of::Part(from, to), &of, self.emptied).into()
             }
-            // What is between the values is read in the row; without one there is nothing.
+            // What is between the values is read in the row; where that is none or several,
+            // there is nothing.
             ("mvjoin", [of, by]) => {
                 let of = self.value(of, table);
-                let by = self.value(by, table).plain();
+                let by = self.value(by, table);
+                let single = by.is_single(true);
                 let made = made_by(Of::Joined(""), &of, self.emptied);
                 let term = if of.list {
-                    one_or(of.plain(), join(of.plain(), by.again()))
+                    one_or(of.plain(), join(of.plain(), by.plain()))
                 } else {
                     of.term
                 };
                 Val {
-                    term: only_where(Predicate::present(by), term),
+                    term: only_where(single, term),
                     ..made
                 }
                 .into()
