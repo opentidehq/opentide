@@ -44,8 +44,9 @@
 //! - A column of one name that two parts of a `FORK` or of a `FROM` with
 //!   subqueries store under two names, as `@timestamp` after a `STATS` in one of
 //!   them only: two columns here.
-//! - A column that two parts of a `FROM` with subqueries give two types: null to the
-//!   engine, and here the values of both (#6052).
+//! - Two types that [`Ty`] has one name for, as `long` and `unsigned_long`, or `text` and
+//!   `keyword`, which two parts of a `FROM` with subqueries give one column: null to the
+//!   engine, and here the values of both.
 //! - Columns of an index that is joined or enriched which no query names: their
 //!   names are the mapping's.
 //! - The first `STATS` of a `TS`, `TOP` with an output column (but where it
@@ -119,9 +120,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
     Asked, Column, Columns, argument_ids, as_truth, as_value, call_type, called, cast_type,
-    cast_value, column_name, comparison, ecs_type, joined_type, kept, mapped, mapping_id, meet,
-    minus_value, one_column, opaque, operand_name, operate, row_free, single, source_at, stored,
-    type_of, uncased, upper, value, whole_type,
+    cast_value, column_name, comparison, ecs_type, holds, joined_type, kept, mapped, mapping_id,
+    meet, minus_value, one_column, opaque, operand_name, operate, row_free, single, source_at,
+    stored, type_of, uncased, upper, value, whole_type,
 };
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
@@ -377,6 +378,101 @@ pub open spec fn union_columns(parts: Seq<Columns>) -> Columns
             clock: before.clock || next.clock,
         }
     }
+}
+
+/// The type that a part says its column of a name has: `Unknown` where the mapping says it.
+pub open spec fn part_type(cols: Columns, name: Text) -> Ty {
+    if cols.known.contains_key(name) {
+        cols.known[name].ty
+    } else if name == "@timestamp"@ && cols.clock {
+        Ty::Time
+    } else if cols.ecs {
+        ecs_type(name)
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// Whether a part may have a column of a name.
+pub open spec fn may_have(cols: Columns, name: Text) -> bool {
+    cols.known.contains_key(name) || cols.open || (name == "@timestamp"@ && cols.clock)
+}
+
+/// Whether two parts say two types of a column of a name.
+pub open spec fn two_types(parts: Seq<Columns>, name: Text) -> bool {
+    exists|i: int, j: int|
+        {
+            &&& 0 <= i < j < parts.len()
+            &&& may_have(#[trigger] parts[i], name)
+            &&& may_have(#[trigger] parts[j], name)
+            &&& !(part_type(parts[i], name) is Unknown)
+            &&& !(part_type(parts[j], name) is Unknown)
+            &&& part_type(parts[i], name) != part_type(parts[j], name)
+        }
+}
+
+/// Whether two parts may have a column of a name, and one of them says no type of it.
+pub open spec fn type_unsaid(parts: Seq<Columns>, name: Text) -> bool {
+    exists|i: int, j: int|
+        {
+            &&& 0 <= i < j < parts.len()
+            &&& may_have(#[trigger] parts[i], name)
+            &&& may_have(#[trigger] parts[j], name)
+            &&& part_type(parts[i], name) is Unknown || part_type(parts[j], name) is Unknown
+        }
+}
+
+/// The columns that are null in a union of a `FROM`: each that two parts give two types
+/// (`PushDownFilterAndLimitIntoUnionAll.java` and `Analyzer.java`, whose union makes such a
+/// column `unsupported`; measured of every two of ten types, where only `date` and
+/// `date_nanos` mix). Where one part says no type, the mapping decides.
+pub open spec fn nulled(parts: Seq<Columns>, names: Set<Text>) -> bool {
+    &&& forall|name: Text| #[trigger] two_types(parts, name) ==> names.contains(name)
+    &&& forall|name: Text| #[trigger]
+        names.contains(name) ==> two_types(parts, name) || type_unsaid(parts, name)
+}
+
+/// What a row has in no column of some names.
+pub open spec fn elsewhere(cols: Columns, names: Set<Text>) -> spec_fn((Text, Value)) -> bool {
+    |e: (Text, Value)|
+        !exists|name: Text| #[trigger] names.contains(name) && e.0 == stored(cols, name)
+}
+
+/// A table without what it has in columns of some names, which are null then.
+pub open spec fn emptied(of: Flow, names: Set<Text>) -> Flow {
+    Flow {
+        rows: of.rows.map_values(
+            |t: Tuple| Tuple { row: t.row.filter(elsewhere(of.cols, names)), ..t },
+        ),
+        ..of
+    }
+}
+
+/// The columns of a union of a `FROM`, of which some are null.
+pub open spec fn nulled_columns(cols: Columns, names: Set<Text>) -> Columns {
+    Columns {
+        known: cols.known.map_entries(
+            |name: Text, c: Column|
+                if names.contains(name) {
+                    Column { ty: Ty::Null, ..c }
+                } else {
+                    c
+                },
+        ),
+        ..cols
+    }
+}
+
+/// The union of a `FROM`: the rows of each part in any order, with null in each column that
+/// the parts give two types.
+pub open spec fn from_union(parts: Seq<Flow>, after: Flow) -> bool {
+    let cols = parts.map_values(|p: Flow| p.cols);
+    exists|names: Set<Text>|
+        {
+            &&& #[trigger] nulled(cols, names)
+            &&& after.cols == nulled_columns(union_columns(cols), names)
+            &&& rearranged(all_rows(parts.map_values(|p: Flow| emptied(p, names))), after.rows)
+        }
 }
 
 /// The tables of some parts, one after the other.
@@ -2414,6 +2510,21 @@ pub open spec fn given_columns(
     }
 }
 
+/// Whether the condition of an aggregate keeps a row. An aggregate that has others beside it
+/// reads the rows its condition is true of, as an `EVAL` would say it. Where each has the
+/// same condition and there is no `BY`, Elasticsearch makes it a `WHERE` of the query, which
+/// drops a null of an `OR` and the like ([`kept`]). Measured on 9.5.6, of 6 rows: `STATS c =
+/// COUNT(*) WHERE NOT (s == "a" OR null)` is 3, and 0 beside `d = COUNT(*)`. Where each has
+/// only a part of its condition in common with the others, the reader of `opentide-esql` drops
+/// the nulls of that part.
+pub open spec fn reads_only(q: Asked, is_filter: bool, condition: Expr) -> bool {
+    if is_filter {
+        kept(q, condition)
+    } else {
+        holds(q, condition) is True
+    }
+}
+
 /// Whether `v` is what a field of `STATS` gives for a group: `members` are the
 /// rows of the group with their keys set, `cols` their columns, and `key_row`
 /// the group's key. A
@@ -2430,7 +2541,7 @@ pub open spec fn field_is(
     let read = members.filter(
         |r: Record|
             match field.only {
-                Some(condition) => kept(asked(t, cols, r), condition),
+                Some(condition) => reads_only(asked(t, cols, r), field.is_filter, condition),
                 None => true,
             },
     );
@@ -2631,7 +2742,8 @@ pub open spec fn is_union(of: Source) -> bool {
 /// What a subquery of `FROM` gives of what its steps give: in a union, one
 /// whose `SORT` has no `LIMIT` after it is cut at 10,000 rows
 /// (`PushDownFilterAndLimitIntoUnionAll.java`, `appendLimitIfNeededForOrderBy`;
-/// measured: 10,000 of 10,201 beside an index, all 10,201 alone).
+/// measured: 10,000 of 10,201 beside an index, all 10,201 alone). The reader of
+/// `opentide-esql` writes that `LIMIT` into the steps, so of what it gives `full` is `out`.
 pub open spec fn as_subquery(of: Pipeline, union: bool, full: Flow, out: Flow) -> bool {
     out == if union && unbounded_sort(of.steps@) {
         Flow { rows: taken_first(full.rows, 10000), ..full }
@@ -2658,8 +2770,7 @@ pub open spec fn from_command(t: Told, of: Source, subs: Seq<Flow>, after: Flow)
                 } else {
                     seq![Flow { cols, rows: main, series: false }] + subs
                 };
-                &&& after.cols == union_columns(parts.map_values(|p: Flow| p.cols))
-                &&& rearranged(all_rows(parts), after.rows)
+                from_union(parts, after)
             }
         }
 }
@@ -2789,7 +2900,9 @@ pub open spec fn of_branch(t: Told, of: Pipeline, i: int) -> Told {
 /// them: the first `LIMIT` of a `TS`'s rows, while `@timestamp` is the events'.
 /// "For `TS` queries without explicit `SORT` or `STATS`, inject an implicit `SORT`
 /// by `@timestamp DESC` … below each innermost `Limit`" (`Analyzer.java`,
-/// `AddImplicitTimestampSort`; measured).
+/// `AddImplicitTimestampSort`; measured). The reader of `opentide-esql` writes that `SORT` into
+/// the steps, so the rows of a `TS` are sorted by a step. Where `@timestamp` may not be the
+/// events' own any more it writes none, and the rows have no order, as in the engine.
 pub open spec fn sorted_before(t: Told, of: Pipeline, i: int, cols: Columns) -> bool {
     t.newest && first_cut(of.steps@, i) && on_the_clock(cols)
 }

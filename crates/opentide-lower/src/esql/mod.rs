@@ -68,6 +68,9 @@ mod limited_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
+mod looked;
+#[cfg(verus_keep_ghost)]
+mod looked_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
 mod matched_proof;
@@ -85,6 +88,7 @@ mod once_proof;
 mod ordered_proof;
 mod others;
 mod outline;
+mod paired;
 #[cfg(verus_keep_ghost)]
 mod renamed_proof;
 mod rounded;
@@ -118,6 +122,8 @@ mod stats_proof;
 mod stats_values;
 mod stats_whole;
 mod steps;
+#[cfg(verus_keep_ghost)]
+mod tagged_proof;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
@@ -150,6 +156,13 @@ const DEFAULT_ROWS: u32 = 1_000;
 /// How many one gives at most.
 #[verus_verify]
 const MOST_ROWS: u32 = 10_000;
+/// How many a `TS` with a `STATS` gives that states no `LIMIT`
+/// (`esql.query.timeseries_result_truncation_default_size`).
+#[verus_verify]
+const DEFAULT_SERIES: u32 = 10_000;
+/// How many one of those gives at most (`…_max_size`).
+#[verus_verify]
+const MOST_SERIES: u32 = 10_000_000;
 
 /// What ES|QL means.
 static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
@@ -194,7 +207,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         return Err(Refused::Long);
     }
     let mut s = Session::new(profile(), source);
-    outline::told(&mut s, source);
+    outline::told(&mut s, source, &query);
     let ecs = match query.main.steps.first().map(|step| &step.does) {
         Some(Does::From(of)) if of.subqueries.is_empty() => {
             opentide_ecs::indices_are_ecs(&of.indices)

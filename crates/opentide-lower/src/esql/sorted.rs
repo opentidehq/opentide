@@ -59,11 +59,11 @@ use super::sorts_proof::{
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
-use super::stages::Flow;
+use super::stages::{Flow, series_stats};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::{sort_step, way_of};
 use super::value::{Ty, Val, number as read};
-use super::{Context, DEFAULT_ROWS, MOST_ROWS};
+use super::{Context, DEFAULT_ROWS, DEFAULT_SERIES, MOST_ROWS, MOST_SERIES};
 use crate::eql::value::decimal;
 use crate::form::{
     Argument, Boxed, Choice, Constant, From, Keys, Limit, Order, Plan, Predicate, Term, Why,
@@ -108,6 +108,34 @@ impl Pipe {
 }
 
 } // verus!
+/// Whether the query is a `TS` with a `STATS`, of which the engine gives more rows.
+#[verus_spec(r =>
+    ensures
+        r == series_stats(steps@),
+)]
+fn is_series_stats(steps: &[Step]) -> bool {
+    if steps.is_empty() {
+        return false;
+    }
+    let is_series = match &steps[0].does {
+        Does::From(source) => source.is_series,
+        _ => false,
+    };
+    let mut has_stats = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            has_stats == exists|k: int| 0 <= k < i && (#[trigger] steps@[k]).does is Stats,
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        has_stats = has_stats || matches!(steps[i].does, Does::Stats(_));
+        i += 1;
+    }
+    is_series && has_stats
+}
+
 #[verus_verify]
 impl Pipe {
     #[verus_spec(r =>
@@ -817,7 +845,7 @@ impl Lower<'_> {
                         h,
                         cols_of(old(self).env),
                         series,
-                        turned(old(pipe).turns(), then(may, first_step(last_cut(context, query.is_limited) as int))),
+                        turned(old(pipe).turns(), then(may, first_step(last_cut(context, query.is_limited, series_stats(query.main.steps@)) as int))),
                     ) && (tidy(plan.formal(), h, cols_of(old(self).env))
                         ==> tidy(r.formal(), h, cols_of(old(self).env))),
     )]
@@ -829,10 +857,15 @@ impl Lower<'_> {
         pipe: &mut Pipe,
         context: Context,
     ) -> Plan {
+        let (default_rows, most_rows) = if is_series_stats(&query.main.steps) {
+            (DEFAULT_SERIES, MOST_SERIES)
+        } else {
+            (DEFAULT_ROWS, MOST_ROWS)
+        };
         let (most, from) = match (context.limit, query.is_limited) {
-            (Some(most), _) if most <= MOST_ROWS => (most, From::Rule),
-            (Some(_), _) | (None, true) => (MOST_ROWS, From::Engine),
-            (None, false) => (DEFAULT_ROWS, From::Default),
+            (Some(most), _) if most <= most_rows => (most, From::Rule),
+            (Some(_), _) | (None, true) => (most_rows, From::Engine),
+            (None, false) => (default_rows, From::Default),
         };
         proof_decl! {
             let ghost input = plan.formal();
@@ -892,17 +925,22 @@ pub(super) open spec fn is_limit_by(l: Lower<'_>, count: Expr, keys: Seq<Expr>) 
 }
 
 /// How many rows the end of a query keeps.
-pub(super) open spec fn last_cut(context: Context, is_limited: bool) -> u32 {
+pub(super) open spec fn last_cut(context: Context, is_limited: bool, series: bool) -> u32 {
+    let (default_rows, most_rows) = if series {
+        (DEFAULT_SERIES, MOST_SERIES)
+    } else {
+        (DEFAULT_ROWS, MOST_ROWS)
+    };
     match context.limit {
-        Some(most) => if most <= MOST_ROWS {
+        Some(most) => if most <= most_rows {
             most
         } else {
-            MOST_ROWS
+            most_rows
         },
         None => if is_limited {
-            MOST_ROWS
+            most_rows
         } else {
-            DEFAULT_ROWS
+            default_rows
         },
     }
 }
