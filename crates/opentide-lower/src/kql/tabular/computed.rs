@@ -12,6 +12,10 @@ use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term};
+#[cfg(verus_keep_ghost)]
+use crate::kql::applied_plan::is_whole_value;
+#[cfg(verus_keep_ghost)]
+use crate::kql::beside::lemma_found_has;
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::computed::{
@@ -31,7 +35,7 @@ use crate::kql::scalar::Row;
 use crate::kql::spread::{are_pairs, index_of, limit_of, list_of, makes, name_of};
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::walks_stage;
-use crate::kql::tree::{Argument, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
+use crate::kql::tree::{Argument, Call, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
 #[cfg(verus_keep_ghost)]
 use crate::kql::tree::{Does, Stage};
 use crate::kql::types::{Table, Type};
@@ -183,6 +187,66 @@ pub(super) fn are_computed(table: &Table, of: &Expand) -> bool {
         i += 1;
     }
     true
+}
+
+/// Whether the one list of an `mv-apply` is a value that stands for all of it, which is then
+/// expanded as `mv-expand` expands a computed list ([`is_whole_value`]).
+#[verus_spec(r =>
+    ensures
+        r == (meant_computed(known(table.columns@), *of) && is_whole_value(
+            known(table.columns@),
+            *of,
+        ) && !table.open),
+)]
+pub(super) fn whole_value(table: &Table, of: &Expand) -> bool {
+    if table.open || of.lists.len() != 1 || of.lists[0].1.is_some() {
+        return false;
+    }
+    if of.index.is_some() || of.limit.is_some() || !are_computed(table, of) {
+        return false;
+    }
+    let Some((name, value)) = named_value(&of.lists[0].0) else {
+        return false;
+    };
+    let is_whole = match &value.says {
+        Says::Member(..) | Says::Index(..) => true,
+        Says::Call(call) => {
+            matches!(call.stands, Stands::Nothing)
+                && (call.name.as_str() == "split" || reads_a_text(table, call))
+        }
+        _ => false,
+    };
+    let hidden = as_hidden(name);
+    let taken = table.find(&hidden).is_some();
+    proof! { lemma_found_has(known(table.columns@), as_list(name@)); }
+    is_whole && !taken
+}
+
+/// Whether a call reads one `string` column, by its name, as JSON.
+#[verus_spec(r =>
+    ensures
+        r == ({
+            &&& call.name@ == "parse_json"@ || call.name@ == "todynamic"@ || call.name@
+                == "parsejson"@
+            &&& call.args@.len() == 1
+            &&& call.args@[0] matches Argument::Of(a) && a.says matches Says::Name(n)
+                && n.stands is Nothing && found(known(table.columns@), n.text@) == Some(Type::Str)
+        }),
+)]
+fn reads_a_text(table: &Table, call: &Call) -> bool {
+    let is_parse = call.name.as_str() == "parse_json"
+        || call.name.as_str() == "todynamic"
+        || call.name.as_str() == "parsejson";
+    if !is_parse || call.args.len() != 1 {
+        return false;
+    }
+    let Argument::Of(value) = &call.args[0] else {
+        return false;
+    };
+    let Says::Name(one) = &value.says else {
+        return false;
+    };
+    matches!(one.stands, Stands::Nothing) && matches!(table.find(&one.text), Some(Type::Str))
 }
 
 /// The name of the column that has a list until its elements are out.

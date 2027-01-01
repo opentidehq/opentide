@@ -15,7 +15,7 @@ use crate::kql::applied_plan::{
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::names_of_query;
 
-use super::computed::{as_hidden, column_as};
+use super::computed::{as_hidden, column_as, whole_value};
 use super::lists::{casts_of, lists_by_name, spread};
 use crate::esql::value::stored;
 use crate::form::Term;
@@ -429,9 +429,9 @@ impl Kql<'_> {
         r
     }
 
-    /// `mv-apply` of one plain column of lists that only adds: the expansion in place where
-    /// the column has its lists as it came, from a column of its own where not, and the
-    /// stages. The table is given back where it is none.
+    /// `mv-apply` of one list that only adds. A value that stands for all of a list is expanded
+    /// as `mv-expand` expands it. A plain column of lists is expanded in place where it has its
+    /// lists as it came, from a column of its own where not. Then the stages. The table is given back where it is none.
     #[expect(
         clippy::result_large_err,
         reason = "the table is moved in, and moved back where it is none"
@@ -456,7 +456,8 @@ impl Kql<'_> {
         }
         let found = own_list(&table, of);
         let adds = only_adds(stages);
-        let Some((name, new, written)) = (if adds { found } else { None }) else {
+        let whole = adds && whole_value(&table, of);
+        if !whole && (!adds || found.is_none()) {
             proof! {
                 assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
                     == stages@) implies #[trigger] walks_chosen(ordered, k, from, k, Err(from), s) by {
@@ -470,29 +471,37 @@ impl Kql<'_> {
                 }
             }
             return Err(table);
-        };
-        let bare = match direct_column(&table, of) {
-            Some(pairs) => {
-                let bare = self.applied_in_place(table, of, pairs);
-                proof! { assert(walks_stage(k, from, k, bare, expands)); }
-                bare
-            }
-            None => {
-                let field = Term::field(name, None);
-                proof_decl! { let ghost plain = field.formal(); }
-                let read = field.at(self.s.place(written), self.s.via());
-                proof! {
-                    assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies x
-                        == means::Term::Field(name@, None) by {
-                        lemma_dressed_term(read.formal(), plain, x);
-                    }
+        }
+        let bare = if whole {
+            let bare = self.computed(table, of);
+            proof! { assert(walks_stage(k, from, *self, bare, expands)); }
+            bare
+        } else if let Some((name, new, written)) = found {
+            match direct_column(&table, of) {
+                Some(pairs) => {
+                    let bare = self.applied_in_place(table, of, pairs);
+                    proof! { assert(walks_stage(k, from, k, bare, expands)); }
+                    bare
                 }
-                let bare = applied_column(table, of, name, new, read);
-                proof! { lemma_applied_column_walk(k, from, bare, expands, *of); }
-                bare
+                None => {
+                    let field = Term::field(name, None);
+                    proof_decl! { let ghost plain = field.formal(); }
+                    let read = field.at(self.s.place(written), self.s.via());
+                    proof! {
+                        assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies x
+                            == means::Term::Field(name@, None) by {
+                            lemma_dressed_term(read.formal(), plain, x);
+                        }
+                    }
+                    let bare = applied_column(table, of, name, new, read);
+                    proof! { lemma_applied_column_walk(k, from, bare, expands, *of); }
+                    bare
+                }
             }
+        } else {
+            return Err(table);
         };
-        proof_decl! { let ghost was = bare; }
+        proof_decl! { let ghost (k1, was) = (*self, bare); }
         let plan = bare.plan.at(self.s.place(at), self.s.via());
         proof_decl! { let ghost set = plan; }
         let mid = Table { plan, ..bare };
@@ -518,9 +527,11 @@ impl Kql<'_> {
                         reveal(covers_applied_in_place);
                         lemma_expands_alike(q, t, *of, s, expands);
                     }
-                    assert(carries(k, from, k, was, q, t, u));
-                    lemma_eased_at(k, from, from, k, was, set, k, mid, q, t, u);
-                    lemma_applied_at(ordered, k, from, mid, *self, r, *of, stages@, s, expands, q, w, t);
+                    assert(carries(k, from, k1, was, q, t, u));
+                    lemma_eased_at(k, from, from, k1, was, set, k1, mid, q, t, u);
+                    lemma_applied_at(
+                        ordered, k, from, k1, mid, *self, r, *of, stages@, s, expands, q, w, t,
+                    );
                 }
                 reveal(covers_applied_in_place);
             }

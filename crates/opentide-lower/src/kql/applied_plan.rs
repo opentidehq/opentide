@@ -21,6 +21,7 @@ use super::applied_where::{
     lemma_covered_apply, lemma_given_stays,
 };
 use super::computed::{
+    covers_computed,
     as_list, hidden_columns, hides_as, lemma_as_list, list_value, listed_table, reads_hidden,
 };
 use super::computed_plan::{is_listed, lemma_listed_here};
@@ -49,7 +50,7 @@ use super::spread::{
 };
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
-    covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, runs, sees, stands,
+    covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees, stands,
     walks_first, walks_stage_by, walks_stages, works,
 };
 use super::tree::{Argument, Does, Expand, Expr, Gives, Item, Says, Stage};
@@ -443,6 +444,25 @@ proof fn lemma_adds_covered(q: Asked, t: Tabled, of: Seq<Stage>)
     }
 }
 
+/// Whether a list is a value that stands for all of it, under a name: a member or an element of
+/// a `dynamic`, a `split`, or a text column read as JSON. The lowering makes of `mv-apply` of one
+/// what `mv-expand` of it does, for a closed table that has nothing called as the column that
+/// the list is set in.
+pub(in crate::kql) open spec fn is_whole_value(columns: Seq<(Text, Type)>, x: Expand) -> bool {
+    &&& x.lists@.len() == 1 && x.lists@[0].1 is None && x.index is None && x.limit is None
+    &&& !has_column(columns, hides_as(x, 0))
+    &&& x.lists@[0].0.gives matches Gives::Named(_, Some(e)) && match e.says {
+        Says::Member(..) | Says::Index(..) => true,
+        Says::Call(c) => c.stands is Nothing && (c.name@ == "split"@ || {
+            &&& c.name@ == "parse_json"@ || c.name@ == "todynamic"@ || c.name@ == "parsejson"@
+            &&& c.args@.len() == 1
+            &&& c.args@[0] matches Argument::Of(a) && a.says matches Says::Name(n)
+                && n.stands is Nothing && found(columns, n.text@) == Some(Type::Str)
+        }),
+        _ => false,
+    }
+}
+
 /// Whether the proof covers an `mv-apply` that is expanded in its column: what the theorem of
 /// the meaning asks, what `mv-expand` of the list asks, and that the stages are covered over
 /// the rows that it makes.
@@ -450,19 +470,23 @@ proof fn lemma_adds_covered(q: Asked, t: Tabled, of: Seq<Stage>)
 pub(in crate::kql) open spec fn covers_applied_in_place(q: Asked, t: Tabled, s: Stage) -> bool {
     s.is matches Does::Apply(x, stages, _) && {
         &&& covers_apply(q, t, s)
-        &&& covers_expand(q, t, x)
+        &&& covers_expand(q, t, x) || covers_computed(q, t, x)
         &&& covers_adds(q, expanded(q, t, s), stages@)
     }
 }
 
-/// What the proof covers of an `mv-apply`: what either expansion of its list asks. The lowering
-/// chooses by what it knows of the list and its copies, which nothing is asked of.
+/// What the proof covers of an `mv-apply`: of a column of lists what either expansion of it
+/// asks, and of any other list that it is a whole value. The lowering chooses by what it knows
+/// of the list and its copies, which nothing is asked of.
 pub(in crate::kql) open spec fn covers_applied(q: Asked, t: Tabled, s: Stage) -> bool {
-    covers_applied_in_place(q, t, s) && (s.is matches Does::Apply(x, _, _) && covers_applied_list(
-        q,
-        t,
+    covers_applied_in_place(q, t, s) && (s.is matches Does::Apply(x, _, _) && if are_lists(
+        t.columns,
         x,
-    ))
+    ) {
+        covers_applied_list(q, t, x)
+    } else {
+        is_whole_value(t.columns, x)
+    })
 }
 
 /// A name of something that reads the rows around one.
@@ -1019,6 +1043,7 @@ pub(in crate::kql) proof fn lemma_applied_tables(
 proof fn lemma_carried_on(
     k: Kql,
     from: Table,
+    k1: Kql,
     mid: Table,
     after: Kql,
     to: Table,
@@ -1029,8 +1054,9 @@ proof fn lemma_carried_on(
     made: Tabled,
 )
     requires
-        carries(k, from, k, mid, q, t, u),
-        works(k, mid, q, u) ==> carries(k, mid, after, to, q, u, v),
+        carries(k, from, k1, mid, q, t, u),
+        works(k1, mid, q, u) ==> carries(k1, mid, after, to, q, u, v),
+        after.s.large().len() >= k1.s.large().len(),
         made.columns == v.columns,
         made.stored == v.stored,
         v.stored == t.stored,
@@ -1041,12 +1067,15 @@ proof fn lemma_carried_on(
     ensures
         carries(k, from, after, to, q, t, made),
 {
-    assert(works(k, mid, q, u));
     if after.s.large().len() == k.s.large().len() {
+        assert(works(k1, mid, q, u));
+        assert(moves_on(k, after)) by {
+            assert(moves_on(k, k1) && moves_on(k1, after));
+        }
         assert(works(after, to, q, made));
         if had_room(k, after) && stands(k, from, q, t) {
-            assert(had_room(k, k));
-            assert(stands(k, mid, q, u));
+            assert(had_room(k, k1));
+            assert(stands(k1, mid, q, u));
             assert(stands(after, to, q, v));
             lemma_gives_wider(to.plan.formal(), after.s.named(), q, v, made);
         }
@@ -1090,6 +1119,7 @@ pub(in crate::kql) proof fn lemma_applied_at(
     ordered: bool,
     k: Kql,
     from: Table,
+    k1: Kql,
     mid: Table,
     after: Kql,
     to: Table,
@@ -1104,8 +1134,9 @@ pub(in crate::kql) proof fn lemma_applied_at(
     requires
         s.is matches Does::Apply(of, then, _) && of == x && then@ == stages,
         expands.is == Does::Expand(x),
-        carries(k, from, k, mid, q, t, expanded(q, t, s)),
-        walks_stages(ordered, k, mid, after, to, stages),
+        carries(k, from, k1, mid, q, t, expanded(q, t, s)),
+        walks_stages(ordered, k1, mid, after, to, stages),
+        after.s.large().len() >= k1.s.large().len(),
         at_work(k, from, q, t),
         sees(q, w),
         covers_applied_in_place(q, t, s),
@@ -1116,8 +1147,8 @@ pub(in crate::kql) proof fn lemma_applied_at(
     lemma_applied_tables(q, t, x, stages, s, expands);
     let u = expanded(q, t, s);
     let v = after_stages(q, u, stages, stages.len());
-    lemma_stages_at(ordered, k, mid, after, to, stages, q, w, u);
-    lemma_carried_on(k, from, mid, after, to, q, t, u, v, applied(q, t, s));
+    lemma_stages_at(ordered, k1, mid, after, to, stages, q, w, u);
+    lemma_carried_on(k, from, k1, mid, after, to, q, t, u, v, applied(q, t, s));
 }
 
 /// The same stage is covered whichever way its list is expanded, so that [`walks_chosen`] says
@@ -1146,6 +1177,8 @@ proof fn check_a_plain_apply_is_covered(q: Asked, t: Tabled, s: Stage, b: Text, 
         assert(found(t.columns, l) == Some(Type::Dyn));
         assert(doubled(l) == l);
         assert(covers_applied_list(q, t, x));
+        assert(is_list(t.columns, x.lists@[0]));
+        assert(are_lists(t.columns, x));
     }
 }
 
