@@ -22,10 +22,8 @@
 //! `chosen.rs` is the verified step that uses these. What is left of the general form, for
 //! the lowering itself (`branch.rs`):
 //!
-//! 1. A branch with no filter whose first value is neither a literal nor a field
-//!    ([`fields_only`] does not hold of a box, which is given every column).
-//! 2. Named groups, which `one_reading` writes as one `map` before the assignments.
-//! 3. Branches where a filter follows an assignment: the second way of `branch.rs`.
+//! 1. Named groups, which `one_reading` writes as one `map` before the assignments.
+//! 2. Branches where a filter follows an assignment: the second way of `branch.rs`.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -273,20 +271,6 @@ pub(super) open spec fn entered(one: Moves) -> Test {
     |q: Asked| (one.guard)(q) && (one.test)(q)
 }
 
-/// Whether a value is the same of any two rows whose events are alike, as that of a literal is
-/// and that of a field.
-pub(super) open spec fn fields_only(says: flow::Says) -> bool {
-    forall|g: Ground, a: Asked, b: Asked, x: Event, y: Event|
-        #![trigger is_row(g, a, x), is_row(g, b, y)]
-        is_row(g, a, x) && is_row(g, b, y) && alike(x, y) ==> says(a) == says(b)
-}
-
-/// A branch with no stage of a filter reads its first value of exactly the event of the
-/// statement: such a value has to be one of the event's fields alone.
-pub(super) open spec fn opens(one: Moves) -> bool {
-    one.tests.len() == 0 && one.to.len() > 0 ==> fields_only(one.to[0].1)
-}
-
 /// The statement: each event goes through the first branch that takes it.
 pub(super) open spec fn statement_of(query: Text, cols: Layout, of: Seq<Moves>) -> Stage {
     branched(
@@ -298,62 +282,25 @@ pub(super) open spec fn statement_of(query: Text, cols: Layout, of: Seq<Moves>) 
     )
 }
 
-/// The first assignment of a branch, on the event itself.
-proof fn lemma_first_more(
-    g: Ground,
-    query: Text,
-    cols: Layout,
-    one: (Text, flow::Says),
-    lay: Layout,
-    e: Event,
-    next: Event,
-)
-    requires
-        genuine(g, query, cols, e),
-        linked(g, query, one, lay, e, next),
-        fields_only(one.1),
+/// What a pipeline begins with may be any row of its events.
+proof fn lemma_starts_closed(g: Ground, events: Events)
     ensures
-        behind(starts(g, seq![e]), each_by(assigns(one.0, one.1)))(g, seq![next]),
+        closed(starts(g, events)),
+        starts(g, events)(g, events),
 {
-    reveal(linked);
-    let (name, value) = one;
-    let stage = each_by(assigns(name, value));
-    let z = choose|z: Event|
-        {
-            &&& #[trigger] genuine(g, query, lay, z)
-            &&& alike(e, z)
-            &&& alike(rows::assigned(z, name, value(of_event(g, query, lay, z))), next)
-        };
-    let here = of_event(g, query, cols, e);
-    let there = of_event(g, query, lay, z);
-    assert(is_row(g, here, e));
-    assert(is_row(g, there, z));
-    assert(value(here) == value(there));
-    let made = rows::assigned(e, name, value(here));
-    let (given, out) = (seq![e], seq![made]);
-    assert(stage(g, given, out)) by {
-        assert forall|i: int| 0 <= i < given.len() implies assigns(name, value)(
-            g,
-            #[trigger] given[i],
-            out[i],
-        ) by {
-            assert(is_row(g, here, e));
-        }
-    }
-    assert(all_alike(out, seq![next])) by {
-        assert forall|i: int| 0 <= i < out.len() implies alike(
-            #[trigger] out[i],
-            seq![next][i],
-        ) by {
-            let other = rows::assigned(z, name, value(there));
-            assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == next(n) by {
-                assert(e(n) == z(n));
-                assert(made(n) == other(n));
-                assert(other(n) == next(n));
+    let from = starts(g, events);
+    assert forall|h: Ground, a: Events, b: Events| #[trigger]
+        from(h, a) && #[trigger] all_alike(a, b) implies from(h, b) by {
+        assert forall|i: int| 0 <= i < events.len() implies alike(#[trigger] events[i], b[i]) by {
+            assert(alike(events[i], a[i]));
+            assert(alike(a[i], b[i]));
+            assert forall|n: Text| n.len() > 0 implies #[trigger] events[i](n) == b[i](n) by {
+                assert(events[i](n) == a[i](n));
+                assert(a[i](n) == b[i](n));
             }
         }
     }
-    assert(starts(g, seq![e])(g, given) && stage(g, given, out) && all_alike(out, seq![next]));
+    assert forall|i: int| 0 <= i < events.len() implies alike(#[trigger] events[i], events[i]) by {}
 }
 
 /// The stages that assignments are.
@@ -460,7 +407,6 @@ pub(super) proof fn lemma_kept(
 )
     requires
         gives_for(query, cols, one.tests, one.test, unchanged(), good),
-        opens(one),
         chained(g, query, one.to, events, lays),
         genuine(g, query, cols, events[0]),
         good(g),
@@ -491,10 +437,8 @@ pub(super) proof fn lemma_kept(
         assert(events.last() == events[n + 1]);
         if before.len() == 0 {
             assert(n == 0 && one.tests.len() == 0);
-            assert(events[0] == e);
-            assert(to[0] == to[n]);
-            lemma_first_more(g, query, cols, to[0], lays[0], e, events.last());
-            assert(stages.drop_last() =~= Seq::<Stage>::empty());
+            assert(events[n] == e);
+            lemma_starts_closed(g, seq![e]);
             reveal_with_fuel(one_after_another, 2);
             assert(was == starts(g, seq![e]));
         } else {
@@ -502,8 +446,8 @@ pub(super) proof fn lemma_kept(
                 one_after_another(starts(g, seq![e]), before.drop_last()),
                 before.last(),
             );
-            lemma_one_more(g, query, to[n], lays[n], events[n], events.last(), was);
         }
+        lemma_one_more(g, query, to[n], lays[n], events[n], events.last(), was);
     }
 }
 
@@ -612,7 +556,6 @@ pub(super) proof fn lemma_through(
                 unchanged(),
                 good,
             ),
-        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         genuine(g, query, cols, e),
         good(g),
         gets(g, query, cols, of, e, out),
@@ -651,7 +594,6 @@ pub(super) proof fn lemma_through(
                 &&& events[0] == e
                 &&& out == seq![events.last()]
             };
-        assert(opens(of[k]));
         lemma_kept(g, query, cols, of[k], good, events, lays);
         assert(guards[k](g, e));
         assert(crate::cql::stages::read::branches::takes_branch(g, guards, read, true, e, k, out));
@@ -681,7 +623,6 @@ pub(super) proof fn lemma_statement(
                 unchanged(),
                 good,
             ),
-        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         was(g, before),
         good(g),
         outs.len() == before.len(),
@@ -766,7 +707,6 @@ proof fn lemma_moved_taken(
                 unchanged(),
                 |g: Ground| true,
             ),
-        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         forall|q: Asked| #[trigger] some(q) == (first_move(of, q, 0) < of.len()),
         closed(was),
         behind(was, passing(query, cols, some))(g, b1),
@@ -859,7 +799,6 @@ pub(super) proof fn lemma_moved_flows(
                 unchanged(),
                 |g: Ground| true,
             ),
-        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         forall|q: Asked| #[trigger] some(q) == (first_move(of, q, 0) < of.len()),
         forall|g: Ground, a: Record, b: Record|
             #![trigger turns(g, a, b)]

@@ -10,8 +10,7 @@
 //! is a `map` over them, which sets its field on the rows of that branch and leaves it on
 //! every other: the input is read once. That form is lowered and proved in
 //! `steps/calls/branches/chosen.rs`; `one_reading` here writes it where a filter names a
-//! group, and where a branch with no filter begins with a value that is neither a literal
-//! nor a field.
+//! group.
 //!
 //! With any other stage, each branch is a plan of its own over the rows with its number:
 //! its stages are lowered one after another, so that a value reads what the stages before
