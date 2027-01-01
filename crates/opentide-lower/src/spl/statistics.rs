@@ -6,14 +6,14 @@ use super::columns::Columns;
 use super::pins::put;
 use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
-use super::stages::says;
+use super::stages::{natural, says};
 use super::table::{Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, plan};
 use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
     Term, Why, int,
 };
-use crate::words::{ListKey, MissingKey, OnEmpty, Repeats};
+use crate::words::{DropKeep, ListKey, Maps, MissingKey, OnEmpty, Repeats};
 
 /// The names after `by`, each once, `None` where one is no name.
 // unproved(pending #5244)
@@ -59,6 +59,19 @@ fn key_column(of: Column) -> Column {
 fn sorted(keys: &[String]) -> Running {
     let read = |name: &String| (Term::field(&own(name), None), false);
     Running::By(keys.iter().map(read).collect())
+}
+
+/// The rows of a `chart` by one field: by its key as `sort` compares a text, and then by the
+/// key itself. A time stands by the time.
+// unproved(pending #5244)
+fn charted(name: &str, kind: Kind) -> Running {
+    let read = Term::field(&own(name), None);
+    let mut keys: Vec<(Term, bool)> = Vec::new();
+    if kind != Kind::Time {
+        keys.extend(natural(&read).map(|term| (term, false)));
+    }
+    keys.push((read, false));
+    Running::By(keys)
 }
 
 /// The rows with what the aggregates are computed into.
@@ -111,7 +124,8 @@ impl Lowering<'_> {
             columns.insert(name, *column);
         }
         // With nothing to read, a count still has a row, and another function
-        // has not.
+        // has not: without `by` and a count, there is a row only where an
+        // aggregate has a value.
         let counts = made.all.iter().any(|a| {
             matches!(
                 crate::form::under(a.draft(), "agg").map(|j| &j.kind),
@@ -119,11 +133,19 @@ impl Lowering<'_> {
             )
         });
         let empty = if counts { OnEmpty::Row } else { OnEmpty::None };
+        let valued = (names.is_empty() && !counts).then(|| {
+            let some =
+                (made.columns.iter()).map(|(n, _)| Predicate::present(Term::field(&own(n), None)));
+            Predicate::some_of(some.collect())
+        });
         let keys = self.keys(names, &table);
         let mut made = made;
         let aggs = std::mem::take(&mut made.all);
         let aggs = aggs.into_iter().map(named).collect();
-        let plan = finished(table.plan.group(keys, aggs, empty), made);
+        let mut plan = finished(table.plan.group(keys, aggs, empty), made);
+        if let Some(valued) = valued {
+            plan = plan.filter(valued);
+        }
         let order = sorted(names);
         Table::of(plan, columns, order)
     }
@@ -159,7 +181,10 @@ impl Lowering<'_> {
         };
         let mut after = self.grouped(&names, made, table);
         if name == "chart" {
-            after.order = Running::Unknown;
+            after.order = match names.as_slice() {
+                [one] => charted(one, after.column(one).kind),
+                _ => Running::Unknown,
+            };
         }
         Ok(after)
     }
@@ -208,13 +233,14 @@ impl Lowering<'_> {
             if !table.may_have(name) || names.is_empty() && made.always(name) {
                 continue;
             }
-            // A time beside what an event may have in that field stays a time: of the two
-            // together nothing could be counted.
-            let timed = made
-                .columns
-                .iter()
-                .any(|(n, column)| n == name && column.kind == Kind::Time);
-            if was.kind == Kind::Time || timed && !table.columns.contains_key(name) {
+            // A time keeps its old time. Beside anything else that an event may have in
+            // that field it stays a time too, but nothing could be counted of the two.
+            let times = || made.columns.iter().filter(|(n, _)| n == name);
+            let some_time = times().any(|(_, column)| column.kind == Kind::Time);
+            if was.kind == Kind::Time && times().all(|(_, column)| column.kind == Kind::Time) {
+                let old = table.read(name);
+                made.keep_old(name, old, was);
+            } else if was.kind == Kind::Time || some_time && !table.columns.contains_key(name) {
                 self.guess(at);
             } else {
                 made.keep_old(name, Term::field(&own(name), None), was);
@@ -283,7 +309,7 @@ impl Lowering<'_> {
         clippy::too_many_lines,
         reason = "the options, the counts and their columns"
     )]
-    // unproved(pending #5244): what `ranked` leaves: beside a `by` the share is of a window whose key is a whole list, where Splunk has each of its values
+    // unproved(pending #5244): what `ranked` leaves: the share beside a `by`, and a field of times
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
@@ -339,6 +365,22 @@ impl Lowering<'_> {
             columns.insert(name, key_column(of));
         }
         let keys: Vec<String> = per.iter().chain(&names).cloned().collect();
+        // A row counts once for each value of each field after `by`, repeated
+        // ones too: such a list is opened into rows before anything is counted.
+        let mut table = table;
+        for name in &per {
+            if self.field(name, &table).list {
+                let one = Column {
+                    list: false,
+                    ..table.column(name)
+                };
+                table = table.with(|plan| {
+                    let column = vec![(own(name), own(name))];
+                    plan.expand(column, DropKeep::Drop, DropKeep::Drop, Maps::One)
+                });
+                table.set(name, one);
+            }
+        }
         let read = |name: &String| Term::field(&own(name), None);
         let hits = || Term::field("$count", None);
         // What a percentage is of are the rows that have every field, however many

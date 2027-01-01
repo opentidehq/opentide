@@ -236,7 +236,7 @@ fn elastic_goldens() {
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
     assert_eq!(text(&goldens, "platform"), Some("elastic"));
     let cases = goldens["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 32);
+    assert_eq!(cases.len(), 33);
     let elastic = PlatformId::Elastic;
     let found: Vec<String> = cases
         .iter()

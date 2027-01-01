@@ -317,3 +317,17 @@ fn a_lookup_says_who_asked_for_its_one_row() {
     let left_out = told("match(file=\"t.csv\", field=x, include=[b])");
     assert!(left_out.contains("\"n\":{\"value\":1,"), "{left_out}");
 }
+
+#[test]
+fn a_filtering_lookup_by_several_fields_tests_each_against_its_column() {
+    for query in [
+        "match(file=\"t.csv\", field=[x,y], column=[c,d], include=[])",
+        "!match(file=\"t.csv\", field=[x,y], column=[c,d])",
+    ] {
+        let module = told(query);
+        for said in ["\"param\":\"key0\"", "\"param\":\"key1\""] {
+            assert!(module.contains(said), "{said} in {module}");
+        }
+        assert!(!module.contains("\"key2\""), "{module}");
+    }
+}

@@ -453,6 +453,22 @@ impl Lowering<'_> {
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
                 union(tables, true)
             }
+            // Only of a column of times, which is its seconds before the rows
+            // are opened: a row without the field then has an empty text there.
+            "mvexpand" => {
+                let Does::Mvexpand(Some(field)) = &of.does else {
+                    return Err(table);
+                };
+                let limited = super::headed::limit_of(of)
+                    .is_some_and(|n| n.is_none_or(|n| super::headed::count_of(n).is_some()));
+                let timed = matches!(table.column(field).kind, Kind::Time);
+                if !limited || !timed || field == "_time" || table.is_arrival(field) {
+                    return Err(table);
+                }
+                let seconds = super::counted::texts(&self.field(field, &table));
+                let table = put(table, field, seconds, Column::one(Kind::Text));
+                super::spread::spread(self, of, field, table)?
+            }
             "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
             "makeresults" if first => {
@@ -674,7 +690,9 @@ impl Lowering<'_> {
                 let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
                 Ok(union(vec![table, inner], false))
             }
-            Does::Join(Some(pipeline), names) => self.join(of, pipeline, names, table),
+            Does::Join(Some(pipeline), names, later) => {
+                self.join(of, pipeline, names, later, table)
+            }
             _ => Err(table),
         }
     }
@@ -686,6 +704,7 @@ impl Lowering<'_> {
         of: &Stage,
         pipeline: &Pipeline,
         names: &[String],
+        later: &[String],
         table: Table,
     ) -> Result<Table, Table> {
         let Some(how) = super::joined::asked(of) else {
@@ -697,7 +716,7 @@ impl Lowering<'_> {
         }
         let inner = self.pipeline(pipeline);
         self.slow();
-        Ok(self.partnered(table, inner, names, how))
+        Ok(self.partnered(table, inner, names, later, how))
     }
 
     // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
@@ -882,6 +901,9 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 /// The number that a text starts with, after the blanks at its start.
 const NUMBER: &str = r"^[ \t]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
+/// A text that is a number and nothing else.
+const ALONE: &str = r"^[ \t]*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$";
+
 /// The part of a text that [`NUMBER`] finds, or its group.
 fn numbered(of: Term, group: u32) -> Term {
     Term::call("capture", vec![of])
@@ -910,7 +932,12 @@ fn leading_number(of: super::expression::Val) -> Term {
 /// else the text. What starts with no number stands before or after the digits, and what is an
 /// address, `10.2.0.1`, goes among the numbers by the first of its four, and among addresses by all.
 /// Splunk compares an address with a number by `10.2`, which puts some of them in a circle: no key
-/// says that, and the whole numbers stand right here.
+/// says that, and the whole numbers stand right here. So does an address beside a fraction: Splunk
+/// has `10.1` before `10.2.0.1`, and these keys the other way round.
+///
+/// Texts that are the same number tie (`10`, `010`, `10.0`, `1e1`), so a number and nothing else has
+/// an empty last key. Splunk compares `10 a` with any other text by the text, which is a circle too
+/// (`10` before `10 a` before `1e1`): here it stands after all that are the number 10.
 // unproved(pending #5244)
 pub(super) fn natural(of: &Term) -> [Term; 4] {
     let number = number(numbered(of.again(), 1));
@@ -934,7 +961,19 @@ pub(super) fn natural(of: &Term) -> [Term; 4] {
         .with("group", 1);
     let number = Term::choose(vec![(four, self::number(first))], Some(number));
     let address = Term::call("cast", vec![of.again()]).with("to", "ip");
-    [place, number, address, of.again()]
+    let alone = super::expression::matches(of.again(), ALONE);
+    let text = Term::choose(vec![(alone, Term::text(""))], Some(of.again()));
+    [place, number, address, text]
+}
+
+/// The keys of `sort num(…)`: the number that a text starts with. What starts with none is after
+/// the numbers, in both directions, by the text.
+// unproved(pending #5244)
+pub(super) fn numeric(of: &Term) -> [Term; 2] {
+    let number = number(numbered(of.again(), 1));
+    let is_number = Predicate::present(number.again());
+    let text = Term::choose(vec![(is_number, Term::text(""))], Some(of.again()));
+    [number, text]
 }
 
 /// Rows that stay where they are when the columns for which `lost` holds change: their keys
