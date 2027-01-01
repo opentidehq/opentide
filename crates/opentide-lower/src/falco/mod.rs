@@ -47,6 +47,8 @@ mod operator;
 mod part;
 mod pattern;
 #[cfg(verus_keep_ghost)]
+pub mod posix;
+#[cfg(verus_keep_ghost)]
 mod sift;
 mod stand;
 

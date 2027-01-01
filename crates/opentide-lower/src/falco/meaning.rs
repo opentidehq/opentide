@@ -1061,11 +1061,27 @@ pub open spec fn two_globbed(paths: Seq<Text>) -> bool {
         )
 }
 
-/// A POSIX regular expression as RE2 writes it; `None` where RE2 refuses it.
-pub uninterp spec fn posix_regex(pattern: Text) -> Option<Text>;
+/// A `regex` of Falco, which RE2 reads in its POSIX mode, as a module writes it
+/// for the default mode; `None` where RE2 refuses it. The two modes read a
+/// quantifier after a quantifier differently: `x+?` is `(x+)?` in the POSIX mode,
+/// which is how a POSIX pattern is meant, and a lazy `+` in the default one. So
+/// what is written is each item with its first quantifier, and each one more
+/// joined or put around `(?:...)` ([`posix::item`](super::posix::item)).
+pub open spec fn posix_regex(pattern: Text) -> Option<Text> {
+    match super::posix::level(pattern) {
+        Some((written, rest)) => if rest.len() == 0 {
+            Some(written)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
 
 /// Whether a path has no component, so that every path is under it.
-pub uninterp spec fn is_root(path: Text) -> bool;
+pub open spec fn is_root(path: Text) -> bool {
+    forall|i: int| 0 <= i < path.len() ==> #[trigger] path[i] == '/'
+}
 
 /// The text whose bytes some hexadecimal digits say.
 pub ghost enum Bytes {

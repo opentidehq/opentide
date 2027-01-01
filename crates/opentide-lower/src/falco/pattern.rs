@@ -5,10 +5,11 @@
 //! `fnmatch` runs in the C locale, so `?` and a bracket take one byte, and an
 //! `é` is two of them.
 //!
-//! What is written for a glob and for a path is proved to be what `globbed` says.
-//! The rest is trusted: the meaning only names what it answers, and the tests
-//! below hold it.
+//! What is written is proved to be what `globbed` and `posix` say of a glob, of a
+//! path and of a `regex`. Trusted is only what some hexadecimal digits say: the
+//! meaning names what it answers, and a test below holds it.
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::pattern::{Named, among};
@@ -26,6 +27,8 @@ use super::globbed;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::number::letters;
+#[cfg(verus_keep_ghost)]
+use super::posix;
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
 
@@ -1135,49 +1138,422 @@ pub(super) fn under(prefix: &str) -> Option<String> {
     Some(made)
 }
 
-/// The length of the `{n}`, `{n,}` or `{n,m}` at the head of a text.
-fn repeat(rest: &str) -> Option<usize> {
-    let inside = rest.strip_prefix('{')?;
-    let inside = inside.get(..inside.find('}')?)?;
-    let (least, most) = inside.split_once(',').unwrap_or((inside, ""));
-    let digits = |of: &str| of.bytes().all(|b| b.is_ascii_digit());
-    (!least.is_empty() && digits(least) && digits(most)).then_some(inside.len() + 2)
+/// Where the first `c` from a place on is, or the length.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        from <= r <= of@.len(),
+        r - from == posix::first_of(of@.skip(from as int), c),
+)]
+fn find(of: &[char], from: usize, c: char) -> usize {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            posix::first_of(of@.skip(from as int), c) == (i - from) + posix::first_of(
+                of@.skip(i as int),
+                c,
+            ),
+        decreases of@.len() - i
+    ))]
+    while i < of.len() && of[i] != c {
+        proof! { assert(of@.skip(i as int).skip(1) =~= of@.skip(i + 1)); }
+        i += 1;
+    }
+    i
 }
 
-/// The length of the class at the head of a text; `None` where RE2 in POSIX
-/// mode refuses it.
-fn posix_class(rest: &str) -> Option<usize> {
-    let mut chars = rest.char_indices().skip(1).peekable();
-    chars.next_if(|(_, c)| *c == '^');
-    let mut first = true;
-    while let Some((at, c)) = chars.next() {
-        match c {
-            ']' if !first => return Some(at + 1),
-            '\\' => posix_escape(chars.next()?.1, chars.peek().map(|(_, c)| *c))?,
-            '[' if chars.peek().is_some_and(|(_, c)| *c == ':') => {
-                if let Some(len) = rest.get(at + 2..)?.find(":]") {
-                    while chars.next_if(|(next, _)| *next < at + 4 + len).is_some() {}
-                }
-            }
-            _ => {}
+/// Whether that is a count of a repetition.
+#[verus_spec(r =>
+    ensures
+        r == posix::is_count(of@),
+)]
+fn count(of: &[char]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|k: int| 0 <= k < i ==> posix::is_digit(#[trigger] of@[k]),
+        decreases of@.len() - i
+    ))]
+    while i < of.len() {
+        if !of[i].is_ascii_digit() {
+            return false;
         }
+        i += 1;
+    }
+    !of.is_empty() && (of[0] != '0' || of.len() == 1)
+}
+
+/// The length of the quantifier at a place, 0 where there is none.
+#[verus_spec(r =>
+    requires
+        at <= of@.len(),
+    ensures
+        r == posix::quantifier(of@.skip(at as int)),
+        at + r <= of@.len(),
+)]
+fn quantifier(of: &[char], at: usize) -> usize {
+    if at >= of.len() {
+        return 0;
+    }
+    match of[at] {
+        '*' | '+' | '?' => 1,
+        '{' => {
+            let end = find(of, at + 1, '}');
+            proof! { assert(of@.skip(at as int).skip(1) =~= of@.skip(at + 1)); }
+            if end == of.len() {
+                return 0;
+            }
+            let inside = slice_subrange(of, at + 1, end);
+            proof! { assert(inside@ =~= of@.skip(at as int).subrange(1, end - at)); }
+            let comma = find(inside, 0, ',');
+            proof! { assert(inside@.skip(0) =~= inside@); }
+            let least = slice_subrange(inside, 0, comma);
+            proof! { assert(least@ =~= inside@.take(comma as int)); }
+            let mut bounds = count(least);
+            if bounds && comma < inside.len() && comma + 1 < inside.len() {
+                let most = slice_subrange(inside, comma + 1, inside.len());
+                proof! { assert(most@ =~= inside@.skip(comma + 1)); }
+                bounds = count(most);
+            }
+            if bounds { end - at + 1 } else { 0 }
+        }
+        _ => 0,
+    }
+}
+
+#[verus_spec(r =>
+    ensures
+        r == posix::is_octal(c),
+)]
+fn octal(c: char) -> bool {
+    matches!(c, '0'..='7')
+}
+
+/// Whether the POSIX mode takes a `\` before `c`.
+#[verus_spec(r =>
+    ensures
+        r == posix::escapes(c, then_octal),
+)]
+fn escapes(c: char, then_octal: bool) -> bool {
+    (matches!(c, '1'..='7') && then_octal)
+        || !c.is_ascii_alphanumeric()
+        || matches!(c, '0' | 'a' | 'f' | 'n' | 'r' | 't' | 'v' | 'x')
+}
+
+/// Where the hexadecimal digits from a place on end.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        from <= r <= of@.len(),
+        r - from == posix::hex_digits(of@.skip(from as int)),
+)]
+fn hex_end(of: &[char], from: usize) -> usize {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            posix::hex_digits(of@.skip(from as int)) == (i - from) + posix::hex_digits(
+                of@.skip(i as int),
+            ),
+        decreases of@.len() - i
+    ))]
+    while i < of.len() && of[i].is_ascii_hexdigit() {
+        proof! { assert(of@.skip(i as int).skip(1) =~= of@.skip(i + 1)); }
+        i += 1;
+    }
+    i
+}
+
+/// The length of the escape at a place, where a `\` stands.
+#[verus_spec(r =>
+    requires
+        at < of@.len(),
+        of@[at as int] == '\\',
+    ensures
+        match posix::escape_len(of@.skip(at as int)) {
+            Some(n) => r == Some(n as usize) && 0 < n && at + n <= of@.len(),
+            None => r is None,
+        },
+)]
+fn escape(of: &[char], at: usize) -> Option<usize> {
+    let left = of.len() - at;
+    if left < 2 {
+        return None;
+    }
+    let c = of[at + 1];
+    if !escapes(c, left > 2 && octal(of[at + 2])) {
+        return None;
+    }
+    if octal(c) {
+        return Some(if left > 2 && octal(of[at + 2]) {
+            if left > 3 && octal(of[at + 3]) { 4 } else { 3 }
+        } else {
+            2
+        });
+    }
+    if c == 'x' && left > 2 && of[at + 2] == '{' {
+        let end = hex_end(of, at + 3);
+        proof! { assert(of@.skip(at as int).skip(3) =~= of@.skip(at + 3)); }
+        return Some(if end > at + 3 && end < of.len() && of[end] == '}' {
+            end - at + 1
+        } else {
+            2
+        });
+    }
+    if c == 'x' && left > 3 && of[at + 2].is_ascii_hexdigit() && of[at + 3].is_ascii_hexdigit() {
+        Some(4)
+    } else {
+        Some(2)
+    }
+}
+
+/// Where the first `:]` from a place on is.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        match posix::name_end(of@.skip(from as int)) {
+            Some(n) => r == Some((from + n) as usize) && from + n + 2 <= of@.len(),
+            None => r is None,
+        },
+)]
+fn name_end(of: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            posix::name_end(of@.skip(from as int)) == posix::longer(
+                (i - from) as nat,
+                posix::name_end(of@.skip(i as int)),
+            ),
+        decreases of@.len() - i
+    ))]
+    while of.len() - i >= 2 {
+        if of[i] == ':' && of[i + 1] == ']' {
+            return Some(i);
+        }
+        proof! { assert(of@.skip(i as int).skip(1) =~= of@.skip(i + 1)); }
+        i += 1;
+    }
+    None
+}
+
+/// Where the class whose members start at a place ends, after its `]`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        match posix::members_len(of@.skip(from as int), true) {
+            Some(n) => r == Some((from + n) as usize) && 0 < n && from + n <= of@.len(),
+            None => r is None,
+        },
+)]
+fn posix_class_end(of: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    let mut first = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            first ==> i == from,
+            posix::members_len(of@.skip(from as int), true) == posix::longer(
+                (i - from) as nat,
+                posix::members_len(of@.skip(i as int), first),
+            ),
+        decreases of@.len() - i
+    ))]
+    while i < of.len() {
+        proof_decl! { let ghost p = of@.skip(i as int); }
+        let c = of[i];
+        if c == ']' && !first {
+            return Some(i + 1);
+        }
+        let mut next = i + 1;
+        if c == '\\' {
+            let left = of.len() - i;
+            if left < 2 || !escapes(of[i + 1], left > 2 && octal(of[i + 2])) {
+                return None;
+            }
+            next = i + 2;
+        } else if c == '[' && of.len() - i > 1 && of[i + 1] == ':' {
+            proof! { assert(p.skip(2) =~= of@.skip(i + 2)); }
+            if let Some(end) = name_end(of, i + 2) {
+                next = end + 2;
+            }
+        }
+        proof! { assert(p.skip(next - i) =~= of@.skip(next as int)); }
+        i = next;
         first = false;
     }
     None
 }
 
-/// `None` for an escape that RE2 in POSIX mode refuses: a Perl or a Unicode
-/// class, a boundary, a back reference.
-fn posix_escape(of: char, next: Option<char>) -> Option<()> {
-    let octal = matches!(of, '1'..='7') && matches!(next, Some('0'..='7'));
-    (octal || !of.is_ascii_alphanumeric() || "0afnrtvx".contains(of)).then_some(())
+/// The length of the item at a place that is no group; `None` where RE2 refuses
+/// it.
+#[verus_spec(r =>
+    requires
+        at < of@.len(),
+    ensures
+        match posix::item_len(of@.skip(at as int)) {
+            Some(n) => r == Some(n as usize) && 0 < n && at + n <= of@.len(),
+            None => r is None,
+        },
+)]
+fn atom(of: &[char], at: usize) -> Option<usize> {
+    match of[at] {
+        '\\' => escape(of, at),
+        '[' => {
+            let open = if of.len() - at > 1 && of[at + 1] == '^' {
+                2
+            } else {
+                1
+            };
+            proof! { assert(of@.skip(at as int).skip(open as int) =~= of@.skip(at + open)); }
+            let end = posix_class_end(of, at + open)?;
+            Some(end - at)
+        }
+        _ => Some(1),
+    }
+}
+
+/// Writes the characters from here to there.
+#[verus_spec(
+    requires
+        from <= to <= of@.len(),
+    ensures
+        final(into)@ == old(into)@ + of@.subrange(from as int, to as int),
+)]
+fn copy(into: &mut Vec<char>, of: &[char], from: usize, to: usize) {
+    let mut i = from;
+    proof! { assert(into@ =~= into@ + of@.subrange(from as int, from as int)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= of@.len(),
+            into@ == old(into)@ + of@.subrange(from as int, i as int),
+        decreases to - i
+    ))]
+    while i < to {
+        into.push(of[i]);
+        i += 1;
+        proof! { assert(into@ =~= old(into)@ + of@.subrange(from as int, i as int)); }
+    }
+}
+
+/// Writes the quantifiers of the item that is written from `start` on, and
+/// gives where they end.
+#[verus_spec(r =>
+    requires
+        at <= of@.len(),
+        start <= old(made)@.len(),
+    ensures
+        at <= r <= of@.len(),
+        final(made)@.len() >= start,
+        ({
+            let (written, rest) = posix::quantified(
+                old(made)@.skip(start as int),
+                of@.skip(at as int),
+            );
+            final(made)@ == old(made)@.take(start as int) + written && of@.skip(r as int) == rest
+        }),
+)]
+fn quantifiers(of: &[char], at: usize, made: &mut Vec<char>, start: usize) -> usize {
+    proof_decl! {
+        let ghost item = made@.skip(start as int);
+        let ghost before = made@.take(start as int);
+    }
+    proof! { assert(of@.len() == of.len()); }
+    let size = quantifier(of, at);
+    if size == 0 {
+        proof! { assert(made@ =~= before + item); }
+        return at;
+    }
+    // The last quantifier, where it is one character.
+    let mut last = if size == 1 { Some(of[at]) } else { None };
+    proof_decl! { let ghost mut said = of@.skip(at as int).take(size as int); }
+    copy(made, of, at, at + size);
+    let mut i = at + size;
+    proof! {
+        assert(of@.subrange(at as int, at + size) =~= said);
+        assert(made@.skip(start as int) =~= item + said);
+        assert(made@.take(start as int) =~= before);
+        assert(of@.skip(at as int).skip(size as int) =~= of@.skip(i as int));
+        assert(size == 1 ==> said =~= seq![of@[at as int]]);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= i <= of@.len(),
+            start < made@.len(),
+            made@.take(start as int) == before,
+            of@.len() == of.len(),
+            item == old(made)@.skip(start as int),
+            before == old(made)@.take(start as int),
+            last matches Some(c) ==> said == seq![c],
+            last is None ==> said.len() != 1,
+            posix::quantified(item, of@.skip(at as int)) == posix::stacked(
+                made@.skip(start as int),
+                said,
+                of@.skip(i as int),
+            ),
+        decreases of@.len() - i
+    ))]
+    loop {
+        let size = quantifier(of, i);
+        if size == 0 {
+            proof! { assert(made@ =~= before + made@.skip(start as int)); }
+            return i;
+        }
+        proof_decl! {
+            let ghost p = of@.skip(i as int);
+            let ghost written = made@.skip(start as int);
+        }
+        proof! {
+            assert(p.skip(size as int) =~= of@.skip(i + size));
+            assert(p.take(size as int) =~= of@.subrange(i as int, i + size));
+            assert(size == 1 ==> p.take(1) =~= seq![of@[i as int]]);
+        }
+        match last {
+            Some(it) if size == 1 => {
+                proof! { assert(seq![it][0] == it); }
+                if of[i] != it {
+                    // Two different ones are `*`.
+                    made.pop();
+                    made.push('*');
+                    last = Some('*');
+                    proof! {
+                        assert(p.take(1)[0] == of@[i as int]);
+                        said = seq!['*'];
+                        assert(made@.skip(start as int) =~= written.drop_last().push('*'));
+                        assert(made@.take(start as int) =~= before);
+                    }
+                }
+            }
+            _ => {
+                let mut around = made.split_off(start);
+                made.push('(');
+                made.push('?');
+                made.push(':');
+                made.append(&mut around);
+                made.push(')');
+                copy(made, of, i, i + size);
+                last = if size == 1 { Some(of[i]) } else { None };
+                proof! {
+                    said = p.take(size as int);
+                    assert(made@.skip(start as int) =~= seq!['(', '?', ':'] + written + seq![')']
+                        + said);
+                    assert(made@.take(start as int) =~= before);
+                }
+            }
+        }
+        i += size;
+    }
 }
 
 /// A pattern of `regex` as RE2 reads one outside of its POSIX mode: a quantifier
 /// after a quantifier is one more there, and never makes the first lazy. `None`
 /// for a pattern that the POSIX mode refuses.
-// unproved(pending #5459)
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         match meaning::posix_regex(pattern@) {
@@ -1186,73 +1562,145 @@ fn posix_escape(of: char, next: Option<char>) -> Option<()> {
         },
 )]
 pub(super) fn of_posix(pattern: &str) -> Option<String> {
-    let mut made = String::with_capacity(pattern.len());
-    // Where the groups that are open start, and the last atom.
-    let mut groups = Vec::new();
-    let mut atom: Option<usize> = None;
-    let mut quantified = false;
-    let mut rest = pattern;
-    while let Some(c) = rest.chars().next() {
-        let size = match c {
-            '*' | '+' | '?' => Some(1),
-            '{' => repeat(rest),
-            _ => None,
-        };
-        let mut len = c.len_utf8();
-        if let Some(size) = size {
-            let from = atom?;
-            len = size;
-            let simple = made.ends_with(['*', '+', '?']);
-            if quantified && size == 1 && simple {
-                // Two different ones are `*`.
-                if !made.ends_with(c) {
-                    made.pop();
-                    made.push('*');
-                }
-            } else {
-                if quantified {
-                    made.insert_str(from, "(?:");
-                    made.push(')');
-                }
-                made.push_str(rest.get(..len)?);
-            }
-            quantified = true;
-        } else {
-            let start = made.len();
-            quantified = false;
-            atom = Some(start);
-            match c {
-                '\\' => {
-                    let mut next = rest.chars().skip(1);
-                    let of = next.next()?;
-                    posix_escape(of, next.next())?;
-                    len += of.len_utf8();
-                }
-                '[' => len = posix_class(rest)?,
-                '(' if rest.starts_with("(?") => return None,
-                '(' => {
-                    groups.push(start);
-                    atom = None;
-                }
-                '|' => atom = None,
-                ')' => atom = Some(groups.pop()?),
-                _ => {}
-            }
-            made.push_str(rest.get(..len)?);
+    let all = letters(pattern);
+    let mut made: Vec<char> = Vec::new();
+    // Where the groups that are open start.
+    let mut groups: Vec<usize> = Vec::new();
+    let mut i = 0;
+    proof! {
+        assert(all@.skip(0) =~= all@);
+        match posix::level(all@) {
+            Some((written, _)) => { assert(Seq::<char>::empty() + written =~= written); }
+            None => {}
         }
-        rest = rest.get(len..)?;
     }
-    groups.is_empty().then_some(made)
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == pattern@,
+            i <= all@.len(),
+            posix::within(groups@, made@),
+            forall|k: int, l: int| 0 <= k < l < groups@.len() ==> groups@[k] < groups@[l],
+            meaning::posix_regex(pattern@) == posix::resume(groups@, made@, all@.skip(i as int)),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        proof_decl! {
+            let ghost p = all@.skip(i as int);
+            let ghost was = made@;
+            let ghost open = groups@;
+        }
+        let c = all[i];
+        proof! {
+            assert(p.skip(1) =~= all@.skip(i + 1));
+            assert(p.len() > 1 ==> p[1] == all@[i + 1]);
+        }
+        if c == '|' {
+            proof! {
+                posix::lemma_resume_after(open, was, seq!['|'], p, p.skip(1));
+                assert(was + seq!['|'] =~= was.push('|'));
+            }
+            made.push('|');
+            i += 1;
+        } else if c == ')' {
+            proof! {
+                assert(posix::level(p) == Some((Seq::<char>::empty(), p)));
+                assert(was + Seq::<char>::empty() =~= was);
+            }
+            let start = groups.pop()?;
+            made.push(')');
+            proof! {
+                assert(open[open.len() - 1] == start);
+                assert(was.skip(start as int) + Seq::<char>::empty() + seq![')']
+                    =~= made@.skip(start as int));
+                assert(was.take(start as int) =~= made@.take(start as int));
+            }
+            i = quantifiers(&all, i + 1, &mut made, start);
+            proof! {
+                assert forall|k: int| 0 <= k < groups@.len() implies (#[trigger] groups@[k])
+                    < made@.len() by {
+                    assert(open[k] < open[open.len() - 1]);
+                }
+            }
+        } else if c == '(' {
+            if i + 1 < all.len() && all[i + 1] == '?' {
+                proof! { posix::lemma_resume_item(open, was, p); }
+                return None;
+            }
+            proof! { posix::lemma_resume_group(open, was, p, made.len()); }
+            groups.push(made.len());
+            made.push('(');
+            i += 1;
+        } else {
+            proof! { posix::lemma_resume_item(open, was, p); }
+            if quantifier(&all, i) > 0 {
+                return None;
+            }
+            let size = atom(&all, i)?;
+            let start = made.len();
+            copy(&mut made, &all, i, i + size);
+            proof! {
+                assert(made@.skip(start as int) =~= p.take(size as int));
+                assert(made@.take(start as int) =~= was);
+                assert(p.skip(size as int) =~= all@.skip(i + size));
+            }
+            i = quantifiers(&all, i + size, &mut made, start);
+        }
+    }
+    proof! {
+        assert(all@.skip(i as int) =~= Seq::<char>::empty());
+        assert(made@ + Seq::<char>::empty() =~= made@);
+    }
+    if !groups.is_empty() {
+        return None;
+    }
+    Some(string(&made))
+}
+
+/// The text of some characters.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+fn string(of: &[char]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            out@ == of@.take(i as int),
+        decreases of@.len() - i
+    ))]
+    while i < of.len() {
+        out.push(of[i]);
+        i += 1;
+        proof! { assert(out@ =~= of@.take(i as int)); }
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
 }
 
 /// Whether a path has no component, so that every path is under it.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == meaning::is_root(path@),
 )]
 pub(super) fn has_no_component(path: &str) -> bool {
-    path.split('/').all(str::is_empty)
+    let all = letters(path);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == path@,
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] all@[k] == '/',
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if all[i] != '/' {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The text that the hexadecimal digits of `bcontains` say.
@@ -1836,6 +2284,7 @@ mod tests {
         for same in [
             r"a\.\\d[0-9]+",
             "sha[(?]*1",
+            "a{01}*b{1,02}",
             "(a|b)*c{2}",
             "a{,2}",
             "[]a]?",
@@ -1852,5 +2301,12 @@ mod tests {
         assert_eq!(of("a**b"), "a*b");
         assert_eq!(of("(ab){2}?"), "(?:(ab){2})?");
         assert_eq!(of("x{2}{0}y"), "(?:x{2}){0}y");
+        // A leading zero makes no count, so `}` is what is repeated.
+        assert_eq!(of("a{01}{2}"), "a{01}{2}");
+        // An escape is one item, however long.
+        assert_eq!(of(r"\012{2}{3}"), r"(?:\012{2}){3}");
+        assert_eq!(of(r"\x41{2}{3}"), r"(?:\x41{2}){3}");
+        assert_eq!(of(r"\x{41}{2}"), r"\x{41}{2}");
+        assert_eq!(of(r"\x{4A}+?"), r"\x{4A}*");
     }
 }
