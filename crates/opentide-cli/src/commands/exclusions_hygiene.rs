@@ -742,8 +742,8 @@ fn rearm(
             platform: Some(platform),
             tenants: vec![tenant.clone()],
             allow_bulk: args.allow_bulk,
-            // A re-arm never rewrites a rule file.
-            skip_promotion: true,
+            // Naming the rules also keeps status promotion off: a re-arm
+            // never rewrites a rule file.
             ..deploy_send::Args::default()
         };
         let sent = deploy_send::run(
@@ -1335,6 +1335,94 @@ mod tests {
         assert_eq!(
             format!("{cx:?}"),
             r#"Context { repo: Some("ws"), cwd: "here", .. }"#
+        );
+    }
+
+    fn idle(name: &str) -> hygiene::Entry {
+        hygiene::Entry {
+            owner: "soc".into(),
+            expires: None,
+            name: name.into(),
+            rule: None,
+            platform: None,
+        }
+    }
+
+    fn target(result: Outcome) -> Target {
+        Target {
+            platform: "sentinel".into(),
+            tenant: "lab".into(),
+            uuid: "u".into(),
+            rule: "One".into(),
+            result,
+            differences: Vec::new(),
+            error: None,
+            forgettable: false,
+        }
+    }
+
+    #[test]
+    fn each_thing_to_look_at_keeps_the_issue_open_by_itself() {
+        let mut expiring = Findings::default();
+        expiring.warned.expiring.push(idle("a"));
+        assert!(expiring.open_issue());
+        let mut long = Findings::default();
+        long.warned.over_lifetime.push(idle("a"));
+        assert!(long.open_issue());
+        let with = |result| Findings {
+            targets: vec![target(result)],
+            ..Findings::default()
+        };
+        assert!(with(Outcome::Failed).open_issue());
+        assert!(!with(Outcome::Rearmed).open_issue());
+    }
+
+    #[test]
+    fn a_section_with_nothing_to_say_is_left_out() {
+        let unused = |not_judged| Findings {
+            unused: Some(Unused {
+                window: "30d".into(),
+                entries: Vec::new(),
+                not_judged,
+            }),
+            ..Findings::default()
+        };
+        assert_eq!(sections(&unused(0), str::to_owned), []);
+        let found = sections(&unused(2), str::to_owned);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "Not judged");
+
+        let forgotten = Findings {
+            forgotten: vec![("sentinel/lab/u".into(), vec!["a".into(), "b".into()])],
+            ..Findings::default()
+        };
+        assert_eq!(
+            sections(&forgotten, str::to_owned),
+            [(
+                "Forgotten".to_owned(),
+                vec!["sentinel/lab/u: a, b".to_owned()]
+            )]
+        );
+    }
+
+    #[test]
+    fn the_text_body_holds_each_heading_and_its_lines() {
+        assert!(body(&Findings::default()).is_empty());
+        let mut findings = Findings::default();
+        findings.warned.expired.push(idle("old"));
+        let found = body(&findings);
+        let [Block::Lines(lines)] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(
+            format!("{lines:?}"),
+            format!(
+                "{:?}",
+                [
+                    Text::plain("Expired: soc"),
+                    Text::plain("  old in exclusions.toml")
+                ]
+            )
         );
     }
 }

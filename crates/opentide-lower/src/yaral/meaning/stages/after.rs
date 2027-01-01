@@ -65,7 +65,9 @@ use crate::yaral::meaning::fields::{
     field_key, field_value, is_list, looked, named, record, rootless, seen, steps_of, whole,
 };
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::value;
+use crate::yaral::meaning::functions::{folded, search_ignores};
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::{boxed, typing, value};
 
 verus! {
 
@@ -370,6 +372,32 @@ pub open spec fn key_on(f: Found, parts: Seq<Part>) -> Seq<Key> {
     as_keys(parts.map_values(|p: Part| listed_value(f, p)))
 }
 
+/// Whether a part is a repeated field of an event on a row.
+pub open spec fn is_list_of_event(f: Found, part: Part) -> bool {
+    part.is matches Kind::Field(path) && !f.asked.grouped && f.asked.of.contains_key(path.of@)
+        && is_list(f.asked, path)
+}
+
+/// The value of a thing that `dedup` lists on a row. "To deduplicate UDM searches, add these
+/// fields to the dedup section: Any non-repeated, non-array, and non-grouped event fields"
+/// (deduplication): a repeated field of an event is the vendor's box. Whether two texts that
+/// differ in letter case are one value is on no page: it goes by the search's own setting
+/// (open `search_case`), as its comparisons do.
+pub open spec fn unique_value(f: Found, part: Part) -> Value {
+    if is_list_of_event(f, part) {
+        boxed(f.asked, part)
+    } else if search_ignores(f.asked) && typing(f.asked, part) is Text {
+        folded(listed_value(f, part))
+    } else {
+        listed_value(f, part)
+    }
+}
+
+/// The key of what `dedup` lists on a row.
+pub open spec fn unique_on(f: Found, parts: Seq<Part>) -> Seq<Key> {
+    as_keys(parts.map_values(|p: Part| unique_value(f, p)))
+}
+
 /// Whether `at` picks one row of each key.
 pub open spec fn one_of_each(found: Seq<Seq<Key>>, at: Seq<int>) -> bool {
     &&& forall|i: int| 0 <= i < at.len() ==> 0 <= #[trigger] at[i] < found.len()
@@ -389,7 +417,7 @@ pub open spec fn is_deduped(ctx: Ctx, before: Seq<Found>, after: Seq<Found>) -> 
     if parts.len() == 0 {
         after == before
     } else {
-        let found = before.map_values(|f: Found| key_on(f, parts));
+        let found = before.map_values(|f: Found| unique_on(f, parts));
         exists|at: Seq<int>| #[trigger]
             one_of_each(found, at) && after == at.map_values(|i: int| before[i])
     }
@@ -520,11 +548,19 @@ pub open spec fn is_found(ctx: Ctx, rows: Seq<Found>) -> bool {
         }
 }
 
-/// The fields that `select` and `unselect` keep whatever they list. The page says that the
-/// Timestamp and Event columns display by default (select and unselect): the event's identity
-/// and its time.
+/// The fields that `select` and `unselect` keep whatever they list: "Google SecOps always returns
+/// the following core metadata fields, even if you omit them from `select` or include them in
+/// `unselect`: UDM events: `metadata.id`, `metadata.event_timestamp`, `metadata.enrichment_state`;
+/// ECG entities: `graph.metadata.entity_type`, `graph.metadata.interval.start_time`" (UDM search).
+/// The first two are the event's identity and its time. No UDM event has the fields of an entity.
 pub open spec fn is_mandatory(name: Text) -> bool {
-    name == "$id"@ || name == "$time"@
+    name == "$id"@ || name == "$time"@ || is_kept_field(name)
+}
+
+/// Those of them that are fields with a column of their own name.
+pub open spec fn is_kept_field(name: Text) -> bool {
+    name == "metadata.enrichment_state"@ || name == "metadata.entity_type"@ || name
+        == "metadata.interval.start_time"@
 }
 
 /// The names of a path, dotted.

@@ -164,9 +164,9 @@ pub proof fn shift_flags(
             shift_flags(d, p, q, k, i + 1, Flags { dot: on, ..f }, on, true);
         } else if c == 'm' {
             shift_flags(d, p, q, k, i + 1, Flags { lines: on, ..f }, on, true);
-        } else if c == 'x' && !(d is Re2) {
+        } else if c == 'x' && !(d is Re2 || d is Kusto) {
             shift_flags(d, p, q, k, i + 1, Flags { spaced: on, ..f }, on, true);
-        } else if c == 'U' && (d is Re2 || d is Rust) {
+        } else if c == 'U' && (d is Re2 || d is Kusto || d is Rust) {
             shift_flags(d, p, q, k, i + 1, Flags { swapped: on, ..f }, on, true);
         }
     }
@@ -483,6 +483,7 @@ pub proof fn shift_piece(d: Dialect, p: Quoted, q: Quoted, k: nat, i: nat, f: Fl
             None => None,
         },
 {
+    hide(member);
     lemma_like_at(p, q, k);
     shift_member(d, p, q, k, i, f);
     if let Some((_, j)) = member(d, q, i, f) {
@@ -502,6 +503,8 @@ pub proof fn shift_pieces(d: Dialect, p: Quoted, q: Quoted, k: nat, i: nat, f: F
         },
     decreases q.len() - i,
 {
+    hide(piece);
+    hide(stray_hyphen);
     lemma_at_eq(p, q, k, i);
     lemma_at_eq(p, q, k, i + 1);
     shift_stray_hyphen(p, q, k, i, first);

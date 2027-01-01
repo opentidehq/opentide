@@ -1568,12 +1568,50 @@ fn spl_cuts_calls_within_calls() {
         ("split(", ",\"a\")"),
         ("if(in(", ",\"a\",b),1,2)"),
         ("replace(lower(", "),\"^a*\",\"b\")"),
+        ("tonumber(", ")"),
+        ("round(", ",2)"),
+        ("abs(", ")"),
+        ("max(", ",1)"),
+        ("bit_or(", ",1)"),
+        ("if(isint(", "),u,\"x\")"),
+        ("mvcount(", ")"),
+        ("mvindex(", ",0)"),
+        ("mvindex(", ",0,-2)"),
+        ("mvjoin(", ",\",\")"),
+        ("mvappend(", ",b)"),
+        ("mvsort(", ")"),
+        ("mvdedup(", ")"),
+        ("mvfind(", ",\"x\")"),
+        ("strftime(", ",\"%H\")"),
+        ("relative_time(", ",\"-1h\")"),
+        ("strptime(", ",\"%H\")"),
+        ("mvmap(a,", ")"),
+        ("mvfilter(isnull(", "))"),
+        ("mvzip(", ",b)"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));
             let query = format!("index=main | eval x={call} | where y=\"1\"");
             assert!(lower("spl", &query).as_drafted, "{many} of {open}");
         }
+    }
+    // As deep as people write them, they are translated.
+    for value in [
+        "bit_or(bit_or(bit_or(a,b),c),d)",
+        "bit_and(bit_or(a,4),255)",
+        "max(max(a,b),c)",
+        "max(a,b,c,d,e,f)",
+        "round(round(a/b,4)*100,2)",
+        "round(max(a,b)/1024,2)",
+        "tonumber(tonumber(tonumber(a)))",
+        "mvzip(mvzip(mvzip(mvzip(a,b,\"|\"),c,\"|\"),d,\"|\"),e,\"|\")",
+        "mvdedup(mvappend(a,mvappend(b,mvappend(c,mvappend(d,e)))))",
+        "mvjoin(mvdedup(mvindex(mvsort(split(a,\",\")),0,-2)),\",\")",
+        "mvindex(split(mvindex(split(a,\"/\"),2),\":\"),0)",
+        "mvcount(mvdedup(mvfilter(match(a,\"x\"))))",
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(lowered.as_drafted && lowered.large.is_empty(), "{value}");
     }
     // Both sides of the comparison are written twice.
     for many in [1, 2, 5, 12, 20, 40, 100] {
@@ -1594,6 +1632,7 @@ fn spl_keeps_a_long_choice() {
         format!("validate({})", join(&|i| format!("u!=\"a{i}\",\"b{i}\""))),
         format!("coalesce({})", join(&|i| format!("f{i}"))),
         format!("if(in(u,{}),1,2)", join(&|i| format!("\"a{i}\""))),
+        format!("max({})", join(&|i| format!("f{i}"))),
     ] {
         let lowered = lower("spl", &format!("index=main | eval x={value}"));
         assert!(
@@ -1653,4 +1692,36 @@ fn spl_keeps_the_sides_of_a_comparison_that_never_holds() {
 fn spl_keeps_a_whole_number_after_a_plus_sign_whole() {
     let module = |query: &str| lower("spl", query).module.write();
     assert!(!module("index=main | where isint(+5)").contains(r#""box""#));
+}
+
+/// Functions of lists within each other, as rules write them, are kept whole though each writes
+/// its list more than once.
+#[test]
+fn spl_keeps_functions_of_lists_within_each_other() {
+    for value in [
+        "mvjoin(mvdedup(mvsort(mvappend(a,b))),\",\")",
+        "mvindex(mvdedup(split(mvjoin(a,\";\"),\";\")),0,2)",
+        "mvcount(mvdedup(mvappend(a,mvindex(b,0,-2))))",
+        "mvjoin(mvsort(mvdedup(split(a,\",\"))),\"|\")",
+        "mvjoin(mvdedup(mvindex(split(a,\",\"),1,-2)),\"|\")",
+        "mvjoin(mvsort(mvindex(split(a,\",\"),1,-2)),\"|\")",
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(lowered.as_drafted, "{value}");
+        assert!(lowered.large.is_empty(), "{value}: {:?}", lowered.large);
+    }
+}
+
+/// A span of time without a number is one of its unit; one with a sign is Splunk's to refuse.
+#[test]
+fn spl_reads_a_span_as_splunk_does() {
+    let module = |span: &str| {
+        let query = format!("index=main | bin _time span={span}");
+        lower("spl", &query).module.write()
+    };
+    assert!(module("h").contains(r#""width":"1h""#));
+    assert!(!module("h").contains(r#""box""#));
+    for span in ["+5", "0", "0h", "9999999999", "3000000h"] {
+        assert!(module(span).contains(r#""box""#), "{span}");
+    }
 }

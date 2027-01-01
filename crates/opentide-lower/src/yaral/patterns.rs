@@ -200,6 +200,9 @@ impl Lowering<'_, '_> {
         if !matches!(op, Compare::Eq | Compare::Ne) {
             return self.boxed_truth(expr, ctx);
         }
+        if self.is_grouped_word(other) {
+            return self.word_among(expr, ctx);
+        }
         proof! {
             lemma_child_below(*expr, 0);
             lemma_child_below(*expr, 1);

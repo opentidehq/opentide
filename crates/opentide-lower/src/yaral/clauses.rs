@@ -154,7 +154,7 @@ impl Lowering<'_, '_> {
                 read_term(*self, placeholder_input(found, Ctx::Above), "$ph."@ + name@, Ctx::Above),
             ),
     )]
-    fn placeholder_key(&self, name: &str, place: ByteSpan) -> Term {
+    pub(super) fn placeholder_key(&self, name: &str, place: ByteSpan) -> Term {
         let Some(found) = self.placeholders.get(name) else {
             let of = Argument::Of(Term::text(name));
             let boxed = Boxed::new("yaral.match", Why::Unresolved, vec![of]);
@@ -477,7 +477,7 @@ impl Lowering<'_, '_> {
                 assert(of == *value);
                 if is_bare(of) {
                     if let Kind::Call(call) = of.is {
-                        lemma_total_told(was, start, mid, now.aggregates.last(), call.name@, x, values_of(call.args@)[0], leaves_none(was, call.name@));
+                        lemma_total_told(was, start, mid, now.aggregates.last(), call.name@, x, values_of(call.args@)[0], leaves_none(was));
                     }
                 } else if now.rows.len() > had.rows.len() {
                     lemma_value_told(was, start, mid, now.rows.last().1, of, Ctx::Above);

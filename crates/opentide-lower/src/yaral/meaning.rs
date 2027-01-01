@@ -1100,8 +1100,16 @@ pub open spec fn value_in(q: Asked, part: Part, depth: nat, bound: Option<Value>
     }
 }
 
+/// Whether an argument of a call is the whole list of a repeated field: of a function of
+/// arrays, but for what `arrays.contains` looks for, which is one value
+/// (`arrays.contains($tags, "malware")`, conditions). There a repeated field has the element
+/// of its copy, as it has in any expression without `any` and `all` (repeated fields).
+pub open spec fn takes_whole(call: Call, at: int) -> bool {
+    "arrays."@.is_prefix_of(call.name@) && !(call.name@ == "arrays.contains"@ && at > 0)
+}
+
 /// What an argument of a call gives. A function of arrays has the whole list of
-/// a repeated field; a word, which a metric takes, is its own text, and `*` is
+/// a repeated field ([`takes_whole`]); a word, which a metric takes, is its own text, and `*` is
 /// the text `*` ([`functions::call_value`]).
 pub open spec fn given(
     q: Asked,
@@ -1119,7 +1127,7 @@ pub open spec fn given(
             None => Value::Str(seq!['*']),
             Some(of) => match of.is {
                 Kind::Word(word) => Value::Str(word@),
-                Kind::Field(path) => if "arrays."@.is_prefix_of(call.name@) && is_list(q, path) {
+                Kind::Field(path) => if takes_whole(call, at) && is_list(q, path) {
                     Value::List(whole(q, path))
                 } else {
                     value_in(q, of, depth + 1, bound)
@@ -1165,23 +1173,24 @@ pub open spec fn call_storeys(call: Call) -> nat {
     if name == "strings.length"@ || name == "strings.to_lower"@ || name == "strings.to_upper"@
         || name == "strings.reverse"@ || name == "hash.sha256"@ {
         1
-    } else if name == "arrays.max"@ || name == "arrays.index_to_str"@ || name
-        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "cast.as_string"@
-        || name == "strings.coalesce"@ || name == "strings.split"@ || name == "math.ceil"@ || name
-        == "math.floor"@ || name == "math.sqrt"@ || name == "math.pow"@ || name == "re.regex"@
-        || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name
-        == "timestamp.get_date"@ || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@
-        || name == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
+    } else if name == "arrays.index_to_str"@ || name == "arrays.index_to_int"@ || name
+        == "arrays.index_to_float"@ || name == "cast.as_string"@ || name == "strings.coalesce"@
+        || name == "strings.split"@ || name == "math.ceil"@ || name == "math.floor"@ || name
+        == "math.sqrt"@ || name == "math.pow"@ || name == "re.regex"@ || name
+        == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name == "timestamp.get_date"@
+        || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@ || name
+        == "timestamp.as_unix_seconds"@ {
         3
-    } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
-        || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
-        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ {
+    } else if name == "arrays.max"@ || (name == "arrays.min"@ && one) || name == "arrays.contains"@
+        || name == "cast.as_bool"@ || name == "cast.as_float"@ || name == "math.is_increasing"@
+        || name == "strings.count_substrings"@ || name == "strings.trim"@ || name
+        == "strings.ltrim"@ || name == "strings.rtrim"@ {
         4
-    } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
-        || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
+    } else if (name == "math.round"@ && !one) || name == "arrays.length"@ || name
+        == "strings.starts_with"@ || name == "strings.ends_with"@ || name
         == "timestamp.get_day_of_week"@ {
         5
-    } else if name == "timestamp.get_week"@ {
+    } else if name == "timestamp.get_week"@ || name == "arrays.min"@ {
         6
     } else if name == "timestamp.get_timestamp"@ {
         7

@@ -1,6 +1,6 @@
 //! How the items, the rows, the alternatives and the groups of a regular
 //! expression are read (specs/mir.md, "Regular expressions", "What is read"),
-//! in the five dialects that descend from Perl's.
+//! in the six dialects that descend from Perl's.
 //!
 //! What stands in a row and what stands between `|` is read in a loop: only a
 //! group goes one deeper.
@@ -418,7 +418,10 @@ fn opened(d: Dialect, p: &[(char, bool)], i: usize) -> Option<(Opened, usize)> {
         i + 3
     } else if stands(p, i + 2, 'P')
         && stands(p, i + 3, '<')
-        && matches!(d, Dialect::Re2 | Dialect::Pcre | Dialect::Rust)
+        && matches!(
+            d,
+            Dialect::Re2 | Dialect::Kusto | Dialect::Pcre | Dialect::Rust
+        )
     {
         i + 4
     } else {
@@ -609,7 +612,7 @@ fn with_sign(
     let Some(sign) = sign else {
         return Some((t, j));
     };
-    let once = matches!(d, Dialect::Re2 | Dialect::Rust);
+    let once = matches!(d, Dialect::Re2 | Dialect::Kusto | Dialect::Rust);
     let r = add(
         nodes,
         Node::Repeat(t, sign.least, sign.most, sign.how, once),

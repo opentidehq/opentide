@@ -598,7 +598,7 @@ pub open spec fn behind_pass(
     if from < x.at && x.at <= s.len() {
         passes(a, s, less(Some(least))->0, less(most), lazy, once, true, x)
     } else if once && later {
-        // "In `re2` and `rust` such a pass leads nowhere, unless it is the
+        // "In `re2`, `rust` and `kusto` such a pass leads nowhere, unless it is the
         // first."
         Seq::empty()
     } else {
@@ -656,11 +656,17 @@ pub open spec fn matches_from(
         match from_here(t, s, groups, at, Want::Any) {
             Some(x) if at < x.at && x.at <= s.len() => seq![Found { start: at, end: x }]
                 + matches_from(dialect, t, s, groups, x.at, Some(x.at)),
-            // "In `re2` and `rust` […] a match that is empty and stands right
+            // "In `re2`, `rust` and `kusto` […] a match that is empty and stands right
             // behind the last one does not count."
-            Some(x) if !((dialect is Re2 || dialect is Rust) && last == Some(at)) => seq![
-                Found { start: at, end: x },
-            ] + match from_here(t, s, groups, at, Want::Past(at)) {
+            Some(x) if !((dialect is Re2 || dialect is Kusto || dialect is Rust) && last == Some(
+                at,
+            )) => seq![Found { start: at, end: x }] + match from_here(
+                t,
+                s,
+                groups,
+                at,
+                Want::Past(at),
+            ) {
                 // "In `pcre`, first at the same place, for the first outcome
                 // there that takes a character."
                 Some(y) if dialect is Pcre && at < y.at && y.at <= s.len() => seq![
