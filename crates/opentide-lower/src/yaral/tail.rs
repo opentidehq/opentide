@@ -513,23 +513,80 @@ impl Lowering<'_, '_> {
     }
 
     /// The fields that a search returns whatever `select` lists, beside those that it does.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(set)@.len() >= old(set)@.len(),
+            final(set)@.take(old(set)@.len() as int) == old(set)@,
+            forall|n: int| #[trigger] only_own(*old(self), n) && old(self).inputs@[n].source is Events
+                ==> has_named(final(set)@, "metadata.enrichment_state"@),
+            forall|n: int| #[trigger] only_own(*old(self), n) && old(self).inputs@[n].source is Graph
+                ==> has_named(final(set)@, "metadata.entity_type"@) && has_named(
+                final(set)@,
+                "metadata.interval.start_time"@,
+            ),
+    )]
     fn keep_mandatory(&mut self, set: &mut Vec<(String, Term)>, at: ByteSpan) {
         let place = self.session.place(at);
         let (input, kept) = self.mandatory();
-        for name in kept {
+        proof_decl! { let ghost was = *self; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= kept@.len(),
+                kept@.len() > 0 ==> input < self.inputs@.len(),
+                self.inputs@.len() == was.inputs@.len(),
+                set@.len() >= old(set)@.len(),
+                set@.take(old(set)@.len() as int) == old(set)@,
+                forall|k: int| 0 <= k < i ==> has_named(set@, (#[trigger] kept@[k])@),
+            decreases kept@.len() - i,
+        ))]
+        while i < kept.len() {
+            let name = kept[i];
+            proof_decl! { let ghost k0 = i as int; }
+            i += 1;
             if has_column(set, name) {
                 continue;
             }
-            let column = format!("$whole.{name}");
+            let mut column = String::from_str("$whole.");
+            column.push_str(name);
             let one = &mut self.inputs[input];
-            if one.source == Source::Graph {
-                one.table.insert((*name).to_owned());
+            if matches!(one.source, Source::Graph) {
+                one.table.insert(name.to_owned());
             }
-            one.set(0, &column, Term::field(name, None).at(place, &[]));
-            let value = self.named(input, &column, Ctx::Above).at(place, &[]);
-            set.push(((*name).to_owned(), value));
+            one.set(0, column.as_str(), Term::field(name, None).at(place, &[]));
+            let value = self.named(input, column.as_str(), Ctx::Above).at(place, &[]);
+            proof_decl! { let ghost before = set@; }
+            set.push((name.to_owned(), value));
+            proof! {
+                assert(set@.take(old(set)@.len() as int) =~= before.take(old(set)@.len() as int));
+                assert(set@[before.len() as int].0@ == name@);
+                assert forall|k: int| 0 <= k < i implies has_named(set@, (#[trigger] kept@[k])@) by {
+                    if k < k0 {
+                        assert(has_named(before, kept@[k]@));
+                        let j = choose|j: int| 0 <= j < before.len() && (#[trigger] before[j]).0@ == kept@[k]@;
+                        assert(set@[j] == before[j]);
+                    } else {
+                        assert(set@[before.len() as int].0@ == kept@[k]@);
+                    }
+                }
+            }
+        }
+        proof! {
+            assert(set@.take(old(set)@.len() as int) =~= old(set)@);
+            assert forall|n: int| #[trigger] only_own(was, n) && was.inputs@[n].source is Events implies has_named(
+                set@,
+                "metadata.enrichment_state"@,
+            ) by {
+                assert(has_named(set@, kept@[0]@));
+            }
+            assert forall|n: int| #[trigger] only_own(was, n) && was.inputs@[n].source is Graph implies has_named(
+                set@,
+                "metadata.entity_type"@,
+            ) && has_named(set@, "metadata.interval.start_time"@) by {
+                assert(has_named(set@, kept@[0]@));
+                assert(has_named(set@, kept@[1]@));
+            }
         }
     }
 
@@ -1501,6 +1558,11 @@ fn another_owns<'a>(
 }
 
 verus! {
+
+/// Whether one of some columns has a name.
+pub(super) open spec fn has_named(set: Seq<(String, Term)>, name: Seq<char>) -> bool {
+    exists|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0@ == name
+}
 
 /// The arguments that have a value, in order.
 pub(super) open spec fn valued(of: Seq<opentide_yaral::reading::Argument>) -> Seq<opentide_yaral::reading::Argument>
