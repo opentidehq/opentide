@@ -1,11 +1,14 @@
 //! How high a plan stands: what keeps a long or deep query inside the nesting
 //! that a small stack and a module allow.
 //!
-//! What is proved: how high a chain of arithmetic stands ([`reached`]), and what is made of a
-//! plan with some filters ([`filtered`]) and with some columns set ([`mapped`]), of which
-//! `sifted` says what the rows are. The rest of the file is pending #5246.
+//! What is proved: how high a chain of arithmetic stands ([`reached`]), how high a plan does
+//! ([`is_tall`]), and what is made of a plan with some filters ([`filtered`]) and with some
+//! columns set ([`mapped`]), of which `sifted` says what the rows are.
+//! Whether a term reads a column is pending #5246.
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -94,25 +97,222 @@ pub(super) fn too_tall(at: ByteSpan) -> Plan {
     whole_box("yaral.nesting", "a plan that nests this deeply", at)
 }
 
+verus! {
+
+/// How many objects of a JSON value are above one another, itself counted: a list adds none.
+pub(super) open spec fn tall(j: formal::Json) -> nat
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => 1 + tallest_under(of),
+        formal::Json::List(of) => tallest_of(of),
+        _ => 0,
+    }
+}
+
+/// The height of the tallest of some items.
+pub(super) open spec fn tallest_of(of: Seq<formal::Json>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        higher(tallest_of(of.drop_last()), tall(of.last()))
+    }
+}
+
+/// The height of the tallest value of some members.
+pub(super) open spec fn tallest_under(of: Seq<(Text, formal::Json)>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        higher(tallest_under(of.drop_last()), tall(of.last().1))
+    }
+}
+
+pub(super) open spec fn higher(a: nat, b: nat) -> nat {
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// A height, no more than a `usize` holds.
+pub(super) open spec fn capped(n: nat) -> nat {
+    if n > usize::MAX {
+        usize::MAX as nat
+    } else {
+        n
+    }
+}
+
+/// What a value that stands `high` objects down adds to the height of the whole.
+spec fn reaches(high: nat, deep: nat) -> nat {
+    if deep == 0 {
+        0
+    } else {
+        capped((high - 1 + deep) as nat)
+    }
+}
+
+/// The most that any draft still to be looked at adds.
+spec fn waiting(todo: Seq<(&Json, usize)>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 {
+        0
+    } else {
+        higher(
+            waiting(todo.drop_last()),
+            reaches(todo.last().1 as nat, tall(json(*todo.last().0))),
+        )
+    }
+}
+
+/// How many values a value has in it, itself counted.
+spec fn size(j: formal::Json) -> nat
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => 1 + sizes_under(of),
+        formal::Json::List(of) => 1 + sizes_of(of),
+        _ => 1,
+    }
+}
+
+spec fn sizes_of(of: Seq<formal::Json>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        sizes_of(of.drop_last()) + size(of.last())
+    }
+}
+
+spec fn sizes_under(of: Seq<(Text, formal::Json)>) -> nat
+    decreases of,
+{
+    if of.len() == 0 {
+        0
+    } else {
+        sizes_under(of.drop_last()) + size(of.last().1)
+    }
+}
+
+spec fn unseen(todo: Seq<(&Json, usize)>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 {
+        0
+    } else {
+        unseen(todo.drop_last()) + size(json(*todo.last().0))
+    }
+}
+
+proof fn lemma_one_more(todo: Seq<(&Json, usize)>, one: (&Json, usize))
+    ensures
+        waiting(todo.push(one)) == higher(waiting(todo), reaches(one.1 as nat, tall(json(*one.0)))),
+        unseen(todo.push(one)) == unseen(todo) + size(json(*one.0)),
+{
+    assert(todo.push(one).drop_last() =~= todo);
+}
+
+} // verus!
 /// Whether a plan nests past what a module may.
-// unproved(pending #5246): it claims nothing; `height` walks the draft by iterators.
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == (tall(plan.formal()) > TALL),
+)]
 pub(super) fn is_tall(plan: &Plan) -> bool {
     height(plan.draft()) > TALL
 }
 
 /// How many objects of a draft are above one another, counted without
 /// recursion.
+#[verus_spec(r =>
+    ensures
+        r == capped(tall(json(*draft))),
+)]
 pub(super) fn height(draft: &Json) -> usize {
-    let mut todo = vec![(draft, 1)];
+    let mut todo: Vec<(&Json, usize)> = vec![(draft, 1)];
     let mut most = 0;
+    proof! {
+        assert(todo@ =~= Seq::<(&Json, usize)>::empty().push((draft, 1usize)));
+        lemma_one_more(Seq::empty(), (draft, 1usize));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            higher(most as nat, waiting(todo@)) == capped(tall(json(*draft))),
+            forall|k: int| 0 <= k < todo@.len() ==> (#[trigger] todo@[k]).1 >= 1,
+        ensures
+            todo@.len() == 0,
+            higher(most as nat, waiting(todo@)) == capped(tall(json(*draft))),
+        decreases unseen(todo@),
+    ))]
     while let Some((one, high)) = todo.pop() {
+        proof_decl! { let ghost rest = todo@; }
+        proof! {
+            assert(rest.push((one, high)).drop_last() =~= rest);
+        }
         match &one.kind {
             opentide_mir::Kind::Object(members) => {
                 most = most.max(high);
-                todo.extend(members.iter().map(|(_, value)| (value, high + 1)));
+                let under = high.saturating_add(1);
+                let mut i = 0;
+                proof_decl! { let ghost of = json(*one)->Object_0; }
+                proof! { assert(of.take(0) =~= Seq::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= members@.len(),
+                        of.len() == members@.len(),
+                        forall|k: int| 0 <= k < of.len() ==> (#[trigger] of[k]).1 == json(members@[k].1),
+                        under >= 1,
+                        waiting(todo@) == higher(waiting(rest), reaches(under as nat, tallest_under(of.take(i as int)))),
+                        unseen(todo@) == unseen(rest) + sizes_under(of.take(i as int)),
+                        forall|k: int| 0 <= k < todo@.len() ==> (#[trigger] todo@[k]).1 >= 1,
+                    decreases members@.len() - i,
+                ))]
+                while i < members.len() {
+                    proof! {
+                        assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+                        assert(of.take(i + 1).last() == of[i as int]);
+                        lemma_one_more(todo@, (&members@[i as int].1, under));
+                    }
+                    todo.push((&members[i].1, under));
+                    i += 1;
+                }
+                proof! { assert(of.take(i as int) =~= of); }
             }
-            opentide_mir::Kind::List(items) => todo.extend(items.iter().map(|item| (item, high))),
+            opentide_mir::Kind::List(items) => {
+                let mut i = 0;
+                proof_decl! { let ghost of = json(*one)->List_0; }
+                proof! { assert(of.take(0) =~= Seq::empty()); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= items@.len(),
+                        of.len() == items@.len(),
+                        forall|k: int| 0 <= k < of.len() ==> #[trigger] of[k] == json(items@[k]),
+                        high >= 1,
+                        waiting(todo@) == higher(waiting(rest), reaches(high as nat, tallest_of(of.take(i as int)))),
+                        unseen(todo@) == unseen(rest) + sizes_of(of.take(i as int)),
+                        forall|k: int| 0 <= k < todo@.len() ==> (#[trigger] todo@[k]).1 >= 1,
+                    decreases items@.len() - i,
+                ))]
+                while i < items.len() {
+                    proof! {
+                        assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+                        assert(of.take(i + 1).last() == of[i as int]);
+                        lemma_one_more(todo@, (&items@[i as int], high));
+                    }
+                    todo.push((&items[i], high));
+                    i += 1;
+                }
+                proof! { assert(of.take(i as int) =~= of); }
+            }
             _ => {}
         }
     }
