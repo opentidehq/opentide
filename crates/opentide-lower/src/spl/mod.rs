@@ -55,12 +55,14 @@ mod filed;
 mod filled;
 #[cfg(verus_keep_ghost)]
 mod firsts;
+mod flattened;
 #[cfg(verus_keep_ghost)]
 mod flows;
 mod found;
 mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
+mod joined;
 mod kept;
 mod listed;
 mod looked;
@@ -71,6 +73,13 @@ mod mapped;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod nested;
+#[cfg(verus_keep_ghost)]
+mod nested_said;
+mod paired;
+#[cfg(verus_keep_ghost)]
+mod paired_said;
+mod partners;
 mod pins;
 mod place;
 mod plain;
@@ -85,7 +94,17 @@ mod search;
 mod searched;
 #[cfg(verus_keep_ghost)]
 mod sets;
+#[cfg(verus_keep_ghost)]
+mod shuffled;
+mod slashed;
 mod sorted;
+mod spread;
+#[cfg(verus_keep_ghost)]
+mod spread_read;
+#[cfg(verus_keep_ghost)]
+mod spread_said;
+#[cfg(verus_keep_ghost)]
+mod spread_told;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;
@@ -95,10 +114,12 @@ mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
 mod turned;
+mod unioned;
 mod window;
 #[cfg(verus_keep_ghost)]
 mod windowed;
 mod words;
+mod woven;
 
 use std::sync::LazyLock;
 
@@ -610,7 +631,16 @@ impl Lowering<'_> {
         let timed = std::mem::take(&mut self.timed);
         let mut table = Table::nothing();
         for (i, stage) in of.stages.iter().enumerate() {
-            let made = self.stage(stage, table, i == 0);
+            let made = match &stage.does {
+                // Splunk runs both as one search over the events, with no end to the rows.
+                plain::Does::Append(Some(more))
+                    if woven::streams_up_to(of, i) && woven::does_stream(stage) =>
+                {
+                    let inner = self.pipeline(more);
+                    unioned::union(vec![table, inner], true).into()
+                }
+                _ => self.stage(stage, table, i == 0),
+            };
             table = made.table;
             if let Some(why) = made.left_out {
                 self.session.leave_out(stage.at.span, why);

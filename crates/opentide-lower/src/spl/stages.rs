@@ -10,22 +10,22 @@ use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
 use super::pins::put;
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
-use super::read::{flag, unescaped};
+use super::plain::{Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
+use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
+use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
-use crate::words::{
-    BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
-};
+use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
+#[verus_verify]
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
 /// `limits.conf`, `[join] subsearch_maxout`, and `append`'s `maxout`.
 const MOST_OF_A_JOIN: u32 = 50_000;
@@ -109,6 +109,7 @@ impl Lowering<'_> {
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
+            Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),
             _ => Err(table),
         };
         match done {
@@ -414,14 +415,6 @@ impl Lowering<'_> {
             "rex" | "erex" => self.rex(of, table)?,
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
-            "mvexpand" => {
-                let limit = option("limit");
-                let most = limit.map_or(Some(0), super::headed::count_of);
-                let (Does::Mvexpand(Some(field)), Some(most)) = (&of.does, most) else {
-                    return Err(table);
-                };
-                self.mvexpand(field, i64::from(most), &of.at, table)
-            }
             // Splunk: "The 'append' command cannot be the first command in a search".
             "append" | "join" if first => return Err(table),
             "append" | "join" => self.with_subsearch(of, table)?,
@@ -438,7 +431,7 @@ impl Lowering<'_> {
                     return Err(table);
                 }
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
-                union(tables)
+                union(tables, true)
             }
             "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
@@ -650,64 +643,6 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.keep(limit, Keys::None, order)))
     }
 
-    /// A row for each value of a field, the first `most` of them where it is not 0.
-    // unproved(pending #5244): its rows run by the keys before it and then by the place of the value, so
-    // of two rows that tie the values may mix, which the meaning keeps apart.
-    fn mvexpand(&mut self, name: &str, most: i64, at: &At, table: Table) -> Table {
-        if name == "_time" && table.clock == Clock::Own || table.is_arrival(name) {
-            // The event's own time is one value.
-            return table.with(|plan| plan.map(Vec::new()));
-        }
-        let field = own(name);
-        let known = table.knows(name);
-        let mut table = pinned(table, |read| read == field);
-        let index = self.fresh("$index").replace("::", "");
-        let kind = table.column(name).kind;
-        table.set(name, Column::one(kind));
-        // A row without the field stays, with an empty text where other rows
-        // have one.
-        let empty = if known {
-            Term::text("")
-        } else {
-            Term::open(
-                &self.session.profile.unknown("mvexpand"),
-                Term::constant(Constant::Missing),
-                Term::text(""),
-            )
-        };
-        let filled = Term::call("coalesce", vec![Term::field(&field, None), empty]);
-        if let Running::By(keys) = &mut table.order {
-            keys.push((Term::field(&index, None), false));
-        }
-        self.note(
-            "megabytes of an mvexpand",
-            500,
-            "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
-        );
-        let (span, via) = (at.span, &at.via);
-        let place = Term::field(&index, None);
-        table.with(|plan| {
-            let all = plan
-                .expand(
-                    vec![(field.clone(), field.clone())],
-                    DropKeep::Keep,
-                    DropKeep::Drop,
-                    Maps::One,
-                )
-                .with("index", index.as_str())
-                .at(span, via);
-            let some = if most == 0 {
-                all
-            } else {
-                let there = Predicate::present(place.again());
-                let within = is(place, Op::Lt, whole(most));
-                all.filter(Predicate::some_of(vec![Predicate::not(there), within]))
-                    .at(span, via)
-            };
-            some.map(vec![(field, filled)]).at(span, via)
-        })
-    }
-
     // unproved(pending #5244)
     fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         match &of.does {
@@ -717,14 +652,15 @@ impl Lowering<'_> {
                 let order = inner.running(self.session.profile);
                 let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
                 let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
-                Ok(union(vec![table, inner]))
+                Ok(union(vec![table, inner], false))
             }
             Does::Join(Some(pipeline), names) => self.join(of, pipeline, names, table),
             _ => Err(table),
         }
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): `Lowering::partnered` is proved, and that the subsearch gives its
+    // rows is for the theorem of a whole search.
     fn join(
         &mut self,
         of: &Stage,
@@ -732,98 +668,16 @@ impl Lowering<'_> {
         names: &[String],
         table: Table,
     ) -> Result<Table, Table> {
-        let mut kind = JoinKind::Inner;
-        let mut max = Some(Limit::by(Who::Default, 1));
-        let mut right_wins = true;
-        for (i, option) in of.options.iter().enumerate() {
-            if option.joins || of.options[..i].iter().any(|o| o.name == option.name) {
-                return Err(table);
-            }
-            let value = option.value.to_ascii_lowercase();
-            match (option.name.as_str(), value.as_str()) {
-                ("type", "inner") => {}
-                ("type", "left" | "outer") => kind = JoinKind::Left,
-                ("max", "0") => max = None,
-                ("max", n) => match n.parse::<u32>() {
-                    Ok(n) => max = Some(Limit::stated(n)),
-                    Err(_) => return Err(table),
-                },
-                ("overwrite", _) => match flag(&option.value) {
-                    Some(wins) => right_wins = wins,
-                    None => return Err(table),
-                },
-                _ => return Err(table),
-            }
-        }
+        let Some(how) = super::joined::asked(of) else {
+            return Err(table);
+        };
         if !super::appended::are_keys(names) {
             // Without a name, every field that both have; Splunk refuses one that is there twice.
             return Err(table);
         }
-        let (table, inner) = (table.all_known(), self.pipeline(pipeline).all_known());
+        let inner = self.pipeline(pipeline);
         self.slow();
-        let order = || inner.running(self.session.profile);
-        let key = |table: &Table, name: &String| {
-            // A missing key is equal to a missing one, and to an empty one.
-            let of = self.field(name, table);
-            let text = if of.kind == Kind::Text {
-                of.plain()
-            } else {
-                Term::call("cast", vec![of.plain()]).with("to", "string")
-            };
-            Term::call("coalesce", vec![text, Term::text("")])
-        };
-        let right_keys = || names.iter().map(|n| key(&inner, n)).collect::<Vec<_>>();
-        let on = names
-            .iter()
-            .map(|n| (key(&table, n), key(&inner, n)))
-            .collect();
-        let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
-        let mut right = inner.plan.again().keep(most, Keys::None, order());
-        if let Some(max) = max {
-            right = right.keep(max, Keys::by(right_keys(), MissingKey::Same), order());
-        }
-        // What starts with `_` is Splunk's own, and stays the left row's.
-        let mut left_out: Vec<String> = ["$time", "$arrived", "_time", "_indextime", "_raw"]
-            .map(str::to_owned)
-            .into();
-        let internal = inner.columns.names().iter().filter(|n| n.starts_with('_'));
-        left_out.extend(internal.cloned());
-        left_out.sort();
-        left_out.dedup();
-        let right = right.without(left_out);
-        let clash = if right_wins {
-            Clash::Right
-        } else {
-            Clash::Left
-        };
-        let mut columns = table.columns.again();
-        for name in inner.columns.names().iter().filter(|n| !n.starts_with('_')) {
-            let column = inner.column(name);
-            let both = columns.get(name);
-            let same = both.is_none_or(|b| b.kind == column.kind) && table.closed;
-            columns.insert(
-                name,
-                if same {
-                    Column {
-                        kind: column.kind,
-                        list: column.list || both.is_some_and(|b| b.list),
-                        evaluated: false,
-                    }
-                } else {
-                    Column::TEXT
-                },
-            );
-        }
-        let plan = Plan::join(kind, table.plan, right, Keys::by(on, MissingKey::Same)).clash(clash);
-        Ok(Table {
-            plan,
-            columns,
-            closed: table.closed && inner.closed,
-            clock: table.clock,
-            arrival: table.arrival,
-            order: Running::Unknown,
-            listed: None,
-        })
+        Ok(self.partnered(table, inner, names, how))
     }
 
     // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
@@ -1003,87 +857,6 @@ fn option<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
 // unproved(pending #5244)
 pub(super) fn says(of: &Word, word: &str) -> bool {
     of.text.to_lowercase() == word
-}
-
-/// The rows of several tables.
-// unproved(pending #5244)
-fn union(tables: Vec<Table>) -> Table {
-    let tables: Vec<Table> = if tables.iter().all(Table::is_known) {
-        tables.into_iter().map(Table::all_known).collect()
-    } else {
-        tables
-    };
-    let tables = match <[Table; 2]>::try_from(tables) {
-        Ok([one, other]) => match super::appended::appended(one, other) {
-            Ok(both) => return both,
-            Err(two) => vec![two.0, two.1],
-        },
-        Err(tables) => tables,
-    };
-    let mut columns = Columns::new();
-    let closed = tables.iter().all(|t| t.closed);
-    let clocks: Vec<Clock> = tables.iter().map(|t| t.clock).collect();
-    // Rows with the event's own time beside rows with a column of that name have
-    // the column alone.
-    let own_time = clocks.iter().all(|c| *c == Clock::Own);
-    // So with the time of indexing, beside rows that lost it or have a column of that name.
-    let arrival = tables
-        .iter()
-        .all(|t| t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime"));
-    let mut plans = Vec::new();
-    let mut times = Vec::new();
-    for mut table in tables {
-        if !own_time && table.clock == Clock::Own {
-            let time = table.read("_time");
-            table = put(table, "_time", time, Column::one(Kind::Time));
-        }
-        if !arrival && table.is_arrival("_indextime") {
-            let time = table.read("_indextime");
-            table = put(table, "_indextime", time, Column::one(Kind::Time));
-        }
-        if table.clock == Clock::Column {
-            times.push(table.column("_time").kind);
-        }
-        for name in table.columns.names() {
-            let Some(column) = table.columns.get(name) else {
-                continue;
-            };
-            let both = columns.get(name);
-            let made = match both {
-                Some(both) if both.kind != column.kind => Column::TEXT,
-                Some(both) => Column {
-                    list: both.list || column.list,
-                    evaluated: both.evaluated && column.evaluated,
-                    ..column
-                },
-                None if closed => column,
-                None => Column::TEXT,
-            };
-            columns.insert(name, made);
-        }
-        plans.push(table.plan);
-    }
-    let clock = if own_time {
-        Clock::Own
-    } else if clocks.iter().all(|c| *c == Clock::Gone) {
-        Clock::Gone
-    } else {
-        Clock::Column
-    };
-    if clock == Clock::Column {
-        let time = times.first().copied();
-        let same = time.filter(|t| times.iter().all(|other| other == t));
-        columns.insert("_time", Column::one(same.unwrap_or(Kind::Text)));
-    }
-    Table {
-        plan: Plan::union(plans),
-        columns,
-        closed,
-        clock,
-        arrival,
-        order: Running::Unknown,
-        listed: None,
-    }
 }
 
 /// The number that a text starts with, after the blanks at its start.
