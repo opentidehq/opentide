@@ -68,7 +68,8 @@ pub open spec fn found_in(s: Hunted, column: Text, counted: bool, sub: Flow, r: 
 
 /// Whether these are the numbers of the rows that have a value there, each once, in any
 /// order. "`x in (subquery)` never matches an absent or null `x`, even when the inner itself
-/// yields a null key" (the reference): a null is not one of the values.
+/// yields a null key" (the reference): a null is not one of the values. "A list of one value
+/// is that value", so a list of one null is a null too.
 pub open spec fn those_found(
     s: Hunted,
     column: Text,
@@ -77,18 +78,14 @@ pub open spec fn those_found(
     which: Seq<int>,
 ) -> bool {
     &&& forall|k: int|
-        0 <= k < which.len() ==> 0 <= #[trigger] which[k] < sub.rows.len() && !(found_in(
-            s,
-            column,
-            counted,
-            sub,
-            which[k],
+        0 <= k < which.len() ==> 0 <= #[trigger] which[k] < sub.rows.len() && !(one(
+            found_in(s, column, counted, sub, which[k]),
         ) is Missing)
     &&& forall|k: int, l: int|
         0 <= k < l < which.len() ==> #[trigger] which[k] != #[trigger] which[l]
     &&& forall|r: int|
-        0 <= r < sub.rows.len() && !(#[trigger] found_in(s, column, counted, sub, r) is Missing)
-            ==> which.contains(r)
+        0 <= r < sub.rows.len() && !(one(#[trigger] found_in(s, column, counted, sub, r))
+            is Missing) ==> which.contains(r)
 }
 
 /// Whether a list is what `in` may read of these rows: their values, one each. "A list of one
