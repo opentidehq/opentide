@@ -15,8 +15,8 @@ use crate::kql::applied_plan::{
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::names_of_query;
 
-use super::computed::{as_hidden, column_as, whole_value};
 use super::added::are_new;
+use super::computed::{as_hidden, column_as, whole_value};
 use super::lists::{casts_of, lists_by_name, spread};
 use super::projected::{beside_fits, ending_project, only_new};
 #[cfg(verus_keep_ghost)]
@@ -439,6 +439,11 @@ impl Kql<'_> {
     /// as `mv-expand` expands it. A plain column of lists is expanded in place where it has its
     /// lists as it came, from a column of its own where not. Then the stages. The table is given
     /// back where it is none.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::manual_map,
+        reason = "the proof blocks are most of it, and Verus knows nothing of what a closure gives"
+    )]
     #[cfg_attr(
         target_pointer_width = "64",
         expect(

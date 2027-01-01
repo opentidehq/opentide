@@ -14,8 +14,6 @@ use opentide_semantics::value::{Record, Text, Value, column, with};
 use vstd::prelude::*;
 
 use super::applied_plan::{covers_added, covers_adds, covers_applied, covers_list};
-#[cfg(verus_keep_ghost)]
-use crate::esql::value::doubled;
 use super::applied_rows::{
     fits, lemma_applied_stages, lemma_from, lemma_made, lemma_one_step, lemma_parts, lemma_types,
     run, said_of, stage_at, table_of,
@@ -44,6 +42,8 @@ use super::spread::covers_expand;
 use super::staged::{after_stage, after_stages};
 use super::tree::{Does, Expand, Gives, Item, Stage};
 use super::types::Type;
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
 use crate::told::applied::{lemma_keys, lemma_less_map, lemma_with_map, less};
 
 verus! {

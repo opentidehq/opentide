@@ -11,48 +11,40 @@ use vstd::slice::slice_subrange;
 
 use super::added::are_new;
 use super::applied::only_adds;
+#[cfg(verus_keep_ghost)]
+use crate::form::{Plan, Value as _};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::MOST_WORK;
 #[cfg(verus_keep_ghost)]
-use crate::kql::frame::reads_alike;
-#[cfg(verus_keep_ghost)]
-use crate::kql::staged::{after_stages, walks_stages};
-#[cfg(verus_keep_ghost)]
-use crate::kql::extended::{walks_beside, walks_extend};
-#[cfg(verus_keep_ghost)]
-use crate::made::dressed;
-#[cfg(verus_keep_ghost)]
-use crate::session::{is_named, refers};
-#[cfg(verus_keep_ghost)]
-use crate::kql::topped::has_no_order;
+use crate::kql::applied_plan::{
+    covers_adds, covers_applied, covers_applied_in_place, covers_list, lemma_walk_adds,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::applied_project::{
-    lemma_projected_premises, stays_of,
-    added, adds_new, adds_of, covers_applied_projected, dropped as goes, given, touched,
+    added, adds_new, adds_of, covers_applied_projected, dropped as goes, given,
+    lemma_projected_premises, stays_of, touched,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::applied_project_plan::{
     is_dropped, lemma_projected_adds, lemma_projected_at, names_gone,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::applied_plan::{
-    covers_applied, covers_applied_in_place, covers_list, covers_adds, lemma_walk_adds,
-};
-#[cfg(verus_keep_ghost)]
-use crate::kql::computed::covers_computed;
-#[cfg(verus_keep_ghost)]
-use crate::kql::spread::covers_expand;
-#[cfg(verus_keep_ghost)]
-use crate::kql::extended::covers_extend;
-#[cfg(verus_keep_ghost)]
 use crate::kql::applied_where::{adds_only, is_added};
 #[cfg(verus_keep_ghost)]
 use crate::kql::beside::lemma_found_has;
 #[cfg(verus_keep_ghost)]
+use crate::kql::computed::covers_computed;
+#[cfg(verus_keep_ghost)]
+use crate::kql::extended::covers_extend;
+#[cfg(verus_keep_ghost)]
 use crate::kql::extended::{all_new, item_name};
 #[cfg(verus_keep_ghost)]
+use crate::kql::extended::{walks_beside, walks_extend};
+#[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
+#[cfg(verus_keep_ghost)]
+use crate::kql::frame::reads_alike;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::expanded::{applied, expanded, is_listed, list_name};
 #[cfg(verus_keep_ghost)]
@@ -62,17 +54,25 @@ use crate::kql::meaning::{Asked, Tabled};
 #[cfg(verus_keep_ghost)]
 use crate::kql::sorted::order_is_read;
 #[cfg(verus_keep_ghost)]
+use crate::kql::spread::covers_expand;
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::{after_stages, walks_stages};
+#[cfg(verus_keep_ghost)]
 use crate::kql::staged::{at_work, carries, sees};
+#[cfg(verus_keep_ghost)]
+use crate::kql::topped::has_no_order;
 #[cfg(verus_keep_ghost)]
 use crate::kql::tree::Expand;
 use crate::kql::tree::{Does, Gives, Item, Stage};
 use crate::kql::types::{Columns, Table};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Plan, Value as _};
+use crate::made::dressed;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{adds as adds_members, lemma_adds_one};
 #[cfg(verus_keep_ghost)]
 use crate::made::{each, put_in};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{adds as adds_members, lemma_adds_one};
+use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -753,6 +753,7 @@ pub(super) fn only_new(stages: &[Stage]) -> bool {
         forall|n: Text| #[trigger]
             names_gone(r@)(n) == ((n == new@ || added(adds@, n)) && !given(of@, n)),
 )]
+#[expect(clippy::collapsible_if, reason = "Verus has no `if let` chains")]
 fn names_dropped(new: &str, adds: &[Stage], of: &[Item]) -> Vec<String> {
     let mut gone: Vec<String> = Vec::new();
     proof! {
@@ -971,11 +972,25 @@ impl Kql<'_> {
         proof_decl! { let ghost (done0, widened) = (*self, wide); }
         let dropped = dropping(wide, gone);
         proof_decl! { let ghost bare = dropped; }
-        let Table { plan, columns, open, order, split, copies } = dropped;
+        let Table {
+            plan,
+            columns,
+            open,
+            order,
+            split,
+            copies,
+        } = dropped;
         let placed = plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
         let plan = self.s.eased(placed);
-        let to = Table { plan, columns, open, order, split, copies };
+        let to = Table {
+            plan,
+            columns,
+            open,
+            order,
+            split,
+            copies,
+        };
         proof_decl! { let ghost done = *self; }
         self.s.again_large(large);
         proof_decl! { let ghost eased = to; }

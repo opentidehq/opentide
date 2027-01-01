@@ -27,12 +27,14 @@ use super::extended::{
     bared, beside_asked, covers_extend, item_name, sets_beside, sets_over, walks_beside,
     walks_extend, without_drop,
 };
+use super::frame::reads_alike;
 use super::frame::{had_room, known};
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, expanded, stages_of, sub_table, well_listed,
 };
 use super::meaning::tables::shapes::{shape_applied, shape_step};
 use super::meaning::{Asked, Tabled, found, kept_as};
+use super::sourced::lemma_knows_on;
 use super::spread::covers_expand;
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
@@ -40,16 +42,14 @@ use super::staged::{
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
-use crate::form::Plan;
-use crate::made::{dressed, refers};
-use super::frame::reads_alike;
-use crate::session::{is_named, refers};
-use super::sourced::lemma_knows_on;
 use crate::cql::flow::maps::{lemma_replaces, lemma_sets, says_map};
 use crate::esql::value::doubled;
+use crate::form::Plan;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::{adds, is_node};
+use crate::made::{dressed, refers};
 use crate::made::{each, each_pair, says_plan};
+use crate::session::{is_named, refers};
 use crate::told::applied::{lemma_filter_in_order, lemma_less_map, lemma_less_over, less};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 
