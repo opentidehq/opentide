@@ -19,7 +19,8 @@ use vstd::prelude::*;
 
 use super::chained_proof::{lemma_tidy_given, tidy_flow};
 use super::columns_proof::{
-    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, tidy, tidy_row,
+    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_unmarked_names, tidy, tidy_row,
+    unmarked,
 };
 use super::evaluated_proof::{
     chained, cols_at, eval_static, field_cols, field_row, field_static, named_by, rows_at,
@@ -2991,6 +2992,17 @@ proof fn lemma_over_tidy(
     ) by {
         assert(tidy_row(mid.cols, mid.rows[i].row));
         lemma_rows_after(t, mid.cols, after, flags, mid.rows, after.len(), i);
+        assert(unmarked(end.rows[i].row)) by {
+            lemma_unmarked_names();
+            assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+                end.rows[i].row,
+                c,
+            ) is Missing by {
+                assert forall|l: int| 0 <= l < after.len() implies doubled(
+                    named_by(t, #[trigger] after[l]),
+                ) != c by {}
+            }
+        }
         assert forall|name: Text|
             !known_to(end.cols, name) || stored(end.cols, name) != doubled(name) implies value_at(
             end.rows[i].row,

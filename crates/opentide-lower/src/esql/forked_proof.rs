@@ -21,8 +21,8 @@ use opentide_semantics::value::{Record, Text, Value, value_at, with};
 use vstd::prelude::*;
 
 use super::columns_proof::{
-    apart, known_to, lemma_doubled_one, lemma_flat_reads, lemma_sort_own, lemma_with_flat,
-    no_other, row_stands, seen, stands_for, tidy, tidy_row,
+    apart, known_to, lemma_doubled_one, lemma_flat_reads, lemma_sort_own, lemma_unmarked_names,
+    lemma_with_flat, lemma_with_unmarked, no_other, row_stands, seen, stands_for, tidy, tidy_row,
 };
 use super::evaluated_proof::{lemma_map_names, lemma_map_rows};
 use super::fits::{named_type, said_single, singles_hold};
@@ -98,6 +98,8 @@ proof fn lemma_tagged_row(h: How, cols: Columns, n: int, row: Record)
     let (after, made) = (fork_columns(cols), forked(row, n));
     assert(made == with(row, fork, v));
     lemma_with_flat(row, fork, v);
+    lemma_unmarked_names();
+    lemma_with_unmarked(row, fork, v);
     assert forall|name: Text|
         !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
         made,

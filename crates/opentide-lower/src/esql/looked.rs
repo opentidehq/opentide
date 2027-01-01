@@ -27,6 +27,7 @@ use super::fits::{cols_of, extends, known_of, lemma_extends_refl, lemma_extends_
 use super::looked_proof::{
     Looked, covers_lookup, is_answered, is_index, is_named, lemma_gives_lookup, lemma_index_read,
     lemma_join_read, lemma_lookup_read, looked_columns, lookup_id, lookup_read, lookup_wide,
+    under_names,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -400,6 +401,31 @@ fn marked(mark: &str, name: &str) -> String {
     own
 }
 
+/// The names that the columns of the index have under the mark.
+#[verus_spec(r =>
+    ensures
+        texts_in(r@) == texts_in(names@).map_values(|n: Text| mark@ + n),
+)]
+fn marked_names(names: &[String], mark: &str) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k])@ == mark@ + names@[k]@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        all.push(marked(mark, &names[i]));
+        i += 1;
+    }
+    proof! {
+        assert(texts_in(all@) =~= texts_in(names@).map_values(|n: Text| mark@ + n));
+    }
+    all
+}
+
 /// The columns of the index under the mark.
 #[verus_spec(r =>
     ensures
@@ -633,7 +659,10 @@ impl Lower<'_> {
         let set = self.read_either(index, read, mark);
         proof_decl! { let ghost sets = set@; }
         self.forget_types(read);
-        let r = joined.map(set);
+        let gone = marked_names(&all, mark);
+        proof! { assert(texts_in(gone@) =~= under_names(l)); }
+        proof_decl! { let ghost dropped = gone@; }
+        let r = joined.remapped(set, gone);
         proof! {
             assert(cols_of(self.env) == looked_columns(cols, l));
             lemma_join_node(input, second, bare, third, given, equal);
@@ -648,7 +677,7 @@ impl Lower<'_> {
                     crate::made::lemma_dressed_plan(dressed, third, q);
                     lemma_join_read(input, second, third, equal, cols, l, q);
                 }
-                lemma_lookup_read(dressed, r.formal(), sets, input, cols, l, p);
+                lemma_lookup_read(dressed, r.formal(), sets, dropped, input, cols, l, p);
             }
             assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                 #![trigger gives(input, h, cols, series, turned(by, may))]

@@ -20,8 +20,9 @@ use vstd::prelude::*;
 use super::chained_proof::{fields_flat, lemma_cols_apart, lemma_eval_turned, stood, tidied};
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
-    lemma_place_named, lemma_sort_own, lemma_unsorted_at, lemma_with_flat, no_other, row_stands,
-    seen, stands_for, tidy, tidy_row,
+    lemma_mark_begins, lemma_place_named, lemma_sort_own, lemma_unmarked_names,
+    lemma_unnamed_unmarked, lemma_unsorted_at, lemma_with_flat, lemma_with_unmarked, no_other,
+    row_stands, seen, stands_for, tidy, tidy_row, unmarked,
 };
 use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::Lower;
@@ -212,7 +213,10 @@ pub(super) open spec fn event_ok(v: Event) -> bool {
     &&& forall|i: int|
         0 <= i < v.fields.len() ==> {
             let name = (#[trigger] v.fields[i]).0;
-            name != doubled("@timestamp"@) && name != doubled("_id"@) && name != doubled("_index"@)
+            &&& name != doubled("@timestamp"@) && name != doubled("_id"@) && name != doubled(
+                "_index"@,
+            )
+            &&& !"$lookup."@.is_prefix_of(name)
         }
 }
 
@@ -338,6 +342,7 @@ proof fn lemma_event_at(v: Event)
         event_ok(v),
     ensures
         flat_row(event_row(v)),
+        unmarked(event_row(v)),
         value_at(event_row(v), "$time"@) == Value::Time(v.time),
         value_at(event_row(v), "$id"@) == Value::Str(v.id),
         value_at(event_row(v), "$source"@) == Value::Str(v.source),
@@ -364,6 +369,25 @@ proof fn lemma_event_at(v: Event)
     lemma_with_flat(one, "$arrived"@, Value::Time(v.arrived));
     lemma_with_flat(two, "$id"@, Value::Str(v.id));
     lemma_with_flat(three, "$source"@, Value::Str(v.source));
+    assert forall|k: int| 0 <= k < base.len() implies !"$lookup."@.is_prefix_of(
+        (#[trigger] base[k]).0,
+    ) by {
+        let i = choose|i: int| 0 <= i < v.fields.len() && #[trigger] v.fields[i] == base[k];
+        assert(v.fields[i] == base[k]);
+    }
+    lemma_unnamed_unmarked(base);
+    lemma_mark_begins("$time"@);
+    lemma_mark_begins("$arrived"@);
+    lemma_mark_begins("$id"@);
+    lemma_mark_begins("$source"@);
+    reveal_strlit("$time");
+    reveal_strlit("$arrived");
+    reveal_strlit("$id");
+    reveal_strlit("$source");
+    lemma_with_unmarked(base, "$time"@, Value::Time(v.time));
+    lemma_with_unmarked(one, "$arrived"@, Value::Time(v.arrived));
+    lemma_with_unmarked(two, "$id"@, Value::Str(v.id));
+    lemma_with_unmarked(three, "$source"@, Value::Str(v.source));
     lemma_event_with(v, "$time"@);
     lemma_event_with(v, "$id"@);
     lemma_event_with(v, "$source"@);
@@ -437,6 +461,18 @@ proof fn lemma_event_row(t: Told, of: Source, ecs: bool, i: int)
     lemma_from_columns(of, ecs);
     lemma_metadata_flat(t, of, i);
     lemma_others(names);
+    assert(unmarked(made)) by {
+        lemma_unmarked_names();
+        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+            made,
+            c,
+        ) is Missing by {
+            lemma_metadata_at(t, names, row, c);
+            assert forall|n: Text| #[trigger] others(names).contains(n) implies c != doubled(
+                n,
+            ) by {}
+        }
+    }
     assert forall|name: Text|
         !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
         made,

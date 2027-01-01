@@ -32,10 +32,10 @@ use vstd::prelude::*;
 use super::call_proof::gives_term;
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
-    lemma_gives_remade, lemma_over_flat, lemma_place_named, lemma_same_keys, lemma_sort_own,
-    lemma_stored_kinds, lemma_texts_in, lemma_tidy_remade, lemma_unsorted_at, named_turns,
-    no_other, remade_tuple, remakes, row_moves, row_stands, seen, standing, texts_in, tidy,
-    tidy_row,
+    lemma_gives_remade, lemma_over_flat, lemma_own_unmarked, lemma_place_named, lemma_same_keys,
+    lemma_sort_own, lemma_stored_kinds, lemma_texts_in, lemma_tidy_remade, lemma_unsorted_at,
+    named_turns, no_other, remade_tuple, remakes, row_moves, row_stands, seen, standing, texts_in,
+    tidy, tidy_row,
 };
 use super::evaluated_proof::{lemma_gives_more, plain};
 use super::expr::Lower;
@@ -505,6 +505,7 @@ proof fn lemma_told_row(
             == value_at(row, by[k].0) by {
             lemma_sort_own(by[k].0);
         }
+        lemma_own_unmarked(row, made);
         lemma_same_keys(by, made, row);
         assert forall|name: Text| !names.contains(name) implies value_at(
             made,

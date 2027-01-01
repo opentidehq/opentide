@@ -41,8 +41,8 @@
 //!   whichever they are, so they only ease it.
 //! - The columns of the last `SORT` (`turns`).
 //! - The mark of a `LOOKUP JOIN`, under which the columns of its index stand while the two
-//!   are joined (`look.mark`): it begins with `$lookup.`, and what the join asks of the rows
-//!   is asked of whichever it is.
+//!   are joined (`look.mark`): it begins with `$lookup.`. The join drops those columns when
+//!   it is done, so no row of a command has one under any mark, and it may be any.
 //!
 //! Every command gives tidy rows ([`tidy`](super::columns_proof::tidy)) where it is given
 //! them, so the same contract holds of a command behind a `FROM`, a `ROW` and a `STATS`. A
