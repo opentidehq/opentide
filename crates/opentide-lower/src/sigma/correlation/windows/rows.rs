@@ -28,11 +28,6 @@ use crate::made::{
 use crate::told::windowed::reads_row;
 use crate::told::{gives, lemma_all_tells, lemma_each, lemma_present_tells, tells, there};
 
-/// The names of keys and of functions, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- what is counted ----

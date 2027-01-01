@@ -555,7 +555,7 @@ fn set_of(of: &[usize]) -> BTreeSet<usize> {
             let (was, now) = (of@.take(i as int), of@.take(i + 1));
             assert(now =~= was.push(of@[i as int]));
             assert(all@ =~= now.to_set()) by {
-                assert forall|x: usize| now.to_set().contains(x) == had.insert(of@[i as int]).contains(x) by {
+                assert forall|x: usize| #[trigger] now.to_set().contains(x) == had.insert(of@[i as int]).contains(x) by {
                     if was.contains(x) {
                         let k = was.index_of(x);
                         assert(now[k] == x);

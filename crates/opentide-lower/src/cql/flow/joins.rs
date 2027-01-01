@@ -521,7 +521,7 @@ proof fn lemma_all_of_one(
         }
         let numbers = vstd::set_lib::set_int_range(0, sub.len() as int);
         assert(rows.to_set() =~= numbers) by {
-            assert forall|i: int| rows.to_set().contains(i) == numbers.contains(i) by {
+            assert forall|i: int| rows.to_set().contains(i) == #[trigger] numbers.contains(i) by {
                 assert(rows.contains(i) <==> 0 <= i < sub.len() && has_key(
                     keys(sub[i].row),
                     groups[0].values,
@@ -2088,7 +2088,7 @@ proof fn lemma_holds_all(of: Seq<int>, n: nat, x: int)
     vstd::set_lib::lemma_int_range(0, n as int);
     of.unique_seq_to_set();
     assert(of.to_set().subset_of(numbers)) by {
-        assert forall|y: int| of.to_set().contains(y) implies numbers.contains(y) by {
+        assert forall|y: int| of.to_set().contains(y) implies #[trigger] numbers.contains(y) by {
             let i = choose|i: int| 0 <= i < of.len() && of[i] == y;
         }
     }

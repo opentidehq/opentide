@@ -45,14 +45,9 @@ use super::super::meaning::times::{nanos_of, part_value};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::window_value;
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names that reading a call of a function tells apart.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! call_names {
     () => {
         letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff" "date_part" "format_time" "parse_time" "format_number" "parse_json" "to_json" "get" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "list_zip" "reverse" "bit_and" "bit_or" "bit_xor" "sin" "cos" "tan" "asin" "acos" "atan" "exp" "atan2" "type_of" "index_of" "slice" "entries" "list_map" "list_filter" "url_decode" "base64_decode" "hex_decode" "hash" "call" "args" "lists" "field" "const" "part" "zone" "format" "on_fail" "missing"]
@@ -64,7 +59,8 @@ verus! {
 /// What the zone of a call is read as is the text `target`: whichever way the
 /// option is read.
 pub open spec fn reads_as(w: World, zone: formal::Json, target: Text) -> bool {
-    forall|c: means::Choice<Text>| form::name_option(zone) == Some(c) ==> taken(w.env, c) == target
+    forall|c: means::Choice<Text>|
+        form::name_option(zone) == Some(c) ==> #[trigger] taken(w.env, c) == target
 }
 
 /// A zone written as a text that is not empty is that text.
@@ -75,7 +71,8 @@ pub proof fn lemma_set_zone(w: World, zone: Text)
         reads_as(w, formal::Json::Str(zone), zone),
 {
     assert forall|c: means::Choice<Text>|
-        form::name_option(formal::Json::Str(zone)) == Some(c) implies taken(w.env, c) == zone by {
+        form::name_option(formal::Json::Str(zone)) == Some(c) implies #[trigger] taken(w.env, c)
+        == zone by {
         reveal_strlit("open");
         assert(!opentide_semantics::canonical::has_key(formal::Json::Str(zone), "open"@));
         assert(c == means::Choice::Set(zone));

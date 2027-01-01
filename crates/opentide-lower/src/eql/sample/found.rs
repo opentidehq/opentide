@@ -175,12 +175,12 @@ proof fn lemma_unlike_fetched(log: Log, q: Sample, m: int, n: int, row: Record)
     let (a, b) = (fields_of(q, q.terms@[m]), fields_of(q, q.terms@[n]));
     assert(!same_fields(a, b));
     if !all_in(a, b) {
-        let k = choose|k: int| 0 <= k < a.len() && !b.contains(a[k]);
+        let k = choose|k: int| 0 <= k < a.len() && !b.contains(#[trigger] a[k]);
         lemma_has_value(log, q, m, row, k);
         lemma_fetched(log, q, m, row, a[k]);
         lemma_fetched(log, q, n, row, a[k]);
     } else {
-        let k = choose|k: int| 0 <= k < b.len() && !a.contains(b[k]);
+        let k = choose|k: int| 0 <= k < b.len() && !a.contains(#[trigger] b[k]);
         lemma_has_value(log, q, n, row, k);
         lemma_fetched(log, q, m, row, b[k]);
         lemma_fetched(log, q, n, row, b[k]);
@@ -371,7 +371,7 @@ proof fn lemma_drawn_of(
         occurrence_of(log, holds, d).events == events,
 {
     let n_steps = s.steps.len();
-    assert forall|n: int| 0 <= n < n_steps implies {
+    assert forall|n: int| #![trigger holds[n]] #![trigger events[n]] 0 <= n < n_steps implies {
         &&& 0 <= events[n] < log.events.len()
         &&& holds[n](events[n])
         &&& is_key(s.missing, s.list, values_of(r.keys[n], log.events[events[n]].row), key)
@@ -386,7 +386,7 @@ proof fn lemma_drawn_of(
     }
     assert(occurrence_of(log, holds, d).events =~= events) by {
         assert forall|n: int| 0 <= n < events.len() implies event_at(log, holds[n], d.at[n])
-            == events[n] by {
+            == #[trigger] events[n] by {
             lemma_event_row(log, holds[n], events[n]);
         }
     }

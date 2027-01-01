@@ -74,6 +74,8 @@ pub(in crate::eql) proof fn lemma_chain(
                 ==> latest == front),
     ensures
         exists|l: Seq<int>|
+            #![trigger is_order(l, n)]
+            #![trigger sorted_by(l, ok)]
             is_order(l, n) && sorted_by(l, ok) && arranges(
                 curs[k as int],
                 applied(steps.take(k as int), front, l),
@@ -83,7 +85,7 @@ pub(in crate::eql) proof fn lemma_chain(
     let kk = (k - 1) as int;
     lemma_node(steps[kk], front, curs[kk], curs[kk + 1], ok);
     let t = choose|t: Seq<int>|
-        arranges(t, curs[kk]) && sorted_by(t, ok) && arranges(
+        arranges(t, curs[kk]) && #[trigger] sorted_by(t, ok) && arranges(
             curs[kk + 1],
             apply_one(steps[kk], front, t),
         );
@@ -104,6 +106,8 @@ pub(in crate::eql) proof fn lemma_chain(
     } else {
         lemma_chain(steps, front, n, curs, ok, (k - 1) as nat);
         let l = choose|l: Seq<int>|
+            #![trigger is_order(l, n)]
+            #![trigger sorted_by(l, ok)]
             is_order(l, n) && sorted_by(l, ok) && arranges(
                 curs[kk],
                 applied(steps.take(kk), front, l),

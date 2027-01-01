@@ -72,12 +72,6 @@ use made::{
     plain_one,
 };
 
-/// The names of functions and options, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The letters of a geohash, by the number each stands for.
 const GEOHASH: &str = "0123456789bcdefghjkmnpqrstuvwxyz";
 

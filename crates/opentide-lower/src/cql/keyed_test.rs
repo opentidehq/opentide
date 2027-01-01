@@ -211,6 +211,8 @@ proof fn lemma_key_tested(
     }
 }
 
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// Whether the column of a row holds the value passed in.
@@ -245,6 +247,8 @@ impl Lowerer<'_> {
         r
     }
 }
+
+verus! {
 
 // ----- !match(): the events for which no row was found -----
 /// Whether a row has no mark of a row found.
@@ -346,6 +350,8 @@ proof fn lemma_keeps_unmet(
     }
 }
 
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// `not` over whether a row was found: what `!match()` keeps.
@@ -378,5 +384,3 @@ impl Lowerer<'_> {
         r
     }
 }
-
-} // verus!
