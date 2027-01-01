@@ -26,6 +26,7 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over
 use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
+use super::datatable::covers_written;
 use super::extended::all_own;
 use super::frame::{goes_on, had_room, known, reads_alike};
 use super::matched::lemma_join_step;
@@ -35,8 +36,9 @@ use super::meaning::tables::rows::{
 };
 use super::meaning::tables::shapes::{item_types, shape_step};
 use super::meaning::tables::{
-    self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_table, on_row, own_kept,
-    source, staged, step, tabled, texts_kept, workspace,
+    self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_apart, named_table, on_row,
+    own_kept, part_columns, source, staged, step, tabled, texts_kept, with_suffixed, workspace,
+    workspace_columns,
 };
 use super::meaning::{Asked, Tabled, found, kept_as, outside};
 use super::projected::lemma_made_columns;
@@ -79,11 +81,19 @@ pub(in crate::kql) uninterp spec fn catalog_says(of: CatalogRef, name: Text) -> 
     Seq<(Text, Type)>,
 >;
 
+/// The columns that it has for one table that it does not know all of.
+pub(in crate::kql) uninterp spec fn catalog_lists(of: CatalogRef, name: Text) -> Option<
+    Seq<(Text, Type)>,
+>;
+
 /// Whether its tables are those of advanced hunting.
 pub(in crate::kql) uninterp spec fn hunts(of: CatalogRef) -> bool;
 
 /// The names that a query, or who reads its rows, writes.
 pub(in crate::kql) uninterp spec fn names_of_query(of: BTreeSet<String>) -> Set<Text>;
+
+/// The same, one after the other.
+pub(in crate::kql) uninterp spec fn spelled_of(of: BTreeSet<String>) -> Seq<Text>;
 
 /// The names that KQL has for the module's own columns.
 pub(in crate::kql) open spec fn own_fields(hunting: bool) -> Map<Text, Text> {
@@ -132,6 +142,8 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& k.ordered == order_is_read(q.names)
     &&& q.fields == own_fields(hunts(k.catalog))
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
+    &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
+    &&& q.spelled == spelled_of(k.names)
 }
 
 /// What it knows it knows still, once more plans have names.
@@ -162,6 +174,9 @@ pub(in crate::kql) proof fn lemma_knows_on(before: Kql, after: Kql, q: Asked)
     }
     assert forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(after.catalog, name) by {
         assert((q.catalog)(name) == catalog_says(before.catalog, name));
+    }
+    assert forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(after.catalog, name) by {
+        assert((q.listed)(name) == catalog_lists(before.catalog, name));
     }
 }
 
@@ -244,7 +259,9 @@ pub(in crate::kql) open spec fn is_plain_name(name: Text) -> bool {
 /// Whether the proof covers a table of the workspace.
 pub(in crate::kql) open spec fn covers_workspace(q: Asked, name: Text) -> bool {
     &&& is_plain_name(name)
-    &&& (q.catalog)(name) matches Some(columns) && fits_table(q, name, columns) && forall|i: int|
+    &&& workspace_columns(q, name) matches Some(columns) && fits_table(q, name, columns) && forall|
+        i: int,
+    |
         0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0
 }
 
@@ -266,6 +283,7 @@ pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
         },
         Primary::Of(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
         Primary::Once(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
+        Primary::Written(columns, values) => covers_written(q, columns@, values@),
         Primary::Union(u) => covers_union(q, None, u),
         _ => false,
     }
@@ -481,6 +499,54 @@ pub(in crate::kql) proof fn lemma_own_first(
                 assert(worth(w, set[i].1, at, kept_value(plain, at.row)));
             }
         }
+    }
+}
+
+/// The columns that every table has are set to be there where the query names them.
+pub(in crate::kql) proof fn lemma_own_named(
+    k: Kql,
+    listed: Seq<(Text, Type)>,
+    clock: Text,
+    made: Seq<(Text, Type)>,
+)
+    requires
+        clock == if hunts(k.catalog) && has_column(listed, "Timestamp"@) {
+            "Timestamp"@
+        } else {
+            "TimeGenerated"@
+        },
+        ({
+            let names = names_of_query(k.names);
+            let timed = if names.contains(clock) && !has_column(listed, clock) {
+                listed.push((clock, Type::Time))
+            } else {
+                listed
+            };
+            made == if names.contains("Type"@) && !has_column(timed, "Type"@) {
+                timed.push(("Type"@, Type::Str))
+            } else {
+                timed
+            }
+        }),
+    ensures
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> part_columns(q, listed) == with_suffixed(
+                q.spelled,
+                made,
+                q.spelled.len(),
+            ),
+{
+    reveal_strlit("Timestamp");
+    reveal_strlit("TimeGenerated");
+    reveal_strlit("Type");
+    assert("Timestamp"@.len() == 9 && "TimeGenerated"@.len() == 13 && "Type"@.len() == 4);
+    assert forall|q: Asked| #[trigger] knows(k, q) implies part_columns(q, listed) == with_suffixed(
+        q.spelled,
+        made,
+        q.spelled.len(),
+    ) by {
+        assert(q.fields.dom().contains("Timestamp"@) == hunts(k.catalog));
+        assert(clock_name(q, listed) == clock);
     }
 }
 
@@ -999,7 +1065,7 @@ pub(in crate::kql) proof fn lemma_found_there(columns: Seq<(Text, Type)>, name: 
 proof fn lemma_row_fits(q: Asked, k: Kql, name: Text, columns: Seq<(Text, Type)>, v: Event)
     requires
         knows(k, q),
-        (q.catalog)(name) == Some(columns),
+        workspace_columns(q, name) == Some(columns),
         event_fits(v, columns),
         forall|i: int|
             0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0,
@@ -1092,7 +1158,7 @@ proof fn lemma_events_give(
     requires
         knows(k, q),
         covers_workspace(q, name),
-        (q.catalog)(name) == Some(columns),
+        workspace_columns(q, name) == Some(columns),
         reads_events(j, name, all_kept(q, columns)),
     ensures
         gives(j, named, q, workspace(q, name)),
@@ -1138,6 +1204,7 @@ proof fn lemma_events_give(
 // ------------------------------------------------------------------ the steps of the walk
 pub(in crate::kql) proof fn lemma_workspace(
     k: Kql,
+    after: Kql,
     r: Table,
     of: Source,
     name: Text,
@@ -1145,30 +1212,32 @@ pub(in crate::kql) proof fn lemma_workspace(
 )
     requires
         of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name,
-        catalog_says(k.catalog, name) == Some(known(columns)),
+        goes_on(k, after),
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> workspace_columns(q, name) == Some(known(columns)),
         r.columns@ == columns,
-        !r.open,
+        r.open == (catalog_says(k.catalog, name) is None),
         r.order@.len() == 0,
         r.split@.len() == 0,
         r.copies.keeps_none(),
         forall|q: Asked| #[trigger]
             knows(k, q) ==> reads_events(r.plan.formal(), name, all_kept(q, known(columns))),
     ensures
-        walks_source(k, k, r, of),
+        walks_source(k, after, r, of),
 {
     assert forall|q: Asked, w: World|
         #![trigger knows(k, q), sees(q, w)]
         knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_source(q, of) implies makes(
         k,
-        k,
+        after,
         r,
         q,
         source(q, of),
     ) by {
-        assert((q.catalog)(name) == Some(known(columns)));
+        assert((q.catalog)(name) == catalog_says(k.catalog, name));
         assert(source(q, of) == workspace(q, name));
         lemma_events_give(k, q, r.plan.formal(), k.s.named(), name, known(columns));
-        assert(at_work(k, r, q, workspace(q, name)));
+        assert(at_work(after, r, q, workspace(q, name)));
     }
 }
 
@@ -1177,12 +1246,17 @@ pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
     requires
         match of.is {
             Primary::Named(n) => match n.stands {
-                Stands::Nothing => catalog_says(k.catalog, n.text@) is None,
+                Stands::Nothing => catalog_says(k.catalog, n.text@) is None && catalog_lists(
+                    k.catalog,
+                    n.text@,
+                ) is None,
                 Stands::Let(one) => !(one.of is Table),
                 _ => true,
             },
             Primary::Of(_) => false,
             Primary::Once(_) => false,
+            Primary::Written(columns, values) => columns@.len() == 0 || values@.len()
+                % columns@.len() != 0 || !named_apart(columns@),
             Primary::Union(_) => false,
             _ => true,
         },
@@ -1192,6 +1266,7 @@ pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
     assert forall|q: Asked| #[trigger] knows(k, q) implies !covers_source(q, of) by {
         if let Primary::Named(n) = of.is {
             assert((q.catalog)(n.text@) == catalog_says(k.catalog, n.text@));
+            assert((q.listed)(n.text@) == catalog_lists(k.catalog, n.text@));
         }
     }
 }
@@ -1946,6 +2021,34 @@ proof fn check_a_let_is_covered(q: Asked, of: Source, value: Tabular)
         source(q, of).may == tabled(outside(q), value).may,
 {
     reveal_with_fuel(covers_source, 2);
+}
+
+/// A custom table with no column in the catalogue is covered, and a column of it whose name ends
+/// with `_s` is a text.
+proof fn check_a_custom_table_is_covered(q: Asked, of: Source, name: Text)
+    requires
+        of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name,
+        is_plain_name(name),
+        (q.catalog)(name) is None,
+        (q.listed)(name) == Some(Seq::<(Text, Type)>::empty()),
+        fits_table(q, name, workspace_columns(q, name)->0),
+        q.names == set!["Host_s"@],
+        q.spelled == seq!["Host_s"@],
+    ensures
+        covers_source(q, of),
+        source(q, of).open,
+        source(q, of).columns == seq![("Host_s"@, Type::Str)],
+{
+    reveal_strlit("Host_s");
+    reveal_strlit("Timestamp");
+    reveal_strlit("TimeGenerated");
+    reveal_strlit("Type");
+    assert("Host_s"@.len() == 6 && "Timestamp"@.len() == 9 && "TimeGenerated"@.len() == 13
+        && "Type"@.len() == 4);
+    let none = Seq::<(Text, Type)>::empty();
+    reveal_with_fuel(with_suffixed, 2);
+    assert(with_suffixed(q.spelled, none, 1) =~= seq![("Host_s"@, Type::Str)]);
+    assert(doubled("Host_s"@) == "Host_s"@);
 }
 
 /// The columns of the legs of a `union` are asked of their shapes.
