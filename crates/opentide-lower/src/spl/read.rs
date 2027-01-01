@@ -98,12 +98,6 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
                 }
             }
             Does::Eval(Some(parts)) if parts.iter().any(|p| p.name == name) => return false,
-            Does::Rex(Some(pattern))
-                if pattern.contains(&format!("(?<{name}>"))
-                    || pattern.contains(&format!("(?P<{name}>")) =>
-            {
-                return false;
-            }
             Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) if *field == name => {
                 return false;
             }
@@ -1867,9 +1861,11 @@ mod tests {
                 "index=a | stats values(x) as x | mvexpand x | makemv x",
                 false,
             ),
+            // A row that `rex` finds nothing in keeps the list that it had.
+            ("index=a | rex \"(?<x>k)\" | makemv x", false),
             (
                 "index=a | stats values(x) as x | rex \"(?<x>k)\" | makemv x",
-                false,
+                true,
             ),
             (
                 "index=a | append [search index=b | stats values(x) as x] | makemv x",
