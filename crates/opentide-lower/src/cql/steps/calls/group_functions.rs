@@ -42,6 +42,8 @@ use super::super::super::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{Worth, numeric, own_names, reads_as_column, said_by};
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_list::{lemma_more_run, lemma_no_run};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sets::lemma_as_flows;
@@ -72,11 +74,13 @@ use super::super::folds::grouped_columns;
 use super::super::written::{each_once, given, items_in, names_written};
 use super::groups::groups_written;
 use super::latest::events_by_time;
-use super::lists::{Column, Function, column_asked, columns_read, latest_among, named_already};
+use super::lists::{
+    Column, Function, columns_of_item, columns_read, latest_among, named_already, take_columns,
+};
 #[cfg(verus_keep_ghost)]
 use super::lists::{
-    all_written, lemma_read_items, lemma_read_list, named, names_of, readings, worth_of, worths_of,
-    written_as,
+    all_written, lemma_columns_named, lemma_latest_names, lemma_read_items, lemma_read_list, named,
+    names_of, readings, worth_of, worths_of, written_as, written_in,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
@@ -96,28 +100,6 @@ spec fn of_a_count(columns: Seq<Column>, name: Text) -> bool {
 /// What the column of each function says.
 spec fn said_of(columns: Seq<Column>) -> Seq<Said> {
     worths_of(columns).map_values(|w: Worth| said_by(w))
-}
-
-/// The column of `selectLast()` has the name of its field.
-proof fn lemma_latest_names(cols: Layout, items: Seq<Arg>, depth: nat, columns: Seq<Column>)
-    requires
-        depth < DEPTH,
-        all_written(items, columns),
-    ensures
-        forall|k: int|
-            #![trigger columns[k]]
-            0 <= k < columns.len() ==> (columns[k].of matches Function::Latest(f)
-                ==> columns[k].name@ == f@),
-{
-    lemma_read_items(cols, items, depth, columns);
-    assert forall|k: int| #![trigger columns[k]] 0 <= k < columns.len() implies (
-    columns[k].of matches Function::Latest(f) ==> columns[k].name@ == f@) by {
-        assert(reads_as_column(
-            readings(cols, items, depth)[k],
-            names_of(columns)[k],
-            worths_of(columns)[k],
-        ));
-    }
 }
 
 /// How `groupBy()` with these functions is read.
@@ -308,20 +290,27 @@ proof fn lemma_functions_answer(
 
 } // verus!
 
-/// The column of the one function that stands without a list.
+/// The columns of the one function that stands without a list.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(columns) ==> all_written(seq![*item], columns@),
 )]
 fn column_alone(item: &Arg) -> Option<Vec<Column>> {
-    let column = column_asked(item)?;
-    proof_decl! { let ghost one = column; }
-    let columns = vec![column];
+    let mut more = columns_of_item(item)?;
+    let mut columns: Vec<Column> = Vec::new();
+    proof_decl! { let ghost run = more@; }
+    proof! { assert(names_of(columns@) =~= Seq::empty()); }
+    take_columns(&mut columns, &mut more)?;
     proof! {
-        assert(columns@ =~= seq![one]);
-        assert(names_of(columns@) =~= seq![one.name@]);
-        assert(written_as(seq![*item][0], columns@[0]));
+        let cuts = seq![0int, columns@.len() as int];
+        assert(columns@ =~= run);
+        assert(columns@.subrange(0, columns@.len() as int) =~= run);
+        lemma_no_run();
+        lemma_more_run(seq![0int], 0, 0, columns@.len());
+        assert(cuts =~= seq![0int].push(columns@.len() as int));
+        assert(written_as(seq![*item][0], columns@.subrange(cuts[0], cuts[1])));
+        assert(written_in(seq![*item], columns@, cuts));
     }
     Some(columns)
 }
@@ -538,10 +527,7 @@ impl Lowerer<'_> {
         }
         proof! {
             assert(all_written(items, columns@));
-            assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
-                && named(columns@[k].of) by {
-                assert(written_as(items[k], columns@[k]));
-            }
+            lemma_columns_named(items, columns@);
             lemma_latest_names(layout, items, self.depth as nat, columns@);
         }
         let pairs = self.named_keys(&names, &flow.cols, at);

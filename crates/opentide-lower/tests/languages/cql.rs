@@ -1050,7 +1050,7 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
 /// `selectLast()` of one field, in `groupBy()` or in a list, is a `last` aggregate in the
 /// order of the times that the events came with.
 #[test]
-fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
+fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() {
     for query in [
         "groupBy(u, function=selectLast(n))",
         "groupBy(u, function=[count(), selectLast([n])])",
@@ -1058,6 +1058,10 @@ fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
         "stats([selectLast(n), selectLast(h)])",
         "selectLast(n)",
         "selectLast([n])",
+        "groupBy(u, function=selectLast([n, h]))",
+        "groupBy(u, function=[count(), selectLast([n, h])])",
+        "[count(), selectLast([n, h])]",
+        "stats([selectLast([n, h]), selectLast(m)])",
     ] {
         let written = module(query);
         assert_eq!(

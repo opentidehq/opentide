@@ -123,12 +123,175 @@ pub open spec fn reads_as_column(reading: Reading, name: Text, w: Worth) -> bool
         (reading.gives)(q, before, after) == gives_by(w, q, before, name, after)
 }
 
-/// A reading of every function of a list is its function, under its name.
-pub open spec fn all_read_as(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Worth>) -> bool {
-    &&& of.len() == names.len()
+/// Whether a reading is `selectLast()` of the fields that have these names, which writes a
+/// column for each.
+pub open spec fn reads_as_latest(reading: Reading, names: Seq<Text>, worths: Seq<Worth>) -> bool {
+    &&& reading.columns == typed(names, worths)
+    &&& forall|k: int| 0 <= k < names.len() ==> #[trigger] worths[k] == Worth::Latest(names[k])
+    &&& forall|q: Stated, before: Events, after: Events| #[trigger]
+        (reading.gives)(q, before, after) == aggregates::select_last(q, before, names, after)
+}
+
+/// Whether a reading is one function of a list that writes these columns: one column, or
+/// several of `selectLast()`.
+pub open spec fn reads_as_columns(reading: Reading, names: Seq<Text>, worths: Seq<Worth>) -> bool {
+    &&& names.len() > 0
     &&& worths.len() == names.len()
+    &&& names.len() == 1 && reads_as_column(reading, names[0], worths[0]) || reads_as_latest(
+        reading,
+        names,
+        worths,
+    )
+}
+
+/// Whether these places cut `columns` columns into `parts` runs, none empty. Read through
+/// [`lemma_run`].
+#[verifier::opaque]
+pub open spec fn is_cut(cuts: Seq<int>, parts: nat, columns: nat) -> bool
+    decreases parts,
+{
+    &&& cuts.len() == parts + 1
+    &&& if parts == 0 {
+        cuts[0] == 0 && columns == 0
+    } else {
+        &&& cuts.last() == columns
+        &&& 0 <= cuts[parts - 1] < columns
+        &&& is_cut(cuts.drop_last(), (parts - 1) as nat, cuts[parts - 1] as nat)
+    }
+}
+
+/// No column is cut into no run.
+pub proof fn lemma_no_run()
+    ensures
+        is_cut(seq![0int], 0, 0),
+{
+    reveal(is_cut);
+}
+
+/// One run more behind the others.
+pub proof fn lemma_more_run(cuts: Seq<int>, parts: nat, columns: nat, more: nat)
+    requires
+        is_cut(cuts, parts, columns),
+        columns < more,
+    ensures
+        is_cut(cuts.push(more as int), parts + 1, more),
+{
+    reveal_with_fuel(is_cut, 2);
+    assert(cuts.len() == parts + 1 && cuts[parts as int] == columns);
+    let all = cuts.push(more as int);
+    assert(all.drop_last() =~= cuts);
+    assert(all[parts as int] == columns);
+}
+
+/// A run is some of the columns, one at least.
+pub proof fn lemma_run(cuts: Seq<int>, parts: nat, columns: nat, i: int)
+    requires
+        is_cut(cuts, parts, columns),
+        0 <= i < parts,
+    ensures
+        cuts.len() == parts + 1,
+        0 <= cuts[i] < cuts[i + 1] <= columns,
+    decreases parts,
+{
+    reveal_with_fuel(is_cut, 2);
+    if i < parts - 1 {
+        let less = cuts.drop_last();
+        lemma_run(less, (parts - 1) as nat, cuts[parts - 1] as nat, i);
+        assert(less[i] == cuts[i] && less[i + 1] == cuts[i + 1]);
+    } else {
+        assert(cuts.last() == cuts[i + 1]);
+    }
+}
+
+/// A column of a cut is in one of its runs.
+pub proof fn lemma_cut_of(cuts: Seq<int>, parts: nat, columns: nat, k: int) -> (i: int)
+    requires
+        is_cut(cuts, parts, columns),
+        0 <= k < columns,
+    ensures
+        0 <= i < parts,
+        cuts[i] <= k < cuts[i + 1],
+    decreases parts,
+{
+    reveal_with_fuel(is_cut, 2);
+    assert(parts > 0);
+    if k >= cuts[parts - 1] {
+        assert(cuts.last() == cuts[parts as int]);
+        parts - 1
+    } else {
+        let less = cuts.drop_last();
+        let i = lemma_cut_of(less, (parts - 1) as nat, cuts[parts - 1] as nat, k);
+        assert(less[i] == cuts[i] && less[i + 1] == cuts[i + 1]);
+        i
+    }
+}
+
+/// Whether the functions of a list write the runs of columns that these places cut.
+pub open spec fn read_in(
+    of: Seq<Reading>,
+    names: Seq<Text>,
+    worths: Seq<Worth>,
+    cuts: Seq<int>,
+) -> bool {
+    &&& is_cut(cuts, of.len(), names.len())
     &&& forall|i: int|
-        0 <= i < names.len() ==> reads_as_column(#[trigger] of[i], names[i], worths[i])
+        #![trigger of[i]]
+        0 <= i < of.len() ==> reads_as_columns(
+            of[i],
+            names.subrange(cuts[i], cuts[i + 1]),
+            worths.subrange(cuts[i], cuts[i + 1]),
+        )
+}
+
+/// A reading of every function of a list is its function, under its names.
+pub open spec fn all_read_as(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Worth>) -> bool {
+    &&& worths.len() == names.len()
+    &&& exists|cuts: Seq<int>| #[trigger] read_in(of, names, worths, cuts)
+}
+
+/// The column of `selectLast()` in a list has the name of its field.
+pub proof fn lemma_read_names(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Worth>)
+    requires
+        all_read_as(of, names, worths),
+    ensures
+        forall|k: int|
+            0 <= k < names.len() ==> (#[trigger] worths[k] matches Worth::Latest(f) ==> names[k]
+                == f),
+{
+    let cuts = choose|cuts: Seq<int>| #[trigger] read_in(of, names, worths, cuts);
+    assert forall|k: int| 0 <= k < names.len() implies (#[trigger] worths[k] matches Worth::Latest(
+        f,
+    ) ==> names[k] == f) by {
+        let i = lemma_cut_of(cuts, of.len(), names.len(), k);
+        lemma_run(cuts, of.len(), names.len(), i);
+        let (some, what) = (
+            names.subrange(cuts[i], cuts[i + 1]),
+            worths.subrange(cuts[i], cuts[i + 1]),
+        );
+        assert(reads_as_columns(of[i], some, what));
+        let at = k - cuts[i];
+        assert(some[at] == names[k]);
+        assert(what[at] == worths[k]);
+    }
+}
+
+/// The row that has these values under these names, and nothing else.
+pub open spec fn row_with(names: Seq<Text>, values: Seq<Value>) -> Event {
+    |n: Text|
+        if names.contains(n) {
+            values[names.index_of(n)]
+        } else {
+            Value::Missing
+        }
+}
+
+/// The rows that a function of a list gives, which writes these columns.
+pub open spec fn piece(e: Env, read: Events, names: Seq<Text>, values: Seq<Value>) -> Events {
+    if none_rows(e, read) {
+        Seq::empty()
+    } else {
+        seq![row_with(names, values)]
+    }
 }
 
 /// Whether these are the names of the columns of a list: none empty, none twice.
@@ -372,6 +535,123 @@ proof fn lemma_place(r: Record, name: Text)
     if r.len() > 0 && r.last().0 != name {
         assert(place(r, name) == place(r.drop_last(), name));
         lemma_place(r.drop_last(), name);
+    }
+}
+
+/// What `selectLast()` of some fields gives: the row of what was said for each.
+proof fn lemma_latest_row(q: Stated, read: Events, names: Seq<Text>, values: Seq<Value>)
+    requires
+        names.len() > 0,
+        values.len() == names.len(),
+        own_names(names),
+        forall|k: int|
+            0 <= k < names.len() ==> says_latest(#[trigger] names[k])(q.env, read, values[k]),
+    ensures
+        aggregates::select_last(q, read, names, piece(q.env, read, names, values)),
+{
+    let out = piece(q.env, read, names, values);
+    let row = row_with(names, values);
+    assert forall|k: int| 0 <= k < names.len() implies row(#[trigger] names[k]) == values[k] by {
+        assert(names.contains(names[k]));
+        let at = names.index_of(names[k]);
+        assert(0 <= at < names.len() && names[at] == names[k]);
+    }
+    if out.len() > 0 {
+        assert(out[0] == row);
+    }
+    if forall|f: int, k: int|
+        0 <= f < names.len() && 0 <= k < read.len() ==> !there(
+            (#[trigger] read[k])(#[trigger] names[f]),
+        ) {
+        assert forall|j: int| 0 <= j < names.len() implies #[trigger] values[j] is Missing by {
+            assert(says_latest(names[j])(q.env, read, values[j]));
+            assert forall|i: int| 0 <= i < read.len() implies !there(
+                (#[trigger] read[i])(names[j]),
+            ) by {}
+        }
+        if !none_rows(q.env, read) {
+            assert(bare(row)) by {
+                assert forall|n: Text| !there(#[trigger] row(n)) by {
+                    if names.contains(n) {
+                        let at = names.index_of(n);
+                        assert(values[at] is Missing);
+                    }
+                }
+            }
+        }
+        assert(gives_one(q, read, names[0], Value::Missing, out));
+    } else {
+        let (f, k) = choose|f: int, k: int|
+            0 <= f < names.len() && 0 <= k < read.len() && there(
+                (#[trigger] read[k])(#[trigger] names[f]),
+            );
+        assert(!none_rows(q.env, read));
+        assert forall|n: Text| aggregates::last_value(read, names, n, #[trigger] out[0](n)) by {
+            if names.contains(n) {
+                let j = names.index_of(n);
+                assert(0 <= j < names.len() && names[j] == n);
+                assert(out[0](n) == values[j]);
+                assert(says_latest(names[j])(q.env, read, values[j]));
+                if exists|k: int| 0 <= k < read.len() && there((#[trigger] read[k])(n)) {
+                    let i = choose|i: int| #[trigger]
+                        aggregates::latest_has(read, n, i) && values[j] == read[i](n);
+                    assert(aggregates::latest_has(read, n, i) && out[0](n) == read[i](n));
+                } else {
+                    assert forall|i: int| 0 <= i < read.len() implies !there(
+                        (#[trigger] read[i])(n),
+                    ) by {}
+                }
+            }
+        }
+    }
+}
+
+/// What one function of a list gives, where the module's aggregates said these values of
+/// its columns.
+pub proof fn lemma_columns_give(
+    reading: Reading,
+    names: Seq<Text>,
+    worths: Seq<Worth>,
+    q: Stated,
+    read: Events,
+    values: Seq<Value>,
+)
+    requires
+        reads_as_columns(reading, names, worths),
+        own_names(names),
+        values.len() == names.len(),
+        forall|k: int|
+            0 <= k < names.len() ==> said_by(#[trigger] worths[k])(q.env, read, values[k]),
+    ensures
+        (reading.gives)(q, read, piece(q.env, read, names, values)),
+{
+    let out = piece(q.env, read, names, values);
+    if names.len() == 1 && reads_as_column(reading, names[0], worths[0]) {
+        let (name, v) = (names[0], values[0]);
+        assert(said_by(worths[0])(q.env, read, v));
+        lemma_column_gives(worths[0], name, q, read, v);
+        assert(row_with(names, values) =~= only_field(name, v)) by {
+            assert forall|n: Text| #[trigger]
+                row_with(names, values)(n) == only_field(name, v)(n) by {
+                if n == name {
+                    assert(names.contains(name));
+                    assert(names.index_of(name) == 0);
+                } else {
+                    assert(!names.contains(n));
+                }
+            }
+        }
+        assert(out =~= part(q.env, read, name, v));
+    } else {
+        assert forall|k: int| 0 <= k < names.len() implies says_latest(#[trigger] names[k])(
+            q.env,
+            read,
+            values[k],
+        ) by {
+            assert(worths[k] == Worth::Latest(names[k]));
+            assert(said_by(worths[k])(q.env, read, values[k]));
+        }
+        lemma_latest_row(q, read, names, values);
     }
 }
 
@@ -623,8 +903,18 @@ pub proof fn lemma_list_gives(
     ensures
         (stats_of(of).gives)(q, read, seq![row]),
 {
-    let n = names.len();
-    let results = Seq::new(n, |i: int| part(q.env, read, names[i], values[i]));
+    let n = of.len();
+    let cuts = choose|cuts: Seq<int>| #[trigger] read_in(of, names, worths, cuts);
+    let results = Seq::new(
+        n,
+        |i: int|
+            piece(
+                q.env,
+                read,
+                names.subrange(cuts[i], cuts[i + 1]),
+                values.subrange(cuts[i], cuts[i + 1]),
+            ),
+    );
     let functions = functions_of(q, of);
     assert(aggregates::answered(read, functions, results)) by {
         assert forall|i: int| 0 <= i < functions.len() implies aggregates::gives(
@@ -632,11 +922,31 @@ pub proof fn lemma_list_gives(
             read,
             #[trigger] results[i],
         ) by {
-            assert(reads_as_column(of[i], names[i], worths[i]));
-            assert(said_by(worths[i])(q.env, read, values[i]));
-            lemma_column_gives(worths[i], names[i], q, read, values[i]);
+            lemma_run(cuts, n, names.len(), i);
+            let (a, b) = (cuts[i], cuts[i + 1]);
+            let (some, what) = (names.subrange(a, b), worths.subrange(a, b));
+            let these = values.subrange(a, b);
+            assert(reads_as_columns(of[i], some, what));
+            assert(own_names(some)) by {
+                assert forall|x: int, y: int|
+                    0 <= x < some.len() && 0 <= y < some.len() && x != y implies some[x]
+                    != some[y] by {
+                    assert(some[x] == names[a + x] && some[y] == names[a + y]);
+                }
+                assert forall|x: int| 0 <= x < some.len() implies (#[trigger] some[x]).len()
+                    > 0 by {
+                    assert(some[x] == names[a + x]);
+                }
+            }
+            assert forall|k: int| 0 <= k < some.len() implies said_by(#[trigger] what[k])(
+                q.env,
+                read,
+                these[k],
+            ) by {
+                assert(what[k] == worths[a + k] && these[k] == values[a + k]);
+            }
+            lemma_columns_give(of[i], some, what, q, read, these);
             assert(functions[i] == as_function(q, of[i]));
-            assert((of[i].gives)(q, read, results[i]));
         }
     }
     let first = Seq::new(n, |i: int| 0int);
@@ -651,10 +961,20 @@ pub proof fn lemma_list_gives(
         assert forall|m: Text| #[trigger] there(row(m)) implies exists|i: int|
             0 <= i < chosen.len() && row(m) == (#[trigger] chosen[i])(m) by {
             assert(names.contains(m));
-            let i = choose|i: int| 0 <= i < names.len() && names[i] == m;
-            assert(row(names[i]) == shown(q.env, read, values[i]));
+            let k = choose|k: int| 0 <= k < names.len() && names[k] == m;
+            assert(row(names[k]) == shown(q.env, read, values[k]));
             assert(!none_rows(q.env, read));
-            assert(chosen[i] == only_field(names[i], values[i]));
+            let i = lemma_cut_of(cuts, n, names.len(), k);
+            lemma_run(cuts, n, names.len(), i);
+            let (a, b) = (cuts[i], cuts[i + 1]);
+            let (some, these) = (names.subrange(a, b), values.subrange(a, b));
+            assert(chosen[i] == row_with(some, these));
+            assert(some[k - a] == m);
+            assert(some.contains(m));
+            let at = some.index_of(m);
+            assert(some[at] == names[a + at]);
+            assert(a + at == k);
+            assert(these[at] == values[k]);
             assert(row(m) == chosen[i](m));
         }
         assert forall|i: int, m: Text|
@@ -664,9 +984,15 @@ pub proof fn lemma_list_gives(
             if none_rows(q.env, read) {
                 assert(chosen[i] == aggregates::nothing());
             } else {
-                assert(chosen[i] == only_field(names[i], values[i]));
-                assert(m == names[i]);
-                assert(row(names[i]) == shown(q.env, read, values[i]));
+                lemma_run(cuts, n, names.len(), i);
+                let (a, b) = (cuts[i], cuts[i + 1]);
+                let (some, these) = (names.subrange(a, b), values.subrange(a, b));
+                assert(chosen[i] == row_with(some, these));
+                assert(some.contains(m));
+                let at = some.index_of(m);
+                assert(some[at] == names[a + at]);
+                assert(these[at] == values[a + at]);
+                assert(row(names[a + at]) == shown(q.env, read, values[a + at]));
             }
         }
     }
@@ -690,41 +1016,63 @@ pub proof fn lemma_list_gives(
     assert(aggregates::stats(q, read, functions, after));
 }
 
-/// The columns of a list are those of its functions, one each.
+/// The columns of a list are those of its functions, one run each.
 pub proof fn lemma_list_columns(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Worth>)
     requires
         all_read_as(of, names, worths),
     ensures
         reading_columns(of) == typed(names, worths),
 {
+    let cuts = choose|cuts: Seq<int>| #[trigger] read_in(of, names, worths, cuts);
     let each = Seq::new(of.len(), |i: int| of[i].columns);
-    assert forall|i: int| 0 <= i < each.len() implies #[trigger] each[i] == seq![
-        typed(names, worths)[i],
-    ] by {
-        assert(reads_as_column(of[i], names[i], worths[i]));
+    let to = typed(names, worths);
+    assert forall|i: int| 0 <= i < each.len() implies #[trigger] each[i] == to.subrange(
+        cuts[i],
+        cuts[i + 1],
+    ) by {
+        lemma_run(cuts, of.len(), names.len(), i);
+        let (a, b) = (cuts[i], cuts[i + 1]);
+        let (some, what) = (names.subrange(a, b), worths.subrange(a, b));
+        assert(reads_as_columns(of[i], some, what));
+        assert(of[i].columns =~= to.subrange(a, b));
     }
-    lemma_flatten_ones(each, typed(names, worths));
+    lemma_flatten_runs(each, to, cuts);
 }
 
-/// Lists of one item each, put together, are the items.
-proof fn lemma_flatten_ones<A>(each: Seq<Seq<A>>, items: Seq<A>)
+/// The runs of a cut, put together, are what was cut.
+proof fn lemma_flatten_runs<A>(each: Seq<Seq<A>>, items: Seq<A>, cuts: Seq<int>)
     requires
-        each.len() == items.len(),
-        forall|i: int| 0 <= i < each.len() ==> #[trigger] each[i] == seq![items[i]],
+        is_cut(cuts, each.len(), items.len()),
+        forall|i: int|
+            #![trigger each[i]]
+            0 <= i < each.len() ==> each[i] == items.subrange(cuts[i], cuts[i + 1]),
     ensures
         each.flatten() == items,
     decreases each.len(),
 {
-    reveal_with_fuel(Seq::flatten, 2);
-    if each.len() > 0 {
-        let (rest, less) = (each.drop_first(), items.drop_first());
-        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i] == seq![less[i]] by {
-            assert(rest[i] == each[i + 1]);
+    reveal_with_fuel(is_cut, 2);
+    if each.len() == 0 {
+        assert(each.flatten() =~= items) by {
+            reveal_with_fuel(Seq::flatten, 1);
         }
-        lemma_flatten_ones(rest, less);
-        assert(each.first() == seq![items[0]]);
-        assert(each.flatten() =~= items);
     } else {
+        let n = each.len() as int;
+        let from = cuts[n - 1];
+        lemma_run(cuts, each.len(), items.len(), n - 1);
+        let (less_each, less) = (each.drop_last(), items.subrange(0, from));
+        let less_cuts = cuts.drop_last();
+        assert(is_cut(less_cuts, less_each.len(), less.len()));
+        assert forall|i: int| #![trigger less_each[i]] 0 <= i < less_each.len() implies less_each[i]
+            == less.subrange(less_cuts[i], less_cuts[i + 1]) by {
+            lemma_run(less_cuts, less_each.len(), less.len(), i);
+            assert(less_cuts[i] == cuts[i] && less_cuts[i + 1] == cuts[i + 1]);
+            assert(less_each[i] == each[i]);
+            assert(less_each[i] =~= less.subrange(less_cuts[i], less_cuts[i + 1]));
+        }
+        lemma_flatten_runs(less_each, less, less_cuts);
+        assert(each =~= less_each.push(each[n - 1]));
+        less_each.lemma_flatten_push(each[n - 1]);
+        assert(cuts.last() == cuts[n]);
         assert(each.flatten() =~= items);
     }
 }
@@ -781,11 +1129,12 @@ pub(in crate::cql) proof fn lemma_list_flows(
         let q = rows_asked(g);
         let made = shown_all(g.env, read, values);
         let to = typed(names, worths);
+        lemma_read_names(of, names, worths);
         assert forall|i: int| 0 <= i < made.len() implies settled(#[trigger] made[i]) && one_string(
             made[i],
         ) && (to[i].1 ==> a_number(made[i])) by {
-            assert(reads_as_column(of[i], names[i], worths[i]));
             assert(said_by(worths[i])(q.env, read, values[i]));
+            assert(names[i].len() > 0);
             lemma_column_gives(worths[i], names[i], q, read, values[i]);
             reveal_with_fuel(one, 2);
         }
