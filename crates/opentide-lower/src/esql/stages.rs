@@ -1588,6 +1588,22 @@ pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
     )
 }
 
+/// Whether a weight is a constant that calls nothing, as `2`, `-2`, `1 + 1` and
+/// `2::long`: the engine folds it before it plans the `STATS`, also over a list.
+pub open spec fn written_constant(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Number(_) | Says::Text(_) => true,
+        Says::Minus(x) => written_constant(*x),
+        Says::Cast(x, _) => written_constant(*x),
+        // One operation over numbers as they are written, or several of one strength.
+        Says::Chain(first, rest) => first.says is Number && forall|i: int|
+            0 <= i < rest@.len() ==> (#[trigger] rest@[i]).1.says is Number,
+        _ => false,
+    }
+}
+
 /// The value of what reads no row.
 pub open spec fn constant(t: Told, of: Expr) -> Value {
     one(on(t, closed(Map::empty()), Seq::empty(), of))
@@ -1840,13 +1856,19 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
             let by = |r: Record| value_at(r, stored(cols, "@timestamp"@));
             is_first(ordered_pairs(t, cols, x, by, name == "latest"@, rows), name == "latest"@, v)
         } else if name == "weighted_avg"@ && n == 2 {
-            if row_free(c.args@[1]) {
+            let weighted = weighted_of(
+                rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
+            );
+            if written_constant(c.args@[1]) {
                 // A constant weight leaves the mean.
                 v == mean_of(values)
+            } else if row_free(c.args@[1]) {
+                // A weight that is a call: most the engine folds first and gives the mean
+                // (`ABS(2)`), some it computes row by row (`TO_LONG("2")`). Which is the
+                // engine's, so either is allowed.
+                v == mean_of(values) || v == weighted
             } else {
-                v == weighted_of(
-                    rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
-                )
+                v == weighted
             }
         } else {
             asked_of_rows(t, cols, c, rows, v)

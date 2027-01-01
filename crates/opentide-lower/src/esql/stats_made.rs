@@ -415,6 +415,8 @@ pub(super) open spec fn word_of(c: Call) -> Text {
         "first"@
     } else if c.name@ == "latest"@ {
         "last"@
+    } else if super::stats_proof::weighed(c) {
+        "avg"@
     } else {
         c.name@
     }
@@ -2458,7 +2460,8 @@ impl Lower<'_> {
         let least = function == "min";
         let ranked = (least || function == "max") && matches!(self.rank(&of), Rank::Own);
         let sums = function == "sum";
-        let means = function == "avg";
+        let weighed = function == "weighted_avg" && args.len() == 2 && is_written(&args[1]);
+        let means = function == "avg" || weighed;
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
         let spreads = function == "variance";
         let added =
@@ -2634,7 +2637,7 @@ impl Lower<'_> {
         function@ == "count"@ || function@ == "min"@ || function@ == "max"@
             || function@ == "sum"@  || function@ == "avg"@
             || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ ==> r >= 1,
-        function@ == "count_distinct"@ ==> r == 2,
+        function@ == "count_distinct"@ || function@ == "weighted_avg"@ ==> r == 2,
         function@ == "first"@ || function@ == "last"@ ==> r == 2,
         function@ == "earliest"@ || function@ == "latest"@ ==> r >= 1,
         function@ == "present"@ || function@ == "absent"@ ==> r >= 1,
@@ -2665,6 +2668,42 @@ fn takes(function: &str) -> usize {
         1
     } else {
         usize::MAX
+    }
+}
+
+/// Whether an expression is a constant that calls nothing ([`written_constant`]).
+///
+/// [`written_constant`]: super::stages::written_constant
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == super::stages::written_constant(*of),
+    decreases *of,
+)]
+pub(super) fn is_written(of: &Expr) -> bool {
+    match &of.says {
+        Says::Number(_) | Says::Text(_) => true,
+        Says::Minus(x) | Says::Cast(x, _) => is_written(x),
+        Says::Chain(first, rest) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    of.says == Says::Chain(*first, *rest),
+                    0 <= i <= rest@.len(),
+                    forall|j: int|
+                        0 <= j < i ==> (#[trigger] rest@[j]).1.says is Number,
+                decreases rest@.len() - i,
+            ))]
+            while i < rest.len() {
+                if !matches!(rest[i].1.says, Says::Number(_)) {
+                    proof! { assert(!(rest@[i as int].1.says is Number)); }
+                    return false;
+                }
+                i += 1;
+            }
+            matches!(first.says, Says::Number(_))
+        }
+        _ => false,
     }
 }
 

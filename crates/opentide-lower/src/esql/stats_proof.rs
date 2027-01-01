@@ -88,9 +88,19 @@ pub(super) open spec fn ranks(c: Call) -> bool {
     c.name@ == "min"@ || c.name@ == "max"@
 }
 
+/// Whether an aggregate is a `WEIGHTED_AVG` by a constant, which leaves the mean.
+pub(super) open spec fn weighed(c: Call) -> bool {
+    c.name@ == "weighted_avg"@ && c.args@.len() == 2 && super::stages::written_constant(c.args@[1])
+}
+
+/// Whether an aggregate is the mean: `AVG`, or such a `WEIGHTED_AVG`.
+pub(super) open spec fn means(c: Call) -> bool {
+    c.name@ == "avg"@ || weighed(c)
+}
+
 /// Whether an aggregate is `SUM` or `AVG`.
 pub(super) open spec fn adds(c: Call) -> bool {
-    c.name@ == "sum"@ || c.name@ == "avg"@
+    c.name@ == "sum"@ || means(c)
 }
 
 /// Whether an aggregate is `COUNT_DISTINCT`.
@@ -135,7 +145,7 @@ pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
         Ty::Bool
     } else if c.name@ == "count"@ || differs(c) {
         Ty::Long
-    } else if c.name@ == "avg"@ || varies(c) {
+    } else if means(c) || varies(c) {
         Ty::Double
     } else if c.name@ == "sum"@ && whole_type(type_of(cols, c.args@[0])) {
         Ty::Long
@@ -186,9 +196,9 @@ pub(super) open spec fn precision_in(t: Told, c: Call) -> int {
 
 /// Whether an aggregate reads one expression, and is one of those that are proved.
 pub(super) open spec fn reads_one(c: Call) -> bool {
-    &&& c.args@.len() == 1 || c.args@.len() == 2 && differs(c) && is_precision(c.args@[1]) || named(
-        c,
-    ) && arg_proved(c.args@[1])
+    &&& c.args@.len() == 1 || weighed(c) || c.args@.len() == 2 && differs(c) && is_precision(
+        c.args@[1],
+    ) || named(c) && arg_proved(c.args@[1])
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
         || gathers(c) || varies(c) || flags(c) || ends(c))
 }
@@ -1016,6 +1026,31 @@ proof fn lemma_typed_reads_none(of: Expr)
     reveal_with_fuel(row_free, 3);
 }
 
+/// No aggregate is in a constant weight.
+proof fn lemma_written_parts(a: Expr, of: Expr)
+    requires
+        super::stages::written_constant(of),
+        part_of(a, of),
+    ensures
+        !is_aggregate_call(a),
+    decreases of,
+{
+    if a != of {
+        match of.says {
+            Says::Minus(x) => lemma_written_parts(a, *x),
+            Says::Cast(x, _) => lemma_written_parts(a, *x),
+            Says::Chain(first, rest) => {
+                if !part_of(a, *first) {
+                    let i = choose|i: int|
+                        0 <= i < rest@.len() && part_of(a, (#[trigger] rest@[i]).1);
+                    assert(rest@[i].1.says is Number);
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
 /// The parts of an aggregate that is proved: itself, and those of what it reads, of which
 /// none is an aggregate.
 proof fn lemma_parts_of(a: Expr, e: Expr)
@@ -1031,6 +1066,8 @@ proof fn lemma_parts_of(a: Expr, e: Expr)
         assert(part_of(a, c.args@[i]));
         if counts_rows(c) {
             assert(a == c.args@[i]);
+        } else if weighed(c) && part_of(a, c.args@[1]) {
+            lemma_written_parts(a, c.args@[1]);
         } else {
             assert(!has_aggregate(c.args@[0]));
         }
@@ -1192,7 +1229,7 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& c.name@ == "max"@ ==> a.agg is Max
     &&& c.name@ == "sum"@ ==> a.agg is Sum
     &&& flags(c) ==> a.agg is Count
-    &&& c.name@ == "avg"@ ==> a.agg is Avg
+    &&& means(c) ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
     &&& varies(c) ==> a.agg == means::Agg::Variance(
         means::Choice::Set(Over::Population),
@@ -1643,7 +1680,7 @@ proof fn lemma_agg_folds(
                     whole_type(type_of(cols, c.args@[0])),
                     v,
                 )
-                &&& c.name@ == "avg"@ ==> v == if values.len() == 0 {
+                &&& means(c) ==> v == if values.len() == 0 {
                     Value::Missing
                 } else {
                     opentide_semantics::aggregate::mean(values)
