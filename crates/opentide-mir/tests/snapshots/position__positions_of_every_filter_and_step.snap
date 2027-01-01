@@ -5,6 +5,7 @@ expression: told
 alert-runs-failed: main filter []
 alert-stream: main filter []
 alert-stream-sources: main filter []
+any-column-of-the-row: main filter []
 any-value-of-the-row: main filter []
 apply: main filter []
 apply: main filter [optional]

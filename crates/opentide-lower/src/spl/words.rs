@@ -2142,7 +2142,7 @@ proof fn lemma_contains_branch(
 }
 
 /// Whether a draft asks for the words of `v`, cut as `cut` cuts.
-pub(super) closed spec fn cut_asked(
+spec fn cut_asked(
     j: formal::Json,
     raw: formal::Json,
     v: Text,

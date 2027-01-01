@@ -63,6 +63,7 @@ impl Lower<'_> {
             final(pipe).order == old(pipe).order,
             of.says matches Says::Name(Some(name)) ==> {
                 &&& final(self).s == old(self).s
+                &&& final(self).names == old(self).names
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series
                 &&& cols_of(final(self).env) == expanded_columns(cols_of(old(self).env), name@)

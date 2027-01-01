@@ -492,7 +492,11 @@ impl Lowering<'_, '_> {
                 }
             }
             proof! {
-                assert forall|c: int| 0 <= c < before.len() implies of[c] == before[c] && keys@[c] == had[c] by {}
+                assert forall|c: int|
+                    #![trigger of[c]]
+                    #![trigger before[c]]
+                    #![trigger had[c]]
+                    0 <= c < before.len() implies of[c] == before[c] && keys@[c] == had[c] by {}
                 assert forall|i: int| 0 <= i < input + 1 && has_own((#[trigger] self.inputs@[i]).source) implies of.contains(i) by {
                     if i < input {
                         let c = choose|c: int| 0 <= c < before.len() && before[c] == i;

@@ -29,6 +29,13 @@
 //! ([`Row::fill`], in [`crate::fill`]). Trusted: what the TOML library reads in
 //! a text (`written_in`). What the rows say of vendors is data: a test holds
 //! each to the specification's checker.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use std::fmt;
 
@@ -285,53 +292,83 @@ verus! {
 
 /// What a row writes of a box.
 pub struct SignatureSays {
+    /// Why it is a box, as the row words it.
     pub why: Text,
+    /// What its answer depends on, where the row says.
     pub reads: Option<Text>,
+    /// Whether equal inputs give equal answers, where the row says.
     pub same_answer: Option<Text>,
+    /// What it does when it fails, where the row says.
     pub on_failure: Option<Text>,
 }
 
 /// What a `[[row]]` writes.
 pub struct RowSays {
+    /// The kind of entry it is a row of, such as `function` or `operator`.
     pub of: Text,
+    /// The names it is written under.
     pub names: Seq<Text>,
+    /// The types it takes its arguments as, in the language's words.
     pub takes: Seq<Text>,
+    /// The type of what it gives.
     pub gives: Option<Text>,
+    /// What a term of one argument gives where that argument is missing.
     pub absent: Option<Absent>,
+    /// The text of the term it lowers to.
     pub term: Option<Text>,
+    /// The text of the predicate it lowers to.
     pub test: Option<Text>,
+    /// What the language's code makes of it.
     pub code: Option<Text>,
+    /// The box it lowers to.
     pub boxed: Option<SignatureSays>,
+    /// Why it changes no alert.
     pub nothing: Option<Text>,
+    /// What it rests on.
     pub status: Status,
+    /// Where that is said, or what was measured.
     pub source: Text,
 }
 
 /// What a text of a profile writes, without its answers.
 pub struct WrittenSays {
+    /// The profile's name, such as `kql/1`.
     pub profile: Text,
+    /// The language's name.
     pub language: Text,
     /// Each open value's name and reason.
     pub open: Seq<(Text, Text)>,
+    /// Its rows, in the order in which they are written.
     pub rows: Seq<RowSays>,
 }
 
 /// What an entry lowers to (`Lowers`).
 pub enum LowersSays {
+    /// A term, with holes.
     Term(formal::Json),
+    /// A predicate, with holes.
     Test(formal::Json),
+    /// Something the language's code makes; the text says what.
     Code(Text),
+    /// A box, with what is known of its answer.
     Box(SignatureSays),
+    /// Nothing: it changes no alert, and the text says why.
     Nothing(Text),
 }
 
 /// What a `Row` is.
 pub struct EntrySays {
+    /// What its entry lowers to.
     pub lowers: LowersSays,
+    /// The types it takes its arguments as, in the language's words.
     pub takes: Seq<Text>,
+    /// The type of what it gives.
     pub gives: Option<Text>,
+    /// What a term of one argument gives where that argument is missing.
     pub absent: Option<Absent>,
+    /// What it rests on.
     pub status: Status,
+    /// Where that is said, or what was measured.
     pub source: Text,
 }
 
@@ -340,8 +377,11 @@ pub type RowsSay = Map<(Text, Text), EntrySays>;
 
 /// What a profile is.
 pub struct ProfileSays {
+    /// The profile's name, as a module gives it.
     pub name: Text,
+    /// The language's name.
     pub language: Text,
+    /// The rows, found by what they are of and a name.
     pub rows: RowsSay,
     /// The reason of each open value.
     pub open: Map<Text, Text>,

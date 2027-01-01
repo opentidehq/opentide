@@ -48,12 +48,6 @@ use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, second, worth};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The characters that Unicode calls white space.
 #[verus_spec(r =>
     ensures

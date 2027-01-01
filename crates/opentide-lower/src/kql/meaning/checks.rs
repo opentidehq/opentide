@@ -103,7 +103,8 @@ spec fn chains(e: Expr, x: Expr, sign: Sign, y: Expr) -> bool {
 /// `name(of…)`, a function of KQL.
 spec fn calls_of(e: Expr, name: Text, of: Seq<Expr>) -> bool {
     e.says matches Says::Call(c) && c.name@ == name && c.stands is Nothing && c.args@.len()
-        == of.len() && forall|i: int| 0 <= i < of.len() ==> c.args@[i] == Argument::Of(of[i])
+        == of.len() && forall|i: int|
+        0 <= i < of.len() ==> #[trigger] c.args@[i] == Argument::Of(of[i])
 }
 
 /// The operator of a comparison or a `between`.
@@ -1992,12 +1993,12 @@ proof fn lemma_builtin(
             }
         }
         assert(consts =~= Seq::new(of.len(), |i: int| constant(q, of[i]))) by {
-            assert forall|i: int| 0 <= i < n implies consts[i] == constant(q, of[i]) by {
+            assert forall|i: int| 0 <= i < n implies #[trigger] consts[i] == constant(q, of[i]) by {
                 assert(c.args@[i] == Argument::Of(of[i]));
             }
         }
         assert(written =~= Seq::new(of.len(), |i: int| super::written_here(q, of[i]))) by {
-            assert forall|i: int| 0 <= i < n implies written[i] == super::written_here(
+            assert forall|i: int| 0 <= i < n implies #[trigger] written[i] == super::written_here(
                 q,
                 of[i],
             ) by {

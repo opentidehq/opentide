@@ -1236,7 +1236,7 @@ proof fn check_the_longest_token(parts: Seq<Piece>)
         assert(token.drop_last() =~= seq!['5']);
         assert(token.drop_last().drop_last() =~= Seq::empty());
     }
-    assert forall|p: Text, o: Seq<Text>|
+    assert forall|p: Text, o: Seq<Text>| #[trigger]
         is_split(text, parts, p, o) && typed_fit(text, parts, false, p, o) implies p.len() == 0
         && o[0] == seq!['n', '='] && o[1] == token by {
         assert(parts[0] is Text);
@@ -1313,7 +1313,7 @@ proof fn check_white_around_a_token(parts: Seq<Piece>)
         reveal_with_fuel(digits_value, 2);
         assert(token.drop_last() =~= Seq::empty());
     }
-    assert forall|p: Text, o: Seq<Text>|
+    assert forall|p: Text, o: Seq<Text>| #[trigger]
         is_split(text, parts, p, o) && typed_fit(text, parts, false, p, o) implies p.len() == 0
         && o[0] == seq!['n', '='] && o[1] == taken && o[2] == seq![';'] by {
         assert(parts[0] is Text && parts[2] is Text);
@@ -1405,7 +1405,7 @@ proof fn check_the_search_goes_on(parts: Seq<Piece>)
         reveal_with_fuel(digits_value, 2);
         assert(token.drop_last() =~= Seq::empty());
     }
-    assert forall|p: Text, o: Seq<Text>|
+    assert forall|p: Text, o: Seq<Text>| #[trigger]
         is_split(text, parts, p, o) && typed_fit(text, parts, false, p, o) implies p.len() == 4
         && o[0] == seq!['n', '='] && o[1] == token && o[2] == seq![';'] by {
         assert(parts[0] is Text && parts[2] is Text);

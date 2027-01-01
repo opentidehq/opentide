@@ -21,6 +21,13 @@
 //! Nothing here speaks of a module, and the lowering is proved to say the same.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use opentide_falco::exceptions::{Exception, Item, Strs};
 #[cfg(verus_keep_ghost)]
@@ -86,7 +93,9 @@ pub ghost struct Asked {
 
 /// The text a condition is written in, and how far on its places are.
 pub ghost struct Page {
+    /// The condition as it is written.
     pub text: Text,
+    /// How far the places of the parsed condition are past those in the text.
     pub shift: nat,
 }
 
@@ -207,13 +216,17 @@ pub open spec fn type_of(name: Text) -> Ty {
 
 /// What libsinsp knows of a side of a comparison when it loads the rule.
 pub ghost struct Sort {
+    /// The type, which says how a value is read.
     pub ty: Ty,
     /// libsinsp's name for the type, which two fields have to share.
     pub declared: Text,
+    /// How many values it has, and how a comparison reads them.
     pub many: Many,
     /// `fd.types` can be an empty list, which exists and is in every set.
     pub may_be_empty: bool,
+    /// Whether it cannot be on the right of a comparison.
     pub no_rhs: bool,
+    /// Whether no transformer takes it.
     pub no_transformer: bool,
     /// Its name as it is written, where it is a field.
     pub field: Option<Text>,
@@ -230,13 +243,17 @@ pub ghost enum Side {
     /// Falco reads it, and what it gives is not said here, by the name of what
     /// is not. The host answers for the test.
     Beyond(Beyond),
+    /// Falco reads it, and this is what libsinsp knows of it.
     Known(Sort),
 }
 
 /// What only the host can answer, and what its answer depends on.
 pub ghost struct Beyond {
+    /// The name the host is asked by.
     pub name: Text,
+    /// What the answer depends on.
     pub reads: Depends,
+    /// Whether equal inputs give equal answers.
     pub repeats: Repeats,
 }
 
@@ -766,6 +783,7 @@ pub ghost enum Reading {
     TooGreat,
     /// It may be the name of a list that nobody gave.
     AList,
+    /// The value it is read as.
     Is(Value),
 }
 
@@ -881,6 +899,7 @@ pub open spec fn reading(e: Env, d: Definitions, ty: Ty, s: Text) -> Reading {
 pub ghost enum Right {
     /// A name that no list has, where there may be one that nobody gave.
     Unresolved(Text),
+    /// Constants: one text, or the items of a list.
     Texts(Seq<Text>),
     /// A field.
     Of(Expr),
@@ -988,10 +1007,12 @@ pub open spec fn takes_list(op: Operator) -> bool {
     op.modifier is Some || op.sign is In || op.sign is Intersects || op.sign is Under
 }
 
+/// Whether an operator asks for equality or membership: `=`, `!=`, `in` or `intersects`.
 pub open spec fn is_equality(of: Sign) -> bool {
     of is Eq || of is Ne || of is In || of is Intersects
 }
 
+/// Whether an operator compares by order: `<`, `<=`, `>` or `>=`.
 pub open spec fn is_order(of: Sign) -> bool {
     of is Lt || of is Le || of is Gt || of is Ge
 }
@@ -1093,6 +1114,7 @@ pub ghost enum Bytes {
     Refused,
     /// The bytes are no text.
     NoText,
+    /// The text the digits say.
     Text(Text),
 }
 
@@ -1101,7 +1123,9 @@ pub uninterp spec fn bytes_in(digits: Text) -> Bytes;
 
 /// How one value is compared with one constant.
 pub ghost struct Test {
+    /// The operator of a module that compares.
     pub op: means::Op,
+    /// How letter case counts.
     pub case: Case,
     /// What both are read as first.
     pub to: Option<As>,
@@ -1123,11 +1147,13 @@ pub open spec fn regex(flags: Text) -> means::Op {
 
 /// How an operator compares, and what its constants say.
 pub ghost enum How {
+    /// Falco refuses the rule.
     Refused,
     /// What it asks is not said here.
     Beyond,
     /// Every value of the field meets one of the constants.
     Always,
+    /// A module's operator, how letter case counts, and the constants it takes.
     Test(means::Op, Case, Seq<Text>),
 }
 
@@ -1336,10 +1362,13 @@ pub open spec fn is_dns(sort: Sort) -> bool {
 
 /// The constants of a comparison, read by the type of the field.
 pub ghost enum Constants {
+    /// A constant does not fit its field, so Falco refuses the rule.
     Refused,
+    /// A constant is a number that a module has no room for.
     TooGreat,
     /// The name of a list that nobody gave.
     AList(Text),
+    /// The values that all of them are read as.
     Are(Seq<Value>),
 }
 
@@ -1442,6 +1471,7 @@ pub ghost enum Says {
     Refused,
     /// What the host answers for these values.
     Host(Beyond, Seq<Value>),
+    /// Whether the test holds.
     Is(bool),
 }
 
@@ -1686,6 +1716,7 @@ pub open spec fn may_say(q: Asked, says: Says, b: bool) -> bool {
 /// How deep the macros of a rule may nest. What needs more has no
 /// meaning here, so nothing that is proved holds of it by accident.
 pub ghost struct Room {
+    /// How many more macros may nest one in another.
     pub macros: nat,
 }
 
@@ -1752,6 +1783,7 @@ pub ghost enum Wrote {
     Refused,
     /// It adds values to an exception that nobody gave.
     NotGiven,
+    /// The text of the condition it writes.
     Text(Text),
 }
 

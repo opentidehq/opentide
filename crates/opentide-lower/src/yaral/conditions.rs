@@ -628,7 +628,7 @@ pub(super) proof fn lemma_condition_keeps(
             lemma_all_tells(w, ps, here, hold);
             assert((forall|k: int| 0 <= k < hold.len() ==> hold[k]) == all_hold(q, of)) by {
                 if all_hold(q, of) {
-                    assert(forall|k: int| 0 <= k < hold.len() ==> holds(q, of[k], 0));
+                    assert(forall|k: int| 0 <= k < hold.len() ==> holds(q, #[trigger] of[k], 0));
                 }
                 if forall|k: int| 0 <= k < hold.len() ==> hold[k] {
                     assert forall|k: int| 0 <= k < of.len() implies holds(

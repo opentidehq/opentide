@@ -1690,8 +1690,8 @@ proof fn lemma_text_call(
     let none = Seq::<Value>::empty();
     lemma_text_type(q, of, name, folded, args);
     let values = all_worked(q, args, none);
-    assert forall|i: int| 0 <= i < args.len() implies values.len() == args.len() && values[i]
-        == values_said(given)[i] by {
+    assert forall|i: int| 0 <= i < args.len() implies values.len() == args.len()
+        && #[trigger] values[i] == values_said(given)[i] by {
         lemma_all_alone(q, args, i);
         assert(came(q, args[i], given[i]));
     }

@@ -242,13 +242,14 @@ pub broadcast proof fn lemma_element(w: World, name: Text, at: Scope)
 #[verifier::spinoff_prover]
 pub broadcast proof fn lemma_run(w: World, x: Term, at: Scope)
     requires
-        x is Now || x is Start || x is End || x is Row,
+        x is Now || x is Start || x is End || x is Row || x is Columns,
     ensures
         #[trigger] term(w, x, at) == Ok::<Value, Stop>(
             match x {
                 Term::Now => Value::Time(w.run.now),
                 Term::Start => time_or_missing(w.run.start),
                 Term::End => time_or_missing(w.run.end),
+                Term::Columns => Value::List(each_value(visible(at.row))),
                 _ => Value::List(leaves(Value::Map(at.row.filter(|c: (Text, Value)| !own(c.0))))),
             },
         ),

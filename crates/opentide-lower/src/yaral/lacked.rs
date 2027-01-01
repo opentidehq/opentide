@@ -212,7 +212,8 @@ pub(super) proof fn lemma_apart_vars(
         }
     }
     assert(variables(query).to_set() =~= some.to_set().union(others.to_set())) by {
-        assert forall|x: Text| variables(query).contains(x) implies some.to_set().contains(x)
+        assert forall|x: Text| #[trigger]
+            variables(query).contains(x) implies some.to_set().contains(x)
             || others.to_set().contains(x) by {
             let i = choose|i: usize| i < l.inputs@.len() && #[trigger] var_at(l, i) == x;
             assert(there.contains(i) || absent.contains(i));

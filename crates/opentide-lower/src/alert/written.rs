@@ -46,12 +46,6 @@ use crate::made::{
 };
 use crate::words::{Edges, MissingKey, TriggerOp};
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a value is read as an alert level, by the readers of some depth.
@@ -300,56 +294,63 @@ fn columns(of: &[String]) -> Json {
     r
 }
 
-#[verus_verify]
+verus! {
+
 impl Value for Duration {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Str(duration_text(at_most(nanos(self) as int)))
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Str(duration_text(at_most(nanos(self) as int)))
-}
-
-} // verus!
     /// The longest a module can hold, where it is more.
-    #[verus_spec]
     fn json(self) -> Json {
-        let all = self.as_nanos();
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "it is compared first, and a proof reads a cast"
-        )]
-        let kept = if all <= i64::MAX as u128 {
-            all as i64
-        } else {
-            i64::MAX
-        };
-        crate::form::Duration(kept).json()
+        crate::form::Duration(longest(self)).json()
     }
 }
 
-#[verus_verify]
 impl Value for Count {
-    #[rustfmt::skip]
-    verus! {
+    open spec fn formal(self) -> formal::Json {
+        formal::Json::Int(at_most(self.0 as int))
+    }
 
-open spec fn formal(self) -> formal::Json {
-    formal::Json::Int(at_most(self.0 as int))
+    fn json(self) -> Json {
+        int(counted(self.0))
+    }
 }
 
 } // verus!
-    #[verus_spec]
-    fn json(self) -> Json {
-        #[expect(
-            clippy::cast_possible_wrap,
-            clippy::checked_conversions,
-            reason = "it is compared first, and a proof reads a cast"
-        )]
-        let kept = if self.0 <= i64::MAX as u64 {
-            self.0 as i64
-        } else {
-            i64::MAX
-        };
-        int(kept)
+
+/// The nanoseconds of a length, or the most that a module can hold.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "it is compared first, and a proof reads a cast"
+)]
+#[verus_spec(r =>
+    ensures
+        r as int == at_most(nanos(of) as int),
+)]
+const fn longest(of: Duration) -> i64 {
+    let all = of.as_nanos();
+    if all <= i64::MAX as u128 {
+        all as i64
+    } else {
+        i64::MAX
+    }
+}
+
+/// A count, or the most that a module can hold.
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "it is compared first, and a proof reads a cast"
+)]
+#[verus_spec(r =>
+    ensures
+        r as int == at_most(of as int),
+)]
+const fn counted(of: u64) -> i64 {
+    if of <= i64::MAX as u64 {
+        of as i64
+    } else {
+        i64::MAX
     }
 }
 

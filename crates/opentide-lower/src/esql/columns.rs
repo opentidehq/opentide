@@ -62,7 +62,7 @@ use crate::words::BoxRows;
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 /// The texts of a list of lists.
 pub(super) open spec fn texts_of(patterns: Seq<Vec<String>>) -> Seq<Seq<Text>> {
@@ -467,6 +467,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             final(self).carried == old(self).carried,
             final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
     )]
@@ -874,7 +875,10 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
-            final(self).s == old(self).s || keeps(*old(self), *final(self)),
+            final(self).s == old(self).s && final(self).names == old(self).names || keeps(
+                *old(self),
+                *final(self),
+            ),
             all_named(clauses@) && all_there(stages_clauses(clauses@)) ==> {
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series
@@ -1462,7 +1466,7 @@ pub(super) fn like(patterns: &[Vec<String>]) -> Vec<String> {
             proof! {
                 assert(texts_in(like@) =~= texts_in(had).push(one@));
                 assert(texts_in(like@)[had.len() as int] == one@);
-                assert forall|s: Text| texts_in(had).contains(s) implies texts_in(like@).contains(s) by {
+                assert forall|s: Text| #[trigger] texts_in(had).contains(s) implies texts_in(like@).contains(s) by {
                     let k = choose|k: int| 0 <= k < had.len() && texts_in(had)[k] == s;
                     assert(texts_in(like@)[k] == s);
                 }
@@ -1471,7 +1475,7 @@ pub(super) fn like(patterns: &[Vec<String>]) -> Vec<String> {
         i += 1;
     }
     proof! {
-        assert forall|s: Text| texts_in(like@).contains(s) == said.contains(s) by {
+        assert forall|s: Text| texts_in(like@).contains(s) == #[trigger] said.contains(s) by {
             if texts_in(like@).contains(s) {
                 let k = choose|k: int| 0 <= k < like@.len() && texts_in(like@)[k] == s;
                 assert(like@[k]@ == s);

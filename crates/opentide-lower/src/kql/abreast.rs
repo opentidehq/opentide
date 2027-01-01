@@ -53,10 +53,6 @@ use crate::told::joined::{beside_by, lemma_join_tables};
 use crate::told::rows::{lemma_map_on, set_on, within};
 use crate::told::windowed::ones;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ what it makes
