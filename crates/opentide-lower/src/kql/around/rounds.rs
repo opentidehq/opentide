@@ -228,8 +228,7 @@ pub(in crate::kql) open spec fn covers_sets(
 pub(in crate::kql) open spec fn covers_rounds(q: Asked, t: Tabled, g: Rounding) -> bool {
     &&& tells_rounds(g)
     &&& covers_sums(q, t, g.sums)
-    &&& forall|k: int|
-        0 <= k < g.sets.len() ==> doubled((#[trigger] g.sets[k]).0) == g.sets[k].0
+    &&& forall|k: int| 0 <= k < g.sets.len() ==> doubled((#[trigger] g.sets[k]).0) == g.sets[k].0
     &&& exists|members: Seq<Record>, row: Record| #[trigger]
         holds_asks(q, t, g, members, row) && covers_sets(q, t, g, members, row)
     &&& forall|members: Seq<Record>, row: Record|
@@ -335,10 +334,7 @@ pub(in crate::kql) open spec fn is_part(g: Rounding, it: Item, part: Seq<int>) -
         &&& !is_bare(e)
         &&& part.len() == 1
         &&& shown(g) <= part[0] < g.from.len()
-        &&& it.gives matches Gives::Named(name, Some(_)) && g.sets[part[0] - shown(g)] == (
-            name@,
-            e,
-        )
+        &&& it.gives matches Gives::Named(name, Some(_)) && g.sets[part[0] - shown(g)] == (name@, e)
     }
 }
 
@@ -387,8 +383,7 @@ pub(in crate::kql) open spec fn covers_around(
     aggs: Seq<Item>,
 ) -> bool {
     &&& reads_one_way(q, t, aggs)
-    &&& exists|g: Rounding, parts: Seq<Seq<int>>| #[trigger]
-        is_rounding(keys, aggs, g, parts)
+    &&& exists|g: Rounding, parts: Seq<Seq<int>>| #[trigger] is_rounding(keys, aggs, g, parts)
     &&& forall|g: Rounding, parts: Seq<Seq<int>>| #[trigger]
         is_rounding(keys, aggs, g, parts) && types_right(q, t, g) ==> covers_rounds(q, t, g)
 }
@@ -396,7 +391,8 @@ pub(in crate::kql) open spec fn covers_around(
 /// Whether each hidden column says the type that its call has.
 pub(in crate::kql) open spec fn types_right(q: Asked, t: Tabled, g: Rounding) -> bool {
     forall|i: int|
-        0 <= i < g.list.len() ==> (#[trigger] g.list[i]).1 == sum_columns(q, t, g.sums)[shown(g) + i].1
+        0 <= i < g.list.len() ==> (#[trigger] g.list[i]).1 == sum_columns(q, t, g.sums)[shown(g)
+            + i].1
 }
 
 /// What the lowering gives, the stage may give, under the columns that it has.
@@ -412,7 +408,6 @@ pub(in crate::kql) proof fn lemma_rounds_of_stage(
         is_rounding(keys_of(s), aggregates_of(s), g, parts),
         covers_rounds(q, t, g),
         reads_one_way(q, t, aggregates_of(s)),
-
     ensures
         ({
             let (u, v) = (after_rounds(q, t, g), after_stage(q, t, s));

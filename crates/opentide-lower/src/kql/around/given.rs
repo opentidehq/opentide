@@ -8,22 +8,22 @@ use opentide_semantics::env::{
     Fate, Scope, Site, Stop, Table as Tuples, Tuple, as_map, each_row, is_order,
 };
 use opentide_semantics::meaning::{World, table, term};
-use opentide_semantics::nodes::{self, staying};
 use opentide_semantics::module as means_as;
+use opentide_semantics::nodes::{self, staying};
 use opentide_semantics::value::{Record, Text, Value, in_order, with};
 use vstd::prelude::*;
 
 use super::super::Kql;
 use super::super::beside::{lemma_without, without};
-use super::super::extended::{always_there, bared};
-use super::super::grouped::rows::row_values;
+use super::super::extended::{always_there, bared, lemma_bare_each};
 use super::super::frame::{
-    asked, covered, given_everywhere, given_holds, goes_on, had_room, known, means_term, moment,
-    lemma_given_here, ready, walks_terms,
+    asked, covered, given_everywhere, given_holds, goes_on, had_room, known, lemma_given_here,
+    means_term, moment, ready, walks_terms,
 };
+use super::super::grouped::rows::row_values;
 use super::super::grouped::{
-    after_sums, all_differ, as_fates, ask_says, covers_sums, sum_columns, sum_names, sums,
-    sums_so, walks_sums,
+    after_sums, all_differ, as_fates, ask_says, covers_sums, sum_columns, sum_names, sums, sums_so,
+    walks_sums,
 };
 use super::super::meaning::tables::grouped::{
     is_grouping, of_group, of_members, rows_at, summary_row,
@@ -41,16 +41,16 @@ use super::super::types::{Table, Type};
 use super::lemma_around_type;
 use super::rounds::*;
 use crate::cql::flow::maps::lemma_replaces;
-use crate::form::{Term, Value as _};
 use crate::esql::value::doubled;
+use crate::form::{Term, Value as _};
 use crate::made::{says_plan, says_term};
+use crate::told::applied::less;
 use crate::told::applied::{
     lemma_less_map, lemma_over_in_order, lemma_over_map, lemma_with_in_order, lemma_with_map,
 };
 use crate::told::outcomes::{self, comes, worth_any};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
-use crate::told::applied::less;
-use crate::told::{alike, lemma_each};
+use crate::told::{alike, lemma_each, lemma_is_order};
 
 verus! {
 
@@ -165,21 +165,7 @@ proof fn lemma_rounds_carry(
             assert(at_work(after, to, q, v));
             if stands(k, from, q, t) {
                 assert(stands(mid, few, q, u));
-                lemma_rounds_gives(
-                    mid,
-                    row0,
-                    after,
-                    row1,
-                    few,
-                    g,
-                    set,
-                    gone,
-                    made,
-                    to,
-                    from,
-                    q,
-                    t,
-                );
+                lemma_rounds_gives(mid, row0, after, row1, few, g, set, gone, made, to, from, q, t);
             }
         }
     }
@@ -248,11 +234,7 @@ proof fn lemma_walk_at(
 
 // ------------------------------------------------------------------ the plan
 /// Rows that are made one by one, one of each, are all of them.
-proof fn lemma_each_single(
-    n: nat,
-    f: spec_fn(int) -> Fate<Seq<Record>>,
-    r: spec_fn(int) -> Record,
-)
+proof fn lemma_each_single(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>, r: spec_fn(int) -> Record)
     requires
         forall|i: int| 0 <= i < n ==> (#[trigger] f(i)) == Ok::<Seq<Record>, Stop>(seq![r(i)]),
     ensures
@@ -292,6 +274,270 @@ proof fn lemma_rounds_stop(q: Asked, t: Tabled, g: Rounding, stop: Stop)
         assert((t.may)(b));
     }
     assert(reorders(after, Err(stop), order, Err(stop)));
+}
+
+/// Whether a row is what the `map` may make of the row of one group.
+spec fn is_given(
+    q: Asked,
+    t: Tabled,
+    g: Rounding,
+    src: Seq<Record>,
+    groups: Seq<Seq<int>>,
+    grouped: Seq<Record>,
+    n: int,
+    out: Record,
+) -> bool {
+    exists|vals: Seq<Value>| #[trigger]
+        is_value_of(q, t, g, src, groups, grouped, n, vals) && is_set(g, grouped[n], vals, out)
+}
+
+/// Whether these are values of the expressions at the row of one group.
+spec fn is_value_of(
+    q: Asked,
+    t: Tabled,
+    g: Rounding,
+    src: Seq<Record>,
+    groups: Seq<Seq<int>>,
+    grouped: Seq<Record>,
+    n: int,
+    vals: Seq<Value>,
+) -> bool {
+    &&& vals.len() == g.sets.len()
+    &&& forall|k: int|
+        0 <= k < g.sets.len() ==> value(
+            of_members(q, t, rows_at(src, groups[n]), grouped[n]),
+            g.sets[k].1,
+        )(Ok(#[trigger] vals[k]))
+}
+
+/// The rows that the group gives are those of some rows of the table, in some order.
+proof fn lemma_rounds_source(q: Asked, t: Tabled, g: Rounding, read: Seq<Record>) -> (r: (
+    Seq<Record>,
+    Seq<Seq<Value>>,
+    Seq<Seq<int>>,
+    Seq<Seq<Value>>,
+    Seq<Record>,
+    Seq<int>,
+))
+    requires
+        (after_sums(q, t, g.sums).may)(Ok(read)),
+    ensures
+        (t.may)(Ok(r.0)),
+        sums_so(q, t, g.sums, r.0, r.1, r.2, r.3, r.4),
+        r.4.len() == r.2.len(),
+        is_order(r.5, r.4.len()),
+        read == in_order_of(r.4, r.5),
+        read.len() == r.4.len(),
+        forall|i: int| 0 <= i < read.len() ==> 0 <= #[trigger] r.5[i] < r.4.len(),
+{
+    let before = then(t.may, sums(q, t, g.sums));
+    let (h, order) = choose|h: Fate<Seq<Record>>, order: Seq<int>| #[trigger]
+        reorders(before, h, order, Ok(read));
+    assert(before(h));
+    let b = choose|b: Fate<Seq<Record>>| #[trigger]
+        (t.may)(b) && match b {
+            Err(stop) => h == Err::<Seq<Record>, Stop>(stop),
+            Ok(src) => sums(q, t, g.sums)(src)(h),
+        };
+    assert(b is Ok && h is Ok);
+    let src = b->Ok_0;
+    let grouped = h->Ok_0;
+    let (keyed, groups, says) = choose|
+        keyed: Seq<Seq<Value>>,
+        groups: Seq<Seq<int>>,
+        says: Seq<Seq<Value>>,
+    | #[trigger]
+        sums_so(q, t, g.sums, src, keyed, groups, says, grouped);
+    (src, keyed, groups, says, grouped, order)
+}
+
+/// The `map` makes one row of the row of a group.
+proof fn lemma_rounds_one(
+    mid: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    from: Table,
+    g: Rounding,
+    set: Seq<(String, Term)>,
+    gone: Seq<String>,
+    made: Seq<(Term, Type)>,
+    q: Asked,
+    t: Tabled,
+    w: World,
+    sets: Seq<(Text, means_as::Term)>,
+    drop: means_as::Naming,
+    of: Tuple,
+    here: Scope,
+    src: Seq<Record>,
+    keyed: Seq<Seq<Value>>,
+    groups: Seq<Seq<int>>,
+    says: Seq<Seq<Value>>,
+    grouped: Seq<Record>,
+    n: int,
+)
+    requires
+        covers_rounds(q, t, g),
+        walks_terms(mid, row0, after, row1, exprs(g), made),
+        had_room(mid, after),
+        is_grouped_row(row0, from, g),
+        q.rows == mid.s.follows().says().rows,
+        t.columns == known(from.columns@),
+        t.open == from.open,
+        t.stored == Map::<Text, Text>::empty(),
+        given_everywhere(mid.given@, t.given, q),
+        sees(q, w),
+        here.row == of.row,
+        bare(here),
+        set.len() == g.sets.len(),
+        made.len() == g.sets.len(),
+        sets.len() == set.len(),
+        forall|i: int|
+            0 <= i < set.len() ==> (#[trigger] set[i]).0@ == g.sets[i].0 && set[i].1 == made[i].0,
+        forall|i: int|
+            0 <= i < set.len() ==> (#[trigger] sets[i]).0 == set[i].0@ && says_term(
+                set[i].1.formal(),
+                sets[i].1,
+            ),
+        gone.map_values(|x: String| x@) == hidden_names(g),
+        drop.names == hidden_names(g),
+        drop.like.len() == 0,
+        (t.may)(Ok(src)),
+        sums_so(q, t, g.sums, src, keyed, groups, says, grouped),
+        0 <= n < groups.len(),
+        of.row == grouped[n],
+        fits_row(q, after_sums(q, t, g.sums), of.row),
+    ensures
+        mapped(w, sets, None, drop, of, here) matches Ok(more) && more.len() == 1 && fits_row(
+            q,
+            after_rounds(q, t, g),
+            more[0].row,
+        ) && is_given(q, t, g, src, groups, grouped, n, more[0].row),
+{
+    let members = rows_at(src, groups[n]);
+    let row = grouped[n];
+    let one = of_members(q, t, members, row);
+    lemma_row_holds(q, t, g, src, keyed, groups, says, grouped, n);
+    assert(covers_sets(q, t, g, members, row));
+    lemma_asked_group(mid, row0, from, g, q, t, members, row);
+    assert(asks(one, w, here));
+    lemma_walk_at(mid, row0, after, row1, g, made, q, t, members, row, w, here);
+    assert forall|k: int, stop: Stop| 0 <= k < g.sets.len() implies !(#[trigger] value(
+        one,
+        g.sets[k].1,
+    )(Err(stop))) by {
+        let e = (g.sets[k]).1;
+        assert(forall|s: Stop| !(#[trigger] value(one, e)(Err(s))));
+    }
+    let vals = lemma_mapped_row(w, here, one, g, set, gone, made, sets, drop, of);
+    let out = mapped(w, sets, None, drop, of, here)->Ok_0[0].row;
+    lemma_set_fits(q, t, g, members, row, vals, out);
+    assert(is_value_of(q, t, g, src, groups, grouped, n, vals));
+}
+
+/// Such rows, one of each group in the order that they are read in, the result allows.
+proof fn lemma_rounds_all(
+    q: Asked,
+    t: Tabled,
+    g: Rounding,
+    src: Seq<Record>,
+    keyed: Seq<Seq<Value>>,
+    groups: Seq<Seq<int>>,
+    says: Seq<Seq<Value>>,
+    grouped: Seq<Record>,
+    order: Seq<int>,
+    all: Seq<Record>,
+)
+    requires
+        (t.may)(Ok(src)),
+        sums_so(q, t, g.sums, src, keyed, groups, says, grouped),
+        is_order(order, groups.len()),
+        all.len() == groups.len(),
+        forall|i: int|
+            0 <= i < all.len() ==> is_given(
+                q,
+                t,
+                g,
+                src,
+                groups,
+                grouped,
+                order[i],
+                #[trigger] all[i],
+            ),
+    ensures
+        (after_rounds(q, t, g).may)(Ok(all)),
+{
+    let len = groups.len();
+    lemma_is_order(order, len);
+    let at_of = |n: int| choose|i: int| 0 <= i < len && #[trigger] order[i] == n;
+    let out = Seq::new(len, |n: int| all[at_of(n)]);
+    let values = Seq::new(
+        len,
+        |n: int|
+            choose|vals: Seq<Value>| #[trigger]
+                is_value_of(q, t, g, src, groups, grouped, n, vals) && is_set(
+                    g,
+                    grouped[n],
+                    vals,
+                    all[at_of(n)],
+                ),
+    );
+    assert forall|n: int| 0 <= n < len implies is_value_of(
+        q,
+        t,
+        g,
+        src,
+        groups,
+        grouped,
+        n,
+        #[trigger] values[n],
+    ) && is_set(g, grouped[n], values[n], out[n]) by {
+        assert(order.contains(n));
+        let w0 = choose|i: int| 0 <= i < order.len() && order[i] == n;
+        assert(0 <= w0 < len && order[w0] == n);
+        let i = at_of(n);
+        assert(0 <= i < len && order[i] == n);
+        assert(is_given(q, t, g, src, groups, grouped, order[i], all[i]));
+    }
+    assert(rounds_so(q, t, g, src, keyed, groups, says, grouped, values, out)) by {
+        assert forall|n: int| 0 <= n < groups.len() implies (#[trigger] values[n]).len()
+            == g.sets.len() by {
+            assert(is_value_of(q, t, g, src, groups, grouped, n, values[n]));
+        }
+        assert forall|n: int, k: int| 0 <= n < groups.len() && 0 <= k < g.sets.len() implies value(
+            of_members(q, t, rows_at(src, groups[n]), grouped[n]),
+            g.sets[k].1,
+        )(Ok(#[trigger] values[n][k])) by {
+            assert(is_value_of(q, t, g, src, groups, grouped, n, values[n]));
+        }
+        assert forall|n: int| 0 <= n < groups.len() implies is_set(
+            g,
+            grouped[n],
+            values[n],
+            #[trigger] out[n],
+        ) by {
+            assert(is_value_of(q, t, g, src, groups, grouped, n, values[n]));
+        }
+    }
+    assert(rounds(q, t, g)(src)(Ok(out))) by {
+        let f0 = Ok::<Seq<Record>, Stop>(out);
+        assert(f0->Ok_0 == out);
+    }
+    let next = then(t.may, rounds(q, t, g));
+    assert(next(Ok(out))) by {
+        assert((t.may)(Ok::<Seq<Record>, Stop>(src)));
+    }
+    assert(all =~= in_order_of(out, order)) by {
+        assert forall|i: int| 0 <= i < len implies all[i] == #[trigger] out[order[i]] by {
+            let n = order[i];
+            assert(order.contains(n));
+            let j = at_of(n);
+            assert(0 <= j < len && order[j] == n);
+            assert(order.no_duplicates());
+            assert(i == j);
+        }
+    }
+    assert(reorders(next, Ok(out), order, Ok(all)));
 }
 
 /// What the `map` makes of rows that the group gives, the result allows.
@@ -356,7 +602,67 @@ proof fn lemma_rounds_rows(
             )
         }),
 {
-    admit();
+    let v = after_rounds(q, t, g);
+    let read = bare_rows(rows);
+    let len = rows.len();
+    let (src, keyed, groups, says, grouped, order) = lemma_rounds_source(q, t, g, read);
+    assert(read.len() == len);
+    assert(grouped.len() == groups.len() && len == groups.len());
+    let f = |i: int| mapped(w, sets, None, drop, rows[i], at.part(9).on(i as nat, rows[i].row));
+    let put = |i: int| f(i)->Ok_0[0].row;
+    let pick = |i: int| bared(f(i));
+    let all = Seq::new(len, put);
+    assert forall|i: int| 0 <= i < len implies (#[trigger] pick(i)) == Ok::<Seq<Record>, Stop>(
+        seq![put(i)],
+    ) && fits_row(q, v, all[i]) && is_given(q, t, g, src, groups, grouped, order[i], all[i]) by {
+        assert(0 <= order[i] < groups.len());
+        assert(read[i] == rows[i].row && read[i] == grouped[order[i]]);
+        assert(fits_row(q, after_sums(q, t, g.sums), read[i]));
+        lemma_rounds_one(
+            mid,
+            row0,
+            after,
+            row1,
+            from,
+            g,
+            set,
+            gone,
+            made,
+            q,
+            t,
+            w,
+            sets,
+            drop,
+            rows[i],
+            at.part(9).on(i as nat, rows[i].row),
+            src,
+            keyed,
+            groups,
+            says,
+            grouped,
+            order[i],
+        );
+        assert(bare_rows(f(i)->Ok_0) =~= seq![put(i)]);
+    }
+    lemma_each_single(len, pick, put);
+    lemma_bare_each(len, f, pick, |r: Record| true);
+    assert(bared(each_row(len, f)) == Ok::<Seq<Record>, Stop>(all));
+    assert forall|i: int| 0 <= i < all.len() implies fits_row(q, v, #[trigger] all[i]) by {
+        assert(pick(i) is Ok);
+    }
+    assert forall|i: int| 0 <= i < len implies is_given(
+        q,
+        t,
+        g,
+        src,
+        groups,
+        grouped,
+        order[i],
+        #[trigger] all[i],
+    ) by {
+        assert(pick(i) is Ok);
+    }
+    lemma_rounds_all(q, t, g, src, keyed, groups, says, grouped, order, all);
 }
 
 /// So the plan of the new table gives what the result allows.
@@ -446,7 +752,8 @@ proof fn lemma_pairs_map(r: Record)
             0 <= i < r.len() ==> as_map(r).contains_key((#[trigger] r[i]).0) && as_map(r)[r[i].0]
                 == r[i].1,
         forall|c: Text| #[trigger]
-            as_map(r).contains_key(c) ==> exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == c,
+            as_map(r).contains_key(c) ==> exists|i: int|
+                0 <= i < r.len() && (#[trigger] r[i]).0 == c,
     decreases r.len(),
 {
     if r.len() > 0 {
@@ -621,8 +928,7 @@ proof fn lemma_row_holds(
         as_map(out[n]).contains_key(stand_name(ty, start)) implies hidden_names(g).contains(
         stand_name(ty, start),
     ) by {
-        let i = choose|i: int|
-            0 <= i < names.len() && #[trigger] names[i] == stand_name(ty, start);
+        let i = choose|i: int| 0 <= i < names.len() && #[trigger] names[i] == stand_name(ty, start);
         if i < shown(g) {
             assert(round_name(g, i) == names[i]);
             assert(round_name(g, i) != stand_name(ty, start));
@@ -720,27 +1026,23 @@ proof fn lemma_mapped_row(
         drop.names == hidden_names(g),
         drop.like.len() == 0,
         forall|k: int|
-            0 <= k < g.sets.len() ==> means_term(
-                #[trigger] made[k],
-                one,
-                w,
-                here,
-                g.sets[k].1,
-            ),
+            0 <= k < g.sets.len() ==> means_term(#[trigger] made[k], one, w, here, g.sets[k].1),
         forall|k: int, stop: Stop|
             0 <= k < g.sets.len() ==> !(#[trigger] value(one, g.sets[k].1)(Err(stop))),
     ensures
         vals.len() == g.sets.len(),
-        forall|k: int|
-            0 <= k < g.sets.len() ==> value(one, g.sets[k].1)(Ok(#[trigger] vals[k])),
-        mapped(w, sets, None, drop, of, here) matches Ok(more) && more.len()
-            == 1 && is_set(g, of.row, vals, more[0].row),
+        forall|k: int| 0 <= k < g.sets.len() ==> value(one, g.sets[k].1)(Ok(#[trigger] vals[k])),
+        mapped(w, sets, None, drop, of, here) matches Ok(more) && more.len() == 1 && is_set(
+            g,
+            of.row,
+            vals,
+            more[0].row,
+        ),
 {
     let row = of.row;
     let fates = set_fates(w, sets, here);
-    assert forall|k: int| 0 <= k < g.sets.len() implies value(one, g.sets[k].1)(
-        #[trigger] fates[k],
-    ) && fates[k] is Ok by {
+    assert forall|k: int| 0 <= k < g.sets.len() implies value(one, g.sets[k].1)(#[trigger] fates[k])
+        && fates[k] is Ok by {
         let there = here.part(k as nat);
         assert(means_term(made[k], one, w, here, g.sets[k].1));
         assert(worth_any(w, made[k].0, here, value(one, g.sets[k].1)));
@@ -888,10 +1190,8 @@ proof fn lemma_set_fits(
         as_map(out)[kept_as(v.stored, name)],
     ) is Missing) by {
         lemma_found_among(v.columns, name, Type::Str);
-        let c = choose|c: int| 0 <= c < v.columns.len() && #[trigger] v.columns[c] == (
-            name,
-            Type::Str,
-        );
+        let c = choose|c: int|
+            0 <= c < v.columns.len() && #[trigger] v.columns[c] == (name, Type::Str);
         let i = g.from[c];
         assert(name == round_name(g, i) && round_type(q, t, g, i) == Type::Str);
         assert(!v.stored.dom().contains(name));
