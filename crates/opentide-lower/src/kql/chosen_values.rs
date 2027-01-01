@@ -368,6 +368,17 @@ pub(in crate::kql) proof fn lemma_chosen_apart(q: Asked, name: Text, of: Seq<Exp
     lemma_apart(name, of.len());
 }
 
+/// A call that is chosen is none of the functions of times.
+pub(in crate::kql) proof fn lemma_chosen_untimed(name: Text, args: Seq<super::tree::Argument>)
+    requires
+        choice_named(name, args.len()) is Some,
+    ensures
+        super::told_times::timed_by(name, args) is None,
+{
+    letters!["isempty" "isnotempty" "notempty" "isnull" "isnotnull" "notnull" "iff" "iif" "case"
+        "coalesce" "now" "ago" "bin" "floor" "datetime_diff" "datetime_part" "datepart"];
+}
+
 /// What the proof covers of a call that asks of a value.
 pub(in crate::kql) proof fn lemma_a_choice_fits(
     q: Asked,

@@ -12,11 +12,11 @@ use super::convert::{self, custom, member, on_row, unset};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
     goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, is_written_text, known,
-    lemma_a_call, lemma_a_choice, lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test,
-    lemma_chain, lemma_every, lemma_first_term, lemma_kept, lemma_let_value, lemma_level,
-    lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named, lemma_negated,
-    lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed,
-    lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
+    lemma_a_call, lemma_a_choice, lemma_a_let, lemma_a_member, lemma_a_timed_call, lemma_as_term,
+    lemma_as_test, lemma_chain, lemma_every, lemma_first_term, lemma_kept, lemma_let_value,
+    lemma_level, lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named,
+    lemma_negated, lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of,
+    lemma_placed, lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
     lemma_untold_call, parts_of, signs_of, tells_compared, tells_listed, tells_searched, values_of,
     walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
@@ -32,7 +32,7 @@ use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type};
-use super::{Held, Kql, arithmetic, calls, choosing, compared, told_calls};
+use super::{Held, Kql, arithmetic, calls, choosing, compared, told_calls, told_times};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::under;
@@ -719,8 +719,8 @@ impl Kql<'_> {
         Expressed::Value(term, ty)
     }
 
-    /// A call that its name and its values decide ([`told_calls`](super::told_calls)); any
-    /// other by [`Kql::elsewhere`].
+    /// A call that its name and its values decide ([`told_calls`](super::told_calls) and
+    /// [`told_times`](super::told_times)); any other by [`Kql::elsewhere`].
     #[verus_spec(r =>
         requires
             of.says is Call,
@@ -746,6 +746,18 @@ impl Kql<'_> {
             let r = self.choose(choice, &call.args, row);
             proof! { lemma_a_choice(k, row0, *self, *row, *of, *call, choice, r); }
             return r;
+        }
+        let timed = if plain {
+            told_times::timed_of(name, &call.args)
+        } else {
+            None
+        };
+        if let Some(timed) = timed {
+            let all = self.arguments(&call.args, row);
+            proof_decl! { let ghost made = all@; }
+            let r = told_times::called(profile, timed, name, all);
+            proof! { lemma_a_timed_call(k, row0, *self, *row, *of, *call, timed, made, r); }
+            return Expressed::Value(r.0, r.1);
         }
         let way = if plain {
             told_calls::way_of(profile, name, call.args.len())

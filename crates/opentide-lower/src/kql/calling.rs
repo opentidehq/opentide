@@ -10,6 +10,7 @@ use super::calls::{self, Known};
 use super::convert::{self, text_of, whole_of};
 use super::scalar::{Expressed, Row, unlabelled};
 use super::texts;
+use super::told_times::{self, Timed};
 use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Says, Stands};
 use super::types::{Table, Type};
 use super::{Held, Ignored, Kql, rows};
@@ -143,8 +144,8 @@ impl Kql<'_> {
             Known::IsEmpty(negated) => self.emptiness(negated, args, row),
             Known::IsNull(negated) => self.nullness(negated, args, row),
             Known::Not => self.not(args, row),
-            Known::Now => self.now(args, row),
-            Known::Ago => self.ago(args, row),
+            Known::Now => self.timed(Timed::Now, name, args, row),
+            Known::Ago => self.timed(Timed::Ago, name, args, row),
             Known::IngestionTime => Self::arrived(args, row),
             Known::Case => self.case(args, row),
             Known::Iff => self.iff(args, row),
@@ -152,7 +153,7 @@ impl Kql<'_> {
             Known::ColumnIfExists => self.column_if_exists(args, row),
             // The rows of the profile say it, as for any function they have.
             Known::Round => None,
-            Known::Bin => self.bin(name, args, row),
+            Known::Bin => self.timed(Timed::Bin, name, args, row),
             Known::RowNumber | Known::Prev | Known::Next | Known::RowCumsum => {
                 self.windowed(known, args, row)
             }
@@ -234,27 +235,25 @@ impl Kql<'_> {
         Some(Expressed::Test(Predicate::not(test)))
     }
 
-    /// `now()` and `now(offset)`.
-    fn now(&mut self, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.is_empty() {
-            return Some(Expressed::Value(Term::now(), Type::Time));
-        }
-        if args.len() != 1 {
+    /// `now()`, `now(offset)`, `ago(offset)`, `bin(x, w)` and `floor(x, w)`.
+    fn timed(
+        &mut self,
+        timed: Timed,
+        name: &str,
+        args: &[&Expr],
+        row: &mut Row<'_>,
+    ) -> Option<Expressed> {
+        let takes = match timed {
+            Timed::Now => args.len() < 2,
+            Timed::Ago => args.len() == 1,
+            _ => args.len() == 2,
+        };
+        if !takes {
             return None;
         }
-        let offset = self.typed(args[0], Type::Span, row);
-        let made = Term::call("add", vec![Term::now(), offset]);
-        Some(Expressed::Value(made, Type::Time))
-    }
-
-    /// `ago(offset)`.
-    fn ago(&mut self, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.len() != 1 {
-            return None;
-        }
-        let offset = self.typed(args[0], Type::Span, row);
-        let made = Term::call("subtract", vec![Term::now(), offset]);
-        Some(Expressed::Value(made, Type::Time))
+        let all = args.iter().map(|of| self.term(of, row)).collect();
+        let (made, ty) = told_times::called(self.s.profile, timed, name, all);
+        Some(Expressed::Value(made, ty))
     }
 
     /// `ingestion_time()`.
@@ -338,17 +337,6 @@ impl Kql<'_> {
             return Some(Expressed::Value(other, ty));
         }
         let made = calls::either_column(self.s.profile, &name, row.side, other);
-        Some(Expressed::Value(made, ty))
-    }
-
-    /// `bin(x, w)` and `floor(x, w)`.
-    fn bin(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.len() != 2 {
-            return None;
-        }
-        let value = self.term(args[0], row);
-        let width = self.term(args[1], row);
-        let (made, ty) = calls::binned(self.s.profile, name, value, width);
         Some(Expressed::Value(made, ty))
     }
 

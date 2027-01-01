@@ -24,9 +24,13 @@ use super::meaning::calls::{
     any_type, builtin, builtin_type, by_its_row, conversion_target, is_parse_json, is_window,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{asks as asked_in, by_row, converted as value_converted, row_for};
+use super::meaning::values::{
+    asks as asked_in, by_row, converted as value_converted, read_constant, row_for,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, type_named};
+#[cfg(verus_keep_ghost)]
+use super::own::constant_in;
 #[cfg(verus_keep_ghost)]
 use super::rows::{all_given, lemma_by_row, no_constant};
 use super::rows::{given, of_row_or, row_of};
@@ -142,6 +146,69 @@ pub(in crate::kql) open spec fn is_told(rows: RowsSay, name: Text, types: Seq<Ty
     )
 }
 
+/// Whether the row of a function makes no constant, whatever it is given: it computes, or it
+/// is a box.
+pub(in crate::kql) open spec fn computes(rows: RowsSay, name: Text, n: nat) -> bool {
+    row_for(rows, "function"@, name, n) matches Some(row) && (row.template matches Some(t) ==> get(
+        t,
+        "call"@,
+    ) is Some)
+}
+
+/// Whether a row takes an argument as it stands where it is a constant: of the type that the
+/// row names, or of one of which no constant is read while translating.
+pub(in crate::kql) open spec fn goes_as(
+    takes: Seq<Text>,
+    i: int,
+    ty: Type,
+    c: Option<Value>,
+) -> bool {
+    match c {
+        None => true,
+        Some(c) => passed_type(takes, i, ty) == ty || read_constant(
+            ty,
+            passed_type(takes, i, ty),
+            c,
+        ) is None,
+    }
+}
+
+/// Whether the proof covers a call of such a function with arguments of these types, of which
+/// the query writes these.
+pub(in crate::kql) open spec fn is_told_so(
+    rows: RowsSay,
+    name: Text,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+) -> bool {
+    &&& is_told(rows, name, types)
+    &&& consts.len() == types.len()
+    &&& (forall|i: int| 0 <= i < consts.len() ==> #[trigger] consts[i] is None) || {
+        &&& is_a_row(name)
+        &&& computes(rows, name, types.len())
+        &&& forall|i: int|
+            0 <= i < consts.len() ==> goes_as(
+                row_for(rows, "function"@, name, types.len())->0.takes,
+                i,
+                types[i],
+                #[trigger] consts[i],
+            )
+    }
+}
+
+/// The constants that some terms are.
+pub(in crate::kql) open spec fn consts_in(all: Seq<(Term, Type)>) -> Seq<Option<Value>> {
+    all.map_values(|one: (Term, Type)| constant_in(one.0))
+}
+
+/// Whether each of some terms is a constant that can be read or none.
+pub(in crate::kql) open spec fn all_settled(all: Seq<(Term, Type)>) -> bool {
+    forall|i: int|
+        0 <= i < all.len() ==> constant_in((#[trigger] all[i]).0) is Some || no_constant(
+            all[i].0.formal(),
+        )
+}
+
 /// What decides a call is what [`is_told`] asks.
 pub(in crate::kql) open spec fn is_way(
     way: Option<Way>,
@@ -163,8 +230,7 @@ pub(in crate::kql) open spec fn is_the_call(
     all: Seq<(Term, Type)>,
     r: (Term, Type),
 ) -> bool {
-    is_told(rows, name, types_in(all)) && (forall|i: int|
-        0 <= i < all.len() ==> no_constant((#[trigger] all[i]).0.formal())) ==> {
+    is_told_so(rows, name, types_in(all), consts_in(all)) && all_settled(all) ==> {
         &&& r.1 == told_type(rows, name, types_in(all))
         &&& no_constant(r.0.formal())
         &&& forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
@@ -288,10 +354,8 @@ pub(in crate::kql) proof fn lemma_told(
     typed: Option<Type>,
 )
     requires
-        is_told(q.rows, name, types),
+        is_told_so(q.rows, name, types, consts),
         args.len() == types.len(),
-        consts.len() == types.len(),
-        types.len() > 0 ==> consts[0] is None,
     ensures
         types.len() > 0,
         !is_parse_json(name),
@@ -368,11 +432,8 @@ spec fn passes(
         )
     &&& forall|i: int, q: Asked, w: World, at: Scope, may: Comes|
         #![trigger given[i], asked_in(q, w, at), worth_any(w, all[i].0, at, may)]
-        0 <= i < given.len() && no_constant(all[i].0.formal()) && q.rows == rows && asked_in(
-            q,
-            w,
-            at,
-        ) && worth_any(w, all[i].0, at, may) ==> worth_any(
+        0 <= i < given.len() && goes_as(takes, i, all[i].1, constant_in(all[i].0)) && q.rows == rows
+            && asked_in(q, w, at) && worth_any(w, all[i].0, at, may) ==> worth_any(
             w,
             given[i].term,
             at,
@@ -396,7 +457,8 @@ proof fn lemma_passes(
         given.len() == all.len(),
         asked_in(q, w, at),
         all_worth(w, at, all, vs),
-        forall|i: int| 0 <= i < all.len() ==> no_constant((#[trigger] all[i]).0.formal()),
+        forall|i: int|
+            0 <= i < all.len() ==> goes_as(takes, i, (#[trigger] all[i]).1, constant_in(all[i].0)),
     ensures
         all_given(w, at, given, taken(q, takes, vs, types_in(all))),
 {
@@ -505,6 +567,27 @@ pub(super) fn way_of(profile: &Profile, name: &str, count: usize) -> Option<Way>
     }
 }
 
+/// Whether a row computes, or is a box.
+#[verus_spec(r =>
+    ensures
+        r ==> (row matches Some(of) && match of.lowers.says() {
+            crate::profile::LowersSays::Term(t) => get(t, "call"@) is Some,
+            crate::profile::LowersSays::Test(_) => false,
+            _ => true,
+        }),
+        row is Some && !(row->0.lowers.says() is Test) && (row->0.lowers.says() matches crate::profile::LowersSays::Term(t) ==> get(t, "call"@) is Some) ==> r,
+)]
+fn makes_no_constant(row: Option<&Row>) -> bool {
+    match row {
+        Some(of) => match &of.lowers {
+            Lowers::Term(template) => template.is_a_call(),
+            Lowers::Test(_) => false,
+            _ => true,
+        },
+        None => false,
+    }
+}
+
 /// Whether one of some values is a constant.
 #[verus_spec(r =>
     ensures
@@ -551,7 +634,12 @@ fn passed(profile: &Profile, takes: &[String], all: Vec<(Term, Type)>) -> (Vec<G
         proof! { assert(one == whole[iter.index() as int]); }
         let (term, ty) = one;
         let to = passed_as(takes, out.len(), ty);
-        out.push(given(converted(profile, term, ty, to)));
+        let term = if ty.is(to) {
+            term
+        } else {
+            converted(profile, term, ty, to)
+        };
+        out.push(given(term));
         types.push(to);
     }
     (out, types)
@@ -581,9 +669,11 @@ pub(super) fn called(
                 proof! {
                     assert(types_in(whole)[0] == from);
                     assert(whole[0] == (given, from));
+                    let cs = consts_in(whole);
+                    assert(cs[0] == constant_in(whole[0].0) && !is_a_row(name@));
                     assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
                         #![trigger asked_in(q, w, at), all_worth(w, at, whole, vs)]
-                        q.rows == rows && asked_in(q, w, at) && all_worth(w, at, whole, vs) && no_constant(whole[0].0.formal())
+                        q.rows == rows && asked_in(q, w, at) && all_worth(w, at, whole, vs) && constant_in(whole[0].0) is None
                             implies worth_any(w, r, at, told(q, name@, vs, types_in(whole))) by {
                         assert(worth_any(w, whole[0].0, at, vs[0]));
                     }
@@ -599,7 +689,8 @@ pub(super) fn called(
         Some(row) => &row.takes,
         None => &none,
     };
-    let constant = has_constant(&all);
+    let written = has_constant(&all);
+    let constant = written && !makes_no_constant(found);
     let whole_abs = name == "abs" && all.len() == 1 && matches!(all[0].1, Type::Int);
     let (given, types) = passed(profile, takes, all);
     let said: Option<&str> = match found {
@@ -625,8 +716,18 @@ pub(super) fn called(
     };
     proof! {
         let ts = types_in(whole);
-        if is_told(rows, name@, ts) && (forall|i: int| 0 <= i < whole.len() ==> no_constant((#[trigger] whole[i]).0.formal())) {
+        let cs = consts_in(whole);
+        if is_told_so(rows, name@, ts, cs) && all_settled(whole) {
+            assert forall|i: int| 0 <= i < whole.len() implies goes_as(named, i, (#[trigger] whole[i]).1, constant_in(whole[i].0)) by {
+                assert(cs[i] == constant_in(whole[i].0) && ts[i] == whole[i].1);
+            }
             let row = row_for(rows, "function"@, name@, whole.len())->0;
+            if written {
+                let i = choose|i: int| 0 <= i < whole.len() && !no_constant((#[trigger] whole[i]).0.formal());
+                assert(constant_in(whole[i].0) is Some && cs[i] is Some);
+                assert(computes(rows, name@, whole.len()));
+            }
+            assert(!constant);
             if row.gives == Some("all"@) || row.gives == Some("first"@) {
                 assert forall|i: int| 0 <= i < ts.len() implies types@[i] == #[trigger] ts[i] by {
                     assert(types@[i] == passed_type(named, i, whole[i].1));
@@ -664,7 +765,13 @@ proof fn lemma_the_row(
         found is Some,
         takes == row_for(rows, "function"@, name, whole.len())->0.takes,
         super::rows::makes_row(made, found, name, parts),
-        forall|i: int| 0 <= i < whole.len() ==> no_constant((#[trigger] whole[i]).0.formal()),
+        forall|i: int|
+            0 <= i < whole.len() ==> goes_as(
+                takes,
+                i,
+                (#[trigger] whole[i]).1,
+                constant_in(whole[i].0),
+            ),
         gives == Type::Str ==> row_for(rows, "function"@, name, whole.len())->0.gives == Some(
             "string"@,
         ),
@@ -712,7 +819,7 @@ proof fn lemma_the_row(
 #[cfg(test)]
 mod tests {
     use super::{Way, called, way_of};
-    use crate::form::Term;
+    use crate::form::{Constant, Term};
     use crate::kql::profile;
     use crate::kql::types::Type;
 
@@ -731,6 +838,26 @@ mod tests {
         assert!(matches!(gives, Type::Str));
         // No other type has a value for null.
         assert!(!of_a_column("isnan", Type::Real).0.contains("coalesce"));
+    }
+
+    #[test]
+    fn a_row_that_computes_does_so_of_what_the_query_writes() {
+        let profile = profile().unwrap();
+        let of = |name: &str, all: Vec<(Term, Type)>| {
+            let way = way_of(profile, name, all.len()).unwrap();
+            format!("{:?}", called(profile, way, name, all).0.draft())
+        };
+        let days = (Term::constant(Constant::Int(-1)), Type::Long);
+        let time = (Term::field("t", None), Type::Time);
+        let made = of("startofday", vec![time, days]);
+        assert!(made.contains("multiply") && !made.contains("box"), "{made}");
+        assert!(
+            !of(
+                "startofday",
+                vec![(Term::constant(Constant::Time(0)), Type::Time)]
+            )
+            .contains("box")
+        );
     }
 
     #[test]

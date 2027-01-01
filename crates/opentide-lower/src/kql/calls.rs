@@ -10,6 +10,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_core::duration::decimal_text;
 use opentide_mir::Kind as Is;
+use opentide_mir::duration as nanoseconds_of;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
@@ -40,7 +41,8 @@ use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Word};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{
-    lemma_div_denominator, lemma_fundamental_div_mod_converse, lemma_mod_breakdown,
+    lemma_div_denominator, lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse,
+    lemma_mod_breakdown,
 };
 use vstd::prelude::*;
 
@@ -50,27 +52,30 @@ use super::chosen_values::{
     null_may, said_args, said_at, said_cases, texts_unsettled,
 };
 use super::compared::settled;
-use super::convert::{as_text, converted, is_plain_value, lowercased, numbered, text_of, whole_of};
+use super::convert::{converted, is_plain_value, lowercased, numbered, text_of, whole_of};
 #[cfg(verus_keep_ghost)]
 use super::frame::is_converted;
-use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    any_type, conversion_target, empty_row, first_present, is_parse_json, null_row, of_weeks, taken,
+    any_type, binned_from, binned_type, conversion_target, empty_row, first_present, is_parse_json,
+    null_row, of_weeks, taken,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
-    date_of, day, moved, of_time, part_of, period_months, period_of, period_size,
+    apart, boundaries, date_of, day, difference, moved, of_time, part as part_of_time, part_of,
+    period_months, period_of, period_size, starts_a_bin,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{anything, asks, bind, by_row, converted as value_converted, of_all};
+use super::meaning::values::{
+    anything, asks, bind, by_row, converted as value_converted, of_all, year_one,
+};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, loose, number_type, type_named};
+use super::meaning::{Asked, loose, number_type, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
 #[cfg(verus_keep_ghost)]
 use super::rows::{all_given, lemma_call_is_no_constant, no_constant};
-use super::rows::{given, made, test_by};
+use super::rows::{computed, given, made, test_by};
 use super::scalar::Expressed;
 #[cfg(verus_keep_ghost)]
 use super::texts::mapped_text;
@@ -104,7 +109,7 @@ use crate::told::exact::{May, may_be};
 use crate::told::lemma_each;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{
-    lemma_choose_worth_any, lemma_constant_worth_any, lemma_plain_worth_any,
+    lemma_choose_worth_any, lemma_constant_worth_any, lemma_plain_worth_any, lemma_wider_worth_any,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{
@@ -325,7 +330,7 @@ pub(super) open spec fn added(by: Comes, time: Comes, period: Text) -> Comes {
 }
 
 /// A name of a unit is written in lower case.
-proof fn lemma_lowered(of: Text)
+pub(super) proof fn lemma_lowered(of: Text)
     ensures
         counted_in(of) || period_size(of) is Some || period_months(of) is Some || part_word(
             of,
@@ -640,40 +645,161 @@ proof fn lemma_number(k: Value)
 {
 }
 
-/// What `datetime_diff` makes of two times in a unit: the first less the second,
-/// by the boundaries between them.
-pub(super) open spec fn difference(first: Comes, second_time: Comes, period: Text) -> Comes {
-    bind(
-        first,
-        |a: Value|
-            match one(a) {
-                Value::Time(a) => of_time(
-                    second_time,
-                    |b: int|
-                        {
-                            let unit = fold(Case::Ascii, period);
-                            match (period_of(unit, a), period_of(unit, b)) {
-                                (Some(x), Some(y)) => Some(Value::Int(x - y)),
-                                _ => None,
-                            }
-                        },
-                ),
-                Value::Missing => just(Value::Missing),
-                _ => anything(),
-            },
-    )
+/// Whether `bin` is said of a value of this type and a width that the query writes: a time
+/// or a span by a span above 0, and a number by a whole number above 0.
+pub(super) open spec fn has_bins(ty: Type, width: Type, c: Option<Value>) -> bool {
+    match c {
+        Some(Value::Duration(k)) => k > 0 && width == Type::Span && (ty == Type::Time || ty
+            == Type::Span),
+        Some(Value::Int(k)) => k > 0 && whole_type(width) && number_type(ty),
+        _ => false,
+    }
 }
 
-/// What `datetime_part` makes of a time.
-pub(super) open spec fn part(time: Comes, name: Text) -> Comes {
-    of_time(
-        time,
-        |at: int|
-            match part_of(name, at) {
-                Some(k) => Some(Value::Int(k)),
-                None => None,
-            },
-    )
+/// What KQL has of one.
+pub(super) open spec fn bins_of(q: Asked, ty: Type, a: Comes, b: Comes, width: Value) -> Comes {
+    if ty == Type::Time {
+        binned_from(q, "bin::datetime"@, a, b, width)
+    } else {
+        by_row(q, "function"@, "bin::other"@, seq![a, b])
+    }
+}
+
+/// Whether a term is this time, wherever it stands.
+spec fn is_time(x: Term, t: int) -> bool {
+    forall|w: World, at: Scope| #[trigger] worth_any(w, x, at, just(Value::Time(t)))
+}
+
+/// Whether a term is a time that starts a bin of this width.
+spec fn is_a_start(x: Term, width: Value) -> bool {
+    exists|at: int| starts_a_bin(at, width) && #[trigger] is_time(x, at)
+}
+
+/// How a width above 0 is written.
+proof fn lemma_a_width(width: Term)
+    requires
+        constant_in(width) matches Some(c) && match c {
+            Value::Duration(k) => k > 0,
+            Value::Int(k) => k > 0,
+            _ => false,
+        },
+    ensures
+        match get(width.formal(), "const"@) {
+            Some(formal::Json::Int(n)) => n > 0,
+            Some(formal::Json::Str(_)) => true,
+            _ => false,
+        },
+{
+    reveal(form::constant);
+}
+
+/// The start of a bin that is so far before the epoch is one counted from the year 1.
+proof fn lemma_a_start(k: int, past: int)
+    requires
+        k > 0,
+        past == 62_135_596_800_000_000_000int % k,
+    ensures
+        starts_a_bin(-past, Value::Duration(k)),
+{
+    let all = 62_135_596_800_000_000_000int;
+    assert(year_one() == -all);
+    lemma_fundamental_div_mod(all, k);
+    assert(all - past == (all / k) * k + 0) by (nonlinear_arith)
+        requires
+            all == k * (all / k) + all % k,
+            past == all % k,
+    ;
+    lemma_fundamental_div_mod_converse(all - past, k, all / k, 0);
+}
+
+/// What the row of a time's bins makes is what KQL has.
+proof fn lemma_binned_time(
+    rows: RowsSay,
+    v: (Term, Type),
+    width: (Term, Type),
+    start: Term,
+    all: Seq<Given>,
+    r: Term,
+)
+    requires
+        v.1 == Type::Time,
+        constant_in(width.0) matches Some(k) && is_a_start(start, k),
+        all.len() == 3,
+        all[0] == (Given { term: v.0, test: None }),
+        all[1] == (Given { term: width.0, test: None }),
+        all[2] == (Given { term: start, test: None }),
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                ==> worth_any(w, r, at, by_row(q, "function"@, "bin::datetime"@, args)),
+    ensures
+        forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+            #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+            q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+                w,
+                width.0,
+                at,
+                b,
+            ) ==> worth_any(w, r, at, bins_of(q, v.1, a, b, constant_in(width.0)->0)),
+{
+    let k = constant_in(width.0)->0;
+    let first = choose|at: int| starts_a_bin(at, k) && #[trigger] is_time(start, at);
+    assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+        #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+            w,
+            width.0,
+            at,
+            b,
+        ) implies worth_any(w, r, at, bins_of(q, v.1, a, b, k)) by {
+        let args = seq![a, b, just(Value::Time(first))];
+        assert(worth_any(w, start, at, just(Value::Time(first))));
+        assert(all_given(w, at, all, args));
+        lemma_wider_worth_any(
+            w,
+            r,
+            at,
+            by_row(q, "function"@, "bin::datetime"@, args),
+            bins_of(q, v.1, a, b, k),
+        );
+    }
+}
+
+/// The same of what is no time.
+proof fn lemma_binned_other(
+    rows: RowsSay,
+    v: (Term, Type),
+    width: (Term, Type),
+    all: Seq<Given>,
+    r: Term,
+)
+    requires
+        v.1 != Type::Time,
+        all.len() == 2,
+        all[0] == (Given { term: v.0, test: None }),
+        all[1] == (Given { term: width.0, test: None }),
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                ==> worth_any(w, r, at, by_row(q, "function"@, "bin::other"@, args)),
+    ensures
+        forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+            #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+            q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+                w,
+                width.0,
+                at,
+                b,
+            ) ==> worth_any(w, r, at, bins_of(q, v.1, a, b, constant_in(width.0)->0)),
+{
+    assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+        #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+            w,
+            width.0,
+            at,
+            b,
+        ) implies worth_any(w, r, at, bins_of(q, v.1, a, b, constant_in(width.0)->0)) by {
+        assert(all_given(w, at, all, seq![a, b]));
+    }
 }
 
 /// Whether each time that may come is one that 64 bits of nanoseconds hold.
@@ -901,6 +1027,26 @@ proof fn lemma_boundaries(first: int, later: int, unit: Text)
     }
 }
 
+/// What `date_diff` gives of two values is what KQL has between them.
+proof fn lemma_apart(period: Text, to: Value, from: Value, out: Fate<Value>)
+    requires
+        lowered(period) != "week"@,
+        out matches Ok(got) && match one(to) {
+            Value::Time(later) => match one(from) {
+                Value::Time(first) => boundaries(period, later, first) == Some(got),
+                Value::Missing => got == Value::Missing,
+                _ => true,
+            },
+            Value::Missing => got == Value::Missing,
+            _ => true,
+        },
+    ensures
+        apart(period, to, from)(out),
+{
+    let b = just(from);
+    assert(b(Ok::<Value, Stop>(from)));
+}
+
 proof fn lemma_difference(
     w: World,
     x: Term,
@@ -921,7 +1067,6 @@ proof fn lemma_difference(
         worth_any(w, from, at, b),
         times_fit(a),
         times_fit(b),
-        forall|f: Fate<Value>| #[trigger] b(f) ==> f is Ok,
     ensures
         worth_any(w, x, at, difference(a, b, period)),
 {
@@ -938,13 +1083,11 @@ proof fn lemma_difference(
             };
         assert(parts[0](fates[0]) && parts[1](fates[1]));
         lemma_two(fates);
-        assert(b(fates[0]));
-        assert(a(fates[1]));
-        if let Ok(to_value) = fates[1] {
-            let from_value = fates[0]->Ok_0;
+        assert(super::meaning::values::pair(a, b, fates[1], fates[0]));
+        if let (Ok(from_value), Ok(to_value)) = (fates[0], fates[1]) {
             let values = seq![from_value, to_value];
             lemma_date_diffs(w.env, values, lowered(period));
-            assert(b(Ok::<Value, Stop>(from_value)));
+            lemma_apart(period, to_value, from_value, out);
         }
         assert(more(out));
     }
@@ -1087,11 +1230,11 @@ proof fn lemma_part(
         worth_any(w, of, at, time),
         times_fit(time),
     ensures
-        worth_any(w, x, at, self::part(time, name)),
+        worth_any(w, x, at, part_of_time(time, name)),
 {
     let f = date_part_of(part);
     let parts = seq![time];
-    let more = self::part(time, name);
+    let more = part_of_time(time, name);
     lemma_lowered(name);
     lemma_lowered(lower);
     // A name in another letter case is no part of KQL's.
@@ -2578,7 +2721,7 @@ pub(super) fn untold_text(of: Term) -> Term {
     ensures
         plainly(r.formal()),
 )]
-fn not_lowered(name: &str, args: Vec<Term>) -> Term {
+pub(super) fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     let mut of = Vec::with_capacity(args.len());
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -2590,31 +2733,54 @@ fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     Term::boxed(Boxed::new(name, Why::Unsupported, of))
 }
 
-/// `bin(x, w)` and `floor(x, w)`.
-// unproved(pending #5243): the meaning counts from the year 1 as a time that no
-// module holds (`bin::datetime`'s origin), where this writes the start of the
-// bin before the epoch, which is the same bin only by a lemma on `bin` of an
-// origin moved by a multiple of the width, and the meaning's origin is not a
-// constant that any module term can write, so what it says of a time comes to
-// the box alone (the row's `filled` has no `given` for it); a `dynamic` value is
-// converted to the width's type here and read by `bin::unknown` there; a real
-// width below zero is a box here and, by `not_positive`, a row there.
+/// `bin(x, w)` and `floor(x, w)`. What is said of it is of values and widths that
+/// [`has_bins`] names. Of the others: a `dynamic` value is converted to the width's type
+/// here and read by `bin::unknown` in the meaning, and a real width below zero is a box here
+/// and a row there.
+#[verus_spec(r =>
+    requires
+        plainly(value.0.formal()),
+        plainly(width.0.formal()),
+    ensures
+        plainly(r.0.formal()),
+        has_bins(value.1, width.1, constant_in(width.0)) ==> {
+            &&& r.1 == binned_type(seq![value.1, width.1])
+            &&& no_constant(r.0.formal())
+            &&& forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+                #![trigger asks(q, w, at), worth_any(w, value.0, at, a), worth_any(w, width.0, at, b)]
+                q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, value.0, at, a)
+                    && worth_any(w, width.0, at, b) ==> worth_any(
+                    w,
+                    r.0,
+                    at,
+                    bins_of(q, value.1, a, b, constant_in(width.0)->0),
+                )
+        },
+)]
 pub(super) fn binned(
     profile: &Profile,
     name: &str,
     value: (Term, Type),
     width: (Term, Type),
 ) -> (Term, Type) {
+    proof_decl! { let ghost (v, wide) = (value, width); }
     let (value, ty) = value;
     let (width, width_ty) = width;
+    proof! {
+        if has_bins(v.1, wide.1, constant_in(wide.0)) {
+            lemma_a_width(wide.0);
+        }
+    }
     let (value, ty) = if matches!(ty, Type::Dyn) {
         (converted(profile, value, ty, width_ty), width_ty)
     } else {
         (value, ty)
     };
-    // By a real width, the bin of a whole number is a real.
+    // By a real width, the bin of a whole number is a real, and of two `int`s a long.
     let ty = if ty.is_whole() && matches!(width_ty, Type::Real) {
         Type::Real
+    } else if ty.is_whole() && width_ty.is_whole() {
+        Type::Long
     } else {
         ty
     };
@@ -2623,6 +2789,7 @@ pub(super) fn binned(
     if matches!(width_ty, Type::Str | Type::Bool | Type::Time)
         || is_no_width(&width)
         || is_below_zero(&width)
+        || (matches!(ty, Type::Span) && is_length_below_zero(&width))
     {
         return (not_lowered(name, vec![value, width]), ty);
     }
@@ -2638,11 +2805,26 @@ pub(super) fn binned(
         } else {
             "bin::datetime"
         };
+        proof_decl! { let ghost start = origin; }
         let args = vec![given(value), given(width), given(origin)];
-        return (made(profile, "function", row, args), ty);
+        proof_decl! { let ghost all = args@; }
+        let r = computed(profile, "function", row, args);
+        proof! {
+            if has_bins(v.1, wide.1, constant_in(wide.0)) {
+                lemma_binned_time(profile.says().rows, v, wide, start, all, r);
+            }
+        }
+        return (r, ty);
     }
     let args = vec![given(value), given(width)];
-    (made(profile, "function", "bin::other", args), ty)
+    proof_decl! { let ghost all = args@; }
+    let r = computed(profile, "function", "bin::other", args);
+    proof! {
+        if has_bins(v.1, wide.1, constant_in(wide.0)) {
+            lemma_binned_other(profile.says().rows, v, wide, all, r);
+        }
+    }
+    (r, ty)
 }
 
 /// Whether a term is a constant number below zero. Of a whole number that 64
@@ -2710,25 +2892,91 @@ fn is_list_or_null(of: &Json) -> bool {
     matches!(of.kind, Is::List(_) | Is::Null)
 }
 
+/// Whether a term is a constant length of time below zero.
+#[verus_spec(r =>
+    ensures
+        r == (constant_in(*of) matches Some(Value::Duration(k)) && k < 0),
+)]
+fn is_length_below_zero(of: &Term) -> bool {
+    matches!(length_of(of), Some(k) if k < 0)
+}
+
+/// The length of time that a term writes, where it is one.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(k) => constant_in(*of) == Some(Value::Duration(k as int)),
+            None => !(constant_in(*of) matches Some(Value::Duration(_))),
+        },
+)]
+pub(super) fn length_of(of: &Term) -> Option<i64> {
+    proof! {
+        reveal(form::constant);
+        reveal_strlit("duration");
+        reveal_strlit("time");
+        reveal_strlit("ip");
+        reveal_strlit("real");
+    }
+    match of.as_constant() {
+        Some((value, Some(kind))) => match &value.kind {
+            Is::Str(text) if kind == "duration" => nanoseconds_of(text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The start of one bin of a width that Kusto counts from the year 1, the one
 /// nearest before the epoch.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> plainly(x.formal()),
+        constant_in(*width) matches Some(k) ==> (k is Duration && k->Duration_0 > 0) ==> (
+            r matches Some(x) && is_a_start(x, k)),
+)]
 fn first_bin(width: &Term) -> Option<Term> {
-    let (value, Some(kind)) = width.as_constant()? else {
-        return None;
-    };
-    if kind != "duration" {
+    proof_decl! { let ghost asked = constant_in(*width); }
+    let width = length_of(width)?;
+    if width == 0 || width == i64::MIN {
         return None;
     }
-    let width = literal::timespan_of(as_text(value)?)?;
-    let at = i64::try_from(-past_the_year_one(width)?).ok()?;
-    Some(Term::constant(Constant::Time(at)))
+    let past = past_the_year_one(if width < 0 { -width } else { width });
+    let at = Constant::Time(-past);
+    proof_decl! { let ghost written = at; }
+    let r = Term::constant(at);
+    proof! {
+        let (k, start) = (width as int, -past as int);
+        assert forall|w: World, at: Scope| #[trigger] worth_any(w, r, at, just(Value::Time(start))) by {
+            lemma_constant_worth_any(w, written, r, at);
+        }
+        assert(is_time(r, start));
+        if k > 0 {
+            lemma_a_start(k, past as int);
+            assert(asked == Some(Value::Duration(k)));
+            assert(starts_a_bin(start, asked->0) && is_time(r, start));
+            assert(is_a_start(r, asked->0));
+        }
+    }
+    Some(r)
 }
 
 /// How far the epoch is past the last start of a bin of a width.
-fn past_the_year_one(width: i64) -> Option<i128> {
-    /// From the start of the year 1 to the epoch.
-    const DAYS: i64 = 719_162;
-    (i128::from(DAYS) * 86_400_000_000_000).checked_rem(i128::from(width))
+#[verus_spec(r =>
+    requires
+        width > 0,
+    ensures
+        0 <= r < width,
+        r == 62_135_596_800_000_000_000int % (width as int),
+)]
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    reason = "it is above 0, and the rest is less than the width"
+)]
+const fn past_the_year_one(width: i64) -> i64 {
+    /// From the start of the year 1 to the epoch: 719,162 days.
+    const PAST: u128 = 62_135_596_800_000_000_000;
+    (PAST % (width as u128)) as i64
 }
 
 /// `column_ifexists(name, other)` of a table that may have the column or not.
@@ -2964,7 +3212,7 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
     ensures
         r == counted_in(unit@),
 )]
-fn is_counted_in(unit: &str) -> bool {
+pub(super) fn is_counted_in(unit: &str) -> bool {
     unit == "year"
         || unit == "month"
         || unit == "week"
@@ -2997,11 +3245,12 @@ fn moved_to_monday(of: Term, weeks: bool) -> Term {
         plainly(to.formal()),
         plainly(from.formal()),
     ensures
-        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*unit) matches Some(p) && (
+        constant_text(*unit) matches Some(p) && counted_in(lowered(p)) ==> r is Some,
+        r matches Some(x) ==> plainly(x.formal()) && no_constant(x.formal()) && (constant_text(*unit) matches Some(p) && (
         lowered(p) != "week"@ ==> forall|w: World, at: Scope, a: Comes, b: Comes|
             #![trigger worth_any(w, to, at, a), worth_any(w, from, at, b)]
             worth_any(w, to, at, a) && worth_any(w, from, at, b) && times_fit(a) && times_fit(b)
-                && (forall|f: Fate<Value>| #[trigger] b(f) ==> f is Ok) ==> worth_any(
+                ==> worth_any(
                 w,
                 x,
                 at,
@@ -3031,6 +3280,8 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
         reveal_strlit("unit");
         reveal_strlit("count");
         reveal_strlit("row");
+        reveal_strlit("const");
+        lemma_call_is_no_constant(m0, "date_diff"@, each_written(args));
         let p = constant_text(written)->0;
         assert(args =~= seq![from_term, to_term]);
         if lowered(p) != "week"@ {
@@ -3040,7 +3291,6 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
             assert forall|w: World, at: Scope, a: Comes, b: Comes|
                 #![trigger worth_any(w, a_term, at, a), worth_any(w, b_term, at, b)]
                 worth_any(w, a_term, at, a) && worth_any(w, b_term, at, b) && times_fit(a) && times_fit(b)
-                    && (forall|f: Fate<Value>| #[trigger] b(f) ==> f is Ok)
                     implies worth_any(w, of, at, difference(a, b, p)) by {
                 lemma_difference(w, of, b_term, a_term, at, a, b, p, unit_of(unit@));
             }
@@ -3082,6 +3332,7 @@ pub(super) fn difference_type(unit: &Term) -> Type {
 /// The part of a date that a module names, for one of Kusto's.
 #[verus_spec(r =>
     ensures
+        r is Some == part_word(part@) is Some,
         r matches Some(name) ==> part_word(part@) matches Some(word) && name@ == word.0
             && word.1 == part@,
 )]
@@ -3105,19 +3356,29 @@ fn part_named(part: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a module has a part of a date.
+#[verus_spec(r =>
+    ensures
+        r == part_word(part@) is Some,
+)]
+pub(super) fn has_part(part: &str) -> bool {
+    part_named(part).is_some()
+}
+
 /// `datetime_part(part, t)`. The part is read in any letter case, and the
 /// contract says what it comes to as `lowered(p)`.
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
     ensures
-        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*part) matches Some(p)
+        constant_text(*part) matches Some(p) && part_word(lowered(p)) is Some ==> r is Some,
+        r matches Some(x) ==> plainly(x.formal()) && no_constant(x.formal()) && (constant_text(*part) matches Some(p)
             && forall|w: World, at: Scope, time: Comes|
             times_fit(time) && #[trigger] worth_any(w, of, at, time) ==> worth_any(
                 w,
                 x,
                 at,
-                self::part(time, lowered(p)),
+                part_of_time(time, lowered(p)),
             )),
 )]
 pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
@@ -3134,6 +3395,8 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
     proof! {
         reveal_strlit("part");
         reveal_strlit("row");
+        reveal_strlit("const");
+        lemma_call_is_no_constant(m0, "date_part"@, each_written(args));
         let p = constant_text(written)->0;
         assert(args =~= seq![a]);
         lemma_made_date_part(m0, x, args, part@);
@@ -3142,7 +3405,7 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
         lemma_lowered(unit);
         assert forall|w: World, at: Scope, time: Comes|
             times_fit(time) && #[trigger] worth_any(w, a, at, time)
-                implies worth_any(w, x, at, self::part(time, unit)) by {
+                implies worth_any(w, x, at, part_of_time(time, unit)) by {
             lemma_part(w, x, a, at, time, unit, unit, part_of_word(part@));
         }
     }

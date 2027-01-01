@@ -1459,12 +1459,18 @@ impl Term {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
+            get(r.formal(), "const"@) is None,
+            get(r.formal(), "row"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Now,
     )]
     pub fn now() -> Self {
         let r = object(vec![("run", text("now"))]);
         proof! {
             assert(json(r)->Object_0 =~= seq![("run"@, formal::Json::Str("now"@))]);
+            reveal_strlit("run");
+            reveal_strlit("const");
+            reveal_strlit("row");
+            reveal_with_fuel(opentide_semantics::canonical::member, 2);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x == means::Term::Now by {
                 lemma_now(x);
