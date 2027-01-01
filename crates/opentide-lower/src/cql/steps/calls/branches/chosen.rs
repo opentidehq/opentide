@@ -1369,6 +1369,9 @@ impl Lowerer<'_> {
                     }
                 }
             }
+            assert(flow.may() == behind(old(flow).may(), statement));
+            assert(staged(*flow));
+            assert(flow.told(query, plans));
         }
         true
     }
