@@ -175,8 +175,18 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
     NOTES.take();
     let lowered = lower(search, &Context::default()).ok()?;
     let mut all = NOTES.take();
-    if !matches!(of.stages[0].does, Does::Search(Some(_))) {
-        all.push(format!("begins with: {}", of.stages[0].name));
+    // The newest event is first after a `search`, and after a `tstats` its groups by their keys.
+    let mut kind = 2;
+    match &of.stages[0].does {
+        Does::Search(Some(_)) => {}
+        Does::Tstats(tstats) => {
+            kind = 1;
+            let terms = tstats.terms.as_ref().and_then(|of| of.terms.as_ref());
+            if terms.is_some_and(has_rows) {
+                all.push("`tstats` of a subsearch".to_owned());
+            }
+        }
+        _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
     let between = of.stages.len().saturating_sub(1).max(1);
     for stage in &of.stages[1..between] {
@@ -184,8 +194,6 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
             all.push(format!("another stage after: {}", stage.name));
         }
     }
-    // The first `search` leaves the newest event first.
-    let mut kind = 2;
     let mut arrival_listed = false;
     for stage in &of.stages[1..] {
         if !runs_at(kind, stage) {
@@ -239,14 +247,31 @@ fn at_least(least: usize, searches: &[String]) {
     );
 }
 
+/// The cases that begin with `tstats` and whose window Splunk refuses.
+const REFUSED: [&str; 5] = [
+    "tstats: white space behind a snap fails the search",
+    "tstats: an offset past 2038 fails the search",
+    "tstats: a start after an end of 0 fails the search",
+    "tstats: a last start after an end of 0 fails the search",
+    "tstats: the ends that count are after one another",
+];
+
 #[test]
 fn the_measured_cases() {
     let text = include_str!("../../tests/cases/spl.json");
     let cases: Vec<serde_json::Value> = serde_json::from_str(text).expect("a list of cases");
+    // Of a run whose window Splunk refuses, something is said where the search begins with
+    // `search`, and nothing where it begins with `tstats`.
     let all: Vec<String> = (cases.iter())
+        .filter(|case| {
+            let refused = case["name"]
+                .as_str()
+                .is_some_and(|name| REFUSED.contains(&name));
+            !refused
+        })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(341, &all);
+    at_least(358, &all);
 }
 
 #[test]
@@ -260,5 +285,27 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(43, &all);
+    at_least(46, &all);
+}
+
+/// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
+/// each has a macro that nobody gave as a stage, and those that begin with `tstats` have another
+/// among its parts.
+#[test]
+fn the_detection_rules() {
+    let all: Vec<String> = corpus_files::texts_in(&["conformance/external/spl"], "spl", 10)
+        .into_iter()
+        .filter(|(name, _)| !name.contains(".broken"))
+        .map(|(_, text)| text)
+        .collect();
+    let begin = (all.iter())
+        .filter(|rule| {
+            opentide_spl::syntax_tree(rule)
+                .and_then(|tree| read::query(&tree, None))
+                .is_some_and(|of| matches!(of.stages[0].does, Does::Tstats(_)))
+        })
+        .count();
+    println!("{begin} of {} rules begin with tstats", all.len());
+    assert!(begin > 0, "no rule begins with tstats");
+    at_least(0, &all);
 }

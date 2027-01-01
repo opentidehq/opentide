@@ -47,6 +47,7 @@ use crate::words::BoxRows;
 mod added;
 pub(in crate::kql) mod after;
 mod alone;
+mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
