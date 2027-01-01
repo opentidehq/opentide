@@ -44,6 +44,8 @@ use super::fields::{Input, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{has_own, read_term};
 #[cfg(verus_keep_ghost)]
+use super::named::Names;
+#[cfg(verus_keep_ghost)]
 use super::page::keeps_case;
 use super::paired::join_on;
 #[cfg(verus_keep_ghost)]
@@ -59,6 +61,10 @@ use super::query::{Blocks, Events, Window, WindowKind};
 use super::read_rows::over_input;
 #[cfg(verus_keep_ghost)]
 use super::read_rows::reads_over;
+#[cfg(verus_keep_ghost)]
+use super::setup::{
+    changes_of, columns_with, is_placed, listed_texts, operated_in_turn, views, written_in,
+};
 use super::sliding::slides;
 #[cfg(verus_keep_ghost)]
 use super::steps::{is_step, set_members};
@@ -71,6 +77,8 @@ use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::aggregate_json;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
@@ -444,35 +452,103 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The same of the entity graph, of a data table and of a stage.
-    // unproved(pending #5246): it claims nothing, and `is_other_source` is just a name for its answer
-    #[verus_verify(external_body)]
+    /// The same of the entity graph, of a data table and of a stage ([`is_other_source`]).
     #[verus_spec(r =>
+        requires
+            *one == self.inputs@[input as int],
+            input < self.inputs@.len(),
         ensures
             is_other_source(*self, input as int, r.formal()),
     )]
     fn other_plan(&self, input: usize, one: &Input, at: ByteSpan) -> Plan {
-        let base = match &one.source {
-            Source::Table(table) => Plan::reference(table, one.table.iter().cloned().collect()),
-            Source::Stage(stage) => Plan::named(&format!("stage::{stage}")),
-            _ => {
-                let mut columns: Vec<String> = one.table.iter().cloned().collect();
-                for name in ["metadata.interval.start_time", "metadata.interval.end_time"] {
-                    if !columns.iter().any(|c| c == name) {
-                        columns.push(name.to_owned());
-                    }
+        proof_decl! { let ghost mut rows: formal::Json = arbitrary(); }
+        let made = match &one.source {
+            Source::Table(table) => {
+                let columns = one.table.listed();
+                proof_decl! { let ghost asked = columns@; }
+                let made = Plan::reference(table, columns);
+                proof! {
+                    rows = made.formal();
+                    assert(names_all(one.table, asked));
+                    assert(is_table_rows(rows, table@, asked));
+                    assert(is_source_rows(*self, input as int, rows));
                 }
-                self.graph(input, columns, at)
+                made
             }
-        }
-        .at(at, &[]);
+            Source::Stage(stage) => {
+                let mut name = "stage::".to_owned();
+                name.push_str(stage.as_str());
+                let made = Plan::named(name.as_str());
+                proof! {
+                    rows = made.formal();
+                    assert(name@ =~= "stage::"@ + stage@);
+                    assert(is_source_rows(*self, input as int, rows));
+                }
+                made
+            }
+            _ => {
+                let mut columns = one.table.listed();
+                proof! { assert(names_all(one.table, columns@)); }
+                proof_decl! { let ghost first = columns@; }
+                add_once(&mut columns, "metadata.interval.start_time");
+                add_once(&mut columns, "metadata.interval.end_time");
+                proof_decl! { let ghost asked = views(columns@); }
+                let made = self.graph(input, columns, at);
+                proof! {
+                    rows = made.formal();
+                    let (start, end) = ("metadata.interval.start_time"@, "metadata.interval.end_time"@);
+                    assert forall|name: Text| #[trigger] asked.contains(name) <==> one.table.has(name)
+                        || name == start || name == end by {
+                        assert(views(first).contains(name) <==> one.table.has(name)) by {
+                            lemma_listed(one.table, first, name);
+                        }
+                    }
+                    assert(graph_rows(*self, input, asked, rows));
+                    assert((input as int) as usize == input);
+                    assert(graph_rows(*self, (input as int) as usize, asked, rows));
+                    let of = self.inputs@[input as int];
+                    assert(of == *one);
+                    assert(!(of.source is Table) && !(of.source is Stage));
+                    assert(is_source_rows(*self, input as int, rows));
+                }
+                made
+            }
+        };
+        proof! { assert(is_source_rows(*self, input as int, rows)); }
+        let base = made.at(at, &[]);
+        proof_decl! { let ghost below = base.formal(); }
+        proof! { assert(dressed(below, rows)); }
         // Two rows of a table may be alike, so each has a number before it is
         // copied. Whichever the engine gives it, no other row has it.
         if self.numbers(input) {
-            let number = Aggregate::new(ROW, Agg::RowNumber).at(at, &[]);
-            base.window(Keys::None, Order::default(), Frame::All, vec![number])
-                .at(at, &[])
+            let number = Aggregate::new(ROW, Agg::RowNumber);
+            proof_decl! { let ghost given = number.formal(); }
+            let number = number.at(at, &[]);
+            proof_decl! { let ghost placed = number; }
+            let order = Order(Vec::new());
+            proof_decl! { let ghost ordered = order; }
+            let aggs = vec![number];
+            proof_decl! { let ghost all = aggs@; }
+            let windowed = base.window(Keys::None, order, Frame::All, aggs);
+            proof_decl! { let ghost bare = windowed.formal(); }
+            let r = windowed.at(at, &[]);
+            proof! {
+                assert(all =~= seq![placed]);
+                assert(ordered.formal()->List_0 =~= Seq::<formal::Json>::empty());
+                assert(each(Seq::<Term>::empty())->List_0 =~= Seq::<formal::Json>::empty());
+                let members = seq![("input"@, below), ("partition"@, each(Seq::<Term>::empty()))]
+                    + Seq::<(Text, formal::Json)>::empty() + seq![("order"@, ordered.formal())]
+                    + seq![("frame"@, formal::Json::Str("all"@))] + seq![("aggs"@, each(all))];
+                assert(is_node(bare, "window"@, members));
+                assert(ordered.formal() == formal::Json::List(Seq::empty()));
+                assert(members =~= numbered_members(below, placed));
+                assert(dressed(r.formal(), bare));
+                assert(is_numbering(r.formal(), below, placed));
+                assert(is_other_over(*self, input as int, r.formal(), rows, below));
+            }
+            r
         } else {
+            proof! { assert(is_other_over(*self, input as int, below, rows, below)); }
             base
         }
     }
@@ -752,6 +828,43 @@ fn constant_true(at: ByteSpan) -> Term {
         }
     }
     r
+}
+
+/// A name at the end of some, unless it is one of them.
+#[verus_spec(
+    ensures
+        forall|other: Text| #[trigger] views(final(names)@).contains(other) <==> views(old(names)@).contains(other)
+            || other == name@,
+)]
+fn add_once(names: &mut Vec<String>, name: &str) {
+    proof_decl! { let ghost had = names@; }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            names@ == had,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].as_str() == name {
+            proof! { assert(views(had)[i as int] == name@); }
+            return;
+        }
+        i += 1;
+    }
+    names.push(name.to_owned());
+    proof! {
+        assert(views(names@) =~= views(had).push(name@));
+        assert forall|other: Text| #[trigger] views(names@).contains(other) <==> views(had).contains(other)
+            || other == name@ by {
+            let all = views(had);
+            assert(all.push(name@)[all.len() as int] == name@);
+            if all.contains(other) {
+                let k = choose|k: int| 0 <= k < all.len() && all[k] == other;
+                assert(all.push(name@)[k] == other);
+            }
+        }
+    }
 }
 
 /// The filters of an input, each where it says that it is written.
@@ -2747,9 +2860,120 @@ pub(super) open spec fn reads_table(j: formal::Json, name: Text) -> bool {
         dressed(j, bare) && is_node(bare, "source"@, seq![("name"@, formal::Json::Str(name))])
 }
 
-/// Whether a plan is what `Lowering::other_plan` gives of an input. It is only a name: nothing is
-/// said of those rows.
-pub(super) uninterp spec fn is_other_source(l: Lowering, input: int, j: formal::Json) -> bool;
+/// Whether some strings are the names of a set, each at least once.
+pub(super) open spec fn names_all(names: Names, listed: Seq<String>) -> bool {
+    forall|name: Text| #[trigger]
+        names.has(name) <==> exists|k: int| 0 <= k < listed.len() && (#[trigger] listed[k])@ == name
+}
+
+/// So the texts of the list are the set.
+proof fn lemma_listed(names: Names, listed: Seq<String>, name: Text)
+    requires
+        names_all(names, listed),
+    ensures
+        views(listed).contains(name) <==> names.has(name),
+{
+    if names.has(name) {
+        let k = choose|k: int| 0 <= k < listed.len() && (#[trigger] listed[k])@ == name;
+        assert(views(listed)[k] == name);
+    }
+    if views(listed).contains(name) {
+        let k = choose|k: int| 0 <= k < views(listed).len() && views(listed)[k] == name;
+        assert(listed[k]@ == name);
+    }
+}
+
+/// Whether a plan is the reference of a table of the environment with these columns.
+pub(super) open spec fn is_table_rows(j: formal::Json, table: Text, columns: Seq<String>) -> bool {
+    is_node(j, "reference"@, seq![("name"@, formal::Json::Str(table)), ("columns"@, each(columns))])
+}
+
+/// Whether a plan is what [`Lowering::graph`] gives of an input when these columns are asked.
+pub(super) open spec fn graph_rows(
+    l: Lowering,
+    input: usize,
+    columns: Seq<Text>,
+    j: formal::Json,
+) -> bool {
+    exists|base: formal::Json|
+        is_placed(
+            base,
+            "reference"@,
+            seq![
+                ("name"@, formal::Json::Str("graph"@)),
+                ("columns"@, listed_texts(columns_with(columns, changes_of(l.setup@, input)))),
+            ],
+        ) && #[trigger] operated_in_turn(j, base, changes_of(l.setup@, input), written_in(l))
+}
+
+/// Whether a plan is the rows of the source of an input that is no events or detections: of a
+/// data table the reference of its name with its columns; of a stage the plan `stage::` and its
+/// name; else the graph after `setup`, asked the columns of the input and both ends of the
+/// interval.
+pub(super) open spec fn is_source_rows(l: Lowering, input: int, j: formal::Json) -> bool {
+    let one = l.inputs@[input];
+    match one.source {
+        Source::Table(table) => exists|columns: Seq<String>|
+            names_all(one.table, columns) && #[trigger] is_table_rows(j, table@, columns),
+        Source::Stage(stage) => is_node(
+            j,
+            "ref"@,
+            seq![("plan"@, formal::Json::Str("stage::"@ + stage@))],
+        ),
+        _ => exists|columns: Seq<Text>|
+            {
+                &&& forall|name: Text| #[trigger]
+                    columns.contains(name) <==> one.table.has(name) || name
+                        == "metadata.interval.start_time"@ || name == "metadata.interval.end_time"@
+                &&& #[trigger] graph_rows(l, input as usize, columns, j)
+            },
+    }
+}
+
+/// The members of the `window` that numbers the rows of a plan under [`ROW`].
+pub(super) open spec fn numbered_members(from: formal::Json, number: Aggregate) -> Seq<
+    (Text, formal::Json),
+> {
+    seq![
+        ("input"@, from),
+        ("partition"@, each(Seq::<Term>::empty())),
+        ("order"@, formal::Json::List(Seq::empty())),
+        ("frame"@, formal::Json::Str("all"@)),
+        ("aggs"@, each(seq![number])),
+    ]
+}
+
+/// Whether some rows are others with the number of each under [`ROW`]: one `window` over them
+/// all, with `row_number`.
+pub(super) open spec fn is_numbering(j: formal::Json, from: formal::Json, number: Aggregate) -> bool {
+    dressed(number.formal(), aggregate_json(ROW@, Agg::RowNumber)) && is_step(
+        j,
+        "window"@,
+        numbered_members(from, number),
+    )
+}
+
+/// Whether a plan is the rows of a source, numbered where the input's are.
+pub(super) open spec fn is_other_over(
+    l: Lowering,
+    input: int,
+    j: formal::Json,
+    rows: formal::Json,
+    below: formal::Json,
+) -> bool {
+    dressed(below, rows) && if is_numbered(l, input) {
+        exists|number: Aggregate| #[trigger] is_numbering(j, below, number)
+    } else {
+        j == below
+    }
+}
+
+/// Whether a plan is what [`Lowering::other_plan`] gives of an input: the rows of its source
+/// ([`is_source_rows`]), with a number for each where [`is_numbered`].
+pub(super) open spec fn is_other_source(l: Lowering, input: int, j: formal::Json) -> bool {
+    exists|rows: formal::Json, below: formal::Json|
+        is_source_rows(l, input, rows) && #[trigger] is_other_over(l, input, j, rows, below)
+}
 
 /// Whether a plan is the rows of the source of an input, before anything is read of them: of
 /// events and of detections those of their own table.
