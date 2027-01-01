@@ -13,7 +13,9 @@ use opentide_semantics::env::{Fate, Stop, as_map, each_row};
 use opentide_semantics::value::{Record, Text, Value, column, with};
 use vstd::prelude::*;
 
-use super::applied_plan::{covers_added, covers_adds};
+use super::applied_plan::{covers_added, covers_adds, covers_applied, covers_list};
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
 use super::applied_rows::{
     fits, lemma_applied_stages, lemma_from, lemma_made, lemma_one_step, lemma_parts, lemma_types,
     run, said_of, stage_at, table_of,
@@ -23,7 +25,7 @@ use super::applied_where::{
     adds_only, covers_pipeline, is_added, lemma_each_all, lemma_same_shape_after,
 };
 use super::computed::covers_computed;
-use super::extended::{all_new, covers_extend, is_new, item_name};
+use super::extended::{all_new, covers_extend, is_new, item_name, may_be_column};
 use super::meaning::tables::expanded::{
     applied, applied_stages, applies, apply_at, apply_rows, expand_at, expanded, expands,
     expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
@@ -40,7 +42,7 @@ use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::{Asked, Tabled, kept_as};
 use super::spread::covers_expand;
 use super::staged::{after_stage, after_stages};
-use super::tree::{Does, Expand, Item, Stage};
+use super::tree::{Does, Expand, Gives, Item, Stage};
 use super::types::Type;
 use crate::told::applied::{lemma_keys, lemma_less_map, lemma_with_map, less};
 
@@ -1843,6 +1845,60 @@ proof fn lemma_filtered(
         assert(has_column(more, c.0) == given(items, c.0));
     }
     assert(stays =~= left);
+}
+
+// ------------------------------------------------------------------ a check
+/// `mv-apply x = l on (where x.a == 1 | project b = x.c)` is covered: its names ask nothing
+/// that a table can refuse, as none that it drops is a column of a row's own. What is asked
+/// of the expressions and of the list is a premise.
+proof fn check_an_apply_that_projects_is_covered(q: Asked, t: Tabled, s: Stage, x: Text, b: Text)
+    requires
+        s.is matches Does::Apply(of, stages, _) && {
+            &&& of.index is None
+            &&& of.lists@.len() == 1
+            &&& of.lists@[0].0.gives matches Gives::Named(name, Some(_)) && name@ == x
+            &&& stages@.len() == 2
+            &&& stages@[0].is matches Does::Where(Some(_))
+            &&& stages@[1].is matches Does::Project(items) && items@.len() == 1 && (
+            items@[0].gives matches Gives::Named(name, Some(e)) && name@ == b && !may_be_column(
+                e,
+                name@,
+            ))
+        },
+        x != b,
+        doubled(x) == x && dotless(x),
+        doubled(b) == b && dotless(b),
+        t.stored == Map::<Text, Text>::empty(),
+        s.is matches Does::Apply(of, stages, _) && (stages@[1].is matches Does::Project(items) && {
+            let adds = adds_of(stages@);
+            let e = Stage { is: Does::Extend(items), at: stages@[1].at };
+            let u = expanded(q, t, s);
+            &&& covers_pipeline(q, t, s, of, adds.push(e))
+            &&& covers_expand(q, t, of) || covers_computed(q, t, of)
+            &&& covers_adds(q, u, adds)
+            &&& covers_extend(q, after_stages(q, u, adds, adds.len()), items@)
+        }),
+        covers_list(q, t, s),
+    ensures
+        covers_applied(q, t, s),
+{
+    if let Does::Apply(of, stages, _) = s.is {
+        if let Does::Project(items) = stages@[1].is {
+            let adds = adds_of(stages@);
+            assert(stages@.last() == stages@[1]);
+            assert forall|name: Text| !#[trigger] added(adds, name) by {
+                assert(adds.len() == 1 && adds[0] == stages@[0]);
+            }
+            assert forall|name: Text| #[trigger] is_listed(t, of, name) implies name == x by {}
+            assert forall|name: Text| #[trigger] given(items@, name) implies name == b by {
+                assert(item_name(items@[0]) == b);
+            }
+            assert(plain_names(t, of, adds, items@));
+            assert(holds_no(t, of, dropped(t, of, adds, items@)));
+            assert(given_in_place(t, of, adds, items@));
+            assert(adds_apart(t, of, adds));
+        }
+    }
 }
 
 } // verus!

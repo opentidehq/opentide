@@ -837,7 +837,8 @@ pub(in crate::kql) proof fn lemma_projected_at(
             &&& c == after_stages(q, expanded(q, t, s), adds, adds.len())
             &&& walks_extend(clean, between, walked, wide, of@)
             &&& walks_beside(clean, between, walked, wide, of@)
-            &&& forall|n: Text| #[trigger] names_gone(gone)(n) == super::applied_project::dropped(t, x, adds, of@)(n)
+            &&& forall|n: Text| #[trigger]
+                names_gone(gone)(n) == super::applied_project::dropped(t, x, adds, of@)(n)
         })),
         is_dropped(wide, dropped, gone),
         at_work(k, from, q, t),

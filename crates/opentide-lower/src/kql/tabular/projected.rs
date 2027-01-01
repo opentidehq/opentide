@@ -232,9 +232,8 @@ proof fn lemma_added_more(adds: Seq<Stage>, n: int, name: Text)
     requires
         0 <= n < adds.len(),
     ensures
-        added(adds.take(n + 1), name) == (added(adds.take(n), name) || (adds[n].is matches Does::Extend(
-            items,
-        ) && given(items@, name))),
+        added(adds.take(n + 1), name) == (added(adds.take(n), name) || (
+        adds[n].is matches Does::Extend(items) && given(items@, name))),
 {
     let (less, more) = (adds.take(n), adds.take(n + 1));
     if added(less, name) {
@@ -278,7 +277,11 @@ pub(in crate::kql) proof fn lemma_covered_shape(q: Asked, t: Tabled, s: Stage)
     ensures
         !t.open,
         covers_list(q, t, s),
-        s.is matches Does::Apply(_, all, _) && !adds_only(all@) ==> covers_applied_projected(q, t, s),
+        s.is matches Does::Apply(_, all, _) && !adds_only(all@) ==> covers_applied_projected(
+            q,
+            t,
+            s,
+        ),
         s.is matches Does::Apply(x, stages, _) && !x.as_arrays && (covers_expand(q, t, x)
             || covers_computed(q, t, x)) && (adds_only(stages@) || (stages@.len() > 0 && (
         stages@.last().is matches Does::Project(items) && {
@@ -311,7 +314,10 @@ pub(in crate::kql) proof fn lemma_covered_shape(q: Asked, t: Tabled, s: Stage)
                     assert(touched(t, x, front, name));
                 }
                 assert forall|name: Text| #[trigger]
-                    is_listed(t, x, name) && given(items@, name) implies has_column(t.columns, name) by {
+                    is_listed(t, x, name) && given(items@, name) implies has_column(
+                    t.columns,
+                    name,
+                ) by {
                     assert(touched(t, x, front, name));
                 }
             }
@@ -431,8 +437,29 @@ proof fn lemma_projected_walk(
         applied(q, t, s),
     ) by {
         lemma_projected_asked(
-            k, from, mid, between, k2, walked_adds, clean, done0, widened, bare, gone, set, done,
-            eased, after, q, w, t, s, adds, of, new, ordered,
+            k,
+            from,
+            mid,
+            between,
+            k2,
+            walked_adds,
+            clean,
+            done0,
+            widened,
+            bare,
+            gone,
+            set,
+            done,
+            eased,
+            after,
+            q,
+            w,
+            t,
+            s,
+            adds,
+            of,
+            new,
+            ordered,
         );
         lemma_unordered_carries(k, from, after, eased, r, q, t, applied(q, t, s));
     }
@@ -516,8 +543,25 @@ proof fn lemma_projected_asked(
                 lemma_one_listed(t, x, n, new);
             }
             lemma_projected_at(
-                k, from, k2, walked_adds, clean, done0, widened, bare, gone, set, done, eased,
-                after, q, w, t, s, c, e,
+                k,
+                from,
+                k2,
+                walked_adds,
+                clean,
+                done0,
+                widened,
+                bare,
+                gone,
+                set,
+                done,
+                eased,
+                after,
+                q,
+                w,
+                t,
+                s,
+                c,
+                e,
             );
         }
     }
