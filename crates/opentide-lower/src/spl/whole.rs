@@ -68,9 +68,12 @@ use super::{Lowering, Made, unioned, woven};
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{module_says, says_plan};
-use crate::session::{Lowered, Refused};
+use crate::profile::Profile;
+use crate::seal::Connective;
+use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground, has_plans, lemma_table_less, lemma_table_of, table_of};
+use opentide_core::ByteSpan;
 
 verus! {
 
@@ -175,6 +178,25 @@ pub(in crate::spl) closed spec fn fresh(me: Lowering, of: Pipeline) -> bool {
     &&& me.guesses().len() == 0
 }
 
+/// The zone of a search, as the definition has it.
+pub(in crate::spl) open spec fn zone_in(of: Option<String>) -> Option<Text> {
+    match of {
+        Some(zone) => Some(zone@),
+        None => None,
+    }
+}
+
+/// What does not change in a search, where the runs are those that it is proved for.
+pub(in crate::spl) open spec fn whole_of(zone: Option<Text>, read: Text, of: Pipeline) -> Whole {
+    let bare = Whole { zone, read, runs: |g: Ground| false };
+    Whole { runs: |g: Ground| ready(g, bare, of), ..bare }
+}
+
+/// Whether something is said of each stage of a search, whatever lowering it begins with.
+pub(in crate::spl) open spec fn told_any(of: Pipeline) -> bool {
+    forall|was: Lowering| #[trigger] fresh(was, of) ==> told_whole(was, of)
+}
+
 /// Whether the rows of a module's plan are, in some order, those of a table that the meaning
 /// allows of the whole search.
 pub(in crate::spl) open spec fn rows_said(s: Searched, of: Pipeline, rows: Fate<Tuples>) -> bool {
@@ -196,6 +218,27 @@ pub(in crate::spl) open spec fn search_said(m: means::Module, whole: Whole, of: 
 }
 
 // ---- The walk
+/// Whether a run is within what a search is proved for goes by its zone and its text alone.
+proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
+    requires
+        me.whole() == whole_of(zone, read, of),
+    ensures
+        sees(me, of),
+{
+    let (bare, whole) = (Whole { zone, read, runs: |g: Ground| false }, me.whole());
+    assert forall|g: Ground| #[trigger] (whole.runs)(g) == ready(g, whole, of) by {
+        assert(asks_of(g, bare) == asks_of(g, whole));
+        assert forall|f: Flow| #[trigger] rows_in(g, bare, f) == rows_in(g, whole, f) by {
+            assert forall|i: int| 0 <= i < f.rows.len() implies super::flows::is_row(
+                g,
+                bare,
+                f.cols,
+                #[trigger] f.rows[i],
+            ) == super::flows::is_row(g, whole, f.cols, f.rows[i]) by {}
+        }
+    }
+}
+
 /// What a table says for the runs of which something is said.
 proof fn lemma_known_runs(
     me: Lowering,
@@ -672,9 +715,116 @@ proof fn lemma_rows_said(
     assert(may(ground(w), flow_in(cols, rows, found)));
 }
 
+/// The runs that a search is proved for, for its lowering to keep.
+#[cfg(verus_keep_ghost)]
+fn runs_of(zone: &Option<String>, read: &str, of: &Pipeline) -> (r: Ghost<super::held::Runs>)
+    ensures
+        r@ == whole_of(zone_in(*zone), read@, *of).runs,
+{
+    Ghost(whole_of(zone_in(*zone), read@, *of).runs)
+}
+
 } // verus!
 
 // ---- The code
+/// A part of the search as it is written, which the module is held to.
+#[verus_verify]
+pub(super) enum Seen {
+    /// A stage.
+    Stage(ByteSpan),
+    /// A connective over these parts.
+    Connective(ByteSpan, Connective, Vec<ByteSpan>),
+}
+
+/// What is known of a search beside its stages.
+#[verus_verify]
+pub(super) struct Query<'q> {
+    /// Its text, as it is written.
+    pub(super) source: &'q str,
+    /// The same with its macros expanded.
+    pub(super) read: &'q str,
+    /// The time zone of the user it runs as, where it is known.
+    pub(super) zone: Option<String>,
+    /// What was read of the context.
+    pub(super) used: Vec<String>,
+    /// Its stages and connectives.
+    pub(super) seen: Vec<Seen>,
+}
+
+/// The module of a search, by the profile of its language.
+///
+/// # Errors
+///
+/// When the text is too long to say places in.
+#[verus_spec(r =>
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && it.large@.len() == 0
+            && it.guessed@.len() == 0 && profile.says().language == "spl"@ && told_any(*of)
+            ==> search_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of),
+)]
+pub(super) fn lowered<'q>(
+    profile: &'static Profile,
+    query: Query<'q>,
+    of: &Pipeline,
+) -> Result<Lowered, Refused> {
+    let lowering = started(profile, query, of);
+    module_of(lowering, of)
+}
+
+/// The lowering of a search of which no stage is read.
+#[verus_spec(r =>
+    ensures
+        r.whole() == whole_of(zone_in(query.zone), query.read@, *of),
+        profile.says().language == "spl"@ ==> fresh(r, *of),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the proof alone asks for the stages")
+)]
+fn started<'q>(profile: &'static Profile, query: Query<'q>, of: &Pipeline) -> Lowering<'q> {
+    let mut session = Session::new(profile, query.source);
+    proof_decl! { let ghost begin = session; }
+    let (seen, used) = (query.seen, query.used);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            session.keeps(begin),
+    ))]
+    for one in seen {
+        match one {
+            Seen::Stage(at) => session.stage(at),
+            Seen::Connective(at, what, parts) => session.connective(at, what, &parts),
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            session.keeps(begin),
+    ))]
+    for one in used {
+        session.used(one);
+    }
+    let lowering = Lowering {
+        #[cfg(verus_keep_ghost)]
+        runs: runs_of(&query.zone, query.read, of),
+        session,
+        read: query.read,
+        zone: query.zone,
+        plans: 0,
+        element: None,
+        noted: Vec::new(),
+        negated: false,
+        loose: false,
+        timed: Vec::new(),
+        guessed: Vec::new(),
+        emptied: false,
+    };
+    proof! {
+        lowering.session.lemma_speaks();
+        super::begun::lemma_begins_empty(lowering);
+        lemma_sees(lowering, zone_in(query.zone), query.read@, *of);
+    }
+    lowering
+}
+
 /// The module of a search that is read.
 ///
 /// # Errors

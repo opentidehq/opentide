@@ -952,6 +952,19 @@ pub(in crate::spl) closed spec fn starts(me: Lowering) -> bool {
     &&& me.timed@.len() == 0
 }
 
+/// A lowering that has read nothing is one.
+pub(in crate::spl) proof fn lemma_begins_empty(me: Lowering)
+    requires
+        me.element is None,
+        !me.negated,
+        !me.loose,
+        me.timed@.len() == 0,
+    ensures
+        starts(me),
+{
+    assert(me.elements() =~= Map::<Text, Text>::empty());
+}
+
 /// So is one that differs in what it has put aside.
 pub(in crate::spl) proof fn lemma_starts(me: Lowering, of: Lowering)
     requires

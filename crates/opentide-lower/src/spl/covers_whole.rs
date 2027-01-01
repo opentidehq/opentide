@@ -36,13 +36,13 @@ use super::expression::covers::check_some_environment;
 #[cfg(verus_keep_ghost)]
 use super::expression::reach::told_reach;
 #[cfg(verus_keep_ghost)]
-use super::expression::{fields_as_splunk, number_of, told_condition, told_covered};
+use super::expression::{fields_as_splunk, number_of, told_covered};
 #[cfg(verus_keep_ghost)]
 use super::flows::{as_splunk, asks_of, is_row};
 #[cfg(verus_keep_ghost)]
 use super::held::{Whole, is_flat, laid_out};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::{fails, of_events, on_row};
+use super::meaning::stages::{fails, of_events, on_row, run};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::typing::checked;
 #[cfg(verus_keep_ghost)]
@@ -52,7 +52,7 @@ use super::plain::{Asked, Asks, Compare, Does, Expr, Given, Pipeline, Says, Sear
 #[cfg(verus_keep_ghost)]
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
-use super::whole::{follows, ready, told_at, told_walk, told_whole};
+use super::whole::{follows, fresh, ready, told_any, told_at, told_walk, told_whole};
 #[cfg(verus_keep_ghost)]
 use super::windowed::reader_marks;
 #[cfg(verus_keep_ghost)]
@@ -437,36 +437,31 @@ proof fn lemma_first_heard(on: On, of: Search)
     }
 }
 
-/// The second stage is told of, whatever is known of the columns, and looks at nothing that is
-/// out of reach.
+/// The second stage is told of, whatever is known of the columns.
+#[verifier::spinoff_prover]
 proof fn lemma_second_told(cols: super::meaning::Layout, of: Expr)
     requires
         is_second(of),
     ensures
         super::staged::told_where(cols, of),
-        forall|on: On| #[trigger] told_reach(on, of),
 {
     reveal(told_covered);
-    reveal(told_condition);
-    reveal(told_reach);
     reveal_strlit("x");
-    if let Says::Compare(_, _, a, b) = of.says {
-        assert(super::expression::is_covered(*a)) by {
-            assert(!"x"@.contains('.'));
-        }
-        assert(super::expression::is_covered(*b));
-        reveal_with_fuel(checked, 2);
-        assert("x"@.len() == 1);
-        reveal_strlit("true");
-        reveal_strlit("false");
-        reveal_strlit("null");
-        assert(!checked(*a).1 && !checked(*b).1);
-        assert(!checked(of).1);
-        assert forall|on: On| #[trigger] told_reach(on, of) by {
-            assert(super::expression::reach::in_reach(on, *a));
-            assert(super::expression::reach::in_reach(on, *b));
-        }
-    }
+    reveal_with_fuel(checked, 2);
+    reveal_with_fuel(super::expression::is_covered, 2);
+    assert(!"x"@.contains('.'));
+}
+
+/// It looks at nothing that is out of reach.
+#[verifier::spinoff_prover]
+proof fn lemma_second_reached(of: Expr)
+    requires
+        is_second(of),
+    ensures
+        forall|on: On| #[trigger] told_reach(on, of),
+{
+    reveal(told_reach);
+    reveal_with_fuel(super::expression::reach::in_reach, 2);
 }
 
 /// Something is said of each stage, whatever the lowering and its tables are.
@@ -505,10 +500,124 @@ proof fn check_told(was: Lowering, of: Pipeline)
     }
 }
 
+/// So it is whatever it begins with.
+proof fn check_told_any(of: Pipeline)
+    requires
+        is_it(of),
+    ensures
+        told_any(of),
+{
+    assert forall|was: Lowering| #[trigger] fresh(was, of) implies told_whole(was, of) by {
+        check_told(was, of);
+    }
+}
+
+/// The second stage looks at nothing out of reach, whatever rows it is given.
+#[verifier::spinoff_prover]
+proof fn lemma_stage_reached(
+    s: super::meaning::stages::Searched,
+    cols: super::meaning::Layout,
+    of: super::plain::Stage,
+    rows: Seq<Record>,
+)
+    requires
+        of.does matches Does::Where(Some(condition)) && is_second(condition),
+    ensures
+        forall|i: int| 0 <= i < rows.len() ==> in_reach(s, cols, of, #[trigger] rows[i]),
+        table_in_reach(s, cols, of, rows),
+{
+    if let Does::Where(Some(condition)) = of.does {
+        lemma_second_reached(condition);
+    }
+}
+
+/// The run is within what the first stage is proved for.
+#[verifier::spinoff_prover]
+proof fn lemma_first_ready(g: crate::told::plans::Ground, whole: Whole, of: Search)
+    requires
+        is_first(of),
+        g.run == its_run(),
+    ensures
+        first_ready(g, whole, of),
+        !terms::window_fails(on_row(asks_of(g, whole), of_events(), Seq::empty()), of, false),
+{
+    hide(window_ready);
+    hide(terms_ready);
+    hide(terms::window_fails);
+    let s = asks_of(g, whole);
+    lemma_first_heard(on_row(s, of_events(), Seq::empty()), of);
+    lemma_first_heard(on_row(s, of_events(), event_row(its_event())), of);
+}
+
+/// The run is within what each stage is proved for, and its window is none that Splunk refuses.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
+proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
+    requires
+        is_it(of),
+        g.run == its_run(),
+    ensures
+        ready(g, whole, of),
+        !fails(asks_of(g, whole), of),
+{
+    hide(run);
+    hide(is_row);
+    hide(first_ready);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(terms::window_fails);
+    hide(is_first);
+    hide(is_second);
+    hide(fails);
+    let s = asks_of(g, whole);
+    assert(!fails(s, of)) by {
+        reveal(fails);
+        if let Does::Search(Some(search)) = of.stages@[0].does {
+            lemma_first_ready(g, whole, search);
+        }
+    }
+    if let Does::Search(Some(search)) = of.stages@[0].does {
+        lemma_first_ready(g, whole, search);
+    }
+    assert forall|n: nat, f: super::meaning::stages::Flow| #[trigger]
+        run(s, of, n, f) && 0 < n < of.stages@.len() && super::flows::rows_in(
+            g,
+            whole,
+            f,
+        ) implies {
+        &&& forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(
+                s,
+                f.cols,
+                of.stages@[n as int],
+                #[trigger] f.rows[i],
+            )
+        &&& table_in_reach(s, f.cols, of.stages@[n as int], f.rows)
+    } by {
+        assert(n == 1);
+        lemma_stage_reached(s, f.cols, of.stages@[1], f.rows);
+    }
+}
+
+/// Some environment answers as Splunk does, in the zone UTC and with no file.
+#[verifier::spinoff_prover]
+proof fn lemma_some_env(m: Module) -> (e: Env)
+    ensures
+        admits(m, its_env(e)),
+        super::meaning::values::known::answers_as_splunk(its_env(e)),
+        super::expression::answers_no_span(its_env(e)),
+{
+    check_some_environment(m);
+    choose|e: Env|
+        admits(m, e) && #[trigger] super::meaning::values::known::answers_as_splunk(e)
+            && super::expression::answers_no_span(e)
+}
+
 /// Some run meets what the theorem takes for granted, for any module that spells its
 /// tokenizers: it is one of Splunk's, within what each stage is proved for, with the event in
 /// its window.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn check_some_run(m: Module, whole: Whole, of: Pipeline)
     requires
         is_it(of),
@@ -524,13 +633,17 @@ proof fn check_some_run(m: Module, whole: Whole, of: Pipeline)
                 &&& !fails(asks_of(ground(w), whole), of)
             },
 {
-    check_some_environment(m);
-    let e = choose|e: Env|
-        admits(m, e) && #[trigger] super::meaning::values::known::answers_as_splunk(e)
-            && super::expression::answers_no_span(e);
+    hide(ready);
+    hide(fails);
+    hide(is_row);
+    hide(is_it);
+    hide(asks_of);
+    hide(admits);
+    hide(super::meaning::values::known::answers_as_splunk);
+    hide(super::expression::answers_no_span);
+    let e = lemma_some_env(m);
     let w = World { module: m, env: its_env(e), run: its_run(), left: m.plans.dom().len() };
     let g = ground(w);
-    let s = asks_of(g, whole);
     assert(admits(m, w.env));
     assert(as_splunk(g)) by {
         assert forall|i: int, of: Whole| 0 <= i < g.run.events.len() implies #[trigger] is_row(
@@ -542,15 +655,7 @@ proof fn check_some_run(m: Module, whole: Whole, of: Pipeline)
             lemma_its_row(w, of);
         }
     }
-    if let Does::Search(Some(search)) = of.stages@[0].does {
-        lemma_first_heard(on_row(s, of_events(), Seq::empty()), search);
-        lemma_first_heard(on_row(s, of_events(), event_row(its_event())), search);
-        assert(first_ready(g, whole, search));
-    }
-    if let Does::Where(Some(c)) = of.stages@[1].does {
-        lemma_second_told(of_events(), c);
-    }
-    assert(ready(g, whole, of));
+    lemma_its_ready(g, whole, of);
 }
 
 } // verus!

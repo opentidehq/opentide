@@ -713,6 +713,13 @@ pub closed spec fn speaks(self) -> Seq<char> {
     self.profile.says().language
 }
 
+/// The language is that of the profile it follows.
+pub proof fn lemma_speaks(self)
+    ensures
+        self.speaks() == self.follows().says().language,
+{
+}
+
 /// Whether it has the plans of another, and says the rest that a module has of its
 /// query as that did.
 pub open spec fn keeps(self, of: Self) -> bool {

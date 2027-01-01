@@ -249,36 +249,27 @@ fn whole<'q>(
     expanded: Option<&'q Expanded>,
     context: &Context<'_>,
 ) -> Result<Lowered, Refused> {
-    let mut session = Session::new(&PROFILE, source);
     let Some(pipeline) = read::query(tree, expanded) else {
         return Err(Refused::Empty);
     };
-    read::outline(tree, expanded, &mut session);
-    for piece in expanded.iter().flat_map(|e| &e.pieces) {
-        if let Some(name) = piece.chain.last() {
-            session.used(format!("macro::{name}"));
-        }
-    }
+    let mut used: Vec<String> = expanded
+        .iter()
+        .flat_map(|e| &e.pieces)
+        .filter_map(|piece| piece.chain.last())
+        .map(|name| format!("macro::{name}"))
+        .collect();
     let zone = context.zone.filter(|zone| crate::zone::is_name(zone));
     if let Some(zone) = zone {
-        session.used(format!("zone::{zone}"));
+        used.push(format!("zone::{zone}"));
     }
-    let lowering = Lowering {
-        session,
+    let query = whole::Query {
+        source,
         read: expanded.map_or(source, |e| &e.text),
         zone: zone.map(str::to_owned),
-        plans: 0,
-        element: None,
-        noted: Vec::new(),
-        negated: false,
-        loose: false,
-        timed: Vec::new(),
-        guessed: Vec::new(),
-        emptied: false,
-        #[cfg(verus_keep_ghost)]
-        runs: Ghost::assume_new(),
+        used,
+        seen: read::outline(tree, expanded),
     };
-    whole::module_of(lowering, &pipeline)
+    whole::lowered(&PROFILE, query, &pipeline)
 }
 
 /// One search at work.
