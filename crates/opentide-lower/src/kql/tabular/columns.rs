@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 use super::alone::note;
 use super::grouped::percent_title;
-use super::union::fresh;
+use super::union::{apart, fresh};
 use super::{Item, TABLE, reads};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -86,6 +86,12 @@ pub(super) fn unnamed(row: &Row<'_>, count: &mut usize) -> String {
             return name;
         }
     }
+}
+
+/// The items with the names their columns get, each name once.
+fn numbered(items: Vec<Item>) -> impl Iterator<Item = (Item, String)> {
+    let names: Vec<String> = items.iter().map(|item| item.name.clone()).collect();
+    items.into_iter().zip(apart(&names))
 }
 
 /// Whether a name is of a pattern, whose `*` is any text.
@@ -331,8 +337,17 @@ impl Kql<'_> {
         of: impl IntoIterator<Item = &'i tree::Item>,
         row: &mut Row<'_>,
     ) -> Vec<Item> {
+        self.items_from(of, row, &mut 0)
+    }
+
+    /// The same, where `count` columns without a name come before them.
+    pub(super) fn items_from<'i>(
+        &mut self,
+        of: impl IntoIterator<Item = &'i tree::Item>,
+        row: &mut Row<'_>,
+        count: &mut usize,
+    ) -> Vec<Item> {
         let mut out: Vec<Item> = Vec::new();
-        let mut count = 0_usize;
         for item in of {
             match &item.gives {
                 Gives::Named(name, value) => {
@@ -340,7 +355,7 @@ impl Kql<'_> {
                 }
                 Gives::Unnamed(of) => {
                     let name = self.title(of, row);
-                    let name = name.unwrap_or_else(|| unnamed(row, &mut count));
+                    let name = name.unwrap_or_else(|| unnamed(row, count));
                     let (term, ty) = self.term(of, row);
                     // `tostring(a)` of a string is the column itself.
                     let plain = reads(&term, &name)
@@ -353,7 +368,7 @@ impl Kql<'_> {
                     });
                 }
                 Gives::Several(..) => {
-                    let name = unnamed(row, &mut count);
+                    let name = unnamed(row, count);
                     let made = self.whole_item(item.at, &name);
                     out.push(made);
                 }
@@ -425,10 +440,14 @@ impl Kql<'_> {
         use opentide_kql::ColumnName;
         let name = of.name.as_str();
         let first = match of.args.first() {
-            Some(Argument::Of(first)) => Some(first),
+            Some(Argument::Of(first) | Argument::Named(_, Some(first), _)) => Some(first),
             _ => None,
         };
-        let argument = || first.and_then(|a| self.title(a, row));
+        let argument = || match of.args.first() {
+            // `sum(y=c)` is `sum_y`.
+            Some(Argument::Named(said, Some(_), _)) => Some(said.clone()),
+            _ => first.and_then(|a| self.title(a, row)),
+        };
         if row.aggregates.is_some() && self.s.profile.row("aggregate", name).is_some() {
             let first = argument();
             if name == "percentile" {
@@ -460,8 +479,7 @@ impl Kql<'_> {
         let mut keep: Vec<String> = table.order.iter().map(|(n, ..)| n.clone()).collect();
         let mut set = Vec::new();
         let mut columns: Columns = Vec::new();
-        for item in items {
-            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+        for (item, name) in numbered(items) {
             columns.push((name.clone(), item.ty));
             // Set to itself, a column would lose a list of one.
             if name == item.name && reads(&item.term, &name) {
@@ -597,8 +615,7 @@ impl Kql<'_> {
         let items = self.items(of, &mut Row::of(&table));
         let mut columns: Columns = Vec::new();
         let mut keys = Vec::new();
-        for item in items {
-            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+        for (item, name) in numbered(items) {
             columns.push((name.clone(), item.ty));
             keys.push((name, item.term));
         }
