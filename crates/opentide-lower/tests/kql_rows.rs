@@ -171,3 +171,19 @@ fn a_summarize_is_a_group_by_its_keys() {
     assert!(made.contains("\"name\":\"n\""), "{made}");
     assert!(made.contains("\"on_empty\":\"row\""), "{made}");
 }
+
+/// `countif` counts the rows that its test is true of, and no other aggregate has the test.
+#[test]
+fn a_countif_counts_where_its_test_is_true() {
+    let made =
+        module("SigninLogs | summarize all = count(), bad = countif(AppId == 'a') by UserId");
+    let bad = made.find("\"name\":\"bad\"").expect("a column");
+    let (all, bad) = made.split_at(bad);
+    assert!(!all.contains("\"where\""), "{all}");
+    assert!(
+        bad.contains("\"agg\":\"count\"") && bad.contains("\"where\""),
+        "{bad}"
+    );
+    // Of more than its test it is a box, as Kusto refuses it.
+    assert!(module("T | summarize n = countif(a == 1, 2)").contains("\"box\""));
+}

@@ -31,6 +31,7 @@ use super::super::staged::{
 use super::super::tree::{Expr, Item, Stage};
 use super::super::types::Type;
 use super::rows::*;
+use super::tested::*;
 use super::*;
 use crate::cql::flow::folds_count::lemma_counting;
 use crate::form::{Agg, Term, Value as _};
@@ -42,7 +43,7 @@ use crate::told::groups::{
 use crate::told::outcomes::{comes, worth_any};
 use crate::told::rows::within;
 use crate::told::windowed::ones;
-use crate::told::{alike, gives as term_gives};
+use crate::told::{alike, gives as term_gives, tells};
 
 verus! {
 
@@ -179,29 +180,6 @@ pub(super) proof fn lemma_key_given(
     assert(may(opentide_semantics::meaning::term(w, x, here)));
 }
 
-/// The aggregates of a module that count the rows, under these names.
-pub(in crate::kql) open spec fn count_rows(aggs: Seq<formal::Json>, names: Seq<Text>) -> bool {
-    &&& aggs.len() == names.len()
-    &&& forall|k: int|
-        0 <= k < aggs.len() ==> dressed(#[trigger] aggs[k], aggregate_json(names[k], Agg::Rows))
-}
-
-/// What `count()` gives of a group is how many rows it has.
-pub(super) proof fn lemma_count_said(q: Asked, t: Tabled, it: Item, rows: Seq<Record>)
-    requires
-        aggregate_name(it) is Some,
-    ensures
-        may_say(q, t, it, rows, Value::Int(rows.len() as int)),
-{
-    let e = item_value(it);
-    let at = of_group(q, t, rows);
-    assert(counts(e));
-    lemma_count_named(t, e);
-    assert(value(at, e) == meaning::plain(at, e));
-    assert(meaning::plain(at, e) == meaning::call(at, e));
-    assert(meaning::call(at, e) == super::meaning::tables::grouped::aggregate(at, e));
-}
-
 /// The parts of such a `group`: its keys, in a module, are those of the walk.
 pub(in crate::kql) open spec fn is_told(
     p: means_as::Plan,
@@ -271,6 +249,7 @@ pub(super) proof fn lemma_told_rows(
     own: Seq<means_as::Aggregate>,
     rows: Tuples,
     groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
     out: Tuples,
 )
     requires
@@ -303,11 +282,22 @@ pub(super) proof fn lemma_told_rows(
             is_grouped(rows, by, groups)
         },
         out.len() == groups.len(),
+        said.len() == groups.len(),
+        forall|g: int| 0 <= g < groups.len() ==> (#[trigger] said[g]).len() == own.len(),
+        forall|g: int, k: int|
+            0 <= g < groups.len() && 0 <= k < own.len() ==> may_say(
+                q,
+                t,
+                aggregates_of(s)[k],
+                rows_at(bare_rows(rows), groups[g].rows),
+                #[trigger] said[g][k],
+            ),
         forall|g: int|
             0 <= g < groups.len() ==> (#[trigger] out[g]).row == told_row(
                 all_names(keys_of(s), aggregates_of(s)).take(keys_of(s).len() as int),
                 own,
                 groups[g],
+                said[g],
             ),
     ensures
         summaries(q, t, s, all_names(keys_of(s), aggregates_of(s)))(bare_rows(rows))(
@@ -321,10 +311,6 @@ pub(super) proof fn lemma_told_rows(
     let keyed = rows.map_values(|one: opentide_semantics::env::Tuple| values(one.row));
     let all = bare_rows(rows);
     let members = members_of(groups);
-    let said = Seq::new(
-        groups.len(),
-        |g: int| Seq::new(aggs.len(), |k: int| Value::Int(groups[g].rows.len() as int)),
-    );
     if keys.len() > 0 {
         lemma_grouping(by, rows, keyed, keys.len(), groups);
     } else {
@@ -344,8 +330,7 @@ pub(super) proof fn lemma_told_rows(
         rows_at(all, members[g]),
         #[trigger] said[g][k],
     ) by {
-        assert(aggregate_name(aggs[k]) is Some);
-        lemma_count_said(q, t, aggs[k], rows_at(all, members[g]));
+        assert(members[g] == groups[g].rows);
     }
     assert forall|g: int| 0 <= g < members.len() implies #[trigger] bare_rows(out)[g]
         == summary_row(names, row_values(keyed, members[g], said[g]), names.len()) && fits_row(
@@ -368,16 +353,17 @@ pub(super) proof fn lemma_told_rows(
     lemma_sums_up(q, t, s, all, keyed, members, said, bare_rows(out));
 }
 
-/// The row of a group: its key under these names, and how many rows it has under each of the
-/// others.
+/// The row of a group: its key under these names, and what the aggregates say of it under each of
+/// the others.
 pub(super) open spec fn told_row(
     names: Seq<Text>,
     own: Seq<means_as::Aggregate>,
     of: Group,
+    said: Seq<Value>,
 ) -> Record {
     over(
         over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
-        Seq::new(own.len(), |k: int| (own[k].name, Value::Int(of.rows.len() as int))),
+        Seq::new(own.len(), |k: int| (own[k].name, said[k])),
     )
 }
 
@@ -405,7 +391,7 @@ pub(super) proof fn lemma_told_row(
                 keys_of(s),
                 aggregates_of(s),
             )[keys_of(s).len() + k],
-        said == Seq::new(own.len(), |k: int| Value::Int(of.rows.len() as int)),
+        said.len() == own.len(),
         keyed.len() == rows.len(),
         forall|i: int| 0 <= i < rows.len() ==> is_good(q, t, keys_of(s))(#[trigger] rows[i].row),
         forall|i: int|
@@ -426,6 +412,7 @@ pub(super) proof fn lemma_told_row(
             all_names(keys_of(s), aggregates_of(s)).take(keys_of(s).len() as int),
             own,
             of,
+            said,
         ),
     ensures
         ({
@@ -445,7 +432,7 @@ pub(super) proof fn lemma_told_row(
     let others = Seq::new(own.len(), |k: int| own[k].name);
     assert(mine.len() == keys.len());
     let a = Seq::new(few.len(), |c: int| (few[c], with_ints(of.values[c])));
-    let b = Seq::new(own.len(), |k: int| (own[k].name, Value::Int(of.rows.len() as int)));
+    let b = Seq::new(own.len(), |k: int| (own[k].name, said[k]));
     assert(a =~= Seq::new(mine.len(), |c: int| (names[c], with_ints(mine[c]))));
     assert(b =~= Seq::new(said.len(), |k: int| (others[k], said[k])));
     assert forall|c: int| 0 <= c < mine.len() implies one(#[trigger] mine[c]) == mine[c]
@@ -463,16 +450,103 @@ pub(super) proof fn lemma_told_row(
     lemma_row_fits(q, u, names, mine + said);
 }
 
-/// Such a `group` gives what the stage allows, at one place.
-pub(super) proof fn lemma_groups_here(
-    k: Kql,
+/// What the aggregates of the module read, each of a row that is covered.
+proof fn lemma_calls_read(
+    k0: Kql,
     row0: Row,
-    after: Kql,
+    mid: Kql,
     row1: Row,
+    rowb: Row,
+    after: Kql,
+    row2: Row,
     q: Asked,
     t: Tabled,
     s: Stage,
     made: Seq<(Term, Type)>,
+    meets: Seq<Option<Predicate>>,
+    aggs: Seq<formal::Json>,
+    w: World,
+    own: Seq<means_as::Aggregate>,
+    at: Scope,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    whole: Seq<Option<spec_fn(Record) -> bool>>,
+)
+    requires
+        walks_terms(k0, row0, mid, row1, values_in(keys_of(s)), made),
+        walks_calls(mid, rowb, after, row2, values_in(aggregates_of(s)), meets),
+        reads_table(k0, row0, q, t),
+        same_table(row0, rowb),
+        had_room(k0, after),
+        made.len() == keys_of(s).len(),
+        count_rows(aggs, all_names(keys_of(s), aggregates_of(s)).skip(made.len() as int), meets),
+        sees(q, w),
+        bare(at),
+        own.len() == aggs.len(),
+        forall|k: int| 0 <= k < aggs.len() ==> says_aggregate(aggs[k], #[trigger] own[k]),
+        read == Seq::new(own.len(), |k: int| None::<spec_fn(Record) -> Value>),
+        whole.len() == own.len(),
+        forall|k: int|
+            0 <= k < own.len() ==> #[trigger] whole[k] == reads_where(
+                q,
+                t,
+                item_value(aggregates_of(s)[k]),
+            ),
+    ensures
+        read_on(w, own, at, read, whole, is_covered(q, t, keys_of(s), aggregates_of(s))),
+        forall|k: int|
+            0 <= k < own.len() ==> (#[trigger] own[k]).name == all_names(
+                keys_of(s),
+                aggregates_of(s),
+            )[keys_of(s).len() + k] && is_counting(own[k], meets[k]),
+{
+    let (keys, items) = (keys_of(s), aggregates_of(s));
+    let names = all_names(keys, items);
+    let good = is_covered(q, t, keys, items);
+    let kept = is_good(q, t, keys);
+    let rest = names.skip(made.len() as int);
+    assert forall|k: int| 0 <= k < own.len() implies (#[trigger] own[k]).name == names[keys.len()
+        + k] && is_counting(own[k], meets[k]) by {
+        assert(says_aggregate(aggs[k], own[k]));
+        assert(count_json(aggs[k], rest[k], meets[k]));
+        lemma_count_read(aggs[k], rest[k], meets[k], own[k]);
+    }
+    assert forall|k: int| 0 <= k < own.len() implies ((#[trigger] own[k]).condition is None
+        <==> whole[k] is None) by {
+        assert(is_counting(own[k], meets[k]));
+        assert(values_in(items)[k] == item_value(items[k]));
+        assert(meets[k] is Some <==> tested(values_in(items)[k]) is Some);
+    }
+    assert forall|here: Scope, k: int|
+        #![trigger within(here, at), own[k]]
+        within(here, at) && good(here.row) && 0 <= k < own.len() implies (
+    own[k].condition matches Some(c) ==> tells(w, c, here, (whole[k]->Some_0)(here.row))) by {
+        assert(is_counting(own[k], meets[k]));
+        assert(kept(here.row));
+        lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+        lemma_calls_mean(mid, rowb, after, row2, items, meets, q, t, here.row, w, here);
+        if let Some(c) = own[k].condition {
+            assert(values_in(items)[k] == item_value(items[k]));
+            assert(covers_call(on_row(q, t, here.row), values_in(items)[k]));
+            assert(means_call(meets[k], on_row(q, t, here.row), w, here, values_in(items)[k]));
+            lemma_test_tells(q, t, item_value(items[k]), meets[k], w, here, c);
+        }
+    }
+}
+
+/// Such a `group` gives what the stage allows, at one place.
+pub(super) proof fn lemma_groups_here(
+    k0: Kql,
+    row0: Row,
+    mid: Kql,
+    row1: Row,
+    rowb: Row,
+    after: Kql,
+    row2: Row,
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    made: Seq<(Term, Type)>,
+    meets: Seq<Option<Predicate>>,
     aggs: Seq<formal::Json>,
     w: World,
     p: means_as::Plan,
@@ -481,11 +555,13 @@ pub(super) proof fn lemma_groups_here(
     requires
         s.is is Summarize,
         covers_groups(q, t, keys_of(s), aggregates_of(s)),
-        walks_terms(k, row0, after, row1, values_in(keys_of(s)), made),
-        reads_table(k, row0, q, t),
-        had_room(k, after),
+        walks_terms(k0, row0, mid, row1, values_in(keys_of(s)), made),
+        walks_calls(mid, rowb, after, row2, values_in(aggregates_of(s)), meets),
+        same_table(row0, rowb),
+        reads_table(k0, row0, q, t),
+        had_room(k0, after),
         made.len() == keys_of(s).len(),
-        count_rows(aggs, all_names(keys_of(s), aggregates_of(s)).skip(made.len() as int)),
+        count_rows(aggs, all_names(keys_of(s), aggregates_of(s)).skip(made.len() as int), meets),
         sees(q, w),
         bare(at),
         is_told(p, all_names(keys_of(s), aggregates_of(s)), made, aggs),
@@ -497,37 +573,51 @@ pub(super) proof fn lemma_groups_here(
     let names = all_names(keys, items);
     let shape = on_row(q, t, Seq::empty());
     let values = key_values(q, t, keys);
-    let good = is_good(q, t, keys);
+    let good = is_covered(q, t, keys, items);
+    let kept = is_good(q, t, keys);
     lemma_after(q, t, s);
     if let means_as::Plan::Group { input, names: said, keys: by, aggs: own, on_empty, .. } = p {
         let read = Seq::new(own.len(), |k: int| None::<spec_fn(Record) -> Value>);
-        let whole = Seq::new(own.len(), |k: int| None::<spec_fn(Record) -> bool>);
-        assert forall|k: int| 0 <= k < own.len() implies (#[trigger] own[k]).name
-            == names[keys.len() + k] && own[k].agg is Count && !own[k].each && own[k].order is None
-            && own[k].condition is None && own[k].estimate is None && own[k].of is None by {
-            let rest = names.skip(made.len() as int);
-            assert(says_aggregate(aggs[k], own[k]));
-            assert(dressed(aggs[k], aggregate_json(rest[k], Agg::Rows)));
-            lemma_counting(aggs[k], rest[k], None, own[k]);
-        }
-        assert(read_on(w, own, at, read, whole, good));
-        assert forall|here: Scope, k0: int|
-            within(here, at) && good(here.row) && 0 <= k0
+        let whole = Seq::new(own.len(), |k: int| reads_where(q, t, item_value(items[k])));
+        lemma_calls_read(
+            k0,
+            row0,
+            mid,
+            row1,
+            rowb,
+            after,
+            row2,
+            q,
+            t,
+            s,
+            made,
+            meets,
+            aggs,
+            w,
+            own,
+            at,
+            read,
+            whole,
+        );
+        assert forall|here: Scope, n: int|
+            within(here, at) && good(here.row) && 0 <= n
                 < by.terms.len() implies #[trigger] term_gives(
             w,
-            by.terms[k0],
+            by.terms[n],
             here,
-            values(here.row)[k0],
+            values(here.row)[n],
         ) by {
-            lemma_keys_mean(k, row0, after, row1, keys, made, q, t, here.row, w, here);
-            lemma_key_given(q, t, keys, made, w, here, by.terms[k0], k0);
+            assert(kept(here.row));
+            lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+            lemma_calls_mean(mid, rowb, after, row2, items, meets, q, t, here.row, w, here);
+            lemma_key_given(q, t, keys, made, w, here, by.terms[n], n);
         }
         if let Ok(rows) = table(w, *input, at.part(0)) {
             let all = bare_rows(rows);
             assert forall|i: int| 0 <= i < rows.len() implies good(#[trigger] rows[i].row) by {
                 assert(all[i] == rows[i].row);
                 assert(fits_row(q, t, all[i]));
-                assert(covers_keys(on_row(q, t, all[i]), shape, keys));
+                assert(covers_row(on_row(q, t, all[i]), shape, keys, items));
             }
         }
         lemma_group_on(w, p, at, values, read, whole, good);
@@ -562,24 +652,102 @@ pub(super) proof fn lemma_groups_here(
                                 #[trigger] out[g],
                             )
                     };
+                assert forall|i: int| 0 <= i < rows.len() implies kept(#[trigger] rows[i].row) by {
+                    assert(good(rows[i].row));
+                }
                 lemma_one_key(w, by, q, t, keys, rows);
-                assert forall|i: int, k0: int|
-                    0 <= i < rows.len() && 0 <= k0 < keys.len() implies value(
+                assert forall|i: int, n: int|
+                    0 <= i < rows.len() && 0 <= n < keys.len() implies value(
                     on_row(q, t, rows[i].row),
-                    item_value(keys[k0]),
-                )(Ok(#[trigger] key_values(q, t, keys)(rows[i].row)[k0])) by {
+                    item_value(keys[n]),
+                )(Ok(#[trigger] key_values(q, t, keys)(rows[i].row)[n])) by {
                     let here = at.on(i as nat, rows[i].row);
                     assert(good(rows[i].row));
-                    lemma_keys_mean(k, row0, after, row1, keys, made, q, t, here.row, w, here);
-                    lemma_key_given(q, t, keys, made, w, here, by.terms[k0], k0);
+                    lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+                    lemma_calls_mean(mid, rowb, after, row2, items, meets, q, t, here.row, w, here);
+                    lemma_key_given(q, t, keys, made, w, here, by.terms[n], n);
                 }
+                assert forall|i: int, n: int|
+                    #![trigger rows[i], items[n]]
+                    0 <= i < rows.len() && 0 <= n < items.len() implies has_its_truth(
+                    q,
+                    t,
+                    item_value(items[n]),
+                    rows[i].row,
+                ) by {
+                    let here = at.on(i as nat, rows[i].row);
+                    assert(good(rows[i].row));
+                    lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+                    lemma_calls_mean(mid, rowb, after, row2, items, meets, q, t, here.row, w, here);
+                    assert(values_in(items)[n] == item_value(items[n]));
+                    assert(covers_call(on_row(q, t, here.row), values_in(items)[n]));
+                    assert(means_call(
+                        meets[n],
+                        on_row(q, t, here.row),
+                        w,
+                        here,
+                        values_in(items)[n],
+                    ));
+                    assert(is_counting(own[n], meets[n]));
+                    if let Some(c) = own[n].condition {
+                        lemma_test_tells(q, t, item_value(items[n]), meets[n], w, here, c);
+                    }
+                }
+                let told = Seq::new(groups.len(), |g: int| counts_of(rows, whole, groups[g]));
                 assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] out[g]).row
-                    == told_row(names.take(keys.len() as int), own, groups[g]) by {
+                    == told_row(names.take(keys.len() as int), own, groups[g], told[g]) by {
                     lemma_counts_told(w, rows, said, own, read, whole, groups[g], out[g]);
                 }
-                lemma_told_rows(q, t, s, after_stage(q, t, s), w, of, own, rows, groups, out);
+                assert forall|g: int, n: int|
+                    0 <= g < groups.len() && 0 <= n < own.len() implies may_say(
+                    q,
+                    t,
+                    items[n],
+                    rows_at(bare_rows(rows), groups[g].rows),
+                    #[trigger] told[g][n],
+                ) by {
+                    assert(aggregate_name(items[n]) is Some);
+                    lemma_members_are(w, by, values, rows, groups, g);
+                    lemma_said_of(q, t, items[n], rows, groups[g].rows);
+                }
+                lemma_told_rows(q, t, s, after_stage(q, t, s), w, of, own, rows, groups, told, out);
                 lemma_given(t.may, summaries(q, t, s, names), bare_rows(rows), bare_rows(out));
             },
+        }
+    }
+}
+
+/// How many rows of a group each aggregate counts.
+pub(super) open spec fn counts_of(
+    rows: Tuples,
+    whole: Seq<Option<spec_fn(Record) -> bool>>,
+    of: Group,
+) -> Seq<Value> {
+    Seq::new(whole.len(), |k: int| Value::Int(counted(rows, of.rows, whole[k]).len() as int))
+}
+
+/// The rows of a group are rows of the table.
+proof fn lemma_members_are(
+    w: World,
+    by: means_as::Keyed,
+    values: spec_fn(Record) -> Seq<Value>,
+    rows: Tuples,
+    groups: Seq<Group>,
+    g: int,
+)
+    requires
+        0 <= g < groups.len(),
+        is_grouped(rows, keys_by(w.env, by, values), groups) || groups == seq![
+            Group { values: Seq::empty(), rows: Seq::<int>::empty() },
+        ],
+    ensures
+        forall|i: int|
+            0 <= i < groups[g].rows.len() ==> 0 <= #[trigger] groups[g].rows[i] < rows.len(),
+{
+    if is_grouped(rows, keys_by(w.env, by, values), groups) {
+        assert forall|i: int| 0 <= i < groups[g].rows.len() implies 0
+            <= #[trigger] groups[g].rows[i] < rows.len() by {
+            assert(groups[g].rows.contains(groups[g].rows[i]));
         }
     }
 }
@@ -598,9 +766,9 @@ pub(super) proof fn lemma_counts_told(
     requires
         is_row_where(w.env, rows, names, own, read, whole, of, out),
         read == Seq::new(own.len(), |k: int| None::<spec_fn(Record) -> Value>),
-        whole == Seq::new(own.len(), |k: int| None::<spec_fn(Record) -> bool>),
+        whole.len() == own.len(),
     ensures
-        out.row == told_row(names, own, of),
+        out.row == told_row(names, own, of, counts_of(rows, whole, of)),
 {
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
@@ -616,14 +784,13 @@ pub(super) proof fn lemma_counts_told(
             over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
             Seq::new(own.len(), |k: int| (own[k].name, said[k])),
         );
-    assert forall|k: int| 0 <= k < own.len() implies said[k] == Value::Int(
-        of.rows.len() as int,
-    ) by {
-        assert(whole[k] is None && read[k] is None);
+    let ours = counts_of(rows, whole, of);
+    assert forall|k: int| 0 <= k < own.len() implies said[k] == #[trigger] ours[k] by {
+        assert(read[k] is None);
     }
     assert(Seq::new(own.len(), |k: int| (own[k].name, said[k])) =~= Seq::new(
         own.len(),
-        |k: int| (own[k].name, Value::Int(of.rows.len() as int)),
+        |k: int| (own[k].name, ours[k]),
     ));
 }
 

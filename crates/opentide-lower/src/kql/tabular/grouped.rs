@@ -5,9 +5,9 @@
 
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Keys, Term};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Predicate, Value as _};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
@@ -15,16 +15,14 @@ use crate::kql::extended::{item_value, values_in};
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    aggregate_name, all_differ, all_names, counts, group_members, key_name, lemma_groups,
-    names_first, own_name, tells_groups,
+    aggregate_name, all_differ, all_names, count_json, counts, group_members, key_name,
+    lemma_groups, lemma_one_more_call, names_first, own_name, tells_groups, tested, walks_calls,
 };
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Of, Says, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::aggregate_json;
-#[cfg(verus_keep_ghost)]
-use crate::made::{dressed, each};
+use crate::made::each;
 use crate::words::{MissingKey, OnEmpty};
 
 /// Whether a call that no name is given has the name of its first argument.
@@ -110,21 +108,55 @@ fn count_of(of: &Expr) -> Option<&Call> {
     }
 }
 
-/// The column of an aggregate that is covered, and its call.
+/// The test, where an expression is `countif(p)`, the aggregate.
+#[verus_spec(r =>
+    ensures
+        r is Some == tested(*of) is Some,
+        r matches Some((test, _)) ==> tested(*of) == Some(*test),
+)]
+fn test_of(of: &Expr) -> Option<(&Expr, &Call)> {
+    let Says::Call(call) = &of.says else {
+        return None;
+    };
+    if call.name.as_str() != "countif" || call.args.len() != 1 {
+        return None;
+    }
+    let Argument::Of(test) = &call.args[0] else {
+        return None;
+    };
+    match &call.stands {
+        Stands::Let(one) => match &one.of {
+            Of::Function(_) => None,
+            _ => Some((test, call)),
+        },
+        _ => Some((test, call)),
+    }
+}
+
+/// An aggregate that is covered: its column, its call and its test, where it has one.
+type Counted<'a> = (&'a str, &'a Call, Option<&'a Expr>);
+
+/// The column of an aggregate that is covered, with its call.
 #[verus_spec(r =>
     ensures
         r is Some == aggregate_name(*of) is Some,
-        r matches Some((name, _)) ==> aggregate_name(*of) == Some(name@),
+        r matches Some((name, _, test)) ==> aggregate_name(*of) == Some(name@) && match test {
+            Some(p) => tested(item_value(*of)) == Some(*p),
+            None => tested(item_value(*of)) is None,
+        },
 )]
-fn aggregate_of(of: &Item) -> Option<(&str, &Call)> {
+fn aggregate_of(of: &Item) -> Option<Counted<'_>> {
     match &of.gives {
         Gives::Named(name, Some(value)) => {
-            let call = count_of(value)?;
-            Some((name.as_str(), call))
+            if let Some(call) = count_of(value) {
+                return Some((name.as_str(), call, None));
+            }
+            let (test, call) = test_of(value)?;
+            Some((name.as_str(), call, Some(test)))
         }
         Gives::Unnamed(value) => {
             let call = count_of(value)?;
-            Some(("count_", call))
+            Some(("count_", call, None))
         }
         _ => None,
     }
@@ -209,7 +241,7 @@ pub(super) fn are_told(keys: &[Item], aggs: &[Item]) -> bool {
         decreases aggs@.len() - n,
     ))]
     while n < aggs.len() {
-        let Some((name, _)) = aggregate_of(&aggs[n]) else {
+        let Some((name, _, _)) = aggregate_of(&aggs[n]) else {
             proof! { assert(aggregate_name(aggs@[n as int]) is None); }
             return false;
         };
@@ -250,6 +282,10 @@ impl Kql<'_> {
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(unused_variables, reason = "only the contract reads the stage")
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one stage: its keys, its tests, its aggregates and what it leaves"
     )]
     pub(super) fn grouped(
         &mut self,
@@ -302,6 +338,16 @@ impl Kql<'_> {
         }
         proof! { assert(values_in(keys@).take(i as int) =~= values_in(keys@)); }
         proof_decl! { let ghost row1 = row; }
+        // What an aggregate asks is walked apart from the keys.
+        let mut row = Row::of(&table);
+        proof_decl! {
+            let ghost mid = *self;
+            let ghost rowb = row;
+            let ghost mut meets: Seq<Option<Predicate>> = Seq::empty();
+        }
+        proof! {
+            assert(walks_calls(mid, rowb, *self, row, values_in(aggs@).take(0), meets));
+        }
         let mut each_of: Vec<Aggregate> = Vec::new();
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -311,16 +357,37 @@ impl Kql<'_> {
                 tells_groups(keys@, aggs@),
                 made.len() == keys@.len(),
                 each_of@.len() == n,
+                meets.len() == n,
+                walks_calls(mid, rowb, *self, row, values_in(aggs@).take(n as int), meets),
                 columns@.len() == keys@.len() + n,
-                forall|j: int| 0 <= j < n ==> dressed((#[trigger] each_of@[j]).formal(), aggregate_json(every[keys@.len() + j], Agg::Rows)),
+                forall|j: int| 0 <= j < n ==> count_json((#[trigger] each_of@[j]).formal(), every[keys@.len() + j], meets[j]),
                 forall|j: int| 0 <= j < columns@.len() ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == if j < keys@.len() { made[j].1 } else { Type::Long },
             decreases aggs@.len() - n,
         ))]
         while n < aggs.len() {
             proof! { assert(aggregate_name(aggs@[n as int]) is Some); }
-            if let Some((name, call)) = aggregate_of(&aggs[n]) {
-                proof! { assert(every[keys@.len() + n] == name@); }
+            if let Some((name, call, test)) = aggregate_of(&aggs[n]) {
+                proof_decl! {
+                    let ghost (k1, row1b, sofar) = (*self, row, meets);
+                    let ghost mut one: Option<Predicate> = None;
+                }
+                proof! {
+                    assert(every[keys@.len() + n] == name@);
+                    assert(values_in(aggs@)[n as int] == item_value(aggs@[n as int]));
+                }
                 let agg = Aggregate::new(name, Agg::Rows);
+                let agg = match test {
+                    Some(test) => {
+                        let meets = self.test(test, &mut row);
+                        proof! { one = Some(meets); }
+                        agg.only(meets)
+                    }
+                    None => agg,
+                };
+                proof! {
+                    lemma_one_more_call(mid, rowb, k1, row1b, *self, row, values_in(aggs@), n as int, sofar, one);
+                    meets = sofar.push(one);
+                }
                 each_of.push(agg.at(self.s.place(call.at), self.s.via()));
                 columns.push((name.to_owned(), Type::Long));
             }
@@ -355,7 +422,8 @@ impl Kql<'_> {
                 every.len(),
                 |i: int| (every[i], if i < keys@.len() { made[i].1 } else { Type::Long }),
             ));
-            lemma_groups(*old(self), was, row0, *self, row1, *s, given, made, told, r);
+            assert(values_in(aggs@).take(n as int) =~= values_in(aggs@));
+            lemma_groups(*old(self), was, row0, mid, row1, rowb, *self, row, *s, given, made, meets, told, r);
         }
         r
     }

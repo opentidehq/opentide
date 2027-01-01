@@ -167,15 +167,23 @@ pub(in crate::kql) open spec fn stop_of<T>(fates: Seq<Fate<T>>) -> Option<Stop> 
 }
 
 // ------------------------------------------------------------------ the values of a group
+/// The numbers below another, in turn.
+pub(in crate::kql) open spec fn places(n: nat) -> Seq<int> {
+    Seq::new(n, |i: int| i)
+}
+
+/// Whether a test is true of the row with a number: of each where there is none.
+pub(in crate::kql) open spec fn keeps(ps: Option<Seq<Fate<Truth>>>) -> spec_fn(int) -> bool {
+    |i: int|
+        match ps {
+            Some(ps) => ps[i] == Ok::<Truth, Stop>(Truth::True),
+            None => true,
+        }
+}
+
 /// The rows a test keeps, by their numbers: all where there is none.
 pub(in crate::kql) open spec fn kept_rows(n: nat, ps: Option<Seq<Fate<Truth>>>) -> Seq<int> {
-    Seq::new(n, |i: int| i).filter(
-        |i: int|
-            match ps {
-                Some(ps) => ps[i] == Ok::<Truth, Stop>(Truth::True),
-                None => true,
-            },
-    )
+    places(n).filter(keeps(ps))
 }
 
 /// The values at those rows that are not null: "aggregates skip a null".
@@ -438,12 +446,32 @@ pub(in crate::kql) open spec fn aggregate(q: Asked, e: Expr) -> Comes
                 let reads = name != "countif"@;
                 |f: Fate<Value>|
                     exists|xs: Seq<Fate<Value>>, ps: Seq<Fate<Truth>>| #[trigger]
-                        aggregated_of(q, e, n, reads, tested, limit, p, xs, ps, f)
+                        of_each_row(n, xs, ps) && aggregated_of(
+                            q,
+                            e,
+                            n,
+                            reads,
+                            tested,
+                            limit,
+                            p,
+                            xs,
+                            ps,
+                            f,
+                        )
             }
         },
         // An aggregate outside `summarize`: Kusto refuses it.
         _ => anything(),
     }
+}
+
+/// Whether there is an outcome of the value and one of the test for each row.
+pub(in crate::kql) open spec fn of_each_row(
+    n: nat,
+    xs: Seq<Fate<Value>>,
+    ps: Seq<Fate<Truth>>,
+) -> bool {
+    xs.len() == n && ps.len() == n
 }
 
 /// Whether `f` is what an aggregate gives of outcomes `xs` of its value and
