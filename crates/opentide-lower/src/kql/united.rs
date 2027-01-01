@@ -456,6 +456,7 @@ proof fn lemma_all_still(was: Kql, is: Kql, of: Seq<Table>, q: Asked, all: Seq<T
         are_at_work(was, of, q, all),
         extends(was.s.named(), is.s.named()),
         is.s.follows() == was.s.follows(),
+        is.given@ == was.given@,
         knows(is, q),
         all_apart(is.s.named()),
     ensures
@@ -2148,6 +2149,7 @@ pub(in crate::kql) proof fn lemma_union_past(
         n <= of.legs@.len(),
         gathers(k, input, mid, tables, of.legs@, n),
         after.s == mid.s,
+        after.given@ == mid.given@,
         after.work >= mid.work,
         after.work >= super::MOST_WORK,
     ensures
@@ -2234,6 +2236,7 @@ pub(in crate::kql) proof fn lemma_union_split(
             columns_seen(tables),
         ),
         after.s == mid.s,
+        after.given@ == mid.given@,
         after.work >= mid.work,
     ensures
         walks_union(k, input, after, r, of),

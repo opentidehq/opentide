@@ -15,7 +15,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::Kql;
 #[cfg(verus_keep_ghost)]
-use super::frame::{asked, covered, goes_on, had_room, is_converted, means, walks, walks_term};
+use super::frame::{asked, covered, goes_on, is_converted, means, ready, walks, walks_term};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{all_values, is_parse_json, parsed, reparsed as read_again};
 #[cfg(verus_keep_ghost)]
@@ -111,7 +111,7 @@ pub(in crate::kql) closed spec fn walks_json(
         asked(before, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) ==> {
             &&& goes_on(before, after)
             &&& row1 == row0
-            &&& had_room(before, after) ==> is_json_of(q, w, at, a, r)
+            &&& ready(q, before, after) ==> is_json_of(q, w, at, a, r)
         }
 }
 
@@ -176,9 +176,9 @@ pub(in crate::kql) proof fn lemma_read_again(
         asked(k, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) implies goes_on(
         k,
         after,
-    ) && row1 == row0 && (had_room(k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
+    ) && row1 == row0 && (ready(q, k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
         lemma_text_covered(q, a, x);
-        if had_room(k, after) {
+        if ready(q, k, after) {
             let v = meaning::value(q, x);
             assert(means(Expressed::Value(made.0, made.1), q, w, at, x));
             assert(worth_any(w, made.0, at, v));
@@ -216,15 +216,15 @@ pub(in crate::kql) proof fn lemma_read(
         asked(k, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) implies goes_on(
         k,
         after,
-    ) && row2 == row0 && (had_room(k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
+    ) && row2 == row0 && (ready(q, k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
         if !(k1 == k && row1 == row0) {
             let (x, one) = choose|x: Expr, one: (Term, Type)|
                 is_text_of(a, x) && #[trigger] walks_term(k, row0, k1, row1, x, one);
             lemma_text_covered(q, a, x);
         }
         assert(asked(k1, row1, q));
-        if had_room(k, after) {
-            assert(had_room(k1, after));
+        if ready(q, k, after) {
+            assert(ready(q, k1, after));
             let v = meaning::value(q, a);
             assert(means(Expressed::Value(made.0, made.1), q, w, at, a));
             assert(worth_any(w, made.0, at, v));
@@ -325,8 +325,8 @@ pub(in crate::kql) proof fn lemma_a_reading(
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (had_room(k, after) ==> means(Expressed::Value(r.0, r.1), q, w, at, of)) by {
-        if had_room(k, after) {
+        == row0 && (ready(q, k, after) ==> means(Expressed::Value(r.0, r.1), q, w, at, of)) by {
+        if ready(q, k, after) {
             lemma_means(q, of, c, a);
             let all = meaning::value(q, of);
             if worth_any(w, r.0, at, read_of(q, a)) {

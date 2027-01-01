@@ -22,7 +22,8 @@ use vstd::prelude::*;
 use super::Kql;
 
 use super::frame::{
-    asked, covered, goes_on, had_room, is_converted, is_nothing, known, means_term, walks_terms,
+    asked, covered, goes_on, had_room, is_converted, is_nothing, known, lemma_given_here,
+    means_term, walks_terms,
 };
 use super::meaning::tables::rows::has_column;
 use super::meaning::tables::{
@@ -377,7 +378,11 @@ pub(in crate::kql) proof fn lemma_no_more_apart(columns: Seq<(String, Type)>, i:
 
 // ------------------------------------------------------------------ the rows
 /// The first `k` columns of a row with their values.
-spec fn cells_set(columns: Seq<(String, Type)>, values: Seq<Value>, k: nat) -> Record {
+pub(in crate::kql) open spec fn cells_set(
+    columns: Seq<(String, Type)>,
+    values: Seq<Value>,
+    k: nat,
+) -> Record {
     Seq::new(k, |c: int| (columns[c].0@, values[c]))
 }
 
@@ -449,7 +454,7 @@ proof fn lemma_rows(
 }
 
 /// What a name stands for in a record each name of which is there once.
-proof fn lemma_under_its_name(set: Record, i: int)
+pub(in crate::kql) proof fn lemma_under_its_name(set: Record, i: int)
     requires
         0 <= i < set.len(),
         forall|a: int, b: int|
@@ -468,7 +473,7 @@ proof fn lemma_under_its_name(set: Record, i: int)
 }
 
 /// The column of a type that is found is one of those with the name.
-proof fn lemma_found_among(columns: Seq<(Text, Type)>, name: Text) -> (i: int)
+pub(in crate::kql) proof fn lemma_found_among(columns: Seq<(Text, Type)>, name: Text) -> (i: int)
     requires
         found(columns, name) is Some,
     ensures
@@ -535,7 +540,11 @@ proof fn lemma_names_read(of: Seq<String>)
 }
 
 /// What such a plan is read as: its columns, and its cells in their rows.
-spec fn reads_rows(p: means_as::Plan, columns: Seq<(String, Type)>, rows: Seq<Vec<Term>>) -> bool {
+pub(in crate::kql) open spec fn reads_rows(
+    p: means_as::Plan,
+    columns: Seq<(String, Type)>,
+    rows: Seq<Vec<Term>>,
+) -> bool {
     p matches means_as::Plan::Values { columns: names, rows: read } && {
         &&& names == Seq::new(columns.len(), |c: int| columns[c].0@)
         &&& read.len() == rows.len()
@@ -546,7 +555,7 @@ spec fn reads_rows(p: means_as::Plan, columns: Seq<(String, Type)>, rows: Seq<Ve
 }
 
 /// The plan that the lowering writes is read so.
-proof fn lemma_reads_rows(
+pub(in crate::kql) proof fn lemma_reads_rows(
     j: formal::Json,
     p: means_as::Plan,
     names: Seq<String>,
@@ -592,14 +601,18 @@ proof fn lemma_reads_rows(
 }
 
 /// What a cell's term gives, where a plan stands at `at`.
-spec fn cell_gives(w: World, read: Seq<Seq<means_as::Term>>, at: Scope, r: int, c: int) -> Fate<
-    Value,
-> {
+pub(in crate::kql) open spec fn cell_gives(
+    w: World,
+    read: Seq<Seq<means_as::Term>>,
+    at: Scope,
+    r: int,
+    c: int,
+) -> Fate<Value> {
     term(w, read[r][c], at.part(9).part(r as nat).part(c as nat))
 }
 
 /// The table of a plan whose cells never stop.
-proof fn lemma_written_rows(
+pub(in crate::kql) proof fn lemma_written_rows(
     w: World,
     p: means_as::Plan,
     at: Scope,
@@ -719,7 +732,13 @@ proof fn lemma_goes_over(
 }
 
 /// What is said of every place like this one is said of this one.
-proof fn lemma_comes_here(w: World, r: Term, x: means_as::Term, at: Scope, may: Comes)
+pub(in crate::kql) proof fn lemma_comes_here(
+    w: World,
+    r: Term,
+    x: means_as::Term,
+    at: Scope,
+    may: Comes,
+)
     requires
         worth_any(w, r, at, may),
         says_term(r.formal(), x),
@@ -805,6 +824,7 @@ proof fn lemma_cell_there(
     let here = at.part(9).part(r as nat).part(c as nat);
     let of = beside(q, here.row);
     assert(known(row.columns@) =~= of.columns);
+    lemma_given_here(k.given@, q.given, q, here.row);
     assert(asked(k, row, of));
     assert(asks(of, w, here));
     assert forall|j: int| 0 <= j < values.len() implies covered(of, #[trigger] values[j]) by {
@@ -1168,6 +1188,7 @@ pub(in crate::kql) proof fn lemma_written(
         };
         let out = beside(q, here.row);
         assert(known(row.columns@) =~= out.columns);
+        lemma_given_here(k.given@, q.given, q, here.row);
         assert(asked(k, row, out));
         assert(asks(out, w, here));
         assert forall|j: int| 0 <= j < values.len() implies covered(out, #[trigger] values[j]) by {
