@@ -686,6 +686,10 @@ proof fn lemma_rows_said(
             && it.guessed@.len() == 0 && fresh(lowering, *of) && told_whole(lowering, *of)
             ==> search_said(it.module@, lowering.whole(), *of),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::question_mark, reason = "Verus has no `?`")
+)]
 pub(super) fn module_of(lowering: Lowering<'_>, of: &Pipeline) -> Result<Lowered, Refused> {
     let mut lowering = lowering;
     proof_decl! { let ghost was = lowering; }
@@ -723,6 +727,13 @@ impl Lowering<'_> {
                     *final(self),
                     r,
                 ),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::mem_replace_with_default,
+            reason = "Verus has no contract for `take`"
+        )
     )]
     pub(super) fn pipeline(&mut self, of: &Pipeline) -> Table {
         proof_decl! { let ghost was = *self; }
