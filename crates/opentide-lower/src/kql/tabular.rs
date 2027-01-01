@@ -55,7 +55,7 @@ mod renamed;
 mod sources;
 mod summarize;
 mod top;
-mod union;
+pub(super) mod union;
 
 /// Why a sort is not in a module.
 #[verus_verify]

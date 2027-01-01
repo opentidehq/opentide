@@ -213,6 +213,30 @@ fn a_union_of_other_columns_names_them_as_kusto_does() {
     );
 }
 
+/// A text of a name of two types is "" in the rows of the other table, also where the query
+/// writes the name alone; a column of a type that nobody knows adds none.
+#[test]
+fn a_union_of_a_name_of_two_types_has_its_text_there() {
+    let two = "SigninLogs | project a = 1 | union (SigninLogs | project a = 'x')";
+    let unknown = format!("{two}, (MyTable_CL | project a)");
+    for query in [two, unknown.as_str()] {
+        let made = module(query);
+        assert!(
+            made.contains("[\"a_long\",{\"field\":\"a\"}]")
+                && made.contains("[\"a_string\",{\"field\":\"a\"}]")
+                && made.contains("[\"a_string\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"a_string\"},{\"const\":\"\"}]}]"),
+            "{made}"
+        );
+    }
+}
+
+#[test]
+fn a_union_of_one_table_with_kind_inner_keeps_its_columns() {
+    let made = module("union kind=inner (SigninLogs | project AppId, UserId)");
+    assert!(made.contains("\"keep\":[\"AppId\",\"UserId\"]"), "{made}");
+    assert!(!made.contains("\"node\":\"union\""), "{made}");
+}
+
 /// `withsource` has the name of a table, or the number of one that has none, in a column before
 /// the others. The table before a `union` has the number 0.
 #[test]
