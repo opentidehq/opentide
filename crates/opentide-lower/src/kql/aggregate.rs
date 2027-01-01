@@ -93,6 +93,7 @@ impl Kql<'_> {
         Some(made)
     }
 
+    // unproved(pending #5243)
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
@@ -248,6 +249,7 @@ impl Kql<'_> {
     }
 
     /// The columns an item gives: several, for `arg_max(t, a, b)`.
+    // unproved(pending #5243)
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"

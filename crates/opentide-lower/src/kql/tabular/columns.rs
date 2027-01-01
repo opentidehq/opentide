@@ -419,6 +419,7 @@ impl Kql<'_> {
     }
 
     /// The same of a call.
+    // unproved(pending #5243)
     fn call_title(&self, of: &Call, row: &Row<'_>) -> Option<String> {
         use opentide_kql::ColumnName;
         let name = of.name.as_str();

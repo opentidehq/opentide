@@ -129,6 +129,7 @@ fn token_span(token: &SyntaxToken) -> ByteSpan {
 
 /// What a literal is called by in the name of a column: of `real(5)` what the parentheses hold.
 /// A `decimal` has no such name, as measured.
+// unproved(pending #5243)
 fn key_of(token: &SyntaxToken) -> String {
     if token.kind() != SyntaxKind::TYPED_LITERAL {
         return name_of(token);
@@ -299,6 +300,7 @@ fn sign(token: &SyntaxToken) -> Sign {
     }
 }
 
+// unproved(pending #5243)
 fn literal_of(of: &ast::Literal) -> tree::Literal {
     tree::Literal {
         value: literal::constant(of),

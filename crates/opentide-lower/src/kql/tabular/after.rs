@@ -1,7 +1,7 @@
 //! What a `summarize` makes of an aggregate's column after the group: a module's aggregate of no
 //! value is null, or a word that says so, where KQL's is a value of its own (#5243).
 //!
-//! Verus: every function here is proved.
+//! Verus: proved in #5994
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope};
