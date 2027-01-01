@@ -67,7 +67,7 @@ pub(in crate::kql) proof fn lemma_plain(name: Text)
 }
 
 /// A plain name with a number after it is plain.
-proof fn lemma_numbered_plain(name: Text, n: nat)
+pub(in crate::kql) proof fn lemma_numbered_plain(name: Text, n: nat)
     requires
         plain_name(name),
     ensures
@@ -188,7 +188,8 @@ pub(in crate::kql) proof fn lemma_numbered(
 }
 
 /// There is such a number.
-proof fn lemma_some_free(taken: Seq<(Text, Type)>, name: Text, k: nat) -> (n: nat)
+pub(in crate::kql) proof fn lemma_some_free(taken: Seq<(Text, Type)>, name: Text, k: nat) -> (n:
+    nat)
     requires
         k >= 1,
         forall|i: nat| 1 <= i < k ==> has_column(taken, name + #[trigger] number_text(i)),

@@ -201,6 +201,52 @@ fn names(of: &SyntaxNode) -> BTreeSet<String> {
     names
 }
 
+/// The names that an `mv-expand` or an `mv-apply` gives to a list or to the number of its
+/// elements, and that the query writes neither before that stage nor in what its lists read.
+fn made_by_lists(of: &SyntaxNode) -> BTreeSet<String> {
+    let (mut seen, mut made) = (BTreeSet::new(), BTreeSet::new());
+    for stage in of.descendants() {
+        let (options, items): (Vec<_>, Vec<_>) =
+            if let Some(of) = ast::MvExpandOperator::cast(stage.clone()) {
+                (of.mv_options().collect(), of.mv_expand_items().collect())
+            } else if let Some(of) = ast::MvApplyOperator::cast(stage.clone()) {
+                (of.mv_options().collect(), of.mv_expand_items().collect())
+            } else {
+                continue;
+            };
+        let index = options
+            .iter()
+            .filter(|one| one.name().is_some_and(|t| t.text() == "with_itemindex"))
+            .filter_map(mv_value);
+        let mut gives: BTreeSet<String> = index.collect();
+        let mut reads = BTreeSet::new();
+        for item in items.iter().filter_map(ast::MvExpandItem::column_item) {
+            let value = match &item {
+                ast::ColumnItem::Assignment(one) => {
+                    gives.extend(one.name().iter().flat_map(|name| names(name.syntax())));
+                    one.value()
+                }
+                ast::ColumnItem::TupleAssignment(one) => one.value(),
+                ast::ColumnItem::Expr(of) => Some(of.clone()),
+            };
+            reads.extend(value.iter().flat_map(|value| names(value.syntax())));
+        }
+        for name in gives {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let start = stage.text_range().start();
+            let before = || tokens(of).take_while(|token| token.text_range().start() < start);
+            if !reads.contains(&name)
+                && !before().any(|token| is_name(&token) && name_of(&token) == name)
+            {
+                made.insert(name);
+            }
+        }
+    }
+    made
+}
+
 /// Whether a stage writes a name of nothing, `['']`. No column of a module has
 /// one, and Kusto refuses nearly all of them.
 fn nameless(node: &SyntaxNode) -> bool {
@@ -368,6 +414,7 @@ impl Reader<'_> {
             own,
             parameters,
             names: names(file.syntax()),
+            made: made_by_lists(file.syntax()),
             before,
             lets: self.lets,
         })

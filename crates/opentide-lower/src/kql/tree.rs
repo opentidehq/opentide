@@ -29,6 +29,9 @@ pub(super) struct Query {
     /// Every name the query writes, and `take`, `limit` and `scan` where it
     /// has those words.
     pub(super) names: BTreeSet<String>,
+    /// Those that an `mv-expand` or an `mv-apply` makes and that nothing reads before: they say
+    /// of no table that it has such a column.
+    pub(super) made: BTreeSet<String>,
     /// The queries before the last.
     pub(super) before: Vec<ByteSpan>,
     /// Every `let` and query parameter, those in functions too, each after the

@@ -458,7 +458,7 @@ pub(super) fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
 }
 
-/// The names that the query writes, one after the other.
+/// The names of a set, one after the other.
 // unproved(library): a set of the standard library
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -933,7 +933,7 @@ impl Kql<'_> {
     }
 
     /// The columns of such a table: those that the catalogue has, those that every table has,
-    /// and each that the query names with its type at its end.
+    /// and each that the query reads with its type at its end.
     #[verus_spec(r =>
         ensures
             forall|q: Asked| #[trigger] knows(*self, q) ==> known(r@) == part_columns(q, known(listed@)),
@@ -954,7 +954,7 @@ impl Kql<'_> {
         proof! { lemma_own_named(*self, known(listed@), clock@, known(columns@)); }
         // The names differ from each other, so each is looked for only among the
         // columns from before them, not among all that they add.
-        let (names, before) = (spelled(&self.names), columns.len());
+        let (names, before) = (spelled(&self.told), columns.len());
         proof_decl! { let ghost (all, own) = (names@.map_values(|n: &String| n@), known(columns@)); }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(

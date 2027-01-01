@@ -5,8 +5,8 @@
 //! one, with a column for the number of each element or none, and no more elements of each row
 //! than a limit that the query writes. None of them may be a copy of
 //! another column ([`super::copies::mark_copied`]): the lowering then reads the list of that
-//! one. Of several lists in one row, either none is null or not every other is empty
-//! ([`disagree`]).
+//! one. No element of a list that is asked as a type may itself be a list of one
+//! ([`no_list_of_one`]).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -34,9 +34,10 @@ use super::frame::known;
 use super::hidden::{hidden, lemma_dropped, lemma_hidden_plain, lemma_none_listed};
 use super::limited::{asks_before, lemma_limit_tells};
 use super::meaning::tables::expanded::{
-    as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
-    expanded_row, expands, expansion, list_name, list_values, listed_columns, listed_row,
-    longest as longest_meant, rows_expanded, typed_element, typed_somewhere, well_listed,
+    as_it_is, as_named, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
+    expanded_row, expands, expansion, is_unnamed, list_name, list_values, listed_columns,
+    listed_row, longest as longest_meant, names_once, own_name, placed, rows_expanded,
+    typed_element, typed_somewhere, well_listed,
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::shapes::shape_step;
@@ -131,20 +132,6 @@ pub(in crate::kql) open spec fn held(x: Expand, row: Record, k: int) -> Value {
     column(Value::Map(row), list_of(x.lists@[k].0)->0)
 }
 
-/// Whether a list of a row is null and one that is not has nothing in it, and none has more.
-/// KQL makes one row of these, as it does where all are null. The lowering makes none
-/// (#5624).
-pub(in crate::kql) open spec fn disagree(x: Expand, row: Record) -> bool {
-    let n = x.lists@.len();
-    &&& exists|k: int| 0 <= k < n && #[trigger] held(x, row, k) is Missing
-    &&& exists|k: int| 0 <= k < n && !(#[trigger] held(x, row, k) is Missing)
-    &&& forall|k: int|
-        0 <= k < n ==> #[trigger] held(x, row, k) is Missing || elements(
-            held(x, row, k),
-            false,
-        ).len() == 0
-}
-
 /// Whether no element of a list that is asked as a type is itself a list of one. KQL asks such a
 /// list as the type, the lowering what is in it (#5624).
 pub(in crate::kql) open spec fn no_list_of_one(x: Expand, row: Record) -> bool {
@@ -157,7 +144,8 @@ pub(in crate::kql) open spec fn no_list_of_one(x: Expand, row: Record) -> bool {
 }
 
 /// Whether the names that the stage gives are ones that a module has as they are, and the
-/// number has one of its own.
+/// number's is no column's and no list's. Of the number's name that is always so of the expand
+/// that the meaning and the lowering place ([`super::placed`]), whatever the query writes.
 pub(in crate::kql) open spec fn names_well(t: Tabled, x: Expand) -> bool {
     &&& forall|k: int|
         0 <= k < x.lists@.len() ==> doubled(name_of((#[trigger] x.lists@[k]).0)) == name_of(
@@ -173,7 +161,7 @@ pub(in crate::kql) open spec fn covers_expand(q: Asked, t: Tabled, x: Expand) ->
     &&& names_well(t, x)
     &&& forall|rows: Seq<Record>, i: int|
         (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
-            ==> !disagree(x, #[trigger] rows[i]) && no_list_of_one(x, rows[i])
+            ==> no_list_of_one(x, #[trigger] rows[i])
     &&& texts_there(q, t, x)
     &&& hides(x) ==> none_hidden(t, x)
 }
@@ -201,6 +189,26 @@ pub(in crate::kql) open spec fn texts_there(q: Asked, t: Tabled, x: Expand) -> b
         0 <= k < x.lists@.len() && x.lists@[k].1 == Some(Type::Str) ==> always_there(
             typed_element(on_row(q, t, row), Type::Str, el),
         )
+}
+
+/// Lists that are columns by their names, no two of one, have each a name of its own.
+pub(in crate::kql) proof fn lemma_lists_once(
+    columns: Seq<(Text, Type)>,
+    there: Seq<(Text, Type)>,
+    x: Expand,
+)
+    requires
+        some_lists(columns, x, x.lists@.len()),
+    ensures
+        names_once(there, x),
+{
+    reveal(names_once);
+    assert forall|k: int| 0 <= k < x.lists@.len() implies !is_unnamed(
+        there,
+        (#[trigger] x.lists@[k]).0,
+    ) && own_name(there, x.lists@[k].0) == Some(name_of(x.lists@[k].0)) by {
+        assert(is_list(columns, x.lists@[k]));
+    }
 }
 
 // ------------------------------------------------------------------ what the lowering makes
@@ -240,6 +248,24 @@ pub(in crate::kql) open spec fn spread_columns(
             name_of(x.lists@[k - 1].0),
             asked_as(x.lists@[k - 1].1),
         )
+    }
+}
+
+/// They are the same whatever else the expand says.
+pub(in crate::kql) proof fn lemma_spread_columns_alone(
+    columns: Seq<(Text, Type)>,
+    x: Expand,
+    y: Expand,
+    k: nat,
+)
+    requires
+        x.lists == y.lists,
+    ensures
+        spread_columns(columns, x, k) == spread_columns(columns, y, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_spread_columns_alone(columns, x, y, (k - 1) as nat);
     }
 }
 
@@ -538,7 +564,6 @@ proof fn lemma_as_many(x: Expand, t: Tuple)
     requires
         x.lists@.len() > 0,
         !x.as_arrays,
-        !disagree(x, t.row),
     ensures
         longest_meant(meant_lists(x, t.row), None) == count_all(t, opening(x)),
 {
@@ -559,37 +584,21 @@ proof fn lemma_as_many(x: Expand, t: Tuple)
             let d = choose|d: int| 0 <= d < a.len() && (#[trigger] a[d]).len() == m;
             assert(b[d].len() <= n);
         }
-    } else if node::all_missing(t, o) {
-        lemma_one_list(x, t, 0);
-        assert(cell(t, o.columns[0].0) is Missing);
-        assert(a[0].len() == 1);
+    } else if node::some_missing(t, o) {
+        let c = choose|c: int|
+            0 <= c < o.columns.len() && (#[trigger] cell(t, o.columns[c].0)) is Missing;
+        lemma_one_list(x, t, c);
+        assert(a[c].len() == 1);
         if m > 1 {
             let d = choose|d: int| 0 <= d < a.len() && (#[trigger] a[d]).len() == m;
             assert(b[d].len() == 0);
         }
     } else {
-        let c = choose|c: int|
-            0 <= c < o.columns.len() && !((#[trigger] cell(t, o.columns[c].0)) is Missing);
-        lemma_one_list(x, t, c);
-        assert(!(held(x, t.row, c) is Missing));
-        assert forall|k: int| 0 <= k < x.lists@.len() implies #[trigger] held(
-            x,
-            t.row,
-            k,
-        ) is Missing || elements(held(x, t.row, k), false).len() == 0 by {
-            lemma_one_list(x, t, k);
-            assert(b[k].len() == 0);
-            assert(a[k] == elements(held(x, t.row, k), false));
-        }
-        assert forall|k: int| 0 <= k < x.lists@.len() implies !(#[trigger] held(
-            x,
-            t.row,
-            k,
-        ) is Missing) by {}
         if m > 0 {
             let d = choose|d: int| 0 <= d < a.len() && (#[trigger] a[d]).len() == m;
-            assert(!(held(x, t.row, d) is Missing));
+            lemma_one_list(x, t, d);
             assert(b[d].len() == 0);
+            assert(cell(t, o.columns[d].0) is Missing);
         }
     }
 }
@@ -601,7 +610,6 @@ proof fn lemma_as_many_of(q: Asked, x: Expand, t: Tuple)
         x.lists@.len() > 0,
         !x.as_arrays,
         x.limit is Some ==> keeps_so_many(x.limit),
-        !disagree(x, t.row),
     ensures
         longest_meant(meant_lists(x, t.row), count_of(q, x.limit)) == count(t, opening(x)),
 {
@@ -648,7 +656,7 @@ proof fn lemma_held_comes(q: Asked, t: Tabled, row: Record, e: Expr)
 }
 
 /// The columns are those of the meaning.
-proof fn lemma_columns(t: Tabled, x: Expand, k: nat)
+pub(in crate::kql) proof fn lemma_columns(t: Tabled, x: Expand, k: nat)
     requires
         k <= x.lists@.len(),
         are_lists(t.columns, x),
@@ -967,7 +975,6 @@ proof fn lemma_one_row(
         are_lists(t.columns, x),
         names_well(t, x),
         texts_there(q, t, x),
-        !disagree(x, tuple.row),
         no_list_of_one(x, tuple.row),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, tuple.row),
@@ -1129,6 +1136,10 @@ pub(in crate::kql) proof fn lemma_same_expand(
         }),
 {
     lemma_same_listed(was, before, x, x.lists@.len());
+    let named = as_named(before.columns, x, true);
+    lemma_same_listed(was, before, named, named.lists@.len());
+    assert(placed(was, x, true) == placed(before, x, true));
+    lemma_same_listed(was, before, placed(before, x, true), x.lists@.len());
 }
 
 // ------------------------------------------------------------------ all rows
@@ -1204,7 +1215,7 @@ proof fn lemma_made_rows(
         let a = node::before(rows, o, i);
         let (f, h) = (|j: int| fates(a + j), from(g, a));
         assert(fits_row(q, t, before[i]));
-        assert(!disagree(x, before[i]) && no_list_of_one(x, before[i]));
+        assert(no_list_of_one(x, before[i]));
         assert forall|j: int| 0 <= j < count(rows[i], o) implies #[trigger] h(j) == cast_row(
             x,
             row_at(rows[i], o, j).row,
@@ -1804,6 +1815,7 @@ pub(in crate::kql) proof fn lemma_expands(
 )
     requires
         expand_of(s) is Some,
+        placed(t, expand_of(s)->0, s.is is Expand) == expand_of(s)->0,
         list_values(q, t, s, row, vs),
         expansion(q, t, expand_of(s)->0, row, vs, cs, g),
     ensures
@@ -1840,6 +1852,7 @@ proof fn lemma_lists_come(q: Asked, t: Tabled, s: Stage, x: Expand, row: Record)
 proof fn lemma_is(q: Asked, t: Tabled, s: Stage, x: Expand)
     requires
         s.is matches Does::Expand(of) && of == x,
+        placed(t, x, true) == x,
         covers_expand(q, t, x),
     ensures
         well_listed(t, x),
@@ -1871,6 +1884,7 @@ proof fn lemma_held_meant(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
+        placed(t, x, true) == x,
         covers_expand(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         gives(r, named, q, held_table(q, t, x)),
@@ -1934,8 +1948,8 @@ proof fn lemma_with_number(q: Asked, t: Tabled, x: Expand, h: String)
     lemma_same_lists(t.columns, x, y, x.lists@.len());
     assert forall|rows: Seq<Record>, i: int|
         (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
-            < rows.len() implies !disagree(y, #[trigger] rows[i]) && no_list_of_one(y, rows[i]) by {
-        assert(!disagree(x, rows[i]) && no_list_of_one(x, rows[i]));
+            < rows.len() implies no_list_of_one(y, #[trigger] rows[i]) by {
+        assert(no_list_of_one(x, rows[i]));
         lemma_same_held(x, y, rows[i]);
     }
     assert(texts_there(q, t, y)) by {
@@ -2001,7 +2015,6 @@ proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
     requires
         x.lists == y.lists,
     ensures
-        disagree(x, row) == disagree(y, row),
         no_list_of_one(x, row) == no_list_of_one(y, row),
 {
     assert(forall|k: int|
@@ -2014,6 +2027,7 @@ proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
 pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expand, s: Stage)
     requires
         s.is matches Does::Expand(of) && of == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
         are_lists(known(from.columns@), x),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_spread(
             from,
@@ -2035,6 +2049,7 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
         t,
         after_stage(q, t, s),
     ) by {
+        assert(placed(t, x, true) == x);
         let u = expanded(q, t, s);
         if super::computed::covers_computed(q, t, x) {
             super::computed_plan::lemma_not_columns(t.columns, x);
