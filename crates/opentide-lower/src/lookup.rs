@@ -40,7 +40,7 @@ use crate::placed::put;
 use crate::session::Session;
 use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
-use crate::tested::{asking, lemma_made_so_tells, passes};
+use crate::tested::{asking, lemma_made_so_tells, made_so, passes};
 #[cfg(verus_keep_ghost)]
 use crate::told::lookup::{
     counts, counts_rows, lemma_count_aggregate, lemma_group_of_all, lemma_one_set,
@@ -77,7 +77,7 @@ pub open spec fn many(w: World, table: Text, of: spec_fn(Record) -> bool) -> nat
 }
 
 /// A number of rows is above 0 exactly when it is not 0.
-proof fn lemma_above_zero(w: World, how: How, n: nat)
+pub(crate) proof fn lemma_above_zero(w: World, how: How, n: nat)
     requires
         !how.all,
         how.every is None,
@@ -312,6 +312,7 @@ pub fn zero() -> Term {
         is_zero(zero),
     ensures
         forall|w: World, here: Scope, n: nat| #[trigger] worth(w, count, here, Value::Int(n as int)) ==> true_when(w, r, here, n > 0),
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> made_so(p, count, Op::Gt, seq![zero], crate::told::passing::usual_how()),
 )]
 pub fn above_zero(s: &Session<'_>, count: Term, zero: Term, at: ByteSpan) -> Predicate {
     proof_decl! { let ghost (counted, nothing) = (count, zero); }
