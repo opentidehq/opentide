@@ -16131,6 +16131,67 @@
   }
  },
  {
+  "name": "matchAsArray on a key with more rows than nrows asks what the array holds",
+  "query": "matchAsArray(\"hosts.csv\", field=hostname, include=department, nrows=2, asArray=\"h[]\") | table([n, \"h[0].department\", \"h[1].department\"])",
+  "covers": [
+   "function::matchAsArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-matchasarray.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "hostname": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "h[0].department": "late",
+    "h[1].department": "late"
+   },
+   {
+    "n": "2",
+    "h[0].department": "IT"
+   }
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "hostname": "a",
+      "department": "first"
+     },
+     {
+      "hostname": "a",
+      "department": "second"
+     },
+     {
+      "hostname": "a",
+      "department": "third"
+     },
+     {
+      "hostname": "b",
+      "department": "IT"
+     }
+    ]
+   },
+   "boxes": {
+    "match row": {
+     "else": "late"
+    }
+   }
+  }
+ },
+ {
   "name": "matchAsArray that lets every event through",
   "query": "matchAsArray(\"hosts.csv\", field=hostname, include=department, nrows=1, asArray=\"h[]\", strict=false, ignoreCase=true) | table([n, \"h[0].department\"])",
   "covers": [

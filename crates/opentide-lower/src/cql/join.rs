@@ -34,7 +34,7 @@ const KEYS: u32 = 20_000;
 const MOST_KEYS: u32 = 1_000_000;
 
 /// The column of the number of a table's rows that an event's key has.
-const MATCHED: &str = "$matches";
+pub(super) const MATCHED: &str = "$matches";
 
 /// The rows of a table one event can match with `nrows=max`.
 const MATCHES: u32 = 500;
@@ -797,7 +797,7 @@ impl Lowerer<'_> {
     }
 
     /// The number of the rows found, on each of them.
-    fn count_matched(&self, found: &mut Flow, at: ByteSpan) {
+    pub(super) fn count_matched(&self, found: &mut Flow, at: ByteSpan) {
         let rows_of_key = self.at(Aggregate::new(MATCHED, Agg::Rows), at);
         self.node(found, at, |plan| {
             plan.window(Keys::None, Order::default(), Frame::All, vec![rows_of_key])
@@ -849,28 +849,8 @@ impl Lowerer<'_> {
         for (i, column) in include.iter().enumerate() {
             let column = column.clone();
             let row = format!("$m{i}");
-            // The row it takes depends on the call, the column and the
-            // event's keys, and on nothing else that the event holds.
-            let text = self
-                .query
-                .get(call.at.start..call.at.end)
-                .unwrap_or_default();
-            let text = self.at(Term::text(text), at);
-            let named = self.at(Term::text(&column), at);
-            let mut args = vec![Argument::Of(text), Argument::Of(named)];
-            for field in fields {
-                args.push(Argument::Of(self.read(field, &flow.cols, at).0));
-            }
-            let mut of = Boxed::new("match row", Why::Unsupported, args);
-            of.reads = Some(Depends::Args);
-            // Where several rows are taken, the events they make hold the same
-            // keys and each gets its own row, so the answers may differ.
-            of.same_answer = (most == 1).then_some(Repeats::Always);
-            of.on_failure = Some(OnFailure::Missing);
-            let asked = self.at(Term::boxed(of), call.at);
-            let count = self.at(Term::field(MATCHED, None), at);
-            let limit = self.whole(i64::from(most), at);
-            let more = self.holds(count, Op::Gt, limit, at);
+            let asked = self.asked_row(call, flow, &column, fields, most == 1, at);
+            let more = self.more_rows(most, at);
             let value = self.at(Term::field(&row, None), at);
             let there = self.at(Predicate::present(value), at);
             let value = self.at(Term::field(&row, None), at);
@@ -880,5 +860,43 @@ impl Lowerer<'_> {
             held.push(row);
         }
         self.node(flow, at, |plan| plan.map(set).without(held));
+    }
+
+    /// Whether the event's key has more rows than `most`.
+    pub(super) fn more_rows(&self, most: u32, at: ByteSpan) -> Predicate {
+        let count = self.at(Term::field(MATCHED, None), at);
+        let limit = self.whole(i64::from(most), at);
+        self.holds(count, Op::Gt, limit, at)
+    }
+
+    /// What LogScale answers for one name a match adds, where the key has more
+    /// rows than are taken. The answer depends on the call, the name and the
+    /// event's keys, and on nothing else that the event holds.
+    pub(super) fn asked_row(
+        &mut self,
+        call: &Call,
+        flow: &Flow,
+        name: &str,
+        fields: &[String],
+        same: bool,
+        at: ByteSpan,
+    ) -> Term {
+        let text = self
+            .query
+            .get(call.at.start..call.at.end)
+            .unwrap_or_default();
+        let text = self.at(Term::text(text), at);
+        let named = self.at(Term::text(name), at);
+        let mut args = vec![Argument::Of(text), Argument::Of(named)];
+        for field in fields {
+            args.push(Argument::Of(self.read(field, &flow.cols, at).0));
+        }
+        let mut of = Boxed::new("match row", Why::Unsupported, args);
+        of.reads = Some(Depends::Args);
+        // Where several rows are taken, the events they make hold the same
+        // keys and each gets its own row, so the answers may differ.
+        of.same_answer = same.then_some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        self.at(Term::boxed(of), call.at)
     }
 }
