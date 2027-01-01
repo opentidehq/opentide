@@ -21,6 +21,7 @@ use super::matched_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
+use super::once::{bound, held_one};
 use super::value::{Ty, Val, address, network, number};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -238,7 +239,14 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     fn direct(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         if !network(says) && instant(says).is_none() {
-            self.either(of, query, says, phrase)
+            // The value is written once where it is large: a match writes it four times.
+            let (of, kept) = held_one(of);
+            let r = self.either(&of, query, says, phrase);
+            if kept.is_empty() {
+                r
+            } else {
+                Predicate::truth(bound(Term::bool(r), kept))
+            }
         } else {
             boxed_match(of, query, phrase)
         }

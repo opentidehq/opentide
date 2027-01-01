@@ -368,9 +368,12 @@ pub(super) proof fn lemma_union_typed(cols: meaning::Columns, of: Expr, c: Call)
         of.says == Says::Call(c),
         c.name@ == "mv_union"@,
         c.args@.len() == 2,
-        meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(cols, c.args@[1]) is Null,
     ensures
-        meaning::type_of(cols, of) == meaning::type_of(cols, c.args@[0]),
+        meaning::type_of(cols, of) == if meaning::type_of(cols, c.args@[0]) is Null {
+            meaning::type_of(cols, c.args@[1])
+        } else {
+            meaning::type_of(cols, c.args@[0])
+        },
 {
     function_names!();
     let types = meaning::types_to(cols, of, 2);
@@ -599,7 +602,11 @@ pub(super) proof fn lemma_mv_union(l: Lower<'_>, args: Seq<Expr>, stands: Stands
         gives_each(l, t.given, args, stands),
         t.given.len() > 0,
         united(t),
-        r.ty == t.given[0].ty,
+        r.ty == if t.given[0].ty is Null && t.given.len() > 1 {
+            t.given[1].ty
+        } else {
+            t.given[0].ty
+        },
         !r.one,
         plainly(t.body.formal()) ==> plainly(r.term.formal()),
         const_of(t.body) is None && column_in(t.body) is None ==> const_of(r.term) is None
@@ -630,6 +637,11 @@ pub(super) proof fn lemma_mv_union(l: Lower<'_>, args: Seq<Expr>, stands: Stands
                 assert(c.args@[0] == args[0]);
             }
             assert(!written_only(args[0]));
+            assert(gives_expr(l, t.given[1], args[1], stands));
+            assert(typed(cols, args[1])) by {
+                assert(c.args@[1] == args[1]);
+            }
+            assert(!written_only(args[1]));
             lemma_union_typed(cols, e, c);
             lemma_union_single(cols, e, c);
             assert(shaped(cols, r, e));

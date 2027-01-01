@@ -141,7 +141,6 @@
 //! - `AND` and `OR` beside a boolean column that holds a list: the engine gives null for
 //!   the whole (measured: `b OR n == 1` is null for `b` = [true, false] and `n` = 1), and
 //!   here the list alone is null, so the other side can still decide (#5961).
-//! - `MV_UNION(null, x)` takes the type of `x`, and here that of the null (#5961).
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.
