@@ -42,11 +42,11 @@ use super::value::doubled;
 use super::value::{Ty, grok, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Constant, Plan, Term, Why};
+use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 use crate::profile::Lowers;
-use crate::words::{BoxRows, Case, Dialect};
+use crate::words::{BoxRows, Case, Dialect, Span, Truth};
 
 /// Where a part of a command stands: it chooses no row.
 #[verus_verify]
@@ -204,44 +204,57 @@ impl Lower<'_> {
             return self.grok_boxed(plan, at, command);
         };
         let of = self.value(&command.of, Stands::default());
-        let mut set = Vec::new();
-        for group in read.groups {
-            let found = Term::call("capture", vec![of.term.again()])
+        let found = |inner: &str| {
+            Term::call("capture", vec![of.term.again()])
                 .with("pattern", read.pattern.as_str())
                 .with("dialect", Dialect::Oniguruma)
                 .with("case", Case::Exact)
-                .with("group", group.inner.as_str())
-                .with("lists", "each");
-            let as_number = |found: Term, each: Term| {
-                let each = Term::call("list_map", vec![found])
-                    .with("as", "v")
-                    .with("do", each);
-                if of.one {
-                    Term::call("get", vec![each, Term::constant(Constant::Int(0))])
-                } else {
-                    each
-                }
-            };
+                .with("group", inner)
+                .with("lists", "each")
+        };
+        let mut set = Vec::new();
+        for group in &read.groups {
+            let text = found(&group.inner);
             let (term, ty) = match group.to {
-                None => (found, Ty::Text),
-                Some("int") => {
-                    let number = Term::call("cast", vec![Term::element("v")])
-                        .with("to", "int")
-                        .with("fraction", "missing");
-                    let each = Term::choose(vec![(in_32_bits(&number), number)], None);
-                    (as_number(found, each), Ty::Int)
-                }
-                // Of 32 bits, which a module has no number for.
-                Some(_) => {
-                    let each =
-                        Term::boxed(pure("to a number of 32 bits", vec![Term::element("v")]));
-                    (as_number(found, each), Ty::Double)
+                None => (text, Ty::Text),
+                Some(to) => {
+                    let (number, _) = number_of(to);
+                    let each = Term::call("list_map", vec![text])
+                        .with("as", "v")
+                        .with("do", number);
+                    let term = if of.one {
+                        Term::call("get", vec![each, Term::constant(Constant::Int(0))])
+                    } else {
+                        each
+                    };
+                    (term, if to == "int" { Ty::Int } else { Ty::Double })
                 }
             };
             let term = if of.one { term } else { stats_list(term, ty) };
+            // A text that is no number of its group's type leaves the row without any
+            // column of the pattern. A column of one text says so of its own already.
+            let fails: Vec<_> = read
+                .groups
+                .iter()
+                .filter(|other| !(of.one && other.inner == group.inner))
+                .filter_map(|other| {
+                    let (_, fits) = number_of(other.to?);
+                    Some(Predicate::some(
+                        found(&other.inner),
+                        "v",
+                        Predicate::not(fits),
+                    ))
+                })
+                .collect();
+            let term = if fails.is_empty() {
+                term
+            } else {
+                let none = Term::constant(Constant::Missing);
+                Term::choose(vec![(Predicate::some_of(fails), none)], Some(term))
+            };
+            set.push((stored(&group.column), term));
             let column = Column::made(&group.column, ty, of.one);
             self.env.columns.insert(group.column.clone(), column);
-            set.push((stored(&group.column), term));
         }
         plan.map(set)
     }
@@ -607,6 +620,34 @@ impl Lower<'_> {
             }
         }
         r
+    }
+}
+
+/// The number that `GROK` makes of a text `v` for a type of its own, and whether it
+/// makes one.
+// unproved(pending #5242)
+#[verus_verify(external)]
+fn number_of(to: &str) -> (Term, Predicate) {
+    let cast = |to: &str| Term::call("cast", vec![Term::element("v")]).with("to", to);
+    if to == "int" {
+        let number = cast("int").with("fraction", "missing");
+        // `Integer.parseInt`: `5.0` and `1e3` are none.
+        let digits = Predicate::test(
+            Term::element("v"),
+            Op::Regex(Case::Exact.into(), Dialect::Oniguruma, "", Span::Whole),
+            vec![Term::text("[+-]?[0-9]+")],
+            Truth::False,
+        );
+        let fits = Predicate::all(vec![digits, in_32_bits(&number)]);
+        (Term::choose(vec![(fits.again(), number)], None), fits)
+    } else {
+        // Of 32 bits, which a module has no number for. What is a number at all, it can say.
+        let number = Term::boxed(pure("to a number of 32 bits", vec![Term::element("v")]));
+        let fits = Predicate::some_of(vec![
+            Predicate::present(cast("real")),
+            Predicate::present(number.again()),
+        ]);
+        (number, fits)
     }
 }
 

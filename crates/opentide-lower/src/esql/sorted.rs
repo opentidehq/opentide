@@ -266,7 +266,8 @@ fn reads_order(steps: &[Step]) -> Option<bool> {
         proof! { assert(steps@.skip(i as int).skip(1) =~= steps@.skip(i + 1)); }
         match &steps[i].does {
             Does::Limit(..) | Does::Expand(_) | Does::Fork(_) => return Some(true),
-            Does::Sort(_) | Does::Stats(_) | Does::Join(_) => return Some(false),
+            Does::Sort(_) | Does::Join(_) => return Some(false),
+            Does::Stats(of) if !of.is_inline => return Some(false),
             _ => {}
         }
         i += 1;
@@ -332,7 +333,7 @@ pub(super) fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Optio
             Does::Sort(_) => {
                 return Some("Another SORT follows before anything reads the order.");
             }
-            Does::Stats(_) => return Some("An aggregation reads no order."),
+            Does::Stats(of) if !of.is_inline => return Some("An aggregation reads no order."),
             Does::Join(_) => {
                 return Some("Nobody says that the next command keeps the order.");
             }
@@ -402,7 +403,9 @@ pub(super) fn most_behind(steps: &[Step], most: Option<u32>) -> Option<u32> {
                 }
             }
             Does::Row(_) => pipe.most = Some(1),
-            Does::Stats(of) => pipe.most = if of.by.is_empty() { Some(1) } else { None },
+            Does::Stats(of) if !of.is_inline => {
+                pipe.most = if of.by.is_empty() { Some(1) } else { None };
+            }
             Does::Expand(_) | Does::Join(_) | Does::Fork(_) | Does::From(_) => pipe.most = None,
             _ => {}
         }
