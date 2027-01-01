@@ -46,7 +46,7 @@ pub(super) fn has_dollar<'a>(mut names: impl Iterator<Item = &'a String>) -> boo
 }
 
 /// The pipeline of a `{ ... }` argument.
-fn subquery(arg: &Arg) -> Option<&Pipeline> {
+pub(in crate::cql) fn subquery(arg: &Arg) -> Option<&Pipeline> {
     match arg.expr().map(|e| &e.is) {
         Some(Kind::Subquery(sub)) => sub.as_ref(),
         _ => None,
@@ -124,6 +124,9 @@ impl Lowerer<'_> {
         ) else {
             return false;
         };
+        if after && !self.asked_again(call, &keys) {
+            return false;
+        }
         let mut aggregate = Call::bare(name, at);
         aggregate.args.push(("fields".to_owned(), fields.clone()));
         let mut folds = Folds::default();

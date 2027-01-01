@@ -17,8 +17,9 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 use super::super::super::DEPTH;
 use super::latest::events_by_time;
-use super::lists::{COLLECTED_MOST, each_once_named};
-use super::self_filtered::CLAUSES;
+#[cfg(verus_keep_ghost)]
+use super::lists::COLLECTED_MOST;
+use super::lists::each_once_named;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::cql::steps::written::{each_once, given, names_written, switched, text_written};
@@ -99,6 +100,7 @@ use super::super::super::stages::read::joins::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::{Event, Events};
+#[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
 use super::self_filtered::{clauses_read, lemma_inner, stages_of};
@@ -512,8 +514,8 @@ proof fn lemma_collects_flows(
                 as_function(rows_asked(g), keeping(kept, true)),
             ),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
-            aggregates::group_by(q, before, fields, as_function(q, keeping(kept, true)), most as nat, after)
-                && as_many(before, fields, most as nat, after.len())
+            aggregates::group_by(q, before, fields, as_function(q, keeping(kept, true)), _most as nat, after)
+                && as_many(before, fields, _most as nat, after.len())
                 ==> #[trigger] (reading.gives)(q, before, after),
     ensures
         flows(dropped, names_p, t, behind(may, alone(reading))),
@@ -1134,7 +1136,7 @@ impl Lowerer<'_> {
         let Some(post) = switched(call, "postfilter", false) else {
             return false;
         };
-        let (limit, most) = match given(call, "limit") {
+        let (limit, _most) = match given(call, "limit") {
             None => (Limit::by(From::Default, KEYS), KEYS),
             Some(arg) => {
                 let Some(text) = text_written(arg) else {
@@ -1155,21 +1157,21 @@ impl Lowerer<'_> {
                 most.formal(),
                 From::Default,
             ));
-            assert(number_given(args, "limit"@, self_join_keys(), 1, Some(1000000)) == Some(most as nat)) by {
+            assert(number_given(args, "limit"@, self_join_keys(), 1, Some(1000000)) == Some(_most as nat)) by {
                 if let Some(arg) = argument(args, "limit"@) {
-                    assert(number_in(args, "limit"@, aggregates::group_limit_default(), 1, Some(1000000), Some(1000000)) == Some(most as nat));
+                    assert(number_in(args, "limit"@, aggregates::group_limit_default(), 1, Some(1000000), Some(1000000)) == Some(_most as nat));
                 }
             }
         }
         let Some(written) = given(call, "where") else {
             return false;
         };
-        let Some(clauses) = self.read_clauses(written, &flow.cols, at) else {
+        let Some(clauses) = self.read_clauses(written, &flow.cols) else {
             return false;
         };
         let behind_cols = keyed_columns(&fields, &kept);
         let again = if post {
-            let Some(again) = self.read_clauses(written, &behind_cols, at) else {
+            let Some(again) = self.read_clauses(written, &behind_cols) else {
                 return false;
             };
             Some(again)
@@ -1223,11 +1225,11 @@ impl Lowerer<'_> {
         self.by_clauses(&fields, &clauses, prefilter, None, flow, at);
         proof_decl! {
             let ghost by_key = keys_filtered(stages_of(query, cols, says), names, prefilter, false);
-            let ghost collated = then(by_key, key_rows(names, most as nat, named, collect));
+            let ghost collated = then(by_key, key_rows(names, _most as nat, named, collect));
             let ghost may = flow.may();
         }
 
-        proof_with! { Ghost(most), Ghost(was), Ghost(by_key) }
+        proof_with! { Ghost(_most), Ghost(was), Ghost(by_key) }
         self.keyed_rows(&fields, &kept, &scratch, collect, limit, flow, at);
 
         if let Some(again) = again {
@@ -1236,7 +1238,7 @@ impl Lowerer<'_> {
                     #[trigger] clauses_read(had, query, columns_behind(names, named), depth, *written, again@, says, pipelines);
             }
             proof_with! { Ghost(had), Ghost(says_again), Ghost(behind(was, collated)) }
-            self.filtered_again(&again, flow, at);
+            self.filtered_again(&again, flow);
             proof! {
                 let cols1 = columns_behind(names, named);
                 let stages = stages_of(query, cols1, says_again);
@@ -1253,14 +1255,14 @@ impl Lowerer<'_> {
                     lemma_inner(query, cols1, pipelines[i], depth, says_again[i]);
                 }
                 let stage = self_joined(stages_of(query, cols, says), stages, names, prefilter, true,
-                    most as nat, named, collect);
+                    _most as nat, named, collect);
                 lemma_behind_both(was, collated, piped(stages));
                 assert(stage == then(collated, piped(stages)));
                 lemma_flows_more(flow.plan.formal(), self.plans(), flow.shape(query),
                     behind(behind(was, collated), piped(stages)), behind(was, stage));
                 flow.said@ = behind(was, stage);
                 lemma_behind_closed(was, stage);
-                lemma_says_joined(query, cols, *call, depth, names, named, most as nat, prefilter, true,
+                lemma_says_joined(query, cols, *call, depth, names, named, _most as nat, prefilter, true,
                     pipelines, stages_of(query, cols, says), stages, stage, cols1);
                 assert(flow.may() == behind(was, stage));
             }
@@ -1268,9 +1270,9 @@ impl Lowerer<'_> {
             proof! {
                 let cols1 = columns_behind(names, named);
                 let stages = stages_of(query, cols, says);
-                let stage = self_joined(stages, Seq::empty(), names, prefilter, false, most as nat, named, collect);
+                let stage = self_joined(stages, Seq::empty(), names, prefilter, false, _most as nat, named, collect);
                 assert(stage == collated);
-                lemma_says_joined(query, cols, *call, depth, names, named, most as nat, prefilter, false,
+                lemma_says_joined(query, cols, *call, depth, names, named, _most as nat, prefilter, false,
                     pipelines, stages, Seq::empty(), stage, cols1);
                 assert(flow.may() == behind(was, stage));
             }
@@ -1610,7 +1612,6 @@ impl Lowerer<'_> {
         &mut self,
         clauses: &[Vec<(Predicate, ByteSpan)>],
         flow: &mut Flow,
-        at: ByteSpan,
     ) {
         proof_decl! {
             let ghost (query, plans, cols) = (self.query@, self.plans(), flow.cols.layout());
@@ -1728,5 +1729,27 @@ impl Lowerer<'_> {
             flow.said@ = behind(base, piped(all));
             lemma_behind_closed(base, piped(all));
         }
+    }
+}
+
+impl Lowerer<'_> {
+    /// Whether the clauses of `postfilter` are filters of the rows of the keys too, for a
+    /// call that `self_join_step` does not take. One that is not leaves the call to the
+    /// vendor: its filter is never left out.
+    pub(in crate::cql) fn asked_again(&mut self, call: &Call, keys: &[String]) -> bool {
+        let Some(kept) = self
+            .listed(call, "collect")
+            .or_else(|| self.listed(call, "select"))
+        else {
+            return false;
+        };
+        let mut cols = grouped_columns();
+        for name in keys.iter().chain(&kept) {
+            cols.set(name, false);
+        }
+        call.all("where")
+            .iter()
+            .filter_map(crate::cql::join::subquery)
+            .all(|clause| self.filters(clause, &cols).is_some())
     }
 }

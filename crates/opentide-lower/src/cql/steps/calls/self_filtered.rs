@@ -283,7 +283,7 @@ impl Lowerer<'_> {
         let Some(written) = given(call, "where") else {
             return false;
         };
-        let read = self.read_clauses(written, &flow.cols, at);
+        let read = self.read_clauses(written, &flow.cols);
         let Some(clauses) = read else {
             return false;
         };
@@ -328,7 +328,6 @@ impl Lowerer<'_> {
         &mut self,
         written: &Arg,
         cols: &Columns,
-        at: ByteSpan,
     ) -> Option<Vec<Vec<(Predicate, ByteSpan)>>> {
         proof_decl! {
             let ghost (query, depth, had) = (self.query@, self.depth as nat, self.plans());
