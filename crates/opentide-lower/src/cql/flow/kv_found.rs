@@ -3,9 +3,9 @@
 //! [`super::super::stages::parsed::kv_read`] reads and that has no `<` or `>`, the first
 //! outcome of the whole tree holds the value of the key's last pair, and there is none where the key has no pair.
 //!
-//! The tree is this file's and its neighbours'. That `opentide_semantics::perl::read_perl`
-//! reads the text that the lowering builds (`strings.rs`, `kv_value`) into a tree with
-//! these outcomes is not proved, so neither is `kvParse()`.
+//! The tree is this file's and its neighbours'. [`super::kv_text::lemma_reads`] says that
+//! `opentide_semantics::perl::read_perl` reads the text of `kvParse()`'s expression into a
+//! tree with these outcomes. The rest of `kvParse()` is not proved.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
