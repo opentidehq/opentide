@@ -83,13 +83,15 @@ pub mod arranged;
 #[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
-pub mod deduped;
-#[cfg(verus_keep_ghost)]
 pub mod besides;
+#[cfg(verus_keep_ghost)]
+pub mod deduped;
 #[cfg(verus_keep_ghost)]
 pub mod doubles;
 #[cfg(verus_keep_ghost)]
 pub mod either;
+#[cfg(verus_keep_ghost)]
+pub mod ends;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
@@ -97,8 +99,6 @@ pub mod expanded;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 pub mod filled;
-#[cfg(verus_keep_ghost)]
-pub mod ends;
 #[cfg(verus_keep_ghost)]
 pub mod firsts;
 #[cfg(verus_keep_ghost)]
