@@ -521,6 +521,8 @@ impl Kql<'_> {
             .map(|one| one.text.as_str())
             .filter(|name| !columns.iter().any(|(n, _)| n == name))
             .collect();
+        // The columns of the row that the pipeline has with their lists.
+        let mut whole = Vec::new();
         for name in mentioned {
             let ty = table.find(name).unwrap_or(Type::Unknown);
             let param = format!("row::{name}");
@@ -534,6 +536,7 @@ impl Kql<'_> {
             };
             if held {
                 read.push(param.clone());
+                whole.push(name);
             }
             params.push((param, term));
             columns.push((name.to_owned(), ty));
@@ -545,6 +548,9 @@ impl Kql<'_> {
         // The lists whose elements the pipeline makes rows of again.
         let mut kept = Vec::new();
         let mut rows = one;
+        for name in whole {
+            rows.copies.says(name, true);
+        }
         for (name, to) in &lists {
             let from = if of.later.contains(name) {
                 let hidden = free_hidden(&rows, &[], name);
@@ -608,7 +614,12 @@ impl Kql<'_> {
             })
             .collect();
         let mut columns = table.columns;
+        // The columns of the row stand as they stood, and those of the pipeline as it made them.
+        let mut copies = table.copies;
         for (name, ty) in made.columns {
+            copies.forget(&name);
+            let own = made.copies.source(&name) == name;
+            copies.says(&name, own && made.copies.has_list(&name));
             match columns.iter_mut().find(|(n, _)| *n == name) {
                 Some(column) => column.1 = ty,
                 None => columns.push((name, ty)),
@@ -618,6 +629,7 @@ impl Kql<'_> {
         // Each row has its elements where it stands, so the order of the rows is the outer one.
         Table {
             order: table.order,
+            copies,
             ..Table::new(plan, columns, table.open || made.open)
         }
     }
