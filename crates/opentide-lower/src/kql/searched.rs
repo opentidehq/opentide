@@ -72,7 +72,6 @@ use super::types::Type;
 use crate::called::in_simple_lower_case;
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_has_text, lemma_simple, lowered_comes, simple_lower};
-use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
@@ -1061,15 +1060,13 @@ fn tested_text(
 ) -> Term {
     let (term, ty) = tested;
     if ty.is_loose() && searched {
-        let row = if all_plain(values) {
-            // `has_cs` and its like read the JSON, the others each text in it.
-            if matches!(op, TextOp::Word(_, true)) {
-                "dynamic::search"
-            } else {
-                "dynamic::search::each"
-            }
-        } else {
-            "dynamic::search::other"
+        // `has_cs` and its like read the JSON, the others each text in it.
+        let json = matches!(op, TextOp::Word(_, true));
+        let row = match seen(values, json) {
+            Seen::Any if json => "dynamic::search",
+            Seen::Any => "dynamic::search::each",
+            Seen::Number => "dynamic::search::number",
+            Seen::Unsure => "dynamic::search::other",
         };
         made(profile, "conversion", row, vec![given(term)])
     } else {
@@ -1077,10 +1074,24 @@ fn tested_text(
     }
 }
 
-/// Whether every value is of texts that [`is_plain`].
+/// What of a dynamic value answers a search for some texts.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Seen {
+    /// The text that a module makes of it, whatever it holds.
+    Any,
+    /// The same, but of one that holds a number with a fraction.
+    Number,
+    /// Nobody knows.
+    Unsure,
+}
+
+/// What answers a search for all of the values, in the JSON as it is written or in
+/// each text of it.
 // unproved(pending #5243): a search of a loose value is said of nothing yet.
 #[verus_verify]
-fn all_plain(values: &[Term]) -> bool {
+fn seen(values: &[Term], json: bool) -> Seen {
+    let mut of = Seen::Any;
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1089,7 +1100,7 @@ fn all_plain(values: &[Term]) -> bool {
     ))]
     while i < values.len() {
         let Some(texts) = texts_of(&values[i]) else {
-            return false;
+            return Seen::Unsure;
         };
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1098,47 +1109,42 @@ fn all_plain(values: &[Term]) -> bool {
             decreases texts@.len() - n,
         ))]
         while n < texts.len() {
-            if !is_plain(texts[n]) {
-                return false;
+            match text_seen(texts[n], json) {
+                Seen::Any => {}
+                Seen::Number => of = Seen::Number,
+                Seen::Unsure => return Seen::Unsure,
             }
             n += 1;
         }
         i += 1;
     }
-    true
+    of
 }
 
-/// Whether a byte is a letter of ASCII.
-fn is_letter(byte: u8) -> bool {
-    byte.is_ascii_alphabetic()
-}
-
-/// Whether a text is one that JSON writes as it is and no number or word of
-/// JSON holds: then the text of any dynamic value answers a search for it.
+/// [`seen`] of one text. What the JSON of a list or a bag puts between its texts
+/// is in none of them, and Kusto finds `true` and `false` only whole.
 // unproved(library): it asks std whether a text is in another.
 // Trusted: claims nothing.
 #[verus_verify(external_body)]
-fn is_plain(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut letter = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if is_letter(b) {
-            letter = true;
-        } else if !(b == b'_' || b == b' ' || b == b'-' || b == b'.' || b == b'/' || b == b'@') {
-            return false;
-        }
-        i += 1;
-    }
-    bytes.len() > 1 && letter && !in_a_json_word(text)
-}
-
-/// Whether a text, in any letter case, is a part of a word of JSON.
-// unproved(library): it is std that says whether a text is in another.
-fn in_a_json_word(text: &str) -> bool {
+fn text_seen(text: &str, json: bool) -> Seen {
     let lower = text.to_ascii_lowercase();
-    "true".contains(&lower) || "false".contains(&lower) || "null".contains(&lower)
+    let part_of = |word: &str| lower != word && word.contains(&lower);
+    let plain = !text.starts_with(':')
+        && text
+            .bytes()
+            .all(|b| matches!(b, b' '..=b'~') && !b"\"\\{}[],".contains(&b));
+    let number = lower
+        .bytes()
+        .all(|b| matches!(b, b'0'..=b'9' | b'.' | b'e' | b'+' | b'-'))
+        && lower.matches('.').count() < 2;
+    if !plain || part_of("true") || part_of("false") || json && (number || "null".contains(&lower))
+    {
+        Seen::Unsure
+    } else if number {
+        Seen::Number
+    } else {
+        Seen::Any
+    }
 }
 
 /// The test, negated where the operator is, with the test of an empty value.
@@ -2900,7 +2906,7 @@ proof fn lemma_op_looks(plain: Text)
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lone_word, is_plain};
+    use super::{Seen, is_lone_word, text_seen};
 
     #[test]
     fn a_word_alone_is_ascii_and_has_no_star() {
@@ -2911,10 +2917,30 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_text_is_no_part_of_a_word_of_json() {
-        assert!(is_plain("powershell"));
-        for other in ["a", "tru", "NULL", "a\"b", "42"] {
-            assert!(!is_plain(other), "{other}");
+    fn a_text_is_searched_where_kusto_finds_it() {
+        for any in [
+            "powershell",
+            "10.1.2.3",
+            "T1059",
+            "d41d8cd9",
+            "http://a.b:80",
+            "true",
+            "FALSE",
+            "null",
+            "1e5x",
+        ] {
+            assert!(matches!(text_seen(any, false), Seen::Any), "{any}");
         }
+        for number in ["42", "-5", "0.5", "1e21", "."] {
+            assert!(matches!(text_seen(number, false), Seen::Number), "{number}");
+            assert!(matches!(text_seen(number, true), Seen::Unsure), "{number}");
+        }
+        for unsure in [
+            "tru", "ALSE", "a\"b", "a,b", "a\\b", "[z]", ":80", "é", "a\tb",
+        ] {
+            assert!(matches!(text_seen(unsure, false), Seen::Unsure), "{unsure}");
+        }
+        assert!(matches!(text_seen("nul", true), Seen::Unsure));
+        assert!(matches!(text_seen("10.1.2.3", true), Seen::Any));
     }
 }
