@@ -32,7 +32,8 @@ use super::super::super::narrowed::read;
 use super::super::super::projected::lemma_filled;
 use super::super::super::sourced::lemma_map_read;
 use super::super::super::staged::{
-    after_stage, all_fit, bare, bare_rows, fits_row, gives, gives_so, reads_table, runs,
+    after_stage, all_fit, bare_rows, fits_row, gives, gives_so, lemma_summary_beside, reads_table, runs,
+    stood,
 };
 use super::super::super::tabular::picked::{is_only, order_said, picked_values};
 use super::super::super::tree::Stage;
@@ -321,7 +322,7 @@ proof fn lemma_alone_node(
         gives(from.plan.formal(), after.s.named(), q, t),
         says_plan(r, p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
     ensures
         match table(w, p, at) {
             Err(stop) => (t.may)(Err(stop)),
@@ -508,7 +509,7 @@ proof fn lemma_alone_kept(
         gives(from.plan.formal(), after.s.named(), q, t),
         says_plan(walked.kept.plan.formal(), p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
     ensures
         match table(w, p, at) {
             Err(stop) => (t.may)(Err(stop)),
@@ -1107,7 +1108,7 @@ spec fn ends_at(
     of: means_as::Plan,
     there: Scope,
 ) -> bool {
-    &&& is_under(j, of, there)
+    &&& is_under(t, j, of, there)
     &&& match table(w, of, there) {
         Err(stop) => table(w, p, at) matches Err(e) && e == stop,
         Ok(rows) => rows.len() <= 1 && (rows.len() == 1 ==> fits_row(
@@ -1159,7 +1160,7 @@ proof fn lemma_alone_ended(
         known(walked.kept.columns@) == after_stage(q, t, s).columns,
         says_plan(to.plan.formal(), p),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
     ensures
         exists|of: means_as::Plan, there: Scope| #[trigger]
             ends_at(q, t, s, walked.kept.plan.formal(), w, p, at, of, there),
@@ -1206,7 +1207,7 @@ proof fn lemma_alone_unmapped(
         texts_of(columns).len() == 0,
         columns == after_stage(q, t, s).columns,
         says_plan(made, p),
-        bare(at),
+        stood(t, at),
     ensures
         exists|of: means_as::Plan, there: Scope| #[trigger]
             ends_at(q, t, s, from, w, p, at, of, there),
@@ -1216,7 +1217,7 @@ proof fn lemma_alone_unmapped(
     if let means_as::Plan::Group { input, aggs: of, .. } = p {
         let there = at.part(0);
         lemma_group_of_one(w, p, at);
-        assert(is_under(from, *input, there));
+        assert(is_under(t, from, *input, there));
         if let Ok(rows) = table(w, *input, there) {
             if rows.len() <= 1 && (rows.len() == 1 ==> is_whole(shown_as(q, t, s), rows[0].row)) {
                 let out = table(w, p, at)->Ok_0;
@@ -1259,7 +1260,7 @@ proof fn lemma_alone_through_map(
             ),
         columns == after_stage(q, t, s).columns,
         says_plan(j, p),
-        bare(at),
+        stood(t, at),
     ensures
         exists|of: means_as::Plan, there: Scope| #[trigger]
             ends_at(q, t, s, from, w, p, at, of, there),
@@ -1274,7 +1275,7 @@ proof fn lemma_alone_through_map(
         if let means_as::Plan::Group { input, aggs: of, .. } = g {
             let there = gat.part(0);
             lemma_group_of_one(w, g, gat);
-            assert(is_under(from, *input, there));
+            assert(is_under(t, from, *input, there));
             if let Ok(rows) = table(w, *input, there) {
                 if rows.len() <= 1 && (rows.len() == 1 ==> is_whole(
                     shown_as(q, t, s),
@@ -1297,11 +1298,12 @@ proof fn lemma_alone_through_map(
 
 /// A plan under another, at its place.
 pub(super) open spec fn is_under(
+    t: Tabled,
     j: opentide_semantics::json::Json,
     p: means_as::Plan,
     at: Scope,
 ) -> bool {
-    says_plan(j, p) && bare(at)
+    says_plan(j, p) && stood(t, at)
 }
 
 /// What is kept is at most one row, which fits.
@@ -1421,8 +1423,10 @@ pub(super) proof fn lemma_alone_plan(
     hide(after_stage);
     reveal(gives);
     let u = after_stage(q, t, s);
+    lemma_summary_beside(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && bare(
+        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && stood(
+            u,
             at,
         ) implies #[trigger] gives_so(q, u, w, p, at) by {
         lemma_alone_ended(walked, to, s, q, w, t, after.s.named(), p, at);

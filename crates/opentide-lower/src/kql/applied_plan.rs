@@ -1494,6 +1494,77 @@ proof fn check_the_names_of_a_plain_apply_read_nothing(s: Stage)
     }
 }
 
+/// The plain list of it is one that `mv-expand` covers.
+#[verifier::spinoff_prover]
+proof fn check_a_plain_list_expands(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+    requires
+        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && !x.copied && (
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing),
+    ensures
+        s.is matches Does::Apply(x, _, _) && covers_expand(q, t, x),
+{
+    reveal_with_fuel(found, 3);
+    if let Does::Apply(x, _, _) = s.is {
+        assert(found(t.columns, l) == Some(Type::Dyn));
+        assert(doubled(l) == l);
+        assert(is_list(t.columns, x.lists@[0]));
+        assert forall|rows: Seq<Record>, i: int|
+            (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
+                < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
+    }
+}
+
+/// A column set to the type that it has leaves the columns as they are.
+proof fn lemma_set_as_it_was(columns: Seq<(Text, Type)>, name: Text, ty: Type, i: int)
+    requires
+        0 <= i < columns.len(),
+        columns[i].0 == name,
+        forall|j: int|
+            0 <= j < columns.len() && (#[trigger] columns[j]).0 == name ==> columns[j].1 == ty,
+    ensures
+        set_column(columns, name, ty) == columns,
+{
+    assert(has_column(columns, name));
+    assert(set_column(columns, name, ty) =~= columns);
+}
+
+/// Its elements stand in the column of the list, so the columns stay.
+#[verifier::spinoff_prover]
+proof fn check_an_expansion_in_place(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+    requires
+        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && !x.copied && (
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing),
+    ensures
+        expanded(q, t, s).columns == t.columns,
+        expanded(q, t, s).stored == t.stored,
+        found(t.columns, b) == Some(Type::Bool),
+        fits_row(q, expanded(q, t, s), Seq::empty()),
+{
+    reveal_with_fuel(found, 3);
+    if let Does::Apply(x, _, _) = s.is {
+        let u = expanded(q, t, s);
+        assert(list_name(t, x.lists@[0].0) == Some(l));
+        assert(u.columns == t.columns) by {
+            assert(x.lists@.len() == 1 && x.index is None && x.lists@[0].1 is None);
+            reveal_with_fuel(listed_columns, 2);
+            assert(super::meaning::tables::expanded::names_once(t.columns, x)) by {
+                reveal(super::meaning::tables::expanded::names_once);
+            }
+            let y = super::meaning::tables::expanded::placed(t, x, false);
+            assert(y.lists == x.lists && y.index is None);
+            assert(listed_columns(t, y, 0) == t.columns);
+            assert(listed_columns(t, y, 1) == set_column(t.columns, l, Type::Dyn));
+            assert(u.columns == listed_columns(t, y, 1));
+            assert(t.columns[1].0 == l);
+            lemma_set_as_it_was(t.columns, l, Type::Dyn, 1);
+        }
+    }
+}
+
 /// `mv-apply l on (where b)` meets what the expansion in place asks, so that it says something:
 /// `l` a column of lists as it came, `b` a `bool` beside it, whatever rows the table
 /// may have. What `where` asks of rows is met by any row that fits, an empty one
@@ -1515,23 +1586,9 @@ proof fn check_a_plain_apply_is_covered_in_place(q: Asked, t: Tabled, s: Stage, 
         assert(found(t.columns, l) == Some(Type::Dyn));
         assert(doubled(l) == l);
         assert(is_list(t.columns, x.lists@[0]));
-        assert(covers_expand(q, t, x)) by {
-            assert forall|rows: Seq<Record>, i: int|
-                (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
-                    < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
-        }
-        let u = expanded(q, t, s);
-        assert(list_name(t, x.lists@[0].0) == Some(l));
-        assert(u.columns == t.columns) by {
-            reveal_with_fuel(listed_columns, 2);
-            assert(set_column(t.columns, l, Type::Dyn) =~= t.columns) by {
-                assert(t.columns[1].0 == l);
-            }
-        }
-        assert(fits_row(q, u, Seq::empty())) by {
-            reveal_with_fuel(found, 3);
-        }
-        check_a_where_is_covered(q, u, of, b);
+        check_a_plain_list_expands(q, t, s, b, l);
+        check_an_expansion_in_place(q, t, s, b, l);
+        check_a_where_is_covered(q, expanded(q, t, s), of, b);
     }
 }
 

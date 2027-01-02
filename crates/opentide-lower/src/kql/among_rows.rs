@@ -133,6 +133,7 @@ proof fn lemma_set_members(q: Asked, of: Expr, t: Tabular)
         reads_well(outside(q), t),
     ensures
         meaning::members(q, of) == column_members(piped(outside(q), t)),
+        piped(outside(q), t).beside is None,
 {
     let there = outside(q);
     let n = t.stages@.len();
@@ -333,9 +334,9 @@ proof fn lemma_in_rows_at(
         lemma_left_means(k, k1, row0, row1, left, l, q, w, at);
         let u = piped(outside(q), t);
         assert(bare(at));
+        lemma_set_members(q, of, t);
         lemma_rows_listed(mid, after, table, x, q, u, w, at);
         assert(q.rows == after.s.follows().says().rows);
-        lemma_set_members(q, of, t);
         if let Says::Among(op, _, _) = of.says {
             lemma_rows_said(q.rows, op@, l, x, r, q, w, at, meaning::value(q, left), u);
             assert(constant_in(l.0) == constant(q, left));
@@ -389,6 +390,7 @@ proof fn lemma_rows_listed(
         plans_said(after.s.named(), w),
         u.columns == known(table.columns@),
         u.stored == Map::<Text, Text>::empty(),
+        u.beside is None,
         u.columns.len() > 0,
         doubled(u.columns[0].0) == u.columns[0].0,
         q.names.contains(u.columns[0].0),

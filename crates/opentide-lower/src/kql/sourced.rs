@@ -62,9 +62,7 @@ use super::staged::{
     lemma_more_named, lemma_placed_plan, lemma_stage_beside, moves_on, runs, sees, stands, stood,
     walks_stages, works,
 };
-use super::tree::{
-    Does, Join, Let, Name, Of, Primary, Query, Source, Stage, Stands, Tabular, Union,
-};
+use super::tree::{Body, Does, Expr, Join, Let, Name, Of, Primary, Query, Says, Source, Stage, Stands, Tabular, Union};
 use super::types::{Table, Type};
 use super::united::{covers_union, lemma_union_begins, lemma_union_step};
 use super::{Held, Kql, Made};
@@ -2157,6 +2155,57 @@ proof fn lemma_same_types(q: Asked, was: Tabled, before: Tabled, stage: Stage, n
     }
 }
 
+/// The same of a `summarize`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_summary(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Summarize,
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+        covers_stage(q, before, stage),
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    hide(after_stage);
+    hide(shape_step);
+    if let Does::Summarize(aggs, keys) = stage.is {
+        if super::grouped::tells_groups(keys@, aggs@) {
+            super::grouped::lemma_same_groups(q, was, before, stage);
+        } else if super::picked::picks_rows(keys@, aggs@) {
+            super::picked::lemma_same_picked(q, was, before, stage);
+        } else if super::picked::alone::picks_alone(keys@, aggs@) {
+            super::picked::alone::lemma_same_alone(q, was, before, stage);
+        } else {
+            super::picked::beside::lemma_same_beside(q, was, before, stage);
+        }
+    }
+}
+
+/// The same of an `extend`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_extend(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Extend,
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    lemma_same_types(q, was, before, stage, items_of(stage).len());
+}
+
 /// What a stage makes has the columns of its shape.
 #[verifier::spinoff_prover]
 proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
@@ -2174,8 +2223,8 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         }),
     decreases stage, 1nat,
 {
-    hide(after_stage);
     hide(shape_step);
+    hide(after_stage);
     match stage.is {
         Does::Union(u) => {
             lemma_leg_shapes(outside(q), u);
@@ -2185,9 +2234,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
             lemma_right_shape(outside(q), j);
             lemma_join_step(q, was, before, stage);
         },
-        Does::Extend(_) => {
-            lemma_same_types(q, was, before, stage, items_of(stage).len());
-        },
+        Does::Extend(_) => lemma_same_extend(q, was, before, stage),
         Does::Project(_) => {
             lemma_same_project(q, was, before, stage);
         },
@@ -2200,16 +2247,8 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
         },
-        Does::Summarize(aggs, keys) => {
-            if super::grouped::tells_groups(keys@, aggs@) {
-                super::grouped::lemma_same_groups(q, was, before, stage);
-            } else if super::picked::picks_rows(keys@, aggs@) {
-                super::picked::lemma_same_picked(q, was, before, stage);
-            } else if super::picked::alone::picks_alone(keys@, aggs@) {
-                super::picked::alone::lemma_same_alone(q, was, before, stage);
-            } else {
-                super::picked::beside::lemma_same_beside(q, was, before, stage);
-            }
+        Does::Summarize(..) => {
+            lemma_same_summary(q, was, before, stage);
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         Does::Search(..) => lemma_same_searched(q, was, before, stage),
@@ -2750,11 +2789,226 @@ proof fn lemma_stage_more(
 }
 
 /// A pipeline has no parameters beside its table.
-proof fn lemma_tabled_beside(q: Asked, of: Tabular)
+pub(in crate::kql) proof fn lemma_tabled_beside(q: Asked, of: Tabular)
     ensures
         tabled(q, of).beside is None,
 {
     reveal_with_fuel(staged, 1);
+}
+
+/// The items of a `print` leave what is beside its one row.
+proof fn lemma_prints_beside(q: Asked, of: Source, start: Tabled, n: nat)
+    ensures
+        tables::prints(q, of, start, n).beside == start.beside,
+    decreases n,
+{
+    reveal_with_fuel(tables::prints, 2);
+    if n > 0 {
+        lemma_prints_beside(q, of, start, (n - 1) as nat);
+    }
+}
+
+/// A table that the query names has no parameters beside it.
+proof fn lemma_named_beside(q: Asked, n: Name)
+    requires
+        !(n.stands is Given),
+    ensures
+        named_table(q, n).beside is None,
+{
+    hide(tabled);
+    if let Stands::Let(l) = n.stands {
+        match l.of {
+            Of::Table(t) => {
+                lemma_tabled_beside(tables::let_asks(q, l.at.start as int, t), t);
+            },
+            Of::Function(f) => {
+                if let Body::Table(t) = f.body {
+                    lemma_tabled_beside(outside(q), t);
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Nor has one that a function of the query gives.
+proof fn lemma_called_beside(q: Asked, e: Expr)
+    ensures
+        tables::called_table(q, e).beside is None,
+{
+    hide(tabled);
+    if let Says::Call(c) = e.says {
+        if let Stands::Let(l) = c.stands {
+            if let Of::Function(f) = l.of {
+                if let Body::Table(t) = f.body {
+                    lemma_tabled_beside(
+                        Asked {
+                            given: super::meaning::bound_call(
+                                outside(q),
+                                c,
+                                f.takes@.len(),
+                                0,
+                            ),
+                            ..outside(q)
+                        },
+                        t,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Nor has the row of a `print`.
+proof fn lemma_printed_beside(q: Asked, of: Source)
+    ensures
+        tables::printed(q, of).beside is None,
+{
+    if let Primary::Print(items) = of.is {
+        let start = Tabled {
+            columns: Seq::empty(),
+            open: false,
+            stored: Map::empty(),
+            may: tables::rows::exactly(Ok(seq![Seq::empty()])),
+            given: q.given,
+            untold: false,
+            beside: None,
+        };
+        let made = tables::prints(q, of, start, items@.len());
+        lemma_prints_beside(q, of, start, items@.len());
+        reveal_with_fuel(tables::prints, 2);
+        reveal_with_fuel(tables::printed, 2);
+        assert(tables::printed(q, of) == if tables::stands_twice(items@) {
+            tables::rows::refused_table(made)
+        } else {
+            made
+        });
+    }
+}
+
+/// Nor have the rows of a `union`, of a `datatable` and of a `range`.
+proof fn lemma_made_beside(q: Asked, of: Source)
+    ensures
+        tables::joined::union_source(q, of).beside is None,
+        tables::written_table(q, of).beside is None,
+        tables::ranged(q, of).beside is None,
+{
+}
+
+/// What the proof covers of where a pipeline begins.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_kinds(q: Asked, of: Source)
+    requires
+        covers_source(q, of),
+    ensures
+        of.is is Print || of.is is Of || of.is is Once || of.is is Call || of.is is Union
+            || of.is is Written || of.is is Points || (of.is matches Primary::Named(n) && !(
+        n.stands is Given)),
+{
+    hide(covers_tabular);
+    hide(super::united::covers_union);
+    hide(covers_table_call);
+    hide(covers_workspace);
+}
+
+/// What a pipeline begins with, by its kind.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is(q: Asked, of: Source)
+    ensures
+        of.is is Print ==> source(q, of) == tables::printed(q, of),
+        of.is matches Primary::Named(n) ==> source(q, of) == named_table(q, n),
+        of.is matches Primary::Of(t) ==> source(q, of) == tabled(q, t),
+        of.is matches Primary::Once(t) ==> source(q, of) == tabled(q, t),
+        of.is matches Primary::Call(e) ==> source(q, of) == tables::called_table(q, *e),
+        of.is is Union ==> source(q, of) == tables::joined::union_source(q, of),
+        of.is is Written ==> source(q, of) == tables::written_table(q, of),
+        of.is is Points ==> source(q, of) == tables::ranged(q, of),
+{
+    hide(covers_source);
+    hide(covers_tabular);
+    hide(tabled);
+    hide(named_table);
+    hide(tables::called_table);
+    hide(tables::printed);
+    hide(tables::joined::union_source);
+    hide(tables::written_table);
+    hide(tables::external_table);
+    hide(tables::finds::search_source);
+    hide(super::meaning::table_named);
+    hide(tables::ranged);
+}
+
+/// So has one of this kind.
+#[verifier::spinoff_prover]
+proof fn lemma_source_printed(q: Asked, of: Source)
+    requires
+        of.is is Print,
+    ensures
+        source(q, of).beside is None,
+{
+    hide(source);
+    lemma_source_is(q, of);
+    lemma_printed_beside(q, of);
+}
+
+/// So has one of this kind.
+#[verifier::spinoff_prover]
+proof fn lemma_source_named(q: Asked, of: Source)
+    requires
+        of.is matches Primary::Named(n) && !(n.stands is Given),
+    ensures
+        source(q, of).beside is None,
+{
+    hide(source);
+    lemma_source_is(q, of);
+    if let Primary::Named(n) = of.is {
+        lemma_named_beside(q, n);
+    }
+}
+
+/// So has one of this kind.
+#[verifier::spinoff_prover]
+proof fn lemma_source_nested(q: Asked, of: Source)
+    requires
+        of.is is Of || of.is is Once,
+    ensures
+        source(q, of).beside is None,
+{
+    hide(source);
+    lemma_source_is(q, of);
+    match of.is {
+        Primary::Of(t) => lemma_tabled_beside(q, t),
+        Primary::Once(t) => lemma_tabled_beside(q, t),
+        _ => {},
+    }
+}
+
+/// So has one of this kind.
+#[verifier::spinoff_prover]
+proof fn lemma_source_called(q: Asked, of: Source)
+    requires
+        of.is is Call,
+    ensures
+        source(q, of).beside is None,
+{
+    hide(source);
+    lemma_source_is(q, of);
+    if let Primary::Call(e) = of.is {
+        lemma_called_beside(q, *e);
+    }
+}
+
+/// So has one of this kind.
+#[verifier::spinoff_prover]
+proof fn lemma_source_made(q: Asked, of: Source)
+    requires
+        of.is is Union || of.is is Written || of.is is Points,
+    ensures
+        source(q, of).beside is None,
+{
+    hide(source);
+    lemma_source_is(q, of);
+    lemma_made_beside(q, of);
 }
 
 /// What a pipeline begins with has no parameters beside it.
@@ -2765,17 +3019,19 @@ pub(in crate::kql) proof fn lemma_source_beside(q: Asked, of: Source)
     ensures
         source(q, of).beside is None,
 {
-    match of.is {
-        Primary::Named(name) => {
-            if let Stands::Let(one) = name.stands {
-                if let Of::Table(value) = one.of {
-                    lemma_tabled_beside(let_asks(q, one.at.start as int, value), value);
-                }
-            }
-        },
-        Primary::Of(inner) => lemma_tabled_beside(q, inner),
-        Primary::Once(inner) => lemma_tabled_beside(q, inner),
-        _ => {},
+    hide(covers_source);
+    hide(source);
+    lemma_covered_kinds(q, of);
+    if of.is is Print {
+        lemma_source_printed(q, of);
+    } else if of.is is Named {
+        lemma_source_named(q, of);
+    } else if of.is is Of || of.is is Once {
+        lemma_source_nested(q, of);
+    } else if of.is is Call {
+        lemma_source_called(q, of);
+    } else {
+        lemma_source_made(q, of);
     }
 }
 
