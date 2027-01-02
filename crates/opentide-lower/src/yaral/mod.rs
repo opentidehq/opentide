@@ -129,6 +129,8 @@ mod lone;
 #[cfg(verus_keep_ghost)]
 mod lone_above;
 #[cfg(verus_keep_ghost)]
+mod lone_fed;
+#[cfg(verus_keep_ghost)]
 mod marked;
 #[cfg(verus_keep_ghost)]
 mod match_held;

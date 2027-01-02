@@ -1171,7 +1171,7 @@ proof fn lemma_names(query: Query, lines: Lines, join: Joining)
 
 /// The columns of the inputs are of the placeholders that their lines give.
 #[verifier::spinoff_prover]
-proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fed>)
+pub(super) proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fed>)
     requires
         made_right(lines, ctx.query),
         are_chained(lines, join),
@@ -1219,7 +1219,7 @@ proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fe
 
 /// What the joins were made of.
 #[verifier::spinoff_prover]
-proof fn lemma_tied_joins(
+pub(super) proof fn lemma_tied_joins(
     of: Whole,
     made: Made,
     query: Query,

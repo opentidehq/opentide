@@ -422,7 +422,13 @@ pub(super) proof fn lemma_row_picks(ctx: Pages, vars: Seq<Text>, span: Option<Sp
 
 /// The picks of a joined row are given a value by each line, as those of each window are.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_row_given(ctx: Pages, asked: Matched, vars: Seq<Text>, span: Option<Span>, p: Picks)
+pub(super) proof fn lemma_row_given(
+    ctx: Pages,
+    asked: Matched,
+    vars: Seq<Text>,
+    span: Option<Span>,
+    p: Picks,
+)
     requires
         window_of(ctx.query) == Some(asked),
         spans(ctx).contains(span),

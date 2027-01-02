@@ -378,7 +378,7 @@ pub(super) open spec fn fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: F
 }
 
 /// So it is what the lowering wrote for that input.
-proof fn lemma_fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed)
+pub(super) proof fn lemma_fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed)
     ensures
         fed_of(m, ctx, i, fed_with(m, l, ctx, i, f)),
 {

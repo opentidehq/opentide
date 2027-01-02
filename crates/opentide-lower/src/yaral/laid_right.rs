@@ -32,9 +32,9 @@ use super::relaid::{
     path_plain, reading, reads_of, reads_plainly, said_parts,
 };
 use super::sourced::{Want, part_wanted, reads_wanted, use_wanted};
-use super::spelled::{own_name, written_as};
 use super::spelled::unique::{lemma_spelled_unique, spelled};
 use super::spelled::walked;
+use super::spelled::{own_name, written_as};
 
 verus! {
 

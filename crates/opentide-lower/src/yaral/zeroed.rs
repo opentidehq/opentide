@@ -1047,7 +1047,7 @@ proof fn lemma_from_free(ctx: Ctx, vars: Seq<Text>, p: Picks, q: Picks, v: Text)
 }
 
 /// The event and copy of a row of an input is a choice for its variable.
-proof fn lemma_row_choice(
+pub(super) proof fn lemma_row_choice(
     ctx: Ctx,
     keep: spec_fn(Text, Source) -> bool,
     v: Text,

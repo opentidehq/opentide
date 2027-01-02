@@ -16,27 +16,29 @@ use super::above::{
 };
 use super::aboved::{lemma_placeholder_held, lemma_row_given, lemma_row_picks};
 use super::carried::is_carried;
+use super::chosen::all_picks;
 use super::fed::Fed;
 use super::fits::{carried_name, fits, placeholder_column, result_column};
 use super::handing::{lemma_all_assigned, lemma_same_end, own_value};
+use super::joins::kept_well;
 use super::joint::of_placeholder;
 use super::laid_fits::{events_plain, lemma_bound_set};
 use super::linked::{Chained, given_to, mark, placed};
 use super::marked::had_by;
-use super::joins::kept_well;
 use super::match_held::is_valued;
 use super::meaning::asked::Asked;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
-use super::meaning::stages::events::{Bound, Ctx as Pages, Member, Picks, asked_of, joined, lines_hold};
+use super::meaning::stages::events::{
+    Bound, Ctx as Pages, Member, Picks, asked_of, joined, lines_hold,
+};
 use super::meaning::stages::groups::{Span, keeps, spans, spans_of, window_of};
 use super::meaning::stages::reads::variables;
 use super::members::{member_of, options_of};
-use super::chosen::all_picks;
 use super::named::lemma_at_there;
 use super::ordinary::{
-    Made, cols_of, is_choice, joins_all, lemma_col_named, made_right, only, own_ask,
-    row_at, rows_fit, var_of,
+    Made, cols_of, is_choice, joins_all, lemma_col_named, made_right, only, own_ask, row_at,
+    rows_fit, var_of,
 };
 use super::read_rows::{bare_row, row_is};
 use super::row_keys::is_of;
@@ -204,11 +206,8 @@ proof fn lemma_lone_placeholders(
     }
     lemma_bound_set(m, ctx, 0, f, b);
     assert forall|name: Text| !#[trigger] result_column(wide, name, Ctx::Above) by {}
-    assert forall|name: Text| #[trigger] placeholder_column(
-        wide,
-        name,
-        Ctx::Above,
-    ) implies crate::told::gives(
+    assert forall|name: Text| #[trigger]
+        placeholder_column(wide, name, Ctx::Above) implies crate::told::gives(
         w,
         super::fits::read_term(
             wide,
@@ -240,7 +239,7 @@ proof fn lemma_lone_placeholders(
 
 /// The line of a column is a line of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_col_line(m: Made, ctx: Pages, k: int)
+pub(super) proof fn lemma_col_line(m: Made, ctx: Pages, k: int)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),

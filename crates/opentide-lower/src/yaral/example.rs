@@ -323,7 +323,7 @@ spec fn of_events(path: Path) -> bool {
 /// A field of an event, or a part that is no field and has nothing under it, reads no other source.
 proof fn lemma_leaf_plain(part: Part, w: Want)
     requires
-        !(w is Of),
+        !(w is Of) && !(w is Read),
         children(part).len() == 0,
         match part.is {
             Kind::Field(path) => of_events(path),
@@ -355,7 +355,7 @@ proof fn lemma_rule_read(query: Query, a: Path, b: Path, login: Path, id: Path, 
     requires
         is_rule_of_two(query, a, b, login, id, ip),
         of_events(a) && of_events(b) && of_events(login) && of_events(id),
-        !(w is Of),
+        !(w is Of) && !(w is Read),
     ensures
         !query_wanted(query, w),
 {

@@ -10,12 +10,11 @@ use vstd::prelude::*;
 use super::columns::reads_column;
 use super::compare::single;
 use super::fits::{input_of, located, stands_here, unstripped};
-use super::spelled::walked;
 use super::laid_fits::run_fits;
 use super::laid_right::{lemma_in_preorders, lemma_own_read};
 use super::lone::{field_of, own_line, reads_only};
-use super::meaning::fields::{field_value, looked, own_column, record, rootless, seen, steps_of};
 use super::meaning::asked::{Asked, From, Root};
+use super::meaning::fields::{field_value, looked, own_column, record, rootless, seen, steps_of};
 use super::meaning::stages::events::{Bound, Ctx as Pages, source_of};
 use super::ordinary::{
     Made, assigned_once, cols_of, compared, finds_inputs, leaves_read, lemma_lines_ready,
@@ -25,6 +24,7 @@ use super::ordinary::{
 use super::parts::{children, lemma_child_below, preorder, preorders};
 use super::read_rows::{Reads, bare_row};
 use super::relaid::{is_own, part_plain, path_plain, reading, reads_plainly, said_parts};
+use super::spelled::walked;
 use super::started::said_by;
 use super::stood::{bare_ask, defined, is_line, is_test, lemma_aside, line_at, plain_lines};
 use super::{Ctx, Lowering};
@@ -224,19 +224,13 @@ pub(super) proof fn lemma_laid_ready(m: Made, ctx: Pages, i: int, r: Reads)
         bare_row(r, t, b) && 0 <= n <= cols.len() && is_line(ctx.query, e) implies match defined(
         line_at(ctx.query, e),
     ) {
-        Some((_, path)) => path.of@ == v ==> path_read(
+        Some((_, path)) => path.of@ == v ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path),
+        None => compared(line_at(ctx.query, e)) matches Some(path) && (path.of@ == v ==> path_read(
             m.l,
             i,
             own_ask(ctx, v, b, cols, n),
             path,
-        ),
-        None => compared(line_at(ctx.query, e)) matches Some(path) && (path.of@ == v
-            ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path) && leaves_read(
-            m.l,
-            i,
-            own_ask(ctx, v, b, cols, n),
-            line_at(ctx.query, e),
-        )),
+        ) && leaves_read(m.l, i, own_ask(ctx, v, b, cols, n), line_at(ctx.query, e))),
     } by {
         let part = line_at(ctx.query, e);
         let q = own_ask(ctx, v, b, cols, n);

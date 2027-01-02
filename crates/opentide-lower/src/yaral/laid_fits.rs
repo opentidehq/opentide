@@ -490,7 +490,7 @@ pub(super) open spec fn event_plain(e: Record) -> bool {
 }
 
 /// Whether two rows have the same under every name that is no placeholder's.
-spec fn held_apart(a: Record, b: Record) -> bool {
+pub(super) open spec fn held_apart(a: Record, b: Record) -> bool {
     forall|n: Text| #[trigger]
         of_held(n) || holds(a, n) == holds(b, n) && value_at(a, n) == value_at(b, n)
 }
@@ -520,7 +520,7 @@ proof fn lemma_held_below(a: Record, b: Record, name: Text, most: nat)
 }
 
 /// And each such name reads the same of both.
-proof fn lemma_held_reads(a: Record, b: Record, name: Text)
+pub(super) proof fn lemma_held_reads(a: Record, b: Record, name: Text)
     requires
         held_apart(a, b),
         !of_held(name),
@@ -1095,7 +1095,7 @@ proof fn lemma_not_held(lay: Layout, d: int, j: int)
 
 /// The id and the time of an event stay as the event has them, in the row of each of its copies.
 #[verifier::spinoff_prover]
-proof fn lemma_own_kept(
+pub(super) proof fn lemma_own_kept(
     asked: Asked,
     lay: Layout,
     root: Root,

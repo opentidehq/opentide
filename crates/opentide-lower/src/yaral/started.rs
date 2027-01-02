@@ -1049,7 +1049,7 @@ pub(super) proof fn lemma_names_read(
 }
 
 /// A variable that `match` lists is a placeholder once `events` is read.
-proof fn lemma_variable_there(then: Lowering, m: Lines, query: Query, k: int, v: Text)
+pub(super) proof fn lemma_variable_there(then: Lowering, m: Lines, query: Query, k: int, v: Text)
     requires
         made_right(m, query),
         finds_inputs(m.was, query),
@@ -1105,10 +1105,8 @@ pub(super) proof fn lemma_groups(before: Lowering, query: Query, after: Lowering
         match_by(query)[0].is is Variable,
     ensures
         read.grouped,
-        read.rest.window matches Some(w) ==> (window_of(query) matches Some(asked) && same_kind(
-            w.kind,
-            asked.kind,
-        )),
+        read.rest.window matches Some(w) ==> (window_of(query) matches Some(asked) && asked.seconds
+            == Some(w.seconds) && w.seconds > 0 && same_kind(w.kind, asked.kind)),
         lowers_window(query) && timed_unsplit(after) ==> read.rest.window is Some,
 {
     hide(grows);
