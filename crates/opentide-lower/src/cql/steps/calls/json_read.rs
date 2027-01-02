@@ -28,12 +28,14 @@ use super::super::super::flow::json_stage::object;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::json_terms::{
     blank_said, bracketed, chosen_of, first_of, lemma_blank_said, lemma_blank_test,
-    lemma_bracket_test, lemma_choose_term, lemma_coalesce_term, lemma_get_term, lemma_kind_test,
+    lemma_bracket_test, lemma_choose_term, lemma_coalesce_term, lemma_element_worth, lemma_entries_term, lemma_get_term, lemma_key_there, key_found, lemma_kind_test,
     lemma_list_bracketed, lemma_made_worth, lemma_type_term, lemma_unsaid_worth,
     lemma_written_worth, written_value,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::sets_in;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::quoted;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::maps::{lemma_sets, says_map};
 #[cfg(verus_keep_ghost)]
@@ -1909,6 +1911,95 @@ impl Lowerer<'_> {
                 assert(worth(w, value_term, s, got(held(q), keys.take(path@.len() as int))));
                 lemma_written_worth(w, made_call, value_term, s, v);
                 lemma_made_worth(w, r, made_call, s, written_value(v));
+            }
+        }
+        r
+    }
+
+    /// Whether the object above the last key of a path has it with a `null`: one of its
+    /// members, written as JSON, is an object of that key with a `null`.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "the case of a `null` under `handleNull=keep` is not lowered yet")
+    )]
+    #[verus_spec(r =>
+        requires
+            path@.len() > 0,
+        ensures
+            forall|w: World, s: Scope, q: Asked|
+                #![trigger true_when(w, r, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last()))]
+                q.row == s.row ==> true_when(w, r, s, key_found(got(held(q), views(path@).drop_last()), views(path@).last())),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn key_there(&self, path: &[String], at: ByteSpan) -> Predicate {
+        let keys = path.len() - 1;
+        let above = self.member_get(path, keys, at);
+        proof_decl! { let ghost above_term = above; }
+        let of = vec![above];
+        proof_decl! { let ghost of_args = of@; }
+        let entries = Term::call("entries", of);
+        proof_decl! { let ghost entries_term = entries; }
+        let element = Term::element("member");
+        proof_decl! { let ghost element_term = element; }
+        let make = plain_call_of_one("to_json", element);
+        proof_decl! { let ghost make_term = make; }
+        let listed = crate::called::mapped(entries, "member", make);
+        proof_decl! { let ghost listed_term = listed; }
+        let name = Term::text(path[keys].as_str());
+        proof_decl! { let ghost (name_term, text) = (name, path@[keys as int]@); }
+        let quoted_name = plain_call_of_one("to_json", name);
+        proof_decl! { let ghost quoted_term = quoted_name; }
+        let opening = Term::text("{");
+        proof_decl! { let ghost opening_term = opening; }
+        let closing = Term::text(":null}");
+        proof_decl! { let ghost closing_term = closing; }
+        let parts = vec![opening, quoted_name, closing];
+        proof_decl! { let ghost given = parts@; }
+        let null = crate::called::concat(parts);
+        proof_decl! { let ghost null_term = null; }
+        let searched = vec![listed, null];
+        proof_decl! { let ghost searched_args = searched@; }
+        let place = Term::call("index_of", searched);
+        proof_decl! { let ghost place_term = place; }
+        let placed_there = term(&self.s, place, at);
+        let present = Predicate::present(placed_there);
+        proof_decl! { let ghost present_made = present; }
+        let r = put(&self.s, present, at);
+        proof! {
+            let all = views(path@);
+            assert(all.drop_last() =~= all.take(keys as int));
+            assert(all.last() == text);
+            assert(of_args =~= seq![above_term]);
+            assert(searched_args =~= seq![listed_term, null_term]);
+            assert forall|w: World, s: Scope, q: Asked|
+                #![trigger true_when(w, r, s, key_found(got(held(q), all.drop_last()), all.last()))]
+                q.row == s.row implies true_when(w, r, s, key_found(got(held(q), all.drop_last()), all.last())) by {
+                let v = got(held(q), all.drop_last());
+                assert(worth(w, above_term, s, got(held(q), views(path@).take(keys as int))));
+                lemma_entries_term(w, entries_term, above_term, s, v);
+                assert forall|x: Value|
+                    #![trigger s.element(0, "member"@, x)]
+                    worth(w, make_term, s.element(0, "member"@, x), written_value(x)) by {
+                    let there = s.element(0, "member"@, x);
+                    lemma_element_worth(w, element_term, "member"@, there, x);
+                    lemma_written_worth(w, make_term, element_term, there, x);
+                }
+                lemma_text_worth(w, name_term, s, text);
+                lemma_written_worth(w, quoted_term, name_term, s, Value::Str(text));
+                lemma_text_worth(w, opening_term, s, "{"@);
+                lemma_text_worth(w, closing_term, s, ":null}"@);
+                let values = seq![Value::Str("{"@), Value::Str(quoted(text)), Value::Str(":null}"@)];
+                assert(crate::called::all_worth(w, given, s, values)) by {
+                    assert(written_value(Value::Str(text)) == Value::Str(quoted(text)));
+                    assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], s, values[i]) by {
+                        assert(i == 0 || i == 1 || i == 2);
+                    }
+                }
+                assert forall|p: means::Predicate| #[trigger] says_predicate(r.formal(), p)
+                    implies (p matches means::Predicate::Present(x, empty) && says_term(place_term.formal(), x) && empty == means::Choice::Set(false)) by {
+                    assert(says_predicate(present_made.formal(), p));
+                }
+                lemma_key_there(w, r, place_term, listed_term, entries_term, make_term, null_term, "member"@, s, v, text);
             }
         }
         r
