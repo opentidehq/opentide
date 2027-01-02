@@ -552,6 +552,7 @@ pub(in crate::spl) open spec fn sum_fits(items: Seq<Value>) -> bool {
 pub(in crate::spl) open spec fn is_ready(ask: Asked, items: Seq<Value>) -> bool {
     &&& ask.function is Sum ==> sum_fits(numbers_in(items, false))
     &&& ask.function is Percentile ==> super::counted_shares::few_enough(items)
+    &&& ask.function is Range ==> super::counted_range::range_fits(numbers_in(items, false))
 }
 
 /// So it is of them in another order.
@@ -566,6 +567,7 @@ pub(in crate::spl) proof fn lemma_ready_items(ask: Asked, a: Seq<Value>, b: Seq<
     lemma_numbers_in(a);
     lemma_same_total(numbers_in(a, false), numbers_in(b, false));
     lemma_same_items(a, b);
+    super::counted_range::lemma_range_bag(numbers_in(a, false), numbers_in(b, false));
     if ask.function is Percentile {
         lemma_small_bag(a, b);
     }
@@ -764,7 +766,7 @@ pub(in crate::spl) proof fn lemma_averaged(e: Env, a: means::Aggregate, items: S
 // ---- The least and the greatest
 /// The least of some values is one of them, and none is before it.
 #[verifier::spinoff_prover]
-proof fn lemma_extreme(items: Seq<Value>, greatest: bool)
+pub(in crate::spl) proof fn lemma_extreme(items: Seq<Value>, greatest: bool)
     requires
         items.len() > 0,
         are_numbers(items) || are_times(items),
