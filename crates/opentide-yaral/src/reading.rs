@@ -21,6 +21,8 @@ use crate::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 pub const DEEPEST: usize = 32;
 
 /// A text: the queries it has.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct File {
     /// The rules, in their order.
@@ -30,6 +32,8 @@ pub struct File {
 }
 
 /// A search and the stages before it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Search {
     /// `stage name { … }`: the name, and its query. One without a name is left out.

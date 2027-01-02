@@ -8,13 +8,16 @@
 //! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); `scan` makes one input of each
 //! variable that the query reads and `named_first` changes only the names beside it
 //! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. Whether a `$e`, an `#e` or a
-//! count beside a literal asks for an event is what the meaning says (`lemma_leaf_forces`). The rest of the file is pending #5246.
-
+//! count beside a literal asks for an event is what the meaning says (`lemma_leaf_forces`). What
+//! `match` lists (`field_paths`) and what the sections behind `condition` name (`variables_shown`)
+//! are said too.
 #[cfg(verus_keep_ghost)]
 use super::apart::stands_up;
 #[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
 use std::collections::BTreeSet;
+
+use std::cmp::Ordering;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -22,6 +25,8 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::{Listed, Sorted};
 use vstd::prelude::*;
 
 use super::clauses::written_of;
@@ -228,6 +233,54 @@ pub(super) fn compared_to_none<N: Fn(&Part) -> Option<String>>(
     Some((name, holds))
 }
 
+/// The same of the parts of a list.
+#[verus_spec(
+    ensures
+        forall|v: Text| #[trigger]
+            is_found(final(out)@, v) == (is_found(old(out)@, v) || exists|k: int|
+                0 <= k < of@.len() && reads_name(#[trigger] of@[k], v)),
+)]
+fn variables_listed(of: &[Part], out: &mut Vec<(String, Option<Root0>)>) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|v: Text| #[trigger]
+                is_found(out@, v) == (is_found(old(out)@, v) || exists|k: int|
+                    0 <= k < i && reads_name(#[trigger] of@[k], v)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        variables_of(&of[i], out);
+        i += 1;
+    }
+}
+
+verus! {
+
+/// Whether a part of one of the first sections of lists reads a name.
+pub(super) open spec fn listed_reads(sections: Seq<Listed>, n: int, v: Text) -> bool {
+    exists|s: int, k: int|
+        0 <= s < n && 0 <= k < sections[s].of@.len() && reads_name(#[trigger] sections[s].of@[k], v)
+}
+
+/// The same of the sections of `order`.
+pub(super) open spec fn ordered_reads(sections: Seq<Sorted>, n: int, v: Text) -> bool {
+    exists|s: int, k: int|
+        0 <= s < n && 0 <= k < sections[s].by@.len() && reads_name(
+            (#[trigger] sections[s].by@[k]).0,
+            v,
+        )
+}
+
+/// Whether `dedup`, `select` of what is no stage, or `order` reads a name.
+pub(super) open spec fn shown_reads(query: Query, staged: bool, v: Text) -> bool {
+    ||| listed_reads(query.dedup@, query.dedup@.len() as int, v)
+    ||| !staged && listed_reads(query.select@, query.select@.len() as int, v)
+    ||| ordered_reads(query.order@, query.order@.len() as int, v)
+}
+
+} // verus!
 /// The event variables, tables and bare fields a part reads, in order.
 #[verus_spec(
     ensures
@@ -482,21 +535,74 @@ impl Lowering<'_, '_> {
     }
 
     /// The same where there is such a section.
-    // unproved(pending #5246): it walks three sections by iterator adapters, and no theorem reads them
-    #[verus_verify(external_body)]
+    #[verus_spec(
+        ensures
+            forall|v: Text| #[trigger]
+                is_found(final(found)@, v) == (is_found(old(found)@, v) || shown_reads(
+                    *parts,
+                    self.staged,
+                    v,
+                )),
+    )]
     fn variables_shown(&self, parts: &Query, found: &mut Vec<(String, Option<Root0>)>) {
-        for part in parts.dedup.iter().flat_map(|section| &section.of) {
-            variables_of(part, found);
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.dedup@.len(),
+                forall|v: Text| #[trigger]
+                    is_found(found@, v) == (is_found(old(found)@, v) || listed_reads(parts.dedup@, n as int, v)),
+            decreases parts.dedup@.len() - n,
+        ))]
+        while n < parts.dedup.len() {
+            variables_listed(parts.dedup[n].of.as_slice(), found);
+            n += 1;
         }
         // What a stage shows is left out, and `unselect` reads nothing: an event
         // that is named only there is none that the query reads.
         if !self.staged {
-            for part in parts.select.iter().flat_map(|section| &section.of) {
-                variables_of(part, found);
+            let mut n = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n <= parts.select@.len(),
+                    forall|v: Text| #[trigger]
+                        is_found(found@, v) == (is_found(old(found)@, v)
+                            || listed_reads(parts.dedup@, parts.dedup@.len() as int, v)
+                            || listed_reads(parts.select@, n as int, v)),
+                decreases parts.select@.len() - n,
+            ))]
+            while n < parts.select.len() {
+                variables_listed(parts.select[n].of.as_slice(), found);
+                n += 1;
             }
         }
-        for (part, _) in parts.order.iter().flat_map(|order| &order.by) {
-            variables_of(part, found);
+        proof_decl! { let ghost listed = found@; }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.order@.len(),
+                forall|v: Text| #[trigger]
+                    is_found(found@, v) == (is_found(listed, v) || ordered_reads(parts.order@, n as int, v)),
+            decreases parts.order@.len() - n,
+        ))]
+        while n < parts.order.len() {
+            let by = &parts.order[n].by;
+            proof_decl! { let ghost before = found@; }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n < parts.order@.len(),
+                    *by == parts.order@[n as int].by,
+                    i <= by@.len(),
+                    forall|v: Text| #[trigger]
+                        is_found(found@, v) == (is_found(before, v) || exists|k: int|
+                            0 <= k < i && reads_name((#[trigger] by@[k]).0, v)),
+                decreases by@.len() - i,
+            ))]
+            while i < by.len() {
+                variables_of(&by[i].0, found);
+                i += 1;
+            }
+            n += 1;
         }
     }
 
@@ -994,10 +1100,12 @@ impl<'a> Lowering<'a, '_> {
     }
 
     /// The types of the variables of `outcome`.
-    // unproved(pending #5246): `Named`'s derived `Clone` has no contract
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r.entries() == self.defined.entries(),
+    )]
     fn defined_so_far(&self) -> Named<Typed> {
-        self.defined.clone()
+        self.defined.copied()
     }
 
     /// What the window of a stage leaves of time.
@@ -1351,20 +1459,221 @@ impl Lowering<'_, '_> {
     }
 
     /// The fields that `match` lists, each once: its event variable and its path, in their order.
-    // unproved(pending #5246): it claims nothing; it walks a `BTreeSet` of pairs, which Verus does not see
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            forall|of: Text, path: Text| #[trigger]
+                has_pair(r@, of, path) == match_lists(*parts, of, path),
+            pairs_apart(r@),
+    )]
     fn field_paths(parts: &Query) -> Vec<(String, String)> {
-        let fields: BTreeSet<(String, String)> = (parts.matched.iter())
-            .flat_map(|clause| &clause.by)
-            .filter_map(|field| match &field.is {
-                Kind::Field(path) => Some((path.of.clone(), written_of(path))),
-                _ => None,
-            })
-            .collect();
-        fields.into_iter().collect()
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.matched@.len(),
+                forall|of: Text, path: Text| #[trigger]
+                    has_pair(out@, of, path) == exists|s: int| 0 <= s < n && #[trigger] section_lists(
+                        parts.matched@[s].by@,
+                        parts.matched@[s].by@.len() as int,
+                        of,
+                        path,
+                    ),
+                pairs_apart(out@),
+            decreases parts.matched@.len() - n,
+        ))]
+        while n < parts.matched.len() {
+            let by = &parts.matched[n].by;
+            proof_decl! { let ghost before = out@; }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n < parts.matched@.len(),
+                    *by == parts.matched@[n as int].by,
+                    i <= by@.len(),
+                    forall|of: Text, path: Text| #[trigger]
+                        has_pair(out@, of, path) == (has_pair(before, of, path) || section_lists(
+                            by@,
+                            i as int,
+                            of,
+                            path,
+                        )),
+                    pairs_apart(out@),
+                decreases by@.len() - i,
+            ))]
+            while i < by.len() {
+                proof_decl! { let ghost had = out@; }
+                if let Kind::Field(field) = &by[i].is {
+                    put_pair(&mut out, field.of.clone(), written_of(field));
+                }
+                proof! {
+                    assert forall|of: Text, path: Text|
+                        #[trigger] section_lists(by@, i + 1, of, path) == (section_lists(by@, i as int, of, path)
+                            || (by@[i as int].is matches Kind::Field(field) && field.of@ == of
+                            && written_of_path(field) == path)) by {
+                        if section_lists(by@, i + 1, of, path) {
+                            let k = choose|k: int| 0 <= k < i + 1 && #[trigger] is_listed(by@[k], of, path);
+                            if k < i {
+                                assert(is_listed(by@[k], of, path));
+                            }
+                        }
+                        if section_lists(by@, i as int, of, path) {
+                            let k = choose|k: int| 0 <= k < i && #[trigger] is_listed(by@[k], of, path);
+                            assert(is_listed(by@[k], of, path));
+                        }
+                        if is_listed(by@[i as int], of, path) {
+                            assert(section_lists(by@, i + 1, of, path));
+                        }
+                    }
+                }
+                i += 1;
+            }
+            proof! {
+                assert forall|of: Text, path: Text| #[trigger]
+                    has_pair(out@, of, path) == exists|s: int| 0 <= s < n + 1 && #[trigger] section_lists(
+                        parts.matched@[s].by@,
+                        parts.matched@[s].by@.len() as int,
+                        of,
+                        path,
+                    ) by {
+                    if section_lists(by@, by@.len() as int, of, path) {
+                        assert(section_lists(
+                            parts.matched@[n as int].by@,
+                            parts.matched@[n as int].by@.len() as int,
+                            of,
+                            path,
+                        ));
+                    }
+                    if has_pair(before, of, path) {
+                        let s = choose|s: int| 0 <= s < n && #[trigger] section_lists(
+                            parts.matched@[s].by@,
+                            parts.matched@[s].by@.len() as int,
+                            of,
+                            path,
+                        );
+                        assert(0 <= s < n + 1);
+                    }
+                }
+            }
+            n += 1;
+        }
+        out
     }
 }
 
+/// Puts a pair before the first that is after it, where it is not there.
+#[verus_spec(
+    ensures
+        forall|a: Text, b: Text| #[trigger]
+            has_pair(final(out)@, a, b) == (has_pair(old(out)@, a, b) || (a == of@ && b == path@)),
+        pairs_apart(old(out)@) ==> pairs_apart(final(out)@),
+)]
+fn put_pair(out: &mut Vec<(String, String)>, of: String, path: String) {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= out@.len(),
+            out@ == old(out)@,
+            forall|k: int| 0 <= k < n ==> !((#[trigger] out@[k]).0@ == of@ && out@[k].1@ == path@),
+        decreases out@.len() - n,
+    ))]
+    while n < out.len() {
+        if out[n].0.as_str() == of.as_str() && out[n].1.as_str() == path.as_str() {
+            proof! {
+                assert(has_pair(out@, of@, path@));
+            }
+            return;
+        }
+        n += 1;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= out@.len(),
+            out@ == old(out)@,
+        decreases out@.len() - at,
+    ))]
+    while at < out.len() && is_before(&out[at], of.as_str(), path.as_str()) {
+        at += 1;
+    }
+    proof_decl! { let ghost (had, added) = (out@, (of, path)); }
+    out.insert(at, (of, path));
+    proof! {
+        assert(out@ =~= had.insert(at as int, added));
+        assert forall|a: Text, b: Text| #[trigger]
+            has_pair(out@, a, b) == (has_pair(had, a, b) || (a == added.0@ && b == added.1@)) by {
+            assert(out@[at as int] == added);
+            if has_pair(had, a, b) {
+                let k = choose|k: int| 0 <= k < had.len() && (#[trigger] had[k]).0@ == a && had[k].1@ == b;
+                let to = if k < at { k } else { k + 1 };
+                assert(out@[to] == had[k]);
+            }
+            if has_pair(out@, a, b) && !(a == added.0@ && b == added.1@) {
+                let k = choose|k: int| 0 <= k < out@.len() && (#[trigger] out@[k]).0@ == a && out@[k].1@ == b;
+                let from = if k < at { k } else { k - 1 };
+                assert(had[from] == out@[k]);
+            }
+        }
+        if pairs_apart(had) {
+            assert forall|x: int, y: int| 0 <= x < y < out@.len() implies !((#[trigger] out@[x]).0@ == (#[trigger] out@[y]).0@ && out@[x].1@ == out@[y].1@) by {
+                let from = |k: int| if k < at { k } else { k - 1 };
+                if x != at {
+                    assert(out@[x] == had[from(x)]);
+                }
+                if y != at {
+                    assert(out@[y] == had[from(y)]);
+                }
+            }
+        }
+    }
+}
+
+/// Whether a pair is before another, by the first of each, then the second.
+// unproved(no-promise): the order of the keys of `match` is that of their columns, and any would do
+#[verus_spec]
+fn is_before(pair: &(String, String), of: &str, path: &str) -> bool {
+    match pair.0.as_str().cmp(of) {
+        Ordering::Less => true,
+        Ordering::Greater => false,
+        Ordering::Equal => matches!(pair.1.as_str().cmp(path), Ordering::Less),
+    }
+}
+
+verus! {
+
+/// Whether a list has a pair of texts.
+pub(super) open spec fn has_pair(pairs: Seq<(String, String)>, of: Text, path: Text) -> bool {
+    exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).0@ == of && pairs[k].1@ == path
+}
+
+/// Whether no pair is there twice.
+pub(super) open spec fn pairs_apart(pairs: Seq<(String, String)>) -> bool {
+    forall|x: int, y: int|
+        0 <= x < y < pairs.len() ==> !((#[trigger] pairs[x]).0@ == (#[trigger] pairs[y]).0@
+            && pairs[x].1@ == pairs[y].1@)
+}
+
+/// Whether a thing of `match` is the field of an event variable that is written so.
+pub(super) open spec fn is_listed(part: Part, of: Text, path: Text) -> bool {
+    part.is matches Kind::Field(field) && field.of@ == of && written_of_path(field) == path
+}
+
+/// The same of one of the first things of a section.
+pub(super) open spec fn section_lists(by: Seq<Part>, n: int, of: Text, path: Text) -> bool {
+    exists|k: int| 0 <= k < n && #[trigger] is_listed(by[k], of, path)
+}
+
+/// The same of some section of `match`.
+pub(super) open spec fn match_lists(query: Query, of: Text, path: Text) -> bool {
+    exists|s: int|
+        0 <= s < query.matched@.len() && #[trigger] section_lists(
+            query.matched@[s].by@,
+            query.matched@[s].by@.len() as int,
+            of,
+            path,
+        )
+}
+
+} // verus!
 /// Whether another of some fields has the path of this one.
 #[verus_spec(
     requires
