@@ -7,20 +7,20 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, value_at};
+use opentide_semantics::value::{Record, Text, Value, one, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::merged::{lemma_into_list, merged};
 #[cfg(verus_keep_ghost)]
 use super::split_written::{
-    holds_parts, lemma_column_of_the_name, lemma_element_name, lemma_last_open, lemma_parts_set,
-    list_set,
+    lemma_column_of_the_name, lemma_element_name, lemma_last_open, lemma_other_field,
+    lemma_still_sound, list_set,
 };
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::columns::list_in;
 #[cfg(verus_keep_ghost)]
-use crate::cql::flow::{alike, asked, event_of, is_row, sound};
+use crate::cql::flow::{alike, asked, event_of, flat, is_row, sound};
 #[cfg(verus_keep_ghost)]
 use crate::cql::meaning::{Layout, column_of, list_column, list_of, numbered};
 #[cfg(verus_keep_ghost)]
@@ -37,7 +37,7 @@ use crate::cql::stages::rows::{self, arranged, written};
 use crate::cql::stages::{Event, nth};
 #[cfg(verus_keep_ghost)]
 use crate::cql::steps::calls::array_filter::{
-    elements_of, flat_items, lemma_column_reads, lemma_reads_column,
+    elements_of, flat_items, held, lemma_column_reads, lemma_element_read, lemma_reads_column,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
@@ -225,6 +225,139 @@ pub(in crate::cql) proof fn lemma_sorted_into(
     lemma_whole_missing(g, query, cols, row, to);
     lemma_whole_missing(g, query, list_in(cols, to), new, to);
     lemma_sorted_stage(g, query, cols, row, y, array, number, down, to, at, items, turn);
+}
+
+/// The row whose list holds other values, as many, shows the event with them written.
+#[verifier::spinoff_prover]
+proof fn lemma_itself_alike(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    array: Text,
+    v: Value,
+    sorted: Seq<Value>,
+)
+    requires
+        sound(g, query, cols, row),
+        sound(g, query, list_in(cols, array), new),
+        cols.lists.contains(list_column(array)),
+        list_set(row, new, array, v),
+        flat(v),
+        sorted.len() <= i64::MAX,
+        elements_of(asked(g, query, cols, row), array).len() == sorted.len(),
+        elements_of(asked(g, query, list_in(cols, array), new), array) == sorted,
+    ensures
+        alike(
+            written(event_of(g, query, cols, row), array, 0, sorted, true),
+            event_of(g, query, list_in(cols, array), new),
+        ),
+{
+    hide(sound);
+    hide(elements_of);
+    let after = list_in(cols, array);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, after, new);
+    let wrote = written(x, array, 0, sorted, true);
+    let whole = array + seq!['[', ']'];
+    lemma_whole_missing(g, query, cols, row, array);
+    lemma_whole_missing(g, query, after, new, array);
+    assert forall|name: Text| name.len() > 0 implies #[trigger] wrote(name) == #[trigger] y(
+        name,
+    ) by {
+        if exists|i: nat| i < sorted.len() && name == #[trigger] nth(array, 0 + i) {
+            let i = choose|i: nat| i < sorted.len() && name == #[trigger] nth(array, 0 + i);
+            assert(0 + i == i);
+            lemma_element_read(g, query, after, new, array, i);
+        } else if exists|i: nat| name == #[trigger] nth(array, i) {
+            let i = choose|i: nat| name == #[trigger] nth(array, i);
+            if i < sorted.len() {
+                assert(name == nth(array, 0 + i));
+            }
+            lemma_element_read(g, query, cols, row, array, i);
+            lemma_element_read(g, query, after, new, array, i);
+        } else if name != whole {
+            lemma_other_field(g, query, cols, row, new, array, v, name);
+        }
+    }
+}
+
+/// An array that is one column, sorted into itself.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_sorted_itself(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    array: Text,
+    number: bool,
+    down: bool,
+    at: ByteSpan,
+    turn: Seq<int>,
+)
+    requires
+        sound(g, query, cols, row),
+        cols.lists.contains(list_column(array)),
+        !unnumbered(event_of(g, query, cols, row), array),
+        is_order(turn, elements_of(asked(g, query, cols, row), array).len()),
+        arranged(
+            rows_asked(g),
+            in_turn(elements_of(asked(g, query, cols, row), array), turn),
+            number,
+            down,
+        ),
+        list_set(
+            row,
+            new,
+            array,
+            one(Value::List(in_turn(elements_of(asked(g, query, cols, row), array), turn))),
+        ),
+    ensures
+        sound(g, query, list_in(cols, array), new),
+        exists|made: Event| #[trigger]
+            sort_does(query, cols, array, number, down, array, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, array), new)),
+{
+    hide(event_of);
+    hide(arranged);
+    let q = asked(g, query, cols, row);
+    let after = list_in(cols, array);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, after, new);
+    let items = elements_of(q, array);
+    let sorted = in_turn(items, turn);
+    lemma_column_reads(g, query, cols, row, array);
+    lemma_reads_column(g, query, cols, row, array);
+    lemma_turned_flat(items, turn);
+    let v = one(Value::List(sorted));
+    assert(flat(v) && held(v) =~= sorted) by {
+        reveal_with_fuel(one, 3);
+        if sorted.len() == 1 {
+            assert(!(sorted[0] is List) && !(sorted[0] is Map) && !(sorted[0] is Missing));
+            assert(v == sorted[0]);
+        }
+    }
+    lemma_still_sound(g, query, cols, row, new, array, v);
+    lemma_column_reads(g, query, after, new, array);
+    assert(value_at(new, list_column(array)) == v);
+    assert(elements_of(asked(g, query, after, new), array) == sorted);
+    let wrote = written(x, array, 0, sorted, true);
+    lemma_itself_alike(g, query, cols, row, new, array, v, sorted);
+    assert(rows::array_sort(rows_asked(g), x, array, number, down, array, wrote)) by {
+        assert(rows::reads(x, array, items));
+        assert(is_order(turn, items.len()));
+    }
+    assert(is_row(g, q, x)) by {
+        reveal(event_of);
+    }
+    assert(row_asked(g, query, cols, x, q));
+    assert(!longer_than_read(cols, x, array, array));
+    assert(sort_does(query, cols, array, number, down, array, at)(g, x, wrote));
 }
 
 } // verus!
