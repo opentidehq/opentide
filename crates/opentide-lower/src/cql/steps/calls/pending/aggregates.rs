@@ -23,7 +23,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage|
                 (aggregate_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && (call.name@ == "top"@ ==> gives_order(*call, s, final(flow).cols.kept().2)),
     )]
     pub(in crate::cql) fn aggregate_rest(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         match call.name.as_str() {

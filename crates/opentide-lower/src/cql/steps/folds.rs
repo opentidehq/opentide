@@ -86,6 +86,8 @@ use super::super::stages::read::calls::{aggregate_means, is_box};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::switch;
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::kept_order::{gives_order, lemma_not_top};
+#[cfg(verus_keep_ghost)]
 use super::super::stages::{Asked as Stated, Events};
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
@@ -998,7 +1000,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage|
                 (aggregate_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
-                    && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
+                    && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s)
+                    && (call.name@ == "top"@ ==> gives_order(*call, s, final(flow).cols.kept().2)),
     )]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn aggregate_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
@@ -1006,6 +1009,7 @@ impl Lowerer<'_> {
             let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost was = flow.may();
         }
+        proof! { lemma_not_top(call.name@); }
         if call.name.as_str() == "count" {
             let before = flow.cols.clone();
             if self.count_step(call, flow, at) || self.distinct_step(call, flow, at) {
@@ -1153,7 +1157,7 @@ impl Lowerer<'_> {
             }
             return;
         }
-        if self.stats_list_step(call, flow) {
+        if call.name.as_str() == "stats" && self.stats_list_step(call, flow) {
             proof! {
                 let s = choose|s: Stage|
                     aggregate_means(query, layout, *call, depth, s, flow.cols.layout())

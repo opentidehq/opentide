@@ -26,6 +26,8 @@ use super::super::super::flow::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{column_of, last_open, millis};
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::kept_order::{gives_order, in_its_order};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::orders::{
     all_dated, dated, ended, ends_asked, gone_by, headed, in_any_order, least_limit, plain,
     sort_means, tailed,
@@ -235,7 +237,8 @@ impl Lowerer<'_> {
                 && staged(*final(flow))
                 && exists|s: Stage|
                     (sort_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
-                        && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                        && final(flow).may() == #[trigger] behind(old(flow).may(), s)
+                    && gives_order(*call, s, final(flow).cols.kept().2),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(super) fn ends_proved(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
@@ -248,6 +251,8 @@ impl Lowerer<'_> {
             reveal_strlit("tail");
             reveal_strlit("sort");
             reveal_strlit("table");
+            reveal_strlit("top");
+            assert("top"@.len() == 3);
             assert("head"@[0] != "tail"@[0]);
             assert("head"@[0] != "sort"@[0]);
             assert("tail"@[0] != "sort"@[0]);
@@ -282,6 +287,7 @@ impl Lowerer<'_> {
                     );
                 assert(limit >= least_limit(call.name@));
                 let s = in_any_order(lost, ended(newest, limit));
+                assert(gives_order(*call, s, lost));
                 let made = behind(was, s);
                 assert forall|g: Ground, after: Events| #[trigger] flow.may()(g, after) implies made(
                     g,

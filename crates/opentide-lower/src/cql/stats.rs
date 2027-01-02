@@ -1106,6 +1106,8 @@ impl Lowerer<'_> {
                 number: true,
             };
             self.order_by(flow, at, vec![by], false);
+        } else {
+            flow.cols.lose_order();
         }
         flow.aggregated = true;
     }
