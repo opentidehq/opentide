@@ -1389,7 +1389,7 @@ fn empty_list() -> Term {
     ensures
         r@ == a@ + b@ + c@,
 )]
-fn glued(a: &str, b: &str, c: &str) -> String {
+pub(super) fn glued(a: &str, b: &str, c: &str) -> String {
     let mut out = a.to_owned();
     out.push_str(b);
     out.push_str(c);

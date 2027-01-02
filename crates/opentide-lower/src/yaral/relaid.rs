@@ -20,7 +20,9 @@ use super::fields::{self, Input, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{grows, has, input_grows, own_root, source_root};
 #[cfg(verus_keep_ghost)]
-use super::laid::{Depths, laid_out, lemma_opens_for_more, message_at, opens_for, plain_raw, under_of};
+use super::laid::{
+    Depths, laid_out, lemma_opens_for_more, message_at, opens_for, plain_raw, under_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Root, Step, Typing};
 #[cfg(verus_keep_ghost)]
@@ -155,6 +157,121 @@ pub(super) open spec fn are_columns_of(depths: Depths, of: Typing, read: Seq<Seq
             d,
             (#[trigger] depths[d].0@[k]).0@,
         )
+}
+
+/// The parts at some places.
+pub(super) open spec fn picked(all: Seq<&Part>, order: Seq<usize>) -> Seq<Part> {
+    Seq::new(order.len(), |n: int| *all[order[n] as int])
+}
+
+/// Where each part is picked, the fields of those picked are the fields of all.
+proof fn lemma_picked_all(read: Seq<Seq<Step>>, all: Seq<&Part>, order: Seq<usize>, var: Text)
+    requires
+        are_steps_of(read, picked(all, order), var),
+        forall|n: int| 0 <= n < order.len() ==> #[trigger] order[n] < all.len(),
+        forall|k: int| 0 <= k < all.len() ==> order.contains(#[trigger] (k as usize)),
+        all.len() <= usize::MAX,
+    ensures
+        are_steps_of(read, pointed(all), var),
+{
+    let parts = picked(all, order);
+    assert forall|steps: Seq<Step>|
+        has_steps(parts, var, steps) == #[trigger] has_steps(pointed(all), var, steps) by {
+        if has_steps(parts, var, steps) {
+            let n = choose|n: int|
+                0 <= n < parts.len() && reads_of(#[trigger] parts[n], var) && steps_of(
+                    field_in(parts[n]),
+                ) == steps;
+            assert(pointed(all)[order[n] as int] == parts[n]);
+        }
+        if has_steps(pointed(all), var, steps) {
+            let k = choose|k: int|
+                0 <= k < pointed(all).len() && reads_of(#[trigger] pointed(all)[k], var)
+                    && steps_of(field_in(pointed(all)[k])) == steps;
+            assert(order.contains(k as usize));
+            let n = choose|n: int| 0 <= n < order.len() && order[n] == k as usize;
+            assert(parts[n] == pointed(all)[k]);
+        }
+    }
+}
+
+/// What `Lowering::lay_one` has made of an input once it has set its columns: every column that it
+/// had, and where the parts are plain no other than theirs.
+#[verifier::spinoff_prover]
+proof fn lemma_laid_one(
+    old_one: Input,
+    now: Input,
+    made: Input,
+    read: Seq<Seq<Step>>,
+    names: Seq<String>,
+    all: Seq<&Part>,
+    order: Seq<usize>,
+    laid: bool,
+)
+    requires
+        now == (Input { depths: made.depths, ..old_one }),
+        now.source is Events && made.source is Events,
+        made.var@ == old_one.var@,
+        forall|name: Text| #[trigger] old_one.sets(name) ==> made.sets(name),
+        forall|name: Text| #[trigger] made.sets(name) ==> !beside(name),
+        forall|d: int, k: int|
+            0 <= d < made.depths@.len() && 0 <= k < made.depths@[d].0@.len() ==> is_said(
+                made.depths@[d].1@,
+                names,
+                (#[trigger] made.depths@[d].0@[k]).0@,
+            ),
+        forall|n: int| 0 <= n < order.len() ==> #[trigger] order[n] < all.len(),
+        forall|k: int| 0 <= k < all.len() ==> order.contains(#[trigger] (k as usize)),
+        all.len() <= usize::MAX,
+        laid ==> {
+            &&& laid_out(made.depths@, message_at(made.source))
+            &&& are_steps_of(read, picked(all, order), old_one.var@)
+            &&& opens_for(made.depths@, message_at(made.source), read)
+            &&& names.len() == read.len()
+            &&& forall|j: int|
+                0 <= j < read.len() ==> (#[trigger] names[j])@ == column_of(
+                    message_at(made.source),
+                    Reading { under: read[j], list: false },
+                )
+        },
+    ensures
+        input_grows(old_one, now),
+        laid ==> is_laid(now, pointed(all)),
+{
+    assert(now.depths == made.depths);
+    assert forall|name: Text| #[trigger] now.sets(name) implies made.sets(name) by {
+        let (d, j) = choose|d: int, j: int|
+            0 <= d < now.depths@.len() && 0 <= j < now.depths@[d].0@.len() && (
+            #[trigger] now.depths@[d].0@[j]).0@ == name;
+        assert(made.depths@[d].0@[j].0@ == name);
+    }
+    assert forall|name: Text| #[trigger] has(old_one, name) implies has(now, name) by {
+        assert(old_one.sets(name));
+        assert(made.sets(name));
+        let (d, j) = choose|d: int, j: int|
+            0 <= d < made.depths@.len() && 0 <= j < made.depths@[d].0@.len() && (
+            #[trigger] made.depths@[d].0@[j]).0@ == name;
+        assert(now.depths@[d].0@[j].0@ == name);
+    }
+    if laid {
+        lemma_picked_all(read, all, order, old_one.var@);
+        let of = message_at(made.source);
+        assert forall|d: int, k: int|
+            0 <= d < now.depths@.len() && 0 <= k < now.depths@[d].0@.len() implies is_column_of(
+            now.depths@,
+            of,
+            read,
+            d,
+            (#[trigger] now.depths@[d].0@[k]).0@,
+        ) by {
+            let name = made.depths@[d].0@[k].0@;
+            assert(is_said(made.depths@[d].1@, names, name));
+            if exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name {
+                let i = choose|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name;
+                assert(read.contains(read[i]));
+            }
+        }
+    }
 }
 
 /// Whether an input sets the columns of the fields that some parts have of its variable, and
@@ -721,19 +838,23 @@ impl Lowering<'_, '_> {
         let mut made = Input::new(was.var.as_str(), Source::Events, was.at);
         proof_decl! { let ghost mut read = Seq::<Seq<Step>>::empty(); }
         let mut names: Vec<String> = Vec::new();
+        let order = in_order(was, all);
+        proof_decl! { let ghost parts = picked(all@, order@); }
         let mut k = 0;
-        proof! { assert(pointed(all@).take(0) =~= Seq::<Part>::empty()); }
+        proof! { assert(parts.take(0) =~= Seq::<Part>::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 input < self.inputs@.len(),
                 *was == self.inputs@[input as int],
-                k <= all@.len(),
+                k <= order@.len(),
+                parts == picked(all@, order@),
+                forall|n: int| 0 <= n < order@.len() ==> #[trigger] order@[n] < all@.len(),
                 made.source is Events,
                 made.var@ == was.var@,
                 self.profile.says().language == "yaral"@ && (forall|k: int|
                     0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k])) ==> {
                     &&& laid_out(made.depths@, message_at(made.source))
-                    &&& are_steps_of(read, pointed(all@).take(k as int), was.var@)
+                    &&& are_steps_of(read, parts.take(k as int), was.var@)
                     &&& opens_for(made.depths@, message_at(made.source), read)
                     &&& names@.len() == read.len()
                     &&& forall|j: int| 0 <= j < read.len() ==> (#[trigger] names@[j])@ == column_of(
@@ -741,22 +862,23 @@ impl Lowering<'_, '_> {
                         Reading { under: read[j], list: false },
                     )
                 },
-            decreases all@.len() - k,
+            decreases order@.len() - k,
         ))]
-        while k < all.len() {
+        while k < order.len() {
+            let part = all[order[k]];
             proof_decl! {
                 let ghost laid = self.profile.says().language == "yaral"@ && (forall|k: int|
                     0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k]));
                 let ghost had = read;
             }
             proof! {
-                assert(pointed(all@)[k as int] == *all@[k as int]);
+                assert(parts[k as int] == *part);
                 if laid {
-                    assert(part_plain(*all@[k as int]));
-                    lemma_steps_more(had, pointed(all@), k as int, was.var@);
+                    assert(part_plain(*part));
+                    lemma_steps_more(had, parts, k as int, was.var@);
                 }
             }
-            match &all[k].is {
+            match &part.is {
                 Kind::Field(path) if path.of.as_str() == was.var.as_str() => {
                     let (root, raw) = fields::root_in(&Source::Events, path.steps.as_slice());
                     proof! {
@@ -766,7 +888,7 @@ impl Lowering<'_, '_> {
                     let typed = fields::walk(root, raw);
                     let name = fields::written(typed.steps.as_slice());
                     if !is_own_name(name.as_str()) {
-                        let at = self.session.place(all[k].at);
+                        let at = self.session.place(part.at);
                         proof_decl! { let ghost before = made; }
                         names.push(made.read(self.profile, &typed, false, at));
                         proof! {
@@ -798,39 +920,103 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost old_one = *was; }
         self.inputs[input].depths = made.depths;
         proof! {
-            let now = self.inputs@[input as int];
-            assert(now.depths == made.depths);
-            assert forall|name: Text| #[trigger] now.sets(name) implies made.sets(name) by {
-                let (d, j) = choose|d: int, j: int|
-                    0 <= d < now.depths@.len() && 0 <= j < now.depths@[d].0@.len() && (
-                    #[trigger] now.depths@[d].0@[j]).0@ == name;
-                assert(made.depths@[d].0@[j].0@ == name);
-            }
-            assert forall|name: Text| #[trigger] has(old_one, name) implies has(now, name) by {
-                assert(old_one.sets(name));
-                assert(made.sets(name));
-                let (d, j) = choose|d: int, j: int|
-                    0 <= d < made.depths@.len() && 0 <= j < made.depths@[d].0@.len() && (
-                    #[trigger] made.depths@[d].0@[j]).0@ == name;
-                assert(now.depths@[d].0@[j].0@ == name);
-            }
-            assert(pointed(all@).take(k as int) =~= pointed(all@));
-            if self.profile.says().language == "yaral"@ && (forall|k: int|
-                0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k])) {
-                let of = message_at(made.source);
-                assert forall|d: int, k: int| 0 <= d < now.depths@.len() && 0 <= k < now.depths@[d].0@.len() implies
-                    is_column_of(now.depths@, of, read, d, (#[trigger] now.depths@[d].0@[k]).0@) by {
-                    let name = made.depths@[d].0@[k].0@;
-                    assert(is_said(made.depths@[d].1@, names@, name));
-                    if exists|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == name {
-                        let i = choose|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == name;
-                        assert(read.contains(read[i]));
-                    }
-                }
-            }
+            let laid = self.profile.says().language == "yaral"@ && (forall|k: int|
+                0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k]));
+            assert(parts.take(k as int) =~= parts);
+            lemma_laid_one(
+                old_one, self.inputs@[input as int], made, read, names@, all@, order@, laid,
+            );
         }
         true
     }
+}
+
+/// The places of some parts in the order that their columns are set again: first those of the columns
+/// that an input has, in its order, which does not depend on the order of the lines; then each.
+#[verus_spec(r =>
+    ensures
+        forall|n: int| 0 <= n < r@.len() ==> #[trigger] r@[n] < all@.len(),
+        forall|k: int| 0 <= k < all@.len() ==> r@.contains(#[trigger] (k as usize)),
+        all@.len() <= usize::MAX,
+)]
+fn in_order(was: &Input, all: &[&Part]) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::new();
+    let mut d = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            d <= was.depths@.len(),
+            forall|n: int| 0 <= n < order@.len() ==> #[trigger] order@[n] < all@.len(),
+        decreases was.depths@.len() - d,
+    ))]
+    while d < was.depths.len() {
+        let columns = &was.depths[d].0;
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= columns@.len(),
+                forall|n: int| 0 <= n < order@.len() ==> #[trigger] order@[n] < all@.len(),
+            decreases columns@.len() - j,
+        ))]
+        while j < columns.len() {
+            if let Some(k) = part_of(was.var.as_str(), columns[j].0.as_str(), all) {
+                order.push(k);
+            }
+            j += 1;
+        }
+        d += 1;
+    }
+    let mut k = 0;
+    proof_decl! { let ghost first = order@.len() as int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= all@.len(),
+            order@.len() == first + k,
+            forall|n: int| 0 <= n < order@.len() ==> #[trigger] order@[n] < all@.len(),
+            forall|n: int| 0 <= n < k ==> #[trigger] order@[first + n] == n,
+        decreases all@.len() - k,
+    ))]
+    while k < all.len() {
+        order.push(k);
+        k += 1;
+    }
+    proof! {
+        assert forall|k: int| 0 <= k < all@.len() implies order@.contains(#[trigger] (k as usize)) by {
+            assert(order@[first + k] == k);
+        }
+    }
+    order
+}
+
+/// The place of the first of some parts that is a field of a variable with a column of this name: its
+/// own, or that of an element of it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(k) ==> k < all@.len(),
+)]
+fn part_of(var: &str, column: &str, all: &[&Part]) -> Option<usize> {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= all@.len(),
+        decreases all@.len() - k,
+    ))]
+    while k < all.len() {
+        match &all[k].is {
+            Kind::Field(path) if path.of.as_str() == var => {
+                let (root, raw) = fields::root_in(&Source::Events, path.steps.as_slice());
+                let typed = fields::walk(root, raw);
+                let name = fields::written(typed.steps.as_slice());
+                if name.as_str() == column
+                    || fields::glued("$element.", name.as_str(), "").as_str() == column
+                {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
 }
 
 /// Whether a column is one that an event names itself.

@@ -8,13 +8,11 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Tuple};
-use opentide_semantics::meaning::World;
 use opentide_semantics::formed::admits;
-use opentide_semantics::module as means;
 use opentide_semantics::kept_columns::lemma_with;
-use opentide_semantics::value::{
-    Record, Text, Value, below, column, holds, one, over, value_at,
-};
+use opentide_semantics::meaning::World;
+use opentide_semantics::module as means;
+use opentide_semantics::value::{Record, Text, Value, below, column, holds, one, over, value_at};
 use opentide_yaral::reading::{Part, Path};
 use vstd::prelude::*;
 
@@ -23,8 +21,8 @@ use super::counts::lemma_event_of;
 use super::event_rows::{
     Layout, event_shaped, is_open, laid, made, many, opens_well, reads_well, whole_of,
 };
-use super::fields::{Input, Raw};
 use super::fed::{Fed, source_told};
+use super::fields::{Input, Raw};
 use super::fits::{
     answers_boxes, comes_from, fits, fits_groups, fits_own, fits_stages, fits_tables,
     fits_variables, has, input_of, lemma_input_named, located, own_root, own_under, path_fits,
@@ -34,39 +32,38 @@ use super::handing::{lemma_same_end, own_value};
 use super::laid::{goes_through, layout_of, message_at, opens_at, opens_for, read_through};
 use super::meaning::asked::{Asked, From, Root, Step, Typing};
 use super::meaning::fields::{
-    elements, looked, prefix, read_at, record, rootless, seen, start, step_of,
-    steps_of,
+    elements, looked, prefix, read_at, record, rootless, seen, start, step_of, steps_of,
 };
-use super::meaning::stages::copies::Copy;
 use super::meaning::held;
+use super::meaning::stages::copies::Copy;
 use super::meaning::stages::events::{Bound, Ctx as Pages, Picks, events_of, rows_of, source_of};
 use super::meaning::stages::reads::variables;
 use super::node_rows::{lemma_copy_fits, level_as, made_as, row_of_copy, seen_as};
 use super::opened::{behind, items, last_open, raw};
+use super::ordinary::{
+    Made, cols_of, fed_of, lemma_col_named, lemma_own_held, made_right, only, own_ask, own_held,
+    row_at, rows_fit, var_of,
+};
 use super::own::{
     lemma_first_steps, lemma_list_told, lemma_walked_repeats, names_only, of_a_time, repeated_at,
     shaped, told_of,
 };
 use super::own_rows::{lemma_found, lemma_own_fits};
-use super::windowed::any_row;
 use super::read_rows::{Reads, bare_row};
 use super::relaid::{
     are_columns_of, are_steps_of, field_in, has_steps, is_column_of, is_laid, is_own, part_plain,
     path_plain, reads_of,
 };
+use super::sifted::pairs_with;
 use super::spelled::unique::{
     lemma_spelled_not_dollar, lemma_spelled_unique, reader_steps, spelled,
 };
 use super::spelled::{below_root, ends_repeated, own_name, read_name, walked, written_as};
-use super::ordinary::{
-    Made, cols_of, fed_of, lemma_col_named, lemma_own_held, made_right, only, own_ask, own_held,
-    row_at, rows_fit, var_of,
-};
-use super::sifted::pairs_with;
 use super::stood::{defined, line_at, plain_lines};
 use super::unnested::{
     Reading, column_of, depth_of, element_of, lemma_column_unique, level_of, readable, shaped_in,
 };
+use super::windowed::any_row;
 use super::{Ctx, Lowering};
 use crate::told::{gives, lemma_plain_gives};
 
@@ -95,8 +92,7 @@ proof fn lemma_step_told(read: Seq<Seq<Step>>, parts: Seq<Part>, var: Text, step
         read.contains(steps),
         forall|k: int| 0 <= k < parts.len() ==> part_plain(#[trigger] parts[k]),
     ensures
-        exists|path: Path| #[trigger]
-            path_plain(path) && !is_own(path) && steps_of(path) == steps,
+        exists|path: Path| #[trigger] path_plain(path) && !is_own(path) && steps_of(path) == steps,
 {
     assert(has_steps(parts, var, steps));
     let k = choose|k: int|
@@ -133,8 +129,8 @@ pub(super) proof fn lemma_layout_told(input: Input, parts: Seq<Part>)
     assert(l.of == of && laid(l) && made_as(depths, l));
     assert forall|name: Text| #[trigger] input.sets(name) implies is_set_in(l, name) by {
         let (d, k) = choose|d: int, k: int|
-            0 <= d < depths.len() && 0 <= k < depths[d].0@.len() && (
-            #[trigger] depths[d].0@[k]).0@ == name;
+            0 <= d < depths.len() && 0 <= k < depths[d].0@.len() && (#[trigger] depths[d].0@[k]).0@
+                == name;
         assert(!beside(name));
         assert(level_as(depths[d], l.of, l.reads[d], l.lists[d]));
         lemma_own_has(depths[d].0@);
@@ -143,7 +139,8 @@ pub(super) proof fn lemma_layout_told(input: Input, parts: Seq<Part>)
         let i = choose|i: int| 0 <= i < own.len() && own[i] == depths[d].0@[k];
         assert(own[i].0@ == column_of(l.of, l.reads[d][i]));
     }
-    assert forall|d: int, i: int| 0 <= d < l.reads.len() && 0 <= i < l.reads[d].len() implies is_told(
+    assert forall|d: int, i: int|
+        0 <= d < l.reads.len() && 0 <= i < l.reads[d].len() implies is_told(
         #[trigger] l.reads[d][i],
     ) by {
         let r = l.reads[d][i];
@@ -277,13 +274,10 @@ proof fn lemma_steps_named(l: Lowering, i: int, path: Path, all: bool)
 
 /// The column of a layout that a path is read from: it was set for the same steps.
 #[verifier::spinoff_prover]
-proof fn lemma_path_column(
-    l: Lowering,
-    i: int,
-    parts: Seq<Part>,
-    path: Path,
-    all: bool,
-) -> (r: (int, int))
+proof fn lemma_path_column(l: Lowering, i: int, parts: Seq<Part>, path: Path, all: bool) -> (r: (
+    int,
+    int,
+))
     requires
         0 <= i < l.inputs@.len(),
         l.inputs@[i].source is Events,
@@ -472,13 +466,11 @@ proof fn lemma_no_own_name(under: Seq<Step>)
     if own_under(From::Events, Root::Udm, under) is Some {
         assert(under.drop_last().drop_last() =~= Seq::<Step>::empty());
         assert(under.drop_last() =~= seq![under[0]]);
-        assert(spelled(under) =~= "metadata.id"@ || spelled(under)
-            =~= "metadata.event_timestamp"@);
+        assert(spelled(under) =~= "metadata.id"@ || spelled(under) =~= "metadata.event_timestamp"@);
     }
 }
 
 // ---- The placeholders' columns beside them
-
 /// Whether a name is that of a placeholder's column, or the part of one before its dot.
 pub(super) open spec fn of_held(name: Text) -> bool {
     "$ph"@.is_prefix_of(name)
@@ -1074,12 +1066,7 @@ proof fn lemma_fields_fit(
         reveal_strlit("$id");
         reveal_strlit("$time");
         assert(record(seen(q, v)) == Value::Map(e.row));
-        lemma_plain_gives(
-            w,
-            means::Term::Field(name, None),
-            at,
-            looked(record(seen(q, v)), name),
-        );
+        lemma_plain_gives(w, means::Term::Field(name, None), at, looked(record(seen(q, v)), name));
     }
 }
 

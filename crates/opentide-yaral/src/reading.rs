@@ -5,8 +5,6 @@
 //! Parentheses are gone, a chain of `and` or of `or` is one list, and each name,
 //! number and text is read. What the reader does not know is said and not guessed:
 //! a text whose escape no page has is both of what it may be.
-//!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
 use opentide_core::duration::decimal_u64;

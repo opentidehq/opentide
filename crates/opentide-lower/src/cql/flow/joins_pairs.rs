@@ -749,7 +749,7 @@ proof fn lemma_join_stage(
 // ---- !join()
 /// The mark of a row found is on every pair, and on no row of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_marks(
+pub(in crate::cql) proof fn lemma_marks(
     g: Ground,
     s: Shape,
     t: Shape,
@@ -791,6 +791,82 @@ proof fn lemma_marks(
     lemma_reads(g, s.query, s.cols, x, mark());
 }
 
+/// Of a left join where no pair is without the mark, and no row of the query has one, the
+/// filter keeps the rows that have no pair.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_unmet_pairs(
+    main: Table,
+    right: Table,
+    lv: spec_fn(Record) -> Seq<Value>,
+    rv: spec_fn(Record) -> Seq<Value>,
+    way: Clash,
+)
+    requires
+        forall|i: int, r: int|
+            0 <= i < main.len() && 0 <= r < right.len() ==> !unmet(
+                #[trigger] paired(main[i].row, right[r].row, way),
+            ),
+        forall|i: int| 0 <= i < main.len() ==> unmet(#[trigger] main[i].row),
+    ensures
+        kept(
+            pairs_of(Missing::Alone, main, right, lv, rv, way) + without_pair(
+                Missing::Alone,
+                main,
+                right,
+                lv,
+                rv,
+            ),
+            |row: Record| unmet(row),
+        ) == without_pair(Missing::Alone, main, right, lv, rv),
+{
+    hide(unmet);
+    let m = Missing::Alone;
+    let passes = |t: Tuple| unmet(t.row);
+    let pairs = pairs_of(m, main, right, lv, rv, way);
+    let alone = without_pair(m, main, right, lv, rv);
+    let each = Seq::new(main.len(), |i: int| pairs_for(m, main[i], right, lv, rv, way));
+    lemma_flatten_runs(each);
+    let unmet_not = |t: Tuple| !unmet(t.row);
+    assert forall|i: int, k: int| 0 <= i < each.len() && 0 <= k < each[i].len() implies unmet_not(
+        #[trigger] each[i][k],
+    ) by {
+        let found = |row: Record| is_pair(m, lv(main[i].row), rv(row));
+        let of = |t: Tuple| found(t.row);
+        let some = kept(right, found);
+        assert(some =~= right.filter(of)) by {
+            assert((|t: Tuple| found(t.row)) =~= of);
+        }
+        assert(some.contains(some[k]));
+        right.lemma_filter_contains_rev(of, some[k]);
+        let r = choose|r: int| 0 <= r < right.len() && right[r] == some[k];
+        assert(each[i][k].row == paired(main[i].row, right[r].row, way));
+    }
+    lemma_runs_hold(each, unmet_not);
+    assert forall|i: int| 0 <= i < pairs.len() implies !passes(#[trigger] pairs[i]) by {
+        assert(unmet_not(run_on(each)[i]));
+    }
+    lemma_none(pairs, passes);
+    assert forall|i: int| 0 <= i < alone.len() implies passes(#[trigger] alone[i]) by {
+        let stays_row = |row: Record| !has_pair(m, lv(row), right, rv);
+        let stays = |t: Tuple| stays_row(t.row);
+        assert(alone =~= main.filter(stays)) by {
+            assert((|row: Record| !is_out(m, lv(row)) && !has_pair(m, lv(row), right, rv))
+                =~= stays_row);
+            assert((|t: Tuple| stays_row(t.row)) =~= stays);
+        }
+        main.lemma_filter_contains_rev(stays, alone[i]);
+        let k = choose|k: int| 0 <= k < main.len() && main[k] == alone[i];
+        assert(unmet(main[k].row));
+    }
+    lemma_all(alone, passes);
+    Seq::filter_distributes_over_add(pairs, alone, passes);
+    assert(Seq::<Tuple>::empty() + alone =~= alone);
+    let unmet_row = |row: Record| unmet(row);
+    assert(kept(pairs + alone, unmet_row) =~= (pairs + alone).filter(passes)) by {
+        assert((|t: Tuple| unmet_row(t.row)) =~= passes);
+    }
+}
+
 /// The rows of the left join that the filter keeps are the rows that no row was found
 /// for.
 #[verifier::spinoff_prover]
@@ -828,47 +904,15 @@ proof fn lemma_unmet_table(
     hide(sound);
     hide(unmet);
     hide(sides);
-    let (m, lv, rv) = (Missing::Alone, main_values(g, s, fields), right_values(fields.len()));
-    let passes = |t: Tuple| unmet(t.row);
-    let pairs = pairs_of(m, main, right, lv, rv, way);
-    let alone = without_pair(m, main, right, lv, rv);
-    let each = Seq::new(main.len(), |i: int| pairs_for(m, main[i], right, lv, rv, way));
-    lemma_flatten_runs(each);
-    let unmet_not = |t: Tuple| !unmet(t.row);
-    assert forall|i: int, k: int| 0 <= i < each.len() && 0 <= k < each[i].len() implies unmet_not(
-        #[trigger] each[i][k],
+    assert forall|i: int, r: int| 0 <= i < main.len() && 0 <= r < right.len() implies !unmet(
+        #[trigger] paired(main[i].row, right[r].row, way),
     ) by {
-        let has = |r: int| pairs_with(g, s, fields, true, main[i].row, right, r);
-        lemma_pairs_at(g, s, fields, main[i], right, true, way, has);
-        lemma_places(right.len(), has);
-        let r = places(right.len(), has)[k];
-        assert(0 <= r < right.len());
         lemma_marked(g, s, t, a, main[i].row, under, first, kat, right, rows, r, way);
     }
-    lemma_runs_hold(each, unmet_not);
-    assert forall|i: int| 0 <= i < pairs.len() implies !passes(#[trigger] pairs[i]) by {
-        assert(unmet_not(run_on(each)[i]));
+    assert forall|i: int| 0 <= i < main.len() implies unmet(#[trigger] main[i].row) by {
+        lemma_own_unmet(g, s, main[i].row);
     }
-    lemma_none(pairs, passes);
-    assert forall|i: int| 0 <= i < alone.len() implies passes(#[trigger] alone[i]) by {
-        let stays_row = |row: Record| !has_pair(m, lv(row), right, rv);
-        let stays = |t: Tuple| stays_row(t.row);
-        assert(alone =~= main.filter(stays)) by {
-            assert((|row: Record| !is_out(m, lv(row)) && !has_pair(m, lv(row), right, rv))
-                =~= stays_row);
-            assert((|t: Tuple| stays_row(t.row)) =~= stays);
-        }
-        main.lemma_filter_contains_rev(stays, alone[i]);
-        let k = choose|k: int| 0 <= k < main.len() && main[k] == alone[i];
-        lemma_own_unmet(g, s, main[k].row);
-    }
-    lemma_all(alone, passes);
-    Seq::filter_distributes_over_add(pairs, alone, passes);
-    assert(Seq::<Tuple>::empty() + alone =~= alone);
-    let unmet_row = |row: Record| unmet(row);
-    assert(kept(pairs + alone, unmet_row) =~= (pairs + alone).filter(passes)) by {
-        assert((|t: Tuple| unmet_row(t.row)) =~= passes);
-    }
+    lemma_unmet_pairs(main, right, main_values(g, s, fields), right_values(fields.len()), way);
 }
 
 /// A pair of the row has the mark.
@@ -902,7 +946,7 @@ proof fn lemma_marked(
 }
 
 /// A row of the query has no mark.
-proof fn lemma_own_unmet(g: Ground, s: Shape, x: Record)
+pub(in crate::cql) proof fn lemma_own_unmet(g: Ground, s: Shape, x: Record)
     requires
         sound(g, s.query, s.cols, x),
         value_at(x, mark()) is Missing,
