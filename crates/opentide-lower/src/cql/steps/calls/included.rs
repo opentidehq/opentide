@@ -1,5 +1,6 @@
 //! `match()` of one row by one field over a lookup file, with the columns that `include`
-//! names: the events that a row of the file has in the column, each with those columns.
+//! names: the events that a row of the file has in the column, in its letter case or with
+//! `ignoreCase=true`, each with those columns.
 //!
 //! The page: "`include`: Columns to include in the events"; `nrows` is 1 and `strict` true,
 //! so the function (also with `nrows=1` written out) "selects only the events that match a key in the file", and "will use the
@@ -10,10 +11,14 @@
 //! other form, a name that the query gives a table of its own, a column of the query's own
 //! names, of `@` or of the key, and rows in an order of their own, are left to `join_entry`.
 
+#[cfg(verus_keep_ghost)]
+use super::super::super::keyed_test::{How, exact, keys_as};
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
 
 use super::super::super::steps::written::{
@@ -60,7 +65,7 @@ use super::super::super::keyed_all::{
     keys_all, lemma_all_passed, lemma_every_key, lemma_one_key, lemma_rows_met, meets_all, param,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{cell_of, keys_alike};
+use super::super::super::keyed_test::{cell_of, folding, keys_alike, mode_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::lemma_plans_files;
 #[cfg(verus_keep_ghost)]
@@ -277,6 +282,7 @@ proof fn lemma_last_in(names: Seq<Text>, c: Text)
 /// What is chosen for each column of one row, and what a field of such a name holds.
 #[verifier::spinoff_prover]
 proof fn lemma_values(
+    how: How,
     w: World,
     names: Names,
     s: Shape,
@@ -301,7 +307,7 @@ proof fn lemma_values(
         s.cols.lists =~= Set::empty(),
         plain_names(inc),
         keyed(fields, columns),
-        of_fields(t, fields, columns, inc),
+        of_fields(t, how, fields, columns, inc),
         0 <= j < refs.len(),
         all_one(stored(refs[j])),
         looked(r0, ra, stored(refs[j]), n, inc),
@@ -606,6 +612,7 @@ proof fn lemma_cleared_values(
 /// one with the columns of the file's row, or with LogScale's answers.
 #[verifier::spinoff_prover]
 proof fn lemma_one_row(
+    how: How,
     w: World,
     names: Names,
     s: Shape,
@@ -632,7 +639,7 @@ proof fn lemma_one_row(
         all_there(present, r0),
         plain_names(inc),
         keyed(fields, columns),
-        of_fields(t, fields, columns, inc),
+        of_fields(t, how, fields, columns, inc),
         0 <= j < refs.len(),
         all_one(stored(refs[j])),
         looked(r0, ra, stored(refs[j]), n, inc),
@@ -660,7 +667,7 @@ proof fn lemma_one_row(
     assert(sound(g, query, cols, r0));
     let values = chosen_all(g, query, cols, span, fields, inc, ra);
     let f = stored(refs[j]);
-    lemma_values(w, names, s, present, span, refs, j, n, t, fields, columns, inc, r0, ra);
+    lemma_values(how, w, names, s, present, span, refs, j, n, t, fields, columns, inc, r0, ra);
     let to = fields_to(inc);
     assert(columns_of(to) =~= inc) by {
         assert forall|i: int| 0 <= i < inc.len() implies column_of(#[trigger] inc[i]) == inc[i] by {
@@ -892,6 +899,7 @@ pub open spec fn cleared(r: Record, k: nat) -> Record {
 
 /// What one run of the apply's plan holds, for a row without those columns.
 proof fn lemma_run(
+    how: How,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -905,8 +913,9 @@ proof fn lemma_run(
     optional: bool,
 )
     requires
+        how.mode is Exact,
         takes_one(w, p, cond, file, inc),
-        keys_all(cond, columns),
+        keys_all(how, cond, columns),
         vs.len() == columns.len(),
         forall|k: int|
             0 <= k < columns.len() ==> at.params.contains_pair(param(k), #[trigger] vs[k])
@@ -924,7 +933,7 @@ proof fn lemma_run(
     ensures
         ({
             let refs = (w.env.references)(file);
-            let at_ = hits(refs, columns, vs);
+            let at_ = hits(folding(how, w.env), refs, columns, vs);
             table(w, p, at) matches Ok(found) && {
                 &&& at_.len() == 0 ==> laid(one_, found, optional) == if optional {
                     seq![one_]
@@ -949,8 +958,8 @@ proof fn lemma_run(
     let window = *keep->Keep_input;
     let filtered = *window->Window_input;
     let set = p->Map_set;
-    let holds = |row: Record| meets_all(vs, columns, row);
-    lemma_rows_met(w, filtered, at.part(0).part(0).part(0), cond, columns, file, vs);
+    let holds = |row: Record| meets_all(Mode::Exact, folding(how, w.env), vs, columns, row);
+    lemma_rows_met(how, w, filtered, at.part(0).part(0).part(0), cond, columns, file, vs);
     let from = inc.push("$matches"@);
     assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).1 == means::Term::Field(
         from[i],
@@ -962,11 +971,12 @@ proof fn lemma_run(
     }
     lemma_one_counted(w, p, at, "$matches"@, from);
     let rows = crate::told::kept(unbacked(all), holds);
-    let at_ = hits(refs, columns, vs);
-    lemma_hits(refs, columns, vs);
+    let at_ = hits(folding(how, w.env), refs, columns, vs);
+    lemma_hits(folding(how, w.env), refs, columns, vs);
     // The rows kept are those of the numbers that are met.
     let numbers = Seq::new(refs.len(), |j: int| j);
-    let meets_at = |j: int| meets_all(vs, columns, stored(refs[j]));
+    let meets_at = |j: int|
+        meets_all(Mode::Exact, folding(how, w.env), vs, columns, stored(refs[j]));
     let of = unbacked(all);
     assert(at_ == numbers.filter(meets_at));
     super::super::super::flow::orders::lemma_filter_made(
@@ -1218,6 +1228,7 @@ proof fn lemma_flat_events(g: Ground, s: Shape, parts: Seq<Table>)
 /// What the apply gives for one row of the input: nothing where no row of the file meets
 /// its key, and else one row with the columns of one that does.
 pub open spec fn taken_row(
+    case: Folding,
     refs: Seq<Record>,
     columns: Seq<Text>,
     vs: Seq<Value>,
@@ -1226,7 +1237,7 @@ pub open spec fn taken_row(
     part: Table,
     left: bool,
 ) -> bool {
-    let at_ = hits(refs, columns, vs);
+    let at_ = hits(case, refs, columns, vs);
     &&& at_.len() == 0 ==> part == if left {
         seq![Tuple { row: cleared(one_.row, inc.len()), behind: one_.behind }]
     } else {
@@ -1243,6 +1254,7 @@ pub open spec fn taken_row(
 /// What the apply gives, over the input's rows without the columns that hold values.
 #[verifier::spinoff_prover]
 proof fn lemma_applied(
+    how: How,
     w: World,
     applied: means::Plan,
     at: Scope,
@@ -1259,6 +1271,7 @@ proof fn lemma_applied(
     strict: bool,
 )
     requires
+        how.mode is Exact,
         has_plans(w, names),
         forall|g: Ground| #[trigger] (names.given)(g) ==> super::super::super::flow::vendors(g),
         super::super::super::flow::vendors(ground(w)),
@@ -1273,7 +1286,7 @@ proof fn lemma_applied(
         },
         forall|i: int| 0 <= i < rows.len() ==> fit(ground(w), s, (#[trigger] rows[i]).row),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(how, cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|j: int, k: int|
             0 <= j < rows_of(w, file).len() && 0 <= k < columns.len() ==> one_string(
@@ -1292,6 +1305,7 @@ proof fn lemma_applied(
                 &&& table(w, applied, at) == Ok::<Table, Stop>(parts.flatten())
                 &&& forall|i: int|
                     0 <= i < rows.len() ==> taken_row(
+                        folding(how, w.env),
                         (w.env.references)(file),
                         columns,
                         keys_in(ground(w), s.query, s.cols, fields, (#[trigger] rows[i]).row),
@@ -1358,7 +1372,16 @@ proof fn lemma_applied(
     let parts = Seq::new(rows.len(), |i: int| gone(i)->Ok_0);
     assert forall|i: int| 0 <= i < rows.len() implies #[trigger] gone(i) == Ok::<Table, Stop>(
         parts[i],
-    ) && taken_row(refs, columns, key_of(rows[i].row), inc, rows[i], parts[i], !strict) by {
+    ) && taken_row(
+        folding(how, w.env),
+        refs,
+        columns,
+        key_of(rows[i].row),
+        inc,
+        rows[i],
+        parts[i],
+        !strict,
+    ) by {
         let r0 = rows[i].row;
         assert(fit(g, s, cleared_rows[i].row));
         let given = passed_in(params, values(cleared_rows[i].row));
@@ -1378,6 +1401,7 @@ proof fn lemma_applied(
             assert(as_map(given).contains_pair(param(x), vs[x]));
         }
         lemma_run(
+            how,
             w,
             plan,
             here,
@@ -1398,6 +1422,7 @@ proof fn lemma_applied(
     assert(parts.take(rows.len() as int) =~= parts);
     assert(table(w, applied, at) == Ok::<Table, Stop>(parts.flatten()));
     assert forall|i: int| 0 <= i < rows.len() implies taken_row(
+        folding(how, w.env),
         refs,
         columns,
         keys_in(g, s.query, s.cols, fields, (#[trigger] rows[i]).row),
@@ -1544,6 +1569,7 @@ proof fn lemma_mapped_both(
 /// What one row of the input gives: the events that `match()` makes of it.
 #[verifier::spinoff_prover]
 proof fn lemma_done_row(
+    how: How,
     w: World,
     names: Names,
     s: Shape,
@@ -1568,12 +1594,13 @@ proof fn lemma_done_row(
         s.cols.lists =~= Set::empty(),
         plain_names(inc),
         keyed(fields, columns),
-        of_fields(t, fields, columns, inc),
+        of_fields(t, how, fields, columns, inc),
         t.strict == !left,
         forall|j: int| 0 <= j < refs.len() ==> all_one(#[trigger] stored(refs[j])),
         said.len() == inc.len(),
         forall|i: int| 0 <= i < inc.len() ==> (#[trigger] said[i]).0 == inc[i],
         taken_row(
+            folding(how, w.env),
             refs,
             columns,
             keys_in(ground(w), s.query, s.cols, fields, one_.row),
@@ -1593,6 +1620,7 @@ proof fn lemma_done_row(
             );
             &&& all_alike(
                 made_of(
+                    folding(how, w.env),
                     refs,
                     t,
                     columns,
@@ -1613,9 +1641,9 @@ proof fn lemma_done_row(
     let t_shape = behind_shape(s, present, inc);
     let end = |x: Tuple| ended(g, s.query, s.cols, span, fields, inc, said, x);
     let done = part.map_values(end);
-    let at_ = hits(refs, columns, vs);
-    lemma_hits(refs, columns, vs);
-    let made = made_of(refs, t, columns, vs, e, asked_of);
+    let at_ = hits(folding(how, w.env), refs, columns, vs);
+    lemma_hits(folding(how, w.env), refs, columns, vs);
+    let made = made_of(folding(how, w.env), refs, t, columns, vs, e, asked_of);
     if at_.len() > 0 {
         let (h, ra) = choose|h: int, new: Record|
             {
@@ -1631,6 +1659,7 @@ proof fn lemma_done_row(
         lemma_ends(ra, said, inc, values, new);
         assert(all_there(present, r0));
         lemma_one_row(
+            how,
             w,
             names,
             s,
@@ -1674,6 +1703,7 @@ proof fn lemma_done_row(
 /// The rows that `match()` makes of rows that sit, as rows of the flow behind it.
 #[verifier::spinoff_prover]
 proof fn lemma_stage_sits(
+    how: How,
     g: Ground,
     s: Shape,
     t_shape: Shape,
@@ -1688,6 +1718,7 @@ proof fn lemma_stage_sits(
     strict: bool,
 )
     requires
+        how.mode is Exact,
         sits(g, s, may, rows),
         t_shape.query == s.query,
         t_shape.by == s.by,
@@ -1701,8 +1732,9 @@ proof fn lemma_stage_sits(
         forall|i: int|
             0 <= i < rows.len() ==> all_alike(
                 made_of(
+                    folding(how, g.env),
                     (g.env.references)(file),
-                    taking(fields, columns, inc, strict),
+                    taking(how, fields, columns, inc, strict),
                     columns,
                     keys_in(g, s.query, s.cols, fields, (#[trigger] rows[i]).row),
                     event_of(g, s.query, s.cols, rows[i].row),
@@ -1729,12 +1761,16 @@ proof fn lemma_stage_sits(
             t_shape,
             behind(
                 may,
-                lookup_stage(file, taking(fields, columns, inc, strict), source_at(s.query, span)),
+                lookup_stage(
+                    file,
+                    taking(how, fields, columns, inc, strict),
+                    source_at(s.query, span),
+                ),
             ),
             done.flatten(),
         ),
 {
-    let t = taking(fields, columns, inc, strict);
+    let t = taking(how, fields, columns, inc, strict);
     let refs = (g.env.references)(file);
     let out = done.flatten();
     let e = |i: int| event_of(g, s.query, s.cols, rows[i].row);
@@ -1744,6 +1780,7 @@ proof fn lemma_stage_sits(
         rows.len(),
         |i: int|
             made_of(
+                folding(how, g.env),
                 refs,
                 t,
                 columns,
@@ -1772,6 +1809,7 @@ proof fn lemma_stage_sits(
     assert forall|i: int| 0 <= i < made.len() implies all_alike(#[trigger] made[i], shown[i]) by {
         assert(all_alike(
             made_of(
+                folding(how, g.env),
                 refs,
                 t,
                 columns,
@@ -1813,6 +1851,7 @@ proof fn lemma_stage_sits(
             assert(asked_name(before[i]) =~= asked_of(i));
             lemma_event_said(
                 rows_asked(g),
+                how,
                 refs,
                 t,
                 fields,
@@ -1842,6 +1881,7 @@ proof fn lemma_stage_sits(
 /// What the nodes give in a run: the parts that the input's rows give, each mapped.
 #[verifier::spinoff_prover]
 proof fn lemma_gives_table(
+    how: How,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -1861,6 +1901,7 @@ proof fn lemma_gives_table(
     strict: bool,
 )
     requires
+        how.mode is Exact,
         flows(input, names, s, may),
         has_plans(w, names),
         forall|g: Ground| #[trigger]
@@ -1869,7 +1910,7 @@ proof fn lemma_gives_table(
         s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
         s.cols.lists =~= Set::empty(),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(how, cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|q: Asked, w: World, here: Scope, i: int|
             #![trigger (Place { query: s.query, cols: s.cols }).sees(q, w, here), set[i]]
@@ -1901,6 +1942,7 @@ proof fn lemma_gives_table(
                     )
                     &&& forall|i: int|
                         0 <= i < rows.len() ==> taken_row(
+                            folding(how, w.env),
                             (g.env.references)(file),
                             columns,
                             keys_in(g, s.query, s.cols, fields, (#[trigger] rows[i]).row),
@@ -1917,7 +1959,7 @@ proof fn lemma_gives_table(
     assert((names.given)(g));
     assert(text_files(g));
     let k = inc.len();
-    let t = taking(fields, columns, inc, strict);
+    let t = taking(how, fields, columns, inc, strict);
     let stripped = *p->Map_input;
     let applied = *stripped->Map_input;
     let clear = *applied->Apply_input;
@@ -1948,6 +1990,7 @@ proof fn lemma_gives_table(
     assert(refs == (w.env.references)(file));
     assert forall|i: int| 0 <= i < rows.len() implies fit(g, s, (#[trigger] rows[i]).row) by {}
     lemma_applied(
+        how,
         w,
         applied,
         place,
@@ -1969,6 +2012,7 @@ proof fn lemma_gives_table(
             &&& table(w, applied, place) == Ok::<Table, Stop>(parts.flatten())
             &&& forall|i: int|
                 0 <= i < rows.len() ==> taken_row(
+                    folding(how, w.env),
                     (w.env.references)(file),
                     columns,
                     keys_in(ground(w), s.query, s.cols, fields, (#[trigger] rows[i]).row),
@@ -1986,9 +2030,9 @@ proof fn lemma_gives_table(
             0 <= i < parts.len() && 0 <= y < parts[i].len() && found[x] == #[trigger] parts[i][y];
         let r0 = rows[i].row;
         let v = keys_in(g, s.query, s.cols, fields, r0);
-        assert(taken_row(refs, columns, v, inc, rows[i], parts[i], !strict));
+        assert(taken_row(folding(how, w.env), refs, columns, v, inc, rows[i], parts[i], !strict));
         reveal(taken_row);
-        let at_ = hits(refs, columns, v);
+        let at_ = hits(folding(how, w.env), refs, columns, v);
         assert(fit(g, s, r0));
         if at_.len() > 0 {
             let (h, new) = choose|h: int, new: Record|
@@ -2050,6 +2094,7 @@ pub open spec fn done_of(
 /// What the table of the nodes holds in a run, where the input's rows are these.
 #[verifier::spinoff_prover]
 proof fn lemma_table(
+    how: How,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -2069,6 +2114,7 @@ proof fn lemma_table(
     strict: bool,
 )
     requires
+        how.mode is Exact,
         flows(input, names, s, may),
         has_plans(w, names),
         forall|g: Ground| #[trigger]
@@ -2077,7 +2123,7 @@ proof fn lemma_table(
         s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
         s.cols.lists =~= Set::empty(),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(how, cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|q: Asked, w: World, here: Scope, i: int|
             #![trigger (Place { query: s.query, cols: s.cols }).sees(q, w, here), set[i]]
@@ -2100,7 +2146,11 @@ proof fn lemma_table(
             behind_shape(s, present, inc),
             behind(
                 may,
-                lookup_stage(file, taking(fields, columns, inc, strict), source_at(s.query, span)),
+                lookup_stage(
+                    file,
+                    taking(how, fields, columns, inc, strict),
+                    source_at(s.query, span),
+                ),
             ),
             out,
         ),
@@ -2111,12 +2161,13 @@ proof fn lemma_table(
     hide(ended);
     let g = ground(w);
     assert((names.given)(g));
-    let t = taking(fields, columns, inc, strict);
+    let t = taking(how, fields, columns, inc, strict);
     let stripped = *p->Map_input;
     let said = stripped->Map_set;
     let read = *(*(*stripped->Map_input)->Apply_input)->Map_input;
     let place = at.part(0).part(0);
     lemma_gives_table(
+        how,
         w,
         p,
         at,
@@ -2144,6 +2195,7 @@ proof fn lemma_table(
             )
             &&& forall|i: int|
                 0 <= i < rows.len() ==> taken_row(
+                    folding(how, w.env),
                     (g.env.references)(file),
                     columns,
                     keys_in(g, s.query, s.cols, fields, (#[trigger] rows[i]).row),
@@ -2159,6 +2211,7 @@ proof fn lemma_table(
     let t_shape = behind_shape(s, present, inc);
     assert forall|i: int| 0 <= i < rows.len() implies all_alike(
         made_of(
+            folding(how, w.env),
             refs,
             t,
             columns,
@@ -2178,6 +2231,7 @@ proof fn lemma_table(
         0 <= x < done[i].len() ==> fit(g, t_shape, (#[trigger] done[i][x]).row)) by {
         assert(fit(g, s, rows[i].row));
         assert(taken_row(
+            folding(how, w.env),
             refs,
             columns,
             keys_in(g, s.query, s.cols, fields, rows[i].row),
@@ -2187,6 +2241,7 @@ proof fn lemma_table(
             !strict,
         ));
         lemma_done_row(
+            how,
             w,
             names,
             s,
@@ -2215,7 +2270,7 @@ proof fn lemma_table(
     ) by {
         assert(fit(g, s, rows[i].row));
     }
-    lemma_stage_sits(g, s, t_shape, may, file, fields, columns, inc, span, rows, done, strict);
+    lemma_stage_sits(how, g, s, t_shape, may, file, fields, columns, inc, span, rows, done, strict);
 }
 
 /// The cells of a lookup file hold one string each.
@@ -2566,6 +2621,7 @@ proof fn lemma_ends(
 /// The nodes of the step give what the lookup says.
 #[verifier::spinoff_prover]
 proof fn lemma_lookup(
+    how: How,
     last: formal::Json,
     input: formal::Json,
     names: Names,
@@ -2583,6 +2639,7 @@ proof fn lemma_lookup(
     strict: bool,
 )
     requires
+        how.mode is Exact,
         flows(input, names, s, may),
         forall|g: Ground| #[trigger]
             (names.given)(g) ==> super::super::super::flow::vendors(g) && text_files(g),
@@ -2601,7 +2658,7 @@ proof fn lemma_lookup(
         s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
         s.cols.lists =~= Set::empty(),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(how, cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|q: Asked, w: World, here: Scope, i: int|
             #![trigger (Place { query: s.query, cols: s.cols }).sees(q, w, here), set[i]]
@@ -2625,14 +2682,18 @@ proof fn lemma_lookup(
             behind_shape(s, present, inc),
             behind(
                 may,
-                lookup_stage(file, taking(fields, columns, inc, strict), source_at(s.query, span)),
+                lookup_stage(
+                    file,
+                    taking(how, fields, columns, inc, strict),
+                    source_at(s.query, span),
+                ),
             ),
         ),
 {
     let shape = behind_shape(s, present, inc);
     let after = behind(
         may,
-        lookup_stage(file, taking(fields, columns, inc, strict), source_at(s.query, span)),
+        lookup_stage(file, taking(how, fields, columns, inc, strict), source_at(s.query, span)),
     );
     assert forall|w: World, p: means::Plan, at: Scope|
         has_plans(w, names) && #[trigger] says_plan(last, p) implies (#[trigger] table(
@@ -2642,6 +2703,7 @@ proof fn lemma_lookup(
     ) matches Ok(rows) && sits(ground(w), shape, after, rows)) by {
         assert(looks(w, p, input, cond, file, keys, inc, set, strict));
         lemma_table(
+            how,
             w,
             p,
             at,
@@ -2819,6 +2881,7 @@ proof fn lemma_not_written(args: Seq<(Text, Arg)>, name: Text)
 
 /// The lookup of this form.
 pub open spec fn taking(
+    how: How,
     fields: Seq<Text>,
     columns: Seq<Text>,
     inc: Seq<Text>,
@@ -2828,7 +2891,7 @@ pub open spec fn taking(
         fields: fields,
         columns: columns,
         mode: Mode::Exact,
-        ignore_case: false,
+        ignore_case: how.ignore,
         include: Include::Only(inc),
         nrows: match_rows(),
         strict,
@@ -2838,6 +2901,7 @@ pub open spec fn taking(
 /// What the pages say of a `match()` of this form.
 #[verifier::spinoff_prover]
 proof fn lemma_says_included(
+    how: How,
     query: Text,
     before: Layout,
     call: Call,
@@ -2870,18 +2934,24 @@ proof fn lemma_says_included(
         defined_table(query, file) is None,
         switch(args_of(call), "strict"@, true) == Some(strict),
         argument(args_of(call), "nrows"@) matches Some(a) ==> spelled(a) == Some("1"@),
-        super::usual_words::usual_words(args_of(call)),
+        how.mode is Exact,
+        super::usual_words::string_mode(args_of(call)),
+        switch(args_of(call), "ignoreCase"@, false) == Some(how.ignore),
     ensures
         join_means(
             query,
             before,
             call,
             depth,
-            lookup_stage(file, taking(fields, columns, inc, strict), source_at(query, call.at)),
+            lookup_stage(
+                file,
+                taking(how, fields, columns, inc, strict),
+                source_at(query, call.at),
+            ),
             after,
         ),
 {
-    reveal(super::usual_words::usual_words);
+    reveal(super::usual_words::string_mode);
     let args = args_of(call);
     let eight = included_parameters();
     reveal_strlit("file");
@@ -3575,6 +3645,7 @@ proof fn lemma_sets_keep(cols: Layout, to: Seq<(Text, bool)>)
 /// The nodes that `looked_nodes` makes, over a flow, are the flow behind the lookup.
 #[verifier::spinoff_prover]
 proof fn lemma_built(
+    how: How,
     l: Lowerer<'_>,
     cols: super::super::super::Columns,
     shape: Shape,
@@ -3590,6 +3661,7 @@ proof fn lemma_built(
     strict: bool,
 )
     requires
+        how.mode is Exact,
         flows(input, l.plans(), shape, was),
         shape.query == l.query@,
         shape.cols == cols.layout(),
@@ -3599,9 +3671,9 @@ proof fn lemma_built(
         plain_names(inc),
         keyed(fields, columns),
         exists|cond: Predicate, keys: Seq<Term>, set: Seq<(String, Term)>|
-            #![trigger keys_all(cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
+            #![trigger keys_all(how, cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
             {
-                &&& keys_all(cond, columns)
+                &&& keys_all(how, cond, columns)
                 &&& all_worth(l.plans(), l.query@, cols.layout(), keys, fields)
                 &&& chooses_all(l, cols, set, span, fields, inc)
                 &&& set.len() == inc.len()
@@ -3627,7 +3699,7 @@ proof fn lemma_built(
                 was,
                 lookup_stage(
                     file_,
-                    taking(fields, columns, inc, strict),
+                    taking(how, fields, columns, inc, strict),
                     source_at(shape.query, span),
                 ),
             ),
@@ -3637,9 +3709,9 @@ proof fn lemma_built(
     lemma_plans_vendors(l);
     lemma_plans_files(l);
     let (cond, keys, set) = choose|cond: Predicate, keys: Seq<Term>, set: Seq<(String, Term)>|
-        #![trigger keys_all(cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
+        #![trigger keys_all(how, cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
         {
-            &&& keys_all(cond, columns)
+            &&& keys_all(how, cond, columns)
             &&& all_worth(plans, l.query@, cols.layout(), keys, fields)
             &&& chooses_all(l, cols, set, span, fields, inc)
             &&& set.len() == inc.len()
@@ -3674,6 +3746,7 @@ proof fn lemma_built(
         assert(l.place(cols).sees(q, w, here));
     }
     lemma_lookup(
+        how,
         last,
         input,
         plans,
@@ -3704,6 +3777,7 @@ struct LookedUp<'a> {
     fields: &'a [String],
     strict: bool,
     stated: bool,
+    ignore: bool,
 }
 
 #[verus_verify]
@@ -3731,7 +3805,8 @@ impl Lowerer<'_> {
                         field(q, fields@[i]@),
                     ),
             forall|i: int|
-                0 <= i < fields@.len() ==> keys_alike(
+                0 <= i < fields@.len() ==> keys_as(
+                    How { mode: mode_of(cidr), ignore: ignore },
                     #[trigger] r.1@[i],
                     param(i),
                     columns@[i]@,
@@ -3743,6 +3818,8 @@ impl Lowerer<'_> {
         fields: &[String],
         columns: &[String],
         cols: &super::super::super::Columns,
+        cidr: bool,
+        ignore: bool,
         at: ByteSpan,
     ) -> (Vec<(String, Term)>, Vec<Predicate>) {
         let mut params: Vec<(String, Term)> = Vec::new();
@@ -3770,13 +3847,25 @@ impl Lowerer<'_> {
                             field(q, fields@[k]@),
                         ),
                 forall|k: int|
-                    0 <= k < i ==> keys_alike(#[trigger] tests@[k], param(k), columns@[k]@),
+                    0 <= k < i ==> keys_as(
+                        How { mode: mode_of(cidr), ignore: ignore },
+                        #[trigger] tests@[k],
+                        param(k),
+                        columns@[k]@,
+                    ),
             decreases fields@.len() - i,
         ))]
         while i < fields.len() {
             let (key, _) = self.read(fields[i].as_str(), cols, at);
             let name = key_name(i);
-            tests.push(self.exact_key(name.as_str(), columns[i].as_str(), at));
+            let test = if cidr {
+                self.cidr_key(name.as_str(), columns[i].as_str(), at)
+            } else if ignore {
+                self.folded_key(name.as_str(), columns[i].as_str(), at)
+            } else {
+                self.exact_key(name.as_str(), columns[i].as_str(), at)
+            };
+            tests.push(test);
             params.push((name, key));
             i += 1;
         }
@@ -3834,13 +3923,13 @@ impl Lowerer<'_> {
 
     /// The test that every key's column holds what was passed in for it.
     #[verus_spec(r =>
-        with Ghost(columns): Ghost<Seq<Text>>,
+        with Ghost(h): Ghost<How>, Ghost(columns): Ghost<Seq<Text>>,
         requires
             tests@.len() == columns.len() > 0,
             forall|i: int|
-                0 <= i < tests@.len() ==> keys_alike(#[trigger] tests@[i], param(i), columns[i]),
+                0 <= i < tests@.len() ==> keys_as(h, #[trigger] tests@[i], param(i), columns[i]),
         ensures
-            keys_all(r, columns),
+            keys_all(h, r, columns),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(super) fn all_keys(&self, tests: Vec<Predicate>, at: ByteSpan) -> Predicate {
@@ -3850,7 +3939,7 @@ impl Lowerer<'_> {
             let one_ = tests.remove(0);
             proof! {
                 assert(one_ == all[0]);
-                lemma_one_key(one_, columns);
+                lemma_one_key(h, one_, columns);
             }
             one_
         } else {
@@ -3862,7 +3951,7 @@ impl Lowerer<'_> {
                 p matches means::Predicate::All(ps) && crate::made::each_says(all, ps)) by {
                     assert(says(made_said.formal(), p));
                 }
-                lemma_every_key(test, all, columns);
+                lemma_every_key(h, test, all, columns);
             }
             test
         }
@@ -3881,9 +3970,9 @@ impl Lowerer<'_> {
             final(self).depth == old(self).depth,
             final(self).plans() == old(self).plans(),
             exists|cond: Predicate, keys: Seq<Term>, set: Seq<(String, Term)>|
-                #![trigger keys_all(cond, texts_of(of.column@)), chooses_all(*final(self), flow.cols, set, call.at, texts_of(of.fields@), texts_of(of.include@)), all_worth(old(self).plans(), old(self).query@, flow.cols.layout(), keys, texts_of(of.field@))]
+                #![trigger keys_all(How { mode: Mode::Exact, ignore: of.ignore }, cond, texts_of(of.column@)), chooses_all(*final(self), flow.cols, set, call.at, texts_of(of.fields@), texts_of(of.include@)), all_worth(old(self).plans(), old(self).query@, flow.cols.layout(), keys, texts_of(of.field@))]
                 {
-                    &&& keys_all(cond, texts_of(of.column@))
+                    &&& keys_all(How { mode: Mode::Exact, ignore: of.ignore }, cond, texts_of(of.column@))
                     &&& all_worth(
                         old(self).plans(),
                         old(self).query@,
@@ -3937,14 +4026,15 @@ impl Lowerer<'_> {
         let main = placed::plan(&self.s, main, at);
         proof_decl! { let ghost j_clear = main.formal(); }
 
-        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, at);
+        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, false, of.ignore, at);
         proof_decl! {
             let ghost (fields, columns) = (texts_of(of.field@), texts_of(of.column@));
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
             let ghost all = tests@;
         }
-        proof_with! { Ghost(columns) }
+        proof_decl! { let ghost how = How { mode: Mode::Exact, ignore: of.ignore }; }
+        proof_with! { Ghost(how), Ghost(columns) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
         let inner = self.one_counted_of(of.file, of.column, of.include, test, at, of.stated);
@@ -3988,7 +4078,7 @@ impl Lowerer<'_> {
             ) by {
                 lemma_nodes(w, p, input, cond, of.file@, keys, inc, set_said, taken_, b_clear, j_clear, cleared_said, j_apply, b_set, b_drop, last, gone_said, of.strict);
             }
-            assert(keys_all(cond, texts_of(of.column@)));
+            assert(keys_all(how, cond, texts_of(of.column@)));
             assert(all_worth(plans, query, flow.cols.layout(), keys, texts_of(of.field@)));
         }
         made
@@ -4267,7 +4357,6 @@ impl Lowerer<'_> {
         if call.name.as_str() != "match"
             || call.stray
             || !each_once(call, &parameters)
-            || !super::usual_words::usual_words_written(call)
             || !flow.cols.sorted.is_empty()
             || !flow.cols.lists.is_empty()
         {
@@ -4282,6 +4371,10 @@ impl Lowerer<'_> {
         if given(call, "field").is_none() || given(call, "include").is_none() {
             return false;
         }
+        let Some(ignore) = super::usual_words::string_mode_written(call) else {
+            return false;
+        };
+        proof_decl! { let ghost how = How { mode: Mode::Exact, ignore }; }
         let Some(strict) = switched(call, "strict", true) else {
             return false;
         };
@@ -4342,6 +4435,7 @@ impl Lowerer<'_> {
             fields: &fields,
             strict,
             stated,
+            ignore,
         };
         flow.plan = self.looked_nodes(call, flow, main, &taken_, at);
         proof_decl! { let ghost last = flow.plan.formal(); }
@@ -4352,7 +4446,7 @@ impl Lowerer<'_> {
         proof! {
             let (file_, field_, column_) = (file@, texts_of(fields@), texts_of(columns@));
             let shape = start.shape(query);
-            let t = taking(field_, column_, inc, strict);
+            let t = taking(how, field_, column_, inc, strict);
             let stage = lookup_stage(file_, t, source_at(query, call.at));
             assert(self.plans() == plans);
 
@@ -4362,7 +4456,7 @@ impl Lowerer<'_> {
             assert(shape.also =~= (|g: Ground, row: Record| all_there(present, row)));
             assert(flows(input, plans, shape, was));
             assert(keyed(field_, column_));
-            lemma_built(*self, start.cols, shape, was, present, input, last, file_, field_, column_, inc, call.at, strict);
+            lemma_built(how, *self, start.cols, shape, was, present, input, last, file_, field_, column_, inc, call.at, strict);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
 
@@ -4389,7 +4483,7 @@ impl Lowerer<'_> {
             }
             assert(!inc.contains("*"@));
             reveal_strlit("match");
-            lemma_says_included(query, before, *call, depth, file_, field_, column_, inc, flow.cols.layout(), strict);
+            lemma_says_included(how, query, before, *call, depth, file_, field_, column_, inc, flow.cols.layout(), strict);
         }
         true
     }

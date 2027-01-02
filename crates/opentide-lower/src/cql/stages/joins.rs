@@ -591,7 +591,8 @@ pub open spec fn meets_cell(mode: Mode, case: Case, v: Value, cell: Value) -> bo
     &&& there(cell)
     &&& match mode {
         Mode::Exact => fold(case, text_of(v)) == fold(case, text_of(cell)),
-        Mode::Cidr => in_network(Value::Str(text_of(v)), Value::Str(text_of(cell))) == Truth::True,
+        // As `cidr()` reads an address and a subnet: of texts, and of addresses.
+        Mode::Cidr => in_network(v, cell) == Truth::True,
         Mode::Glob => glob(fold(case, text_of(v)), stars(fold(case, text_of(cell)))),
     }
 }

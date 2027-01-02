@@ -1,4 +1,4 @@
-//! The nodes of `match()` with an empty `include` over a file, by one key in exact mode.
+//! The nodes of `match()` with an empty `include` over a file, by its keys, in exact or cidr mode.
 //!
 //! What is proved: an inner `apply` whose plan keeps one of the rows of a reference that
 //! `exact_key` takes, and no column of it, gives exactly the input's rows that a row of the
@@ -21,6 +21,8 @@ use opentide_semantics::value::{Record, Text, Value, over};
 use super::keyed_all::{keys_all, lemma_all_passed, param};
 #[cfg(verus_keep_ghost)]
 use super::keyed_test::cell_of;
+#[cfg(verus_keep_ghost)]
+use super::keyed_test::{How, folding};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
@@ -146,6 +148,7 @@ proof fn lemma_all_met(rows: Table, found: spec_fn(Record) -> bool)
 /// the rows of the input that a row meets.
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub proof fn lemma_matched(
+    h: How,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -164,7 +167,7 @@ pub proof fn lemma_matched(
             &&& max is None
             &&& params.len() == columns.len()
             &&& forall|i: int| 0 <= i < params.len() ==> (#[trigger] params[i]).0 == param(i)
-            &&& keys_all(cond, columns)
+            &&& keys_all(h, cond, columns)
             &&& picks(w, *plan, cond, file, Seq::<(Text, Value)>::empty())
             &&& forall|here: Scope| #[trigger]
                 within(here, at) && good(here.row) ==> forall|i: int|
@@ -189,7 +192,11 @@ pub proof fn lemma_matched(
         ) {
             Err(stop) => Err(stop),
             Ok(rows) => Ok::<Table, Stop>(
-                kept(rows, |row: Record| has_meeting(rows_of(w, file), columns, key(row))),
+                kept(
+                    rows,
+                    |row: Record|
+                        has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row)),
+                ),
             ),
         },
 {
@@ -199,7 +206,14 @@ pub proof fn lemma_matched(
     let none = Seq::<(Text, Value)>::empty();
     let values = |row: Record| Seq::new(params.len(), |k: int| key(row)[k]);
     let inner = |given: Record|
-        marked(w, file, columns, Seq::new(columns.len(), |k: int| as_map(given)[param(k)]), none);
+        marked(
+            w,
+            h,
+            file,
+            columns,
+            Seq::new(columns.len(), |k: int| as_map(given)[param(k)]),
+            none,
+        );
     assert forall|here: Scope, k: int|
         within(here, at) && good(here.row) && 0 <= k < params.len() implies #[trigger] gives(
         w,
@@ -226,10 +240,11 @@ pub proof fn lemma_matched(
         ) && one_string(v[k]) by {
             assert(as_map(given).contains_pair(param(k), v[k]));
         }
-        lemma_marked(w, plan, here, cond, columns, file, v, none);
+        lemma_marked(h, w, plan, here, cond, columns, file, v, none);
     }
     lemma_apply_known(w, p, at, values, good, inner);
-    let found = |row: Record| has_meeting(rows_of(w, file), columns, key(row));
+    let found = |row: Record|
+        has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row));
     if let Ok(rows) = table(w, read, at.part(0)) {
         let want = Seq::new(
             rows.len(),

@@ -11184,7 +11184,7 @@
   ]
  },
  {
-  "name": "readFile gives no more rows than its limit",
+  "name": "readFile with a limit is asked of LogScale, whose rows are the answer",
   "query": "readFile(\"m.csv\", include=a, limit=2) | count()",
   "covers": [
    "function::readFile"
@@ -29513,6 +29513,200 @@
    }
   ]
  },
+ {
+ "name": "match with ignoreCase keeps the events whose field a cell has in any letter case",
+ "query": "match(file=\"m.csv\", field=u, include=[], ignoreCase=true) | count()",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {
+   "fields": {
+    "u": "ADA"
+   }
+  },
+  {
+   "fields": {
+    "u": "ada"
+   }
+  },
+  {
+   "fields": {
+    "u": "bob"
+   }
+  }
+ ],
+ "environment": {
+  "references": {
+   "m.csv": [
+    {
+     "u": "Ada"
+    }
+   ]
+  }
+ },
+ "rows": [
+  {
+   "_count": 2
+  }
+ ]
+},
+ {
+  "name": "a negated match with ignoreCase drops the events that a cell has in any letter case",
+  "query": "!match(file=\"m.csv\", field=u, ignoreCase=true) | count()",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "u": "ADA"
+    }
+   },
+   {
+    "fields": {
+     "u": "ada"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "u": "Ada"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "_count": 1
+   }
+  ]
+ },
+ {
+ "name": "match with ignoreCase gives the included columns of the row that has the field in another letter case",
+ "query": "match(file=\"m.csv\", field=u, include=[team], ignoreCase=true) | groupBy([u, team])",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"u": "ADA"}},
+  {"fields": {"u": "bob"}}
+ ],
+ "environment": {
+  "references": {
+   "m.csv": [
+    {"u": "Ada", "team": "red"}
+   ]
+  }
+ },
+ "rows": [
+  {"u": "ADA", "team": "red", "_count": 1}
+ ]
+},
+ {
+ "name": "selfJoin with a limit below the number of keys gives a row for no more keys than that",
+ "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from, to], limit=1) | count()",
+ "covers": [
+  "function::selfJoin"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+ "events": [
+  {"fields": {"id": "1", "from": "peter"}},
+  {"fields": {"id": "1", "to": "anders"}},
+  {"fields": {"id": "2", "from": "peter"}},
+  {"fields": {"id": "2", "to": "anders"}}
+ ],
+ "rows": [
+  {"_count": 1}
+ ]
+},
+ {
+ "name": "match in mode cidr keeps once the events whose address a subnet of the file holds",
+ "query": "match(file=\"nets.csv\", field=ip, column=net, mode=cidr, include=[]) | count()",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"ip": "10.1.2.3"}},
+  {"fields": {"ip": "192.168.1.1"}},
+  {"fields": {"ip": "example"}}
+ ],
+ "environment": {
+  "references": {
+   "nets.csv": [
+    {"net": "10.0.0.0/8"},
+    {"net": "10.1.0.0/16"}
+   ]
+  }
+ },
+ "rows": [
+  {"_count": 1}
+ ]
+},
+ {
+ "name": "a negated match in mode cidr drops the events whose address a subnet of the file holds",
+ "query": "!match(file=\"nets.csv\", field=ip, column=net, mode=cidr) | count()",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"ip": "10.1.2.3"}},
+  {"fields": {"ip": "192.168.1.1"}},
+  {"fields": {"ip": "example"}}
+ ],
+ "environment": {
+  "references": {
+   "nets.csv": [
+    {"net": "10.0.0.0/8"},
+    {"net": "10.1.0.0/16"}
+   ]
+  }
+ },
+ "rows": [
+  {"_count": 2}
+ ]
+},
+ {
+ "name": "match in mode glob reads a backslash before a star as a backslash",
+ "query": "match(file=\"paths.csv\", field=path, column=pattern, mode=glob, include=[]) | table([path])",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"path": "C:\\Windows\\a"}},
+  {"fields": {"path": "C:*"}}
+ ],
+ "environment": {
+  "references": {
+   "paths.csv": [
+    {"pattern": "C:\\*"}
+   ]
+  }
+ },
+ "rows": [
+  {"path": "C:\\Windows\\a"}
+ ]
+},
  {
   "name": "elements past those array:filter writes stay",
   "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | table([b[0], b[1]])",
