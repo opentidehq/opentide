@@ -112,6 +112,8 @@ mod laid;
 #[cfg(verus_keep_ghost)]
 mod laid_fits;
 #[cfg(verus_keep_ghost)]
+mod laid_lines;
+#[cfg(verus_keep_ghost)]
 mod laid_right;
 #[cfg(verus_keep_ghost)]
 mod lefts;

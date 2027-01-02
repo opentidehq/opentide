@@ -20,20 +20,21 @@ use super::meaning::asked::{From, Root, Step, Typing};
 use super::meaning::fields::{own_column, rootless, step_of, steps_of, takes_list, zero};
 use super::meaning::stages::copies::unnested;
 use super::meaning::stages::events::Ctx;
-use super::own::{lemma_first_steps, names_only, repeated_at};
-use super::spelled::unique::{lemma_spelled_unique, spelled};
-use super::spelled::walked;
 use super::meaning::stages::reads::{Use, all_uses, match_by, parts_of, reading_parts};
+use super::own::{lemma_first_steps, names_only, repeated_at};
 use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::read_rows::Reads;
 use super::read_vars::{
     all_plain, has_use, lemma_reading_wanted, lines_plain, lists_plain, some_wanted, takes_none,
 };
 use super::relaid::{
-    are_steps_of, events_alone, field_in, has_steps, is_laid, is_own, laid_anew, path_plain, reading,
-    reads_of, reads_plainly, part_plain, said_parts,
+    are_steps_of, events_alone, field_in, has_steps, is_laid, is_own, laid_anew, part_plain,
+    path_plain, reading, reads_of, reads_plainly, said_parts,
 };
 use super::sourced::{Want, part_wanted, reads_wanted, use_wanted};
+use super::spelled::{own_name, written_as};
+use super::spelled::unique::{lemma_spelled_unique, spelled};
+use super::spelled::walked;
 
 verus! {
 
@@ -61,10 +62,9 @@ proof fn lemma_within_plain(part: Part)
     assert(preorder(part)[0] == part);
     assert(part_plain(part));
     assert forall|i: int|
-        0 <= i < children(part).len() && is_smaller_than(
-            children(part)[i],
-            part,
-        ) implies all_plain(#[trigger] children(part)[i]) && takes_none(children(part)[i]) by {
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) implies all_plain(
+        #[trigger] children(part)[i],
+    ) && takes_none(children(part)[i]) by {
         let one = children(part)[i];
         assert forall|k: int| 0 <= k < preorder(one).len() implies part_plain(
             #[trigger] preorder(one)[k],
@@ -77,7 +77,7 @@ proof fn lemma_within_plain(part: Part)
 }
 
 /// A part in one of some parts is among all of theirs.
-proof fn lemma_in_preorders(parts: Seq<Part>, i: int, k: int) -> (at: int)
+pub(super) proof fn lemma_in_preorders(parts: Seq<Part>, i: int, k: int) -> (at: int)
     requires
         0 <= i < parts.len(),
         0 <= k < preorder(parts[i]).len(),
@@ -190,7 +190,11 @@ pub(super) proof fn lemma_unnested_read(query: Query, var: Text)
     let parts = reading_parts(query);
     let all = reading(query);
     let uses = all_uses(parts);
-    let (events, by, outcome) = (parts_of(query.events@), match_by(query), parts_of(query.outcome@));
+    let (events, by, outcome) = (
+        parts_of(query.events@),
+        match_by(query),
+        parts_of(query.outcome@),
+    );
     lemma_said_parts(query.events@);
     lemma_said_parts(query.outcome@);
     lemma_preorders_add(events, by);
@@ -212,11 +216,8 @@ pub(super) proof fn lemma_unnested_read(query: Query, var: Text)
     let path_of = |u: Use| u.path->Some_0;
     let some = uses.filter(pick);
     assert(unnested(query, var) == some.map_values(path_of));
-    assert forall|path: Path| #[trigger] unnested(query, var).contains(path) == has_path(
-        all,
-        var,
-        path,
-    ) by {
+    assert forall|path: Path| #[trigger]
+        unnested(query, var).contains(path) == has_path(all, var, path) by {
         let w = Want::Read(path);
         lemma_reading_wanted(query, w);
         lemma_path_wanted(parts, path);
@@ -252,6 +253,8 @@ pub(super) proof fn lemma_own_read(path: Path)
         path_plain(path),
     ensures
         is_own(path) == own_column(From::Events, steps_of(path)) is Some,
+        own_name(written_as(walked(Root::Udm, path.steps@).steps)) matches Some((name, seconds))
+            ==> !seconds && own_column(From::Events, steps_of(path)) == Some(name),
 {
     reveal_strlit("metadata");
     reveal_strlit("id");
@@ -395,11 +398,8 @@ pub(super) proof fn lemma_input_right(l: Lowering, ctx: Ctx, i: int, r: Reads)
         );
     let all = unnested(ctx.query, var);
     let meant = unders(copying(r.came, all));
-    assert forall|list: Seq<Step>| read_through(of, read, list) == #[trigger] read_through(
-        of,
-        meant,
-        list,
-    ) by {
+    assert forall|list: Seq<Step>|
+        read_through(of, read, list) == #[trigger] read_through(of, meant, list) by {
         lemma_same_way(ctx.query, var, read, list);
     }
     assert(opens_for(input.depths@, of, meant));
