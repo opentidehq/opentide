@@ -476,6 +476,10 @@ impl Found<'_> {
 
     /// An expression with a column in the place of each aggregate; `None` where it is none
     /// that computes with aggregates and constants.
+    #[cfg_attr(
+        not(verus_only),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
