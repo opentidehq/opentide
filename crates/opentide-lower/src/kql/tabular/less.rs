@@ -9,7 +9,7 @@ use super::picked::picked_values;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
 #[cfg(verus_keep_ghost)]
-use crate::kql::grouped::{read_of, said, tested};
+use crate::kql::grouped::{Said, read_of, said, tested};
 #[cfg(verus_keep_ghost)]
 use crate::kql::picked::pick_of;
 #[cfg(verus_keep_ghost)]
@@ -88,6 +88,26 @@ pub(super) proof fn lemma_asks_less(e: Expr)
             }
         }
     }
+}
+
+/// Whether what an aggregate asks is read of parts of the stage.
+pub(super) open spec fn asks_within(of: Said, s: Stage) -> bool {
+    &&& of.test matches Some(x) ==> is_part(x, s)
+    &&& of.value matches Some(x) ==> is_part(x, s)
+}
+
+/// An item that is an aggregate asks parts of its stage.
+pub(super) proof fn lemma_asks_within(s: Stage, aggs: Seq<Item>, i: int)
+    requires
+        are_items_of(aggs, s),
+        0 <= i < aggs.len(),
+        has_value(aggs[i]),
+        said(item_value(aggs[i])) is Some,
+    ensures
+        asks_within(said(item_value(aggs[i]))->0, s),
+{
+    lemma_item_less(s, aggs, i);
+    lemma_asks_less(item_value(aggs[i]));
 }
 
 /// And what a picked row is found by.

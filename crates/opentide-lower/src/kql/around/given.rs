@@ -17,8 +17,8 @@ use super::super::Kql;
 use super::super::beside::{lemma_without, without};
 use super::super::extended::{always_there, bared, lemma_bare_each};
 use super::super::frame::{
-    asked, covered, given_everywhere, given_holds, goes_on, had_room, known, lemma_given_here,
-    means_term, moment, ready, walks_terms,
+    asked, covered, given_everywhere, given_holds, goes_with, had_room, known, lemma_given_here,
+    lemma_run_with, means_term, moment, plans_said, ready, walks_terms,
 };
 use super::super::grouped::rows::row_values;
 use super::super::grouped::{
@@ -29,11 +29,14 @@ use super::super::meaning::tables::grouped::{
     is_grouping, of_group, of_members, rows_at, summary_row,
 };
 use super::super::meaning::tables::rows::{in_any_order, in_order_of, reorders, then};
+use super::super::meaning::tables::unbound;
 use super::super::meaning::values::asks;
 use super::super::meaning::{Asked, Tabled, found, kept_as, type_of, value};
 use super::super::scalar::Row;
+use super::super::sourced::{at_hand, hand, lemma_at_hand};
 use super::super::staged::{
-    all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
+    all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, lemma_at_work_on,
+    lemma_more_named, runs, sees, stands,
 };
 use super::super::stands::{lemma_stand_names_apart, stand_name, stands_so};
 use super::super::tree::Expr;
@@ -76,7 +79,11 @@ pub(in crate::kql) proof fn lemma_rounds(
         // too large: `walks_sums` says nothing of `mid` then.
         forall|q: Asked, w: World, t: Tabled|
             #![trigger at_work(k, from, q, t), sees(q, w)]
-            at_work(k, from, q, t) && sees(q, w) && covers_sums(q, t, g.sums) ==> goes_on(k, mid),
+            at_work(k, from, q, t) && sees(q, w) && covers_sums(q, t, g.sums) ==> goes_with(
+                unbound(q),
+                k,
+                mid,
+            ),
         is_grouped_row(row0, from, g),
         walks_terms(mid, row0, after, row1, g.sets.map_values(|s: (Text, Expr)| s.1), made),
         few.columns@.len() == sum_names(g.sums).len(),
@@ -96,7 +103,7 @@ pub(in crate::kql) proof fn lemma_rounds(
         after_rounds(q, t, g),
     ) by {
         assert(covers_sums(q, t, g.sums));
-        assert(goes_on(k, mid));
+        assert(goes_with(unbound(q), k, mid));
         assert(carries(k, from, mid, few, q, t, after_sums(q, t, g.sums)));
         lemma_rounds_carry(k, from, mid, few, row0, after, row1, g, set, gone, made, to, q, w, t);
     }
@@ -124,7 +131,7 @@ proof fn lemma_rounds_carry(
         covers_rounds(q, t, g),
         at_work(k, from, q, t),
         sees(q, w),
-        goes_on(k, mid),
+        goes_with(unbound(q), k, mid),
         carries(k, from, mid, few, q, t, after_sums(q, t, g.sums)),
         is_grouped_row(row0, from, g),
         walks_terms(mid, row0, after, row1, exprs(g), made),
@@ -138,6 +145,8 @@ proof fn lemma_rounds_carry(
     let (members, row) = choose|members: Seq<Record>, row: Record| #[trigger]
         holds_asks(q, t, g, members, row) && covers_sets(q, t, g, members, row);
     let one = of_members(q, t, members, row);
+    lemma_at_hand(k, q);
+    lemma_at_work_on(k, mid, from, q, t);
     let here = Scope {
         row,
         of: Map::empty(),
@@ -148,6 +157,10 @@ proof fn lemma_rounds_carry(
     lemma_asked_group(mid, row0, from, g, q, t, members, row);
     assert(asks(one, w, here));
     lemma_walk_at(mid, row0, after, row1, g, made, q, t, members, row, w, here);
+    // What the types are is no matter of the run: one that has the plans told says it.
+    let run = lemma_run_with(q, w, after.s.named());
+    assert(asks(one, run, here));
+    lemma_walk_at(mid, row0, after, row1, g, made, q, t, members, row, run, here);
     if after.s.large().len() == k.s.large().len() {
         assert(mid.s.large().len() == k.s.large().len());
         if after.work < super::super::MOST_WORK {
@@ -157,11 +170,12 @@ proof fn lemma_rounds_carry(
                 of_group(q, t, Seq::empty()),
                 g.sets[i].1,
             ) by {
-                assert(means_term(made[i], one, w, here, g.sets[i].1));
+                assert(means_term(made[i], one, run, here, g.sets[i].1));
                 lemma_around_type(q, t, members, row, g.sets[i].1);
             }
             lemma_to_columns(q, t, few, to, g, set, gone, made);
             assert(to.split@ =~= Seq::empty());
+            lemma_at_work_on(mid, after, few, q, u);
             assert(at_work(after, to, q, v));
             if stands(k, from, q, t) {
                 assert(stands(mid, few, q, u));
@@ -199,12 +213,12 @@ proof fn lemma_walk_at(
         given_holds(
             mid.given@,
             of_members(q, t, members, row).given,
-            moment(of_members(q, t, members, row)),
+            moment(of_members(q, t, members, row), mid.s.named()),
         ),
     ensures
-        goes_on(mid, after),
+        goes_with(unbound(q), mid, after),
         made.len() == g.sets.len(),
-        had_room(mid, after) ==> forall|i: int|
+        had_room(mid, after) && plans_said(after.s.named(), w) ==> forall|i: int|
             0 <= i < g.sets.len() ==> means_term(
                 #[trigger] made[i],
                 of_members(q, t, members, row),
@@ -218,8 +232,9 @@ proof fn lemma_walk_at(
     assert forall|i: int| 0 <= i < of.len() implies covered(one, #[trigger] of[i]) by {
         assert(of[i] == g.sets[i].1);
     }
-    if had_room(mid, after) {
-        assert(ready(one, mid, after));
+    assert(unbound(one) == unbound(q));
+    if had_room(mid, after) && plans_said(after.s.named(), w) {
+        assert(ready(one, w, mid, after));
         assert forall|i: int| 0 <= i < g.sets.len() implies means_term(
             #[trigger] made[i],
             one,
@@ -385,8 +400,10 @@ proof fn lemma_rounds_one(
         t.columns == known(from.columns@),
         t.open == from.open,
         t.stored == Map::<Text, Text>::empty(),
-        given_everywhere(mid.given@, t.given, q),
+        given_everywhere(mid.given@, t.given, q, mid.s.named()),
+        at_hand(hand(mid), unbound(q)),
         sees(q, w),
+        plans_said(after.s.named(), w),
         here.row == of.row,
         bare(here),
         set.len() == g.sets.len(),
@@ -568,8 +585,10 @@ proof fn lemma_rounds_rows(
         t.columns == known(from.columns@),
         t.open == from.open,
         t.stored == Map::<Text, Text>::empty(),
-        given_everywhere(mid.given@, t.given, q),
+        given_everywhere(mid.given@, t.given, q, mid.s.named()),
+        at_hand(hand(mid), unbound(q)),
         sees(q, w),
+        plans_said(after.s.named(), w),
         bare(at),
         set.len() == g.sets.len(),
         made.len() == g.sets.len(),
@@ -685,22 +704,24 @@ proof fn lemma_rounds_gives(
         covers_rounds(q, t, g),
         walks_terms(mid, row0, after, row1, exprs(g), made),
         had_room(mid, after),
-        goes_on(mid, after),
+        goes_with(unbound(q), mid, after),
         is_grouped_row(row0, from, g),
         q.rows == mid.s.follows().says().rows,
         t.columns == known(from.columns@),
         t.open == from.open,
         t.stored == Map::<Text, Text>::empty(),
-        given_everywhere(mid.given@, t.given, q),
+        given_everywhere(mid.given@, t.given, q, mid.s.named()),
+        at_hand(hand(mid), unbound(q)),
         is_rounded(few, to, g, set, gone, made),
         stands(mid, few, q, after_sums(q, t, g.sums)),
     ensures
         stands(after, to, q, after_rounds(q, t, g)),
 {
-    reveal(gives);
     let u = after_sums(q, t, g.sums);
     let v = after_rounds(q, t, g);
-    let named = mid.s.named();
+    let named = after.s.named();
+    lemma_more_named(few.plan.formal(), mid.s.named(), named, q, u);
+    reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(to.plan.formal(), p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
@@ -957,18 +978,20 @@ proof fn lemma_asked_group(
         t.columns == known(from.columns@),
         t.open == from.open,
         t.stored == Map::<Text, Text>::empty(),
-        given_everywhere(k.given@, t.given, q),
+        given_everywhere(k.given@, t.given, q, k.s.named()),
+        at_hand(hand(k), unbound(q)),
         holds_asks(q, t, g, members, row),
     ensures
         asked(k, row0, of_members(q, t, members, row)),
         given_holds(
             k.given@,
             of_members(q, t, members, row).given,
-            moment(of_members(q, t, members, row)),
+            moment(of_members(q, t, members, row), k.s.named()),
         ),
 {
     let one = of_members(q, t, members, row);
-    lemma_given_here(k.given@, t.given, q, row);
+    lemma_given_here(k.given@, t.given, q, row, k.s.named());
+    assert(unbound(one) == unbound(q));
     let list = g.list;
     assert forall|ty: Type, start: nat|
         #![trigger stand_name(ty, start)]

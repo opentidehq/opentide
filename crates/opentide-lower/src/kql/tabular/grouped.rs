@@ -497,14 +497,17 @@ impl Kql<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= aggs@.len(),
+                less::are_items_of(aggs@, *s),
                 tells_groups(keys@, aggs@),
                 asked@.len() == n,
+                forall|j: int| 0 <= j < n ==> less::asks_within((#[trigger] asked@[j]).1.said(), *s),
                 forall|j: int| 0 <= j < n ==> aggregate_name(aggs@[j]) == Some((#[trigger] asked@[j]).0@) && said(item_value(aggs@[j])) == Some(asked@[j].1.said()),
             decreases aggs@.len() - n,
         ))]
         while n < aggs.len() {
             proof! { assert(aggregate_name(aggs@[n as int]) is Some); }
             if let Some(one) = aggregate_of(&aggs[n]) {
+                proof! { less::lemma_asks_within(*s, aggs@, n as int); }
                 asked.push(one);
             }
             n += 1;
@@ -520,7 +523,7 @@ impl Kql<'_> {
                 assert(aggregate_name(aggs@[j]) == Some(asked@[j].0@));
             }
         }
-        proof_with! {Ghost(sg)}
+        proof_with! { Ghost(sg), Ghost(*s) }
         let r = self.gathered(table, keys, asked);
         proof! { lemma_groups(*old(self), was, *self, r, *s); }
         r
@@ -528,8 +531,9 @@ impl Kql<'_> {
 
     /// The keys of a group, walked: each column with its term, and the columns by their types.
     #[verus_spec(r =>
-        with -> keyed: Ghost<Seq<(Term, Type)>>
+        with Ghost(s): Ghost<Stage> -> keyed: Ghost<Seq<(Term, Type)>>
         requires
+            less::are_items_of(keys@, s),
             forall|i: int| 0 <= i < keys@.len() ==> key_name(#[trigger] keys@[i]) is Some,
         ensures
             r.0@.len() == keys@.len(),
@@ -538,6 +542,7 @@ impl Kql<'_> {
             forall|j: int| 0 <= j < keys@.len() ==> Some((#[trigger] r.0@[j]).0@) == key_name(keys@[j]) && r.0@[j].1 == keyed@[j].0,
             forall|j: int| 0 <= j < keys@.len() ==> Some((#[trigger] r.1@[j]).0@) == key_name(keys@[j]) && r.1@[j].1 == keyed@[j].1,
             walks_terms(*old(self), *old(row), *final(self), *final(row), values_in(keys@), keyed@),
+        decreases s, 3nat,
     )]
     pub(super) fn keys_walked(
         &mut self,
@@ -556,7 +561,7 @@ impl Kql<'_> {
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                less::are_items_of(keys@, *s),
+                less::are_items_of(keys@, s),
                 i <= keys@.len(),
                 forall|j: int| 0 <= j < keys@.len() ==> key_name(#[trigger] keys@[j]) is Some,
                 by@.len() == i,
@@ -571,7 +576,7 @@ impl Kql<'_> {
             proof! { assert(key_name(keys@[i as int]) is Some); }
             if let Some((name, value)) = key_of(&keys[i]) {
                 proof_decl! { let ghost (k1, row1, sofar) = (*self, *row, made); }
-                proof! { less::lemma_item_less(*s, keys@, i as int); }
+                proof! { less::lemma_item_less(s, keys@, i as int); }
                 let (term, ty) = self.term(value, row);
                 proof! {
                     assert(values_in(keys@)[i as int] == *value);
@@ -591,11 +596,14 @@ impl Kql<'_> {
     /// What the aggregates of a group ask, walked: of each the rows it takes and the value it
     /// reads. Their names are read by nothing here.
     #[verus_spec(r =>
-        with -> walked: Ghost<Seq<Made>>
+        with Ghost(s): Ghost<Stage> -> walked: Ghost<Seq<Made>>
+        requires
+            forall|j: int| 0 <= j < asks@.len() ==> less::asks_within((#[trigger] asks@[j]).1.said(), s),
         ensures
             are_walked(r@, walked@),
             walked@.len() == asks@.len(),
             walks_calls(*old(self), *old(row), *final(self), *final(row), asks@.map_values(|a: (String, Asks<'_>)| a.1.said()), walked@),
+        decreases s, 3nat,
     )]
     #[expect(
         clippy::manual_map,
@@ -618,6 +626,7 @@ impl Kql<'_> {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                forall|j: int| 0 <= j < asks@.len() ==> less::asks_within((#[trigger] asks@[j]).1.said(), s),
                 n <= asks@.len(),
                 said_of_all == asks@.map_values(|a: (String, Asks<'_>)| a.1.said()),
                 calls.len() == n,
@@ -627,6 +636,7 @@ impl Kql<'_> {
         ))]
         while n < asks.len() {
             let one_asks = &asks[n].1;
+            proof! { assert(less::asks_within(asks@[n as int].1.said(), s)); }
             proof_decl! {
                 let ghost (k1, row1b, sofar) = (*self, *row, calls);
                 let ghost mut one = Made { meets: None, value: None };
@@ -918,14 +928,17 @@ impl Kql<'_> {
 
     /// One row for each different key of such keys, with what is asked of its rows.
     #[verus_spec(r =>
-        with Ghost(sg): Ghost<Summing>
+        with Ghost(sg): Ghost<Summing>, Ghost(s): Ghost<Stage>
         requires
+            less::are_items_of(keys@, s),
+            forall|j: int| 0 <= j < asks@.len() ==> less::asks_within((#[trigger] asks@[j]).1.said(), s),
             sg.keys == keys@,
             tells_sums(sg),
             asks@.len() == sg.asks.len(),
             forall|j: int| 0 <= j < asks@.len() ==> (#[trigger] asks@[j]).0@ == sg.asks[j].name && asks@[j].1.said() == sg.asks[j].said,
         ensures
             walks_sums(*old(self), table, *final(self), r, sg),
+        decreases s, 4nat,
     )]
     pub(super) fn gathered(
         &mut self,
@@ -946,7 +959,7 @@ impl Kql<'_> {
         let mut row = Row::of(&table);
         proof_decl! { let ghost row0 = row; }
         proof_decl! { let ghost made: Seq<(Term, Type)>; }
-        proof_with! { => Ghost(made) }
+        proof_with! { Ghost(s) => Ghost(made) }
         let (by, columns) = self.keys_walked(&mut row, keys);
         proof_decl! {
             let ghost row1 = row;
@@ -956,7 +969,7 @@ impl Kql<'_> {
         let mut row = Row::of(&table);
         proof_decl! { let ghost rowb = row; }
         proof_decl! { let ghost calls: Seq<Made>; }
-        proof_with! { => Ghost(calls) }
+        proof_with! { Ghost(s) => Ghost(calls) }
         let walked = self.calls_walked(&mut row, &asks);
         proof_decl! {
             let ghost given = by@;

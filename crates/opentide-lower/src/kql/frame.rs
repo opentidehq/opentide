@@ -3823,11 +3823,11 @@ pub(in crate::kql) proof fn lemma_a_standing(
     let list = row.stands->0@;
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(
-        q,
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
         k,
         after,
-    ) ==> means(r, q, w, at, of)) by {
+    ) && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         let ty = type_of(q, of);
         let name = stand_name(ty, c.at.start as nat);
         assert(as_map(q.row).dom().contains(name));
