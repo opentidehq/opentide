@@ -47,8 +47,6 @@ use super::super::super::flow;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
-use super::super::folds::{number_kind, number_name};
-#[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::groups::text_said;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::all_alike;
@@ -124,6 +122,8 @@ use super::super::folds::lemma_select_last_called;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
+#[cfg(verus_keep_ghost)]
+use super::super::folds::{number_kind, number_name};
 use super::super::written::{
     each_once, field_written, given, items_in, names_written, text_written,
 };
