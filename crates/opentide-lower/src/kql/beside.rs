@@ -120,7 +120,6 @@ proof fn lemma_with_numbers(name: Text, n: nat)
     requires
         n >= 1,
     ensures
-        with_numbers(name, n).finite(),
         with_numbers(name, n).len() == n - 1,
         forall|x: Text| #[trigger]
             with_numbers(name, n).contains(x) ==> exists|i: nat|
@@ -661,7 +660,8 @@ pub(in crate::kql) proof fn lemma_right_kept(u: Tabled, pairs: Seq<(Text, Text)>
         !(looks_up && exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0);
     let kept = right_kept(u, pairs, looks_up);
     assert(kept == u.columns.filter(stays));
-    u.columns.filter_lemma(stays);
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
     assert forall|i: int| 0 <= i < kept.len() implies has_column(u.columns, (#[trigger] kept[i]).0)
         && !left_out(pairs, looks_up, kept[i].0) && plain_name(kept[i].0) by {
         assert(stays(kept[i]));
@@ -722,7 +722,8 @@ proof fn lemma_kept_once(columns: Seq<(Text, Type)>, stays: spec_fn((Text, Type)
         }
         lemma_kept_once(rest, stays);
         let before = rest.filter(stays);
-        rest.filter_lemma(stays);
+        broadcast use vstd::seq_lib::group_filter_ensures;
+
         assert forall|a: int| 0 <= a < before.len() implies (#[trigger] before[a]).0 != last.0 by {
             let m = lemma_was_there(rest, stays, a);
             assert(columns[m].0 != columns[columns.len() - 1].0);

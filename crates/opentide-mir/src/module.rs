@@ -598,6 +598,9 @@ pub enum Argument {
 pub enum Term {
     /// "The row's value", of another side where `of` names one.
     Field(String, Option<String>),
+    /// "The value of the same column as the row has it: a list of one is a
+    /// list, and what reads it treats it as a list that a function made."
+    Held(String, Option<String>),
     /// The constant.
     Const(Value),
     /// A function of its arguments, and whether it takes a list's elements

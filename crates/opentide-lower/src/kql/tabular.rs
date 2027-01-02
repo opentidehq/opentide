@@ -66,6 +66,7 @@ pub(super) mod cut;
 mod distinct;
 mod expand;
 pub(super) mod grouped;
+mod held;
 mod join;
 mod keyed;
 mod lists;
@@ -107,6 +108,7 @@ pub(super) const SEARCHED: &str = "$table";
 pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
     under(of, "field")
+        .or(under(of, "held"))
         .filter(|_| under(of, "of").is_none())
         .and_then(as_text)
 }
@@ -216,16 +218,28 @@ impl Kql<'_> {
             return r;
         }
         proof_decl! { let ghost (was, before) = (*self, table); }
+        // What the stage adds is all that is read otherwise after it.
+        let had = held::root(&table.plan, wanted);
         let mut made = self.stage(of, table, ordered);
         proof_decl! { let ghost (done, bare) = (*self, made); }
         // A function that ends in a `union` leaves one at the end as well.
-        if !matches!(of.is, Does::Union(_) | Does::Invoke(_)) {
+        if !matches!(of.is, Does::Union(_) | Does::Invoke(_) | Does::Listed(_)) {
             made.split.clear();
         }
         let placed = made.plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
-        let plan = self.s.eased(placed);
-        let r = Table { plan, ..made };
+        // Before `eased`, which may put the plan away under a name.
+        let held = held::where_wanted(
+            Table {
+                plan: placed,
+                ..made
+            },
+            &of.is,
+            wanted,
+            &had,
+        );
+        let plan = self.s.eased(held.plan);
+        let r = Table { plan, ..held };
         self.takes_plans();
         proof! {
             if wanted is None {
@@ -629,9 +643,12 @@ impl Kql<'_> {
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Render | Does::Parse(_) | Does::ParseKv(_) => {
-                table
-            }
+            Does::Where(_)
+            | Does::Serialize
+            | Does::Render
+            | Does::Parse(_)
+            | Does::ParseKv(_)
+            | Does::Listed(_) => table,
             Does::Reorder(columns, ranks) => Self::ranked(table, columns, ranks),
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {

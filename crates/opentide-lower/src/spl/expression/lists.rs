@@ -1,25 +1,27 @@
-//! What `mvindex` and `mvjoin` do with what is not written plainly, which is not proved.
+//! What `mvindex` does with what is not written plainly.
+//!
+//! The proof says nothing of what these give (`is_covered` leaves the calls out). What is
+//! proved is that each ends, and that the lowering stays as it was but for what is left out.
 
-use super::listed_calls::{Of, is_in_line, made_by, one_or};
-use super::{Made, Val};
+use super::Made;
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, is_call, made_said};
-use crate::called::join;
+use super::called_said::lemma_argument_smaller;
+#[cfg(verus_keep_ghost)]
+use super::is_call;
+use super::listed_calls::{Of, is_in_line, made_by};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::table::Table;
-use crate::worked::only_where;
 use vstd::prelude::*;
 
 #[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
     #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
+        decreases *of, 0int,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -32,42 +34,33 @@ impl Lowering<'_> {
         args: &[Expr],
         table: &Table,
     ) -> Option<Made> {
-        let made: Made = match (name, args) {
-            // A place that is written with a sign, as `+1`.
-            ("mvindex", [of, at]) => {
-                let of = self.value(of, table);
-                let at = self.value(at, table).integer()?;
-                made_by(Of::At(at), &of, self.emptied).into()
-            }
-            ("mvindex", [of, from, to]) => {
-                let of = self.value(of, table);
-                let from = self.value(from, table).integer()?;
-                let to = self.value(to, table).integer()?;
-                if !is_in_line(from, to) || from == i64::MIN || to == i64::MIN {
-                    return None;
-                }
-                made_by(Of::Part(from, to), &of, self.emptied).into()
-            }
-            // What is between the values is read in the row; where that is none or several,
-            // there is nothing.
-            ("mvjoin", [of, by]) => {
-                let of = self.value(of, table);
-                let by = self.value(by, table);
-                let single = by.is_single(true);
-                let made = made_by(Of::Joined(""), &of, self.emptied);
-                let term = if of.list {
-                    one_or(of.plain(), join(of.plain(), by.plain()))
-                } else {
-                    of.term
-                };
-                Val {
-                    term: only_where(single, term),
-                    ..made
-                }
-                .into()
-            }
-            _ => return None,
-        };
-        Some(made)
+        proof! { old(self).lemma_aside_self(); }
+        // A place that is written with a sign, as `+1`.
+        if name != "mvindex" || args.len() != 2 && args.len() != 3 {
+            return None;
+        }
+        proof! {
+            lemma_argument_smaller(*of, 0);
+            lemma_argument_smaller(*of, 1);
+        }
+        let values = self.value(&args[0], table);
+        proof_decl! { let ghost first = *self; }
+        let from = self.value(&args[1], table).integer()?;
+        proof! { self.lemma_aside_trans(first, *old(self)); }
+        if args.len() == 2 {
+            return Some(Made::Value(made_by(Of::At(from), &values, self.emptied)));
+        }
+        proof! { lemma_argument_smaller(*of, 2); }
+        proof_decl! { let ghost second = *self; }
+        let to = self.value(&args[2], table).integer()?;
+        proof! { self.lemma_aside_trans(second, *old(self)); }
+        if !is_in_line(from, to) || from == i64::MIN || to == i64::MIN {
+            return None;
+        }
+        Some(Made::Value(made_by(
+            Of::Part(from, to),
+            &values,
+            self.emptied,
+        )))
     }
 }

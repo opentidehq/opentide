@@ -1306,7 +1306,6 @@ proof fn lemma_not_said_again(q: Asked, of: Expr, parts: Seq<Expr>)
         _ => {},
     }
     reveal(meaning::said_again);
-    reveal_with_fuel(meaning::where_left_as, 1);
 }
 
 /// An `AND` or `OR` of parts that are no test is the test it says again.

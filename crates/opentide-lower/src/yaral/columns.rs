@@ -1,7 +1,7 @@
 //! What a part reads: a field, a data table's column or a stage's, as a column
 //! of its input, where the query asks for it.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -175,6 +175,7 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == *old(self),
             r matches Some((input, _)) ==> input < old(self).inputs@.len(),
+            !(expr.is is Field || expr.is is Column) ==> r is None,
             expr.is matches Kind::Field(path) ==> match r {
                 Some((input, typed)) => located(*old(self), path) == Some(
                     (input as int, all_said(typed.steps@)),

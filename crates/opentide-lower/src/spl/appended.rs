@@ -10,8 +10,8 @@
 //! of a whole search to supply, and so is that `append` keeps 50,000 rows of them.
 //!
 //! Left out by name ([`can_mix`]): tables that do not have `_time` and `_indextime` in one way,
-//! and a column of times in one that is not one in the other. The lowering makes these a union
-//! that is not proved.
+//! and a column of times in one that is not one in the other. The lowering first says their
+//! times one way (`unioned`), which is proved of the rows where no time is made seconds.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Table as Tuples, Tuple, is_order};
 #[cfg(verus_keep_ghost)]

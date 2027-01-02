@@ -57,10 +57,6 @@ use crate::told::plans::lemma_node;
 use crate::told::rows::{lemma_map_on, set_on, within};
 use crate::told::{self, kept, lemma_plain_gives, plain, second};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What the lowering makes of a `LOOKUP JOIN`.
@@ -290,6 +286,7 @@ pub(super) open spec fn lookup_read(p: means::Plan, input: Json, cols: Columns, 
 /// The `map` of the index is read as one.
 pub(super) proof fn lemma_index_read(
     source: Json,
+    columns: Json,
     j: Json,
     of: Seq<(String, Term)>,
     l: Looked,
@@ -298,12 +295,7 @@ pub(super) proof fn lemma_index_read(
     requires
         says_plan(j, p),
         marks(of, all_read(l), l.mark),
-        exists|columns: Json|
-            is_node(
-                source,
-                "reference"@,
-                seq![("name"@, Json::Str(l.index)), ("columns"@, columns)],
-            ),
+        is_node(source, "reference"@, seq![("name"@, Json::Str(l.index)), ("columns"@, columns)]),
         is_node(
             j,
             "map"@,
@@ -317,8 +309,6 @@ pub(super) proof fn lemma_index_read(
         index_read(p, l),
 {
     letters!["node" "input" "set" "keep" "keep_like" "drop" "drop_like" "name" "columns"];
-    let columns = choose|columns: Json|
-        is_node(source, "reference"@, seq![("name"@, Json::Str(l.index)), ("columns"@, columns)]);
     let inner = seq![("name"@, Json::Str(l.index)), ("columns"@, columns)];
     lemma_node(source, "reference"@, inner);
     assert(inner[0].0 == "name"@ && inner[1].0 == "columns"@);

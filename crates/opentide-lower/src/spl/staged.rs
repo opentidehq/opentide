@@ -40,6 +40,7 @@ use super::beside_rows::told_besides;
 use super::beside_seen::{is_beside_stage, seen_of, untied};
 use super::beside_table::beside_in_reach;
 use super::binned::{bin_in_reach, told_bin};
+use super::boxed::{boxed_name, boxes_told, is_boxed};
 #[cfg(verus_keep_ghost)]
 use super::charted::{chart_in_reach, told_chart};
 use super::columns::texts_of;
@@ -105,13 +106,14 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Nomv(field) => told_nomv(cols, of, field),
         Does::Convert(words) => told_convert(cols, of, words@),
         Does::Mvexpand(Some(name)) => told_spread(cols, of, name@),
-        Does::Unread => tells_unread(of),
+        Does::Unread => tells_unread(of) || boxed_name(of.name@),
         Does::Counts(counts) => told_stats(cols, of, counts) || told_besides(cols, of, counts)
             || told_chart(cols, of, counts),
         Does::Bin(words) => told_bin(cols, of, words@),
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
         Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
         Does::Top(words) => told_top(cols, of, words@),
+        Does::Macro(_) => true,
         _ => false,
     }
 }
@@ -121,7 +123,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
 pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
     match of.does {
         Does::Head(_) => runs_known(order) && (of.name@ == "head"@ || turns(order)),
-        Does::Unread => shown_only(of.name@) || turns(order),
+        Does::Unread => shown_only(of.name@) || turns(order) || boxed_name(of.name@),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
         Does::Mvexpand(_) => runs_known(order),
         Does::Counts(counts) => turns_known(order, all_asked(counts.items@)) && (of.name@
@@ -199,6 +201,7 @@ pub(in crate::spl) open spec fn reached(
     )
     &&& of.does is Counts && of.name@ == "streamstats"@ ==> untied(cols, may)
     &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
+    &&& is_boxed(of) ==> boxes_told(whole)
 }
 
 /// What a stage may give after a table that is allowed.
@@ -217,7 +220,7 @@ pub(in crate::spl) open spec fn given(
 /// `inputlookup` stands at the start.
 pub(in crate::spl) open spec fn stands(of: Stage, first: bool) -> bool {
     if first {
-        !(of.does is Search) && !(of.does is Counts && of.name@ == "chart"@)
+        !(of.does is Search) && !is_boxed(of) && !(of.does is Counts && of.name@ == "chart"@)
     } else {
         !(of.does is Inputlookup)
     }

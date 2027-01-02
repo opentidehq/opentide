@@ -10,11 +10,27 @@ use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
 use opentide_core::splunk_macros::Expanded;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trim_end;
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
 #[cfg(verus_keep_ghost)]
+use super::joined_said::{
+    Back, list_joined, listed_under, lists, may_list, renamed_back, written_under,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::On;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{self, unslashed};
+#[cfg(verus_keep_ghost)]
 use super::meaning::terms;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::operators::holds;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{self, Made};
 use super::place::Places;
 use super::plain::{
     Aggregation, Among, Asked, Asks, Assigned, At, Called, Columns, Compare, Counts, Cut, Dedup,
@@ -22,11 +38,248 @@ use super::plain::{
     Reads, Says, Search, Sign, Sort, SortKey, Source, Stage, Tested, Tstats, When, Word, WordKind,
     Writes,
 };
+#[cfg(verus_keep_ghost)]
+use super::spelled;
+use super::time::{characters, lowered};
 use super::whole::Seen;
+use super::words::piece;
 use crate::seal::Connective;
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
 
 /// Bytes of the text that was read.
 type Range = (usize, usize);
+
+verus! {
+
+/// Whether a token is a `NOT`.
+spec fn negates(k: K) -> bool {
+    k is NOT_KW || k is NOT_LOWER_KW || k is BANG
+}
+
+/// Whether a token is an `AND`.
+spec fn conjoins(k: K) -> bool {
+    k is AND_KW || k is AND_LOWER_KW
+}
+
+/// Whether a token is an `OR` or an `XOR`.
+spec fn disjoins(k: K) -> bool {
+    k is OR_KW || k is OR_LOWER_KW || k is XOR_KW
+}
+
+/// The join of an operator of arithmetic: every other token is `%`.
+spec fn joined_by_sign(k: K) -> Join {
+    match k {
+        K::PLUS => Join::Plus,
+        K::MINUS => Join::Minus,
+        K::DOT => Join::Point,
+        K::STAR => Join::Times,
+        K::SLASH => Join::Over,
+        _ => Join::Modulo,
+    }
+}
+
+/// From the start of the first part to the end of the last.
+spec fn spanned(parts: Seq<(Expr, Range)>) -> Range {
+    if parts.len() == 0 {
+        (0, 0)
+    } else {
+        (parts[0].1.0, parts.last().1.1)
+    }
+}
+
+/// What a part adds to an `AND`, or to an `OR`: the members of one of the same
+/// connective, and any other expression itself.
+spec fn members(of: Expr, and: bool) -> Seq<Expr> {
+    match of.says {
+        Says::All(more) if and => more@,
+        Says::Any(more) if !and => more@,
+        _ => seq![of],
+    }
+}
+
+/// The members of all the parts, in order.
+spec fn flat(parts: Seq<(Expr, Range)>, and: bool) -> Seq<Expr>
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        Seq::empty()
+    } else {
+        flat(parts.drop_last(), and) + members(parts.last().0, and)
+    }
+}
+
+/// The meaning of an expression.
+#[verifier::opaque]
+spec fn made_of(on: On, of: Expr) -> Made {
+    values::made(on, of)
+}
+
+/// Whether all expressions hold, or any of them.
+spec fn some_hold(on: On, of: Seq<Expr>, and: bool) -> bool {
+    if and {
+        forall|i: int| 0 <= i < of.len() ==> holds(made_of(on, #[trigger] of[i]))
+    } else {
+        exists|i: int| 0 <= i < of.len() && holds(made_of(on, #[trigger] of[i]))
+    }
+}
+
+/// Whether all parts hold, or any of them.
+spec fn together(on: On, parts: Seq<(Expr, Range)>, and: bool) -> bool {
+    if and {
+        forall|i: int| 0 <= i < parts.len() ==> holds(made_of(on, (#[trigger] parts[i]).0))
+    } else {
+        exists|i: int| 0 <= i < parts.len() && holds(made_of(on, (#[trigger] parts[i]).0))
+    }
+}
+
+/// The parts read from the left, as far as the part `n`: `XOR` takes all that
+/// stands before it, and every other join is `OR`.
+spec fn read_left(on: On, joins: Seq<K>, parts: Seq<(Expr, Range)>, n: int) -> bool
+    decreases n,
+{
+    if n <= 0 {
+        holds(made_of(on, parts[0].0))
+    } else if joins[n - 1] is XOR_KW {
+        read_left(on, joins, parts, n - 1) != holds(made_of(on, parts[n].0))
+    } else {
+        read_left(on, joins, parts, n - 1) || holds(made_of(on, parts[n].0))
+    }
+}
+
+/// Whether every part adds a member, as every expression that is read does: an
+/// `AND` and an `OR` are never empty.
+spec fn full(parts: Seq<(Expr, Range)>, and: bool) -> bool {
+    forall|i: int| 0 <= i < parts.len() ==> members((#[trigger] parts[i]).0, and).len() > 0
+}
+
+/// What the meaning says of a connective.
+#[verifier::spinoff_prover]
+proof fn lemma_connective(on: On, of: Expr)
+    ensures
+        of.says matches Says::All(p) ==> holds(made_of(on, of)) == some_hold(on, p@, true),
+        of.says matches Says::Any(p) ==> holds(made_of(on, of)) == some_hold(on, p@, false),
+        of.says matches Says::Xor(a, b) ==> holds(made_of(on, of)) == (holds(made_of(on, *a))
+            != holds(made_of(on, *b))),
+{
+    reveal(made_of);
+}
+
+proof fn lemma_flat_full(parts: Seq<(Expr, Range)>, and: bool)
+    requires
+        full(parts, and),
+    ensures
+        flat(parts, and).len() >= parts.len(),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let before = parts.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies members(
+            (#[trigger] before[i]).0,
+            and,
+        ).len() > 0 by {
+            assert(before[i] == parts[i]);
+        }
+        lemma_flat_full(before, and);
+        assert(parts.last() == parts[parts.len() - 1]);
+    }
+}
+
+proof fn lemma_one_more(on: On, parts: Seq<(Expr, Range)>, one: (Expr, Range))
+    ensures
+        together(on, parts.push(one), false) == (together(on, parts, false) || holds(
+            made_of(on, one.0),
+        )),
+{
+    let all = parts.push(one);
+    if together(on, parts, false) {
+        let i = choose|i: int| 0 <= i < parts.len() && holds(made_of(on, (#[trigger] parts[i]).0));
+        assert(all[i] == parts[i]);
+    }
+    if holds(made_of(on, one.0)) {
+        assert(all[parts.len() as int] == one);
+    }
+    if together(on, all, false) {
+        let i = choose|i: int| 0 <= i < all.len() && holds(made_of(on, (#[trigger] all[i]).0));
+        if i < parts.len() {
+            assert(all[i] == parts[i]);
+        }
+    }
+}
+
+proof fn lemma_flat_holds(on: On, parts: Seq<(Expr, Range)>, and: bool)
+    ensures
+        some_hold(on, flat(parts, and), and) == together(on, parts, and),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let (before, one) = (parts.drop_last(), parts.last().0);
+        lemma_flat_holds(on, before, and);
+        let (a, b) = (flat(before, and), members(one, and));
+        assert(flat(parts, and) == a + b);
+        assert(some_hold(on, b, and) == holds(made_of(on, one))) by {
+            lemma_connective(on, one);
+            if b == seq![one] {
+                assert(b[0] == one);
+            }
+        }
+        assert(some_hold(on, a + b, and) == if and {
+            some_hold(on, a, and) && some_hold(on, b, and)
+        } else {
+            some_hold(on, a, and) || some_hold(on, b, and)
+        }) by {
+            assert forall|i: int| 0 <= i < a.len() implies (a + b)[i] == #[trigger] a[i] by {}
+            assert forall|i: int| 0 <= i < b.len() implies (a + b)[a.len() + i]
+                == #[trigger] b[i] by {}
+            assert forall|i: int| 0 <= i < (a + b).len() implies #[trigger] (a + b)[i] == if i
+                < a.len() {
+                a[i]
+            } else {
+                b[i - a.len()]
+            } by {}
+        }
+        assert(together(on, parts, and) == if and {
+            together(on, before, and) && holds(made_of(on, one))
+        } else {
+            together(on, before, and) || holds(made_of(on, one))
+        }) by {
+            assert(parts =~= before.push(parts.last()));
+            if and {
+                lemma_one_more_and(on, before, parts.last());
+            } else {
+                lemma_one_more(on, before, parts.last());
+            }
+        }
+    }
+}
+
+proof fn lemma_one_more_and(on: On, parts: Seq<(Expr, Range)>, one: (Expr, Range))
+    ensures
+        together(on, parts.push(one), true) == (together(on, parts, true) && holds(
+            made_of(on, one.0),
+        )),
+{
+    let all = parts.push(one);
+    if together(on, all, true) {
+        assert(all[parts.len() as int] == one);
+        assert forall|i: int| 0 <= i < parts.len() implies holds(
+            made_of(on, (#[trigger] parts[i]).0),
+        ) by {
+            assert(all[i] == parts[i]);
+        }
+    }
+    if together(on, parts, true) && holds(made_of(on, one.0)) {
+        assert forall|i: int| 0 <= i < all.len() implies holds(
+            made_of(on, (#[trigger] all[i]).0),
+        ) by {
+            if i < parts.len() {
+                assert(all[i] == parts[i]);
+            }
+        }
+    }
+}
+
+} // verus!
 
 /// The plain tree of a parsed search; none where it has no stage. `expanded`
 /// is what its macros gave, where the tree is of that text.
@@ -36,6 +289,10 @@ pub(super) fn query(tree: &Node, expanded: Option<&Expanded>) -> Option<Pipeline
     Some(pipeline(&first, &Places(expanded)))
 }
 
+#[verus_spec(r =>
+    ensures
+        places.0 is None ==> r.span.start == range.0 && r.span.end == range.1 && r.via@.len() == 0,
+)]
 fn at_of(places: &Places<'_>, range: Range) -> At {
     At {
         span: places.span(range),
@@ -66,10 +323,28 @@ fn pipeline(of: &Node, places: &Places<'_>) -> Pipeline {
 /// something else than a line feed, which is how a list of the events, of `eval`, of `rex` and of
 /// `spath` is put together: `values` and `list` join by a blank or by `delim=`, `makemv` by its
 /// delimiter. The stages are read backwards, the name as it was called before each `rename`.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r == list_joined(stages@, stages@.len() as int, name@),
+    decreases stages@,
+)]
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
 fn joined_before(stages: &[Stage], name: &str) -> bool {
     let mut name = name.to_owned();
-    for stage in stages.iter().rev() {
+    proof_decl! { let ghost asked = name@; }
+    let mut n = stages.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= stages@.len(),
+            list_joined(stages@, stages@.len() as int, asked) == list_joined(stages@, n as int, name@),
+        decreases n,
+    ))]
+    while n > 0 {
+        n -= 1;
+        let stage = &stages[n];
+        proof! {
+            reveal_with_fuel(list_joined, 2);
+        }
         match &stage.does {
             Does::Counts(counts) => {
                 if lists_into(&counts.items, &name) {
@@ -77,50 +352,75 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
                 }
                 // `stats` and `chart` keep nothing else that they do not make: a field after
                 // `by` has one value in each row.
-                if matches!(stage.name.as_str(), "stats" | "chart") {
+                let command = stage.name.as_str();
+                if command == "stats" || command == "chart" {
                     return false;
                 }
             }
             Does::Tstats(tstats) => return lists_into(&tstats.items, &name),
-            Does::Makemv(makemv) if makemv.field.as_deref() == Some(name.as_str()) => return true,
-            Does::Rename(Some(pairs)) => {
-                for (old, new) in pairs.iter().rev() {
-                    if new.contains('*') {
-                        // Which field is moved there is not worked out.
-                        if glob_matches(new, &name) {
-                            return true;
-                        }
-                    } else if *new == name {
-                        name.clone_from(old);
-                    } else if *old == name {
-                        return false;
+            Does::Makemv(makemv) =>
+            {
+                #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+                if let Some(field) = &makemv.field {
+                    if field.as_str() == name.as_str() {
+                        return true;
                     }
                 }
             }
-            Does::Eval(Some(parts)) if parts.iter().any(|p| p.name == name) => return false,
-            Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) if *field == name => {
-                return false;
+            Does::Rename(Some(pairs)) => {
+                if let Some(found) = renamed_from(pairs, &mut name) {
+                    return found;
+                }
             }
-            Does::Append(Some(sub)) | Does::Join(Some(sub), ..)
-                if joined_before(&sub.stages, &name) =>
-            {
-                return true;
+            Does::Eval(Some(parts)) => {
+                if is_set(parts, &name) {
+                    return false;
+                }
             }
-            Does::Multisearch(Some(parts))
-                if parts
-                    .iter()
-                    .flatten()
-                    .any(|sub| joined_before(&sub.stages, &name)) =>
-            {
-                return true;
+            Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) => {
+                if field.as_str() == name.as_str() {
+                    return false;
+                }
+            }
+            Does::Append(Some(sub)) | Does::Join(Some(sub), ..) => {
+                if joined_before(&sub.stages, &name) {
+                    return true;
+                }
+            }
+            Does::Multisearch(Some(parts)) => {
+                let mut k = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        k <= parts@.len(),
+                        n < stages@.len(),
+                        stage == stages@[n as int],
+                        stage.does matches Does::Multisearch(Some(l)) && l == *parts,
+                        forall|i: int| 0 <= i < k ==> !(#[trigger] parts@[i] matches Some(sub)
+                            && list_joined(sub.stages@, sub.stages@.len() as int, name@)),
+                    decreases parts@.len() - k,
+                ))]
+                while k < parts.len() {
+                    #[expect(
+                        clippy::collapsible_if,
+                        reason = "Verus takes no `let` in a condition"
+                    )]
+                    if let Some(sub) = &parts[k] {
+                        if joined_before(&sub.stages, &name) {
+                            return true;
+                        }
+                    }
+                    k += 1;
+                }
             }
             // Of these only the words are read.
-            Does::Unread if stage.name == "transaction" => return true,
-            Does::Unread
-                if stage.name == "mvcombine"
-                    && stage.given.iter().any(|(_, word)| *word == name) =>
-            {
-                return true;
+            Does::Unread => {
+                let command = stage.name.as_str();
+                if command == "transaction" {
+                    return true;
+                }
+                if command == "mvcombine" && is_given(&stage.given, &name) {
+                    return true;
+                }
             }
             _ => {}
         }
@@ -128,32 +428,184 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
     false
 }
 
+/// A name followed backwards through a `rename`: what it answers, or none where the name, as
+/// it is then called, is to be followed on.
+#[verus_spec(r =>
+    ensures
+        match renamed_back(pairs@, pairs@.len() as int, old(name)@) {
+            Back::Listed => r == Some(true),
+            Back::Not => r == Some(false),
+            Back::Before(before) => r is None && final(name)@ == before,
+        },
+)]
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+fn renamed_from(pairs: &[(String, String)], name: &mut String) -> Option<bool> {
+    proof_decl! { let ghost after = name@; }
+    let mut k = pairs.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= pairs@.len(),
+            renamed_back(pairs@, pairs@.len() as int, after)
+                == renamed_back(pairs@, k as int, name@),
+        decreases k,
+    ))]
+    while k > 0 {
+        k -= 1;
+        let (old, new) = &pairs[k];
+        if has_star(new) {
+            // Which field is moved there is not worked out.
+            if glob_matches(new, name) {
+                return Some(true);
+            }
+        } else if new.as_str() == name.as_str() {
+            #[cfg_attr(
+                not(verus_keep_ghost),
+                expect(clippy::assigning_clones, reason = "`clone_from` has no contract")
+            )]
+            {
+                *name = old.clone();
+            }
+        } else if old.as_str() == name.as_str() {
+            return Some(false);
+        }
+    }
+    None
+}
+
+/// Whether one of these sets the field.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < parts@.len() && (#[trigger] parts@[i]).name@ == name@,
+)]
+fn is_set(parts: &[Assigned], name: &str) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= parts@.len(),
+            forall|i: int| 0 <= i < k ==> (#[trigger] parts@[i]).name@ != name@,
+        decreases parts@.len() - k,
+    ))]
+    while k < parts.len() {
+        if parts[k].name.as_str() == name {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Whether the field is one of the words a stage is given.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < given@.len() && (#[trigger] given@[i]).1@ == name@,
+)]
+fn is_given(given: &[(Option<String>, String)], name: &str) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= given@.len(),
+            forall|i: int| 0 <= i < k ==> (#[trigger] given@[i]).1@ != name@,
+        decreases given@.len() - k,
+    ))]
+    while k < given.len() {
+        if given[k].1.as_str() == name {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Whether a text has a `*`.
+#[verus_spec(r => ensures r == of@.contains('*'))]
+fn has_star(of: &str) -> bool {
+    let all = characters(of);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == of@,
+            forall|k: int| 0 <= k < i ==> #[trigger] all@[k] != '*',
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] == '*' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a function, in any letter case, is `values` or `list`.
+#[verus_spec(r => ensures r == lists(function@))]
+fn is_listing(function: &str) -> bool {
+    let all = characters(function);
+    let small_ones = lowered(&all, 0, all.len());
+    proof! { assert(all@.subrange(0, all@.len() as int) =~= all@); }
+    let word = small_ones.as_str();
+    word == "values" || word == "list"
+}
+
 /// Whether `values` or `list` of these items writes `name`, or may: one of a pattern with `*`
 /// writes whatever it finds.
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == listed_under(items@, name@))]
 fn lists_into(items: &[Item], name: &str) -> bool {
-    let lists =
-        |function: &str| matches!(function.to_ascii_lowercase().as_str(), "values" | "list");
-    items.iter().any(|item| {
-        let Some(asks) = &item.asks else {
-            // No shape of an aggregate, such as `values(*) as *`: it may write any field.
-            return item
-                .same
-                .as_ref()
-                .is_some_and(|(function, _)| lists(function));
-        };
-        if !lists(&asks.function) {
-            return false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            forall|k: int| 0 <= k < i ==> !may_list(#[trigger] items@[k], name@),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        if writes_into(&items[i], name) {
+            return true;
         }
-        let of = match &asks.of {
-            Some(Reads::Name(_, of)) => of.as_str(),
-            Some(Reads::Call { text, .. }) => text,
-            _ => return true,
+        i += 1;
+    }
+    false
+}
+
+/// [`lists_into`] of one item.
+#[verus_spec(r => ensures r == may_list(*item, name@))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::single_char_add_str,
+        reason = "a text is added, which has a contract"
+    )
+)]
+fn writes_into(item: &Item, name: &str) -> bool {
+    let Some(asks) = &item.asks else {
+        // No shape of an aggregate, such as `values(*) as *`: it may write any field.
+        return match &item.same {
+            Some((function, _)) => is_listing(function),
+            None => false,
         };
-        let written = asks.alias.clone();
-        let written = written.unwrap_or_else(|| format!("{}({of})", asks.function));
-        of.contains('*') || written == name
-    })
+    };
+    if !is_listing(&asks.function) {
+        return false;
+    }
+    let of = match &asks.of {
+        Some(Reads::Name(_, of)) => of.as_str(),
+        Some(Reads::Call { text, .. }) => text.as_str(),
+        _ => return true,
+    };
+    if has_star(of) {
+        return true;
+    }
+    match &asks.alias {
+        Some(alias) => alias.as_str() == name,
+        None => {
+            let mut made = asks.function.clone();
+            made.push_str("(");
+            made.push_str(of);
+            made.push_str(")");
+            proof! { assert(made@ =~= written_under(asks.function@, asks.alias, of@)); }
+            made.as_str() == name
+        }
+    }
 }
 
 // unproved(library): it walks the parser's tree
@@ -415,18 +867,98 @@ fn called(of: &Node) -> Called {
 }
 
 /// A macro's call: its name between the backticks, and what it is given.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r.name@ == spelled::called_as(written@).0,
+        match r.given {
+            Some(given) => spelled::called_as(written@).1 == Some(given@),
+            None => spelled::called_as(written@).1 is None,
+        },
+)]
 fn call(written: &str) -> Called {
-    let inside = written.trim_matches('`');
-    let name = inside.split('(').next().unwrap_or(inside).trim();
-    let given = inside.split_once('(').map(|(_, given)| {
-        let given = given.trim_end();
-        given.strip_suffix(')').unwrap_or(given).to_owned()
-    });
-    Called {
-        name: name.to_owned(),
-        given,
+    let s = characters(written);
+    let mut from = 0;
+    proof! { assert(s@.skip(0) =~= s@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= s@.len(),
+            spelled::behind_ticks(s@.skip(from as int)) == spelled::behind_ticks(s@),
+        decreases s@.len() - from,
+    ))]
+    while from < s.len() && s[from] == '`' {
+        proof! { assert(s@.skip(from as int).skip(1) =~= s@.skip(from + 1)); }
+        from += 1;
     }
+    let mut to = s.len();
+    proof! { assert(s@.subrange(from as int, to as int) =~= s@.skip(from as int)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= to <= s@.len(),
+            spelled::before_ticks(s@.subrange(from as int, to as int))
+                == spelled::before_ticks(spelled::behind_ticks(s@)),
+        decreases to,
+    ))]
+    while to > from && s[to - 1] == '`' {
+        proof! { assert(s@.subrange(from as int, to as int).drop_last() =~= s@.subrange(from as int, to - 1)); }
+        to -= 1;
+    }
+    let paren = place_of(&s, from, to, '(');
+    let front = piece(s.as_slice(), from, paren);
+    let name = front.as_str().trim().to_owned();
+    proof_decl! { let ghost inside = s@.subrange(from as int, to as int); }
+    proof! {
+        assert(inside =~= spelled::before_ticks(spelled::behind_ticks(s@)));
+        assert(front@ =~= inside.take(paren - from));
+    }
+    let given = if paren < to {
+        let mut end = to;
+        proof! {
+            assert(inside.skip(paren - from + 1) =~= s@.subrange(paren + 1, to as int));
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                paren < end <= to <= s@.len(),
+                trim_end(s@.subrange(paren + 1, end as int)) == trim_end(s@.subrange(paren + 1, to as int)),
+            decreases end,
+        ))]
+        while end > paren + 1 && s[end - 1].is_whitespace() {
+            proof! { assert(s@.subrange(paren + 1, end as int).drop_last() =~= s@.subrange(paren + 1, end - 1)); }
+            end -= 1;
+        }
+        proof! { assert(trim_end(s@.subrange(paren + 1, end as int)) == s@.subrange(paren + 1, end as int)); }
+        if end > paren + 1 && s[end - 1] == ')' {
+            proof! { assert(s@.subrange(paren + 1, end as int).drop_last() =~= s@.subrange(paren + 1, end - 1)); }
+            end -= 1;
+        }
+        Some(piece(s.as_slice(), paren + 1, end))
+    } else {
+        None
+    };
+    Called { name, given }
+}
+
+/// Where a character first stands between two places, and else the second.
+#[verus_spec(r =>
+    requires
+        from <= to <= s@.len(),
+    ensures
+        from <= r <= to,
+        r == from + spelled::first_of(s@.subrange(from as int, to as int), c),
+)]
+fn place_of(s: &[char], from: usize, to: usize, c: char) -> usize {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= s@.len(),
+            from + spelled::first_of(s@.subrange(from as int, to as int), c)
+                == i + spelled::first_of(s@.subrange(i as int, to as int), c),
+        decreases to - i,
+    ))]
+    while i < to && s[i] != c {
+        proof! { assert(s@.subrange(i as int, to as int).skip(1) =~= s@.subrange(i + 1, to as int)); }
+        i += 1;
+    }
+    i
 }
 
 // ---- The expressions of `eval` and `where` ----
@@ -605,28 +1137,73 @@ fn compared(of: &Node, sign: K, sides: &[Node], places: &Places<'_>) -> Says {
 
 /// The parts of an `AND`, or of an `OR`, with those of the same connective in
 /// parentheses among them. One part alone is itself.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r.1 == spanned(parts@),
+        flat(parts@, and).len() == 1 ==> r.0 == flat(parts@, and)[0].says,
+        flat(parts@, and).len() != 1 && and ==> (r.0 matches Says::All(v)
+            && v@ == flat(parts@, and)),
+        flat(parts@, and).len() != 1 && !and ==> (r.0 matches Says::Any(v)
+            && v@ == flat(parts@, and)),
+        flat(parts@, and).len() != 1 ==> forall|on: On, e: Expr|
+            e.says == r.0 ==> holds(#[trigger] made_of(on, e)) == together(on, parts@, and),
+)]
 fn chain(parts: Vec<(Expr, Range)>, and: bool) -> (Says, Range) {
-    let from = parts.first().map_or(0, |(_, r)| r.0);
-    let to = parts.last().map_or(0, |(_, r)| r.1);
-    let mut flat = Vec::with_capacity(parts.len());
+    let n = parts.len();
+    let from = if n == 0 { 0 } else { parts[0].1.0 };
+    let to = if n == 0 { 0 } else { parts[n - 1].1.1 };
+    let mut flat = Vec::new();
+    proof_decl! { let ghost all = parts@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == all,
+            flat@ == self::flat(all.take(it.index() as int), and),
+    ))]
     for (one, _) in parts {
-        match one.says {
-            Says::All(more) if and => flat.extend(more),
-            Says::Any(more) if !and => flat.extend(more),
-            says => flat.push(Expr { says, ..one }),
+        proof! {
+            assert(all.take(it.index() + 1).drop_last() =~= all.take(it.index() as int));
+        }
+        let Expr {
+            at,
+            outer,
+            read,
+            says,
+        } = one;
+        match says {
+            Says::All(mut more) if and => flat.append(&mut more),
+            Says::Any(mut more) if !and => flat.append(&mut more),
+            says => flat.push(Expr {
+                at,
+                outer,
+                read,
+                says,
+            }),
         }
     }
-    if flat.len() == 1
-        && let Some(one) = flat.pop()
-    {
-        return (one.says, (from, to));
+    proof! {
+        assert(all.take(all.len() as int) =~= all);
+        assert forall|on: On| #[trigger] some_hold(on, self::flat(all, and), and) == together(on, all, and) by {
+            lemma_flat_holds(on, all, and);
+        }
+    }
+    proof_decl! { let ghost flatten = flat@; }
+    #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+    if flat.len() == 1 {
+        if let Some(one) = flat.pop() {
+            return (one.says, (from, to));
+        }
     }
     let says = if and {
         Says::All(flat)
     } else {
         Says::Any(flat)
     };
+    proof! {
+        assert forall|on: On, e: Expr| e.says == says implies holds(#[trigger] made_of(on, e)) == together(on, all, and) by {
+            lemma_connective(on, e);
+            assert(some_hold(on, flatten, and) == together(on, all, and));
+        }
+    }
     (says, (from, to))
 }
 
@@ -641,37 +1218,139 @@ fn each(sides: &[Node], places: &Places<'_>) -> Vec<(Expr, Range)> {
 }
 
 /// `a or b xor c`: each `XOR` takes all that stands before it.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    requires
+        joins@.len() + 1 == parts@.len(),
+        full(parts@, false),
+    ensures
+        r.1 == spanned(parts@),
+        parts@.len() > 1 ==> forall|on: On, e: Expr|
+            e.says == r.0 ==> holds(#[trigger] made_of(on, e)) == read_left(
+                on,
+                joins@,
+                parts@,
+                joins@.len() as int,
+            ),
+        parts@.len() == 1 ==> r.0 == parts@[0].0.says,
+)]
+#[expect(
+    clippy::explicit_counter_loop,
+    reason = "the prover takes no `enumerate`"
+)]
 fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says, Range) {
-    let mut parts = parts.into_iter();
-    let mut held: Vec<(Expr, Range)> = parts.next().into_iter().collect();
-    for (join, part) in joins.iter().zip(parts) {
-        if *join == K::XOR_KW {
-            let before = any_of(std::mem::take(&mut held), places);
+    let mut held: Vec<(Expr, Range)> = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! { let ghost all = parts@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == all,
+            joins@.len() + 1 == all.len(),
+            i == it.index(),
+            i > 0 ==> held@.len() > 0 && spanned(held@) == spanned(all.take(i as int))
+                && forall|on: On| #[trigger]
+                    together(on, held@, false) == read_left(on, joins@, all, i - 1),
+            i == 0 ==> held@.len() == 0,
+            full(all, false),
+            full(held@, false),
+            i == 1 ==> held@ == seq![all[0]],
+            i > 1 ==> held@.len() > 1 || held@[0].0.says is Xor,
+    ))]
+    for part in parts {
+        proof_decl! { let ghost (was, now) = (held@, part); }
+        proof! {
+            assert(now == all[i as int]);
+            assert(members(now.0, false).len() > 0);
+        }
+        if i > 0 && matches!(joins[i - 1], K::XOR_KW) {
+            let mut taken = Vec::new();
+            std::mem::swap(&mut taken, &mut held);
+            let before = any_of(taken, places);
             let range = (before.1.0, part.1.1);
+            proof_decl! { let ghost left = before.0; }
             let says = Says::Xor(Box::new(before.0), Box::new(part.0));
-            held.push((made(says, range, places), range));
+            let next = made(says, range, places);
+            held.push((next, range));
+            proof! {
+                assert forall|on: On| #[trigger] together(on, held@, false) == read_left(on, joins@, all, i as int) by {
+                    lemma_connective(on, held@[0].0);
+                    assert(holds(made_of(on, left)) == together(on, was, false));
+                    assert(holds(made_of(on, held@[0].0)) == (holds(made_of(on, left)) != holds(made_of(on, now.0))));
+                    assert(together(on, held@, false) == holds(made_of(on, held@[0].0)));
+                }
+            }
         } else {
             held.push(part);
+            proof! {
+                assert forall|on: On| #[trigger] together(on, held@, false) == read_left(on, joins@, all, i as int) by {
+                    lemma_one_more(on, was, now);
+                    if i == 0 {
+                        assert(held@ =~= seq![now]);
+                        assert(together(on, held@, false) == holds(made_of(on, held@[0].0)));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(all.take(all.len() as int) =~= all); }
+    proof_decl! { let ghost last = held@; }
+    let (one, range) = any_of(held, places);
+    proof! {
+        if all.len() > 1 {
+            assert forall|on: On, e: Expr| e.says == one.says implies holds(#[trigger] made_of(on, e)) == read_left(on, joins@, all, joins@.len() as int) by {
+                assert(together(on, last, false) == read_left(on, joins@, all, i - 1));
+                if last.len() == 1 {
+                    assert(one == last[0].0);
+                    assert(e.says is Xor);
+                    lemma_connective(on, e);
+                    lemma_connective(on, one);
+                    assert(together(on, last, false) == holds(made_of(on, one)));
+                } else {
+                    assert(holds(made_of(on, e)) == together(on, last, false));
+                }
+            }
         }
     }
-    let (one, range) = any_of(held, places);
     (one.says, range)
 }
 
 /// Parts with `OR` between them as one expression.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    requires
+        full(parts@, false),
+    ensures
+        r.1 == spanned(parts@),
+        parts@.len() == 1 ==> r == parts@[0],
+        parts@.len() != 1 ==> forall|on: On, e: Expr|
+            e.says == r.0.says ==> holds(#[trigger] made_of(on, e)) == together(on, parts@, false),
+        forall|on: On| holds(#[trigger] made_of(on, r.0)) == together(on, parts@, false),
+)]
 fn any_of(mut parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Expr, Range) {
-    if parts.len() == 1
-        && let Some(one) = parts.pop()
-    {
-        return one;
+    proof_decl! { let ghost all = parts@; }
+    #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+    if parts.len() == 1 {
+        if let Some(one) = parts.pop() {
+            proof! {
+                assert forall|on: On| holds(#[trigger] made_of(on, one.0)) == together(on, all, false) by {
+                    assert(together(on, all, false) == holds(made_of(on, all[0].0)));
+                }
+            }
+            return one;
+        }
+    }
+    proof! {
+        lemma_flat_full(all, false);
+        if all.len() == 0 {
+            assert(flat(all, false).len() == 0);
+        }
     }
     let (says, range) = chain(parts, false);
-    (made(says, range, places), range)
+    let one = made(says, range, places);
+    (one, range)
 }
 
 /// An expression that is no node of its own.
+#[verus_spec(r => ensures r.says == says && r.read == range)]
 fn made(says: Says, range: Range, places: &Places<'_>) -> Expr {
     Expr {
         at: at_of(places, range),
@@ -681,7 +1360,7 @@ fn made(says: Says, range: Range, places: &Places<'_>) -> Expr {
     }
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == joined_by_sign(of))]
 fn join(of: K) -> Join {
     match of {
         K::PLUS => Join::Plus,
@@ -1326,28 +2005,76 @@ fn command(of: &Node) -> String {
 
 /// What a quoted word holds between its quotes, as it is written, and the
 /// quote; `None` for a word without.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((inside, quote)) => spelled::quoted_in(of@) == Some((inside@, quote)),
+            None => spelled::quoted_in(of@) is None,
+        },
+)]
 pub(super) fn quoted(of: &str) -> Option<(&str, char)> {
-    let quote = of.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    let inside = of.strip_prefix(quote)?;
-    Some((inside.strip_suffix(quote).unwrap_or(inside), quote))
+    let many = of.unicode_len();
+    if many == 0 {
+        return None;
+    }
+    let quote = of.get_char(0);
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let end = if many > 1 && of.get_char(many - 1) == quote {
+        many - 1
+    } else {
+        many
+    };
+    let inside = of.substring_char(1, end);
+    proof! {
+        if many > 1 && of@[many - 1] == quote {
+            assert(inside@ =~= of@.skip(1).drop_last());
+        } else {
+            assert(inside@ =~= of@.skip(1));
+        }
+    }
+    Some((inside, quote))
 }
 
 /// A string of `eval`, `where`, `rex` and `regex`: `\"` is a quote and `\\` a
 /// backslash; any other backslash stands for itself.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == unslashed(of@),
+)]
 pub(super) fn unescaped(of: &str) -> String {
-    let mut out = String::with_capacity(of.len());
-    let mut rest = of.chars().peekable();
-    while let Some(c) = rest.next() {
-        match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                out.push(next);
-                rest.next();
-            }
-            _ => out.push(c),
-        }
+    let s = characters(of);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! {
+        assert(s@.skip(0) =~= s@);
+        assert(out@ + unslashed(s@) =~= unslashed(s@));
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == of@,
+            out@ + unslashed(s@.skip(i as int)) == unslashed(of@),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        let two = s[i] == '\\' && i + 1 < s.len() && (s[i + 1] == '\\' || s[i + 1] == '"');
+        let (c, next) = if two {
+            (s[i + 1], i + 2)
+        } else {
+            (s[i], i + 1)
+        };
+        proof! {
+            let rest = s@.skip(i as int);
+            assert(rest.skip(next - i) =~= s@.skip(next as int));
+            assert(unslashed(rest) == seq![c] + unslashed(s@.skip(next as int)));
+            assert(out@.push(c) + unslashed(s@.skip(next as int)) =~= out@ + unslashed(rest));
+        }
+        out.push(c);
+        i = next;
+    }
+    proof! { assert(out@ =~= unslashed(of@)); }
     out
 }
 
@@ -1358,7 +2085,10 @@ fn name(of: &Node) -> String {
 }
 
 /// The name a text writes: without its double quotes.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::written(written@),
+)]
 pub(super) fn written_name(written: &str) -> String {
     match quoted(written) {
         Some((inside, '"')) => unescaped(inside),
@@ -1369,20 +2099,43 @@ pub(super) fn written_name(written: &str) -> String {
 /// The name or value that a word of a table command writes: a double quote is
 /// no part of it wherever it stands, `\"` is a quote and `\\` a backslash, and
 /// any other backslash stands for itself (measured).
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::bare(written@),
+)]
 fn argument_name(written: &str) -> String {
-    let mut out = String::with_capacity(written.len());
-    let mut rest = written.chars().peekable();
-    while let Some(c) = rest.next() {
-        match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                out.push(next);
-                rest.next();
-            }
-            ('"', _) => {}
-            _ => out.push(c),
-        }
+    let s = characters(written);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! {
+        assert(s@.skip(0) =~= s@);
+        assert(out@ + spelled::bare(s@) =~= spelled::bare(s@));
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == written@,
+            out@ + spelled::bare(s@.skip(i as int)) == spelled::bare(written@),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        let two = s[i] == '\\' && i + 1 < s.len() && (s[i + 1] == '\\' || s[i + 1] == '"');
+        let (c, next) = if two {
+            (s[i + 1], i + 2)
+        } else {
+            (s[i], i + 1)
+        };
+        proof! { assert(s@.skip(i as int).skip(next - i) =~= s@.skip(next as int)); }
+        if two || c != '"' {
+            proof! {
+                assert(out@.push(c) + spelled::bare(s@.skip(next as int))
+                    =~= out@ + spelled::bare(s@.skip(i as int)));
+            }
+            out.push(c);
+        }
+        i = next;
+    }
+    proof! { assert(out@ =~= spelled::bare(written@)); }
     out
 }
 
@@ -1417,29 +2170,66 @@ fn value(option: &Node) -> String {
 }
 
 /// What stands after the `=` of an option.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::written(spelled::equalled(written@)),
+)]
 fn after_sign(written: &str) -> String {
     let value = after_equals(written);
-    match quoted(&value) {
+    match quoted(value.as_str()) {
         Some((inside, '"')) => unescaped(inside),
         _ => value,
     }
 }
 
 /// What stands after the `=` of an option, as it is written.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::equalled(written@),
+)]
 fn after_equals(written: &str) -> String {
-    let value = written.split_once('=').map_or("", |(_, v)| v);
-    value.trim().to_owned()
+    let s = characters(written);
+    let at = place_of(&s, 0, s.len(), '=');
+    proof! { assert(s@.subrange(0, s@.len() as int) =~= s@); }
+    if at < s.len() {
+        let value = piece(s.as_slice(), at + 1, s.len());
+        proof! { assert(value@ =~= written@.skip(at + 1)); }
+        value.as_str().trim().to_owned()
+    } else {
+        String::new()
+    }
 }
 
-/// `t`, `true` and `1`, or `f`, `false` and `0`.
-// unproved(pending #5244)
+/// `t`, `true` and `1`, or `f`, `false` and `0`, in any case of `A` to `Z`. No character beside
+/// those has one of these letters as its small one, so this is also what Unicode's small letters
+/// of the value would say.
+#[verus_spec(r =>
+    ensures
+        r == rows::flag(fold(Case::Ascii, value@)),
+)]
 pub(super) fn flag(value: &str) -> Option<bool> {
-    match value.to_lowercase().as_str() {
-        "t" | "true" | "1" => Some(true),
-        "f" | "false" | "0" => Some(false),
-        _ => None,
+    let s = characters(value);
+    let mut small = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == value@,
+            small@ =~= fold(Case::Ascii, value@).take(i as int),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        small.push(s[i].to_ascii_lowercase());
+        i += 1;
+    }
+    proof! { assert(small@ =~= fold(Case::Ascii, value@)); }
+    let small = small.as_str();
+    if small == "t" || small == "true" || small == "1" {
+        Some(true)
+    } else if small == "f" || small == "false" || small == "0" {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -1563,17 +2353,17 @@ fn condition(of: &Node) -> Cond {
     }
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == negates(k))]
 fn is_not(k: K) -> bool {
     matches!(k, K::NOT_KW | K::NOT_LOWER_KW | K::BANG)
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == conjoins(k))]
 fn is_and(k: K) -> bool {
     matches!(k, K::AND_KW | K::AND_LOWER_KW)
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == disjoins(k))]
 fn is_or(k: K) -> bool {
     matches!(k, K::OR_KW | K::OR_LOWER_KW | K::XOR_KW)
 }
@@ -1646,10 +2436,16 @@ fn of_tstats(term: &Node) -> bool {
 }
 
 /// The value of a term that sets the window, without its quotes.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r@ == spelled::timed_of(value@),
+)]
 fn timed(value: &str) -> String {
     let value = value.trim();
-    quoted(value).map_or(value, |(inside, _)| inside).to_owned()
+    match quoted(value) {
+        Some((inside, _)) => inside.to_owned(),
+        None => value.to_owned(),
+    }
 }
 
 /// The terms of a search as a condition, `NOT` before `OR` before `AND`, and

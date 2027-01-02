@@ -412,7 +412,7 @@ pub(super) proof fn lemma_part_of_column(
                 },
             );
             &&& strings(part)
-            &&& forall|i: int| 0 <= i < run.len() ==> !(#[trigger] run[i] is Missing)
+            &&& unbroken(run)
             &&& strings(run)
             &&& fits(run.len() as int) == fits(n)
             &&& fits(n) ==> run == part.take(n)
@@ -548,6 +548,11 @@ pub(super) proof fn lemma_part_of_fields(
         assert(indexed(q, array, from + n) is None);
     }
     lemma_run(q, array, from, last, run);
+}
+
+/// Whether no value of these is missing.
+pub(super) open spec fn unbroken(run: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < run.len() ==> !(#[trigger] run[i] is Missing)
 }
 
 /// How many values of a list stand before its gap, as a module counts them.

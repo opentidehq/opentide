@@ -166,7 +166,7 @@ pub(super) open spec fn is_beside(of: Whole, window: Option<Window>, query: Quer
 /// Whether a line of `events` gives a variable the column of a data table: the name of what
 /// `plans::is_column` answers alone.
 pub(super) open spec fn of_a_column(query: Query, name: Text) -> bool {
-    equals_in_events(query, name, false)
+    equals_in_events(query, name)
 }
 
 /// Whether `match` lists a placeholder that a test is made of above the joins: what a function
@@ -263,6 +263,10 @@ pub(super) open spec fn is_joined_up(
     &&& zeros_put(l, query, events, join.last)
     &&& grows(l, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
+    &&& of.counts.len() == join.l.counts@.len()
+    &&& of.then.session.source() == of.l.session.source()
+    &&& of.then.session.large() == of.l.session.large()
+    &&& grouped ==> of.counted.len() == of.counts.len()
     &&& of.tail.len() == 0
     &&& join.chain.len() == l.inputs@.len()
     &&& forall|a: int|

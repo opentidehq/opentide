@@ -438,7 +438,7 @@ impl Kql<'_> {
                 Gives::Unnamed(of) => {
                     let name = self.title(of, row);
                     let name = name.unwrap_or_else(|| unnamed(row, count));
-                    let (term, ty) = self.term(of, row);
+                    let (term, ty) = self.stored(of, row, false);
                     // `tostring(a)` of a string is the column itself.
                     let plain = reads(&term, &name)
                         && (matches!(of.says, Says::Name(_)) || row.find(&name) == Some(ty));
@@ -466,7 +466,7 @@ impl Kql<'_> {
         row: &mut Row<'_>,
     ) -> Item {
         let (term, ty) = match value {
-            Some(value) => self.term(value, row),
+            Some(value) => self.stored(value, row, false),
             None => (Term::constant(Constant::Missing), Type::Unknown),
         };
         // `d=d` is the column itself, and `d=todouble(d)` one of another type.

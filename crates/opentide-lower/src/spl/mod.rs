@@ -33,6 +33,7 @@ mod beside_seen;
 #[cfg(verus_keep_ghost)]
 mod beside_table;
 mod binned;
+mod boxed;
 #[cfg(verus_keep_ghost)]
 mod cells;
 mod charted;
@@ -56,6 +57,9 @@ mod counted_listing;
 #[cfg(verus_keep_ghost)]
 mod counted_lists;
 mod counted_percents;
+mod counted_range;
+#[cfg(verus_keep_ghost)]
+mod counted_ranges;
 #[cfg(verus_keep_ghost)]
 mod counted_rows;
 #[cfg(verus_keep_ghost)]
@@ -71,6 +75,8 @@ mod counted_table;
 mod counted_tests;
 mod counted_turns;
 #[cfg(verus_keep_ghost)]
+mod covers_box;
+#[cfg(verus_keep_ghost)]
 mod covers_chain;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
@@ -81,9 +87,14 @@ mod covers_numbers;
 #[cfg(verus_keep_ghost)]
 mod covers_order;
 #[cfg(verus_keep_ghost)]
+mod covers_range;
+#[cfg(verus_keep_ghost)]
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
 mod covers_refused;
+#[cfg(verus_keep_ghost)]
+mod covers_starts;
+#[cfg(verus_keep_ghost)]
 mod covers_stats;
 #[cfg(verus_keep_ghost)]
 mod covers_tallied;
@@ -109,6 +120,8 @@ mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod joined;
+#[cfg(verus_keep_ghost)]
+mod joined_said;
 mod kept;
 #[cfg(verus_keep_ghost)]
 mod laid;
@@ -146,6 +159,8 @@ mod ranked_flow;
 mod ranked_said;
 mod ranked_share;
 #[cfg(verus_keep_ghost)]
+mod ranked_share_by;
+#[cfg(verus_keep_ghost)]
 mod ranked_share_said;
 mod read;
 #[cfg(verus_keep_ghost)]
@@ -162,6 +177,8 @@ mod sets;
 mod shuffled;
 mod slashed;
 mod sorted;
+#[cfg(verus_keep_ghost)]
+mod spelled;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod spread_read;
@@ -172,6 +189,7 @@ mod spread_told;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;
+mod started;
 mod statistics;
 #[cfg(verus_keep_ghost)]
 mod stopped;
@@ -201,6 +219,8 @@ mod time;
 mod times;
 mod turned;
 mod unioned;
+#[cfg(verus_keep_ghost)]
+mod unioned_many;
 #[cfg(test)]
 mod untold;
 mod whole;
@@ -722,15 +742,6 @@ impl Lowering<'_> {
         );
     }
 
-    /// The box a row of the profile asks for, or one that says nothing more.
-    // unproved(pending #5244)
-    fn boxed(&self, of: &str, name: &str, args: Vec<Argument>) -> Boxed {
-        match self.session.profile.row(of, name).map(|r| &r.lowers) {
-            Some(Lowers::Box(signature)) => signature.of(name, args),
-            _ => Boxed::new(name, Why::Unsupported, args),
-        }
-    }
-
     // unproved(pending #5244)
     fn fresh(&mut self, what: &str) -> String {
         self.plans += 1;
@@ -796,6 +807,22 @@ impl Lowering<'_> {
     )]
     fn guess(&mut self, at: opentide_core::ByteSpan) {
         self.guessed.push(at);
+    }
+
+    /// The box a row of the profile asks for, or one that says nothing more.
+    #[verus_spec(r =>
+        ensures
+            r.name@ == name@,
+            r.args == args,
+    )]
+    fn boxed(&self, of: &str, name: &str, args: Vec<Argument>) -> Boxed {
+        match self.session.profile().row(of, name) {
+            Some(row) => match &row.lowers {
+                Lowers::Box(signature) => signature.of(name, args),
+                _ => Boxed::new(name, Why::Unsupported, args),
+            },
+            None => Boxed::new(name, Why::Unsupported, args),
+        }
     }
 
     /// What is told once of a whole module.

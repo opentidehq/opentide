@@ -83,10 +83,20 @@ pub(in crate::spl) closed spec fn names(me: Lowering) -> Names {
     let spl = me.speaks_spl();
     Names {
         plans: me.session.named(),
-        once: me.session.alone(),
+        // No proof of SPL's rests on a plan being evaluated once.
+        once: Seq::empty(),
         given: |g: Ground|
             spl && as_splunk(g) && spelled(me.session.cuts(), g.own) && (me.whole().runs)(g),
     }
+}
+
+/// And its run is one of those that the proof is of.
+pub(in crate::spl) proof fn lemma_given_runs(me: Lowering, w: World)
+    requires
+        has_plans(w, names(me)),
+    ensures
+        (me.whole().runs)(ground(w)),
+{
 }
 
 /// A module that is asked of a lowering declares its tokenizers.

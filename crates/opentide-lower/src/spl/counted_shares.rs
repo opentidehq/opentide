@@ -51,11 +51,6 @@ use crate::told::gives;
 use crate::told::repeated::{all_in, lemma_sorted_bag, lemma_values_read, read_of as read_by};
 use crate::told::rows::{lemma_key_chain, lemma_key_turn, within};
 
-/// The names, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What is asked

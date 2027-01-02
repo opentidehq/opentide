@@ -404,7 +404,7 @@ proof fn lemma_swaps(
             worth(w, *of, at, v) && one(v) is Str && has_group(reading@, group as nat, every) && (every
                 ==> each_holds(reading@, v)) ==> worth(w, r, at, capture(v, reading@, every, unknown)),
 )]
-fn found_by(
+pub(super) fn found_by(
     of: &Term,
     reading: &str,
     group: u32,

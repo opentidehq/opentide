@@ -19759,5 +19759,103 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a function that a variable is only compared with keeps no zero value",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $x = $a.network.sent_bytes + 1 - 1\n    $x = math.abs($a.network.received_bytes) or $a.target.port = 1\n  match:\n    $x by 5m\n  condition:\n    $a\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax: the zero value of a match variable is dropped, but for one that is assigned to a function. `$x` is assigned to a sum, and the `or` compares it.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.received_bytes": 5,
+     "target.port": 1
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 5,
+     "network.received_bytes": 5
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 5,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a grouped field beside a range that has letters and nocase",
+  "query": "hostname = /^[@-_]$/ nocase",
+  "covers": [
+   "operator::/regex/"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference; https://github.com/google/re2/wiki/Syntax: the range `@-_` has the letters A to Z",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the greatest of the seconds of a time in a list of messages",
+  "query": "rule r {\n  events:\n    arrays.max($e.about.artifact.first_seen_time.seconds) = 1767258300\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.max"
+  ],
+  "says": "hand",
+  "source": "By hand: `seconds` of a time is its whole seconds, of each time of the list.",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "artifact": {
+        "first_seen_time": "2025-12-28T13:45:00Z"
+       }
+      },
+      {
+       "artifact": {
+        "first_seen_time": "2026-01-01T09:05:00.750Z"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "artifact": {
+        "first_seen_time": "2025-12-28T13:45:00Z"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]
