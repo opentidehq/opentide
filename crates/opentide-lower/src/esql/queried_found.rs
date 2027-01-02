@@ -26,13 +26,13 @@ use crate::made::{put_in, says, says_plan, says_term};
 use crate::session::refers;
 use crate::told::applied::{lemma_column_there, lemma_over_in_order, lemma_over_map};
 use crate::told::exact::{as_known, lemma_settled, settled};
-use crate::told::filled::{stays_truth, stays_worth};
+use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 use crate::told::groups::{
     counted, is_grouped, is_row_where, is_said, keys_by, lemma_group_on, lemma_no_key,
     lemma_one_of_all, read_on,
 };
 use crate::told::rows::within;
-use crate::told::{gives, tells, there};
+use crate::told::{gives, tells, there, worth};
 
 verus! {
 
@@ -149,6 +149,57 @@ proof fn lemma_read_as(
 /// Whether the one value of a row is none.
 pub(super) open spec fn has_none(row: Record) -> bool {
     !there(picked(false, value_cell(row)))
+}
+
+/// The one value of a field of the column reads it.
+pub(super) proof fn lemma_reads_single(field: Term, of: Term)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field("value"@, None),
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            worth(w, field, at, v) ==> worth(w, of, at, picked(false, v)),
+    ensures
+        reads_single(of),
+{
+    assert forall|w: World, at: Scope, v: Value|
+        v == picked(false, value_cell(at.row)) implies #[trigger] stays_worth(w, of, at, v) by {
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, of, here, v) by {
+            assert forall|x: means::Term| #[trigger] says_term(field.formal(), x) implies gives(
+                w,
+                x,
+                here,
+                value_cell(at.row),
+            ) by {
+                crate::told::lemma_plain_gives(w, x, here, value_cell(at.row));
+            }
+            assert(worth(w, field, here, value_cell(at.row)));
+        }
+    }
+}
+
+/// `not` of `present` of it says that a row has no one value.
+pub(super) proof fn lemma_says_none(none: Predicate, had: Predicate, of: Term)
+    requires
+        reads_single(of),
+        forall|p: means::Predicate| #[trigger]
+            says(none.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                had.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(had.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                of.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
+    ensures
+        says_none(none),
+{
+    assert forall|w: World, at: Scope| #[trigger] says_none_at(w, none, at) by {
+        let v = picked(false, value_cell(at.row));
+        assert(stays_worth(w, of, at, v));
+        lemma_stays_present(w, had, of, at, v);
+        lemma_stays_not(w, none, had, at, as_known(there(v)));
+    }
 }
 
 /// What the aggregates read of a row.

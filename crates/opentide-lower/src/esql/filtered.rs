@@ -9,12 +9,18 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::among_proof::tests_casing;
+#[cfg(verus_keep_ghost)]
+use super::evaluated_proof::lemma_gives_more;
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, keeps, proved};
+#[cfg(verus_keep_ghost)]
+use super::queried_told::found_told;
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
-use super::staged::{How, covers, gives, lemma_gives_filter, then, where_step};
+use super::staged::{
+    How, covers, gives, lemma_covers_cond_more, lemma_gives_filter, then, where_step,
+};
 #[cfg(verus_keep_ghost)]
 use super::stages::Flow;
 #[cfg(verus_keep_ghost)]
@@ -104,14 +110,15 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            proved(*cond) || tests_casing(*cond) ==> forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
-                old(self).aggs is None && h.t.text == old(self).text@
+            proved(*cond) || tests_casing(*cond) ==> forall|h: How, more: How, series: bool, may: spec_fn(Flow) -> bool|
+                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may), found_told(more, *cond)]
+                old(self).aggs is None && h.t.text == old(self).text@ && more.t == h.t
+                    && h.named.is_prefix_of(more.named) && found_told(more, *cond)
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
                     && covers(plan.formal(), h, cols_of(old(self).env), *cond)
                     ==> gives(
                         r.formal(),
-                        h,
+                        more,
                         cols_of(old(self).env),
                         series,
                         then(may, where_step(h.t, *cond)),
@@ -132,18 +139,22 @@ impl Lower<'_> {
         let made = plan.filter(meets);
         proof! {
             if proved(*cond) || tests_casing(*cond) {
-                assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                    before.aggs is None && h.t.text == before.text@
-                        && #[trigger] gives(input, h, cols_of(before.env), series, may)
+                assert forall|h: How, more: How, series: bool, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols_of(before.env), series, may), found_told(more, *cond)]
+                    before.aggs is None && h.t.text == before.text@ && more.t == h.t
+                        && h.named.is_prefix_of(more.named) && found_told(more, *cond)
+                        && gives(input, h, cols_of(before.env), series, may)
                         && covers(input, h, cols_of(before.env), *cond)
                     implies gives(
                         made.formal(),
-                        h,
+                        more,
                         cols_of(before.env),
                         series,
                         then(may, where_step(h.t, *cond)),
                     ) by {
-                    lemma_gives_filter(before, *cond, input, made.formal(), predicate, h, series, may);
+                    lemma_gives_more(input, h, more, cols_of(before.env), series, may);
+                    lemma_covers_cond_more(input, h, more, cols_of(before.env), *cond);
+                    lemma_gives_filter(before, *cond, input, made.formal(), predicate, more, series, may);
                 }
             }
         }

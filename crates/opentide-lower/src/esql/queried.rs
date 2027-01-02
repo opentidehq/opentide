@@ -29,11 +29,21 @@ use super::expr::{Column, Columns, Env, Lower, Stands, pure_of, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, keeps, known_of, proved, truth_of};
 #[cfg(verus_keep_ghost)]
+use super::queried_found::{are_findings, is_findings, lemma_reads_single, lemma_says_none};
+#[cfg(verus_keep_ghost)]
 use super::queried_proof::{
     found_under, lemma_some, lemma_truth_queried, picked, reads, says_more,
 };
 #[cfg(verus_keep_ghost)]
+use super::queried_told::{both_at, makes_both, reads_field, rows_at};
+#[cfg(verus_keep_ghost)]
+use super::several_proof::{Run, is_led, ran};
+#[cfg(verus_keep_ghost)]
 use super::stages::only_column;
+#[cfg(verus_keep_ghost)]
+use super::stats_whole::stats_node;
+#[cfg(verus_keep_ghost)]
+use super::steps::is_begun;
 use super::texts;
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_choose_one;
@@ -46,7 +56,7 @@ use crate::form::{Agg, Aggregate, Argument, Keys, Op, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::says;
 #[cfg(verus_keep_ghost)]
-use crate::session::refers;
+use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 use crate::words::{OnEmpty, Truth};
@@ -115,6 +125,9 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            !is_named(old(self).s.named(), found_under(sub.at, false)) ==> makes_both(
+                *old(self), *final(self), *sub,
+            ),
             forall|of: Expr|
                 (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
                     && proved(of) ==> #[trigger] truth_of(*old(self), r, of, stands),
@@ -177,6 +190,9 @@ impl Lower<'_> {
     #[verus_spec(
         ensures
             keeps(*old(self), *final(self)),
+            !is_named(old(self).s.named(), found_under(sub.at, false)) ==> makes_both(
+                *old(self), *final(self), *sub,
+            ),
     )]
     fn find(&mut self, sub: &Pipeline) {
         let name = found_name(sub.at, false);
@@ -192,27 +208,58 @@ impl Lower<'_> {
         };
         let env = std::mem::replace(&mut self.env, none);
         let last_cut = self.last_cut;
+        proof_decl! { let ghost first = *self; }
         let (plan, _) = self.subquery(sub);
+        proof_decl! { let ghost (mid, made) = (*self, plan.formal()); }
         let read = self.found_column(sub);
         self.env = env;
         self.last_cut = last_cut;
         let under = found_name(sub.at, true);
         let set = vec![("value".to_owned(), read)];
-        let rows = self.s.plan(&under, plan.project(set, Vec::new()), true);
+        proof_decl! { let ghost (column, kept) = (set@, Seq::<String>::empty()); }
+        let keep = Vec::new();
+        proof! { assert(keep@ =~= kept); }
+        let rows = self.s.plan(&under, plan.project(set, keep), true);
+        proof_decl! { let ghost input = rows.formal(); }
         let value = Val {
             term: Term::field("value", None),
             ty: Ty::Unknown,
             one: false,
         };
-        let missing = Predicate::not(Predicate::present(single(value.again())));
+        let of = single(value.again());
+        proof_decl! { let ghost alone = of; }
+        let had = Predicate::present(of);
+        proof_decl! { let ghost there = had; }
+        let missing = Predicate::not(had);
+        proof_decl! { let ghost none = missing; }
+        let of = single(value);
+        proof_decl! { let ghost read = of; }
         let aggs = vec![
             Aggregate::new("rows", Agg::Rows),
             Aggregate::new("nulls", Agg::Rows).only(missing),
-            Aggregate::new("values", Agg::Set(single(value))),
+            Aggregate::new("values", Agg::Set(of)),
         ];
-        let _ = self
-            .s
-            .plan(&name, rows.group(Keys::None, aggs, OnEmpty::Row), true);
+        proof_decl! { let ghost three = aggs@; }
+        let found = rows.group(Keys::None, aggs, OnEmpty::Row);
+        proof_decl! { let ghost node = found.formal(); }
+        let _ = self.s.plan(&name, found, true);
+        proof! {
+            lemma_reads_single(value.term, alone);
+            lemma_reads_single(value.term, read);
+            lemma_says_none(none, there, alone);
+            assert(are_findings(three, read, none));
+            assert(stats_node(node, input, Seq::empty(), false, three));
+            assert(is_findings(node, found_under(sub.at, true)));
+            let (named, i) = (self.s.named(), mid.s.named().len() as int);
+            assert(both_at(named, *sub, i, i + 1));
+            if is_led(*sub) {
+                let run = choose|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
+                    && run.first.text@ == first.text@ && run.first.s == first.s
+                    && run.now.env == mid.env && run.now.s == mid.s && run.r == made;
+                assert(named.take(i) =~= mid.s.named());
+                assert(rows_at(named, run, i, column));
+            }
+        }
     }
 
     /// The one column of a query that was lowered last. Elasticsearch refuses a query of
@@ -220,9 +267,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             forall|name: Text| #[trigger] only_column(cols_of(self.env), name) && !self.env.open
-                ==> r.formal() == formal::Json::Object(
-                seq![("field"@, formal::Json::Str(cols_of(self.env).known[name].stored))],
-            ),
+                ==> reads_field(r, cols_of(self.env).known[name].stored),
     )]
     fn found_column(&self, sub: &Pipeline) -> Term {
         let only = if self.env.open {

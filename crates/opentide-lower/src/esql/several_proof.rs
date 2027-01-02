@@ -195,7 +195,7 @@ proof fn lemma_newest(
 }
 
 /// What a subquery gives, said of the engine of the whole query, with the plans named since.
-proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
+pub(super) proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
     requires
         ran(run, of),
         run_ready(t, run, of),

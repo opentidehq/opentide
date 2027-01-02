@@ -44,7 +44,7 @@ use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, closed};
 #[cfg(verus_keep_ghost)]
-use super::steps::{Been, leads_by, source_start, starts};
+use super::steps::{Been, is_begun, leads_by, source_start, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -517,7 +517,7 @@ impl Lower<'_> {
             final(self).aggs == old(self).aggs,
             final(self).carried == old(self).carried,
             extends(*old(self), *final(self)),
-            is_led(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub)
+            is_led(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
                 && run.first.text@ == old(self).text@ && run.first.s == old(self).s
                 && run.now.env == final(self).env && run.now.s == final(self).s
                 && run.r == r.0.formal() && run.pipe == r.1,

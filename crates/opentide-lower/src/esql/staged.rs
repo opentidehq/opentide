@@ -37,6 +37,7 @@ use super::fits::{
     truth_of, written_only,
 };
 use super::meaning::{Columns, kept};
+use super::queried_told::{found_told, lemma_finds_told};
 use super::stages::{Flow, Told, asked, where_command};
 use crate::form::{Predicate, Value as _};
 use crate::made::{says, says_plan};
@@ -284,6 +285,24 @@ pub(super) open spec fn covers(j: Json, h: How, cols: Columns, cond: Expr) -> bo
         ))
 }
 
+/// What is covered beside fewer plans is covered beside more.
+pub(super) proof fn lemma_covers_cond_more(j: Json, h: How, more: How, cols: Columns, cond: Expr)
+    requires
+        covers(j, h, cols, cond),
+        more.t == h.t,
+        h.named.is_prefix_of(more.named),
+    ensures
+        covers(j, more, cols, cond),
+{
+    reveal(covers);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger table(w, p, at)]
+        says_plan(j, p) && is_read(more, w) implies (table(w, p, at) matches Ok(rows)
+        ==> rows_covered(more.t, cols, cond, rows)) by {
+        lemma_read_less(h, more, w);
+    }
+}
+
 /// The numbers of the rows that are so give those rows.
 proof fn lemma_those_kept(
     rows: Table,
@@ -412,6 +431,7 @@ pub(super) proof fn lemma_row_tells(
         h.t.text == l.text@,
         l.aggs is None,
         truth_of(l, meets, cond, choosing()),
+        found_told(h, cond),
         says(meets.formal(), c),
         !written_only(cond),
         row_covered(h.t, cols_of(l.env), cond, here.row),
@@ -421,6 +441,7 @@ pub(super) proof fn lemma_row_tells(
 {
     let r = asked(h.t, cols_of(l.env), here.row);
     assert(fits(l, r, w, here));
+    lemma_finds_told(h, w, cond);
     assert(crate::told::filled::stays_truth(w, meets, here, said_of(r, cond, choosing())));
     assert(crate::told::filled::elsewhere(here, here));
     assert(crate::told::exact::may_be(
@@ -483,6 +504,7 @@ pub(super) proof fn lemma_filter_table(
         h.t.text == l.text@,
         l.aggs is None,
         truth_of(l, meets, cond, choosing()),
+        found_told(h, cond),
         p matches means::Plan::Filter { input, condition } && says(meets.formal(), condition)
             && table(w, *input, at.part(0)) == Ok::<Table, Stop>(rows),
         rows_covered(h.t, cols_of(l.env), cond, rows),
@@ -555,6 +577,7 @@ pub(super) proof fn lemma_gives_filter(
         h.t.text == l.text@,
         l.aggs is None,
         truth_of(l, meets, cond, choosing()),
+        found_told(h, cond),
         forall|p: means::Plan| #[trigger]
             says_plan(node, p) ==> (p matches means::Plan::Filter { input: q, condition: c }
                 && says_plan(input, *q) && says(meets.formal(), c)),

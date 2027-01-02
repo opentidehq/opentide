@@ -1723,7 +1723,7 @@ proof fn lemma_run_more(
 }
 
 /// The source of a query, and the commands behind it up to the first `FORK`.
-proof fn lemma_run(
+pub(super) proof fn lemma_run(
     first: Lower<'_>,
     of: Pipeline,
     been: Seq<Been<'_>>,

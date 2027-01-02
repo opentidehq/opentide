@@ -2210,6 +2210,12 @@ pub(super) open spec fn finds_in(w: World, of: Expr) -> bool
     }
 }
 
+/// Whether a condition looks in no query, as Elasticsearch asks wherever it is not that of a
+/// `WHERE`.
+pub(super) open spec fn no_query(of: Expr) -> bool {
+    everywhere(of, |e: Expr| !(e.says is InQuery))
+}
+
 /// What the predicate of a condition says, by where it stands: the truth of a
 /// `WHERE`, of one comparison of several, or of the condition itself. One right
 /// under a `NOT` gives what the `not` of it gives back, which `AND`, `OR` and

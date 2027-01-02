@@ -12,7 +12,10 @@
 //! of its arguments, also one of a constant that is computed, `MIN(ABS(5))`, which the engine
 //! works out before it reads a row.
 #[cfg(verus_keep_ghost)]
-use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under, written_only};
+use super::expr_proof::lemma_no_query;
+use super::fits::{
+    covered, fits, no_query, said_of, singles_hold, steady, steady_under, written_only,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::Columns;
 #[cfg(verus_keep_ghost)]
@@ -1048,11 +1051,13 @@ proof fn lemma_tells_here(
         singles_hold(asked(h.t, cols_of(l.env), here.row)),
         covered(asked(h.t, cols_of(l.env), here.row), is_filter, of),
         steady_under(asked(h.t, cols_of(l.env), here.row), only_stands(is_filter), of),
+        no_query(of),
     ensures
         tells(w, x, here, reads_only(asked(h.t, cols_of(l.env), here.row), is_filter, of)),
 {
     let q = asked(h.t, cols_of(l.env), here.row);
     assert(fits(l, q, w, here));
+    lemma_no_query(w, of);
     let truth = said_of(q, of, only_stands(is_filter));
     assert(stays_truth(w, p, here, truth));
     assert(elsewhere(here, here));
@@ -1147,6 +1152,7 @@ proof fn lemma_reads_only(
             0 <= k < rows.len() ==> {
                 let q = asked(h.t, cols_of(l.env), (#[trigger] rows[k]).row);
                 &&& covered(q, is_filter, of) && steady_under(q, only_stands(is_filter), of)
+                &&& no_query(of)
             },
     ensures
         forall|here: Scope|
@@ -1206,6 +1212,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
                     0 <= k < rows.len() ==> {
                         let q = asked(t, cols, (#[trigger] rows[k]).row);
                         covered(q, f.is_filter, of) && steady_under(q, only_stands(f.is_filter), of)
+                            && no_query(of)
                     }
             }
         }),

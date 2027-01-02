@@ -12,7 +12,7 @@ use vstd::prelude::*;
 
 use super::condition_proof::lemma_steady;
 use super::expr::{Lower, Stands};
-use super::expr_proof::lemma_steady_under;
+use super::expr_proof::{lemma_steady_finds, lemma_steady_under};
 use super::fits::{
     agrees_case_types, agrees_chain, agrees_chain_types, agrees_range, calls, cols_of, covered,
     everywhere, fits, gives_call, gives_expr, said_of, shaped, steady, truth_of, typed,
@@ -746,6 +746,7 @@ proof fn lemma_cond_truth(
 {
     lemma_steady(q, stands, cleared(stands), cond);
     lemma_steady_under(q, cleared(stands), cond);
+    lemma_steady_finds(q, stands, w, cond);
     lemma_said_holds(q, stands, cond);
 }
 

@@ -87,7 +87,7 @@ use super::fits::written_only;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_case_types, agrees_chain_types, agrees_list_types, agrees_truncation, all_proved,
-    proved, typed,
+    no_query, proved, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, whole_literal};
@@ -112,6 +112,8 @@ use super::meaning::kept;
 use super::meaning::{self, Columns, column_name};
 #[cfg(verus_keep_ghost)]
 use super::others::is_read_here;
+#[cfg(verus_keep_ghost)]
+use super::queried_told::{found_told, lemma_none_told};
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::now_names;
 #[cfg(verus_keep_ghost)]
@@ -2179,6 +2181,7 @@ proof fn lemma_where_answers(
         t.text == first.text@,
         reads_well(t, source, first.env.ecs),
         proved(cond) || tests_casing(cond),
+        found_told(How { t, named: been[1].way.named }, cond),
         !written_only(cond),
         !metadata_of(source.metadata@).contains("_ignored"@),
         events_mind_no_sort(t, from_columns(metadata_of(source.metadata@), first.env.ecs), cond),
@@ -2333,6 +2336,7 @@ spec fn only_branches(t: Told, source: Source, cols: Columns, a: Expr, b: Expr) 
 spec fn asks_where(t: Told, source: Source, cols: Columns, cond: Expr) -> bool {
     &&& proved(cond) || tests_casing(cond)
     &&& !written_only(cond)
+    &&& no_query(cond)
     &&& events_mind_no_sort(t, cols, cond)
     &&& forall|row: Record|
         from_row(t, source, cols, unsorted(row)) ==> #[trigger] row_covered(t, cols, cond, row)
@@ -2384,6 +2388,7 @@ proof fn lemma_where_branch(
     assert(all_ready(t, 0, steps, run.been, 0));
     assert(has_been(run.before, start, steps, run.been, 0));
     let one = run.been[0];
+    lemma_none_told(How { t, named: one.way.named }, cond);
     let h = How { t, named: one.l.s.named() };
     let series = before.first.env.series;
     assert(cols_of(one.l.env) == cols);

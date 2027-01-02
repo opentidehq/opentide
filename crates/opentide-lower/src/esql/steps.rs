@@ -134,6 +134,8 @@ use super::others::places_of_fields;
 #[cfg(verus_keep_ghost)]
 use super::others::{asks_whole, is_read_here};
 #[cfg(verus_keep_ghost)]
+use super::queried_told::found_told;
+#[cfg(verus_keep_ghost)]
 use super::renamed_proof::{all_there, rename_step};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
@@ -203,6 +205,8 @@ pub(super) ghost struct Way {
     pub listed: bool,
     /// Whether it knows of each key of an `INLINE STATS` that it holds no list.
     pub one: bool,
+    /// The plans that the module has behind it.
+    pub named: Seq<(Text, Json)>,
 }
 
 /// Whether the reading of a join is the one that the query says: its index, the columns of its
@@ -316,7 +320,8 @@ pub(super) open spec fn tables_of(j: Json, h: How, cols: super::meaning::Columns
 pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, way: Way) -> bool {
     let cols = cols_of(l.env);
     match step.does {
-        Does::Where(c) => covers(input, h, cols, c) && events_mind_no_sort(h.t, cols, c),
+        Does::Where(c) => covers(input, h, cols, c) && events_mind_no_sort(h.t, cols, c)
+            && found_told(How { t: h.t, named: way.named }, c),
         Does::Eval(of) => {
             &&& eval_given(h, l, of@)
             &&& any_static(h.t, cols, of@)
@@ -562,6 +567,7 @@ pub(super) open spec fn moves(
     &&& step.does matches Does::Stats(of) ==> stats_named::kept_so(before.text@, of, way.kept)
     &&& inlined_so(before, input, step.does, way)
     &&& way.turns == pipe.turns()
+    &&& way.named == after.s.named()
     &&& joined_so(before.text@, before.names@, step.does, rest, way)
     &&& after.last_cut == before.last_cut
     &&& !(step.does is Stats) ==> after.env.series == before.env.series
@@ -1784,6 +1790,52 @@ pub(super) proof fn lemma_more(
     lemma_tidy_more(j, h, more, cols);
 }
 
+/// Which plans there are behind a command is asked by `WHERE` alone.
+proof fn lemma_way_named(
+    before: Lower<'_>,
+    turns: Turns,
+    input: Json,
+    step: Step,
+    way: Way,
+    named: Seq<(Text, Json)>,
+    after: Lower<'_>,
+    next: Turns,
+    r: Json,
+)
+    requires
+        !(step.does is Where),
+        leads(before, turns, input, step, way, after, next, r),
+    ensures
+        leads(before, turns, input, step, Way { named, ..way }, after, next, r),
+{
+    let said = Way { named, ..way };
+    assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(before.env), series, turned(turns, may))]
+        h.t.text == before.text@ && h.named == before.s.named() && gives(
+            input,
+            h,
+            cols_of(before.env),
+            series,
+            turned(turns, may),
+        ) && tidy(input, h, cols_of(before.env)) && is_ready(before, step, input, h, said) && (
+        is_inline(step.does) ==> !series) implies {
+        let more = How { t: h.t, named: after.s.named() };
+        &&& step.does is Stats ==> !after.env.series
+        &&& cols_go(h.t, step, said, cols_of(before.env), cols_of(after.env))
+        &&& gives(
+            r,
+            more,
+            cols_of(after.env),
+            series && !(step.does is Stats),
+            turned(next, led(may, h.t, step, said)),
+        )
+        &&& tidy(r, more, cols_of(after.env))
+    } by {
+        assert(is_ready(before, step, input, h, way));
+        assert(led(may, h.t, step, said) == led(may, h.t, step, way));
+    }
+}
+
 /// A command that asks nothing of the rows but that they are tidy.
 proof fn lemma_leads_kept(
     before: Lower<'_>,
@@ -2145,7 +2197,7 @@ impl Lower<'_> {
                     } else {
                         Seq::empty()
                     };
-                    let way = Way { flags, left: false, kept: arbitrary(), turns: had.turns(), look: arbitrary(), listed: false, one: false };
+                    let way = Way { flags, left: false, kept: arbitrary(), turns: had.turns(), look: arbitrary(), listed: false, one: false, named: mid.s.named() };
                     been = seq![Been { l: before, turns: had.turns(), input: so_far, way }];
                     if step.does is Row {
                         let fields = row_fields(step.does);
@@ -2285,7 +2337,7 @@ impl Lower<'_> {
             let ghost input = plan.formal();
             let ghost cols = cols_of(self.env);
             let ghost turns = pipe.turns();
-            let ghost mut way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false };
+            let ghost mut way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false, named: Seq::empty() };
         }
         proof! {
             broadcast use {lemma_extends_refl, lemma_extends_trans};
@@ -2305,6 +2357,7 @@ impl Lower<'_> {
             Does::Where(condition) => {
                 let r = self.where_stage(plan, condition);
                 proof! {
+                    way = Way { named: self.s.named(), ..way };
                     if is_sayable(before, step.does) && is_steady(before, pipe.turns()) {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -2320,8 +2373,8 @@ impl Lower<'_> {
                             let whole = tidied(turned(turns, may), cols);
                             lemma_gives_tidied(input, h, cols, series, turned(turns, may));
                             assert(gives(input, h, cols, series, whole));
-                            lemma_where_turned(r.formal(), h, cols, *condition, series, turns, may);
-                            lemma_more(r.formal(), h, more, cols, series, turned(turns, led(may, h.t, *step, way)));
+                            assert(found_told(more, *condition));
+                            lemma_where_turned(r.formal(), more, cols, *condition, series, turns, may);
                         }
                     }
                 }
@@ -2341,7 +2394,7 @@ impl Lower<'_> {
                                     r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env),
                                     series, chained(may, h.t, fields@, flags, fields@.len() as nat),
                                 );
-                        way = Way { flags, left: false, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false };
+                        way = Way { flags, left: false, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false, named: Seq::empty() };
                         assert(flags.len() == fields@.len());
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -2384,7 +2437,7 @@ impl Lower<'_> {
                 proof_decl! { let ghost left = sort_left(rest@, pipe.most, self.last_cut); }
                 let r = self.sort(plan, step.at, keys, rest, pipe);
                 proof! {
-                    way = Way { flags: Seq::empty(), left, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false };
+                    way = Way { flags: Seq::empty(), left, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false, named: Seq::empty() };
                     if is_steady(before, old(pipe).turns()) && left {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -2411,7 +2464,7 @@ impl Lower<'_> {
                                     &&& tidy(r.formal(), more, cols)
                                 };
                         assert(flags.len() == keys@.len());
-                        way = Way { flags, left, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false };
+                        way = Way { flags, left, kept: arbitrary(), turns, look: arbitrary(), listed: false, one: false, named: Seq::empty() };
                         assert forall|t: Told| #[trigger] keys_static(t, cols, keys@, none_known(keys@.len()))
                             implies keys_static(t, cols, keys@, flags) by {
                             assert forall|i: int| 0 <= i < keys@.len()
@@ -2455,7 +2508,7 @@ impl Lower<'_> {
                     } else {
                         arbitrary()
                     };
-                    way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns, look, listed, one: false };
+                    way = Way { flags: Seq::empty(), left: false, kept: arbitrary(), turns, look, listed, one: false, named: Seq::empty() };
                     if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -2526,7 +2579,7 @@ impl Lower<'_> {
                     if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
                         let kept = choose|kept: Stats| #[trigger]
                             stats_named::stats_lowered(before, *self, input, *of, kept, Some(r));
-                        way = Way { flags: Seq::empty(), left: false, kept, turns, look: arbitrary(), listed: false, one: false };
+                        way = Way { flags: Seq::empty(), left: false, kept, turns, look: arbitrary(), listed: false, one: false, named: Seq::empty() };
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
                             h.t.text == before.text@ && h.named == before.s.named()
@@ -2554,7 +2607,7 @@ impl Lower<'_> {
                         let (kept, one) = choose|kept: Stats, one: bool| #[trigger] inline_lowered(
                             before, *self, input, *of, kept, one, Some(r),
                         ) && (one ==> pipe.turns() == turns);
-                        way = Way { flags: Seq::empty(), left: false, kept, turns, look: arbitrary(), listed: false, one };
+                        way = Way { flags: Seq::empty(), left: false, kept, turns, look: arbitrary(), listed: false, one, named: Seq::empty() };
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
                             h.t.text == before.text@ && h.named == before.s.named()
@@ -2582,7 +2635,11 @@ impl Lower<'_> {
             if is_steady(before, old(pipe).turns()) {
                 if is_sayable(before, step.does) {
                     assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
+                    if !(step.does is Where) {
+                        lemma_way_named(before, turns, input, *step, way, self.s.named(), *self, pipe.turns(), r.formal());
+                    }
                 }
+                way = Way { named: self.s.named(), ..way };
                 if is_sayable(before, step.does) {
                     assert(moves(
                         before, *old(pipe), input, *step, rest@, way, *self, *pipe, r.formal(),
