@@ -422,6 +422,7 @@ impl Lowerer<'_> {
             worth_there(self.plans(), self.query@, cols.layout(), r, value_says(from@, column as int, delimiter, trim, exclude_empty)),
             holds_field(self.plans(), self.query@, cols.layout(), value_says(from@, column as int, delimiter, trim, exclude_empty), false),
     )]
+    #[expect(clippy::too_many_arguments, reason = "what its contract speaks of")]
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(unused_variables, reason = "only its contract reads `from`")
@@ -439,7 +440,7 @@ impl Lowerer<'_> {
     ) -> Term {
         self.csv_part(
             text,
-            column as i64,
+            i64::try_from(column).unwrap_or(i64::MAX),
             &delimiter.to_string(),
             trim,
             exclude_empty,
@@ -530,6 +531,7 @@ impl Lowerer<'_> {
                 && exists|s: Stage|
                     #[trigger] csv_means(*call, s) && final(flow).may() == flow::behind(old(flow).may(), s),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn csv_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let Some((from, columns, delimiter, exclude_empty, trim)) = csv_asked(call) else {
             return false;
