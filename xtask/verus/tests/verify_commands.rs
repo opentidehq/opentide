@@ -657,7 +657,13 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module told::many"), "{log}");
-    assert!(!log.contains("--verify-only-module sigma"), "{log}");
+    for (_, named) in log
+        .split_whitespace()
+        .zip(log.split_whitespace().skip(1))
+        .filter(|(flag, _)| *flag == "--verify-only-module")
+    {
+        assert!(named.starts_with("told"), "{named}: {log}");
+    }
 }
 
 #[test]
