@@ -12,6 +12,20 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::meaning::{Asked, open_name};
+#[cfg(verus_keep_ghost)]
+use super::passing::{asked_for, in_case, lemma_case_taken};
+#[cfg(verus_keep_ghost)]
+use super::patterns::open_case;
+#[cfg(verus_keep_ghost)]
+use crate::form::Choice;
+#[cfg(verus_keep_ghost)]
+use crate::told::second;
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Stop, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -210,6 +224,190 @@ proof fn lemma_key_tested(
         }
     }
 }
+
+// ---- A key in `ignoreCase=true`
+/// The folding of `ignoreCase=true` in a run: A to Z, or all of Unicode (the open
+/// `cql:ignore_case`), as `ignoring_case` of the meaning has it.
+pub open spec fn folding(env: Env) -> Folding {
+    if second(env, "cql:ignore_case"@) {
+        Folding::Simple
+    } else {
+        Folding::Ascii
+    }
+}
+
+/// [`keys_alike`] where the letter case is ignored.
+#[verifier::opaque]
+pub open spec fn keys_folded(r: Predicate, param: Text, name: Text) -> bool {
+    forall|w: World, s: Scope, v: Value|
+        #![trigger passed_to(w, s, param, v)]
+        passed_to(w, s, param, v) && one_string(v) && one_string(cell_of(s.row, name))
+            ==> true_when(w, r, s, meets_cell(Mode::Exact, folding(w.env), v, cell_of(s.row, name)))
+}
+
+/// Two strings compared as texts with their case folded are equal exactly when the
+/// value meets the cell.
+proof fn lemma_folded_compare(e: Env, own: Map<Text, Text>, cell: Value, v: Value)
+    requires
+        one_string(cell),
+        one_string(v),
+    ensures
+        (compare(e, own, asking(means::Op::Eq, folding(e), Some(As::Str)), cell, v) is True)
+            == meets_cell(Mode::Exact, folding(e), v, cell),
+{
+    hide(opentide_semantics::text::read_number);
+    hide(opentide_semantics::value::keys);
+    hide(opentide_semantics::text::fold);
+    lemma_one_is_settled(cell);
+    lemma_one_is_settled(v);
+    reveal(compare);
+}
+
+/// The test of one key that ignores the letter case tells whether the value meets the
+/// cell so.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+proof fn lemma_folded_tested(
+    r: Predicate,
+    test: Predicate,
+    of: Term,
+    value: Term,
+    all: Seq<Term>,
+    letters: Choice<Case>,
+    param: Text,
+    name: Text,
+)
+    requires
+        open_case(open_name("ignore_case"@), letters),
+        forall|p: means::Predicate| #[trigger]
+            says(test.formal(), p) ==> made_so(
+                p,
+                of,
+                Op::Eq(Some(letters)),
+                all,
+                as_texts(false, Truth::False),
+            ),
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(test.formal(), p),
+        all == seq![value],
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Field(name, None),
+        forall|x: means::Term| #[trigger]
+            says_term(value.formal(), x) ==> x == means::Term::Param(param),
+    ensures
+        keys_folded(r, param, name),
+{
+    hide(meets_cell);
+    reveal(keys_folded);
+    assert forall|w: World, s: Scope, v: Value|
+        #![trigger passed_to(w, s, param, v)]
+        passed_to(w, s, param, v) && one_string(v) && one_string(
+            cell_of(s.row, name),
+        ) implies true_when(
+        w,
+        r,
+        s,
+        meets_cell(Mode::Exact, folding(w.env), v, cell_of(s.row, name)),
+    ) by {
+        let cell = cell_of(s.row, name);
+        let holds = meets_cell(Mode::Exact, folding(w.env), v, cell);
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            holds,
+        ) by {
+            assert(says(test.formal(), p));
+            assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+                w,
+                x,
+                s,
+                cell,
+            ) by {
+                lemma_plain_gives(w, x, s, cell);
+            }
+            assert(worth(w, of, s, cell));
+            assert forall|x: means::Term| #[trigger] says_term(value.formal(), x) implies gives(
+                w,
+                x,
+                s,
+                v,
+            ) by {
+                lemma_param_gives(w, param, s, v);
+            }
+            assert(worth(w, value, s, v));
+            let list = seq![v];
+            assert forall|i: int| 0 <= i < all.len() implies worth(
+                w,
+                #[trigger] all[i],
+                s,
+                list[i],
+            ) by {}
+            let op = Op::Eq(Some(letters));
+            lemma_made_so_tells(w, p, of, op, all, as_texts(false, Truth::False), s, cell, list);
+            let t = p->Test_0;
+            let q: Asked = Asked { env: w.env, ..arbitrary::<Asked>() };
+            assert(asked_for(op, letters, false));
+            assert(in_case(letters, true));
+            lemma_case_taken(op, letters, false, true, t, q);
+            reveal_strlit("cql:");
+            reveal_strlit("ignore_case");
+            reveal_strlit("cql:ignore_case");
+            assert(open_name("ignore_case"@) =~= "cql:ignore_case"@);
+            assert(taken(w.env, t.case) == folding(w.env));
+            lemma_one_passes(
+                w.env,
+                w.module.tokenizers,
+                means::Op::Eq,
+                folding(w.env),
+                as_texts(false, Truth::False),
+                cell,
+                v,
+            );
+            lemma_folded_compare(w.env, w.module.tokenizers, cell, v);
+        }
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// Whether the column of a row holds the value passed in, in any letter case.
+    #[verus_spec(r =>
+        ensures
+            keys_folded(r, param@, name@),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn folded_key(&self, param: &str, name: &str, at: ByteSpan) -> Predicate {
+        let made = Term::param(param);
+        proof_decl! { let ghost param_made = made; }
+        let given = placed::term(&self.s, made, at);
+        let made = Term::field(name, None);
+        proof_decl! { let ghost field_made = made; }
+        let held = placed::term(&self.s, made, at);
+        proof_decl! { let ghost (tested_term, value) = (held, given); }
+        let values = vec![given];
+        proof_decl! { let ghost all = values@; }
+        let case = self.case(true, "ignore_case");
+        proof_decl! { let ghost letters = case; }
+        let test = text_test(held, Op::Eq(Some(case)), values, Truth::False);
+        proof_decl! { let ghost tested_so = test; }
+        let r = placed::put(&self.s, test, at);
+        proof! {
+            assert(all =~= seq![value]);
+            assert forall|x: means::Term| #[trigger] says_term(tested_term.formal(), x) implies x == means::Term::Field(name@, None) by {
+                assert(says_term(field_made.formal(), x));
+            }
+            assert forall|x: means::Term| #[trigger] says_term(value.formal(), x) implies x == means::Term::Param(param@) by {
+                assert(says_term(param_made.formal(), x));
+            }
+            lemma_folded_tested(r, tested_so, tested_term, value, all, letters, param@, name@);
+        }
+        r
+    }
+}
+
+verus! {
+
 
 } // verus!
 

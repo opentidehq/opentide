@@ -5,9 +5,9 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
+    Agg, Aggregate, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
 };
-use crate::words::{Case, Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
+use crate::words::{Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
@@ -341,24 +341,24 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Predicate {
         // The usual form, which is proved against what the pages say of it.
-        if !matches!(mode, "cidr" | "glob") && !ignore {
-            return self.exact_key(param, column, at);
+        if !matches!(mode, "cidr" | "glob") {
+            return if ignore {
+                self.folded_key(param, column, at)
+            } else {
+                self.exact_key(param, column, at)
+            };
         }
         let given = self.at(Term::param(param), at);
         let held = self.at(Term::field(column, None), at);
         let test = match mode {
             "cidr" => Predicate::test(given, Op::Cidr, vec![held], Truth::False),
-            "glob" => text_test(
+            // Of the modes that get here, the other one.
+            _ => text_test(
                 given,
                 Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
                 vec![held],
                 Truth::False,
             ),
-            // The exact mode that ignores the letter case.
-            _ => {
-                let case: Option<Choice<Case>> = Some(self.case(true, "ignore_case"));
-                text_test(held, Op::Eq(case), vec![given], Truth::False)
-            }
         };
         self.at(test, at)
     }
