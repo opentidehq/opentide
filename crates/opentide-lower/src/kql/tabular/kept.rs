@@ -323,6 +323,8 @@ pub(super) fn lists_to_keep(table: &Table, of: &Expand) -> Option<Vec<(String, S
             rows,
         ),
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
+#[expect(clippy::manual_map, reason = "Verus takes no closure here")]
 pub(super) fn spread_kept(
     mut table: Table,
     of: &Expand,
