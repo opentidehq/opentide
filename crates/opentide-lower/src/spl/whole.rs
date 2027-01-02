@@ -1227,7 +1227,9 @@ proof fn lemma_next(
         clean(me) ==> stage_said(mid, from, me, to, of.stages@[n as int], false) || !told_stage(
             cols_of(from),
             of.stages@[n as int],
-        ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int),
+        ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int) && !is_boxed(
+            of.stages@[n as int],
+        ),
         told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int]) && !(
         of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int)) && has_no_element(mid)
             && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
@@ -1257,6 +1259,18 @@ proof fn lemma_next(
             reveal(super::staged::told_stage);
         }
         assert(laid_to(of, n));
+        // A stage after a box is a box, which is told of any table in any order.
+        assert(follows_box(of, n as int) ==> is_boxed(stage));
+        assert(runs_at(order_at(of, n), stage)) by {
+            if follows_box(of, n as int) {
+                reveal(runs_at);
+            }
+        }
+        assert(told_stage(cols_of(from), stage)) by {
+            if follows_box(of, n as int) {
+                reveal(super::staged::told_stage);
+            }
+        }
         lemma_runs_for(order_at(of, n), from.order, stage);
         lemma_order_more(order_at(of, n), order_kind(from.order), stage);
         lemma_clean(mid, was);
@@ -1843,7 +1857,7 @@ impl Lowering<'_> {
             i == 0 ==> (stage.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *stage, asks)),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage)
-                || stage.name@ == "chart"@ && (inner || order_read(*of, i as int)),
+                || stage.name@ == "chart"@ && (inner || order_read(*of, i as int)) && !is_boxed(*stage),
             i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
                 && !(stage.name@ == "chart"@ && (inner || order_read(*of, i as int))) && has_no_element(*old(self))
                 && cut_free(*final(self), *old(self))

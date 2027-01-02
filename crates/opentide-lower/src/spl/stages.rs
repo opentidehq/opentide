@@ -72,7 +72,7 @@ impl Lowering<'_> {
     /// rows of this one, which is said of a `chart` only.
     #[verus_spec(r =>
         ensures
-            !(of.name@ == "chart"@ && read) ==> stage_said(*old(self), table, *final(self), r.table, *of, first),
+            !(of.name@ == "chart"@ && read) || is_boxed(*of) ==> stage_said(*old(self), table, *final(self), r.table, *of, first),
             told_stage(cols_of(table), *of) && stops_on(*of) && !first && !(of.name@ == "chart"@ && read) && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
             first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
