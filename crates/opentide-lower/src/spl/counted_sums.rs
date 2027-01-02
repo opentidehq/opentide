@@ -76,7 +76,7 @@ proof fn lemma_rounded_grows(a: int, b: int, x: int)
 }
 
 /// How a rounded number stands to the powers beside it.
-proof fn lemma_rounded_within(a: int, x: int, low: int, high: int)
+pub(crate) proof fn lemma_rounded_within(a: int, x: int, low: int, high: int)
     requires
         0 <= low * x <= a < high * x,
         x > 0,

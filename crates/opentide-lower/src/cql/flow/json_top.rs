@@ -307,6 +307,7 @@ pub proof fn lemma_json_top(
             0 <= m < member_leaves(members, Seq::empty()).len() ==> json_written(
                 member_leaves(members, Seq::empty())[m].1,
                 written(member_leaves(members, Seq::empty())[m].1),
+                g.env,
             ),
     ensures
         exists|y: Event|
@@ -355,6 +356,7 @@ pub proof fn lemma_json_top(
         assert forall|m: int| 0 <= m < leaves.len() implies json_written(
             (#[trigger] leaves[m]).1,
             values[m],
+            g.env,
         ) by {}
     }
     assert forall|name: Text| #[trigger] plain_name(name) implies y(name) == top_field(

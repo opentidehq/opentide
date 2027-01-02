@@ -163,7 +163,7 @@ reason = "The page says that parseJson() gives no event or one for each, and not
 
 [[open]]
 name = "json_text"
-reason = "No page says how parseJson() writes true and false. A number with a fraction is the JSON text of the same number: the page shows 7.0 and 4.2."
+reason = "No page says how parseJson() writes true and false, or a number of 2^63 or more, whose digits a number with a fraction does not keep. A smaller number with a fraction is the JSON text of the same number: the page shows 7.0 and 4.2."
 
 [[open]]
 name = "parse_int_range"

@@ -4,6 +4,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use crate::told::plain;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
@@ -24,9 +26,13 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::int_value;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::test::compare;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, holds, key, listed, one, place, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{scaled, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::written::lemma_quoted;
 use vstd::prelude::*;
@@ -383,7 +389,8 @@ pub proof fn lemma_choose_term(
         holds.len() == cases.len(),
         values.len() == cases.len(),
         forall|i: int| 0 <= i < cases.len() ==> true_when(w, #[trigger] cases[i].0, at, holds[i]),
-        forall|i: int| 0 <= i < cases.len() ==> worth(w, (#[trigger] cases[i]).1, at, values[i]),
+        forall|i: int|
+            0 <= i < cases.len() && holds[i] ==> worth(w, (#[trigger] cases[i]).1, at, values[i]),
     ensures
         worth(w, made, at, chosen_of(holds, values)),
 {
@@ -410,6 +417,97 @@ pub proof fn lemma_choose_term(
                 assert(worth(w, cases[k].1, at, values[k]));
             }
             crate::told::algebra::lemma_choose_gives(w, ps, other, at, k, holds, v);
+        }
+    }
+}
+
+/// A `choose` of one case with an `else` is worth the case's where it holds.
+pub proof fn lemma_choose_else(
+    w: World,
+    made: Term,
+    test: Predicate,
+    value: Term,
+    other: Term,
+    at: Scope,
+    holds: bool,
+    a: Value,
+    b: Value,
+)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Choose(ps, o) && cases_say(
+                seq![(test, value)],
+                ps,
+            ) && o is Some && says_term(other.formal(), *o->0)),
+        true_when(w, test, at, holds),
+        worth(w, value, at, a),
+        worth(w, other, at, b),
+    ensures
+        worth(
+            w,
+            made,
+            at,
+            if holds {
+                a
+            } else {
+                b
+            },
+        ),
+{
+    let v = if holds {
+        a
+    } else {
+        b
+    };
+    assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        if let means::Term::Choose(ps, o) = x {
+            let cases = seq![(test, value)];
+            assert(ps.len() == 1);
+            assert(says_predicate(cases[0].0.formal(), ps[0].0));
+            assert(says_term(cases[0].1.formal(), ps[0].1));
+            assert(tells(w, ps[0].0, at, holds));
+            let k: int = if holds {
+                0
+            } else {
+                1
+            };
+            crate::told::algebra::lemma_choose_gives(w, ps, o, at, k, seq![holds], v);
+        }
+    }
+}
+
+/// A `real` meets a comparison with a whole number as its number does.
+pub proof fn lemma_real_meets(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    r: u64,
+    n: i64,
+)
+    requires
+        op == means::Op::Gt || op == means::Op::Le,
+    ensures
+        one_meets(e, own, op, case, Value::Real(r), seq![Value::Int(n as int)]) == if op
+            == means::Op::Gt {
+            scaled(r) > n * two_to(1074)
+        } else {
+            scaled(r) <= n * two_to(1074)
+        },
+{
+    let v = Value::Real(r);
+    let values = seq![Value::Int(n as int)];
+    reveal_with_fuel(one, 2);
+    assert(listed(one(v)) =~= seq![v]);
+    let t = compare(e, own, plain(op, case), v, Value::Int(n as int));
+    assert(one_meets(e, own, op, case, v, values) == (t is True)) by {
+        if t is True {
+            assert(compare(e, own, plain(op, case), listed(one(v))[0], values[0]) is True);
         }
     }
 }

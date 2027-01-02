@@ -442,7 +442,7 @@ proof fn lemma_event_allowed(
     let gives = json_gives(from, prefix, nulls, exclude_empty, false);
     let v = x(from);
     let s = text_of(v);
-    lemma_read_written(s);
+    lemma_read_written(s, g.env);
     if !there(v) {
         assert(gives(g, x, Some(x)));
         assert(gives(g, x, None));
@@ -450,7 +450,7 @@ proof fn lemma_event_allowed(
         match read_json(s) {
             Some(j) => if parses(j) && (j is Object || j is List) && !nameless(j) {
                 let leaves = json_leaves(j, Seq::empty());
-                let written = |leaf: Json| written_of(leaf);
+                let written = |leaf: Json| written_of(leaf, g.env);
                 let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
                 let y = json_event(x, leaves, values, prefix, nulls, exclude_empty, false);
                 assert(gives(g, x, Some(y)));

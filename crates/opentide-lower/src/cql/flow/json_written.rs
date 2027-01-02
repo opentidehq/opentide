@@ -18,10 +18,18 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
-    element_path, element_runs, json_leaves, json_written, member_path, member_runs,
+    element_path, element_runs, huge, json_leaves, json_written, member_path, member_runs,
+    unless_array, unsaid_text,
 };
 #[cfg(verus_keep_ghost)]
 use super::json_top::lemma_flat_all;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::{json_text, reads_back, shown};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
 
 verus! {
 
@@ -262,17 +270,18 @@ proof fn lemma_leaves_writable(j: Json, at: Text)
 }
 
 /// A value that a writable leaf may write.
-pub open spec fn written_of(leaf: Json) -> Value {
-    choose|v: Value| json_written(leaf, v)
+pub open spec fn written_of(leaf: Json, e: Env) -> Value {
+    choose|v: Value| json_written(leaf, v, e)
 }
 
 /// Each leaf of what a text reads may write [`written_of`] it.
-pub proof fn lemma_read_written(s: Text)
+pub proof fn lemma_read_written(s: Text, e: Env)
     ensures
         read_json(s) matches Some(j) ==> forall|m: int|
             0 <= m < json_leaves(j, Seq::empty()).len() ==> json_written(
                 (#[trigger] json_leaves(j, Seq::empty())[m]).1,
-                written_of(json_leaves(j, Seq::empty())[m].1),
+                written_of(json_leaves(j, Seq::empty())[m].1, e),
+                e,
             ),
 {
     lemma_value_writable(s);
@@ -280,21 +289,29 @@ pub proof fn lemma_read_written(s: Text)
         lemma_leaves_writable(j, Seq::empty());
         assert forall|m: int| 0 <= m < json_leaves(j, Seq::empty()).len() implies json_written(
             (#[trigger] json_leaves(j, Seq::empty())[m]).1,
-            written_of(json_leaves(j, Seq::empty())[m].1),
+            written_of(json_leaves(j, Seq::empty())[m].1, e),
+            e,
         ) by {
             let leaf = json_leaves(j, Seq::empty())[m].1;
             let some = match leaf {
                 Json::Null => Value::Missing,
                 Json::Str(text) => Value::Str(text),
                 Json::Int(n) => Value::Str(super::super::stages::parsed::whole_text(n)),
-                Json::Real(r) => Value::Str(
-                    choose|t: Text| #[trigger]
-                        json_number(t) == Some((Json::Real(r), Seq::<char>::empty())),
-                ),
+                Json::Bool(_) => unsaid_text(e),
+                Json::Real(r) => if huge(Value::Real(r)) {
+                    unless_array(Value::Real(r), unsaid_text(e))
+                } else if is_finite(r) && reads_back(r) {
+                    Value::Str(
+                        choose|t: Text| #[trigger]
+                            json_number(t) == Some((Json::Real(r), Seq::<char>::empty())),
+                    )
+                } else {
+                    unless_array(Value::Real(r), Value::Str(json_text(shown(Value::Real(r)))))
+                },
                 _ => Value::Str(Seq::empty()),
             };
             assert(writable(leaf));
-            assert(json_written(leaf, some));
+            assert(json_written(leaf, some, e));
         }
     }
 }

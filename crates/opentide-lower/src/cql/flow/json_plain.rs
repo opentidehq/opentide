@@ -51,9 +51,9 @@ use super::super::seen::one_string;
 use super::super::stages::named::on_named;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
-    as_is_or_none, each_zero_or_one, json_event, json_gives, json_leaves, json_put, json_written,
-    left_open, member_path, member_runs, named_twice, nameless, outside_or_none, uncounted_null,
-    under, unsaid_leaf, vendors_or_none, whole_text,
+    as_is_or_none, each_zero_or_one, huge, json_event, json_gives, json_leaves, json_put,
+    json_written, left_open, member_path, member_runs, named_twice, nameless, outside_or_none,
+    uncounted_null, under, unsaid_leaf, unsaid_text, vendors_or_none, whole_text,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::but_for;
@@ -117,19 +117,31 @@ use super::{
     worth_there,
 };
 
+#[cfg(verus_keep_ghost)]
+use super::super::stages::parsed::{element_path, element_runs};
+#[cfg(verus_keep_ghost)]
+use crate::spl::counted_sums::lemma_rounded_within;
+#[cfg(verus_keep_ghost)]
+use crate::told::doubles::{
+    lemma_doublings, lemma_powers, lemma_scaled, lemma_size_grows, lemma_two_to_above,
+    lemma_two_to_add, size_of,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::{reads_back, whole_value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{doublings, rounded};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{is_finite, nearest, nearest_size};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::two_to;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Half;
+
 verus! {
 
 // ---- What is read of the object
-/// What the run has for `true` and `false`: one text or number, or nothing.
-pub(in crate::cql) open spec fn unsaid_text(e: Env) -> Value {
-    let v = (e.opened)(open_name("json_text"@)).value;
-    if one_string(v) {
-        v
-    } else {
-        Value::Missing
-    }
-}
-
 /// What is read of a value of the parsed object: its text, that of a number with a
 /// fraction as JSON writes it, and nothing of an object or an array.
 pub(in crate::cql) open spec fn read_value(e: Env, u: Value) -> Value {
@@ -138,7 +150,11 @@ pub(in crate::cql) open spec fn read_value(e: Env, u: Value) -> Value {
     } else if u is Str || u is Int {
         cast(u, Kind::Str, None, Fraction::Cut)
     } else if u is Real {
-        written_value(u)
+        if huge(u) {
+            unsaid_text(e)
+        } else {
+            written_value(u)
+        }
     } else if u is Bool {
         unsaid_text(e)
     } else {
@@ -272,6 +288,7 @@ proof fn lemma_blank_put(e: Env, x: Event, name: Text, leaf: Json, ex: bool, nul
     requires
         name.len() > 0,
         name[0] != '@',
+        leaf is Int && !fits(leaf->Int_0) ==> parses(leaf),
     ensures
         json_put(x, name, leaf, read_value(e, value_of(leaf)), nulls, ex, false) == written_of(
             e,
@@ -434,13 +451,25 @@ proof fn lemma_int_text(n: int)
 proof fn lemma_read_leaf(e: Env, j: Json)
     requires
         !nests(j),
+        j is Int && !fits(j->Int_0) ==> parses(j),
     ensures
-        json_written(j, read_value(e, value_of(j))),
+        json_written(j, read_value(e, value_of(j)), e),
 {
+    reveal(parses);
     let u = value_of(j);
     lemma_read_flat(e, u);
     reveal_with_fuel(value_of, 1);
-    if !unsaid_leaf(j) {
+    if j is Bool {
+        assert(!bracketed(u)) by {
+            reveal_with_fuel(shown, 1);
+            reveal_with_fuel(json_text, 1);
+            reveal_strlit("true");
+            reveal_strlit("false");
+        }
+    } else if j is Int && !fits(j->Int_0) {
+        lemma_huge_whole(j->Int_0);
+    } else if j is Real && (huge(u) || !(is_finite(j->Real_0) && reads_back(j->Real_0))) {
+    } else {
         match j {
             Json::Null => {},
             Json::Str(s) => {
@@ -451,7 +480,7 @@ proof fn lemma_read_leaf(e: Env, j: Json)
                 }
                 reveal_with_fuel(one, 2);
             },
-            Json::Int(n) => {
+            Json::Int(n) if fits(n) => {
                 lemma_int_text(n);
                 assert(u == Value::Int(n));
                 assert(!bracketed(u)) by {
@@ -473,6 +502,122 @@ proof fn lemma_read_leaf(e: Env, j: Json)
             },
             _ => {},
         }
+    }
+}
+
+/// A whole number beyond 64 bits that `parse_json` gives is a `real` of a size of
+/// 2^63 or more.
+#[verifier::spinoff_prover]
+proof fn lemma_huge_whole(n: int)
+    requires
+        !fits(n),
+        !(whole_value(n) is Missing),
+    ensures
+        whole_value(n) is Real,
+        huge(whole_value(n)),
+{
+    let m = (if n < 0 {
+        -n
+    } else {
+        n
+    }) as nat;
+    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+    assert(two_to(53) == 0x20_0000_0000_0000) by (compute);
+    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
+    let unit = two_to(1074);
+    let top = two_to(1137);
+    lemma_two_to_above(1074);
+    lemma_two_to_add(63, 1074);
+    let units = m * unit;
+    assert(units >= top) by (nonlinear_arith)
+        requires
+            units == m * unit,
+            top == two_to(63) * unit,
+            m >= two_to(63),
+            unit > 0,
+    ;
+    let p = doublings(units, 1);
+    let x = two_to(p);
+    lemma_doublings(units, 1);
+    lemma_two_to_above(p);
+    assert(1 * x == x);
+    lemma_two_to_add(53, p);
+    if p < 1085 {
+        lemma_powers(53 + p, 1137);
+        assert(false);
+    }
+    let whole: int = two_to(52) as int;
+    lemma_rounded_within(units as int, x as int, whole, two_to(53) as int);
+    let q = rounded(units as int, x as int, Half::Even);
+    let size = nearest_size(m, 1);
+    assert(size == p * two_to(52) + q);
+    let low: nat = 1086 * 0x10_0000_0000_0000;
+    assert(size >= low) by (nonlinear_arith)
+        requires
+            size == p * two_to(52) + q,
+            q >= two_to(52),
+            p >= 1085,
+            two_to(52) == 0x10_0000_0000_0000,
+            low == 1086 * 0x10_0000_0000_0000,
+    ;
+    assert(size < 2047 * two_to(52));
+    let bits = nearest(n, 1)->0;
+    assert(whole_value(n) == Value::Real(bits));
+    assert(low / two_to(52) == 1086 && low % two_to(52) == 0) by (compute);
+    lemma_two_to_add(52, 1085);
+    assert(size_of(low) == top);
+    if low < size {
+        lemma_size_grows(low, size);
+    }
+    assert(size_of(size) >= two_to(63) * unit);
+    lemma_scaled(bits);
+}
+
+/// What a value that parses is made of parses.
+proof fn lemma_leaves_parse(j: Json, at: Text)
+    requires
+        parses(j),
+    ensures
+        forall|m: int|
+            0 <= m < json_leaves(j, at).len() ==> parses((#[trigger] json_leaves(j, at)[m]).1),
+    decreases j,
+{
+    reveal(parses);
+    let says = |one: (Text, Json)| parses(one.1);
+    match j {
+        Json::List(of) => if of.len() > 0 {
+            let parts = element_runs(of, at);
+            assert forall|i: int, k: int|
+                0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
+                #[trigger] parts[i][k],
+            ) by {
+                lemma_leaves_parse(of[i], element_path(at, i as nat));
+                assert(parts[i] == json_leaves(of[i], element_path(at, i as nat)));
+            }
+            lemma_flat_all(parts, says);
+            assert forall|m: int| 0 <= m < json_leaves(j, at).len() implies parses(
+                (#[trigger] json_leaves(j, at)[m]).1,
+            ) by {
+                assert(says(parts.flatten()[m]));
+            }
+        },
+        Json::Object(of) => if of.len() > 0 {
+            let parts = member_runs(of, at);
+            assert forall|i: int, k: int|
+                0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
+                #[trigger] parts[i][k],
+            ) by {
+                lemma_leaves_parse(of[i].1, member_path(at, of[i].0));
+                assert(parts[i] == json_leaves(of[i].1, member_path(at, of[i].0)));
+            }
+            lemma_flat_all(parts, says);
+            assert forall|m: int| 0 <= m < json_leaves(j, at).len() implies parses(
+                (#[trigger] json_leaves(j, at)[m]).1,
+            ) by {
+                assert(says(parts.flatten()[m]));
+            }
+        },
+        _ => {},
     }
 }
 
@@ -838,6 +983,7 @@ proof fn lemma_written_name(
             assert(leaves[m].0 == rest);
             assert(m == m0);
             assert(to[m].0[0] != '@');
+            lemma_leaves_parse(j, Seq::empty());
             lemma_blank_put(e, x, name, leaf, ex, nulls);
         }
         assert(prefix + leaves[m0].0 =~= name);
@@ -1362,7 +1508,9 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
             assert forall|m: int| 0 <= m < leaves.len() implies json_written(
                 (#[trigger] leaves[m]).1,
                 values[m],
+                g.env,
             ) by {
+                lemma_leaves_parse(j, Seq::empty());
                 lemma_read_leaf(g.env, leaves[m].1);
             }
             assert(super::super::stages::parsed::but_open(y, made, j, prefix, nulls));

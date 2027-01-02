@@ -17,9 +17,11 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::{number as json_number, read_json};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{Json, parses, reads_back};
+use opentide_semantics::json::{Json, json_text, parses, reads_back, shown, whole_value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::is_finite;
 #[cfg(verus_keep_ghost)]
@@ -28,6 +30,8 @@ use opentide_semantics::text::fits;
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{scaled, two_to};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -36,7 +40,9 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{Stage, is_row};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{self, Layout, args_of, argument};
+use super::super::meaning::{self, Layout, args_of, argument, open_name};
+#[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::named::{on_named, read_behind};
 #[cfg(verus_keep_ghost)]
@@ -681,40 +687,76 @@ pub open spec fn whole_text(n: int) -> Text {
     }
 }
 
-/// Whether no page says what `parseJson` writes for a leaf at all: `true` and `false`
-/// (the profile's `json_text`), and a number whose digits `parse_json` does not keep: a
-/// whole one beyond 64 bits, and a fraction that no JSON text is taken to give back
-/// ([`reads_back`], which the text of every double meets and nothing here proves).
+/// What the run has for the question `json_text`: one text or number, or nothing.
+pub open spec fn unsaid_text(e: Env) -> Value {
+    let v = (e.opened)(open_name("json_text"@)).value;
+    if one_string(v) {
+        v
+    } else {
+        Value::Missing
+    }
+}
+
+/// Whether a value is a `real` of a size of 2^63 or more: so large that `parse_json`
+/// no longer keeps the digits of a whole number.
+pub open spec fn huge(u: Value) -> bool {
+    u matches Value::Real(r) && (scaled(r) > i64::MAX * two_to(1074) || scaled(r) <= i64::MIN
+        * two_to(1074))
+}
+
+/// A value, but none where the text of `u` opens with `[`: the plan takes such a value
+/// for an array. The text of no number does, which nothing here proves.
+pub open spec fn unless_array(u: Value, v: Value) -> Value {
+    let text = json_text(shown(u));
+    if text.len() > 0 && text[0] == '[' {
+        Value::Missing
+    } else {
+        v
+    }
+}
+
+/// Whether what `parseJson` writes for a leaf is asked of the vendor or not read back:
+/// `true` and `false` (the profile's `json_text`), and a number whose digits `parse_json`
+/// does not keep: a whole one beyond 64 bits, a fraction of a size of 2^63 or more, and
+/// one that no JSON text is taken to give back ([`reads_back`], which the text of every
+/// double meets and nothing here proves).
 pub open spec fn unsaid_leaf(leaf: Json) -> bool {
     match leaf {
         Json::Bool(_) => true,
         Json::Int(n) => !fits(n),
-        Json::Real(r) => !(is_finite(r) && reads_back(r)),
+        Json::Real(r) => huge(Value::Real(r)) || !(is_finite(r) && reads_back(r)),
         _ => false,
     }
 }
 
 /// Whether a value is what `parseJson` may write for a leaf, before `handleNull` and
 /// `excludeEmpty`. A string is its text and `null` no value, which `handleNull` reads
-/// ([`rows::json_value`]); a whole number its digits. "No page says how parseJson()
-/// writes a number with a fraction or an exponent, or true and false" (the profile's
-/// `json_text`), save that the sample of functions-parsejson shows `7.0` and `4.2` as
-/// written: such a number is a JSON text of the same number. A leaf that no page says
-/// anything of ([`unsaid_leaf`]) gives any one string, or nothing, and an empty object or
-/// array is the vendor's.
-pub open spec fn json_written(leaf: Json, v: Value) -> bool {
-    if unsaid_leaf(leaf) {
-        !(v is List) && !(v is Map)
-    } else {
-        match leaf {
-            Json::Null => v == Value::Missing,
-            Json::Str(s) => v == Value::Str(s),
-            Json::Int(n) => v == Value::Str(whole_text(n)),
-            Json::Real(r) => exists|t: Text|
+/// ([`rows::json_value`]). "No page says how parseJson() writes a number with a fraction
+/// or an exponent, or true and false" (the profile's `json_text`), save that the sample of
+/// functions-parsejson shows `7.0` and `4.2` as written: so `true` and `false` are what
+/// the run answers to that question, and a fraction is a JSON text of the same number. A
+/// whole number is its digits; beyond 64 bits, where `parse_json` does not keep them, the
+/// run may be asked for them. A fraction of a size of 2^63 or more is asked for too
+/// ([`huge`]). An empty object or array is the vendor's.
+pub open spec fn json_written(leaf: Json, v: Value, e: Env) -> bool {
+    match leaf {
+        Json::Null => v == Value::Missing,
+        Json::Str(s) => v == Value::Str(s),
+        Json::Bool(_) => v == unsaid_text(e),
+        Json::Int(n) => v == Value::Str(whole_text(n)) || !fits(n) && v == unless_array(
+            whole_value(n),
+            unsaid_text(e),
+        ),
+        Json::Real(r) => if huge(Value::Real(r)) {
+            v == unless_array(Value::Real(r), unsaid_text(e))
+        } else if is_finite(r) && reads_back(r) {
+            exists|t: Text|
                 #![trigger json_number(t)]
-                json_number(t) == Some((Json::Real(r), Seq::<char>::empty())) && v == Value::Str(t),
-            _ => v is Str || v is Missing,
-        }
+                json_number(t) == Some((Json::Real(r), Seq::<char>::empty())) && v == Value::Str(t)
+        } else {
+            v == unless_array(Value::Real(r), Value::Str(json_text(shown(Value::Real(r)))))
+        },
+        _ => v is Str || v is Missing,
     }
 }
 
@@ -917,6 +959,7 @@ pub open spec fn json_gives(
                                     0 <= i < leaves.len() ==> json_written(
                                         (#[trigger] leaves[i]).1,
                                         values[i],
+                                        g.env,
                                     )
                                 &&& but_open(
                                     e,

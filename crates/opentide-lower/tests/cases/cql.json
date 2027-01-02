@@ -20264,6 +20264,111 @@
   ]
  },
  {
+  "name": "parseJson writes the greatest whole number of 64 bits as its digits",
+  "query": "parseJson() | select([id])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"id\":9223372036854775807}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "9223372036854775807"
+   }
+  ]
+ },
+ {
+  "name": "parseJson asks how a whole number past 64 bits is written",
+  "query": "parseJson() | select([id])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"id\":9223372036854775808}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "9223372036854775808"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_text": {
+     "value": "9223372036854775808"
+    }
+   }
+  }
+ },
+ {
+  "name": "parseJson asks how a long id is written",
+  "query": "parseJson() | select([id])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"id\":12345678901234567890}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "12345678901234567890"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_text": {
+     "value": "12345678901234567890"
+    }
+   }
+  }
+ },
+ {
+  "name": "parseJson asks how a negative whole number past 64 bits is written",
+  "query": "parseJson() | select([id])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "A whole number is its digits. One of 2^63 or more is asked for, as the profile's json_text has it; the row is for LogScale answering with the digits.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"id\":-12345678901234567890}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "-12345678901234567890"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_text": {
+     "value": "-12345678901234567890"
+    }
+   }
+  }
+ },
+ {
   "name": "sort by text, greatest first, the page's referrers",
   "query": "sort(ref_url, type=string, order=desc, limit=3)",
   "covers": [

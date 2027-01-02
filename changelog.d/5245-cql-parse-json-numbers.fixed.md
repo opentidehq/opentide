@@ -1,0 +1,1 @@
+- **Long ids keep their digits in CrowdStrike `parseJson()`.** A whole number past 64 bits, such as `12345678901234567890`, was read as `12345678901234567000.0` without saying so. opentide now asks LogScale how it writes a number of 2^63 or more. ([#5245](https://github.com/opentidehq/opentide/issues/5245))

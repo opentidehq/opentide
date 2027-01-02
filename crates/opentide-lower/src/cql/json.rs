@@ -214,10 +214,19 @@ impl Lowerer<'_> {
         cases.push((kind(&["string", "int"]), text()));
         // A number with a fraction is written as a JSON text of the same number
         // (functions-parsejson shows `7.0`); `true` and `false` are not said.
+        // One of a size of 2^63 or more may be a whole number whose digits
+        // `parse_json` did not keep.
+        let unsaid = || self.at(Term::any(&self.profile.unknown("json_text")), at);
         let as_json = self.at(Term::call("to_json", vec![value()]), at);
-        cases.push((kind(&["real"]), as_json));
-        let unsaid = Term::any(&self.profile.unknown("json_text"));
-        cases.push((kind(&["bool"]), self.at(unsaid, at)));
+        let beyond = |op: Op, than: i64| {
+            let than = vec![self.whole(than, at)];
+            self.at(Predicate::test(value(), op, than, Truth::False), at)
+        };
+        let huge = vec![beyond(Op::Gt, i64::MAX), beyond(Op::Le, i64::MIN)];
+        let huge = self.at(Predicate::some_of(huge), at);
+        let number = Term::choose(vec![(huge, unsaid())], Some(as_json));
+        cases.push((kind(&["real"]), self.at(number, at)));
+        cases.push((kind(&["bool"]), unsaid()));
         cases.push((kind(&["map", "list"]), none()));
         // What has no value is a null where its key is there, and else no field at all.
         cases.extend(self.null_there(path, null, at));

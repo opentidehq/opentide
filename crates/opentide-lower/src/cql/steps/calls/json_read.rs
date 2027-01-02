@@ -30,10 +30,10 @@ use super::super::super::flow::json_stage::object;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::json_terms::{
     blank_said, bracketed, chosen_of, entries_said, first_of, key_found, lemma_blank_said,
-    lemma_blank_test, lemma_bracket_test, lemma_choose_term, lemma_coalesce_term,
-    lemma_element_worth, lemma_entries_term, lemma_get_term, lemma_key_there, lemma_kind_test,
-    lemma_list_bracketed, lemma_made_worth, lemma_type_term, lemma_unsaid_worth,
-    lemma_written_worth, written_value,
+    lemma_blank_test, lemma_bracket_test, lemma_choose_else, lemma_choose_term,
+    lemma_coalesce_term, lemma_element_worth, lemma_entries_term, lemma_get_term, lemma_key_there,
+    lemma_kind_test, lemma_list_bracketed, lemma_made_worth, lemma_real_meets, lemma_type_term,
+    lemma_unsaid_worth, lemma_written_worth, written_value,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::sets_in;
@@ -51,6 +51,8 @@ use super::super::super::meaning::{Asked, column_of, field, open_name, read};
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::named::{lists_read, read_behind};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::parsed::huge;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::parsed::{
     each_zero_or_one, json_args, json_gives, json_means, read_or_outside, under,
@@ -70,7 +72,7 @@ use crate::cql::json::KEYS;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Op, Plan, Predicate, Term};
+use crate::form::{Choice, Constant, Op, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads, call_json, cases_say, each, says as says_predicate, says_plan, says_term,
@@ -80,10 +82,12 @@ use crate::placed::{self, put, term};
 use crate::told::plans::{ground, has_plans};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    child, gives, lemma_any_tells, lemma_present_tells, lemma_text_worth, tells, true_when,
-    type_said, worth,
+    child, gives, lemma_any_tells, lemma_constant_worth, lemma_present_tells, lemma_tests_tell,
+    lemma_text_worth, tells, true_when, type_said, worth,
 };
 use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
@@ -99,6 +103,8 @@ use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, value_at};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{scaled, two_to};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Fraction, Kind};
 
 verus! {
@@ -110,6 +116,15 @@ type Named = spec_fn(Text) -> bool;
 /// What the module's column holds, as a term of the row reads it.
 pub(super) open spec fn held(q: Asked) -> Value {
     read(q, object())
+}
+
+/// What the case of a `real` gives: one of a size of 2^63 or more is asked for.
+pub(super) open spec fn real_said(e: Env, u: Value) -> Value {
+    if huge(u) {
+        (e.opened)(open_name("json_text"@)).value
+    } else {
+        written_value(u)
+    }
 }
 
 /// What a kind test holds of a value.
@@ -134,7 +149,7 @@ proof fn lemma_cases_read(w: World, u: Value, off: bool)
             seq![
                 Value::Missing,
                 cast(u, Kind::Str, None, Fraction::Cut),
-                written_value(u),
+                real_said(w.env, u),
                 (w.env.opened)(open_name("json_text"@)).value,
                 Value::Missing,
             ],
@@ -150,7 +165,7 @@ proof fn lemma_cases_read(w: World, u: Value, off: bool)
             seq![
                 Value::Missing,
                 cast(u, Kind::Str, None, Fraction::Cut),
-                written_value(u),
+                real_said(w.env, u),
                 (w.env.opened)(open_name("json_text"@)).value,
                 Value::Missing,
             ],
@@ -178,7 +193,7 @@ proof fn lemma_cases_read(w: World, u: Value, off: bool)
     let values = seq![
         Value::Missing,
         cast(u, Kind::Str, None, Fraction::Cut),
-        written_value(u),
+        real_said(w.env, u),
         (w.env.opened)(open_name("json_text"@)).value,
         Value::Missing,
     ];
@@ -352,12 +367,12 @@ spec fn is_case(
 ) -> bool {
     forall|w: World, s: Scope, q: Asked|
         #![trigger true_when(w, of.0, s, holds(held(q)))]
-        q.row == s.row ==> true_when(w, of.0, s, holds(held(q))) && worth(
+        q.row == s.row ==> true_when(w, of.0, s, holds(held(q))) && (holds(held(q)) ==> worth(
             w,
             of.1,
             s,
             value(w.env, held(q)),
-        )
+        ))
 }
 
 proof fn lemma_case(
@@ -373,7 +388,7 @@ proof fn lemma_case(
         q.row == s.row,
     ensures
         true_when(w, of.0, s, holds(held(q))),
-        worth(w, of.1, s, value(w.env, held(q))),
+        holds(held(q)) ==> worth(w, of.1, s, value(w.env, held(q))),
 {
     reveal(is_case);
     assert(true_when(w, of.0, s, holds(held(q))));
@@ -398,7 +413,7 @@ spec fn case_values(e: Env, of: Value, keys: Seq<Text>) -> Seq<Value> {
     seq![
         Value::Missing,
         cast(u, Kind::Str, None, Fraction::Cut),
-        written_value(u),
+        real_said(e, u),
         (e.opened)(open_name("json_text"@)).value,
         Value::Missing,
     ]
@@ -423,7 +438,7 @@ proof fn lemma_rest_cases(
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value| written_value(got(o, keys)),
+            |e: Env, o: Value| real_said(e, got(o, keys)),
         ),
         is_case(
             rest[3],
@@ -439,7 +454,7 @@ proof fn lemma_rest_cases(
         forall|i: int|
             0 <= i < 5 ==> true_when(w, #[trigger] rest[i].0, s, case_holds(held(q), keys)[i]),
         forall|i: int|
-            0 <= i < 5 ==> worth(
+            0 <= i < 5 && case_holds(held(q), keys)[i] ==> worth(
                 w,
                 (#[trigger] rest[i]).1,
                 s,
@@ -470,7 +485,7 @@ proof fn lemma_rest_cases(
         q,
         rest[2],
         |o: Value| of_kind(got(o, keys), seq!["real"@]),
-        |e: Env, o: Value| written_value(got(o, keys)),
+        |e: Env, o: Value| real_said(e, got(o, keys)),
     );
     lemma_case(
         w,
@@ -681,7 +696,7 @@ proof fn lemma_value_there(
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value| written_value(got(o, keys)),
+            |e: Env, o: Value| real_said(e, got(o, keys)),
         ),
         is_case(
             rest[3],
@@ -806,7 +821,7 @@ proof fn lemma_member_value(
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value| written_value(got(o, keys)),
+            |e: Env, o: Value| real_said(e, got(o, keys)),
         ),
         is_case(
             rest[3],
@@ -885,7 +900,7 @@ proof fn lemma_member_value(
             assert(cases[i] == marked[0]);
         }
     }
-    assert forall|i: int| 0 <= i < cases.len() implies worth(
+    assert forall|i: int| 0 <= i < cases.len() && more_holds[i] implies worth(
         w,
         (#[trigger] cases[i]).1,
         s,
@@ -894,6 +909,7 @@ proof fn lemma_member_value(
         if i < all.len() {
             assert(cases[i] == all[i]);
             assert(more_values[i] == all_values[i]);
+            assert(more_holds[i] == all_holds[i]);
             if ex && i >= 2 {
                 assert(all[i] == rest[i - 1]);
                 assert(all_values[i] == values[i - 1]);
@@ -973,7 +989,7 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
                 seq![
                     Value::Missing,
                     cast(u, Kind::Str, None, Fraction::Cut),
-                    written_value(u),
+                    real_said(w.env, u),
                     (w.env.opened)(open_name("json_text"@)).value,
                     Value::Missing,
                 ],
@@ -1001,7 +1017,7 @@ proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool)
     let values = seq![
         Value::Missing,
         cast(u, Kind::Str, None, Fraction::Cut),
-        written_value(u),
+        real_said(w.env, u),
         (w.env.opened)(open_name("json_text"@)).value,
         Value::Missing,
     ];
@@ -2159,10 +2175,11 @@ impl Lowerer<'_> {
         r
     }
 
-    /// A number with a fraction is what JSON writes.
+    /// A number with a fraction is what JSON writes. One of a size of 2^63 or more may be a
+    /// whole number whose digits `parse_json` did not keep: that is asked.
     #[verus_spec(r =>
         ensures
-            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["real"@]), |e: Env, o: Value| written_value(got(o, views(path@)))),
+            is_case(r, |o: Value| of_kind(got(o, views(path@)), seq!["real"@]), |e: Env, o: Value| real_said(e, got(o, views(path@)))),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn case_real(&self, path: &[String], at: ByteSpan) -> (Predicate, Term) {
@@ -2170,19 +2187,133 @@ impl Lowerer<'_> {
         proof_decl! { let ghost kinds = seq!["real"@]; }
         proof_with! { Ghost(kinds) }
         let test = self.member_kind(path, texts, at);
-        let value = self.member_written(path, at);
+        let written = self.member_written(path, at);
+        proof_decl! { let ghost written_term = written; }
+        let big = self.member_huge(path, at);
+        proof_decl! { let ghost big_made = big; }
+        let why = self.unknown("json_text");
+        let unsaid = Term::any(&why);
+        proof_decl! { let ghost unsaid_made = unsaid; }
+        let unsaid = term(&self.s, unsaid, at);
+        proof_decl! { let ghost unsaid_term = unsaid; }
+        let made = Term::choose(vec![(big, unsaid)], Some(written));
+        proof_decl! { let ghost choice = made; }
+        let value = term(&self.s, made, at);
         let r = (test, value);
         proof! {
             reveal(is_case);
             let keys = views(path@);
             let holds = |o: Value| of_kind(got(o, keys), seq!["real"@]);
-            let gives = |e: Env, o: Value| written_value(got(o, keys));
+            let gives = |e: Env, o: Value| real_said(e, got(o, keys));
             assert forall|w: World, s: Scope, q: Asked|
                 #![trigger true_when(w, r.0, s, holds(held(q)))]
                 q.row == s.row implies true_when(w, r.0, s, holds(held(q)))
-                    && worth(w, r.1, s, gives(w.env, held(q))) by {
-                assert(true_when(w, r.0, s, of_kind(got(held(q), keys), seq!["real"@])));
-                assert(worth(w, r.1, s, written_value(got(held(q), keys))));
+                    && (holds(held(q)) ==> worth(w, r.1, s, gives(w.env, held(q)))) by {
+                let u = got(held(q), keys);
+                assert(true_when(w, r.0, s, of_kind(u, seq!["real"@])));
+                if of_kind(u, seq!["real"@]) {
+                    lemma_kinds(u);
+                    assert(true_when(w, big_made, s, huge(u)));
+                    assert(worth(w, written_term, s, written_value(got(held(q), keys))));
+                    assert forall|x: means::Term| #[trigger] says_term(unsaid_term.formal(), x) implies (
+                        x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None) by {
+                        assert(says_term(unsaid_made.formal(), x));
+                    }
+                    lemma_unsaid_worth(w, unsaid_term, why, s);
+                    let said = (w.env.opened)(open_name("json_text"@)).value;
+                    lemma_choose_else(w, choice, big_made, unsaid_term, written_term, s, huge(u), said, written_value(u));
+                    lemma_made_worth(w, r.1, choice, s, real_said(w.env, u));
+                }
+            }
+        }
+        r
+    }
+
+    /// Whether a `real` at a path is of a size of 2^63 or more.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, q: Asked|
+                #![trigger true_when(w, r, s, huge(got(held(q), views(path@))))]
+                q.row == s.row && got(held(q), views(path@)) is Real ==> true_when(w, r, s, huge(got(held(q), views(path@)))),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn member_huge(&self, path: &[String], at: ByteSpan) -> Predicate {
+        let value = self.member_get(path, path.len(), at);
+        proof_decl! { let ghost above_term = value; }
+        let most = term(&self.s, Term::constant(Constant::Int(i64::MAX)), at);
+        proof_decl! { let ghost most_term = most; }
+        let of = vec![most];
+        proof_decl! { let ghost over = of@; }
+        let above = crate::index::test(value, Op::Gt, of);
+        proof_decl! { let ghost above_made = above; }
+        let above = put(&self.s, above, at);
+        proof_decl! { let ghost above_test = above; }
+        let value = self.member_get(path, path.len(), at);
+        proof_decl! { let ghost below_term = value; }
+        let least = term(&self.s, Term::constant(Constant::Int(i64::MIN)), at);
+        proof_decl! { let ghost least_term = least; }
+        let of = vec![least];
+        proof_decl! { let ghost under = of@; }
+        let below = crate::index::test(value, Op::Le, of);
+        proof_decl! { let ghost below_made = below; }
+        let below = put(&self.s, below, at);
+        proof_decl! { let ghost below_test = below; }
+        let steps = vec![above, below];
+        proof_decl! { let ghost all = steps@; }
+        let any = Predicate::some_of(steps);
+        proof_decl! { let ghost any_made = any; }
+        let r = put(&self.s, any, at);
+        proof! {
+            let keys = views(path@);
+            assert(keys.take(path@.len() as int) =~= keys);
+            assert(over =~= seq![most_term]);
+            assert(under =~= seq![least_term]);
+            assert forall|w: World, s: Scope, q: Asked|
+                #![trigger true_when(w, r, s, huge(got(held(q), keys)))]
+                q.row == s.row && got(held(q), keys) is Real implies true_when(w, r, s, huge(got(held(q), keys))) by {
+                let v = got(held(q), keys);
+                let bits = v->Real_0;
+                assert(worth(w, above_term, s, got(held(q), keys.take(path@.len() as int))));
+                assert(worth(w, below_term, s, got(held(q), keys.take(path@.len() as int))));
+                lemma_constant_worth(w, Constant::Int(i64::MAX), most_term, s);
+                lemma_constant_worth(w, Constant::Int(i64::MIN), least_term, s);
+                let hold = seq![scaled(bits) > i64::MAX * two_to(1074), scaled(bits) <= i64::MIN * two_to(1074)];
+                assert forall|p: means::Predicate| #[trigger] says_predicate(above_test.formal(), p)
+                    implies tells(w, p, s, hold[0]) by {
+                    assert(says_predicate(above_made.formal(), p));
+                    lemma_tests_tell(w, p, above_term, Op::Gt, over, s, v, seq![Value::Int(i64::MAX as int)]);
+                    let t = p->Test_0;
+                    lemma_real_meets(w.env, w.module.tokenizers, t.op, taken(w.env, t.case), bits, i64::MAX);
+                }
+                assert forall|p: means::Predicate| #[trigger] says_predicate(below_test.formal(), p)
+                    implies tells(w, p, s, hold[1]) by {
+                    assert(says_predicate(below_made.formal(), p));
+                    lemma_tests_tell(w, p, below_term, Op::Le, under, s, v, seq![Value::Int(i64::MIN as int)]);
+                    let t = p->Test_0;
+                    lemma_real_meets(w.env, w.module.tokenizers, t.op, taken(w.env, t.case), bits, i64::MIN);
+                }
+                assert(true_when(w, above_test, s, hold[0]));
+                assert(true_when(w, below_test, s, hold[1]));
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == huge(v)) by {
+                    if huge(v) {
+                        if scaled(bits) > i64::MAX * two_to(1074) {
+                            assert(hold[0]);
+                        } else {
+                            assert(hold[1]);
+                        }
+                    }
+                }
+                assert forall|p: means::Predicate| #[trigger] says_predicate(r.formal(), p)
+                    implies tells(w, p, s, huge(v)) by {
+                    assert(says_predicate(any_made.formal(), p));
+                    let ps = p->Any_0;
+                    assert(ps.len() == all.len());
+                    assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], s, hold[i]) by {
+                        assert(says_predicate(all[i].formal(), ps[i]));
+                        assert(all[0] == above_test && all[1] == below_test);
+                    }
+                    lemma_any_tells(w, ps, s, hold);
+                }
             }
         }
         r
