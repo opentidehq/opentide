@@ -54,8 +54,9 @@ use super::spread::{
 };
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
-    covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees,
-    lemma_beside_on, may_name, stands, stood, walks_first, walks_stage_by, walks_stages, works,
+    covers_stages, covers_where, fits_row, gives, gives_so, lemma_beside_on, lemma_past_room,
+    may_name, moves_on, runs, sees, stands, stood, walks_first, walks_stage_by, walks_stages,
+    works,
 };
 use super::tree::{Argument, Does, Expand, Expr, Gives, Item, Says, Stage};
 use super::types::{Table, Type};

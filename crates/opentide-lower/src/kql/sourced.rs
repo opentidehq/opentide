@@ -59,7 +59,8 @@ use super::sorted::{
 use super::staged::{
     after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
     covers_stages, extends, fits_row, gives, gives_so, in_window, is_in, lemma_gives,
-    lemma_more_named, lemma_placed_plan, lemma_stage_beside, moves_on, runs, sees, stands, stood, walks_stages, works,
+    lemma_more_named, lemma_placed_plan, lemma_stage_beside, moves_on, runs, sees, stands, stood,
+    walks_stages, works,
 };
 use super::tree::{
     Does, Join, Let, Name, Of, Primary, Query, Source, Stage, Stands, Tabular, Union,
