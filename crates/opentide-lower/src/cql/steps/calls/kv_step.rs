@@ -370,6 +370,7 @@ proof fn lemma_picked_last(pairs: Seq<(Text, Text)>, key: Text, exclude: bool)
 }
 
 /// The `map` has in every named field what the pairs give, where the text is read.
+#[verifier::spinoff_prover]
 proof fn lemma_set_as(
     g: Ground,
     x: Event,
@@ -452,6 +453,7 @@ proof fn lemma_set_as(
 }
 
 /// A column of a key has what the pairs give it.
+#[verifier::spinoff_prover]
 proof fn lemma_set_field(e: Env, x: Event, from: Text, over: bool, pre: Text, key: Text, name: Text)
     requires
         a_key(key),
