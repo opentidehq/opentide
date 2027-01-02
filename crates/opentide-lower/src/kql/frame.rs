@@ -42,6 +42,7 @@ use super::listed::{
     among_texts, are_texts, are_worth, come_as, is_list, list_of, texts_come, texts_written,
     written_as,
 };
+use super::looked_up::{covers_column, looks_up};
 use super::meaning::Tabled;
 use super::meaning::calls::{all_values, typed_by, typeof_of};
 use super::meaning::tables::grouped::is_aggregate;
@@ -762,6 +763,11 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& one(v) == v
             &&& meaning::value(q, e)(Ok::<Value, Stop>(v))
             &&& type_of(q, e) == Type::Str ==> !(v is Missing)
+        },
+        // A column by what the call is, and what the query gives instead of it.
+        Says::Call(c) if looks_up(c) => {
+            &&& covers_column(q, c)
+            &&& c.args@.len() == 2 ==> (c.args@[1] matches Argument::Of(a) && covered(q, a))
         },
         Says::Call(c) => {
             &&& forall|i: int|
@@ -3885,7 +3891,8 @@ pub(in crate::kql) proof fn lemma_untold_call(
             c.name@,
             c.args@.len(),
         ) && choice_named(c.name@, c.args@.len()) is None && timed_by(c.name@, c.args@) is None
-            && word_named(c.name@, c.args@.len()) is None && !reads_one(c) && !asks_type(c)),
+            && word_named(c.name@, c.args@.len()) is None && !reads_one(c) && !asks_type(c)
+            && !looks_up(c)),
     ensures
         walks(k, row0, after, row1, of, r),
 {
@@ -4236,6 +4243,7 @@ proof fn lemma_extract_of_a_type(
 /// What it is for a call to be covered.
 proof fn lemma_call_covered(q: Asked, of: Expr, c: Call)
     requires
+        !looks_up(c),
         covered(q, of),
         q.group is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
@@ -4310,7 +4318,7 @@ pub(in crate::kql) proof fn lemma_builtin_type(q: Asked, of: Expr, c: Call)
 }
 
 /// What a call of a function that the query does not define comes to.
-proof fn lemma_builtin(q: Asked, of: Expr, c: Call)
+pub(in crate::kql) proof fn lemma_builtin(q: Asked, of: Expr, c: Call)
     requires
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
@@ -4422,6 +4430,7 @@ pub(in crate::kql) proof fn lemma_a_call(
     r: (Term, Type),
 )
     requires
+        !looks_up(c),
         row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
@@ -4481,6 +4490,7 @@ pub(in crate::kql) proof fn lemma_a_timed_call(
     r: (Term, Type),
 )
     requires
+        !looks_up(c),
         row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
@@ -4609,6 +4619,7 @@ pub(in crate::kql) proof fn lemma_a_word(
     r: Expressed,
 )
     requires
+        !looks_up(c),
         row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
@@ -4715,6 +4726,7 @@ pub(in crate::kql) proof fn lemma_a_choice(
     r: Expressed,
 )
     requires
+        !looks_up(c),
         row0.stands is None || !is_aggregate(c.name@),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
@@ -4782,6 +4794,7 @@ proof fn lemma_choice_made(
 /// What KQL means by a call that chooses a value.
 pub(in crate::kql) proof fn lemma_value_chosen(q: Asked, of: Expr, c: Call, choice: Choice)
     requires
+        !looks_up(c),
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
         choice_named(c.name@, c.args@.len()) == Some(choice),

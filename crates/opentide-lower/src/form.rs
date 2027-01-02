@@ -1724,6 +1724,7 @@ impl Term {
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
             get(r.formal(), "bool"@) is None,
+            get(r.formal(), "row"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())),
     )]
@@ -1738,9 +1739,11 @@ impl Term {
             reveal_strlit("const");
             reveal_strlit("field");
             reveal_strlit("bool");
+            reveal_strlit("row");
             lemma_under(json(r)->Object_0, "const"@, -1);
             lemma_under(json(r)->Object_0, "field"@, -1);
             lemma_under(json(r)->Object_0, "bool"@, -1);
+            lemma_under(json(r)->Object_0, "row"@, -1);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())) by {

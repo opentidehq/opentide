@@ -18,13 +18,15 @@ use super::meaning::tables::expanded::{
     list_name, list_values, listed_columns, listed_row, merged, names_once, put_columns,
     rows_expanded, sub_table,
 };
-use super::meaning::tables::named::{items_of, made_at, made_names, put_items};
+use super::meaning::tables::named::{
+    first_names, is_named, items_of, made_at, made_names, put_items, same_but_named,
+};
 use super::meaning::tables::rows::{alike, alike_rows, exactly, has_column, picks, set_column};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::tables::{where_at, where_rows};
 use super::meaning::{Asked, Tabled, kept_as};
 use super::staged::after_stages;
-use super::tree::{Does, Expand, Stage};
+use super::tree::{Does, Expand, Gives, Item, Stage};
 use super::types::Type;
 use crate::esql::value::doubled;
 use crate::told::applied::{lemma_keys, lemma_less_map, lemma_with_map, less};
@@ -457,6 +459,79 @@ proof fn lemma_expanded(
     lemma_each_all(many, f, p);
 }
 
+/// A column that an item names is among the names that the items give.
+proof fn lemma_named_there(
+    columns: Seq<(Text, Type)>,
+    counted: Seq<(Text, Type)>,
+    items: Seq<Item>,
+    n: nat,
+    k: int,
+)
+    requires
+        0 <= k < n <= items.len(),
+        items[k].gives is Named,
+    ensures
+        items[k].gives matches Gives::Named(name, _) && first_names(
+            columns,
+            counted,
+            items,
+            n,
+        ).contains(name@),
+    decreases n,
+{
+    let now = first_names(columns, counted, items, n);
+    let before = first_names(columns, counted, items, (n - 1) as nat);
+    if let Gives::Named(name, _) = items[k].gives {
+        if k == n - 1 {
+            assert(now[before.len() as int] == name@);
+        } else {
+            lemma_named_there(columns, counted, items, (n - 1) as nat, k);
+            let i = choose|i: int| 0 <= i < before.len() && before[i] == name@;
+            assert(now[i] == name@);
+        }
+    }
+}
+
+/// A row that an `extend` may leave with a column as it was agrees where the one that it makes
+/// does: it is another under the names of the items alone.
+proof fn lemma_left_agrees(
+    row: Record,
+    a: Record,
+    b: Record,
+    before: Seq<(Text, Type)>,
+    st: Stage,
+    columns: Seq<(Text, Type)>,
+)
+    requires
+        st.is is Extend,
+        same_but_named(items_of(st), a, b),
+        agrees(row, b, columns),
+        forall|i: int|
+            0 <= i < made_names(before, st).len() ==> has_column(
+                columns,
+                #[trigger] made_names(before, st)[i],
+            ),
+    ensures
+        agrees(row, a, columns),
+{
+    let (items, names) = (items_of(st), made_names(before, st));
+    assert forall|key: Text|
+        #![trigger as_map(a).contains_key(key)]
+        !has_column(columns, key) implies as_map(a).contains_key(key) == as_map(row).contains_key(
+        key,
+    ) && (as_map(a).contains_key(key) ==> as_map(a)[key] == as_map(row)[key]) by {
+        if is_named(items, key) {
+            let k = choose|k: int|
+                0 <= k < items.len() && ((#[trigger] items[k]).gives matches Gives::Named(name, _)
+                    && name@ == key);
+            lemma_named_there(before, before, items, items.len(), k);
+            let i = choose|i: int| 0 <= i < names.len() && names[i] == key;
+            assert(has_column(columns, names[i]));
+        }
+        assert(as_map(b).contains_key(key) == as_map(a).contains_key(key));
+    }
+}
+
 /// The names of an `extend` are among its columns, and what they are set to leaves a row as
 /// it was beside them.
 proof fn lemma_items_agree(
@@ -617,6 +692,17 @@ proof fn lemma_stages_agree(
                                 ),
                             );
                         lemma_items_agree(row, rows[j], names, vs, names.len(), columns);
+                        let made = super::meaning::tables::named::item_row(before, st, rows[j], vs);
+                        if pick(j) != made {
+                            lemma_left_agrees(
+                                row,
+                                pick(j)->Ok_0[0],
+                                made->Ok_0[0],
+                                before.columns,
+                                st,
+                                columns,
+                            );
+                        }
                     }
                 }
                 lemma_each_all(rows.len(), pick, p);

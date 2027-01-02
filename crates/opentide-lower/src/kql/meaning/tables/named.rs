@@ -447,8 +447,25 @@ pub(in crate::kql) open spec fn same_but_nulls(a: Record, b: Record) -> bool {
             && !c.contains('.')
 }
 
-/// Whether `g` is the row that a stage makes, `made`: of `extend` that row as it is; of the
-/// stages that make a row of their items alone, it may lack a column that is null.
+/// Whether a row is another one but for the columns that these items name, and of those only as
+/// [`same_but_nulls`] has it: `extend a = tostring(a)` may leave a column as the row has it.
+pub(in crate::kql) open spec fn same_but_named(items: Seq<Item>, a: Record, b: Record) -> bool {
+    &&& same_but_nulls(a, b)
+    &&& forall|c: Text|
+        !is_named(items, c) ==> #[trigger] as_map(a).contains_key(c) == as_map(b).contains_key(c)
+            && (as_map(a).contains_key(c) ==> as_map(a)[c] == as_map(b)[c])
+}
+
+/// Whether one of some items gives a column of this name a value.
+pub(in crate::kql) open spec fn is_named(items: Seq<Item>, c: Text) -> bool {
+    exists|k: int|
+        0 <= k < items.len() && ((#[trigger] items[k]).gives matches Gives::Named(name, _) && name@
+            == c)
+}
+
+/// Whether `g` is the row that a stage makes, `made`: of `extend` that row as it is, or with a
+/// column that it gives its own value as it was; of the stages that make a row of their items
+/// alone, it may lack a column that is null.
 pub(in crate::kql) open spec fn is_made(
     s: Stage,
     g: Fate<Seq<Record>>,
@@ -457,6 +474,10 @@ pub(in crate::kql) open spec fn is_made(
     ||| g == made
     ||| !(s.is is Extend) && match (g, made) {
         (Ok(a), Ok(b)) => a.len() == 1 && b.len() == 1 && same_but_nulls(a[0], b[0]),
+        _ => false,
+    }
+    ||| s.is is Extend && match (g, made) {
+        (Ok(a), Ok(b)) => a.len() == 1 && b.len() == 1 && same_but_named(items_of(s), a[0], b[0]),
         _ => false,
     }
 }

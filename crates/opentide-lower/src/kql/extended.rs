@@ -19,6 +19,7 @@ use vstd::prelude::*;
 
 use super::Kql;
 use super::frame::{covered, goes_on, had_room, known, means_term, ready, walks_terms};
+use super::looked_up::{is_if_exists, text_written};
 use super::meaning::tables::named::{
     first_names, gives_many, item_row, items_at, items_of, made_at, made_names, made_rows,
     put_items, refuses_items,
@@ -34,7 +35,7 @@ use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
     lemma_asked_at, reads_table, runs, sees, stands, stood, walks_stage,
 };
-use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage, Stands};
+use super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, Stage, Stands};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
 use crate::form::{Plan, Term, Value as _};
@@ -61,28 +62,44 @@ pub(in crate::kql) open spec fn may_be_column(e: Expr, name: Text) -> bool
     match e.says {
         Says::Name(n) => !(n.stands is Nothing) || n.text@ == name,
         Says::Plus(of) => may_be_column(*of, name),
-        Says::Call(c) => {
+        // One of two values is neither of them.
+        Says::Call(c) => !is_choice(c) && {
             ||| !(c.stands is Nothing)
-            ||| c.args@.len() == 0
-            ||| c.name@ == "column_ifexists"@
-            ||| c.name@ == "columnifexists"@
+            ||| is_if_exists(c.name@) && !names_another(c, name)
             ||| exists|i: int|
-                0 <= i < c.args@.len() && match #[trigger] c.args@[i] {
+                0 <= i < c.args@.len() && !(i == 0 && is_if_exists(c.name@))
+                    && match #[trigger] c.args@[i] {
                     Argument::Of(a) => may_be_column(a, name),
                     _ => true,
                 }
         },
         Says::Literal(_)
+        | Says::Dynamic(_)
         | Says::All(_)
         | Says::Any(_)
         | Says::Not(_)
         | Says::Compare(..)
+        | Says::Among(..)
         | Says::Between(..)
         | Says::Chain(..)
         | Says::Minus(_)
-        | Says::Member(..) => false,
+        | Says::Member(..)
+        | Says::Index(..) => false,
         _ => true,
     }
+}
+
+/// Whether a call is `iff(a, x, y)` or `case(a, x, …, y)`.
+pub(in crate::kql) open spec fn is_choice(c: Call) -> bool {
+    &&& c.stands is Nothing
+    &&& (c.name@ == "iff"@ || c.name@ == "iif"@) && c.args@.len() == 3 || c.name@ == "case"@
+        && c.args@.len() >= 3 && c.args@.len() % 2 == 1
+}
+
+/// Whether the column that `column_ifexists` asks for has another name than this.
+pub(in crate::kql) open spec fn names_another(c: Call, name: Text) -> bool {
+    &&& c.args@.len() > 0
+    &&& text_written(c.args@[0]) matches Some(asked) && doubled(asked) != name
 }
 
 /// The column that an item names, or is.
@@ -140,13 +157,43 @@ pub(in crate::kql) open spec fn is_own(it: Item) -> bool {
     is_new(it) || is_plain(it)
 }
 
-proof fn lemma_new_is_own(of: Seq<Item>)
+/// Whether an item names a column and gives it a value, be it the column itself.
+pub(in crate::kql) open spec fn is_given(it: Item) -> bool {
+    it.gives matches Gives::Named(_, Some(_))
+}
+
+/// Whether each of some items is such a one, no two of one name.
+pub(in crate::kql) open spec fn all_given(of: Seq<Item>) -> bool {
+    &&& forall|i: int| 0 <= i < of.len() ==> is_given(#[trigger] of[i])
+    &&& forall|i: int, j: int|
+        0 <= i < j < of.len() ==> item_name(#[trigger] of[i]) != item_name(#[trigger] of[j])
+}
+
+/// Whether an item names a column, or is one by its name alone.
+pub(in crate::kql) open spec fn all_told(of: Seq<Item>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> is_given(#[trigger] of[i]) || is_plain(of[i])
+}
+
+pub(in crate::kql) proof fn lemma_own_is_told(of: Seq<Item>)
+    requires
+        all_own(of),
+    ensures
+        all_told(of),
+{
+    assert forall|i: int| 0 <= i < of.len() implies is_given(#[trigger] of[i]) || is_plain(
+        of[i],
+    ) by {
+        assert(is_own(of[i]));
+    }
+}
+
+pub(in crate::kql) proof fn lemma_new_is_given(of: Seq<Item>)
     requires
         all_new(of),
     ensures
-        all_own(of),
+        all_given(of),
 {
-    assert forall|i: int| 0 <= i < of.len() implies is_own(#[trigger] of[i]) by {
+    assert forall|i: int| 0 <= i < of.len() implies is_given(#[trigger] of[i]) by {
         assert(is_new(of[i]));
     }
 }
@@ -222,7 +269,7 @@ pub(in crate::kql) proof fn lemma_named_so(
 )
     requires
         s.is is Extend || s.is is Project,
-        all_own(items_of(s)),
+        all_told(items_of(s)),
         n <= items_of(s).len(),
     ensures
         ({
@@ -237,24 +284,23 @@ pub(in crate::kql) proof fn lemma_named_so(
 {
     if n > 0 {
         lemma_named_so(q, t, s, counted, (n - 1) as nat);
-        assert(is_own(items_of(s)[n - 1]));
+        assert(is_given(items_of(s)[n - 1]) || is_plain(items_of(s)[n - 1]));
     }
 }
 
 /// Kusto takes such items, and each gives one column.
-proof fn lemma_taken(q: Asked, t: Tabled, s: Stage)
+pub(in crate::kql) proof fn lemma_taken(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Extend,
-        all_new(items_of(s)),
+        all_given(items_of(s)),
     ensures
         !refuses_items(t.columns, s),
         !gives_many(s),
 {
     let items = items_of(s);
-    lemma_new_is_own(items);
     lemma_named_so(q, t, s, t.columns, items.len());
     let names = made_names(t.columns, s);
-    assert forall|k: int| 0 <= k < items.len() implies is_new(#[trigger] items[k]) by {}
+    assert forall|k: int| 0 <= k < items.len() implies is_given(#[trigger] items[k]) by {}
     assert forall|j: int, k: int| 0 <= j < k < names.len() implies #[trigger] names[j]
         != #[trigger] names[k] by {
         assert(item_name(items[j]) != item_name(items[k]));
@@ -602,7 +648,7 @@ pub(in crate::kql) proof fn lemma_stays(
 }
 
 /// The row with what its items came to is what the stage makes of it, and has its texts.
-proof fn lemma_row_made(
+pub(in crate::kql) proof fn lemma_row_made(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -614,7 +660,7 @@ proof fn lemma_row_made(
 )
     requires
         s.is is Extend,
-        all_new(items_of(s)),
+        all_given(items_of(s)),
         names_plain(items_of(s)),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, row),
@@ -636,7 +682,6 @@ proof fn lemma_row_made(
     let n = items.len();
     let names = made_names(t.columns, s);
     let types = item_types(q, t, s, n);
-    lemma_new_is_own(items);
     lemma_named_so(q, t, s, t.columns, n);
     let at = |k: int| vs[k];
     lemma_each(vs.len(), at);
@@ -696,6 +741,7 @@ proof fn lemma_one_row(
         bared(mapped(w, sets, keep, drop, rows[i], here)) matches Ok(more) ==> forall|j: int|
             0 <= j < more.len() ==> fits_row(q, after_stage(q, t, s), #[trigger] more[j]),
 {
+    lemma_new_is_given(items_of(s));
     let of = bare_rows(rows);
     let row = rows[i].row;
     assert(of[i] == row);
@@ -714,7 +760,7 @@ proof fn lemma_one_row(
 }
 
 /// Rows that are made one by one as the stage does are what it allows of them.
-proof fn lemma_rows_allowed(
+pub(in crate::kql) proof fn lemma_rows_allowed(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -723,7 +769,7 @@ proof fn lemma_rows_allowed(
 )
     requires
         s.is is Extend,
-        all_new(items_of(s)),
+        all_given(items_of(s)),
         (t.may)(Ok(of)),
         forall|i: int| 0 <= i < of.len() ==> made_at(q, t, s, of)(i, #[trigger] pick(i)),
     ensures
@@ -740,10 +786,10 @@ proof fn lemma_rows_allowed(
 }
 
 /// A stop of the rows before it is the stage's.
-proof fn lemma_stop_allowed(q: Asked, t: Tabled, s: Stage, stop: Stop)
+pub(in crate::kql) proof fn lemma_stop_allowed(q: Asked, t: Tabled, s: Stage, stop: Stop)
     requires
         s.is is Extend,
-        all_new(items_of(s)),
+        all_given(items_of(s)),
         (t.may)(Err(stop)),
     ensures
         (after_stage(q, t, s).may)(Err(stop)),
@@ -784,6 +830,7 @@ proof fn lemma_extend_here(
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
 {
+    lemma_new_is_given(items_of(s));
     let u = after_stage(q, t, s);
     lemma_map_each(w, p, at);
     if let means_as::Plan::Map { input, set, keep, drop } = p {
@@ -1288,6 +1335,7 @@ pub(in crate::kql) proof fn lemma_extended(
     to: Table,
 )
     requires
+        all_new(of),
         walks_terms(k, row0, after, row1, values_in(of), made),
         row0.columns@ == from.columns@,
         row0.open == from.open,
@@ -1317,13 +1365,16 @@ pub(in crate::kql) proof fn lemma_extended(
                 t,
                 s,
             ) implies carries(k, from, after, to, q, t, after_stage(q, t, s)) by {
+            if super::rewritten::covers_rewrite(q, t, of) {
+                super::rewritten::lemma_covers_new(q, t, of);
+            }
             super::sourced::lemma_at_hand(k, q);
             assert(reads_table(k, row0, q, t));
             lemma_extend_goes_on(k, row0, after, row1, s, made, q, w, t);
             let u = after_stage(q, t, s);
+            lemma_new_is_given(of);
             lemma_taken(q, t, s);
             if had_room(k, after) {
-                lemma_new_is_own(of);
                 lemma_named_so(q, t, s, t.columns, of.len());
                 let more = columns_typed(made_names(t.columns, s), item_types(q, t, s, of.len()));
                 assert(known(columns) =~= more) by {
