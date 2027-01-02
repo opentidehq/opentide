@@ -157,13 +157,14 @@ pub proof fn lemma_matched(
     file: Text,
     key: spec_fn(Record) -> Seq<Value>,
     good: spec_fn(Record) -> bool,
+    every: bool,
 )
     requires
         forall|row: Record| #[trigger]
             good(row) ==> key(row).len() == columns.len() && (forall|k: int|
                 0 <= k < columns.len() ==> one_string(#[trigger] key(row)[k])),
         p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
-            &&& !left
+            &&& left == every
             &&& max is None
             &&& params.len() == columns.len()
             &&& forall|i: int| 0 <= i < params.len() ==> (#[trigger] params[i]).0 == param(i)
@@ -195,7 +196,13 @@ pub proof fn lemma_matched(
                 kept(
                     rows,
                     |row: Record|
-                        has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row)),
+                        every || has_meeting(
+                            h.mode,
+                            folding(h, w.env),
+                            rows_of(w, file),
+                            columns,
+                            key(row),
+                        ),
                 ),
             ),
         },
@@ -244,7 +251,7 @@ pub proof fn lemma_matched(
     }
     lemma_apply_known(w, p, at, values, good, inner);
     let found = |row: Record|
-        has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row));
+        every || has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row));
     if let Ok(rows) = table(w, read, at.part(0)) {
         let want = Seq::new(
             rows.len(),
@@ -261,7 +268,7 @@ pub proof fn lemma_matched(
         );
         let got = Seq::new(
             rows.len(),
-            |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), false),
+            |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), every),
         );
         assert forall|i: int| 0 <= i < rows.len() implies got[i] == #[trigger] want[i] by {
             let v = values(rows[i].row);
@@ -269,6 +276,16 @@ pub proof fn lemma_matched(
             lemma_all_passed(params, v);
             let given = passed_in(params, v);
             assert(Seq::new(columns.len(), |k: int| as_map(given)[param(k)]) =~= v);
+            if every {
+                // A row that the file has nothing for stays as it is, and so does one
+                // that a row of no columns is laid over.
+                let one_ = rows[i];
+                let beside = seq![Tuple { row: none, behind: Set::empty() }];
+                assert(merged(one_.row, none) =~= one_.row);
+                assert(one_.behind.union(Set::empty()) =~= one_.behind);
+                assert(laid(one_, beside, false) =~= seq![one_]);
+                assert(laid(one_, Seq::empty(), true) =~= seq![one_]);
+            }
         }
         assert(got =~= want);
         lemma_all_met(rows, found);

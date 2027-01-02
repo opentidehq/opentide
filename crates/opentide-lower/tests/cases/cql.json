@@ -30124,5 +30124,46 @@
     "u": "admin1"
    }
   ]
+ },
+ {
+  "name": "match with an empty include and strict=false keeps every event once",
+  "query": "match(file=\"m.csv\", field=u, include=[], strict=false) | table([u])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "u": "Ada"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "u": "Ada"
+     },
+     {
+      "u": "Ada"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "u": "Ada"
+   },
+   {
+    "u": "bob"
+   }
+  ]
  }
 ]
