@@ -3427,7 +3427,6 @@
     "covers": ["command::search", "command::table", "command::fillnull"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
-    "environment": {"open": {"spl:fillnull:id": 1, "spl:fillnull:n": 1, "spl:fillnull:u": 1}},
     "events": [
       {"fields": {"index": "main", "id": "1", "u": "Admin", "n": "3"}},
       {"fields": {"index": "main", "id": "2", "u": "bob", "n": "10"}},
@@ -3455,7 +3454,6 @@
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
     "says": "measured",
     "source": "Splunk 10.6.1",
-    "environment": {"open": {"spl:fillnull:a": 1, "spl:fillnull:b": 0}},
     "events": [],
     "rows": [
       {"a": ""}
@@ -3478,7 +3476,6 @@
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::null", "eval::if", "command::fillnull", "command::table"],
     "says": "measured",
     "source": "Splunk 10.6.1",
-    "environment": {"open": {"spl:fillnull:n": 1, "spl:fillnull:u": 1, "spl:fillnull:w": 0}},
     "events": [],
     "rows": [
       {"n": "1", "u": "p"},
@@ -4889,7 +4886,6 @@
     "covers": ["command::search", "command::mvexpand", "command::stats", "aggregate::count", "option::stats:by"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
-    "environment": {"open": {"spl:mvexpand": 1}},
     "events": [
       {"fields": {"index": "main", "t{}": ["x", "y", "x"]}},
       {"fields": {"index": "main", "t{}": "y"}},
@@ -9513,7 +9509,6 @@
     "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::mvexpand", "option::mvexpand:limit", "command::table"],
     "says": "hand",
     "source": "rows by hand, from what `mvexpand_command` of the meaning says",
-    "environment": {"open": {"spl:mvexpand": 1}},
     "events": [
       {"fields": {"index": "main", "id": "1", "v": "a,b"}},
       {"fields": {"index": "main", "id": "2", "v": "c"}},
@@ -11797,6 +11792,120 @@
       {"h": "x", "r": 7.5, "c": 4, "q": 0.0},
       {"h": "y", "r": 7.0, "c": 1},
       {"h": "z", "c": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: two fields, one that no row has a value in",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=1,\"x\",null()), b=if(n=7,\"x\",null()) | mvexpand a | mvexpand b | eval ea=if(isnull(a),\"null\",\"has\"), eb=if(isnull(b),\"null\",\"has\") | table n ea eb",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "ea": "has", "eb": "null"},
+      {"n": "2", "ea": "has", "eb": "null"},
+      {"n": "3", "ea": "has", "eb": "null"}
+    ]
+  },
+  {
+    "name": "mvexpand: twice, a field that has a value only the second time",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=7,\"x\",null()) | mvexpand a | eval ea=if(isnull(a),\"null\",\"has\") | eval a=if(n=2,\"x\",null()) | mvexpand a | eval eb=if(isnull(a),\"null\",\"has\") | table n ea eb",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "ea": "null", "eb": "has"},
+      {"n": "2", "ea": "null", "eb": "has"},
+      {"n": "3", "ea": "null", "eb": "has"}
+    ]
+  },
+  {
+    "name": "mvexpand: an empty text is a value",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=1,\"\",null()) | mvexpand a | eval e=if(isnull(a),\"null\",\"has\") | table n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "e": "has"},
+      {"n": "2", "e": "has"},
+      {"n": "3", "e": "has"}
+    ]
+  },
+  {
+    "name": "mvexpand: a list of no value is a value",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=1,\",\",null()) | makemv delim=\",\" a | mvexpand a | eval e=if(isnull(a),\"null\",\"has\") | table n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::makemv", "option::makemv:delim", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "2", "e": "has"},
+      {"n": "3", "e": "has"}
+    ]
+  },
+  {
+    "name": "mvexpand: an empty text in a column of numbers",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=1,5,null()) | mvexpand a | eval b=a+1, c=if(a<6,\"less\",\"not\") | table n a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "a": 5, "b": 6, "c": "less"},
+      {"n": "2", "a": "", "c": "not"},
+      {"n": "3", "a": "", "c": "not"}
+    ]
+  },
+  {
+    "name": "fillnull: twice, a column that has a value only the second time",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=7,\"x\",null()) | fillnull | eval ea=if(isnull(a),\"null\",\"has\") | eval a=if(n=2,\"x\",null()) | fillnull | eval eb=if(isnull(a),\"null\",\"has\") | table n ea eb",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "eval::isnull", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "ea": "null", "eb": "has"},
+      {"n": "2", "ea": "null", "eb": "has"},
+      {"n": "3", "ea": "null", "eb": "has"}
+    ]
+  },
+  {
+    "name": "fillnull: a time, without names",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval _time=if(n=1,86400,null()) | table _time n | fillnull | eval t=_time+1 | table n t",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "command::fillnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "t": 86401},
+      {"n": "2", "t": 1},
+      {"n": "3", "t": 1}
+    ]
+  },
+  {
+    "name": "fillnull: a text in a time",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval _time=if(n=1,86400,null()) | table _time n | fillnull value=x | where _time<100000 | table n",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "command::fillnull", "option::fillnull:value", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1"}
+    ]
+  },
+  {
+    "name": "fillnull: a column of times",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval _time=n*86400 | stats max(_time) as m by n | eval m=if(n=1,m,null()) | fillnull | eval t=m+1 | table n t",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::stats", "aggregate::max", "option::stats:by", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "t": 86401},
+      {"n": "2", "t": 1},
+      {"n": "3", "t": 1}
     ]
   }
 ]

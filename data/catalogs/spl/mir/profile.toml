@@ -116,15 +116,3 @@ reason = "Splunk cuts days and prints times in the time zone of the user the sea
 [[open]]
 name = "order"
 reason = "No page says in what order these rows come, and the stages before them give none."
-
-[[open]]
-name = "lookup"
-reason = "A lookup definition says how it matches in transforms.conf: letter case, wildcards, networks, how many rows, and a value for no match. The search does not say it."
-
-[[open]]
-name = "mvexpand"
-reason = "A row without the field has no value after `mvexpand`, or an empty text where another row of the results has the field (measured)."
-
-[[open]]
-name = "fillnull"
-reason = "`fillnull` without fields fills the columns that some row of the results has a value in, and leaves the others (measured)."

@@ -35,7 +35,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
-use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
+use crate::words::{BoxRows, Case, Dialect, Truth};
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
@@ -43,17 +43,6 @@ use vstd::prelude::*;
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
 /// `limits.conf`, `[join] subsearch_maxout`, and `append`'s `maxout`.
 const MOST_OF_A_JOIN: u32 = 50_000;
-
-/// Whether a lookup names a table, keys and outputs, and no output twice. A
-/// text without a character is no name. One
-/// without them takes every column of a table that the search does not list.
-// unproved(pending #5244)
-fn fits(name: &str, keys: &[(String, String)], outputs: &[(String, String)]) -> bool {
-    let twice = (outputs.iter().enumerate())
-        .any(|(i, (_, alias))| outputs[..i].iter().any(|(_, other)| other == alias));
-    let unnamed = (keys.iter().chain(outputs)).any(|(of, alias)| of.is_empty() || alias.is_empty());
-    !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice && !unnamed
-}
 
 /// The commands that write the rows somewhere and pass them on.
 const WRITES: [&str; 7] = [
@@ -555,7 +544,6 @@ impl Lowering<'_> {
                 let table = put(table, field, seconds, Column::one(Kind::Text));
                 super::spread::spread(self, of, field, table)?
             }
-            "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
             "makeresults" if first => {
                 let count = match option("count").map(str::parse::<usize>) {
@@ -710,14 +698,18 @@ impl Lowering<'_> {
         if !table.closed || names.is_empty() || names.iter().any(|n| n.is_empty()) {
             return Err(table);
         }
-        let mut set = Vec::new();
-        for name in &names {
-            // A column that no row has a value in is none to Splunk, and is not filled.
-            let mut why = self.session.profile.unknown("fillnull");
-            why.id = format!("{}:{name}", why.id);
-            let text = Term::text(&with);
-            let filled = Term::open(&why, Term::constant(Constant::Missing), text);
+        // A column that no row has a value in is none to Splunk, and is not filled.
+        let (mut have, mut set) = (Vec::new(), Vec::new());
+        for (i, name) in names.iter().enumerate() {
             let of = self.field(name, &table).plain();
+            let count = format!("$have{i}");
+            let some = super::expression::is(
+                Term::field(&count, None),
+                crate::form::Op::Gt,
+                Term::constant(Constant::Int(0)),
+            );
+            have.push(Aggregate::new(&count, Agg::Count(of.again())));
+            let filled = Term::choose(vec![(some, Term::text(&with))], None);
             set.push((own(name), Term::call("coalesce", vec![of, filled])));
         }
         for name in &names {
@@ -727,6 +719,14 @@ impl Lowering<'_> {
             };
             table.set(name, column);
         }
+        let table = table.with(|plan| {
+            plan.window(
+                Keys::None,
+                super::search::any_order(),
+                crate::form::Frame::All,
+                have,
+            )
+        });
         Ok(table.with(|plan| plan.map(set)))
     }
 
@@ -810,87 +810,6 @@ impl Lowering<'_> {
         let inner = self.pipeline(pipeline, true);
         self.slow();
         Ok(self.partnered(table, inner, names, later, how))
-    }
-
-    // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
-    fn lookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Lookup(Some(lookup)) = &of.does else {
-            return Err(table);
-        };
-        let (keys, outputs, only_new) = (&lookup.keys, &lookup.outputs, lookup.only_new);
-        let name = lookup.name.as_ref();
-        let Some(name) = name.filter(|name| fits(name, keys, outputs)) else {
-            return Err(table);
-        };
-        if super::filed::names_file(name) {
-            // What of a file is not proved is a box.
-            return Err(table);
-        }
-        let mut read: Vec<String> = keys.iter().chain(outputs).map(|(c, _)| own(c)).collect();
-        read.sort();
-        read.dedup();
-        let unknown = self.session.profile.unknown("lookup");
-        let mut params = Vec::new();
-        let mut tests = Vec::new();
-        for (i, (_, field)) in keys.iter().enumerate() {
-            // `transforms.conf` may match by wildcard, network or without letter case, and may
-            // give a value where nothing matches.
-            tests.push(Predicate::from_json(crate::form::Value::json(Term::any(
-                &unknown,
-            ))));
-            let param = format!("k{i}");
-            params.push((param, self.field(field, &table).plain()));
-        }
-        let test = if tests.len() == 1 {
-            tests.remove(0)
-        } else {
-            Predicate::all(tests)
-        };
-        let hidden = |i: usize| format!("$l{i}");
-        let aggs = outputs
-            .iter()
-            .enumerate()
-            .map(|(i, (column, _))| {
-                Aggregate::new(&hidden(i), Agg::List(Term::field(&own(column), None)))
-                    .with("elements", "each")
-                    .with("order", super::search::any_order())
-                    .with("empty", "missing")
-            })
-            .collect();
-        let rows = Plan::reference(name, read)
-            .filter(test)
-            .group(Keys::None, aggs, OnEmpty::Row);
-        let there = Predicate::all(
-            keys.iter()
-                .map(|(_, field)| Predicate::present(self.field(field, &table).plain()))
-                .collect(),
-        );
-        let mut set = Vec::new();
-        for (i, (_, field)) in outputs.iter().enumerate() {
-            let found = Term::field(&hidden(i), None);
-            let old = table
-                .may_have(field)
-                .then(|| self.field(field, &table).plain());
-            let term = match (old, only_new) {
-                (None, _) => found,
-                (Some(old), true) => Term::call("coalesce", vec![old, found]),
-                // Without a match the field is taken away; without a key the
-                // row is left as it is.
-                (Some(old), false) => Term::choose(vec![(there.again(), found)], Some(old)),
-            };
-            set.push((own(field), term));
-        }
-        let gone = (0..outputs.len()).map(hidden).collect::<Vec<_>>();
-        let mut table = table.with(|plan| {
-            plan.apply(params, rows, true).map(set).with(
-                "drop",
-                crate::form::list(gone.iter().map(|n| crate::form::text(n)).collect()),
-            )
-        });
-        for (_, field) in outputs {
-            table.set(field, Column::TEXT);
-        }
-        Ok(table)
     }
 
     // unproved(pending #5244): only an `inputlookup` at the start of a search that

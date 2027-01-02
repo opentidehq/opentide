@@ -34,6 +34,7 @@ use super::meaning::{column_of, open_name};
 #[cfg(verus_keep_ghost)]
 use super::plain::Does;
 use super::plain::Stage;
+use super::search::any_order;
 #[cfg(verus_keep_ghost)]
 use super::spread_read::{numbering, numbers, opener};
 #[cfg(verus_keep_ghost)]
@@ -67,12 +68,15 @@ use crate::words::{DropKeep, Maps};
 /// The column that numbers the rows before an `mvexpand`.
 #[verus_verify]
 const ROW: &str = "$row";
+/// The column that says how many rows have the field before an `mvexpand`.
+#[verus_verify]
+const HAVE: &str = "$have";
 /// The column that has the place of a value in its field.
 #[verus_verify]
 const PLACE: &str = "$index";
 
 /// `mvexpand`: a row for each value of a field, the first ones where `limit=` says how many. A
-/// row without the field stays, with no value or an empty text.
+/// row without the field stays, with an empty text where another row has the field.
 #[verus_spec(r =>
     ensures
         match r {
@@ -131,21 +135,26 @@ pub(super) fn spread(
 fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     proof_decl! { let ghost from = table; }
     let field = own(name);
-    let known = table.columns.contains_key(name) && table.knows(name);
     let mut table = table;
     if table.columns.contains_key(name) {
         let was = table.column(name);
+        // An empty text is no number.
+        let kind = if matches!(was.kind, Kind::Num) {
+            Kind::Text
+        } else {
+            was.kind
+        };
         table.columns.insert(
             name,
             Column {
-                kind: was.kind,
+                kind,
                 list: false,
                 evaluated: was.evaluated,
             },
         );
     }
     proof! { assert(from.columns.known() == cols_of(from).known); }
-    let table = counted(me, table);
+    let table = counted(me, &field, table);
     proof_decl! { let ghost a = table.plan.formal(); }
     let pairs = vec![(own(name), own(name))];
     proof_decl! { let ghost both = pairs@; }
@@ -162,8 +171,7 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     proof_decl! { let ghost test = within; }
     let plan = if most > 0 { plan.filter(within) } else { plan };
     proof_decl! { let ghost d = plan.formal(); }
-    // Measured: an empty text where other rows have the field, as rows known to have it do.
-    let empty = left(me, &field, known);
+    let empty = left(&field);
     let read = read_column(&field);
     proof_decl! { let ghost (read_of, empty_of) = (read, empty); }
     let value = or_else(read, empty);
@@ -228,58 +236,19 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     to
 }
 
-/// What a row without the field has after an `mvexpand`.
-#[verus_spec(r =>
-    ensures
-        me.speaks_spl() ==> forall|w: World, here: Scope| #[trigger]
-            worth(w, r, here, left_with(place@, known)(ground(w))),
-)]
-fn left(me: &Lowering<'_>, place: &str, known: bool) -> Term {
+/// What a row without the field has after an `mvexpand`: an empty text where another row has the
+/// field (Splunk 10.6.1; an empty text and a list of no value are values there), and else no value.
+// unproved(pending #6284)
+fn left(place: &str) -> Term {
     // `_time` has no empty text to hold.
     if place == "_time" {
-        let none = Term::constant(Constant::Missing);
-        proof! {
-            assert forall|w: World, here: Scope| #[trigger]
-                worth(w, none, here, left_with(place@, known)(ground(w))) by {
-                lemma_constant_worth(w, Constant::Missing, none, here);
-            }
-        }
-        return none;
+        return Term::constant(Constant::Missing);
     }
-    let text = Term::text("");
-    proof_decl! { let ghost empty = text; }
-    proof! {
-        reveal_strlit("");
-        assert(""@ =~= Seq::<char>::empty());
-        assert forall|w: World, here: Scope| #[trigger] worth(w, empty, here, Value::Str(Seq::empty())) by {
-            lemma_text_worth(w, empty, here, Seq::empty());
-        }
-    }
-    if known {
-        return text;
-    }
-    let why = me.session.unknown("mvexpand");
-    let none = Term::constant(Constant::Missing);
-    proof_decl! { let ghost (id, nothing) = (why.name(), none); }
-    let r = Term::open(&why, none, text);
-    proof! {
-        if me.speaks_spl() {
-            reveal_strlit("spl");
-            reveal_strlit("spl:");
-            assert(id =~= open_name("mvexpand"@));
-            assert forall|w: World, here: Scope| #[trigger] worth(w, r, here, left_with(place@, known)(ground(w))) by {
-                let v = left_with(place@, known)(ground(w));
-                lemma_constant_worth(w, Constant::Missing, nothing, here);
-                assert(worth(w, empty, here, Value::Str(Seq::empty())));
-                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, v) by {
-                    if let means::Term::Open(open) = x {
-                        lemma_open_term_taken(w, open, here, v);
-                    }
-                }
-            }
-        }
-    }
-    r
+    let none = Term::constant(Constant::Int(0));
+    Term::choose(
+        vec![(is(read_column(HAVE), Op::Gt, none), Term::text(""))],
+        None,
+    )
 }
 
 /// The rows numbered in their order, and in the order of the values that will stand in
@@ -291,12 +260,13 @@ fn left(me: &Lowering<'_>, place: &str, known: bool) -> Term {
             && numbers(r.plan.formal(), table.plan.formal(), keys_of(table.order)),
         super::stopped::rests(r.plan.formal(), table.plan.formal()),
 )]
-fn counted(me: &Lowering<'_>, table: Table) -> Table {
+fn counted(me: &Lowering<'_>, field: &str, table: Table) -> Table {
+    let have = Aggregate::new(HAVE, Agg::Count(read_column(field)));
     if !matches!(table.order, Running::By(_)) {
-        return table;
+        return table.with(|plan| plan.window(Keys::None, any_order(), Frame::All, vec![have]));
     }
     let order = table.running(me.session.profile());
-    let number = vec![Aggregate::new(ROW, Agg::RowNumber)];
+    let number = vec![have, Aggregate::new(ROW, Agg::RowNumber)];
     proof_decl! { let ghost (input, by, one, keys) = (table.plan.formal(), order.formal(), number@, keys_of(table.order)); }
     let r = Table {
         plan: table.plan.window(Keys::None, order, Frame::All, number),

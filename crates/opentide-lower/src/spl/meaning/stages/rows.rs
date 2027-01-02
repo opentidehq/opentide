@@ -1403,13 +1403,10 @@ pub open spec fn filled_all(cols: Layout, row: Record, names: Seq<Text>, v: Text
     }
 }
 
-/// Whether `fillnull` without names fills a column: "`fillnull` without fields fills
-/// the columns that some row of the results has a value in, and leaves the others"
-/// (profile, `[[open]] fillnull`), which the environment says of each: its second
-/// candidate fills it (cases "fillnull: every column of a table" and "a column that no
-/// row has a value in").
-pub open spec fn fills(s: Searched, name: Text) -> bool {
-    (s.env.opened)(open_name("fillnull:"@ + name)).nth == 1
+/// Whether some row has a value in a column. An empty text is one, and so is a list of no value
+/// (Splunk 10.6.1, cases "mvexpand: an empty text is a value", "a list of no value is a value").
+pub open spec fn some_has(rows: Seq<Record>, place: Text) -> bool {
+    exists|i: int| 0 <= i < rows.len() && !(at(#[trigger] rows[i], place) is Missing)
 }
 
 /// The known columns of a table, which has no other.
@@ -1447,11 +1444,17 @@ pub(in crate::spl) open spec fn fillnull_command(
             let listed = if names@.len() > 0 {
                 texts_of(names@)
             } else {
-                known_names(before.cols).filter(|name: Text| fills(s, name))
+                known_names(before.cols)
             };
+            // Without names, the columns that some row has a value in (Splunk 10.6.1, cases
+            // "fillnull: a column that no row has a value in", "twice, a column that has …").
+            let filled = listed.filter(
+                |name: Text|
+                    names@.len() > 0 || some_has(before.rows, place_of(before.cols, name)),
+            );
             if (names@.len() > 0 || before.cols.closed) && all_fillable(before.cols, listed) {
                 &&& after.cols == texts_written(before.cols, listed, false)
-                &&& each_row(before, after, |row: Record| filled_all(before.cols, row, listed, v))
+                &&& each_row(before, after, |row: Record| filled_all(before.cols, row, filled, v))
             } else {
                 boxed(before, after)
             }
@@ -2198,13 +2201,16 @@ pub(in crate::spl) open spec fn nomv_command(
     }
 }
 
-/// What a row without the field holds there after `mvexpand`: "no value … or an empty
-/// text where another row of the results has the field" (profile, `[[open]]
-/// mvexpand`), which the environment says: its second candidate is the empty text
-/// (case "mvexpand: a field in quotes"). `_time` never holds an empty text: Splunk: a row
-/// without it still has no value after.
-pub open spec fn expanded_missing(s: Searched, place: Text) -> Value {
-    if place != "_time"@ && (s.env.opened)(open_name("mvexpand"@)).nth == 1 {
+/// What a row without the field holds there after `mvexpand`: an empty text where another row of
+/// the results has the field, and no value where none has (Splunk 10.6.1, cases "mvexpand: a
+/// field in quotes", "two fields, one that no row has a value in"). `_time` never holds an empty
+/// text: a row without it still has no value after.
+///
+/// Splunk runs the stage where the events are, and each batch of rows is looked at by itself: of
+/// 213,320 events of which 8 had the field, 206,227 got an empty text. Which rows make a batch is
+/// said nowhere; all of them are one here, as they are where the events are few.
+pub open spec fn expanded_missing(some: bool, place: Text) -> Value {
+    if place != "_time"@ && some {
         Value::Str(Seq::empty())
     } else {
         Value::Missing
@@ -2212,12 +2218,12 @@ pub open spec fn expanded_missing(s: Searched, place: Text) -> Value {
 }
 
 /// The rows `mvexpand` makes of one: one for each value, the first `most` of them where
-/// it is not 0; the row as it is where it lacks the field; and none where the field
-/// holds a list of no value.
-pub open spec fn expanded(s: Searched, place: Text, most: nat, row: Record) -> Seq<Record> {
+/// it is not 0; the row as it is where it lacks the field, with an empty text where `some` other
+/// has it; and none where the field holds a list of no value.
+pub open spec fn expanded(some: bool, place: Text, most: nat, row: Record) -> Seq<Record> {
     let v = at(row, place);
     if v is Missing {
-        seq![put(row, place, expanded_missing(s, place))]
+        seq![put(row, place, expanded_missing(some, place))]
     } else {
         let items = listed(v);
         let items = if most == 0 || items.len() <= most {
@@ -2226,6 +2232,19 @@ pub open spec fn expanded(s: Searched, place: Text, most: nat, row: Record) -> S
             items.take(most as int)
         };
         items.map_values(|x: Value| put(row, place, x))
+    }
+}
+
+/// What is known of a column after `mvexpand`: one value, and an empty text is no number.
+pub open spec fn expanded_column(was: Column) -> Column {
+    Column {
+        kind: if was.kind is Num {
+            Kind::Text
+        } else {
+            was.kind
+        },
+        list: false,
+        ..was
     }
 }
 
@@ -2249,16 +2268,17 @@ pub(in crate::spl) open spec fn mvexpand_command(
             let was = known_of(before.cols, name@);
             &&& after.cols == if before.cols.known.contains_key(name@) {
                 Layout {
-                    known: before.cols.known.insert(name@, Column { list: false, ..was }),
+                    known: before.cols.known.insert(name@, expanded_column(was)),
                     ..before.cols
                 }
             } else {
                 before.cols
             }
+            let some = some_has(before.rows, place);
             &&& same_rows(
                 after.cols,
                 after.rows,
-                before.rows.map_values(|row: Record| expanded(s, place, most, row)).flatten(),
+                before.rows.map_values(|row: Record| expanded(some, place, most, row)).flatten(),
             )
         },
         _ => boxed(before, after),
