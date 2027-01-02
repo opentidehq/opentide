@@ -19,6 +19,7 @@ pub mod merged;
 #[cfg(verus_keep_ghost)]
 pub mod pieces;
 pub mod sort_elements;
+pub mod sort_shape;
 #[cfg(verus_keep_ghost)]
 pub mod split_listed;
 pub mod split_nodes;
