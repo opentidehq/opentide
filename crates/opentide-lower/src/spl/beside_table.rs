@@ -272,9 +272,6 @@ proof fn lemma_node_flow(
         lemma_other_way(f.rows, was.rows);
         lemma_ready_alike(asks_of(g, whole), cols, by, asks, seen, was.rows, f.rows);
     }
-    assert(is_short(seen) ==> by.len() == 0) by {
-        reveal(told_besides);
-    }
     lemma_beside_flow(me, pin, mid, by, asks, names, keys, terms, seen, some);
     reveal(window_flows);
 }
@@ -376,7 +373,7 @@ proof fn lemma_stage_given(
                     was.cols,
                     by,
                     asks,
-                    seen_at(seen_of(stage), f.rows, i),
+                    seen_at(asks_of(g, whole), was.cols, by, seen_of(stage), f.rows, i),
                     f.rows[i],
                     #[trigger] after.rows[i],
                 )
@@ -419,14 +416,22 @@ proof fn lemma_stage_given(
         cols,
         by,
         asks,
-        seen_at(seen, was.rows, i),
+        seen_at(s, cols, by, seen, was.rows, i),
         was.rows[i],
         #[trigger] after.rows[i],
     ) by {
         assert(is_row(g, whole, f.cols, f.rows[i]));
         assert(is_row(g, whole, cols, was.rows[i]));
-        assert(is_full(s, cols, by, asks, seen_at(seen, f.rows, i), f.rows[i], after.rows[i]));
-        lemma_seen_alike(seen, f.rows, was.rows, i);
+        assert(is_full(
+            s,
+            cols,
+            by,
+            asks,
+            seen_at(s, cols, by, seen, f.rows, i),
+            f.rows[i],
+            after.rows[i],
+        ));
+        lemma_seen_alike(s, cols, by, seen, f.rows, was.rows, i);
         assert(row_alike(was.rows[i], f.rows[i]));
         assert(row_alike(f.rows[i], was.rows[i]));
         lemma_full_was(
@@ -435,8 +440,8 @@ proof fn lemma_stage_given(
             cols,
             by,
             asks,
-            seen_at(seen, f.rows, i),
-            seen_at(seen, was.rows, i),
+            seen_at(s, cols, by, seen, f.rows, i),
+            seen_at(s, cols, by, seen, was.rows, i),
             f.rows[i],
             was.rows[i],
             after.rows[i],
@@ -627,16 +632,41 @@ proof fn lemma_direct_given(
         cols,
         by,
         asks,
-        seen_at(seen, mid.rows, i),
+        seen_at(s, cols, by, seen, mid.rows, i),
         mid.rows[i],
         #[trigger] f.rows[i],
     ) by {
-        assert(sits(s, cols, by, asks, names, seen_at(seen, mid.rows, i), mid.rows[i], f.rows[i]));
+        assert(sits(
+            s,
+            cols,
+            by,
+            asks,
+            names,
+            seen_at(s, cols, by, seen, mid.rows, i),
+            mid.rows[i],
+            f.rows[i],
+        ));
         let said = choose|said: Seq<Value>| #[trigger]
-            is_given_beside(s, cols, by, asks, seen_at(seen, mid.rows, i), mid.rows[i], said)
-                && f.rows[i] == said_row(mid.rows[i], names, said);
+            is_given_beside(
+                s,
+                cols,
+                by,
+                asks,
+                seen_at(s, cols, by, seen, mid.rows, i),
+                mid.rows[i],
+                said,
+            ) && f.rows[i] == said_row(mid.rows[i], names, said);
         assert(is_row(g, whole, mid.cols, mid.rows[i]));
-        lemma_direct_row(g, whole, cols, by, asks, seen_at(seen, mid.rows, i), mid.rows[i], said);
+        lemma_direct_row(
+            g,
+            whole,
+            cols,
+            by,
+            asks,
+            seen_at(s, cols, by, seen, mid.rows, i),
+            mid.rows[i],
+            said,
+        );
     }
     lemma_stage_given(whole, stage, counts, first, may, g, was, mid, f);
 }
@@ -995,11 +1025,27 @@ proof fn lemma_back_fits(
             was.rows,
             f.rows,
         );
-    assert(sits(s, cols, by, asks, names, seen_at(seen, was.rows, i), was.rows[i], f.rows[i]));
+    assert(sits(
+        s,
+        cols,
+        by,
+        asks,
+        names,
+        seen_at(s, cols, by, seen, was.rows, i),
+        was.rows[i],
+        f.rows[i],
+    ));
     assert(is_row(g, whole, was.cols, was.rows[i]));
     let said = choose|said: Seq<Value>| #[trigger]
-        is_given_beside(s, cols, by, asks, seen_at(seen, was.rows, i), was.rows[i], said)
-            && f.rows[i] == said_row(was.rows[i], names, said);
+        is_given_beside(
+            s,
+            cols,
+            by,
+            asks,
+            seen_at(s, cols, by, seen, was.rows, i),
+            was.rows[i],
+            said,
+        ) && f.rows[i] == said_row(was.rows[i], names, said);
     lemma_back_row(
         g,
         whole,
@@ -1007,7 +1053,7 @@ proof fn lemma_back_fits(
         by,
         asks,
         names,
-        seen_at(seen, was.rows, i),
+        seen_at(s, cols, by, seen, was.rows, i),
         was.rows[i],
         said,
         set,
@@ -1089,14 +1135,30 @@ proof fn lemma_back_given(
         cols,
         by,
         asks,
-        seen_at(seen, old.rows, i),
+        seen_at(s, cols, by, seen, old.rows, i),
         old.rows[i],
         #[trigger] r.rows[i],
     ) && is_row(g, whole, r.cols, r.rows[i]) by {
-        assert(sits(s, cols, by, asks, names, seen_at(seen, old.rows, i), old.rows[i], f.rows[i]));
+        assert(sits(
+            s,
+            cols,
+            by,
+            asks,
+            names,
+            seen_at(s, cols, by, seen, old.rows, i),
+            old.rows[i],
+            f.rows[i],
+        ));
         let said = choose|said: Seq<Value>| #[trigger]
-            is_given_beside(s, cols, by, asks, seen_at(seen, old.rows, i), old.rows[i], said)
-                && f.rows[i] == said_row(old.rows[i], names, said);
+            is_given_beside(
+                s,
+                cols,
+                by,
+                asks,
+                seen_at(s, cols, by, seen, old.rows, i),
+                old.rows[i],
+                said,
+            ) && f.rows[i] == said_row(old.rows[i], names, said);
         assert(is_row(g, whole, old.cols, old.rows[i]));
         assert(r.rows[i] == made_back(names, asks, set, f.rows[i]));
         lemma_back_row(
@@ -1106,7 +1168,7 @@ proof fn lemma_back_given(
             by,
             asks,
             names,
-            seen_at(seen, old.rows, i),
+            seen_at(s, cols, by, seen, old.rows, i),
             old.rows[i],
             said,
             set,

@@ -50,13 +50,13 @@ pub open spec fn as_a_field(v: Value) -> bool {
         }
 }
 
-/// Whether every answer of Splunk's own, to a box that says nothing of its answer, is
-/// one that Splunk can give.
+/// Whether every value that Splunk answers, to a box that says nothing of its answer, is
+/// one that Splunk can give. Such a box's arguments alone decide its answer: one that stands for a
+/// stage says nothing of what it reads, and answers rows (`boxed::boxes_answer`).
 pub open spec fn answers_as_splunk(e: Env) -> bool {
     forall|a: Ask|
-        a.call.holds is None && #[trigger] (e.boxes)(a) is Gives ==> as_a_field(
-            (e.boxes)(a)->Gives_0,
-        )
+        a.call.holds is None && a.call.reads is Args && #[trigger] (e.boxes)(a) is Gives
+            ==> as_a_field((e.boxes)(a)->Gives_0)
 }
 
 /// Whether each element a list function looks at is one value, no time.

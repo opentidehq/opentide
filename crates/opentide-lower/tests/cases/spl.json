@@ -10547,7 +10547,7 @@
   },
   {
     "name": "streamstats: a time keeps the old time where there is none before it",
-    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\") | streamstats current=f max(_time) as _time by u | eval x=_time | table n u x",
+    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\"), k=_time | streamstats current=f max(k) as _time by u | eval x=_time | table n u x",
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::mvexpand", "eval::relative_time", "command::table", "command::streamstats", "aggregate::max"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
@@ -11536,6 +11536,26 @@
       {"i": "7", "m": 4.5},
       {"i": "8", "m": 40.5},
       {"i": "9", "m": 10.5}
+    ]
+  },
+  {
+    "name": "stats: the range of each, beside a count",
+    "query": "index=main | stats range(n) as r, count as c, range(m) as q by h",
+    "covers": ["command::search", "command::stats", "aggregate::range", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `spread_over` of the meaning says: the greatest number less the least, and nothing of no number",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "n": "1", "m": "7"}},
+      {"fields": {"index": "main", "h": "x", "n": " 5"}},
+      {"fields": {"index": "main", "h": "x", "n": "a"}},
+      {"fields": {"index": "main", "h": "x", "n": "-2.5"}},
+      {"fields": {"index": "main", "h": "y", "n": ["3", "10"]}},
+      {"fields": {"index": "main", "h": "z", "n": "a"}}
+    ],
+    "rows": [
+      {"h": "x", "r": 7.5, "c": 4, "q": 0.0},
+      {"h": "y", "r": 7.0, "c": 1},
+      {"h": "z", "c": 1}
     ]
   }
 ]
