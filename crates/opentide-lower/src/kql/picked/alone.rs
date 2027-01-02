@@ -371,6 +371,7 @@ proof fn lemma_alone_gives(
     let u = after_stage(q, t, s);
     let Alone { row0, row1, made, .. } = walked;
     lemma_ends_said(keys, aggs);
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, row0, q, t));
     let row = choose|row: Record|
         fits_row(q, t, row) && #[trigger] covers_keys(
@@ -386,12 +387,22 @@ proof fn lemma_alone_gives(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k, row0, after, row1, e, made, q, t, row, w, here);
+    let v = crate::kql::frame::lemma_run_with(q, w, after.s.named());
+    lemma_keys_mean(k, row0, after, row1, e, made, q, t, row, v, here);
     assert(keyed_plainly(s));
     lemma_after_is(q, t, s);
     if had_room(k, after) {
         assert(known(to.columns@) == u.columns);
+        crate::kql::staged::lemma_at_work_on(k, after, from, q, t);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
+            crate::kql::staged::lemma_more_named(
+                from.plan.formal(),
+                k.s.named(),
+                after.s.named(),
+                q,
+                t,
+            );
             lemma_alone_plan(k, from, after, s, walked, to, q, t);
         }
     }

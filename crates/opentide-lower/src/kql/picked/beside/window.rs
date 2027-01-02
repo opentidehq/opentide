@@ -34,7 +34,7 @@ use super::super::super::meaning::tables::grouped::{aggregates_of, keys_of, rows
 use super::super::super::meaning::tables::on_row;
 use super::super::super::meaning::{Asked, Tabled};
 use super::super::super::staged::{
-    all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, reads_table, runs, sees,
+    all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, reads_table, runs, sees, stood,
 };
 use super::super::super::tabular::picked::per_of;
 use super::super::super::tree::{Item, Stage};
@@ -919,7 +919,7 @@ pub(super) proof fn lemma_beside_window(
         ),
         says_plan(node, p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
     ensures
         match table(w, p, at) {
             Err(stop) => (t.may)(Err(stop)),

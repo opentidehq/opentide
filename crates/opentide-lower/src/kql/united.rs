@@ -11,7 +11,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use super::staged::{is_typed, looks_typed, typed_as, typed_split};
+use super::staged::{is_typed, looks_typed, stood, typed_as, typed_split};
 use std::collections::BTreeSet;
 
 use opentide_semantics::canonical::{get, member};
@@ -1768,7 +1768,7 @@ proof fn lemma_together(
     if of.len() == 1 {
         assert(gives(of[0].plan.formal(), named, q, all[0]));
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
             q,
             u,
             w,
@@ -1805,7 +1805,7 @@ proof fn lemma_together(
                 known(r.columns@),
             );
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
             q,
             u,
             w,
@@ -2600,7 +2600,7 @@ proof fn lemma_typed_together(
         puts_texts(names, below, known, j) && is_legs(below, of, parts);
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,

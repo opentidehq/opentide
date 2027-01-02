@@ -199,6 +199,7 @@ proof fn lemma_scalar_at(
 )
     requires
         gives(plan, named, q, t),
+        t.beside is None,
         runs(q, w, named),
         bare(here),
         any_order(t),
@@ -221,9 +222,6 @@ proof fn lemma_scalar_at(
             assert(over(Record::empty(), Seq::empty()) == Record::empty());
         }
         let sc = Scope { row: Seq::empty(), ..here.part(1).given(none) };
-        assert(sc.params =~= Map::empty()) by {
-            reveal_with_fuel(as_map, 2);
-        }
         assert(bare(sc));
         lemma_gives(plan, named, q, t, w, *p, sc);
         match table(w, *p, sc) {
@@ -264,6 +262,7 @@ pub(in crate::kql) proof fn lemma_scalar_of(
         runs(q, w, named),
         bare(at),
         any_order(t),
+        t.beside is None,
         t.columns.len() > 0,
         t.columns[0] == (name, ty),
         !loose(ty),
@@ -388,11 +387,14 @@ pub(in crate::kql) open spec fn reads_first(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && any_order(t) && !loose(ty) && t.stored == Map::<
-            Text,
-            Text,
-        >::empty() && doubled(t.columns[0].0) == t.columns[0].0 && (ty == Type::Str
-            ==> q.names.contains(t.columns[0].0)) ==> worth_any(w, x, at, scalar_of(t))
+        ) && t.columns == known(table.columns@) && any_order(t) && t.beside is None && !loose(ty)
+            && t.stored == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
+            && (ty == Type::Str ==> q.names.contains(t.columns[0].0)) ==> worth_any(
+            w,
+            x,
+            at,
+            scalar_of(t),
+        )
 }
 
 /// What was at hand is so still where no table of a `let` is kept, and more plans may have
@@ -552,11 +554,14 @@ pub(in crate::kql) proof fn lemma_reads_first(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && any_order(t) && !loose(ty) && t.stored == Map::<
-            Text,
-            Text,
-        >::empty() && doubled(t.columns[0].0) == t.columns[0].0 && (ty == Type::Str
-            ==> q.names.contains(t.columns[0].0)) implies worth_any(w, r, at, scalar_of(t)) by {
+        ) && t.columns == known(table.columns@) && any_order(t) && t.beside is None && !loose(ty)
+            && t.stored == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
+            && (ty == Type::Str ==> q.names.contains(t.columns[0].0)) implies worth_any(
+        w,
+        r,
+        at,
+        scalar_of(t),
+    ) by {
         let name_of_plan = after.s.named().last().0;
         lemma_named_plan(p, table.plan.formal(), name_of_plan, before.s.named(), q, t);
         assert(after.s.named().last() == (name_of_plan, table.plan.formal()));
@@ -775,6 +780,7 @@ proof fn lemma_body_tabled(there: Asked, t: Tabular)
     ensures
         piped(there, t) == tabled(there, t),
         piped(there, t).columns == shape(there, t).columns,
+        piped(there, t).beside is None,
 {
     let n = t.stages@.len();
     lemma_staged(there, t, n);
@@ -846,6 +852,7 @@ proof fn lemma_first_read(
         plans_said(after.s.named(), w),
         u.columns == known(table.columns@),
         any_order(u),
+        u.beside is None,
         u.columns.len() > 0,
         !loose(u.columns[0].1),
         u.stored == Map::<Text, Text>::empty(),
@@ -887,8 +894,8 @@ proof fn lemma_toscalar_read(
     let u = piped(there, t);
     assert(sees(there, w));
     assert(bare(at));
-    lemma_first_read(mid, after, table, x, ty, there, u, w, at);
     lemma_body_tabled(there, t);
+    lemma_first_read(mid, after, table, x, ty, there, u, w, at);
     lemma_scalar_says(q, of, t);
     lemma_value_means(q, w, at, of, x, ty, scalar_of(u));
 }

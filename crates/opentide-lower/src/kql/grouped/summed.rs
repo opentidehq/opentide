@@ -213,6 +213,7 @@ pub(in crate::kql) open spec fn after_sums(q: Asked, t: Tabled, g: Summing) -> T
         given: t.given,
         untold: t.untold,
         sorted: false,
+        beside: t.beside,
     }
 }
 
@@ -377,6 +378,7 @@ pub(in crate::kql) proof fn lemma_sums_of_stage(q: Asked, t: Tabled, s: Stage)
             &&& v.open == u.open
             &&& v.stored == u.stored
             &&& v.given == u.given
+            &&& u.beside == t.beside && v.beside == t.beside
             &&& forall|f: Fate<Seq<Record>>| #[trigger] (u.may)(f) ==> (v.may)(f)
         }),
 {

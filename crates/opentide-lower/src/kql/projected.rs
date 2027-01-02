@@ -37,7 +37,7 @@ use super::meaning::{self, Asked, Tabled, found, loose, type_of};
 use super::scalar::Row;
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
-    lemma_asked_at, reads_table, runs, sees, stands, walks_stage,
+    lemma_asked_at, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Expr, Gives, Item, Says, Stage, Stands};
 use super::types::{Table, Type};
@@ -1775,7 +1775,7 @@ proof fn lemma_project(
     let items = items_of(s);
     let shape = on_row(q, t, Seq::empty());
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,

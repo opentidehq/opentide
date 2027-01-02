@@ -24,7 +24,7 @@ use super::super::picked::{pick_of, picks_rows};
 use super::super::scalar::Row;
 use super::super::sourced::lemma_at_hand;
 use super::super::staged::{
-    after_stage, at_work, carries, covers_stage, fits_row, reads_table, sees, stands, walks_stage,
+    after_stage, at_work, carries, covers_stage, fits_row, may_name, reads_table, sees, stands, walks_stage,
 };
 use super::super::stands::stand_name;
 use super::super::tree::{Does, Expr, Gives, Item, Says, Stage};
@@ -375,7 +375,8 @@ proof fn lemma_carries_around(
     hide(is_rounding);
     let (u, v) = (after_rounds(q, t, g), after_stage(q, t, s));
     lemma_rounds_of_stage(q, t, s, g, parts);
-    if after.s.large().len() == k.s.large().len() && had_room(k, after) && stands(k, from, q, t) {
+    if after.s.large().len() == k.s.large().len() && had_room(k, after) && stands(k, from, q, t)
+        && may_name(k, after, t) {
         lemma_gives_wider(to.plan.formal(), after.s.named(), q, u, v);
     }
 }

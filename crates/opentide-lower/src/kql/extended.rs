@@ -32,7 +32,7 @@ use super::scalar::Row;
 use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
-    lemma_asked_at, reads_table, runs, sees, stands, walks_stage,
+    lemma_asked_at, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage, Stands};
 use super::types::{Table, Type};
@@ -915,7 +915,7 @@ pub(in crate::kql) proof fn lemma_extend_beside(
             ),
         runs(q, w, after.s.named()),
         super::frame::extends(k.s.named(), after.s.named()),
-        bare(at),
+        stood(t, at),
     ensures
         gives_so(q, after_stage(q, t, s), w, without_drop(p), at),
         table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
@@ -1006,7 +1006,7 @@ proof fn lemma_extend(
     let more = after_stage(q, t, s);
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,
@@ -1048,7 +1048,7 @@ pub(in crate::kql) open spec fn sets_beside(
             q,
             w,
             after.s.named(),
-        ) && bare(at) ==> {
+        ) && stood(t, at) ==> {
             &&& #[trigger] gives_so(q, after_stage(q, t, s), w, without_drop(p), at)
             &&& table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
                 0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)
@@ -1123,6 +1123,7 @@ pub(in crate::kql) proof fn lemma_beside(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         sets_so(set, of, made),
         row1 == row0 && from.copies.keeps_none() ==> is_wider(from, to, set, columns),
     ensures
@@ -1141,7 +1142,7 @@ pub(in crate::kql) proof fn lemma_beside(
                 q,
                 w2,
                 after.s.named(),
-            ) && bare(at) implies {
+            ) && stood(t, at) implies {
             &&& #[trigger] gives_so(q, after_stage(q, t, s2), w2, without_drop(p), at)
             &&& table(w2, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
                 0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)

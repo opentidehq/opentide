@@ -43,7 +43,7 @@ use super::projected::{lemma_apart, lemma_filled};
 use super::sorted::{lemma_blends_itself, lemma_stop_orders};
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, runs, sees, stands, walks_stage,
+    gives_so, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
@@ -853,6 +853,7 @@ spec fn allows(q: Asked, t: Tabled, star: bool, of: Seq<Item>, u: Tabled) -> boo
     &&& !u.open
     &&& u.stored == t.stored
     &&& u.given == t.given
+    &&& u.beside == t.beside
     &&& forall|stop: Stop| #[trigger] (t.may)(Err(stop)) ==> (u.may)(Err(stop))
     &&& forall|rows: Tuples, which: Seq<int>, out: Tuples| #[trigger]
         is_one_of_each(rows, names_of(columns), held(columns), which, out) && (t.may)(
@@ -1218,6 +1219,7 @@ proof fn lemma_distinct_plan(
     ensures
         gives(to.plan.formal(), named, q, u),
 {
+    reveal(allows);
     reveal(gives);
     let (j, r) = (from.plan.formal(), to.plan.formal());
     let columns = listed(t.columns, star, of);
@@ -1233,7 +1235,7 @@ proof fn lemma_distinct_plan(
             ],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,

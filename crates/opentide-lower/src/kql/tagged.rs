@@ -257,6 +257,7 @@ pub(in crate::kql) proof fn lemma_leg_plain(
 )
     requires
         gives(j, named, q, t),
+        t.beside is None,
     ensures
         gives_leg(j, named, q, t, None),
 {
@@ -316,6 +317,7 @@ pub(in crate::kql) proof fn lemma_leg_tagged(
     requires
         gives(of, named, q, t),
         sets_text(j, of, name, called),
+        t.beside is None,
     ensures
         gives_leg(j, named, q, t, Some((name, called))),
 {

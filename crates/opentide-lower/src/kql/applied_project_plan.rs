@@ -39,7 +39,7 @@ use super::sourced::lemma_knows_on;
 use super::spread::covers_expand;
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, lemma_eased_at, moves_on, runs, sees, stands, walks_stage, works,
+    gives, gives_so, lemma_beside_on, lemma_eased_at, may_name, moves_on, runs, sees, stands, stood, walks_stage, works,
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
@@ -316,12 +316,15 @@ proof fn lemma_dropped_stands(
         if let Does::Project(of) = stages@.last().is {
             let items = of@;
             let went = dropped(t, x, adds, items);
+            lemma_beside_on(q, expanded(q, t, s), adds, adds.len());
+            assert(applied(q, t, s).beside == t.beside && expanded(q, t, s).beside == t.beside);
             assert(beside_of(q, t, s, adds, e) == after_stage(q, c, e)) by {
                 lemma_same_start(q, expanded(q, t, s), adds.push(e), adds, adds.len());
                 assert(adds.push(e)[adds.len() as int] == e);
             }
             assert forall|w1: World, p: means_as::Plan, at: Scope|
-                says_plan(to.plan.formal(), p) && runs(q, w1, k2.s.named()) && bare(
+                says_plan(to.plan.formal(), p) && runs(q, w1, k2.s.named()) && stood(
+                    applied(q, t, s),
                     at,
                 ) implies #[trigger] gives_so(q, applied(q, t, s), w1, p, at) by {
                 let from = mid.plan.formal();
@@ -611,7 +614,7 @@ pub(in crate::kql) proof fn lemma_projected_step(
                         assert(stays_of(names_gone(gone)) =~= stays_of(went));
                     }
                 }
-                if had_room(before, after) && stands(before, mid, q, c) {
+                if had_room(before, after) && stands(before, mid, q, c) && may_name(before, after, c) {
                     assert(beside_asked(before, mid, q, w, c, e));
                     let set = choose|set: Seq<(String, Term)>| #[trigger]
                         sets_beside(after, mid, wide, set, q, c, items);
@@ -900,7 +903,12 @@ pub(in crate::kql) proof fn lemma_projected_at(
                 lemma_knows_on(done, after, q);
             }
         }
-        if had_room(k, after) && stands(k, from, q, t) {
+        if had_room(k, after) && stands(k, from, q, t) && may_name(k, after, t) {
+            if t.beside is Some {
+                assert(mid.s.named() =~= k.s.named());
+                assert(done.s.named() =~= clean.s.named());
+            }
+            lemma_beside_on(q, expanded(q, t, s), adds_of(s.is->Apply_1@), adds_of(s.is->Apply_1@).len());
             assert(had_room(k, mid));
             assert(stands(mid, between, q, c));
             assert(stands(clean, between, q, c));

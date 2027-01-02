@@ -40,7 +40,7 @@ use super::sourced::{
 };
 use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, lemma_more_named, moves_on, runs, sees, stands, walks_stage, works,
+    gives, gives_so, lemma_more_named, moves_on, runs, sees, stands, stood, walks_stage, works,
 };
 use super::tree::{Does, Expr, Join, Says, Source, Stage};
 use super::types::{Table, Type};
@@ -180,6 +180,7 @@ pub(in crate::kql) open spec fn matched(
         given: u.given,
         untold: t.untold || u.untold,
         sorted: false,
+        beside: t.beside,
     }
 }
 
@@ -198,7 +199,7 @@ pub(in crate::kql) open spec fn walks_join(
 ) -> bool {
     forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(before, from, q, t), sees(q, w)]
-        at_work(before, from, q, t) && sees(q, w) && covers_join(q, t, of) ==> carries(
+        at_work(before, from, q, t) && sees(q, w) && t.beside is None && covers_join(q, t, of) ==> carries(
             before,
             from,
             after,
@@ -855,6 +856,8 @@ proof fn lemma_matched(
     requires
         keeps_one(kind),
         covers_sides(q, t, u, Some(pairs)),
+        t.beside is None,
+        u.beside is None,
         keys_say(keys, pairs, keeps_right(kind)),
         gives(left, named, q, t),
         gives(right, named, q, u),
@@ -874,7 +877,7 @@ proof fn lemma_matched(
         (left, right)
     };
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(v, at) implies #[trigger] gives_so(
         q,
         v,
         w,
@@ -992,7 +995,7 @@ pub(in crate::kql) proof fn lemma_join_past(
 {
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
-        at_work(k, from, q, t) && sees(q, w) && covers_join(q, t, of) implies carries(
+        at_work(k, from, q, t) && sees(q, w) && t.beside is None && covers_join(q, t, of) implies carries(
         k,
         from,
         now,
@@ -1002,6 +1005,7 @@ pub(in crate::kql) proof fn lemma_join_past(
         matched_as(q, t, of),
     ) by {
         lemma_right_walked(k, from, clean, done, right, now, of.right->0, q, w, t);
+        super::sourced::lemma_source_beside(q, of.right->0);
     }
 }
 
@@ -1039,7 +1043,7 @@ pub(in crate::kql) proof fn lemma_join_open(
 {
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
-        at_work(k, from, q, t) && sees(q, w) && covers_join(q, t, of) implies carries(
+        at_work(k, from, q, t) && sees(q, w) && t.beside is None && covers_join(q, t, of) implies carries(
         k,
         from,
         after,
@@ -1049,6 +1053,7 @@ pub(in crate::kql) proof fn lemma_join_open(
         matched_as(q, t, of),
     ) by {
         lemma_right_walked(k, from, clean, done, right, now, of.right->0, q, w, t);
+        super::sourced::lemma_source_beside(q, of.right->0);
         assert(now.s.large().len() > k.s.large().len()) by {
             if now.s.large().len() == k.s.large().len() {
                 assert(at_work(now, right, q, source(q, of.right->0)));
@@ -1105,7 +1110,7 @@ pub(in crate::kql) proof fn lemma_joined(
 {
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
-        at_work(k, from, q, t) && sees(q, w) && covers_join(q, t, of) implies carries(
+        at_work(k, from, q, t) && sees(q, w) && t.beside is None && covers_join(q, t, of) implies carries(
         k,
         from,
         now,
@@ -1117,6 +1122,7 @@ pub(in crate::kql) proof fn lemma_joined(
         let u = source(q, of.right->0);
         let pairs = pairs_of(of.on->0@)->0;
         lemma_right_walked(k, from, clean, done, right, now, of.right->0, q, w, t);
+        super::sourced::lemma_source_beside(q, of.right->0);
         if now.s.large().len() == k.s.large().len() && now.work < super::MOST_WORK {
             assert(keeps_by(from, right, r, kind, keys));
             assert(at_work(now, r, q, matched(q, t, u, pairs, kind)));
@@ -1203,7 +1209,7 @@ pub(in crate::kql) proof fn lemma_both_joined(
 {
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
-        at_work(k, from, q, t) && sees(q, w) && covers_join(q, t, of) implies carries(
+        at_work(k, from, q, t) && sees(q, w) && t.beside is None && covers_join(q, t, of) implies carries(
         k,
         from,
         after,
@@ -1215,6 +1221,7 @@ pub(in crate::kql) proof fn lemma_both_joined(
         let u = source(q, of.right->0);
         let pairs = pairs_of(of.on->0@)->0;
         lemma_right_walked(k, from, clean, done, right, now, of.right->0, q, w, t);
+        super::sourced::lemma_source_beside(q, of.right->0);
         if now.s.large().len() == k.s.large().len() && after.work < super::MOST_WORK {
             lemma_knows_on(now, after, q);
             assert(is_both(now, from, right, r, of.looks_up, kind, keys, pairs));

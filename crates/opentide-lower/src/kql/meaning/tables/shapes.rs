@@ -45,7 +45,16 @@ pub(in crate::kql) open spec fn shape_of(
     open: bool,
     stored: Map<Text, Text>,
 ) -> Tabled {
-    Tabled { columns, open, stored, may: refused(), given: q.given, untold: false, sorted: false }
+    Tabled {
+        columns,
+        open,
+        stored,
+        may: refused(),
+        given: q.given,
+        untold: false,
+        sorted: false,
+        beside: None,
+    }
 }
 
 // ------------------------------------------------------------------ the pipeline
@@ -669,6 +678,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                         given: right.given,
                         untold: before.untold || right.untold,
                         sorted: false,
+                        beside: before.beside,
                     }
                 },
                 None => refused_table(before),

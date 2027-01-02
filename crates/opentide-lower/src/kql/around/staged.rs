@@ -1019,6 +1019,7 @@ pub(in crate::kql) proof fn lemma_rounds_of_stage(
             &&& v.open == u.open
             &&& v.stored == u.stored
             &&& v.given == u.given
+            &&& u.beside == t.beside && v.beside == t.beside
             &&& forall|f: Fate<Seq<Record>>| #[trigger] (u.may)(f) ==> (v.may)(f)
         }),
 {

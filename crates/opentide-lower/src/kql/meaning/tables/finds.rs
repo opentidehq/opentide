@@ -585,6 +585,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 given: q.given,
                 untold: before.untold || leg.untold,
                 sorted: false,
+                beside: before.beside,
             }
         } else {
             Tabled {
@@ -595,6 +596,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 given: q.given,
                 untold: false,
                 sorted: false,
+                beside: None,
             }
         },
         _ => boxed_table(q, "search"@, Seq::empty()),
@@ -620,6 +622,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                     given: q.given,
                     untold: false,
                     sorted: false,
+                    beside: None,
                 };
                 let kept = match sr.asks {
                     Some(e) => then(events.may, where_rows(q, events, e)),
@@ -671,6 +674,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                         given: q.given,
                         untold: false,
                         sorted: false,
+                        beside: None,
                     }
                 },
                 None => found,
@@ -688,6 +692,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                         given: q.given,
                         untold: false,
                         sorted: false,
+                        beside: None,
                     }
                 } else {
                     Tabled {
@@ -700,6 +705,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                         given: q.given,
                         untold: false,
                         sorted: false,
+                        beside: None,
                     }
                 }
             } else {

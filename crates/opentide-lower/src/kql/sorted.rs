@@ -786,6 +786,7 @@ proof fn lemma_sort_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(has.may, step(q, may, s).may),
         step(q, may, s).given == has.given,
         step(q, may, s).untold == has.untold,
+        step(q, may, s).beside == has.beside,
 {
     let made = step(q, may, s).may;
     assert forall|f: Fate<Seq<Record>>| #[trigger] (has.may)(f) implies in_any_order(made)(f) by {
@@ -891,6 +892,7 @@ proof fn lemma_where_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).beside == step(q, may, s).beside,
 {
     lemma_blends_itself(refused());
     if let Does::Where(Some(e)) = s.is {
@@ -916,6 +918,7 @@ proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
     ensures
         step(q, t, s).given == t.given,
         step(q, t, s).untold == t.untold,
+        step(q, t, s).beside == t.beside,
         step(q, t, s).may == if refuses_items(t.columns, s) {
             refused()
         } else {
@@ -1215,6 +1218,7 @@ proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).beside == step(q, may, s).beside,
 {
     if let Does::Parse(p) = s.is {
         if let Some(e) = p.of {
@@ -1304,6 +1308,7 @@ proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).beside == step(q, may, s).beside,
 {
     if s.is is Where {
         lemma_where_along(q, has, may, s);
@@ -1323,6 +1328,7 @@ proof fn lemma_names_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).beside == step(q, may, s).beside,
 {
     match s.is {
         Does::Fewer(true, of) => {
@@ -1406,6 +1412,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         blends(after_stage(q, has, s).may, step(q, may, s).may),
         after_stage(q, has, s).given == step(q, may, s).given,
         after_stage(q, has, s).untold == step(q, may, s).untold,
+        after_stage(q, has, s).beside == step(q, may, s).beside,
 {
     match s.is {
         Does::Where(Some(_)) | Does::Extend(_) | Does::Project(_) => {

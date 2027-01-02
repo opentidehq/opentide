@@ -59,7 +59,7 @@ use super::sorted::{
 use super::staged::{
     after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
     covers_stages, extends, fits_row, gives, gives_so, in_window, is_in, lemma_gives,
-    lemma_more_named, lemma_placed_plan, moves_on, runs, sees, stands, walks_stages, works,
+    lemma_more_named, lemma_placed_plan, lemma_stage_beside, moves_on, runs, sees, stands, stood, walks_stages, works,
 };
 use super::tree::{
     Does, Join, Let, Name, Of, Primary, Query, Source, Stage, Stands, Tabular, Union,
@@ -1412,7 +1412,7 @@ proof fn lemma_events_give(
     let of = events_of(q.events, name);
     let want = of.map_values(|row: Record| as_kql_has(kept, row));
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -1722,13 +1722,14 @@ proof fn lemma_name_gives(
     requires
         gives(j, named, q, t),
         refers(r, name),
+        t.beside is None,
     ensures
         gives(r, named.push((name, j)), q, t),
 {
     reveal(gives);
     let more = named.push((name, j));
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, more) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, more) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -1813,7 +1814,7 @@ proof fn lemma_gives_alike(
 {
     reveal(gives);
     assert forall|w: World, plan: means_as::Plan, at: Scope|
-        says_plan(j, plan) && runs(p, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, plan) && runs(p, w, named) && stood(u, at) implies #[trigger] gives_so(
         p,
         u,
         w,
@@ -1895,6 +1896,7 @@ pub(in crate::kql) proof fn lemma_table_named(
         piped(q, of),
     ) by {
         let t = piped(q, of);
+        lemma_staged(q, of, of.stages@.len());
         assert(makes(k, before, was, q, t));
         if after.s.large().len() == k.s.large().len() {
             assert(works(before, was, q, t));
@@ -1918,6 +1920,7 @@ proof fn lemma_named_at_work(
 )
     requires
         at_work(before, was, q, t),
+        t.beside is None,
         gives(was.plan.formal(), before.s.named(), q, t),
         after.s.follows() == before.s.follows(),
         after.s.named() == before.s.named().push((name, was.plan.formal())),
@@ -2123,6 +2126,8 @@ pub(in crate::kql) proof fn lemma_pipeline(
         piped(q, of),
     ) by {
         let t = source(q, *of.source);
+        lemma_staged(q, of, 0);
+        assert(after_stages(q, t, of.stages@, 0) == t);
         assert(makes(k, mid, first, q, t));
         if mid.s.large().len() == k.s.large().len() {
             assert(super::staged::carries(
@@ -2152,6 +2157,7 @@ proof fn lemma_same_types(q: Asked, was: Tabled, before: Tabled, stage: Stage, n
 }
 
 /// What a stage makes has the columns of its shape.
+#[verifier::spinoff_prover]
 proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         was.columns == before.columns,
@@ -2167,6 +2173,8 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         }),
     decreases stage, 1nat,
 {
+    hide(after_stage);
+    hide(shape_step);
     match stage.is {
         Does::Union(u) => {
             lemma_leg_shapes(outside(q), u);
@@ -2604,7 +2612,7 @@ spec fn is_right(q: Asked, t: Tabled, of: Stage, sorted: bool) -> bool {
 
 /// The columns of a table, of the rows of another.
 spec fn of_shape(shape: Tabled, t: Tabled) -> Tabled {
-    Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..t }
+    Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, beside: None, ..t }
 }
 
 /// One stage more, a `sort` or one after it.
@@ -2618,6 +2626,7 @@ proof fn lemma_stage_sorted(
 )
     requires
         is_right(q, before, stage, sorted),
+        before.beside is None,
         before == (Tabled { may: before.may, ..allowed }),
         keeps_to(before.may, allowed.may),
         same_columns(was, allowed),
@@ -2632,6 +2641,7 @@ proof fn lemma_stage_sorted(
             &&& keeps_to(made.may, next.may)
             &&& !sorted && !(stage.is is Sort) ==> next == made
             &&& is.given == next.given
+            &&& made.beside is None
         }),
     decreases stage, 2nat, 0nat,
 {
@@ -2642,6 +2652,7 @@ proof fn lemma_stage_sorted(
     reveal(has_step);
     let made = after_stage(q, before, stage);
     lemma_same_shape(q, was, before, stage);
+    lemma_stage_beside(q, before, stage);
     lemma_along(q, before, allowed, stage);
 }
 
@@ -2656,6 +2667,7 @@ proof fn lemma_stage_plain(
 )
     requires
         is_right(q, before, stage, sorted),
+        before.beside is None,
         before == (Tabled { may: before.may, ..allowed }),
         keeps_to(before.may, allowed.may),
         same_columns(was, allowed),
@@ -2670,6 +2682,7 @@ proof fn lemma_stage_plain(
             &&& keeps_to(made.may, next.may)
             &&& !sorted && !(stage.is is Sort) ==> next == made
             &&& is.given == next.given
+            &&& made.beside is None
         }),
     decreases stage, 2nat, 0nat,
 {
@@ -2680,6 +2693,7 @@ proof fn lemma_stage_plain(
     reveal(has_step);
     let made = after_stage(q, before, stage);
     lemma_same_shape(q, was, before, stage);
+    lemma_stage_beside(q, before, stage);
     lemma_blends_itself(made.may);
 }
 
@@ -2705,6 +2719,7 @@ proof fn lemma_stage_more(
 )
     requires
         is_right(q, before, stage, sorted),
+        before.beside is None,
         before == (Tabled { may: before.may, ..allowed }),
         keeps_to(before.may, allowed.may),
         same_columns(was, allowed),
@@ -2718,6 +2733,7 @@ proof fn lemma_stage_more(
             &&& keeps_to(made.may, next.may)
             &&& !sorted && !(stage.is is Sort) ==> next == made
             &&& is.given == next.given
+            &&& made.beside is None
         }),
         stage.is is Search ==> !tags(q),
     decreases stage, 2nat, 1nat,
@@ -2729,6 +2745,36 @@ proof fn lemma_stage_more(
     }
     if stage.is is Search {
         lemma_search_untagged(q, before, stage, sorted);
+    }
+}
+
+/// A pipeline has no parameters beside its table.
+proof fn lemma_tabled_beside(q: Asked, of: Tabular)
+    ensures
+        tabled(q, of).beside is None,
+{
+    reveal_with_fuel(staged, 1);
+}
+
+/// What a pipeline begins with has no parameters beside it.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_source_beside(q: Asked, of: Source)
+    requires
+        covers_source(q, of),
+    ensures
+        source(q, of).beside is None,
+{
+    match of.is {
+        Primary::Named(name) => {
+            if let Stands::Let(one) = name.stands {
+                if let Of::Table(value) = one.of {
+                    lemma_tabled_beside(let_asks(q, one.at.start as int, value), value);
+                }
+            }
+        },
+        Primary::Of(inner) => lemma_tabled_beside(q, inner),
+        Primary::Once(inner) => lemma_tabled_beside(q, inner),
+        _ => {},
     }
 }
 
@@ -2746,6 +2792,7 @@ proof fn lemma_none_staged(q: Asked, of: Tabular)
     reveal(shape_at);
     reveal(has_at);
     lemma_source_shape(q, *of.source);
+    lemma_source_beside(q, *of.source);
     lemma_blends_itself(source(q, *of.source).may);
 }
 
@@ -2819,6 +2866,7 @@ proof fn lemma_is_right(q: Asked, of: Tabular, m: nat)
 spec fn is_staged(q: Asked, of: Tabular, n: nat) -> bool {
     let (has, may) = (has_at(q, of, n), may_at(q, of, n));
     &&& has == (Tabled { may: has.may, ..may })
+    &&& has.beside is None
     &&& keeps_to(has.may, may.may)
     &&& !sorts_first(of.stages@, n) ==> may == has
     &&& same_columns(shape_at(q, of, n), may)

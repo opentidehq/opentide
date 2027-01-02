@@ -28,6 +28,7 @@ use super::rows::no_constant;
 use super::scalars::{names_it, reads_texts, stands_for_texts, text_at, texts_listed};
 use super::staged::{
     all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_gives, lemma_named_plan, runs, sees,
+    stood,
 };
 use super::types::Table;
 use crate::cql::flow::folds_distinct::lemma_different_texts;
@@ -713,7 +714,7 @@ proof fn lemma_set_gives(
     let t2 = read_as_set(q, t, column_name);
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(t2, at) implies #[trigger] gives_so(
         q,
         t2,
         w,
@@ -784,6 +785,7 @@ proof fn lemma_set_term(
         bare(here),
         y matches means_as::Term::Scalar(p, c, params) && says_plan(plan, *p) && c == column_name
             && params.len() == 0,
+        t.beside is None,
     ensures
         texts_listed(q, t, column_name)(term(w, y, here)),
 {
@@ -798,9 +800,6 @@ proof fn lemma_set_term(
             assert(over(Record::empty(), Seq::empty()) == Record::empty());
         }
         let sc = Scope { row: Seq::empty(), ..here.part(1).given(none) };
-        assert(sc.params =~= Map::empty()) by {
-            reveal_with_fuel(as_map, 2);
-        }
         assert(bare(sc));
         lemma_gives(plan, named, q, t2, w, *p, sc);
         match table(w, *p, sc) {
@@ -867,7 +866,7 @@ pub(in crate::kql) proof fn lemma_reads_texts(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && t.stored == Map::<Text, Text>::empty()
+        ) && t.columns == known(table.columns@) && t.beside is None && t.stored == Map::<Text, Text>::empty()
             && doubled(t.columns[0].0) == t.columns[0].0 && q.names.contains(t.columns[0].0)
             && holds_texts(q, t) implies worth_any(
         w,

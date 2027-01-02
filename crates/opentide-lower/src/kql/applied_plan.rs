@@ -57,7 +57,7 @@ use super::spread::{
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
     covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees,
-    stands, walks_first, walks_stage_by, walks_stages, works,
+    lemma_beside_on, may_name, stands, stood, walks_first, walks_stage_by, walks_stages, works,
 };
 use super::tree::{Argument, Does, Expand, Expr, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
@@ -191,13 +191,10 @@ pub(in crate::kql) proof fn lemma_applied_first(
     let name = list_of(x.lists@[0].0)->0;
     let made = seq![(set[0].1, Type::Dyn)];
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        listed_table(q, t, x),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            listed_table(q, t, x),
+            at,
+        ) implies #[trigger] gives_so(q, listed_table(q, t, x), w, p, at) by {
         lemma_map_read(r, j, set, p);
         if let means::Plan::Map { input, set: sets, keep, drop } = p {
             assert(gives_so(q, t, w, *input, at.part(0)));
@@ -971,13 +968,14 @@ proof fn lemma_gives_wider(
         gives(j, named, q, v),
         u.columns == v.columns,
         u.stored == v.stored,
+        v.beside is None || u.beside == v.beside,
         forall|f: Fate<Seq<Record>>| #[trigger] (v.may)(f) ==> (u.may)(f),
     ensures
         gives(j, named, q, u),
 {
     reveal(gives);
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -1194,6 +1192,8 @@ proof fn lemma_carried_on(
         carries(k, from, k1, mid, q, t, u),
         works(k1, mid, q, u) ==> carries(k1, mid, after, to, q, u, v),
         after.s.large().len() >= k1.s.large().len(),
+        u.beside is None || u.beside == t.beside,
+        v.beside is None || v.beside == made.beside,
         made.columns == v.columns,
         made.stored == v.stored,
         v.stored == t.stored,
@@ -1210,7 +1210,10 @@ proof fn lemma_carried_on(
             assert(moves_on(k, k1) && moves_on(k1, after));
         }
         assert(works(after, to, q, made));
-        if had_room(k, after) && stands(k, from, q, t) {
+        if had_room(k, after) && stands(k, from, q, t) && may_name(k, after, t) {
+            if t.beside is Some {
+                assert(k1.s.named() =~= k.s.named());
+            }
             assert(had_room(k, k1));
             assert(stands(k1, mid, q, u));
             assert(stands(after, to, q, v));
@@ -1285,6 +1288,8 @@ pub(in crate::kql) proof fn lemma_applied_at(
     let u = expanded(q, t, s);
     let v = after_stages(q, u, stages, stages.len());
     lemma_stages_at(ordered, k1, mid, after, to, stages, q, w, u);
+    lemma_beside_on(q, u, stages, stages.len());
+    assert(applied(q, t, s).beside == t.beside);
     lemma_carried_on(k, from, k1, mid, after, to, q, t, u, v, applied(q, t, s));
 }
 

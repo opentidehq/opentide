@@ -26,7 +26,8 @@ use super::super::meaning::{self, Asked, Tabled, type_of, value};
 use super::super::scalar::Row;
 use super::super::sorted::lemma_blends_itself;
 use super::super::staged::{
-    after_stage, all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_fits, reads_table, sees,
+    after_stage, all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_fits, reads_table,
+    sees, stood,
 };
 use super::super::tree::{Expr, Item};
 use super::super::types::Type;
@@ -1382,7 +1383,7 @@ pub(super) proof fn lemma_groups_here(
         are_aggs(aggs, sum_names(sg).skip(made.len() as int), asked_of(sg), calls),
         crate::kql::frame::plans_said(after.s.named(), w),
         sees(q, w),
-        bare(at),
+        stood(t, at),
         is_told(p, sum_names(sg), made, aggs),
         p matches means_as::Plan::Group { input, .. } && gives_so(q, t, w, *input, at.part(0)),
     ensures

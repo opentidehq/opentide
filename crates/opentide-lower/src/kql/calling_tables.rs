@@ -27,7 +27,7 @@ use super::sourced::{
     lemma_knows_at_hand, lemma_knows_on, lemma_remembers_alike, makes, piped, remembers,
     same_columns, walks_source, walks_tabular,
 };
-use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, typed_split};
+use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, stood, typed_split};
 use super::tree::{
     Argument, Body, Call, Expr, Function, Name, Of, Primary, Says, Source, Stands, Tabular,
 };
@@ -672,7 +672,8 @@ proof fn lemma_gives_given(
         plan: opentide_semantics::module::Plan,
         at: opentide_semantics::env::Scope,
     |
-        crate::made::says_plan(j, plan) && super::staged::runs(p, w, named) && super::staged::bare(
+        crate::made::says_plan(j, plan) && super::staged::runs(p, w, named) && stood(
+            u,
             at,
         ) implies #[trigger] super::staged::gives_so(p, u, w, plan, at) by {
         assert(super::staged::runs(q, w, named));

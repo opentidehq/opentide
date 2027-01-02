@@ -47,7 +47,7 @@ use super::scalar::Row;
 use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, all_fit, at_work, bare, carries, covers_stage, fits_row, gives, gives_so,
-    reads_table, runs, sees, stands, walks_stage,
+    may_name, reads_table, runs, sees, stands, stood, walks_stage,
 };
 use super::tabular::asks::Which;
 use super::tree::{Argument, Call, Does, Expr, Gives, Item, Name, Says, Stage};
@@ -1172,7 +1172,7 @@ proof fn lemma_groups_plan(
     let u = after_sums(q, t, sg);
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -1241,7 +1241,7 @@ proof fn lemma_groups_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(after_stage(q, t, s), at),
         super::frame::extends(k.s.named(), after.s.named()),
     ensures
         gives_so(q, after_sums(q, t, sg), w, p, at),
@@ -1633,6 +1633,7 @@ pub(in crate::kql) proof fn lemma_gives_wider(
     requires
         u.columns == v.columns,
         u.stored == v.stored,
+        u.beside == v.beside,
         forall|f: Fate<Seq<Record>>| #[trigger] (u.may)(f) ==> (v.may)(f),
         gives(j, named, q, u),
     ensures
@@ -1640,7 +1641,7 @@ pub(in crate::kql) proof fn lemma_gives_wider(
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(v, at) implies #[trigger] gives_so(
         q,
         v,
         w,
@@ -1686,7 +1687,8 @@ proof fn lemma_carries_stage(
     hide(covers_groups);
     let (u, v) = (after_sums(q, t, summing(s)), after_stage(q, t, s));
     lemma_sums_of_stage(q, t, s);
-    if after.s.large().len() == k.s.large().len() && had_room(k, after) && stands(k, from, q, t) {
+    if after.s.large().len() == k.s.large().len() && had_room(k, after) && stands(k, from, q, t)
+        && may_name(k, after, t) {
         lemma_gives_wider(to.plan.formal(), after.s.named(), q, u, v);
     }
 }
