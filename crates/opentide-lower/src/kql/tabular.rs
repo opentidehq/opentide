@@ -30,7 +30,7 @@ use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
 use super::picked::{greatest_of, picked_by, shown_of};
 #[cfg(verus_keep_ghost)]
-use super::placed::{lemma_resolved, lemma_spread_names, lemma_spread_placed};
+use super::placed::{lemma_kept_placed, lemma_resolved, lemma_spread_names, lemma_spread_placed};
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
@@ -70,6 +70,7 @@ mod expand;
 pub(super) mod grouped;
 mod held;
 mod join;
+mod kept;
 mod keyed;
 mod lists;
 mod narrowed;
@@ -80,6 +81,7 @@ pub(in crate::kql) mod picked;
 mod picks_alone;
 mod picks_beside;
 mod printed;
+mod projected;
 mod renamed;
 mod sources;
 mod summarize;
@@ -551,6 +553,29 @@ impl Kql<'_> {
                     return r;
                 }
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
+                    // Lists with a type are kept beside their elements.
+                    if let Some(pairs) = kept::lists_to_keep(&table, expand) {
+                        let then = lists::casts_of(self.s.followed(), expand, &pairs);
+                        proof_decl! {
+                            let ghost columns = spread_columns(known(table.columns@), *expand, expand.lists@.len());
+                        }
+                        proof! {
+                            lemma_spread_names(known(table.columns@), *expand, pairs@);
+                            vstd::std_specs::vec::axiom_spec_len(&table.columns);
+                            vstd::std_specs::vec::axiom_spec_len(&pairs);
+                        }
+                        let number = {
+                            proof_with! { Ghost(columns) }
+                            lists::number_name(&table.columns, &pairs, expand.index.as_ref())
+                        };
+                        let r = kept::spread_kept(table, expand, pairs, then, number.as_ref());
+                        proof! {
+                            lemma_resolved(columns, *expand, number);
+                            lemma_kept_placed(*self, was, r, *expand, *of, number);
+                            lemma_walked(ordered, *old(self), was, *self, r, *of);
+                        }
+                        return r;
+                    }
                     if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
                         proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }

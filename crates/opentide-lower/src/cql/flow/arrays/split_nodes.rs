@@ -239,8 +239,9 @@ pub(in crate::cql) proof fn lemma_pieces_flow(
         // What else is known of a row is of the query's columns alone.
         forall|g: Ground, row: Record, new: Record|
             #![trigger (s.also)(g, row), (s.also)(g, new)]
-            (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c))
-                ==> (s.also)(g, new),
+            (s.also)(g, row) && (forall|c: Text|
+                #![trigger own(c)]
+                !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (s.also)(g, new),
     ensures
         flows(j, names, with_pieces(s, array), behind(shuffled(may), each_by(as_it_was()))),
 {
@@ -326,7 +327,8 @@ pub(in crate::cql) proof fn lemma_pieces_flow(
             }
             assert((s.also)(g, new)) by {
                 assert((s.also)(g, row));
-                assert forall|c: Text| !own(c) implies value_at(new, c) == value_at(row, c) by {
+                assert forall|c: Text| #![trigger own(c)] !own(c) implies value_at(new, c)
+                    == value_at(row, c) by {
                     assert(c != pieces());
                 }
             }
@@ -494,8 +496,9 @@ proof fn lemma_starts(head: Text, c: Text)
                     assert(c.skip(1).take(rest.len() as int) =~= rest);
                 }
                 if c[0] == head[0] && c.skip(1).take(rest.len() as int) == rest {
-                    assert forall|i: int| 0 <= i < head.len() implies c.take(head.len() as int)[i]
-                        == head[i] by {
+                    assert forall|i: int| #![trigger head[i]] 0 <= i < head.len() implies c.take(
+                        head.len() as int,
+                    )[i] == head[i] by {
                         if i > 0 {
                             assert(c.skip(1).take(rest.len() as int)[i - 1] == rest[i - 1]);
                         }

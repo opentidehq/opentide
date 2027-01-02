@@ -109,7 +109,7 @@ proof fn lemma_place_in(r: Record, name: Text)
 }
 
 /// Such rows are one to KQL.
-proof fn lemma_alike_padded(stored: Map<Text, Text>, a: Record, b: Record)
+pub(in crate::kql) proof fn lemma_alike_padded(stored: Map<Text, Text>, a: Record, b: Record)
     requires
         padded(a, b),
     ensures
@@ -159,7 +159,7 @@ spec fn all_agree(row: Record, rows: Seq<Record>, columns: Seq<(Text, Type)>) ->
 }
 
 /// A row with columns of another set on it.
-proof fn lemma_put(t: Tabled, sub: Tabled, into: Record, made: Record, n: nat)
+pub(in crate::kql) proof fn lemma_put(t: Tabled, sub: Tabled, into: Record, made: Record, n: nat)
     requires
         t.stored == Map::<Text, Text>::empty(),
         sub.stored == Map::<Text, Text>::empty(),
