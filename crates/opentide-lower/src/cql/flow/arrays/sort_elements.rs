@@ -2,11 +2,13 @@
 //! is its table before the aggregate: one row for each element, in the place that it has.
 //! [`lemma_sorted_list`] is what the aggregate reads of such a table: one item for each row,
 //! none after a later one. [`lemma_sorted_group`] is the one row of the `group` that holds
-//! that aggregate.
+//! that aggregate, and [`lemma_scalar_row`] what a scalar subquery of one row is worth.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_is_order};
+use crate::told::expanded::{
+    Opening, cell, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of, spread,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::folded::{every, group_at, group_own, lemma_one_row, row_said};
 #[cfg(verus_keep_ghost)]
@@ -16,23 +18,23 @@ use crate::told::groups::ended::{
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
-use crate::told::expanded::{
-    Opening, cell, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of, spread,
-};
+use crate::told::{gives, lemma_is_order};
 #[cfg(verus_keep_ghost)]
 use crate::words::{DropKeep, Maps};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{Item, values_in_turn, when_empty};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::present;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Site, Stop, Table, Tuple, is_order, picked, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, table};
+use opentide_semantics::function::present;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, sets, table, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, one, value_at};
+use opentide_semantics::value::{Record, Text, Value, column, one, value_at};
 use vstd::prelude::*;
 
 verus! {
@@ -48,11 +50,11 @@ pub(in crate::cql) proof fn lemma_elements_table(
     items: Seq<Value>,
 )
     requires
-        p matches means::Plan::Expand { input, columns, index, missing, empty, maps }
-            && columns == seq![(each, each)] && index is None && taken(w.env, missing) is Drop
-            && taken(w.env, empty) is Drop && table(w, *input, at.part(0)) == Ok::<Table, Stop>(
-            seq![t],
-        ),
+        p matches means::Plan::Expand { input, columns, index, missing, empty, maps } && columns
+            == seq![(each, each)] && index is None && taken(w.env, missing) is Drop && taken(
+            w.env,
+            empty,
+        ) is Drop && table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![t]),
         cell(t, each) == Value::List(items),
     ensures
         table(w, p, at) matches Ok(rows) && rows.len() == items.len() && forall|i: int|
@@ -179,6 +181,7 @@ pub(in crate::cql) open spec fn listed_said(a: means::Aggregate, values: Seq<Val
 /// A `group` without keys whose one aggregate lists a value of each row in an order, and
 /// which gives its row also where it reads none: one row, whose column lists the values of
 /// a sequence that has one item for each row read, none after a later one.
+#[verifier::spinoff_prover]
 pub(in crate::cql) proof fn lemma_sorted_group(
     w: World,
     p: means::Plan,
@@ -202,7 +205,8 @@ pub(in crate::cql) proof fn lemma_sorted_group(
                 #![trigger gives(w, x, there, value(there.row))]
                 good(there.row) ==> gives(w, x, there, value(there.row))
             &&& aggs[0].order matches Some(means::Choice::Set(order)) && forall|here: Scope|
-                #[trigger] orders_by(w, order, here, by, good)
+             #[trigger]
+                orders_by(w, order, here, by, good)
         },
         forall|k: int| 0 <= k < rows.len() ==> good(#[trigger] rows[k].row),
     ensures
@@ -226,6 +230,8 @@ pub(in crate::cql) proof fn lemma_sorted_group(
                 ],
             ))),
 {
+    hide(are_sorted);
+    hide(orders_by);
     if let means::Plan::Group { aggs, .. } = p {
         let a = aggs[0];
         let keys = a.order->Some_0->Set_0;
@@ -262,7 +268,8 @@ pub(in crate::cql) proof fn lemma_sorted_group(
                 out.map_values(|i: Item| i.value),
             ));
         }
-        assert forall|k: int| 0 <= k < aggs.len() implies #[trigger] opentide_semantics::aggregate::aggregate(
+        assert forall|k: int|
+            0 <= k < aggs.len() implies #[trigger] opentide_semantics::aggregate::aggregate(
             w.env,
             opentide_semantics::meaning::agg(w, aggs[k]),
             rows,
@@ -274,6 +281,40 @@ pub(in crate::cql) proof fn lemma_sorted_group(
         }
         lemma_one_row(w, p, at, rows, seq![said]);
     }
+}
+
+/// A scalar subquery whose plan gives one row is worth the column of that row.
+pub(in crate::cql) proof fn lemma_scalar_row(
+    w: World,
+    x: means::Term,
+    at: Scope,
+    given: Record,
+    got: Table,
+)
+    requires
+        x matches means::Term::Scalar(p, c, params) && {
+            &&& keys::set(Seq::empty(), sets(w, params), at.part(0)) == Ok::<Record, Stop>(given)
+            &&& table(w, *p, Scope { row: Seq::empty(), ..at.part(1).given(given) }) == Ok::<
+                Table,
+                Stop,
+            >(got)
+        },
+        got.len() == 1,
+    ensures
+        x matches means::Term::Scalar(p, c, params) && term(w, x, at) == Ok::<Value, Stop>(
+            one(column(Value::Map(got[0].row), c)),
+        ),
+{
+    reveal(term);
+    reveal(table);
+    reveal(sets);
+    let site = at.site.at(opentide_semantics::env::Crumb::Part(2));
+    let order = picked(w.env, site, 1);
+    assert(is_order(order, 1)) by {
+        assert(is_order(Seq::new(1, |i: int| i), 1));
+    }
+    assert(order[0] == 0);
+    assert(opentide_semantics::env::shuffled(w.env, site, got)[0] == got[0]);
 }
 
 } // verus!
