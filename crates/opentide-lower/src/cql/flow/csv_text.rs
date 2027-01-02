@@ -198,7 +198,11 @@ pub proof fn lemma_csv_bare(s: Text, delimiter: char, trim: bool, quoted: bool)
             others,
             quoted,
         ));
-        assert(bare_parts(s, delimiter, trim) =~= seq![first.0] + bare_parts(rest, delimiter, trim));
+        assert(bare_parts(s, delimiter, trim) =~= seq![first.0] + bare_parts(
+            rest,
+            delimiter,
+            trim,
+        ));
     } else {
         assert(s.take(k as int) =~= s);
         assert(csv_read(s, delimiter, trim) == Some(seq![first]));

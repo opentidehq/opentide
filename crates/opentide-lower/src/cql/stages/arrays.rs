@@ -398,7 +398,7 @@ pub open spec fn filter_does(
             ||| exists|q: meaning::Asked| #[trigger]
                 row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
                 rows::stays(rows_asked(g), array, to) && (longer_than_read(cols, x, to, to)
-                || behind_gap(cols, x, to))) {
+                    || behind_gap(cols, x, to))) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -552,7 +552,7 @@ pub open spec fn eval_does(
             ||| exists|q: meaning::Asked| #[trigger]
                 row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
                 rows::stays(rows_asked(g), array, to) && (longer_than_read(cols, x, to, to)
-                || behind_gap(cols, x, to))) {
+                    || behind_gap(cols, x, to))) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
                 } else {
                     exists|made: Event| #[trigger]

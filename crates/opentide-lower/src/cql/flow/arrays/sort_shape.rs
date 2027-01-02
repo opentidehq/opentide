@@ -94,7 +94,10 @@ pub(in crate::cql) proof fn lemma_sort_row_node(
     reveal_strlit("rows");
     let of_map = seq![
         ("input"@, v),
-        ("set"@, formal::Json::List(seq![formal::Json::List(seq![formal::Json::Str(each), param])])),
+        (
+            "set"@,
+            formal::Json::List(seq![formal::Json::List(seq![formal::Json::Str(each), param])]),
+        ),
     ];
     let of_values = seq![
         ("columns"@, formal::Json::List(seq![column])),
