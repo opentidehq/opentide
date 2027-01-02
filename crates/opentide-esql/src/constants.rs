@@ -14,18 +14,29 @@ use opentide_core::ByteSpan;
 
 use crate::reading::{Compare, Expr, Kind, NULL_OF_NULL, Says};
 
-/// The columns that have one value for all rows at a place.
+/// The columns that have one value for all rows at a place, and those that such a one makes null.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Constants(BTreeMap<String, Constant>);
 
 /// What is known of such a column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Constant {
-    /// Whether it is never null.
-    pub(crate) is_there: bool,
+    pub(crate) is: Is,
     /// Whether an `INLINE STATS` gives it, which the engine has run only where no `LIMIT` is
     /// after it.
     pub(crate) is_run: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Is {
+    /// One value for all rows, never null.
+    There,
+    /// One value for all rows.
+    One,
+    /// Null for all rows where one of these columns is, as `n / c`.
+    Of(Vec<String>),
+    /// Maybe one of these: what it is depends on where a row is from, or is not read here.
+    Open,
 }
 
 impl Constants {
@@ -33,16 +44,45 @@ impl Constants {
         self.0.is_empty()
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<Constant> {
-        self.0.get(name).copied()
+    pub(crate) fn get(&self, name: &str) -> Option<&Constant> {
+        self.0.get(name)
     }
 
-    /// Sets a column, or takes it away where it has more than one value.
+    /// Sets a column, or takes it away where nothing is known of it.
     pub(crate) fn set(&mut self, name: String, to: Option<Constant>) {
+        self.lose(|of| *of == name);
         match to {
-            Some(to) => self.0.insert(name, to),
+            Some(mut to) => {
+                if matches!(&to.is, Is::Of(names) if names.contains(&name)) {
+                    to.is = Is::Open;
+                }
+                self.0.insert(name, to)
+            }
             None => self.0.remove(&name),
         };
+    }
+
+    /// Calls a column another name.
+    pub(crate) fn rename(&mut self, from: &str, to: String) {
+        let of = self.0.remove(from);
+        self.set(to.clone(), of);
+        for of in self.0.values_mut() {
+            if let Is::Of(names) = &mut of.is {
+                names
+                    .iter_mut()
+                    .filter(|name| *name == from)
+                    .for_each(|name| name.clone_from(&to));
+            }
+        }
+    }
+
+    /// Says that some columns are gone, or are others now.
+    pub(crate) fn lose(&mut self, is_gone: impl Fn(&String) -> bool) {
+        for of in self.0.values_mut() {
+            if matches!(&of.is, Is::Of(names) if names.iter().any(&is_gone)) {
+                of.is = Is::Open;
+            }
+        }
     }
 
     /// What a `LIMIT` leaves.
@@ -50,15 +90,29 @@ impl Constants {
         self.0.retain(|_, of| !of.is_run);
     }
 
-    /// Those that are in another too: a row comes from the one or from the other.
-    pub(crate) fn meet(&mut self, other: &Self) {
-        self.0.retain(|name, of| {
-            other.get(name).is_some_and(|other| {
-                of.is_there &= other.is_there;
-                of.is_run |= other.is_run;
-                true
-            })
-        });
+    /// After a command of which it is not known what it sets.
+    pub(crate) fn open(&mut self) {
+        self.0.values_mut().for_each(|of| of.is = Is::Open);
+    }
+
+    /// Those of rows that come from here or from there.
+    pub(crate) fn meet(&mut self, mut other: Self) {
+        for (name, of) in &mut self.0 {
+            match other.0.remove(name) {
+                Some(other) => {
+                    of.is_run |= other.is_run;
+                    of.is = match (&of.is, other.is) {
+                        (Is::There, Is::There) => Is::There,
+                        (Is::There | Is::One, Is::There | Is::One) => Is::One,
+                        (one, two) if *one == two => two,
+                        _ => Is::Open,
+                    };
+                }
+                None => of.is = Is::Open,
+            }
+        }
+        other.open();
+        self.0.extend(other.0);
     }
 
     /// Whether an expression has one value for all rows, and if so whether that is never null.
@@ -77,7 +131,12 @@ impl Constants {
                 let all = parts.iter().all(|(_, of)| self.of(of).is_some());
                 all.then_some(false)
             }
-            Says::Name(Some(name)) => self.get(name).map(|of| of.is_there),
+            Says::Name(Some(name)) => match self.get(name)?.is {
+                Is::There => Some(true),
+                Is::One => Some(false),
+                _ => None,
+            },
+            Says::Minus(of) if matches!(of.says, Says::Number(_)) => Some(true),
             // A sum can be too large, and a text no number.
             Says::Minus(of) | Says::Cast(of, _) => self.of(of).map(|_| false),
             Says::Chain(first, rest) => {
@@ -126,16 +185,6 @@ impl Constants {
                 Says::Compare(_, left, right) => tell(left) || tell(right),
                 _ => false,
             }
-    }
-
-    /// Whether a part that reads other columns too can be null for all rows.
-    pub(crate) fn can_be_null(&self, of: &Expr) -> bool {
-        match &of.says {
-            _ if self.is_told(of) => false,
-            Says::All(parts) | Says::Any(parts) => parts.iter().any(|of| self.can_be_null(of)),
-            Says::Not(of) => self.can_be_null(of),
-            _ => !self.nulls(of).is_empty(),
-        }
     }
 
     /// A condition of a `WHERE` as the engine reads it with these columns, and the places of each
@@ -187,13 +236,17 @@ impl Told<'_> {
 
     /// A `NOT` of an `AND` or an `OR`, or one that is compared with `true` or `false`.
     fn denied(&mut self, of: Expr) -> Option<Expr> {
-        let mut inner = &of;
+        let (mut inner, mut is_denied) = (&of, false);
         loop {
             inner = match &inner.says {
-                Says::Not(of) => of,
-                Says::Compare(_, of, value) | Says::Compare(_, value, of)
+                Says::Not(of) => {
+                    is_denied = !is_denied;
+                    of
+                }
+                Says::Compare(op, of, value) | Says::Compare(op, value, of)
                     if matches!(value.says, Says::Bool(_)) =>
                 {
+                    is_denied ^= (*op == Compare::Eq) == (value.says == Says::Bool(false));
                     of
                 }
                 Says::All(_) | Says::Any(_) => break,
@@ -203,6 +256,10 @@ impl Told<'_> {
         let (Says::All(parts) | Says::Any(parts)) = &inner.says else {
             return Some(of);
         };
+        if !is_denied {
+            let inner = self.holds(inner.clone())?;
+            return Some(replaced(of, &inner.says));
+        }
         let is_and = matches!(inner.says, Says::All(_));
         let (told, rest): (Vec<&Expr>, Vec<&Expr>) =
             parts.iter().partition(|of| self.constants.of(of).is_some());
@@ -216,7 +273,13 @@ impl Told<'_> {
         }
         // `false OR null` is null and `false AND null` is false, which takes more to say.
         let is_every = !is_and && nulls.iter().all(|of| !of.is_empty());
-        if !is_plain || is_every || is_and && is_null && !told.is_empty() {
+        // `t AND c IS NOT NULL` can be false for all rows, which takes more to say too.
+        let is_plain = is_plain
+            && !rest
+                .iter()
+                .any(|of| is_connective(of) && self.constants.tell(of));
+        let is_settled = is_and && contradict(&rest);
+        if !is_plain || is_every || is_settled || is_and && is_null && !told.is_empty() {
             return None;
         }
         let told: Vec<Expr> = told.into_iter().cloned().collect();
@@ -238,9 +301,12 @@ impl Told<'_> {
         let place = inner.at;
         self.changed.push(place);
         if is_and {
+            // `NOT (a AND b)` is not true where the engine makes a null of it.
             let (parts, nulls): (Vec<Expr>, Vec<Vec<Expr>>) = all.into_iter().unzip();
-            let of = replaced(of, &Says::All(parts));
-            return self.without(of, nulls.into_iter().flatten().collect());
+            let at = self.place(parts.first()?);
+            let parts = [made(at, Says::All(parts))].into_iter();
+            let parts = parts.chain(nulls.into_iter().flatten()).collect();
+            return Some(replaced(of, &Says::Any(parts)));
         }
         let parts: Option<Vec<Expr>> = all
             .into_iter()
@@ -298,6 +364,15 @@ impl Constants {
                 continue;
             }
             match &of.says {
+                Says::Name(Some(name)) => {
+                    if let Some(Is::Of(names)) = self.get(name).map(|of| &of.is) {
+                        let names = names.iter().map(|name| Expr {
+                            says: Says::Name(Some(name.clone())),
+                            ..of.clone()
+                        });
+                        nulls.extend(names.map(|of| is_null_of(&of)));
+                    }
+                }
                 Says::Not(of) | Says::Minus(of) | Says::Cast(of, _) | Says::In(of, ..) => {
                     stack.push(of);
                 }
@@ -327,6 +402,34 @@ impl Constants {
             _ => false,
         }
     }
+}
+
+/// Whether two sides of an `AND` may not both hold for any row: the engine finds that before it
+/// finds a null.
+fn contradict(sides: &[&Expr]) -> bool {
+    let number = |of: &Expr| match &of.says {
+        Says::Number(text) => text.parse::<f64>().ok(),
+        _ => None,
+    };
+    let is_range = |low: &Expr, high: &Expr| match (&low.says, &high.says) {
+        (
+            Says::Compare(Compare::Gt | Compare::Ge, _, low),
+            Says::Compare(Compare::Lt | Compare::Le, _, high),
+        ) => matches!((number(low), number(high)), (Some(low), Some(high)) if low < high),
+        _ => false,
+    };
+    let of = |side: &Expr| match &side.says {
+        Says::Compare(_, of, _) | Says::In(of, ..) | Says::IsNull(of, _) => match &of.says {
+            Says::Name(name) => name.clone(),
+            _ => None,
+        },
+        _ => None,
+    };
+    sides.iter().enumerate().any(|(n, one)| {
+        let mut others = sides.iter().skip(n + 1);
+        of(one).is_some()
+            && others.any(|two| of(one) == of(two) && !is_range(one, two) && !is_range(two, one))
+    })
 }
 
 /// Whether a part is an `AND` or an `OR`, or a `NOT` of one.

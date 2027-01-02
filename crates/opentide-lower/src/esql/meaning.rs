@@ -422,7 +422,9 @@ pub open spec fn of_row(q: Asked, of: Text, name: Text, args: Seq<Value>) -> Val
 /// to be read, a condition of which no rule says what the engine makes, a
 /// parameter, a name with a parameter, a text with an escape that is not read.
 /// It is asked by the text the part is written with, of the event. Of `WHERE`s in
-/// a row that the engine makes one of, each is asked by the text of them all.
+/// a row that the engine makes one of, each is asked by the text of them all. The
+/// answer of one before aggregates that differ, or around a `FORK`, depends on
+/// more than its text, so it is looked up in the whole query.
 pub open spec fn opaque(q: Asked, of: Expr) -> Value {
     boxed(q, source_at(q.text, of.at), seq![Value::Map(visible(q.row))])
 }

@@ -17,7 +17,7 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::check::gates::SyntaxElement;
-use crate::constants::{Constant, Constants};
+use crate::constants::{Constant, Constants, Is};
 use crate::sides::{Against, Kind as Role, Sides, Told, can_be_list};
 use crate::syntax::SyntaxKind as K;
 use crate::{Catalog, SyntaxNode, parser};
@@ -1548,7 +1548,10 @@ fn commands_before(command: &SyntaxNode, left: &mut usize) -> Option<Vec<SyntaxN
         if before.last().unwrap_or(command).kind() == K::FROM_COMMAND {
             break;
         }
-        first = first.ancestors().find(|of| of.kind() == K::FORK_COMMAND)?;
+        let Some(fork) = first.ancestors().find(|of| of.kind() == K::FORK_COMMAND) else {
+            break;
+        };
+        first = fork;
     }
     Some(before)
 }
@@ -2947,9 +2950,94 @@ impl Reader<'_> {
         self.with_constants(of, &constants, node, depth)
     }
 
-    /// Whether a condition has an `m IS NULL` and reads `m` elsewhere too.
+    /// Whether a name is of a column of which something is known.
+    fn is_any(&self, name: &SyntaxNode, constants: &Constants) -> bool {
+        let name = self.name(name);
+        name.is_some_and(|name| constants.get(&name).is_some())
+    }
+
+    /// Whether what a null makes of a condition takes more rules than are written here.
     // unproved(library): it walks a `rowan` node
-    fn tests_twice(&self, node: &SyntaxNode) -> bool {
+    fn has_more_rules(&self, node: &SyntaxNode, constants: &Constants) -> bool {
+        let lists_null = node.descendants().any(|of| lists_null(&of));
+        let is = |of: &SyntaxNode| {
+            let name = self.name(of)?;
+            constants.get(&name).map(|of| &of.is)
+        };
+        let is_null = |of: &SyntaxNode| is(of).is_some_and(|of| *of != Is::There);
+        let names = own_names(node);
+        let can_be_null = names.iter().any(is_null);
+        // `m == c AND m == 2` under a `NOT` is false for all rows with another `c`.
+        let is_compared = |of: &SyntaxNode| {
+            let sides = chain(of, K::AND_EXPRESSION);
+            let mut read: BTreeMap<Option<String>, (usize, bool)> = BTreeMap::new();
+            for side in &sides {
+                let names = own_names(side);
+                let (told, other): (Vec<_>, Vec<_>) =
+                    names.iter().partition(|of| self.is_any(of, constants));
+                let other: BTreeSet<Option<String>> =
+                    other.iter().map(|of| self.name(of)).collect();
+                for name in other {
+                    let (times, is_beside) = read.entry(name).or_default();
+                    *times += 1;
+                    *is_beside |= !told.is_empty();
+                }
+            }
+            read.values()
+                .any(|(times, is_beside)| *times > 1 && *is_beside)
+        };
+        let is_under = |of: &SyntaxNode| {
+            let around = of.ancestors().skip(1);
+            let mut around = around
+                .take_while(|of| at(of).start >= at(node).start && at(of).end <= at(node).end);
+            around.any(|of| matches!(of.kind(), K::NOT_EXPRESSION | K::COMPARISON))
+        };
+        let mut all = node
+            .descendants()
+            .filter(|of| of.kind() == K::AND_EXPRESSION);
+        if all.any(|of| is_under(&of) && is_compared(&of)) {
+            return true;
+        }
+        if !can_be_null && !lists_null {
+            return self.tests_twice(node, |of| is(of).is_some());
+        }
+        let is_open = |of: &SyntaxNode| matches!(is(of), Some(Is::Open));
+        let tells = |of: &SyntaxNode| own_names(of).iter().any(|of| self.is_any(of, constants));
+        let is_twice = |of: &SyntaxNode| {
+            let mut read = BTreeSet::new();
+            let sides = chain(of, K::AND_EXPRESSION);
+            sides.iter().any(|side| {
+                let names = own_names(side);
+                let names = names.iter().filter(|of| self.is_any(of, constants));
+                let names: BTreeSet<Option<String>> = names.map(|of| self.name(of)).collect();
+                names.into_iter().any(|name| !read.insert(name))
+            })
+        };
+        let is_more = |of: SyntaxNode| match of.kind() {
+            // A condition that a function is given.
+            K::FUNCTION_CALL => of.descendants().any(|of| is_logic(&of)) && tells(&of),
+            // Nor is it written here what an `n IN (1, null)` beside a constant does
+            // in an `AND` under a `NOT`.
+            K::AND_EXPRESSION => is_under(&of) && (is_twice(&of) || lists_null && tells(&of)),
+            K::IN_EXPRESSION => own_names(&of)
+                .iter()
+                .skip_while(|name| {
+                    of.children()
+                        .next()
+                        .is_some_and(|of| at(name).end <= at(&of).end)
+                })
+                .any(|of| self.is_any(of, constants)),
+            _ => false,
+        };
+        names.iter().any(is_open)
+            || lists_null && can_be_null
+            || self.tests_twice(node, |_| true)
+            || node.descendants().any(is_more)
+    }
+
+    /// Whether a condition has an `m IS NULL` and reads `m` elsewhere too, for some columns.
+    // unproved(library): it walks a `rowan` node
+    fn tests_twice(&self, node: &SyntaxNode, is_it: impl Fn(&SyntaxNode) -> bool) -> bool {
         let names = own_names(node);
         let around = |of: &SyntaxNode| of.parent().filter(|of| of.kind() == K::IS_NULL_EXPRESSION);
         let is_denied = |of: &SyntaxNode| {
@@ -2957,7 +3045,7 @@ impl Reader<'_> {
             let of = around.find(|of| of.kind() != K::PARENTHESIZED_EXPRESSION);
             of.is_some_and(|of| of.kind() == K::NOT_EXPRESSION)
         };
-        names.iter().any(|name| {
+        names.iter().filter(|name| is_it(name)).any(|name| {
             around(name).is_some_and(|test| has(&test, K::NOT_KW) == is_denied(&test))
                 && names
                     .iter()
@@ -2978,14 +3066,14 @@ impl Reader<'_> {
         if constants.is_empty() {
             return of;
         }
-        let is_known = |of: &SyntaxNode| self.name(of).and_then(|name| constants.get(&name));
-        if !own_names(node).iter().any(|of| is_known(of).is_some()) {
+        if !own_names(node).iter().any(|of| self.is_any(of, constants)) {
             return of;
         }
-        // What a null in the condition itself does beside them has more rules.
-        let lists_null = node.descendants().any(|of| lists_null(&of));
-        let is_mixed = lists_null && constants.can_be_null(&of) || self.tests_twice(node);
-        let told = if is_mixed { None } else { constants.told(of) };
+        let told = if self.has_more_rules(node, constants) {
+            None
+        } else {
+            constants.told(of)
+        };
         let Some((of, changed)) = told else {
             return self.unsaid(node, at(node), depth);
         };
@@ -3002,8 +3090,12 @@ impl Reader<'_> {
             K::COMPARISON => of.children().any(|of| is_logic(&bare(&of))),
             _ => false,
         });
-        let of =
-            |command: &SyntaxNode| matches!(command.kind(), K::WHERE_COMMAND | K::STATS_COMMAND);
+        let of = |command: &SyntaxNode| {
+            matches!(
+                command.kind(),
+                K::WHERE_COMMAND | K::STATS_COMMAND | K::INLINE_STATS_COMMAND
+            )
+        };
         let command = node.ancestors().find(of).filter(|_| is_denied);
         let mut left = MOST_SIDES;
         let constants = command.and_then(|command| self.constants_at(&command, &mut left));
@@ -3038,7 +3130,7 @@ impl Reader<'_> {
                         self.tell(&command, &mut own, left)?;
                     }
                     match &mut all {
-                        Some(all) => all.meet(&own),
+                        Some(all) => all.meet(own),
                         None => all = Some(own),
                     }
                 }
@@ -3047,21 +3139,26 @@ impl Reader<'_> {
         match command.kind() {
             K::FROM_COMMAND => {
                 let is_query = |of: &SyntaxNode| of.kind() == K::SOURCE_SUBQUERY;
-                let mut sources = command.children();
-                *constants = if sources.all(|of| is_query(&of)) {
-                    of_each(&mut command.children(), constants, left)?
-                } else {
-                    Constants::default()
-                };
+                let mut queries = command.children().filter(is_query);
+                *constants = of_each(&mut queries, &Constants::default(), left)?;
+                if command.children().nth(1).is_some() {
+                    constants.open();
+                }
             }
-            K::FORK_COMMAND => *constants = of_each(&mut command.children(), constants, left)?,
-            K::WHERE_COMMAND
-            | K::KEEP_COMMAND
-            | K::DROP_COMMAND
-            | K::SORT_COMMAND
-            | K::SAMPLE_COMMAND => {}
+            K::FORK_COMMAND => {
+                // The engine puts a condition into the branches, but not into each.
+                *constants = of_each(&mut command.children(), constants, left)?;
+                constants.open();
+            }
+            K::WHERE_COMMAND | K::SORT_COMMAND | K::SAMPLE_COMMAND => {}
+            K::KEEP_COMMAND | K::DROP_COMMAND => {
+                let is_keep = command.kind() == K::KEEP_COMMAND;
+                let of = self.patterns(command);
+                constants.lose(|name| of.iter().any(|of| is_of(of, name)) != is_keep);
+            }
             K::LIMIT_COMMAND => constants.limit(),
-            K::EVAL_COMMAND => {
+            K::STATS_COMMAND => *constants = Constants::default(),
+            K::EVAL_COMMAND | K::ROW_COMMAND => {
                 for field in command.children().filter(|of| has(of, K::EQ)) {
                     let mut parts = field.children();
                     let name = self.name(&parts.next()?)?;
@@ -3086,7 +3183,7 @@ impl Reader<'_> {
                 let is_keyed = has(command, K::BY_KW);
                 for name in self.stats_sets(command).into_iter().flatten() {
                     let one = Constant {
-                        is_there: is_count(&name),
+                        is: if is_count(&name) { Is::There } else { Is::One },
                         is_run: true,
                     };
                     constants.set(name, (!is_keyed).then_some(one));
@@ -3095,46 +3192,76 @@ impl Reader<'_> {
             K::RENAME_COMMAND => {
                 for clause in self.renames(command) {
                     let (from, to) = clause.names?;
-                    let of = constants.get(&from);
-                    constants.set(from, None);
-                    constants.set(to, of);
+                    constants.rename(&from, to);
                 }
             }
             K::MV_EXPAND_COMMAND => constants.set(self.name(&command.children().next()?)?, None),
             _ => {
                 let mut sets = Vec::new();
-                self.compute(command, &mut sets, left)?;
-                for name in sets {
-                    constants.set(name, None);
+                match self.compute(command, &mut sets, left) {
+                    Some(()) => sets.into_iter().for_each(|name| constants.set(name, None)),
+                    None => constants.open(),
                 }
             }
         }
         Some(())
     }
 
-    /// What is known of the value that an `EVAL` sets, if it is one for all rows.
+    /// What is known of the value that an `EVAL` sets.
     // unproved(library): it walks a `rowan` node
     fn told(&self, value: &SyntaxNode, constants: &Constants) -> Option<Constant> {
         let value = bare(value);
-        let mut all = Constant {
-            is_there: matches!(
-                value.kind(),
-                K::NUMBER | K::STRING | K::BOOLEAN | K::QUALIFIED_NAME
-            ),
-            is_run: false,
-        };
+        let (mut is_one, mut is_there, mut is_open, mut is_run) = (true, true, false, false);
+        let (mut names, mut passes_null) = (Vec::new(), true);
         for of in value.descendants() {
             match of.kind() {
                 K::QUALIFIED_NAME => {
-                    let of = constants.get(&self.name(&of)?)?;
-                    all.is_there &= of.is_there;
-                    all.is_run |= of.is_run;
+                    let name = self.name(&of)?;
+                    let Some(of) = constants.get(&name) else {
+                        is_one = false;
+                        continue;
+                    };
+                    is_run |= of.is_run;
+                    match &of.is {
+                        Is::There => is_there &= value.kind() == K::QUALIFIED_NAME,
+                        Is::One => {
+                            is_there = false;
+                            names.push(name);
+                        }
+                        Is::Of(of) => {
+                            is_one = false;
+                            names.extend(of.iter().cloned());
+                        }
+                        Is::Open => is_open = true,
+                    }
                 }
-                K::PARAMETER | K::FROM_COMMAND => return None,
-                _ => {}
+                K::PARAMETER | K::FROM_COMMAND => is_open = true,
+                // A sum or a product of small numbers, and a text of texts.
+                K::NUMBER => is_there &= of == value || self.text(&of).len() < 5,
+                K::STRING | K::BOOLEAN | K::PARENTHESIZED_EXPRESSION => {}
+                K::BINARY_EXPRESSION | K::UNARY_EXPRESSION => {
+                    is_there &= !has(&of, K::SLASH) && !has(&of, K::PERCENT);
+                }
+                K::FUNCTION_CALL => {
+                    let name = self.said(&of).first().map(|(_, text)| text.to_lowercase());
+                    let name = name.unwrap_or_default();
+                    is_there &= name == "concat";
+                    passes_null &= NULL_OF_NULL.contains(&name.as_str());
+                }
+                K::INLINE_CAST => is_there = false,
+                K::IDENTIFIER | K::QUOTED_IDENTIFIER | K::TYPE_NAME => {}
+                _ => (is_there, passes_null) = (false, false),
             }
         }
-        Some(all)
+        let is = match (is_one, is_there) {
+            _ if is_open => Is::Open,
+            (true, true) => Is::There,
+            (true, false) => Is::One,
+            _ if names.is_empty() => return None,
+            _ if passes_null => Is::Of(names),
+            _ => Is::Open,
+        };
+        Some(Constant { is, is_run })
     }
 
     /// The columns that are computed before the command of a condition, where nothing before it
