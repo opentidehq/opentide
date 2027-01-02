@@ -212,7 +212,12 @@ pub(super) proof fn lemma_grouped_from(
 }
 
 /// The rows of a window are some of all.
-proof fn lemma_at_from(windows: Seq<Option<Span>>, members: Seq<Member>, n: nat, span: Option<Span>)
+pub(super) proof fn lemma_at_from(
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    n: nat,
+    span: Option<Span>,
+)
     requires
         n <= members.len(),
     ensures
@@ -238,7 +243,7 @@ proof fn lemma_at_from(windows: Seq<Option<Span>>, members: Seq<Member>, n: nat,
 }
 
 /// Rows with an event of a variable have at least one.
-proof fn lemma_some_met(members: Seq<Member>, v: Text)
+pub(super) proof fn lemma_some_met(members: Seq<Member>, v: Text)
     requires
         members.len() > 0,
         members[0].picks.contains_key(v),
@@ -264,10 +269,9 @@ proof fn lemma_some_met(members: Seq<Member>, v: Text)
 }
 
 /// The value that the count reads of a row.
-proof fn lemma_counted_value(ctx: Pages, m: Member, id: Path, arg: Part)
+pub(super) proof fn lemma_counted_value(ctx: Pages, m: Member, id: Path, arg: Part)
     requires
         arg.is == Kind::Field(id),
-        id.of@ == "e"@,
         path_plain(id),
     ensures
         super::meaning::value(asked_of(ctx, m), arg, 0) == field_value(asked_of(ctx, m), id),
@@ -503,30 +507,45 @@ proof fn lemma_lone_lowered(
 
 /// The field that is counted can be read on a row of the joined events.
 #[verifier::spinoff_prover]
-proof fn lemma_field_ready(l: Lowering, ctx: Pages, m: Member, id: Path, arg: Part)
+pub(super) proof fn lemma_field_ready(
+    l: Lowering,
+    ctx: Pages,
+    m: Member,
+    v: Text,
+    i: int,
+    id: Path,
+    arg: Part,
+)
     requires
         arg.is == Kind::Field(id),
-        id.of@ == "e"@,
+        id.of@ == v,
         path_plain(id),
-        input_of(l, "e"@) == Some(0int),
-        none_optional(l, 0),
-        l.inputs@.len() == 1,
-        l.inputs@[0].source is Events,
+        input_of(l, v) == Some(i),
+        0 <= i < l.inputs@.len(),
+        l.inputs@[i].var@ == v,
+        none_optional(l, i),
+        l.inputs@[i].source is Events,
         !l.search,
-        variables(ctx.query).contains("e"@),
-        member_told(ctx, m, id),
-        is_there_row(ctx, m),
+        variables(ctx.query).contains(v),
+        m.picks.contains_key(v),
+        m.picks[v].row < super::meaning::stages::events::rows_of(ctx, v).len(),
+        m.groups == Map::<Seq<Text>, nat>::empty(),
+        ({
+            let x = field_value(asked_of(ctx, m), id);
+            !(x is Missing) && one(x) == x
+        }),
+        own_column(From::Events, steps_of(id)) matches Some(name) ==> !(looked(
+            record(seen(asked_of(ctx, m), v)),
+            name,
+        ) is Missing),
     ensures
         ready(l, Ctx::Above, asked_of(ctx, m), arg, 1),
 {
     let q = asked_of(ctx, m);
     let steps = steps_of(id);
     lemma_own_read(id);
-    lemma_event_of(ctx, variables(ctx.query), m.picks, "e"@);
-    assert(m.groups == Map::<Seq<Text>, nat>::empty());
-    reveal_with_fuel(super::fits::input_from, 2);
-    assert(l.inputs@[0].var@ == "e"@);
-    assert(seen(q, "e"@).there);
+    lemma_event_of(ctx, variables(ctx.query), m.picks, v);
+    assert(seen(q, v).there);
     assert(super::meaning::fields::rootless(steps) == steps);
     assert(super::spelled::below_root(id.steps@) == id.steps@);
     assert(!super::fields::keyed(id.steps@)) by {
@@ -538,8 +557,8 @@ proof fn lemma_field_ready(l: Lowering, ctx: Pages, m: Member, id: Path, arg: Pa
     assert(rooted(l, id));
     assert(reader_path(id));
     assert(unstripped(l, id));
-    assert(located(l, id) == Some((0int, walked(Root::Udm, id.steps@).steps)));
-    assert(stands_here(l, Ctx::Above, q, 0));
+    assert(located(l, id) == Some((i, walked(Root::Udm, id.steps@).steps)));
+    assert(stands_here(l, Ctx::Above, q, i));
     assert(reads_column(l, id, false, Ctx::Above, q));
 }
 
@@ -552,13 +571,19 @@ pub(super) open spec fn is_there_row(ctx: Pages, m: Member) -> bool {
 }
 
 /// The count reads every row.
-proof fn lemma_arg_read(ctx: Pages, m: Member, call: opentide_yaral::reading::Call, id: Path)
+pub(super) proof fn lemma_arg_read(
+    ctx: Pages,
+    m: Member,
+    call: opentide_yaral::reading::Call,
+    v: Text,
+    id: Path,
+)
     requires
         call.name@ == "count"@,
         call.args@.len() == 1,
         call.args@[0].value matches Some(arg) && arg.is == Kind::Field(id),
-        id.of@ == "e"@,
-        m.picks.contains_key("e"@),
+        id.of@ == v,
+        m.picks.contains_key(v),
     ensures
         super::grouped::is_read(ctx, m, call),
 {
@@ -568,9 +593,9 @@ proof fn lemma_arg_read(ctx: Pages, m: Member, call: opentide_yaral::reading::Ca
     assert("count"@.len() != "window.avg"@.len());
     let read = reached_by(ctx.query, arg);
     let all = uses(arg, false).map_values(|u: super::meaning::stages::reads::Use| u.var);
-    assert(all[0] == "e"@);
-    assert(all.contains("e"@));
-    assert(read.contains("e"@));
+    assert(all[0] == v);
+    assert(all.contains(v));
+    assert(read.contains(v));
 }
 
 // ---- The premises of the groups
@@ -627,8 +652,11 @@ pub(super) proof fn lemma_lone_grouped(
             &&& super::grouped::is_read(ctx, mem, call)
         } by {
             let call = call_in(query.outcome@, 0);
-            lemma_field_ready(made.first, ctx, mem, id, argument(call, 0)->0);
-            lemma_arg_read(ctx, mem, call, id);
+            assert(mem.groups == Map::<Seq<Text>, nat>::empty());
+            reveal_with_fuel(super::fits::input_from, 2);
+            assert(made.first.inputs@[0].var@ == "e"@);
+            lemma_field_ready(made.first, ctx, mem, "e"@, 0, id, argument(call, 0)->0);
+            lemma_arg_read(ctx, mem, call, "e"@, id);
         }
     }
     assert forall|by: Seq<(String, crate::form::Term)>|

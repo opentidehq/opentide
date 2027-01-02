@@ -1742,6 +1742,32 @@ pub(super) proof fn lemma_sorted_query(
     at
 }
 
+/// The lines of such a rule are plain ones, and the third alone is a test.
+pub(super) proof fn lemma_two_plain(query: Query, a: Path, b: Path, login: Part, ip: Text)
+    requires
+        query.events@.len() == 3,
+        forall|i: int| 0 <= i < 3 ==> (#[trigger] query.events@[i]).says is Part,
+        defined(line_at(query, 0)) == Some((ip, a)),
+        defined(line_at(query, 1)) == Some((ip, b)),
+        line_at(query, 2) == login,
+        login.is matches Kind::Compare(left, Sign::Eq, right, false) && left.is is Field
+            && right.is is Text,
+    ensures
+        plain_lines(query),
+        assigns(query, ip),
+        forall|i: int| #[trigger] is_test(query, i) <==> i == 2,
+{
+    assert(defines(query, 0, ip));
+    assert(defined(login) is None);
+    assert forall|i: int| #[trigger] is_test(query, i) implies i == 2 by {}
+    assert(is_test(query, 2));
+    if let Kind::Compare(left, _, right, _) = login.is {
+        assert(named(login) =~= named(*left) + named(*right));
+        assert(named(*left).len() == 0 && named(*right).len() == 0);
+        assert(sides(login).len() == 0);
+    }
+}
+
 /// The rule of two events that share an address, one of them a login: `$e1.principal.ip = $ip`,
 /// `$e2.principal.ip = $ip` and a test of `$e1.metadata.event_type`, in this order. What is shown
 /// is only that it meets what is asked of the lines themselves: each is plain ([`plain_lines`])
@@ -1774,15 +1800,7 @@ pub(super) proof fn lemma_ordinary(
         assigns(query, ip),
         forall|i: int| #[trigger] is_test(query, i) <==> i == 2,
 {
-    assert(defines(query, 0, ip));
-    assert(defined(login) is None);
-    assert forall|i: int| #[trigger] is_test(query, i) implies i == 2 by {}
-    assert(is_test(query, 2));
-    if let Kind::Compare(left, _, right, _) = login.is {
-        assert(named(login) =~= named(*left) + named(*right));
-        assert(named(*left).len() == 0 && named(*right).len() == 0);
-        assert(sides(login).len() == 0);
-    }
+    lemma_two_plain(query, a, b, login, ip);
 }
 
 } // verus!

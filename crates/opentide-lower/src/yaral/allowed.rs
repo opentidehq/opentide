@@ -989,7 +989,7 @@ proof fn lemma_outcome_shown(row: Record, held: Map<Text, Value>, lines: Seq<Lin
 }
 
 /// The expression of a line is among those of the lines.
-proof fn lemma_line_listed(lines: Seq<Line>, k: int)
+pub(super) proof fn lemma_line_listed(lines: Seq<Line>, k: int)
     requires
         0 <= k < lines.len(),
         lines[k].says is Part,

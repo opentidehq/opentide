@@ -774,7 +774,7 @@ pub(super) open spec fn starts_plainly(query: Query) -> bool {
 }
 
 /// The input of a variable is found just where it has one.
-proof fn lemma_input_from(inputs: Seq<Input>, v: Text, from: int)
+pub(super) proof fn lemma_input_from(inputs: Seq<Input>, v: Text, from: int)
     requires
         0 <= from,
     ensures

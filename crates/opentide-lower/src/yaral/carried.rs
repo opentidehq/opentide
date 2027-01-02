@@ -367,6 +367,48 @@ pub(super) closed spec fn carries(
         )
 }
 
+/// A join takes the same columns by any names that read the same.
+pub(super) proof fn lemma_carries_alike(
+    one: Input,
+    j: formal::Json,
+    from: formal::Json,
+    mark: Option<(String, Term)>,
+    a: Seq<String>,
+    b: Seq<String>,
+)
+    requires
+        carries(one, j, from, mark, a),
+        a.len() == b.len(),
+        forall|k: int| 0 <= k < a.len() ==> (#[trigger] a[k])@ == b[k]@,
+    ensures
+        carries(one, j, from, mark, b),
+{
+    let set = choose|set: Seq<(String, Term)>| #[trigger]
+        takes(one, set, mark, a) && super::steps::is_step(
+            j,
+            "map"@,
+            map_members(from, set, "keep"@, Seq::empty()),
+        );
+    assert forall|k: int| 0 <= k < set.len() implies of_input(one, #[trigger] set[k]) || of_mark(
+        one,
+        set[k],
+        mark,
+    ) || of_bound(b, set[k]) by {
+        if of_bound(a, set[k]) {
+            let n = choose|n: int|
+                0 <= n < a.len() && set[k].0@ == (#[trigger] a[n])@ && reads(
+                    set[k].1,
+                    means::Term::Field(a[n]@, None),
+                );
+            assert(b[n]@ == a[n]@);
+        }
+    }
+    assert forall|n: int| 0 <= n < b.len() implies is_set(set, (#[trigger] b[n])@) by {
+        assert(a[n]@ == b[n]@);
+    }
+    assert(takes(one, set, mark, b));
+}
+
 /// Whether a row has under the variable's name what the row of the input has, and what the
 /// placeholders hold under theirs.
 pub(super) open spec fn carried_row(
