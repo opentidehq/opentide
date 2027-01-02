@@ -29453,5 +29453,28 @@
     "_count": 1
    }
   ]
- }
+ },
+{
+ "name": "match with ignoreCase gives the included columns of the row that has the field in another letter case",
+ "query": "match(file=\"m.csv\", field=u, include=[team], ignoreCase=true) | groupBy([u, team])",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"u": "ADA"}},
+  {"fields": {"u": "bob"}}
+ ],
+ "environment": {
+  "references": {
+   "m.csv": [
+    {"u": "Ada", "team": "red"}
+   ]
+  }
+ },
+ "rows": [
+  {"u": "ADA", "team": "red", "_count": 1}
+ ]
+}
 ]

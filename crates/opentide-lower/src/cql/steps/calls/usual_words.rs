@@ -1,5 +1,5 @@
-//! `mode` and `ignoreCase` of `match()` written with what they are without them: "string"
-//! and false (functions-match). The steps for an exact lookup take such a call too.
+//! `mode` and `ignoreCase` of `match()` for an exact lookup: `mode` is not written or is
+//! "string", and `ignoreCase` is either value (functions-match).
 
 use opentide_cql::reading::Call;
 use vstd::prelude::*;
@@ -18,13 +18,6 @@ use opentide_cql::reading::Arg;
 use opentide_semantics::value::Text;
 
 verus! {
-
-/// Whether values are compared as they are without either parameter.
-#[verifier::opaque]
-pub open spec fn usual_words(args: Seq<(Text, Arg)>) -> bool {
-    &&& argument(args, "mode"@) matches Some(a) ==> spelled(a) == Some("string"@)
-    &&& switch(args, "ignoreCase"@, false) == Some(false)
-}
 
 /// `mode` is not written, or is "string".
 #[verifier::opaque]
@@ -55,23 +48,4 @@ pub(super) fn string_mode_written(call: &Call) -> Option<bool> {
     } else {
         None
     }
-}
-
-#[verus_spec(r =>
-    ensures
-        r ==> usual_words(args_of(*call)),
-)]
-pub(super) fn usual_words_written(call: &Call) -> bool {
-    proof! { reveal(usual_words); }
-    let Some(false) = switched(call, "ignoreCase", false) else {
-        return false;
-    };
-    let Some(mode) = given(call, "mode") else {
-        return true;
-    };
-    let Some(mode) = text_written(mode) else {
-        return false;
-    };
-    proof! { reveal_strlit("string"); }
-    mode.as_str() == "string"
 }
