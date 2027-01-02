@@ -627,7 +627,7 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     let fake = Fake::new("last-part");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
-    let output = fake.run(&["-p", SPLIT, "--part", "18"]);
+    let output = fake.run(&["-p", SPLIT, "--part", "21"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module sigma::value"), "{log}");
@@ -635,7 +635,6 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
         log.contains("--verify-only-module exabeam::grouped"),
         "{log}"
     );
-    assert!(log.contains("--verify-only-module told::many"), "{log}");
     assert!(
         !log.contains("--verify-only-module esql"),
         "the first part's: {log}"
@@ -644,7 +643,7 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
         !log.contains("--verify-only-module eql"),
         "the second part's: {log}"
     );
-    for named in ["cql", "kql", "spl", "yaral"] {
+    for named in ["cql", "kql", "spl", "told", "yaral"] {
         assert!(
             !log.contains(&format!("--verify-only-module {named}")),
             "a part of its own: {log}"
@@ -772,7 +771,7 @@ fn a_part_is_refused_where_there_is_no_one_split_crate_or_no_such_part() {
             "give one -p",
         ),
         (&["-p", SPLIT, "--part", "0"], "none of them"),
-        (&["-p", SPLIT, "--part", "19"], "has 18 parts"),
+        (&["-p", SPLIT, "--part", "22"], "has 21 parts"),
         (&["-p", SPLIT, "--part", "1", "--check"], "cannot be used"),
     ] {
         let output = fake.run(args);

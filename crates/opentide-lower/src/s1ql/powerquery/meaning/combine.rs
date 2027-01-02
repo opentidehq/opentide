@@ -7,6 +7,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_network;
@@ -44,9 +46,34 @@ pub open spec fn lookup_is_box(of: Lookup) -> bool {
     of.by@.len() == 0 || unusable(of.taken@.map_values(|x: (String, String)| x.1@))
 }
 
-/// The same of a `join`: one of fewer than two queries, or without a list of keys for each.
+/// The same of a `join`: one of fewer than two queries, or without a list of keys for each, as
+/// many as the first has; one whose key is no column that its query gives; or one with a column
+/// that has no name or one that begins with `$`. No page says what comes of any of them, and the
+/// reader of a hunt makes none.
 pub open spec fn join_is_box(of: Join) -> bool {
-    of.queries@.len() < 2 || of.on@.len() != of.queries@.len()
+    ||| of.queries@.len() < 2
+    ||| of.on@.len() != of.queries@.len()
+    ||| !(forall|i: int| 0 <= i < of.on@.len() ==> #[trigger] has_keys(of, i))
+}
+
+/// Whether the query at `i` of a `join` gives its keys, one for each of the first query's, and
+/// has a name for every column.
+pub open spec fn has_keys(of: Join, i: int) -> bool {
+    &&& of.on@[i]@.len() == of.on@[0]@.len()
+    &&& forall|k: int|
+        0 <= k < of.on@[i]@.len() ==> given_names(of.queries@[i]).contains(
+            (#[trigger] of.on@[i]@[k])@,
+        )
+    &&& forall|j: int|
+        0 <= j < of.queries@[i].columns@.len() ==> {
+            let name = #[trigger] given_names(of.queries@[i])[j];
+            name.len() > 0 && name[0] != '$'
+        }
+}
+
+/// The names of the columns that a query of a `join` or a `union` gives.
+pub open spec fn given_names(of: Branch) -> Seq<Text> {
+    Seq::new(of.columns@.len(), |j: int| of.columns@[j].name@)
 }
 
 // ---- What a subquery found
@@ -138,9 +165,15 @@ pub open spec fn holds_rows(after: Flow, rows: Seq<Record>, which: Seq<int>) -> 
 /// `dataset 'name'`, of which the query reads these columns: "a reference to the table as the
 /// source", whose rows have no column where a field is null. A new table with the rows of the
 /// table, all their columns; with no name, a box.
-pub open spec fn dataset(s: Hunted, name: Text, columns: Seq<String>, after: Flow) -> bool {
+pub open spec fn dataset(
+    s: Hunted,
+    name: Text,
+    at: ByteSpan,
+    columns: Seq<String>,
+    after: Flow,
+) -> bool {
     if name.len() == 0 {
-        boxed(after)
+        boxed(s, at, Seq::empty(), after)
     } else {
         &&& is_new(after)
         &&& exists|which: Seq<int>| #[trigger] holds_rows(after, (s.env.references)(name), which)
@@ -157,11 +190,12 @@ pub open spec fn gives_at(of: Branch, name: Text, i: int) -> bool {
 }
 
 /// What a row of a query's table gives under a name: its column of the name that the query
-/// has it by, and nothing under a name that the query does not give.
+/// has it by, and nothing under a name that the query does not give. "A list of one value is
+/// that value", so a list of one null is none.
 pub open spec fn given_value(s: Hunted, of: Branch, sub: Flow, r: int, name: Text) -> Value {
     if exists|i: int| #[trigger] gives_at(of, name, i) {
         let given = of.columns@[choose|i: int| #[trigger] gives_at(of, name, i)];
-        taken_value(s, given.counted, cell(sub.rows[r].cols, place_of(sub, given.from@)))
+        taken_value(s, given.counted, one(cell(sub.rows[r].cols, place_of(sub, given.from@))))
     } else {
         Value::Missing
     }
@@ -215,7 +249,7 @@ pub open spec fn united(s: Hunted, of: Seq<Branch>, subs: Seq<Flow>, after: Flow
 // ---- `join`
 /// Whether a row of the rows so far and a row of the next query agree on every key: "joins on
 /// the on keys, a null matching a null". `first` are the names of the first query's keys,
-/// which the rows so far have.
+/// which are read of the rows so far.
 pub open spec fn matched(
     s: Hunted,
     of: Branch,
@@ -226,7 +260,7 @@ pub open spec fn matched(
     r: int,
 ) -> bool {
     forall|k: int|
-        0 <= k < keys.len() && k < first.len() ==> key(one(value_at(left, (#[trigger] first[k])@)))
+        0 <= k < keys.len() && k < first.len() ==> key(one(cell(left, (#[trigger] first[k])@)))
             == key(one(given_value(s, of, sub, r, keys[k]@)))
 }
 

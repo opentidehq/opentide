@@ -62,7 +62,7 @@ use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on, names_of_query};
-use super::spread::{are_lists, covers_expand, some_lists};
+use super::spread::{are_plain_lists, covers_expand, none_cast, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
@@ -782,7 +782,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         // number gets ([`placed`]).
         Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
             let y = placed(t, x, true);
-            covers_expand(q, t, y) || covers_computed(q, t, y)
+            (covers_expand(q, t, y) && none_cast(y)) || covers_computed(q, t, y)
         },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,
@@ -1087,7 +1087,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             aggs@,
         )),
         // Nor is one of computed lists where a column is called as one that a list is set in.
-        Does::Expand(x) => !are_lists(known(from.columns@), x) && !(are_computed(
+        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !(are_computed(
             known(from.columns@),
             x,
         ) && forall|k: int|
@@ -1125,7 +1125,7 @@ proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
     ensures
         ({
             let y = placed(t, x, true);
-            &&& covers_expand(q, t, y) ==> are_lists(t.columns, x)
+            &&& covers_expand(q, t, y) && none_cast(y) ==> are_plain_lists(t.columns, x)
             &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
                 0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
         }),
