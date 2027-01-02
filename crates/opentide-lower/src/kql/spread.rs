@@ -5,9 +5,9 @@
 //! one, with a column for the number of each element or none, and no more elements of each row
 //! than a limit that the query writes. None of them may be a copy of
 //! another column ([`super::copies::mark_copied`]): the lowering then reads the list of that
-//! one. Lists of which elements are asked as a type are not covered ([`are_plain_lists`]), but for
-//! those of a `split` (`kql::computed`): there no element is itself a list of one
-//! ([`no_list_of_one`]).
+//! one. Where elements are asked as a type, the lowering writes another plan, which `kql::kept`
+//! covers ([`are_plain_lists`] tells the two apart). The claim here takes casts only where no
+//! element is itself a list of one ([`no_list_of_one`]), as of a `split` (`kql::computed`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -134,7 +134,7 @@ pub(in crate::kql) open spec fn none_cast(x: Expand) -> bool {
 }
 
 /// Whether the lowering expands the columns alone. Of elements that are asked as a type it keeps
-/// the list beside them, which tells a list of one (#6022), and that is not proved yet.
+/// the list beside them, which tells a list of one (#6022), and `kql::kept` says what that gives.
 pub(in crate::kql) open spec fn are_plain_lists(columns: Seq<(Text, Type)>, x: Expand) -> bool {
     are_lists(columns, x) && none_cast(x)
 }
