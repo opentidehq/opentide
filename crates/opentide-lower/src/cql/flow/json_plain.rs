@@ -84,6 +84,13 @@ use super::json_stage::{
     Held, an_object, lemma_object_put, lemma_own_gone, marked, object, of_the_query, unchanged,
 };
 #[cfg(verus_keep_ghost)]
+use super::json_path::{joined, walk};
+#[cfg(verus_keep_ghost)]
+use super::json_reads::{
+    cuts, dot_joined, got, lemma_cut_listed, lemma_cuts_join, lemma_got_walk, lemma_joined_dots,
+    lemma_leaf_at, lemma_member_of_leaf, lemma_path_under, lemma_walk_got, no_dots, off_the_way,
+};
+#[cfg(verus_keep_ghost)]
 use super::json_terms::{bracketed, chosen_of, first_of, written_value};
 #[cfg(verus_keep_ghost)]
 use super::json_top::{
@@ -137,16 +144,32 @@ pub(in crate::cql) open spec fn read_value(e: Env, u: Value) -> Value {
     }
 }
 
-/// What a column under the prefix has behind the stage: what is read of its member, and
-/// else what the event had.
+/// What is read along a path of keys of the object: nothing where the path goes through an
+/// array or ends at one.
+pub(in crate::cql) open spec fn read_along(e: Env, of: Value, keys: Seq<Text>) -> Value {
+    if off_the_way(of, keys) {
+        Value::Missing
+    } else {
+        read_value(e, got(of, keys))
+    }
+}
+
+/// What is read along each of some paths.
+pub(in crate::cql) open spec fn reads_of(e: Env, of: Value, paths: Seq<Seq<Text>>) -> Seq<Value> {
+    Seq::new(paths.len(), |i: int| read_along(e, of, paths[i]))
+}
+
+/// What a column under the prefix has behind the stage: what is read of the first cut of
+/// its name that reads something, and else what the event had. `parts` are the name,
+/// without the prefix, cut at each `.`.
 pub(in crate::cql) open spec fn new_value(
     e: Env,
     x: Event,
     from: Text,
-    prefix: Text,
+    parts: Seq<Text>,
     name: Text,
 ) -> Value {
-    let read = read_value(e, child(object_value(x(from)), name.skip(prefix.len() as int)));
+    let read = first_of(reads_of(e, object_value(x(from)), cuts(parts)));
     if read is Missing {
         x(name)
     } else {
@@ -159,27 +182,39 @@ pub(in crate::cql) open spec fn new_values(
     e: Env,
     x: Event,
     from: Text,
-    prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
 ) -> Seq<Value> {
-    Seq::new(to.len(), |k: int| new_value(e, x, from, prefix, to[k].0))
+    Seq::new(to.len(), |k: int| new_value(e, x, from, parts[k], to[k].0))
 }
 
 /// What the `map` does to an event.
-pub(in crate::cql) open spec fn set_by(from: Text, prefix: Text, to: Seq<(Text, bool)>) -> spec_fn(
-    Ground,
-    Event,
-) -> Event {
-    |g: Ground, x: Event| with_all(x, to, new_values(g.env, x, from, prefix, to))
+pub(in crate::cql) open spec fn set_by(
+    from: Text,
+    parts: Seq<Seq<Text>>,
+    to: Seq<(Text, bool)>,
+) -> spec_fn(Ground, Event) -> Event {
+    |g: Ground, x: Event| with_all(x, to, new_values(g.env, x, from, parts, to))
 }
 
-/// A column under the prefix whose name, without it, is one that a member of the whole
-/// object can have.
+/// Whether no character of a text is a `[` or a `]`.
+pub(in crate::cql) open spec fn no_bracket(s: Text) -> bool {
+    forall|k: int| 0 <= k < s.len() ==> #[trigger] s[k] != '[' && s[k] != ']'
+}
+
+/// A column under the prefix whose name, without it, has no `[`.
 pub(in crate::cql) open spec fn plain_under(prefix: Text, name: Text) -> bool {
     &&& prefix.len() < name.len()
     &&& name.take(prefix.len() as int) == prefix
-    &&& !has_mark(name.skip(prefix.len() as int))
+    &&& no_bracket(name.skip(prefix.len() as int))
     &&& name[0] != '@'
+}
+
+/// The parts of the name of such a column.
+pub(in crate::cql) open spec fn split_of(prefix: Text, name: Text, parts: Seq<Text>) -> bool {
+    &&& parts.len() > 0
+    &&& no_dots(parts)
+    &&& dot_joined(parts) == name.skip(prefix.len() as int)
 }
 
 /// One name behind the `map`.
@@ -187,19 +222,27 @@ proof fn lemma_set_value(
     g: Ground,
     x: Event,
     from: Text,
-    prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
     name: Text,
-)
+) -> (k: int)
     ensures
-        set_by(from, prefix, to)(g, x)(name) == if exists|k: int|
-            0 <= k < to.len() && (#[trigger] to[k]).0 == name {
-            new_value(g.env, x, from, prefix, name)
-        } else {
-            x(name)
-        },
+        (exists|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name) ==> 0 <= k < to.len()
+            && to[k].0 == name && set_by(from, parts, to)(g, x)(name) == new_value(
+            g.env,
+            x,
+            from,
+            parts[k],
+            name,
+        ),
+        !(exists|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name) ==> set_by(
+            from,
+            parts,
+            to,
+        )(g, x)(name) == x(name),
 {
     lemma_last_name(to, name);
+    last_of(super::layouts::columns_of(to), column_of(name))
 }
 
 pub(in crate::cql) proof fn lemma_read_flat(e: Env, u: Value)
@@ -209,7 +252,7 @@ pub(in crate::cql) proof fn lemma_read_flat(e: Env, u: Value)
     reveal_with_fuel(one, 2);
 }
 
-proof fn lemma_child_scalar(o: Value, k: Text)
+pub(in crate::cql) proof fn lemma_child_scalar(o: Value, k: Text)
     requires
         one_string(o),
     ensures
@@ -379,29 +422,31 @@ proof fn lemma_shallow(j: Json, at: Text)
     }
 }
 
-/// Every name under an array has a `[`.
-proof fn lemma_list_marks(items: Seq<Json>)
+/// Every name under an array has a `[`, so it is no name without one.
+proof fn lemma_list_marks(items: Seq<Json>, m: int)
     requires
         items.len() > 0,
+        0 <= m < json_leaves(Json::List(items), Seq::empty()).len(),
     ensures
-        forall|m: int|
-            0 <= m < json_leaves(Json::List(items), Seq::empty()).len() ==> has_mark(
-                (#[trigger] json_leaves(Json::List(items), Seq::empty())[m]).0,
-            ),
+        !no_bracket(json_leaves(Json::List(items), Seq::empty())[m].0),
 {
     let j = Json::List(items);
     let parts = super::super::stages::parsed::element_runs(items, Seq::empty());
     assert(json_leaves(j, Seq::empty()) == parts.flatten());
-    let says = |leaf: (Text, Json)| has_mark(leaf.0);
-    assert forall|i: int, m: int| 0 <= i < parts.len() && 0 <= m < parts[i].len() implies says(
-        #[trigger] parts[i][m],
+    let says = |leaf: (Text, Json)| !no_bracket(leaf.0);
+    assert forall|i: int, k: int| 0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
+        #[trigger] parts[i][k],
     ) by {
         let under = super::super::stages::parsed::element_path(Seq::empty(), i as nat);
         assert(under[0] == '[');
         assert(parts[i] == json_leaves(items[i], under));
-        super::json_top::lemma_marked_below(items[i], under);
+        super::json_reads::lemma_starts_with(items[i], under);
+        let leaf = parts[i][k];
+        assert(leaf.0.take(under.len() as int)[0] == '[');
+        assert(leaf.0[0] == '[');
     }
     lemma_flat_all(parts, says);
+    assert(says(parts.flatten()[m]));
 }
 
 // ---- One event
@@ -430,27 +475,90 @@ pub(in crate::cql) open spec fn leaf_writes(
     )
 }
 
-/// A name that no leaf writes is left as it was.
-proof fn lemma_no_leaf(e: Env, x: Event, leaves: Seq<(Text, Json)>, prefix: Text, name: Text)
+/// The first of some values that are all nothing or one value is that value where one of
+/// them is.
+proof fn lemma_first_same(values: Seq<Value>, v: Value)
     requires
-        prefix.len() <= name.len(),
-        name.take(prefix.len() as int) == prefix,
-        forall|m: int|
-            0 <= m < leaves.len() ==> (#[trigger] leaves[m]).0 != name.skip(prefix.len() as int),
+        forall|i: int|
+            0 <= i < values.len() ==> (#[trigger] values[i]) is Missing || values[i] == v,
+        exists|i: int| 0 <= i < values.len() && #[trigger] values[i] == v,
     ensures
-        assign_all(x, leaf_writes(e, x, leaves, prefix))(name) == x(name),
+        first_of(values) == v,
+    decreases values.len(),
 {
-    let to = leaf_writes(e, x, leaves, prefix);
-    assert forall|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name implies to[m].1
-        == Value::Missing by {
-        assert((prefix + leaves[m].0).skip(prefix.len() as int) =~= leaves[m].0);
-        assert(leaves[m].0 != name.skip(prefix.len() as int));
+    let i = choose|i: int| 0 <= i < values.len() && #[trigger] values[i] == v;
+    let rest = values.drop_first();
+    if values[0] is Missing {
+        if i == 0 {
+            lemma_first_none(values);
+        } else {
+            assert(rest[i - 1] == v);
+            assert forall|k: int| 0 <= k < rest.len() implies (#[trigger] rest[k]) is Missing
+                || rest[k] == v by {
+                assert(rest[k] == values[k + 1]);
+            }
+            lemma_first_same(rest, v);
+        }
     }
-    lemma_assigned(x, to, name, Value::Missing);
 }
 
-/// What the event has in a member's name once the object is written: what is read of the
-/// member, and else what it had.
+proof fn lemma_first_none(values: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Missing,
+    ensures
+        first_of(values) is Missing,
+    decreases values.len(),
+{
+    if values.len() > 0 {
+        let rest = values.drop_first();
+        assert forall|k: int| 0 <= k < rest.len() implies (#[trigger] rest[k]) is Missing by {
+            assert(rest[k] == values[k + 1]);
+        }
+        lemma_first_none(rest);
+    }
+}
+
+/// Of what is no object, nothing is read along any cut of a name.
+proof fn lemma_none_read(e: Env, of: Value, parts: Seq<Text>)
+    requires
+        one_string(of),
+        parts.len() > 0,
+    ensures
+        first_of(reads_of(e, of, cuts(parts))) is Missing,
+{
+    lemma_cuts_join(parts);
+    let paths = cuts(parts);
+    let reads = reads_of(e, of, paths);
+    assert forall|i: int| 0 <= i < reads.len() implies (#[trigger] reads[i]) is Missing by {
+        let keys = paths[i];
+        lemma_child_scalar(of, keys[0]);
+        lemma_got_none(of, keys);
+    }
+    lemma_first_none(reads);
+}
+
+proof fn lemma_got_none(of: Value, keys: Seq<Text>)
+    requires
+        keys.len() > 0,
+        child(of, keys[0]) is Missing,
+    ensures
+        got(of, keys) is Missing,
+    decreases keys.len(),
+{
+    let rest = keys.drop_last();
+    if keys.len() > 1 {
+        assert(rest[0] == keys[0]);
+        lemma_got_none(of, rest);
+    } else {
+        assert(rest =~= Seq::empty());
+        assert(got(of, rest) == of);
+        assert(keys.last() == keys[0]);
+    }
+}
+
+/// What the event has in a column's name once the object is written: what is read along
+/// the cuts of the name, and else what it had.
+#[verifier::spinoff_prover]
 proof fn lemma_written_name(
     e: Env,
     x: Event,
@@ -458,6 +566,7 @@ proof fn lemma_written_name(
     prefix: Text,
     j: Json,
     name: Text,
+    parts: Seq<Text>,
 )
     requires
         parsed_value(x(from)) == value_of(j),
@@ -465,169 +574,215 @@ proof fn lemma_written_name(
         j is Object || j is List,
         !nameless(j),
         plain_under(prefix, name),
+        split_of(prefix, name, parts),
+        !named_twice(json_leaves(j, Seq::empty()), prefix, name),
     ensures
         assign_all(x, leaf_writes(e, x, json_leaves(j, Seq::empty()), prefix))(name) == new_value(
             e,
             x,
             from,
-            prefix,
+            parts,
             name,
         ),
 {
-    if j is List {
-        lemma_written_list(e, x, from, prefix, j->List_0, name);
-    } else {
-        lemma_written_object(e, x, from, prefix, j->Object_0, name);
-    }
-}
-
-proof fn lemma_written_list(
-    e: Env,
-    x: Event,
-    from: Text,
-    prefix: Text,
-    items: Seq<Json>,
-    name: Text,
-)
-    requires
-        parsed_value(x(from)) == value_of(Json::List(items)),
-        plain_under(prefix, name),
-    ensures
-        assign_all(x, leaf_writes(e, x, json_leaves(Json::List(items), Seq::empty()), prefix))(
-            name,
-        ) == new_value(e, x, from, prefix, name),
-{
-    let j = Json::List(items);
     let leaves = json_leaves(j, Seq::empty());
     let rest = name.skip(prefix.len() as int);
-    lemma_list_object(x(from), j);
-    lemma_child_scalar(object_value(x(from)), rest);
-    assert forall|m: int| 0 <= m < leaves.len() implies (#[trigger] leaves[m]).0 != rest by {
-        if items.len() > 0 {
-            lemma_list_marks(items);
-            assert(has_mark(leaves[m].0));
-        }
+    let to = leaf_writes(e, x, leaves, prefix);
+    assert(name =~= prefix + rest);
+    assert(rest.len() > 0);
+    // A leaf writes the name only where its own name is the rest of it.
+    assert forall|m: int| 0 <= m < leaves.len() && (#[trigger] to[m]).0 == name implies leaves[m].0
+        == rest by {
+        assert((prefix + leaves[m].0).skip(prefix.len() as int) =~= leaves[m].0);
     }
-    lemma_no_leaf(e, x, leaves, prefix, name);
-}
-
-proof fn lemma_written_object(
-    e: Env,
-    x: Event,
-    from: Text,
-    prefix: Text,
-    members: Seq<(Text, Json)>,
-    name: Text,
-)
-    requires
-        parsed_value(x(from)) == value_of(Json::Object(members)),
-        parses(Json::Object(members)),
-        !nameless(Json::Object(members)),
-        plain_under(prefix, name),
-    ensures
-        assign_all(
-            x,
-            leaf_writes(e, x, json_leaves(Json::Object(members), Seq::empty()), prefix),
-        )(name) == new_value(e, x, from, prefix, name),
-{
-    let j = Json::Object(members);
-    let leaves = json_leaves(j, Seq::empty());
-    let rest = name.skip(prefix.len() as int);
-    let r = over(Seq::empty(), entries(members));
-    lemma_map_object(x(from), j);
-    lemma_get_map(r, rest);
-    assert forall|i: int| 0 <= i < members.len() implies (#[trigger] members[i]).0.len() > 0 by {}
-    if exists|i: int| #[trigger] is_member(members, rest, i) {
-        let at = choose|i: int| #[trigger] is_member(members, rest, i);
-        lemma_written_member(e, x, from, prefix, members, name, at);
-    } else {
-        assert(!has_name(entries(members), rest)) by {
-            if has_name(entries(members), rest) {
-                let i = choose|i: int|
-                    0 <= i < entries(members).len() && (#[trigger] entries(members)[i]).0 == rest;
-                assert(is_member(members, rest, i));
+    if exists|m: int| 0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == rest {
+        let m0 = choose|m: int| 0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == rest;
+        assert forall|m: int| 0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == rest implies m
+            == m0 by {
+            assert(prefix + leaves[m].0 =~= name);
+            assert(prefix + leaves[m0].0 =~= name);
+            if m < m0 {
+                assert(named_twice(leaves, prefix, name));
+            } else if m0 < m {
+                assert(named_twice(leaves, prefix, name));
             }
         }
-        lemma_over(Seq::empty(), entries(members), rest);
-        lemma_no_name(entries(members), rest);
-        assert forall|m: int| 0 <= m < leaves.len() implies (#[trigger] leaves[m]).0 != rest by {
-            if members.len() > 0 {
-                lemma_leaf_named(members, rest);
-            }
-        }
-        lemma_no_leaf(e, x, leaves, prefix, name);
-    }
-}
-
-/// [`lemma_written_object`] where a member has the name.
-#[verifier::spinoff_prover]
-proof fn lemma_written_member(
-    e: Env,
-    x: Event,
-    from: Text,
-    prefix: Text,
-    members: Seq<(Text, Json)>,
-    name: Text,
-    at: int,
-)
-    requires
-        parsed_value(x(from)) == value_of(Json::Object(members)),
-        parses(Json::Object(members)),
-        forall|i: int| 0 <= i < members.len() ==> (#[trigger] members[i]).0.len() > 0,
-        plain_under(prefix, name),
-        is_member(members, name.skip(prefix.len() as int), at),
-    ensures
-        assign_all(
-            x,
-            leaf_writes(e, x, json_leaves(Json::Object(members), Seq::empty()), prefix),
-        )(name) == new_value(e, x, from, prefix, name),
-{
-    hide(json_leaves);
-    hide(value_of);
-    hide(read_value);
-    hide(assign_all);
-    hide(over);
-    hide(entries);
-    hide(get);
-    let j = Json::Object(members);
-    let leaves = json_leaves(j, Seq::empty());
-    let rest = name.skip(prefix.len() as int);
-    let r = over(Seq::empty(), entries(members));
-    lemma_map_object(x(from), j);
-    lemma_get_map(r, rest);
-    lemma_get_member(members, rest, at);
-    let chosen = choose|i: int| #[trigger] is_member(members, rest, i);
-    assert(chosen == at) by {
-        reveal(parses);
-        if chosen < at {
-            assert(members[chosen].0 != members[at].0);
-        } else if at < chosen {
-            assert(members[at].0 != members[chosen].0);
-        }
-    }
-    let leaf = members[at].1;
-    let u = value_of(leaf);
-    assert(child(object_value(x(from)), rest) == u);
-    lemma_leaf_named(members, rest);
-    if nests(leaf) {
-        lemma_read_nested(e, leaf);
-        assert forall|m: int| 0 <= m < leaves.len() implies (#[trigger] leaves[m]).0 != rest by {}
-        lemma_no_leaf(e, x, leaves, prefix, name);
-    } else {
-        let rv = read_value(e, u);
-        let to = leaf_writes(e, x, leaves, prefix);
-        assert(name =~= prefix + rest);
+        lemma_shallow(j, Seq::empty());
+        let leaf = leaves[m0].1;
+        assert(!nests(leaf));
+        let rv = read_value(e, value_of(leaf));
         assert forall|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name implies to[m].1
             == rv by {
-            assert((prefix + leaves[m].0).skip(prefix.len() as int) =~= leaves[m].0);
             assert(leaves[m].0 == rest);
-            assert(leaves[m].1 == leaf);
+            assert(m == m0);
             assert(to[m].0[0] != '@');
         }
+        assert(prefix + leaves[m0].0 =~= name);
+        assert(to[m0].0 == name);
         lemma_assigned(x, to, name, rv);
-        let m = choose|m: int| 0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == rest;
-        assert(to[m].0 == name);
+        lemma_read_leaf_name(e, x, from, j, rest, parts, m0);
+    } else {
+        assert forall|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name implies to[m].1
+            == Value::Missing by {
+            assert(leaves[m].0 == rest);
+        }
+        lemma_assigned(x, to, name, Value::Missing);
+        lemma_cuts_join(parts);
+        let paths = cuts(parts);
+        let reads = reads_of(e, object_value(x(from)), paths);
+        assert forall|i: int| 0 <= i < reads.len() implies (#[trigger] reads[i]) is Missing by {
+            if !(reads[i] is Missing) {
+                let m = lemma_read_is_leaf(e, x, from, j, paths[i]);
+                assert(leaves[m].0 == rest);
+            }
+        }
+        lemma_first_none(reads);
     }
+}
+
+/// What is read along a path, where it is something, is what is read of a leaf of the
+/// path's name.
+#[verifier::spinoff_prover]
+proof fn lemma_read_is_leaf(e: Env, x: Event, from: Text, j: Json, keys: Seq<Text>) -> (m: int)
+    requires
+        parsed_value(x(from)) == value_of(j),
+        parses(j),
+        j is Object || j is List,
+        !nameless(j),
+        keys.len() > 0,
+        !(read_along(e, object_value(x(from)), keys) is Missing),
+    ensures
+        0 <= m < json_leaves(j, Seq::empty()).len(),
+        json_leaves(j, Seq::empty())[m].0 == dot_joined(keys),
+        read_value(e, value_of(json_leaves(j, Seq::empty())[m].1)) == read_along(
+            e,
+            object_value(x(from)),
+            keys,
+        ),
+{
+    let of = object_value(x(from));
+    if j is List {
+        lemma_list_object(x(from), j);
+        lemma_child_scalar(of, keys[0]);
+        lemma_got_none(of, keys);
+        assert(false);
+        0
+    } else {
+        lemma_map_object(x(from), j);
+        assert(of == value_of(j));
+        lemma_got_walk(j, keys);
+        let there = walk(j, keys)->0;
+        assert(walk(j, keys) is Some);
+        assert(got(of, keys) == value_of(there));
+        if nests(there) {
+            lemma_read_nested(e, there);
+        }
+        let members = j->Object_0;
+        assert(keys[0].len() > 0) by {
+            let i = choose|i: int| #[trigger] is_member(members, keys[0], i);
+            assert(is_member(members, keys[0], i));
+            assert(members[i].0.len() > 0);
+        }
+        lemma_joined_dots(keys);
+        lemma_leaf_at(j, Seq::empty(), keys)
+    }
+}
+
+/// Where one leaf has a name, that is what is read along the cuts of the name.
+#[verifier::spinoff_prover]
+proof fn lemma_read_leaf_name(
+    e: Env,
+    x: Event,
+    from: Text,
+    j: Json,
+    rest: Text,
+    parts: Seq<Text>,
+    m0: int,
+)
+    requires
+        parsed_value(x(from)) == value_of(j),
+        parses(j),
+        j is Object || j is List,
+        !nameless(j),
+        parts.len() > 0,
+        no_dots(parts),
+        dot_joined(parts) == rest,
+        rest.len() > 0,
+        no_bracket(rest),
+        0 <= m0 < json_leaves(j, Seq::empty()).len(),
+        json_leaves(j, Seq::empty())[m0].0 == rest,
+        forall|m: int|
+            0 <= m < json_leaves(j, Seq::empty()).len() && (#[trigger] json_leaves(
+                j,
+                Seq::empty(),
+            )[m]).0 == rest ==> m == m0,
+    ensures
+        first_of(reads_of(e, object_value(x(from)), cuts(parts))) == read_value(
+            e,
+            value_of(json_leaves(j, Seq::empty())[m0].1),
+        ),
+{
+    let leaves = json_leaves(j, Seq::empty());
+    let leaf = leaves[m0].1;
+    let rv = read_value(e, value_of(leaf));
+    let of = object_value(x(from));
+    let paths = cuts(parts);
+    let reads = reads_of(e, of, paths);
+    lemma_cuts_join(parts);
+    assert forall|i: int| 0 <= i < reads.len() implies (#[trigger] reads[i]) is Missing || reads[i]
+        == rv by {
+        if !(reads[i] is Missing) {
+            let m = lemma_read_is_leaf(e, x, from, j, paths[i]);
+            assert(leaves[m].0 == rest);
+        }
+    }
+    if j is List {
+        let items = j->List_0;
+        if items.len() > 0 {
+            lemma_list_marks(items, m0);
+        }
+        assert(false);
+    }
+    let members = j->Object_0;
+    if members.len() == 0 {
+        assert(leaves =~= seq![(Seq::<char>::empty(), j)]);
+        assert(false);
+    }
+    assert(leaves =~= member_runs(members, Seq::empty()).flatten());
+    let (i, k) = lemma_member_of_leaf(members, Seq::empty(), m0);
+    let key = members[i].0;
+    assert(member_path(Seq::empty(), key) == key);
+    assert(key.len() > 0);
+    assert(parses(members[i].1)) by {
+        reveal(parses);
+        assert(parses(members[i].1));
+    }
+    assert forall|c: int| 0 <= c < rest.len() implies rest[c] != '[' by {}
+    lemma_path_under(members[i].1, key, k);
+    let more = choose|path: Seq<Text>|
+        walk(members[i].1, path) == Some(leaf) && rest == #[trigger] joined(key, path);
+    let keys = seq![key] + more;
+    assert(keys.drop_first() =~= more);
+    assert(keys[0] == key);
+    super::json_path::lemma_chosen(members, key, i);
+    assert(is_member(members, keys[0], i));
+    assert(walk(j, keys) == Some(leaf));
+    lemma_joined_dots(keys);
+    assert(joined(Seq::empty(), keys) == joined(key, more));
+    lemma_cut_listed(parts, keys);
+    let at = choose|at: int| 0 <= at < paths.len() && #[trigger] paths[at] == keys;
+    lemma_walk_got(j, keys);
+    lemma_map_object(x(from), j);
+    assert(got(of, keys) == value_of(leaf));
+    assert(reads[at] == rv) by {
+        if off_the_way(of, keys) {
+            let n = choose|n: int|
+                0 < n <= keys.len() && bracketed(#[trigger] got(of, keys.take(n)));
+            assert(n == keys.len());
+            assert(keys.take(n) =~= keys);
+        }
+    }
+    lemma_first_same(reads, rv);
 }
 
 /// Whether some column of a record has a name.
@@ -635,7 +790,7 @@ pub(in crate::cql) open spec fn has_name(r: Record, name: Text) -> bool {
     exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == name
 }
 
-proof fn lemma_no_name(r: Record, name: Text)
+pub(in crate::cql) proof fn lemma_no_name(r: Record, name: Text)
     requires
         !has_name(r, name),
     ensures
@@ -659,7 +814,7 @@ proof fn lemma_no_name(r: Record, name: Text)
     }
 }
 
-proof fn lemma_get_map(r: Record, k: Text)
+pub(in crate::cql) proof fn lemma_get_map(r: Record, k: Text)
     ensures
         child(Value::Map(r), k) == value_at(r, k),
 {
@@ -697,17 +852,17 @@ proof fn lemma_map_object(v: Value, j: Json)
 }
 
 /// Of an event whose field is no object or array, nothing is read.
-proof fn lemma_nothing_read(e: Env, x: Event, from: Text, prefix: Text, name: Text)
+proof fn lemma_nothing_read(e: Env, x: Event, from: Text, parts: Seq<Text>, name: Text)
     requires
+        parts.len() > 0,
         !there(x(from)) || match read_json(text_of(x(from))) {
             Some(j) => !parses(j) || !(j is Object || j is List),
             None => true,
         },
     ensures
-        new_value(e, x, from, prefix, name) == x(name),
+        new_value(e, x, from, parts, name) == x(name),
 {
     let v = x(from);
-    let rest = name.skip(prefix.len() as int);
     assert(one_string(object_value(v))) by {
         reveal_with_fuel(value_of, 1);
         if there(v) {
@@ -718,7 +873,7 @@ proof fn lemma_nothing_read(e: Env, x: Event, from: Text, prefix: Text, name: Te
             }
         }
     }
-    lemma_child_scalar(object_value(v), rest);
+    lemma_none_read(e, object_value(v), parts);
 }
 
 /// An event that the filter keeps is given one that has in the named columns what the
@@ -729,12 +884,19 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
     x: Event,
     from: Text,
     prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
     named: spec_fn(Text) -> bool,
     kept: bool,
 )
     requires
-        forall|k: int| 0 <= k < to.len() ==> plain_under(prefix, (#[trigger] to[k]).0),
+        parts.len() == to.len(),
+        forall|k: int|
+            0 <= k < to.len() ==> plain_under(prefix, (#[trigger] to[k]).0) && split_of(
+                prefix,
+                to[k].0,
+                parts[k],
+            ),
         forall|name: Text|
             name.len() > 0 && #[trigger] named(name) && super::super::stages::parsed::under(
                 prefix,
@@ -745,14 +907,14 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
         ({
             let gives = json_gives(from, prefix, Nulls::Discard, false, false);
             if kept {
-                allows_alike(gives, set_by(from, prefix, to), named, g, x)
+                allows_alike(gives, set_by(from, parts, to), named, g, x)
             } else {
                 gives(g, x, None)
             }
         }),
 {
     let gives = json_gives(from, prefix, Nulls::Discard, false, false);
-    let does = set_by(from, prefix, to);
+    let does = set_by(from, parts, to);
     let v = x(from);
     if !kept {
         return;
@@ -765,8 +927,11 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
             g,
             x,
         )(name) by {
-            lemma_set_value(g, x, from, prefix, to, name);
-            lemma_nothing_read(g.env, x, from, prefix, name);
+            let k = lemma_set_value(g, x, from, parts, to, name);
+            if exists|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name {
+                assert(split_of(prefix, to[k].0, parts[k]));
+                lemma_nothing_read(g.env, x, from, parts[k], name);
+            }
         }
         return;
     }
@@ -786,9 +951,12 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
                 made(name)
             }
     };
-    assert forall|name: Text| name.len() > 0 && !super::super::stages::parsed::under(prefix, name)
-        implies #[trigger] does(g, x)(name) == x(name) by {
-        lemma_set_value(g, x, from, prefix, to, name);
+    assert forall|name: Text|
+        name.len() > 0 && !super::super::stages::parsed::under(
+            prefix,
+            name,
+        ) implies #[trigger] does(g, x)(name) == x(name) by {
+        let k = lemma_set_value(g, x, from, parts, to, name);
         assert(!exists|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name) by {
             assert forall|k: int| 0 <= k < to.len() implies (#[trigger] to[k]).0 != name by {
                 assert(plain_under(prefix, to[k].0));
@@ -812,12 +980,11 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
         x,
     )(name) by {
         if !nameless(j) && !named_twice(leaves, prefix, name) {
-            lemma_set_value(g, x, from, prefix, to, name);
+            let k = lemma_set_value(g, x, from, parts, to, name);
             if exists|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name {
-                let k = choose|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name;
-                assert(plain_under(prefix, to[k].0));
+                assert(plain_under(prefix, to[k].0) && split_of(prefix, to[k].0, parts[k]));
                 assert(parsed_value(x(from)) == value_of(j));
-                lemma_written_name(g.env, x, from, prefix, j, name);
+                lemma_written_name(g.env, x, from, prefix, j, name, parts[k]);
                 assert(made == assign_all(x, leaf_writes(g.env, x, leaves, prefix))) by {
                     assert(leaf_writes(g.env, x, leaves, prefix) =~= Seq::new(
                         leaves.len(),
@@ -846,20 +1013,47 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
 
 // ---- The nodes
 /// What the term of one column is worth.
-pub(in crate::cql) open spec fn column_says(from: Text, prefix: Text, name: Text) -> spec_fn(Asked) -> Value {
+pub(in crate::cql) open spec fn column_says(from: Text, parts: Seq<Text>, name: Text) -> spec_fn(
+    Asked,
+) -> Value {
     |q: Asked|
-        first_of(
-            seq![
-                read_value(q.env, child(read(q, object()), name.skip(prefix.len() as int))),
-                field(q, name),
-            ],
-        )
+        first_of(seq![first_of(reads_of(q.env, read(q, object()), cuts(parts))), field(q, name)])
 }
 
-pub(in crate::cql) open spec fn columns_say(from: Text, prefix: Text, to: Seq<(Text, bool)>) -> spec_fn(
-    Asked,
-) -> Seq<Value> {
-    |q: Asked| Seq::new(to.len(), |k: int| column_says(from, prefix, to[k].0)(q))
+pub(in crate::cql) open spec fn columns_say(
+    from: Text,
+    parts: Seq<Seq<Text>>,
+    to: Seq<(Text, bool)>,
+) -> spec_fn(Asked) -> Seq<Value> {
+    |q: Asked| Seq::new(to.len(), |k: int| column_says(from, parts[k], to[k].0)(q))
+}
+
+/// What is read along some paths is what one field holds.
+pub(in crate::cql) proof fn lemma_reads_flat(e: Env, of: Value, paths: Seq<Seq<Text>>)
+    ensures
+        one_string(first_of(reads_of(e, of, paths))),
+{
+    let reads = reads_of(e, of, paths);
+    assert forall|i: int| 0 <= i < reads.len() implies one_string(#[trigger] reads[i]) by {
+        lemma_read_flat(e, got(of, paths[i]));
+    }
+    lemma_first_flat(reads);
+}
+
+proof fn lemma_first_flat(values: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < values.len() ==> one_string(#[trigger] values[i]),
+    ensures
+        one_string(first_of(values)),
+    decreases values.len(),
+{
+    if values.len() > 0 && values[0] is Missing {
+        let rest = values.drop_first();
+        assert forall|i: int| 0 <= i < rest.len() implies one_string(#[trigger] rest[i]) by {
+            assert(rest[i] == values[i + 1]);
+        }
+        lemma_first_flat(rest);
+    }
 }
 
 proof fn lemma_first_of_two(a: Value, b: Value)
@@ -881,7 +1075,7 @@ proof fn lemma_columns_set(
     names: Names,
     s: Shape,
     from: Text,
-    prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
     vee: Held,
 )
@@ -894,13 +1088,13 @@ proof fn lemma_columns_set(
             names,
             marked(s, from, vee),
             to,
-            columns_say(from, prefix, to),
-            made_by(set_by(from, prefix, to)),
+            columns_say(from, parts, to),
+            made_by(set_by(from, parts, to)),
         ),
 {
     let m = marked(s, from, vee);
-    let values = columns_say(from, prefix, to);
-    let does = set_by(from, prefix, to);
+    let values = columns_say(from, parts, to);
+    let does = set_by(from, parts, to);
     assert forall|w: World, row: Record|
         #![trigger has_plans(w, names), fit(ground(w), m, row)]
         has_plans(w, names) && fit(ground(w), m, row) implies {
@@ -923,18 +1117,18 @@ proof fn lemma_columns_set(
         assert(read(q, object()) == one(v));
         lemma_one_object(field(q, from));
         assert(read(q, object()) == object_value(was(from)));
-        assert(values(q) =~= new_values(g.env, was, from, prefix, to)) by {
+        assert(values(q) =~= new_values(g.env, was, from, parts, to)) by {
             assert forall|k: int| 0 <= k < to.len() implies values(q)[k] == #[trigger] new_values(
                 g.env,
                 was,
                 from,
-                prefix,
+                parts,
                 to,
             )[k] by {
                 let name = to[k].0;
                 assert(was(name) == field(q, name));
                 lemma_first_of_two(
-                    read_value(g.env, child(read(q, object()), name.skip(prefix.len() as int))),
+                    first_of(reads_of(g.env, read(q, object()), cuts(parts[k]))),
                     field(q, name),
                 );
             }
@@ -967,19 +1161,13 @@ proof fn lemma_one_object(v: Value)
 }
 
 /// The values of the columns are what fields hold.
-proof fn lemma_columns_hold(
-    names: Names,
-    s: Shape,
-    from: Text,
-    prefix: Text,
-    name: Text,
-)
+proof fn lemma_columns_hold(names: Names, s: Shape, from: Text, parts: Seq<Text>, name: Text)
     requires
         name.len() > 0,
     ensures
-        holds_field(names, s.query, s.cols, column_says(from, prefix, name), false),
+        holds_field(names, s.query, s.cols, column_says(from, parts, name), false),
 {
-    let says = column_says(from, prefix, name);
+    let says = column_says(from, parts, name);
     assert forall|w: World, row: Record|
         #![trigger has_plans(w, names), super::sound(ground(w), s.query, s.cols, row)]
         has_plans(w, names) && super::sound(ground(w), s.query, s.cols, row) implies {
@@ -987,8 +1175,8 @@ proof fn lemma_columns_hold(
         settled(v) && one_string(v)
     } by {
         let q = asked(ground(w), s.query, s.cols, row);
-        let r = read_value(q.env, child(read(q, object()), name.skip(prefix.len() as int)));
-        lemma_read_flat(q.env, child(read(q, object()), name.skip(prefix.len() as int)));
+        let r = first_of(reads_of(q.env, read(q, object()), cuts(parts)));
+        lemma_reads_flat(q.env, read(q, object()), cuts(parts));
         lemma_first_of_two(r, field(q, name));
         lemma_field_settled(ground(w), s.query, s.cols, row, name);
         reveal_with_fuel(one, 2);
@@ -1007,7 +1195,7 @@ proof fn lemma_columns_flow(
     t: Shape,
     kept: May,
     from: Text,
-    prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
     was_there: Set<Text>,
     still_there: Set<Text>,
@@ -1039,16 +1227,16 @@ proof fn lemma_columns_flow(
                 s.query,
                 s.cols,
                 (#[trigger] of_set[k]).1,
-                column_says(from, prefix, to[k].0),
+                column_says(from, parts[k], to[k].0),
             ),
         forall|p: means::Plan| #[trigger]
             says_plan(mapped, p) ==> says_map(p, passed, of_set, None, Seq::empty()),
     ensures
-        flows(mapped, names, t, behind(kept, each_by(made_by(set_by(from, prefix, to))))),
+        flows(mapped, names, t, behind(kept, each_by(made_by(set_by(from, parts, to))))),
 {
     let m = marked(s, from, vee);
-    let values = columns_say(from, prefix, to);
-    let does = set_by(from, prefix, to);
+    let values = columns_say(from, parts, to);
+    let does = set_by(from, parts, to);
     let keys = Seq::<Text>::empty();
     lemma_by_keys(Seq::empty(), false);
     assert(heeds(m.by, keys)) by {
@@ -1068,7 +1256,7 @@ proof fn lemma_columns_flow(
         (#[trigger] of_set[k]).1,
         nth(values, k),
     ) by {
-        lemma_nth_column(from, prefix, to, k);
+        lemma_nth_column(from, parts, to, k);
     }
     assert forall|k: int|
         0 <= k < to.len() && (exists|x: means::Term| #[trigger]
@@ -1079,10 +1267,10 @@ proof fn lemma_columns_flow(
         nth(values, k),
         (#[trigger] to[k]).1,
     ) by {
-        lemma_nth_column(from, prefix, to, k);
-        lemma_columns_hold(names, m, from, prefix, to[k].0);
+        lemma_nth_column(from, parts, to, k);
+        lemma_columns_hold(names, m, from, parts[k], to[k].0);
     }
-    lemma_columns_set(names, s, from, prefix, to, vee);
+    lemma_columns_set(names, s, from, parts, to, vee);
     assert forall|w: World, row: Record, new: Record|
         #![trigger has_plans(w, names), fit(ground(w), m, row), (t.also)(ground(w), new)]
         has_plans(w, names) && fit(ground(w), m, row) && is_behind(
@@ -1106,21 +1294,30 @@ proof fn lemma_columns_flow(
         }
     }
     assert forall|q: Asked| (#[trigger] values(q)).len() == of_set.len() by {}
-    lemma_puts_flows(mapped, passed, of_set, names, m, t.also, kept, keys, to, values, made_by(does));
+    lemma_puts_flows(
+        mapped,
+        passed,
+        of_set,
+        names,
+        m,
+        t.also,
+        kept,
+        keys,
+        to,
+        values,
+        made_by(does),
+    );
     assert(Shape { cols: sets_in(m.cols, to), also: t.also, ..m } =~= t);
 }
 
-proof fn lemma_nth_column(from: Text, prefix: Text, to: Seq<(Text, bool)>, k: int)
+proof fn lemma_nth_column(from: Text, parts: Seq<Seq<Text>>, to: Seq<(Text, bool)>, k: int)
     requires
         0 <= k < to.len(),
     ensures
-        nth(columns_say(from, prefix, to), k) =~= column_says(from, prefix, to[k].0),
+        nth(columns_say(from, parts, to), k) =~= column_says(from, parts[k], to[k].0),
 {
-    assert forall|q: Asked| #[trigger] nth(columns_say(from, prefix, to), k)(q) == column_says(
-        from,
-        prefix,
-        to[k].0,
-    )(q) by {}
+    assert forall|q: Asked| #[trigger]
+        nth(columns_say(from, parts, to), k)(q) == column_says(from, parts[k], to[k].0)(q) by {}
 }
 
 /// Whether the filter keeps an event: `said` of what it is asked.
@@ -1166,7 +1363,12 @@ proof fn lemma_object_filtered(
                 kept_object(w.env, here.row),
             ),
     ensures
-        flows(passed, names, marked(s, from, vee), behind(may, passing(s.query, s.cols, kept_by(from)))),
+        flows(
+            passed,
+            names,
+            marked(s, from, vee),
+            behind(may, passing(s.query, s.cols, kept_by(from))),
+        ),
 {
     let said = kept_by(from);
     lemma_by_keys(Seq::empty(), false);
@@ -1191,6 +1393,33 @@ proof fn lemma_object_filtered(
     lemma_filtered_fit(passed, put, names, m, may, test, said);
 }
 
+/// Two events alike in their fields are alike behind the `map`.
+proof fn lemma_set_alike(
+    g: Ground,
+    a: Event,
+    b: Event,
+    from: Text,
+    parts: Seq<Seq<Text>>,
+    to: Seq<(Text, bool)>,
+)
+    requires
+        from.len() > 0,
+        alike(a, b),
+    ensures
+        alike(set_by(from, parts, to)(g, a), set_by(from, parts, to)(g, b)),
+{
+    assert forall|name: Text| name.len() > 0 implies #[trigger] set_by(from, parts, to)(g, a)(name)
+        == #[trigger] set_by(from, parts, to)(g, b)(name) by {
+        lemma_last_name(to, name);
+        assert(a(from) == b(from));
+        assert(a(name) == b(name));
+        let i = last_of(super::layouts::columns_of(to), column_of(name));
+        if i >= 0 {
+            assert(to[i].0 == name);
+        }
+    }
+}
+
 /// A `map` of [`set_by`] behind that filter is `parseJson()`.
 #[verifier::spinoff_prover]
 proof fn lemma_plain_means(
@@ -1201,10 +1430,13 @@ proof fn lemma_plain_means(
     may: May,
     from: Text,
     prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
     named: spec_fn(Text) -> bool,
 )
     requires
+        parts.len() == to.len(),
+        forall|k: int| 0 <= k < to.len() ==> split_of(prefix, (#[trigger] to[k]).0, parts[k]),
         from.len() > 0,
         forall|k: int| 0 <= k < to.len() ==> plain_under(prefix, (#[trigger] to[k]).0),
         forall|name: Text|
@@ -1218,7 +1450,7 @@ proof fn lemma_plain_means(
             t,
             behind(
                 behind(may, passing(s.query, s.cols, kept_by(from))),
-                each_by(made_by(set_by(from, prefix, to))),
+                each_by(made_by(set_by(from, parts, to))),
             ),
         ),
     ensures
@@ -1237,9 +1469,13 @@ proof fn lemma_plain_means(
 {
     hide(json_gives);
     hide(read_value);
+    hide(new_value);
+    hide(set_by);
+    hide(plain_under);
+    hide(split_of);
     hide(object_value);
     let said = kept_by(from);
-    let does = set_by(from, prefix, to);
+    let does = set_by(from, parts, to);
     let gives = json_gives(from, prefix, Nulls::Discard, false, false);
     assert forall|g: Ground, x: Event|
         #![trigger genuine(g, s.query, s.cols, x)]
@@ -1258,18 +1494,12 @@ proof fn lemma_plain_means(
                 }
             }
         }
-        lemma_plain_allowed(g, x, from, prefix, to, named, keeps);
+        lemma_plain_allowed(g, x, from, prefix, parts, to, named, keeps);
     }
     assert forall|g: Ground, a: Event, b: Event|
         #![trigger does(g, a), does(g, b)]
         alike(a, b) implies alike(does(g, a), does(g, b)) by {
-        assert forall|name: Text| name.len() > 0 implies #[trigger] does(g, a)(name)
-            == #[trigger] does(g, b)(name) by {
-            lemma_set_value(g, a, from, prefix, to, name);
-            lemma_set_value(g, b, from, prefix, to, name);
-            assert(a(from) == b(from));
-            assert(a(name) == b(name));
-        }
+        lemma_set_alike(g, a, b, from, parts, to);
     }
     lemma_filtered_named(gone, names, t, may, s.query, s.cols, said, does, gives, named);
 }
@@ -1292,12 +1522,15 @@ pub(in crate::cql) proof fn lemma_plain_nodes(
     may: May,
     from: Text,
     prefix: Text,
+    parts: Seq<Seq<Text>>,
     to: Seq<(Text, bool)>,
     was_there: Set<Text>,
     still_there: Set<Text>,
     named: spec_fn(Text) -> bool,
 )
     requires
+        parts.len() == to.len(),
+        forall|k: int| 0 <= k < to.len() ==> split_of(prefix, (#[trigger] to[k]).0, parts[k]),
         from.len() > 0,
         flows(input, names, s, may),
         closed(may),
@@ -1340,7 +1573,7 @@ pub(in crate::cql) proof fn lemma_plain_nodes(
                 s.query,
                 s.cols,
                 (#[trigger] of_set[k]).1,
-                column_says(from, prefix, to[k].0),
+                column_says(from, parts[k], to[k].0),
             ),
         forall|p: means::Plan| #[trigger]
             says_plan(mapped, p) ==> says_map(p, passed, of_set, None, Seq::empty()),
@@ -1385,13 +1618,27 @@ pub(in crate::cql) proof fn lemma_plain_nodes(
     }
     lemma_unchanged(may, unchanged());
     // The columns.
-    let does = set_by(from, prefix, to);
-    lemma_columns_flow(mapped, passed, of_set, names, s, t, kept, from, prefix, to, was_there, still_there, vee);
+    let does = set_by(from, parts, to);
+    lemma_columns_flow(
+        mapped,
+        passed,
+        of_set,
+        names,
+        s,
+        t,
+        kept,
+        from,
+        parts,
+        to,
+        was_there,
+        still_there,
+        vee,
+    );
     let full = behind(kept, each_by(made_by(does)));
     lemma_own_gone(gone, mapped, names, t, t, full);
     super::chain::lemma_behind_closed(kept, each_by(made_by(does)));
     lemma_unchanged(full, unchanged());
-    lemma_plain_means(gone, names, s, t, may, from, prefix, to, named);
+    lemma_plain_means(gone, names, s, t, may, from, prefix, parts, to, named);
 }
 
 } // verus!

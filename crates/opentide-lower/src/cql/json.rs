@@ -20,9 +20,13 @@ use opentide_cql::reading::Call;
 /// The column of the object.
 const OBJECT: &str = "$json";
 
+vstd::prelude::verus! {
+
 /// The most keys of a path that are looked up: a key may have a `.` too, so a
 /// name of so many parts has two to the power of one less readings.
-const KEYS: usize = 5;
+pub(super) const KEYS: usize = 5;
+
+} // verus!
 
 /// One step of a path into an object.
 enum Key {

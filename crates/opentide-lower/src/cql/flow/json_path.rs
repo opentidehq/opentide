@@ -385,7 +385,7 @@ proof fn lemma_after_name(at: Text, path: Seq<Text>)
 }
 
 /// The member that a name chooses is the one that has it.
-proof fn lemma_chosen(members: Seq<(Text, Json)>, name: Text, i: int)
+pub(super) proof fn lemma_chosen(members: Seq<(Text, Json)>, name: Text, i: int)
     requires
         parses(Json::Object(members)),
         is_member(members, name, i),
