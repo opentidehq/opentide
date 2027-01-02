@@ -25,6 +25,8 @@ use super::super::stages::rows::{assign_all, columns_set, fewer};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, text_of, there};
 #[cfg(verus_keep_ghost)]
+use super::columns::lemma_field_settled;
+#[cfg(verus_keep_ghost)]
 use super::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
 use super::fields_set::lemma_with_named;
@@ -80,10 +82,7 @@ pub open spec fn csv_column_value(
         None => Value::Missing,
         Some(t) => if csv_plain(t, delimiter, trim) && csv_read(t, delimiter, trim) is Some {
             part_value(
-                csv_parts(
-                    csv_read(t, delimiter, trim)->0,
-                    second(e, open_name("csv_quoted"@)),
-                ),
+                csv_parts(csv_read(t, delimiter, trim)->0, second(e, open_name("csv_quoted"@))),
                 i,
                 exclude_empty,
             )
@@ -131,13 +130,12 @@ pub open spec fn csv_to(
 /// What a field holds once several, each of its own name, are assigned.
 proof fn lemma_assigned(e: Event, to: Seq<(Text, Value)>, name: Text)
     requires
-        forall|i: int, j: int| 0 <= i < j < to.len() ==> (#[trigger] to[i]).0 != (#[trigger] to[j]).0,
+        forall|i: int, j: int|
+            0 <= i < j < to.len() ==> (#[trigger] to[i]).0 != (#[trigger] to[j]).0,
     ensures
         forall|i: int|
-            0 <= i < to.len() && (#[trigger] to[i]).0 == name ==> assign_all(e, to)(name) == or_else(
-                to[i].1,
-                e(name),
-            ),
+            0 <= i < to.len() && (#[trigger] to[i]).0 == name ==> assign_all(e, to)(name)
+                == or_else(to[i].1, e(name)),
         (forall|i: int| 0 <= i < to.len() ==> (#[trigger] to[i]).0 != name) ==> assign_all(e, to)(
             name,
         ) == e(name),
@@ -146,13 +144,29 @@ proof fn lemma_assigned(e: Event, to: Seq<(Text, Value)>, name: Text)
     if to.len() > 0 {
         let less = to.drop_last();
         lemma_assigned(e, less, name);
-        assert forall|i: int| 0 <= i < less.len() implies #[trigger] less[i] == to[i] by {}
         let (f, v) = to.last();
-        assert(to[to.len() - 1] == (f, v));
-        if f == name {
-            assert forall|i: int| 0 <= i < less.len() implies (#[trigger] less[i]).0 != name by {
-                assert(to[i].0 != to[to.len() - 1].0);
+        let last = to.len() - 1;
+        assert(to[last] == (f, v));
+        assert forall|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name implies assign_all(
+            e,
+            to,
+        )(name) == or_else(to[i].1, e(name)) by {
+            if i == last {
+                assert forall|k: int| 0 <= k < less.len() implies (#[trigger] less[k]).0
+                    != name by {
+                    assert(less[k] == to[k]);
+                    assert(to[k].0 != to[last].0);
+                }
+            } else {
+                assert(less[i] == to[i]);
+                assert(to[i].0 != to[last].0);
             }
+        }
+        if forall|i: int| 0 <= i < to.len() ==> (#[trigger] to[i]).0 != name {
+            assert forall|k: int| 0 <= k < less.len() implies (#[trigger] less[k]).0 != name by {
+                assert(less[k] == to[k]);
+            }
+            assert(to[last].0 != name);
         }
     }
 }
@@ -171,6 +185,7 @@ proof fn lemma_csv_allows(
         from.len() > 0,
         columns.no_duplicates(),
         forall|i: int| 0 <= i < columns.len() ==> (#[trigger] columns[i]).len() > 0,
+        x(from) is Missing || formal::as_text(x(from)) is Some,
     ensures
         allows_alike(
             csv_gives(from, columns, delimiter, exclude_empty, trim),
@@ -188,7 +203,14 @@ proof fn lemma_csv_allows(
         columns.len(),
         |k: int|
             or_else(
-                csv_column_value(g.env, formal::as_text(x(from)), k, delimiter, trim, exclude_empty),
+                csv_column_value(
+                    g.env,
+                    formal::as_text(x(from)),
+                    k,
+                    delimiter,
+                    trim,
+                    exclude_empty,
+                ),
                 x(columns[k]),
             ),
     );
@@ -234,7 +256,7 @@ proof fn lemma_csv_allows(
             if exists|k: int| 0 <= k < columns.len() && columns[k] == name {
                 let k = choose|k: int| 0 <= k < columns.len() && columns[k] == name;
                 assert(fields[k].0 == name);
-                let i = super::layouts::last_of(
+                let i = super::maps::last_of(
                     super::layouts::columns_of(fields),
                     crate::cql::meaning::column_of(name),
                 );
@@ -246,10 +268,11 @@ proof fn lemma_csv_allows(
                     assert(list[k].0 == name);
                 }
             } else {
-                assert forall|i: int| 0 <= i < list.len() implies (#[trigger] list[i]).0 != name by {
+                assert forall|i: int| 0 <= i < list.len() implies (#[trigger] list[i]).0
+                    != name by {
                     assert(columns[i] != name);
                 }
-                let i = super::layouts::last_of(
+                let i = super::maps::last_of(
                     super::layouts::columns_of(fields),
                     crate::cql::meaning::column_of(name),
                 );
@@ -259,11 +282,12 @@ proof fn lemma_csv_allows(
             }
         }
     } else {
-        assert forall|name: Text| name.len() > 0 && !columns.to_set().contains(name) implies #[trigger] made(
+        assert forall|name: Text|
+            name.len() > 0 && !columns.to_set().contains(name) implies #[trigger] made(name) == x(
             name,
-        ) == x(name) by {
+        ) by {
             lemma_with_named(x, fields, values, name);
-            let i = super::layouts::last_of(
+            let i = super::maps::last_of(
                 super::layouts::columns_of(fields),
                 crate::cql::meaning::column_of(name),
             );
@@ -314,47 +338,61 @@ pub proof fn lemma_csv_stage(
             j,
             names,
             s,
-            behind(
-                may,
-                each_zero_or_one(csv_gives(from, columns, delimiter, exclude_empty, trim)),
-            ),
+            behind(may, each_zero_or_one(csv_gives(from, columns, delimiter, exclude_empty, trim))),
         ),
 {
     let gives = csv_gives(from, columns, delimiter, exclude_empty, trim);
     let to = csv_to(from, columns, delimiter, exclude_empty, trim);
     let named = |name: Text| true;
-    assert forall|g: Ground, x: Event| #![trigger genuine(g, query, cols, x)]
+    assert forall|g: Ground, x: Event|
+        #![trigger genuine(g, query, cols, x)]
         genuine(g, query, cols, x) implies if says(asked(g, query, cols, row_of(x))) {
         allows_alike(gives, to, named, g, x)
     } else {
         gives(g, x, None)
     } by {
         let q = asked(g, query, cols, row_of(x));
+        lemma_field_settled(g, query, cols, row_of(x), from);
+        assert(x(from) == field(q, from));
+        crate::cql::flow::sort_terms::lemma_one_one(x(from));
+        assert(x(from) is Missing || formal::as_text(x(from)) is Some);
         if says(q) {
             lemma_csv_allows(g, x, from, columns, delimiter, exclude_empty, trim);
         } else {
-            assert(x(from) == field(q, from));
-            crate::cql::flow::sort_terms::lemma_one_one(x(from));
+            assert(formal::as_text(x(from)) is None);
             assert(!there(x(from)));
         }
     }
-    assert forall|g: Ground, a: Event, b: Event| #![trigger to(g, a), to(g, b)] alike(
-        a,
-        b,
-    ) implies alike(to(g, a), to(g, b)) by {
+    assert forall|g: Ground, a: Event, b: Event|
+        #![trigger to(g, a), to(g, b)]
+        alike(a, b) implies alike(to(g, a), to(g, b)) by {
         assert(a(from) == b(from));
         assert(Seq::new(
             columns.len(),
             |k: int|
                 or_else(
-                    csv_column_value(g.env, formal::as_text(a(from)), k, delimiter, trim, exclude_empty),
+                    csv_column_value(
+                        g.env,
+                        formal::as_text(a(from)),
+                        k,
+                        delimiter,
+                        trim,
+                        exclude_empty,
+                    ),
                     a(columns[k]),
                 ),
         ) =~= Seq::new(
             columns.len(),
             |k: int|
                 or_else(
-                    csv_column_value(g.env, formal::as_text(b(from)), k, delimiter, trim, exclude_empty),
+                    csv_column_value(
+                        g.env,
+                        formal::as_text(b(from)),
+                        k,
+                        delimiter,
+                        trim,
+                        exclude_empty,
+                    ),
                     b(columns[k]),
                 ),
         )) by {
@@ -368,19 +406,29 @@ pub proof fn lemma_csv_stage(
     lemma_filtered_named(j, names, s, may, query, cols, says, to, gives, named);
     let narrow = behind(may, on_named(each_zero_or_one(gives), named));
     let wide = behind(may, each_zero_or_one(gives));
-    assert forall|g: Ground, out: super::super::stages::Events| #[trigger] narrow(g, out) implies wide(
-        g,
-        out,
-    ) by {
-        let (before, mid) = choose|before: super::super::stages::Events, mid: super::super::stages::Events|
-            #[trigger] may(g, before) && #[trigger] on_named(each_zero_or_one(gives), named)(g, before, mid)
+    assert forall|g: Ground, out: super::super::stages::Events| #[trigger]
+        narrow(g, out) implies wide(g, out) by {
+        let (before, mid) = choose|
+            before: super::super::stages::Events,
+            mid: super::super::stages::Events,
+        | #[trigger]
+            may(g, before) && #[trigger] on_named(each_zero_or_one(gives), named)(g, before, mid)
                 && all_alike(mid, out);
         let made = choose|made: super::super::stages::Events| #[trigger]
-            each_zero_or_one(gives)(g, before, made) && super::super::stages::named::agree_on(made, mid, named);
+            each_zero_or_one(gives)(g, before, made) && super::super::stages::named::agree_on(
+                made,
+                mid,
+                named,
+            );
         assert(all_alike(made, out)) by {
-            assert forall|i: int| 0 <= i < made.len() implies alike(#[trigger] made[i], #[trigger] out[i]) by {
+            assert forall|i: int| 0 <= i < made.len() implies alike(
+                #[trigger] made[i],
+                #[trigger] out[i],
+            ) by {
                 assert(alike(mid[i], out[i]));
-                assert forall|name: Text| name.len() > 0 implies #[trigger] made[i](name) == out[i](name) by {
+                assert forall|name: Text| name.len() > 0 implies #[trigger] made[i](name) == out[i](
+                    name,
+                ) by {
                     assert(named(name));
                     assert(made[i](name) == mid[i](name));
                     assert(mid[i](name) == out[i](name));

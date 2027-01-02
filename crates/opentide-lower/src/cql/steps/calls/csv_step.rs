@@ -36,6 +36,8 @@ use super::super::super::flow::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::given::lemma_argument;
 #[cfg(verus_keep_ghost)]
+use super::super::super::kv_value::held;
+#[cfg(verus_keep_ghost)]
 use super::super::super::lemma_plans_vendors;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Asked, args_of, argument, field, open_name, unticked};
@@ -57,8 +59,6 @@ use super::super::boxes::settable;
 use super::super::chain::staged;
 use super::super::written::{given, names_written, switched, text_written};
 #[cfg(verus_keep_ghost)]
-use super::kv_step::{text_is, text_worth};
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Predicate, Term};
 #[cfg(verus_keep_ghost)]
@@ -67,7 +67,9 @@ use crate::placed::{put, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground, has_plans};
 #[cfg(verus_keep_ghost)]
-use crate::told::{held, second, tells, true_when, worth};
+use crate::told::{
+    lemma_literal_tells, lemma_open_tells, lemma_present_tells, second, tells, true_when, worth,
+};
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -80,10 +82,44 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value};
 
+verus! {
+
 /// The most columns a `parseCsv()` names.
 const COLUMNS: usize = 64;
 
-verus! {
+spec fn text_worth(w: World, at: Scope, text: Term, of: Option<Text>) -> bool {
+    worth(w, text, at, held(of))
+}
+
+/// Whether a term is the text of the field that is read, wherever it is seen.
+spec fn text_is(
+    names: crate::told::plans::Names,
+    query: Text,
+    cols: crate::cql::meaning::Layout,
+    text: Term,
+    from: Text,
+) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger]
+        (Place { query, cols }).sees(q, w, s) ==> text_worth(
+            w,
+            s,
+            text,
+            formal::as_text(field(q, from)),
+        )
+}
+
+/// A value as a text is what is read as its text.
+proof fn lemma_text_of(v: Value)
+    ensures
+        opentide_semantics::number::cast(
+            v,
+            opentide_semantics::words::Kind::Str,
+            None,
+            opentide_semantics::words::Fraction::Cut,
+        ) == held(formal::as_text(v)),
+{
+    crate::cql::flow::sort_terms::lemma_one_one(v);
+}
 
 /// What one column gets.
 spec fn value_says(from: Text, k: int, delimiter: char, trim: bool, exclude_empty: bool) -> Says {
@@ -100,8 +136,7 @@ spec fn column_says(
     trim: bool,
     exclude_empty: bool,
 ) -> Says {
-    |q: Asked|
-        or_else(value_says(from, k, delimiter, trim, exclude_empty)(q), field(q, column))
+    |q: Asked| or_else(value_says(from, k, delimiter, trim, exclude_empty)(q), field(q, column))
 }
 
 /// The `map` that sets the columns is what [`csv_to`] says.
@@ -347,6 +382,32 @@ fn distinct(columns: &[String]) -> bool {
 
 #[verus_verify]
 impl Lowerer<'_> {
+    /// The text of the field that `parseCsv()` reads.
+    #[verus_spec(r =>
+        requires
+            from@.len() > 0,
+        ensures
+            text_is(self.plans(), self.query@, cols.layout(), r, from@),
+    )]
+    fn csv_text_term(&self, from: &str, cols: &Columns, at: ByteSpan) -> Term {
+        let read = self.read(from, cols, at).0;
+        let text = self.text_of(read, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger]
+                (Place { query: self.query@, cols: cols.layout() }).sees(q, w, s) implies text_worth(
+                w,
+                s,
+                text,
+                formal::as_text(field(q, from@)),
+            ) by {
+                let v = field(q, from@);
+                assert(worth(w, read, s, v));
+                lemma_text_of(v);
+            }
+        }
+        text
+    }
+
     /// Stated and not proved yet: the term of what one column gets. A text without a
     /// quote is split at the delimiter; one with quotes is taken apart by its values,
     /// and LogScale is asked where a quote is one that no page explains.
@@ -497,7 +558,7 @@ impl Lowerer<'_> {
             let ghost says: spec_fn(Asked) -> bool = |q: Asked|
                 second(q.env, open_name("csv_zero"@)) ==> formal::as_text(field(q, from@)) is Some;
         }
-        let text = self.kv_text(from.as_str(), &flow.cols, at);
+        let text = self.csv_text_term(from.as_str(), &flow.cols, at);
         self.csv_filter(flow, from.as_str(), &text, at);
         let mut fields: Vec<Field> = Vec::new();
         let mut k = 0;
@@ -598,6 +659,7 @@ impl Lowerer<'_> {
         not(verus_keep_ghost),
         expect(unused_variables, reason = "only its proof reads `from`")
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn csv_filter(&self, flow: &mut Flow, from: &str, text: &Term, at: ByteSpan) {
         let tested = text.again();
         proof_decl! { let ghost of = tested; }
