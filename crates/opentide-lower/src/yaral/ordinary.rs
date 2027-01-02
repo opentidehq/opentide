@@ -2692,7 +2692,7 @@ pub(super) proof fn lemma_events_made(
             made_right(m, query) && m.l == is && m.now == r && m.last == last && m.was.inputs
                 == l.inputs && m.was.rows == l.rows && m.was.search == l.search && m.was.profile
                 == l.profile && m.was.outcomes == l.outcomes && m.was.keys == l.keys
-                && finds_inputs(m.was, query),
+                && m.was.defined == l.defined && finds_inputs(m.was, query),
 {
     hide(covered_truth);
     hide(line_covered);

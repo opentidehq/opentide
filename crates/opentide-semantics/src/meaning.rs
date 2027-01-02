@@ -90,6 +90,18 @@ pub open spec fn term(w: World, x: Term, at: Scope) -> Fate<Value>
             };
             Ok(one(column(Value::Map(row), name)))
         },
+        // "The value of the same column as the row has it."
+        Term::Held(name, of) => {
+            let row = match of {
+                None => at.row,
+                Some(side) => if at.of.contains_key(side) {
+                    at.of[side]
+                } else {
+                    Seq::empty()
+                },
+            };
+            Ok(column(Value::Map(row), name))
+        },
         Term::Const(v) => Ok(v),
         Term::Call(f, args, each_element) => {
             let values = each(

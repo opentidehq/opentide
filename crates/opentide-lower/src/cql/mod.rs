@@ -507,7 +507,7 @@ proof fn lemma_list_array(cols: Columns, column: Text) -> (array: Text)
 {
     let names = cols.lists.of();
     assert(list_columns_of(names).contains(column));
-    choose|name: Text| names.contains(name) && meaning::list_column(name) == column
+    choose|name: Text| names.contains(name) && #[trigger] meaning::list_column(name) == column
 }
 
 /// The columns of some arrays with one more, and with one less.

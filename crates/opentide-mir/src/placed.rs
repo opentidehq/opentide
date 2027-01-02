@@ -508,7 +508,7 @@ finds! {
     /// The parts of a term: which key is there says what it is. What is none of
     /// these is read as a predicate.
     term(root, all, j) {
-        if find(j, "field").is_some() || find(j, "const").is_some() {
+        if find(j, "field").is_some() || find(j, "held").is_some() || find(j, "const").is_some() {
         } else if let Some(name) = find(j, "call") {
             proof_with! { Ghost(root) }
             called(all, j, name);

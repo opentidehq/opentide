@@ -23,8 +23,10 @@ slack = 100.0
 # About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
 # the others: the median of the ten push runs of `development` of 28 December 2026 (aa2a68ba7d back
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
-# in sixteen parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
-# `opentide-lower:1`, from the merge trains of 31 December 2026.
+# in twenty-one parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
+# `opentide-lower:1`, from two runs of 1 January 2027 with the jobs' swap, the longer of the two.
+# Parts 20 and 21 were one: theirs are estimates, until a run has measured them.
+# `opentide-kql` and `opentide-semantics` are from the same runs.
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
 # time has clearly changed: a stale table puts a crate that grew into a shard that then hits the
@@ -45,24 +47,29 @@ opentide-esql = 73.3
 opentide-exabeam = 47.0
 opentide-falco = 44.2
 opentide-highlight = 4.0
-opentide-kql = 211.9
+opentide-kql = 337.0
 opentide-kuery = 64.7
-"opentide-lower:1" = 850.0
-"opentide-lower:2" = 500.0
-"opentide-lower:3" = 760.0
-"opentide-lower:4" = 580.0
-"opentide-lower:5" = 600.0
-"opentide-lower:6" = 650.0
-"opentide-lower:7" = 800.0
-"opentide-lower:8" = 600.0
-"opentide-lower:9" = 650.0
-"opentide-lower:10" = 600.0
-"opentide-lower:11" = 700.0
-"opentide-lower:12" = 600.0
-"opentide-lower:13" = 600.0
-"opentide-lower:14" = 600.0
-"opentide-lower:15" = 600.0
-"opentide-lower:16" = 830.0
+"opentide-lower:1" = 750.0
+"opentide-lower:2" = 910.0
+"opentide-lower:3" = 1050.0
+"opentide-lower:4" = 830.0
+"opentide-lower:5" = 1070.0
+"opentide-lower:6" = 950.0
+"opentide-lower:7" = 1110.0
+"opentide-lower:8" = 980.0
+"opentide-lower:9" = 1140.0
+"opentide-lower:10" = 900.0
+"opentide-lower:11" = 920.0
+"opentide-lower:12" = 1010.0
+"opentide-lower:13" = 830.0
+"opentide-lower:14" = 860.0
+"opentide-lower:15" = 760.0
+"opentide-lower:16" = 890.0
+"opentide-lower:17" = 940.0
+"opentide-lower:18" = 780.0
+"opentide-lower:19" = 800.0
+"opentide-lower:20" = 850.0
+"opentide-lower:21" = 1050.0
 opentide-lsp = 6.5
 opentide-lucene = 28.2
 opentide-mir = 615.0
@@ -70,7 +77,7 @@ opentide-parse = 22.6
 opentide-real = 1.1
 opentide-s1ql = 92.3
 opentide-schema = 29.4
-opentide-semantics = 235.0
+opentide-semantics = 570.0
 opentide-sigma = 22.0
 opentide-spec = 3.7
 opentide-spl = 113.2
@@ -98,22 +105,27 @@ opentide-falco = 96.3
 opentide-highlight = 1.9
 opentide-kql = 458.3
 opentide-kuery = 188.8
-"opentide-lower:1" = 1377.0
-"opentide-lower:2" = 1426.0
-"opentide-lower:3" = 1106.0
-"opentide-lower:4" = 1575.0
-"opentide-lower:5" = 1480.0
-"opentide-lower:6" = 2010.0
-"opentide-lower:7" = 2368.0
-"opentide-lower:8" = 773.0
-"opentide-lower:9" = 2291.0
-"opentide-lower:10" = 2410.0
-"opentide-lower:11" = 1639.0
-"opentide-lower:12" = 867.0
+"opentide-lower:1" = 938.0
+"opentide-lower:2" = 1442.0
+"opentide-lower:3" = 1270.0
+"opentide-lower:4" = 887.0
+"opentide-lower:5" = 1455.0
+"opentide-lower:6" = 916.0
+"opentide-lower:7" = 1491.0
+"opentide-lower:8" = 770.0
+"opentide-lower:9" = 2911.0
+"opentide-lower:10" = 1038.0
+"opentide-lower:11" = 1641.0
+"opentide-lower:12" = 832.0
 "opentide-lower:13" = 966.0
-"opentide-lower:14" = 995.0
-"opentide-lower:15" = 1080.0
-"opentide-lower:16" = 1820.0
+"opentide-lower:14" = 969.0
+"opentide-lower:15" = 1095.0
+"opentide-lower:16" = 1330.0
+"opentide-lower:17" = 1419.0
+"opentide-lower:18" = 1354.0
+"opentide-lower:19" = 706.0
+"opentide-lower:20" = 750.0
+"opentide-lower:21" = 1250.0
 opentide-lsp = 23.1
 opentide-lucene = 82.0
 opentide-mir = 1830.6

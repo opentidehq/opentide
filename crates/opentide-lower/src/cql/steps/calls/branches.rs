@@ -1022,7 +1022,6 @@ proof fn lemma_chosen(
 }
 
 } // verus!
-
 verus! {
 
 // ---- The stages of one branch
@@ -1461,7 +1460,6 @@ spec fn branch_ok(
 }
 
 } // verus!
-
 /// One branch, lowered: the test that picks its rows, and the fields it then sets, each with
 /// whether that is a number.
 #[verus_verify]
@@ -1484,7 +1482,6 @@ spec fn arms_of(of: Seq<Picked>) -> Seq<Arm> {
 }
 
 } // verus!
-
 /// Whether an expression is a literal.
 #[verus_verify]
 #[verus_spec(r => ensures r == literal(*expr))]
@@ -2286,7 +2283,13 @@ proof fn lemma_holds_less(
 }
 
 /// What a field holds is what a field may hold.
-proof fn lemma_field_holds(names: Names, query: Text, cols: Layout, name: Text, number: bool)
+pub(in crate::cql) proof fn lemma_field_holds(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    name: Text,
+    number: bool,
+)
     requires
         name.len() > 0,
         forall|q: Asked| q.cols == cols && number ==> #[trigger] is_number(q, name),

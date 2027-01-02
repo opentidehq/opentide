@@ -492,24 +492,16 @@ proof fn lemma_plus_turns(a: (int, int), x: (int, int), y: (int, int))
     let (p, q) = a;
     let (m, e) = x;
     let (n, f) = y;
-    broadcast use vstd::arithmetic::mul::group_mul_properties;
-
+    // Each step by its own law: all of them at once is a search that may not end.
     vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(f, p * e, m * q);
     vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(e, p * f, n * q);
-    assert((p * e) * f == (p * f) * e) by {
-        vstd::arithmetic::mul::lemma_mul_is_associative(p, e, f);
-        vstd::arithmetic::mul::lemma_mul_is_associative(p, f, e);
-    }
-    assert((m * q) * f == m * (q * f)) by {
-        vstd::arithmetic::mul::lemma_mul_is_associative(m, q, f);
-    }
-    assert(n * (q * e) == (n * q) * e) by {
-        vstd::arithmetic::mul::lemma_mul_is_associative(n, q, e);
-    }
-    assert((q * e) * f == (q * f) * e) by {
-        vstd::arithmetic::mul::lemma_mul_is_associative(q, e, f);
-        vstd::arithmetic::mul::lemma_mul_is_associative(q, f, e);
-    }
+    vstd::arithmetic::mul::lemma_mul_is_commutative(e, f);
+    vstd::arithmetic::mul::lemma_mul_is_associative(p, e, f);
+    vstd::arithmetic::mul::lemma_mul_is_associative(p, f, e);
+    vstd::arithmetic::mul::lemma_mul_is_associative(m, q, f);
+    vstd::arithmetic::mul::lemma_mul_is_associative(n, q, e);
+    vstd::arithmetic::mul::lemma_mul_is_associative(q, e, f);
+    vstd::arithmetic::mul::lemma_mul_is_associative(q, f, e);
 }
 
 proof fn lemma_sum_without(items: Seq<Value>, i: int)

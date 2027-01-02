@@ -33,11 +33,12 @@ use super::ordinary::{
 };
 use super::paired::{spine, vars_of};
 use super::plans::zeros_put;
-use super::query::{Read, has_joins, read_by};
+use super::query::{Read, are_sorted, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
-    are_found, asks_each, is_new, joins_some, keys_said, lemma_joins_plainly, lemma_names_read,
-    lemma_none_absent, lemma_starts, nothing_later, starts_plainly,
+    are_found, asks_each, groups_first, is_new, joins_some, keys_said, lemma_joins_plainly,
+    lemma_names_read, lemma_none_absent, lemma_starts, nothing_later, outcomes_said,
+    starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
@@ -113,6 +114,10 @@ pub(super) open spec fn are_tied(
 ) -> bool {
     let n = query.outcome@.len() as int;
     &&& steps_through(steps, query.outcome@, made.by, made.grouped)
+    &&& made.by == (made.keys.len() > 0)
+    &&& made.grouped == !made.first.rows
+    &&& made.first.optional@.len() == 0
+    &&& made.first.defined.entries().len() == 0
     &&& steps.at[0] == made.first
     &&& proved_in(steps.at[0])
     &&& columns_of(made.outcomes) == steps.made[n]
@@ -131,6 +136,7 @@ pub(super) open spec fn are_tied(
     &&& lines.last == join.last
     &&& zeros_put(made.last, query, lines.now, lines.last)
     &&& keys_said(made.last, query)
+    &&& outcomes_said(made.last, query)
     &&& !made.last.search
     &&& made.last.profile == lines.l.profile
     &&& join.l.placeholders == lines.mid.placeholders
@@ -139,8 +145,72 @@ pub(super) open spec fn are_tied(
     &&& are_chained(lines, join)
     &&& are_named(lines, join, query)
     &&& of.tail.len() == 0
+    &&& of.counts.len() == join.l.counts@.len()
+    &&& made.grouped ==> of.counted.len() == of.counts.len()
     &&& grows(made.last, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
+    &&& of.then.session.source() == of.l.session.source()
+    &&& of.then.session.large()
+        == of.l.session.large()
+    // The lowering that the lines were read by is one that `match` was read after.
+    &&& !lines.l.rows
+    &&& grows(lines.l, Lowering { rows: false, ..made.first })
+}
+
+/// How the lowerings that such a query is made of grow: from the one before `outcome` to the one
+/// behind `condition`, and from that to the one of the joins, which the plan is made by.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_tied_grown(
+    of: Whole,
+    made: Made,
+    query: Query,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        are_tied(of, made, query, steps, parts, lines, join),
+    ensures
+        comes_before(made.first, made.last),
+        widens(made.last, join.l),
+        of.l == (Lowering { counts: of.l.counts, ..join.l }),
+{
+    let n = query.outcome@.len() as int;
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    lemma_before_on(made.first, steps.at[n], made.last);
+}
+
+/// No variable of `outcome` has a value before the first line of `outcome` is read.
+#[verifier::spinoff_prover]
+proof fn lemma_none_defined(
+    before: Lowering,
+    first: Lowering,
+    then: Lowering,
+    query: Query,
+    after: Lowering,
+    read: Read,
+)
+    requires
+        read_by(before, first, then, query, after, read),
+        is_new(before),
+        starts_plainly(query),
+        plain_lines(query),
+        ordinary_lines(query),
+        starts_right(first, then, after, query),
+        grows(then, Lowering { rows: false, ..after }),
+    ensures
+        after.defined.entries().len() == 0,
+{
+    hide(are_sorted);
+    hide(groups_first);
+    hide(ordinary_lines);
+    assert(nothing_later(query) && query.setup@.len() == 0);
+    assert(first.defined == before.defined);
+    lemma_events_made(first, then, query, read.events, read.events);
+    let m = choose|m: Lines| #[trigger]
+        made_right(m, query) && m.l == then && m.was.defined == first.defined;
+    lemma_same_inputs(m, query);
 }
 
 /// A query whose joins are plain is made of its lines.
@@ -176,6 +246,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     lemma_names_read(before, first, then, query, made.first, read);
     lemma_none_absent(before, first, then, query, made.first, read);
     assert(proved_in(made.first));
+    lemma_none_defined(before, first, then, query, made.first, read);
     let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
     assert(steps.at[0] == made.first);
     lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
@@ -189,6 +260,9 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
     assert(keys_said(made.last, query)) by {
         assert(made.last.keys == made.first.keys);
+    }
+    assert(outcomes_said(made.last, query)) by {
+        assert(made.last.outcomes == made.first.outcomes);
     }
     let parts = choose|parts: Seq<Part>| #[trigger]
         are_conditions(
@@ -238,12 +312,14 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     (steps, parts, lines, join)
 }
 
-/// Sorting the lines leaves the inputs' variables and the placeholders that were made.
+/// Sorting the lines leaves the inputs' variables, the placeholders that were made and the
+/// variables that have a value.
 proof fn lemma_same_inputs(m: Lines, query: Query)
     requires
         made_right(m, query),
     ensures
         m.l.placeholders == m.mid.placeholders,
+        m.l.defined == m.was.defined,
         m.l.inputs@.len() == m.was.inputs@.len(),
         forall|i: int|
             0 <= i < m.was.inputs@.len() ==> (#[trigger] m.l.inputs@[i]).var == m.was.inputs@[i].var
