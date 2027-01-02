@@ -276,7 +276,7 @@ proof fn lemma_only_mark(
 }
 
 /// A `map` that sets nothing and keeps nothing gives the empty row.
-proof fn lemma_nothing_set(
+pub proof fn lemma_nothing_set(
     row: Record,
     set: Seq<(Text, means::Term)>,
     keep: Option<means::Naming>,

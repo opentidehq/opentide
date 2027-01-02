@@ -1045,6 +1045,7 @@ impl Lowerer<'_> {
                     && !self.join_call(call, flow, at, None)
                     && !self.self_filtered_call(call, flow, at, None)
                     && !self.matched_step(call, flow, at)
+                    && !self.copied_step(call, flow, at)
                     && !self.included_step(call, flow, at)
                 {
                     self.join_entry(call, flow, at);

@@ -718,6 +718,90 @@ proof fn lemma_taken_len(
     }
 }
 
+/// A filter keeps as many as there are numbers whose element it keeps.
+proof fn lemma_filter_count<A>(of: Seq<A>, keeps: spec_fn(A) -> bool)
+    ensures
+        of.filter(keeps).len() == met_rows(of.len(), |j: int| keeps(of[j])).len(),
+    decreases of.len(),
+{
+    let met = met_rows(of.len(), |j: int| keeps(of[j]));
+    lemma_int_range(0, of.len() as int);
+    reveal_with_fuel(Seq::filter, 2);
+    if of.len() == 0 {
+        assert(met =~= Set::<int>::empty());
+    } else {
+        let rest = of.drop_last();
+        let last = of.len() - 1;
+        lemma_filter_count(rest, keeps);
+        let less = met_rows(rest.len(), |j: int| keeps(rest[j]));
+        lemma_int_range(0, last);
+        assert(!less.contains(last));
+        if keeps(of.last()) {
+            assert(met =~= less.insert(last));
+        } else {
+            assert(met =~= less);
+        }
+    }
+}
+
+/// As many rows of a file hold an event's values as `match()` meets of it.
+pub proof fn lemma_met_count(
+    h: How,
+    g: Ground,
+    file: Text,
+    t: Lookup,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
+    e: Event,
+)
+    requires
+        t.fields == fields,
+        t.columns == columns,
+        fields.len() == columns.len(),
+        t.mode == h.mode,
+        t.ignore_case == h.ignore,
+        forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
+        forall|i: int, n: Text|
+            0 <= i < (g.env.references)(file).len() ==> one_string(
+                #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), n),
+            ),
+    ensures
+        (g.env.references)(file).map_values(|r: Record| stored(r)).filter(
+            |r: Record| meets_all(h.mode, folding(h, g.env), had(fields, e), columns, r),
+        ).len() == met_rows(
+            (g.env.references)(file).map_values(|r: Record| file_row(r)).len(),
+            |j: int|
+                row_meets(
+                    rows_asked(g),
+                    t,
+                    e,
+                    (g.env.references)(file).map_values(|r: Record| file_row(r))[j],
+                ),
+        ).len(),
+{
+    let q = rows_asked(g);
+    let file_of = (g.env.references)(file);
+    let rows = file_of.map_values(|r: Record| file_row(r));
+    let held = file_of.map_values(|r: Record| stored(r));
+    let keeps = |r: Record| meets_all(h.mode, folding(h, g.env), had(fields, e), columns, r);
+    lemma_filter_count(held, keeps);
+    assert forall|j: int| 0 <= j < file_of.len() implies #[trigger] keeps(held[j]) == row_meets(
+        q,
+        t,
+        e,
+        rows[j],
+    ) by {
+        assert(rows[j] == file_row(file_of[j]));
+        lemma_row_met(h, q, file_of, t, e, j);
+    }
+    assert(met_rows(held.len(), |j: int| keeps(held[j])) =~= met_rows(
+        rows.len(),
+        |j: int| row_meets(q, t, e, rows[j]),
+    )) by {
+        lemma_int_range(0, file_of.len() as int);
+    }
+}
+
 /// With an empty `include`, `match()` of any `nrows` makes of an event that many copies.
 pub proof fn lemma_copies_counted(q: Asked, rows: Events, t: Lookup, e: Event)
     requires
