@@ -855,7 +855,7 @@ pub(super) fn less_the_least(plan: Plan, asks: &[Ask]) -> Plan {
         assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies after_least(given.formal(), all, p) by {
             lemma_ranges(all);
             assert(texts_of(gone) =~= low_names(all)) by {
-                assert forall|m: int| 0 <= m < gone.len() implies gone[m]@ == low_names(all)[m] by {
+                assert forall|m: int| 0 <= m < gone.len() implies gone[m]@ == #[trigger] low_names(all)[m] by {
                     assert(set_low(all, ranges(all)[m], first[m], gone[m]));
                 }
             }
