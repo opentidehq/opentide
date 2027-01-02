@@ -173,7 +173,7 @@ proof fn lemma_argument_reads(part: Part, v: Text, i: int)
     lemma_child_reads(part, v, k);
 }
 
-proof fn lemma_values_have(args: Seq<Argument>, i: int)
+pub(super) proof fn lemma_values_have(args: Seq<Argument>, i: int)
     requires
         0 <= i < args.len(),
         args[i].value is Some,

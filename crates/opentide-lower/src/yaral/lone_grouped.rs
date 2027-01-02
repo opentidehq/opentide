@@ -29,7 +29,7 @@ use super::columns::{none_optional, reads_column};
 use super::counts::lemma_event_of;
 use super::entire::rows_of_members;
 use super::expr::ready;
-use super::fits::{input_of, located, rooted, reader_path, stands_here, unstripped};
+use super::fits::{input_of, located, reader_path, rooted, stands_here, unstripped};
 use super::found_groups::groups_ask;
 use super::group_row::{env_fits, in_turn, lemma_before_on, lemma_steps_before};
 use super::grouped::{members_at, pages};
@@ -49,6 +49,7 @@ use super::meaning::stages::groups::{
 use super::meaning::stages::outcomes::{argument, counted};
 use super::meaning::stages::reads::{match_by, reached_by, table_var, uses, variables};
 use super::members::member_of;
+use super::ordinary::Made as Lines;
 use super::ordinary::{is_choice, only};
 use super::relaid::{is_own, path_plain};
 use super::row_keys::is_of;
@@ -62,7 +63,6 @@ use super::tied::{are_tied, lemma_tied_grown};
 use super::totalled::{aims_of, arguments_ready, call_in};
 use super::totals::are_single;
 use super::whole::{Joining, Made, Whole};
-use super::ordinary::Made as Lines;
 use super::{Ctx, Lowering};
 
 verus! {
@@ -107,7 +107,7 @@ pub(super) open spec fn member_told(ctx: Pages, m: Member, id: Path) -> bool {
 
 // ---- The rows of a group
 /// Whether a group is of some of these members, and has the values of `match` of its first.
-spec fn is_from(ctx: Pages, g: Group, members: Seq<Member>) -> bool {
+pub(super) open spec fn is_from(ctx: Pages, g: Group, members: Seq<Member>) -> bool {
     &&& g.members.len() > 0
     &&& forall|i: int| 0 <= i < g.members.len() ==> members.contains(#[trigger] g.members[i])
     &&& match_values(ctx, g.members[0]) == Some(g.values)
@@ -172,7 +172,12 @@ proof fn lemma_added_from(
 }
 
 /// Each group that the pages make of some rows is of them.
-proof fn lemma_grouped_from(ctx: Pages, span: Option<Span>, some: Seq<Member>, members: Seq<Member>)
+pub(super) proof fn lemma_grouped_from(
+    ctx: Pages,
+    span: Option<Span>,
+    some: Seq<Member>,
+    members: Seq<Member>,
+)
     requires
         match_by(ctx.query).len() > 0,
         forall|i: int| 0 <= i < some.len() ==> members.contains(#[trigger] some[i]),
@@ -207,12 +212,7 @@ proof fn lemma_grouped_from(ctx: Pages, span: Option<Span>, some: Seq<Member>, m
 }
 
 /// The rows of a window are some of all.
-proof fn lemma_at_from(
-    windows: Seq<Option<Span>>,
-    members: Seq<Member>,
-    n: nat,
-    span: Option<Span>,
-)
+proof fn lemma_at_from(windows: Seq<Option<Span>>, members: Seq<Member>, n: nat, span: Option<Span>)
     requires
         n <= members.len(),
     ensures
@@ -299,7 +299,10 @@ proof fn lemma_plain_group(ctx: Pages, g: Group, members: Seq<Member>, id: Path)
     }
     assert(member_told(ctx, first, id));
     let by = match_by(ctx.query);
-    let found = Seq::new(by.len(), |i: int| super::meaning::stages::groups::match_value(ctx, first, by[i]));
+    let found = Seq::new(
+        by.len(),
+        |i: int| super::meaning::stages::groups::match_value(ctx, first, by[i]),
+    );
     assert(found[0] is Some);
     assert(g.values =~= found.map_values(|v: Option<Value>| v->Some_0));
     assert(g.values[0] is Str);
@@ -359,7 +362,8 @@ proof fn lemma_group_env(
         match_by(ctx.query).len() > 0,
         is_from(ctx, g, members),
         forall|i: int|
-            0 <= i < members.len() ==> exists|b: Bound| #[trigger] members[i] == #[trigger] member_of(ctx, only("e"@, b)),
+            0 <= i < members.len() ==> exists|b: Bound| #[trigger]
+                members[i] == #[trigger] member_of(ctx, only("e"@, b)),
     ensures
         env_fits(made.last, group_asked(ctx, g, Map::empty()), w),
 {
@@ -451,16 +455,43 @@ proof fn lemma_lone_lowered(
     assert(super::fits::input_grows(first.inputs@[0], at.inputs@[0]));
     assert(!holds_enum(at, "n"@)) by {
         let (a, b, c) = (steps.mid[0], steps.mid[1], steps.mid[2]);
-        assert(line_makes(steps.at[0], a, steps.at[1], steps.made[0], steps.made[1], query.outcome@[0], made.by, made.grouped));
-        assert(line_makes(steps.at[1], b, steps.at[2], steps.made[1], steps.made[2], query.outcome@[1], made.by, made.grouped));
-        assert(line_makes(steps.at[2], c, steps.at[3], steps.made[2], steps.made[3], query.outcome@[2], made.by, made.grouped));
+        assert(line_makes(
+            steps.at[0],
+            a,
+            steps.at[1],
+            steps.made[0],
+            steps.made[1],
+            query.outcome@[0],
+            made.by,
+            made.grouped,
+        ));
+        assert(line_makes(
+            steps.at[1],
+            b,
+            steps.at[2],
+            steps.made[1],
+            steps.made[2],
+            query.outcome@[1],
+            made.by,
+            made.grouped,
+        ));
+        assert(line_makes(
+            steps.at[2],
+            c,
+            steps.at[3],
+            steps.made[2],
+            steps.made[3],
+            query.outcome@[2],
+            made.by,
+            made.grouped,
+        ));
         reveal_strlit("count");
         reveal_strlit("min");
         reveal_strlit("max");
         reveal_strlit("window.first");
         reveal_strlit("window.last");
-        assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "window.first"@.len() == 12
-            && "window.last"@.len() == 11);
+        assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3
+            && "window.first"@.len() == 12 && "window.last"@.len() == 11);
         let part = part_in(query.outcome@[0]);
         assert(super::kinds::source_of(part) == part);
         assert(!(steps.at[1].defined.at("n"@)->0 is Enum));
@@ -499,7 +530,8 @@ proof fn lemma_field_ready(l: Lowering, ctx: Pages, m: Member, id: Path, arg: Pa
     assert(super::meaning::fields::rootless(steps) == steps);
     assert(super::spelled::below_root(id.steps@) == id.steps@);
     assert(!super::fields::keyed(id.steps@)) by {
-        assert forall|k: int| 0 <= k < id.steps@.len() implies !((#[trigger] id.steps@[k]) is Key) by {
+        assert forall|k: int| 0 <= k < id.steps@.len() implies !((
+        #[trigger] id.steps@[k]) is Key) by {
             assert(steps[k] is Name);
         }
     }
@@ -580,9 +612,9 @@ pub(super) proof fn lemma_lone_grouped(
     lemma_lone_lowered(of, made, steps, parts, lines, join, ctx, asked, w, f.lie);
     lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, 3);
     assert(in_turn(query.outcome@, 1)) by {
-        assert forall|k: int| 0 <= k < 3 implies (assigned(#[trigger] query.outcome@[k]) matches Some(
-            (_, part),
-        ) && (k < 1 <==> super::lines::is_bare(part))) by {
+        assert forall|k: int| 0 <= k < 3 implies (assigned(
+            #[trigger] query.outcome@[k],
+        ) matches Some((_, part)) && (k < 1 <==> super::lines::is_bare(part))) by {
             assert(k == 0 || k == 1 || k == 2);
         }
     }
@@ -601,7 +633,11 @@ pub(super) proof fn lemma_lone_grouped(
     }
     assert forall|by: Seq<(String, crate::form::Term)>|
         super::headed::groups_asked(steps, made.last, ctx, 1, w, at, by, own) by {
-        assert forall|windows: Seq<Option<Span>>, members: Seq<Member>, rows: opentide_semantics::env::Table| #[trigger]
+        assert forall|
+            windows: Seq<Option<Span>>,
+            members: Seq<Member>,
+            rows: opentide_semantics::env::Table,
+        | #[trigger]
             rows_of_members(ctx, own, windows, members, rows) implies groups_ask(
             steps,
             made.last,
@@ -631,12 +667,36 @@ pub(super) proof fn lemma_lone_grouped(
                 let some = members_at(windows, members, members.len(), span);
                 lemma_at_from(windows, members, members.len(), span);
                 lemma_grouped_from(ctx, span, some, members);
-                let h = choose|h: int| 0 <= h < grouped(ctx, span, some).len() && grouped(ctx, span, some)[h] == g;
+                let h = choose|h: int|
+                    0 <= h < grouped(ctx, span, some).len() && grouped(ctx, span, some)[h] == g;
                 assert(is_from(ctx, g, members));
                 lemma_plain_group(ctx, g, members, id);
-                lemma_group_env(of, made, steps, parts, lines, join, ctx, asked, w, f.lie, g, members);
+                lemma_group_env(
+                    of,
+                    made,
+                    steps,
+                    parts,
+                    lines,
+                    join,
+                    ctx,
+                    asked,
+                    w,
+                    f.lie,
+                    g,
+                    members,
+                );
             }
-            lemma_rule_met(steps, made.last, ctx, w, at, windows, members, names_of(by), aims_of(query.outcome@, 1));
+            lemma_rule_met(
+                steps,
+                made.last,
+                ctx,
+                w,
+                at,
+                windows,
+                members,
+                names_of(by),
+                aims_of(query.outcome@, 1),
+            );
         }
     }
 }

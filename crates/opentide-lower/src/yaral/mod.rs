@@ -116,6 +116,8 @@ mod laid_lines;
 #[cfg(verus_keep_ghost)]
 mod laid_right;
 #[cfg(verus_keep_ghost)]
+mod left_so;
+#[cfg(verus_keep_ghost)]
 mod lefts;
 mod letters;
 #[cfg(verus_keep_ghost)]
@@ -129,9 +131,17 @@ mod lone;
 #[cfg(verus_keep_ghost)]
 mod lone_above;
 #[cfg(verus_keep_ghost)]
+mod lone_answers;
+#[cfg(verus_keep_ghost)]
 mod lone_fed;
 #[cfg(verus_keep_ghost)]
+mod lone_free;
+#[cfg(verus_keep_ghost)]
 mod lone_grouped;
+#[cfg(verus_keep_ghost)]
+mod lone_met;
+#[cfg(verus_keep_ghost)]
+mod lone_rule;
 #[cfg(verus_keep_ghost)]
 mod marked;
 #[cfg(verus_keep_ghost)]

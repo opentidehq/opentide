@@ -40,13 +40,12 @@ use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::{Source, data_of};
 use super::meaning::stages::events::{Bound, Ctx as Pages, Picks, rows_of, source_of};
+use super::meaning::stages::events::{Member, asked_of};
 use super::meaning::stages::groups::{Span, keeps, nanos, spans_of, window_of};
 use super::meaning::stages::reads::from_of;
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{member_of, options_of};
-use super::meaning::stages::events::{Member, asked_of};
 
-use super::row_keys::is_of;
 use super::ordinary::lemma_col_named;
 use super::ordinary::{
     Made as Lines, assigned_once, cols_of, fed_of, finds_inputs, is_choice, lemma_picked_choice,
@@ -60,12 +59,14 @@ use super::read_rows::{Reads, bare_row, reads_over, row_is};
 use super::read_vars::{lemma_all_vars, lemma_names_variables, lists_plain};
 use super::relaid::events_alone;
 use super::relaid::{all_laid, is_laid, is_own, part_plain, path_plain, reading, reads_plainly};
+use super::row_keys::is_of;
 use super::ruled::{Given, lines_fed};
 use super::sifted::{is_all, pairs_with, sets_turned, sieves, sifted, sifts, unread};
 use super::single::{feeds_lone, lone_given, windows_on};
 use super::spans::{Lie, lies};
 use super::started::{are_found, joins_some, names_input};
-use super::stood::{all_given, assigns, defined, defines, given_by, is_line, line_at, plain_lines, plain_query,
+use super::stood::{
+    all_given, assigns, defined, defines, given_by, is_line, line_at, plain_lines, plain_query,
 };
 use super::tied::{are_chained, are_named, fed_with, feds_made};
 use super::tied::{are_tied, lemma_tied_grown};
@@ -1251,7 +1252,14 @@ proof fn lemma_fed_one(
 }
 
 /// The one input of the lowering, with what its lines wrote for it and with its plan.
-spec fn lone_with(lines: Lines, join: Joining, ctx: Pages, w: World, at: Scope, base: formal::Json) -> Fed {
+spec fn lone_with(
+    lines: Lines,
+    join: Joining,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    base: formal::Json,
+) -> Fed {
     fed_with(lines, join.l, ctx, 0, lone_reads(lines, join, ctx, w, at, base))
 }
 
@@ -1501,7 +1509,7 @@ pub(super) proof fn lemma_lone_fits(
 }
 
 /// The variables of a rule of one event are that one.
-proof fn lemma_vars_one(query: Query, vars: Seq<Text>, v: Text)
+pub(super) proof fn lemma_vars_one(query: Query, vars: Seq<Text>, v: Text)
     requires
         rule_of_one(query, v),
         vars =~= seq![v],
@@ -1510,7 +1518,8 @@ proof fn lemma_vars_one(query: Query, vars: Seq<Text>, v: Text)
         vars.to_set() =~= variables(query).to_set(),
 {
     assert(vars[0] == v);
-    assert forall|u: Text| vars.to_set().contains(u) == variables(query).to_set().contains(u) by {
+    assert forall|u: Text| #[trigger]
+        vars.to_set().contains(u) == variables(query).to_set().contains(u) by {
         if vars.contains(u) {
             assert(variables(query).contains(variables(query)[0]));
         }

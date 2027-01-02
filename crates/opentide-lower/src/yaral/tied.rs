@@ -137,7 +137,14 @@ pub(super) open spec fn are_tied(
     &&& made_right(lines, query)
     &&& finds_inputs(lines.was, query)
     &&& lines.last == join.last
-    &&& zeros_put(made.last, query, lines.now, lines.last)
+    &&& zeros_put(
+        made.last,
+        query,
+        lines.now,
+        lines.last,
+    )
+    // Nothing is counted that no line may ask for.
+    &&& of.counted.len() > 0 ==> super::exists::may_count(join.l, query)
     &&& keys_said(made.last, query)
     &&& outcomes_said(made.last, query)
     &&& sources_plain(query) ==> inputs_sourced(query, join.l.inputs@)
@@ -334,9 +341,56 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     (steps, parts, lines, join)
 }
 
+/// The lowering that is left when the rows are joined has the placeholders that the lines of `events`
+/// gave, and the keys of `match`, whether or not a thing of `match` is tested.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_query_grown<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    read: Read<'p>,
+) -> (r: (Lowering<'a, 's>, Lowering<'a, 's>))
+    requires
+        is_plan_of(of, made, j, query),
+        has_joins(before, of, made, query, read),
+        joins_some(query),
+        asks_each(query),
+        is_new(before),
+        starts_plainly(query),
+        plain_lines(query),
+        ordinary_lines(query),
+        are_lines(made.first, query.outcome@, made.grouped),
+        lines_covered(query.condition@),
+    ensures
+        read_by(before, r.0, r.1, query, made.first, read),
+        of.l.placeholders == r.1.placeholders,
+        of.l.keys == made.first.keys,
+{
+    let n = query.outcome@.len() as int;
+    let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
+        read_by(before, first, then, query, made.first, read);
+    lemma_starts(before, first, then, query, made.first, read);
+    lemma_none_absent(before, first, then, query, made.first, read);
+    assert(proved_in(made.first));
+    let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    assert(made.last.optional == steps.at[n].optional);
+    lemma_before_on(made.first, steps.at[n], made.last);
+    assert(proved_in(made.last)) by {
+        assert(proved_in(steps.at[n]));
+    }
+    lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
+    let join = choose|join: Joining| #[trigger]
+        is_joined_up(of, join, made.last, read.events, query, made.window, made.grouped);
+    assert(widens(made.last, join.l));
+    (first, then)
+}
+
 /// Sorting the lines leaves the inputs' variables, the placeholders that were made and the
 /// variables that have a value.
-proof fn lemma_same_inputs(m: Lines, query: Query)
+pub(super) proof fn lemma_same_inputs(m: Lines, query: Query)
     requires
         made_right(m, query),
     ensures

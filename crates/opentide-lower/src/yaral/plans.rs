@@ -1688,6 +1688,14 @@ impl Lowering<'_, '_> {
                 up.apart = choose|apart: Apart| #[trigger] joined_apart_as(was, events, said.window, up.joins, plan.formal(), apart);
             }
         }
+        // Nor is anything counted that no line asks for.
+        if self.optional.is_empty()
+            && !self.search
+            && !self.counts.is_empty()
+            && !self.may_count(parts)
+        {
+            return whole_box("yaral.count", "a count that the query does not ask for", at);
+        }
         let (counted, counts) = self.taken_counts();
         proof! {
             reveal_strlit("$count.");

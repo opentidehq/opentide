@@ -186,16 +186,7 @@ pub(super) open spec fn line_makes(
             was,
             of,
             is.defined.at(name)->0 is Enum,
-        ) && adds(
-            was,
-            mid,
-            had,
-            now,
-            name,
-            of,
-            grouped,
-            aggregating,
-        ),
+        ) && adds(was, mid, had, now, name, of, grouped, aggregating),
         None => grows(mid, is) && now == had,
     }
 }

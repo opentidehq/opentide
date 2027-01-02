@@ -269,6 +269,7 @@ pub(super) open spec fn is_joined_up(
     &&& of.then.session.source() == of.l.session.source()
     &&& of.then.session.large() == of.l.session.large()
     &&& grouped ==> of.counted.len() == of.counts.len()
+    &&& of.counted.len() > 0 ==> super::exists::may_count(join.l, query)
     &&& of.tail.len() == 0
     &&& join.chain.len() == l.inputs@.len()
     &&& forall|a: int|

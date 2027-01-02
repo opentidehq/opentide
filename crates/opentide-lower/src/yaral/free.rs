@@ -423,7 +423,7 @@ proof fn lemma_condition_same(
 }
 
 /// One count for each of some names.
-proof fn lemma_counts_each(ctx: Pages, members: Seq<Member>, names: Seq<Text>)
+pub(super) proof fn lemma_counts_each(ctx: Pages, members: Seq<Member>, names: Seq<Text>)
     ensures
         forall|name: Text| #[trigger]
             counts_of(ctx, members, names).dom().contains(name) == names.contains(name),

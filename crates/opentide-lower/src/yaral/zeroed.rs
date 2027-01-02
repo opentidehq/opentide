@@ -174,33 +174,25 @@ proof fn lemma_line_typed(m: Made, ctx: Ctx, e: int, y: Text, p: Picks)
     }
 }
 
-/// Each placeholder that `match` asks a zero value of, and that a line assigns, has a filter.
+/// A placeholder of `match` that a line assigns is made by no function, and its zero value is that
+/// of the type of a field, which is no message.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_asked_filtered(m: Made, ctx: Ctx, l: Lowering, y: Text) -> (r: (int, int))
+pub(super) proof fn lemma_zero_found(m: Made, ctx: Ctx, l: Lowering, y: Text)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
         sources_meant(m, ctx),
         zeros_plain(ctx),
-        !l.search,
-        zeros_put(l, ctx.query, m.now, m.last),
-        keys_said(l, ctx.query),
         l.placeholders == m.mid.placeholders,
-        m.now.filters@.len() == m.was.inputs@.len(),
-        asks_zero(ctx, y),
+        in_match(ctx.query, y),
         assigns(ctx.query, y),
     ensures
-        0 <= r.0 < m.was.inputs@.len(),
-        m.now.filters@[r.0]@.len() <= r.1 < m.last.filters@[r.0]@.len(),
-        zero_name(m.last.filters@[r.0]@[r.1]) == y,
+        has_zero_filter(l, y),
+        super::marked::had_by(l.placeholders.at(y)->Some_0, m.was.inputs@.len() as int),
 {
     broadcast use vstd::std_specs::vec::axiom_spec_len;
 
     let query = ctx.query;
-    assert(in_match(query, y));
-    assert(l.keys.has(y));
-    assert(query.matched@.len() > 0);
-    assert(!zeros_kept(query));
     // A line that assigns it, and the input of its event.
     let c0 = choose|c: int| #[trigger] defines(query, c, y);
     assert(is_line(query, c0));
@@ -282,6 +274,37 @@ pub(super) proof fn lemma_asked_filtered(m: Made, ctx: Ctx, l: Lowering, y: Text
     let p = only(from.of@, arbitrary());
     lemma_line_typed(m, ctx, e, y, p);
     assert(zero_is(zero, type_by(ctx, p, e)));
+}
+
+/// Each placeholder that `match` asks a zero value of, and that a line assigns, has a filter.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_asked_filtered(m: Made, ctx: Ctx, l: Lowering, y: Text) -> (r: (int, int))
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        sources_meant(m, ctx),
+        zeros_plain(ctx),
+        !l.search,
+        zeros_put(l, ctx.query, m.now, m.last),
+        keys_said(l, ctx.query),
+        l.placeholders == m.mid.placeholders,
+        m.now.filters@.len() == m.was.inputs@.len(),
+        asks_zero(ctx, y),
+        assigns(ctx.query, y),
+    ensures
+        0 <= r.0 < m.was.inputs@.len(),
+        m.now.filters@[r.0]@.len() <= r.1 < m.last.filters@[r.0]@.len(),
+        zero_name(m.last.filters@[r.0]@[r.1]) == y,
+{
+    broadcast use vstd::std_specs::vec::axiom_spec_len;
+
+    let query = ctx.query;
+    assert(in_match(query, y));
+    assert(l.keys.has(y));
+    assert(query.matched@.len() > 0);
+    assert(!zeros_kept(query));
+    lemma_zero_found(m, ctx, l, y);
+    let found = l.placeholders.at(y)->Some_0;
     assert(has_zero_filter(l, y));
     assert forall|h: usize| #[trigger] l.placeholders.at(y)->Some_0.inputs@.contains(h) implies h
         < m.now.filters@.len() by {

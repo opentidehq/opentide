@@ -911,6 +911,7 @@ pub(super) proof fn lemma_starts(
         after.optional == then.optional,
         btree_set_inv(&after.optional),
         after.profile == before.profile,
+        after.session.source() == before.session.source(),
         // So the keys of `match` are worth what it lists ([`keys_told`]).
         keys_covered(then, read.names@),
         proved_in(then),
@@ -964,7 +965,8 @@ pub(super) proof fn lemma_starts(
     let m = choose|m: Lines| #[trigger]
         made_right(m, query) && m.l == then && m.now == read.events && m.last == read.events
             && m.was.inputs == first.inputs && m.was.rows == first.rows && m.was.profile
-            == first.profile && finds_inputs(m.was, query);
+            == first.profile && finds_inputs(m.was, query) && m.was.session.source()
+            == first.session.source();
     assert(grows(m.mid, m.is));
     assert(grows(m.is, m.l));
     lemma_keys_there(then, m, query, read.names@);
@@ -1108,6 +1110,7 @@ pub(super) proof fn lemma_groups(before: Lowering, query: Query, after: Lowering
         match_by(query)[0].is is Variable,
     ensures
         read.grouped,
+        read.rest.keys@.len() > 0,
         read.rest.window matches Some(w) ==> (window_of(query) matches Some(asked) && asked.seconds
             == Some(w.seconds) && w.seconds > 0 && same_kind(w.kind, asked.kind)),
         lowers_window(query) && timed_unsplit(after) ==> read.rest.window is Some,

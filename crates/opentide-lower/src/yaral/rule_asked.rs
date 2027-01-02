@@ -264,7 +264,7 @@ spec fn reads_two(x: Text, y: Text) -> spec_fn(Part) -> bool {
 }
 
 /// What holds of each of some lists holds of them in one.
-proof fn lemma_flat<T>(of: Seq<Seq<T>>, p: spec_fn(T) -> bool)
+pub(super) proof fn lemma_flat<T>(of: Seq<Seq<T>>, p: spec_fn(T) -> bool)
     requires
         forall|i: int, k: int| 0 <= i < of.len() && 0 <= k < of[i].len() ==> p(#[trigger] of[i][k]),
     ensures
@@ -292,12 +292,12 @@ proof fn lemma_flat<T>(of: Seq<Seq<T>>, p: spec_fn(T) -> bool)
 }
 
 /// Whether something holds of each of a list.
-spec fn each_is<T>(of: Seq<T>, p: spec_fn(T) -> bool) -> bool {
+pub(super) open spec fn each_is<T>(of: Seq<T>, p: spec_fn(T) -> bool) -> bool {
     forall|k: int| 0 <= k < of.len() ==> p(#[trigger] of[k])
 }
 
 /// The same of all lists of which each holds it.
-proof fn lemma_flat_all<T>(p: spec_fn(T) -> bool)
+pub(super) proof fn lemma_flat_all<T>(p: spec_fn(T) -> bool)
     ensures
         forall|of: Seq<Seq<T>>|
             (forall|i: int, k: int|
@@ -317,7 +317,7 @@ proof fn lemma_flat_all<T>(p: spec_fn(T) -> bool)
 }
 
 /// What holds of each of some names holds of each once.
-proof fn lemma_once_all<T>(names: Seq<T>, p: spec_fn(T) -> bool)
+pub(super) proof fn lemma_once_all<T>(names: Seq<T>, p: spec_fn(T) -> bool)
     requires
         each_is(names, p),
     ensures
@@ -344,7 +344,7 @@ proof fn lemma_once_all<T>(names: Seq<T>, p: spec_fn(T) -> bool)
 }
 
 /// Nothing is kept of a list where it is to be of none.
-proof fn lemma_kept_none<T>(of: Seq<T>, p: spec_fn(T) -> bool)
+pub(super) proof fn lemma_kept_none<T>(of: Seq<T>, p: spec_fn(T) -> bool)
     requires
         forall|k: int| 0 <= k < of.len() ==> !p(#[trigger] of[k]),
     ensures
@@ -364,7 +364,7 @@ proof fn lemma_kept_none<T>(of: Seq<T>, p: spec_fn(T) -> bool)
 
 /// What holds of the expression of each of some lines holds of their parts; and none is a
 /// `cross join`.
-proof fn lemma_line_parts(lines: Seq<Line>, p: spec_fn(Part) -> bool)
+pub(super) proof fn lemma_line_parts(lines: Seq<Line>, p: spec_fn(Part) -> bool)
     requires
         forall|i: int|
             0 <= i < lines.len() ==> (#[trigger] lines[i]).says is Part && p(said(lines[i])),
