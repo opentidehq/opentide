@@ -7,13 +7,16 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+use crate::kql::sourced::hand;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::beside::_VERUS_VERIFIED_first_free;
-use super::beside::{add, first_free, names_of, with_number};
+use super::beside::{add_shared, first_free, names_of, with_number};
 use super::columns::list_of;
 use super::sources::writes;
 #[cfg(verus_keep_ghost)]
@@ -477,16 +480,16 @@ impl Kql<'_> {
         ensures
             final(self).s == old(self).s,
             final(self).work == old(self).work,
-            untaken(listed(all@)) && closed(names_of_query(old(self).names), listed(all@)) ==> {
+            untaken(listed(all@)) && closed(names_of_query(*old(self).names), listed(all@)) ==> {
                 &&& *final(self) == *old(self)
-                &&& is_retyped(old(self).names, tables@, r)
+                &&& is_retyped(*old(self).names, tables@, r)
             },
     )]
     fn by_names_and_types(&mut self, tables: Vec<Table>, all: Vec<(String, Vec<Type>)>) -> Table {
         proof_decl! {
             let ghost (of, list, before) = (tables@, listed(all@), *self);
             let ghost seen = columns_seen(of);
-            let ghost good = untaken(list) && closed(names_of_query(before.names), list);
+            let ghost good = untaken(list) && closed(names_of_query(hand(before).2), list);
         }
         let (columns, split) = self.columns_by_type(&all);
         let open = any_open(&tables);
@@ -566,7 +569,7 @@ impl Kql<'_> {
             proof! {
                 if good && all_bare(of) && of.len() > 1 {
                     assert(is_node(under, "union"@, seq![("inputs"@, each(parts))]));
-                    assert(puts_texts(self.names, under, known(r.columns@), r.plan.formal()));
+                    assert(puts_texts(*self.names, under, known(r.columns@), r.plan.formal()));
                     assert(is_legs(under, of, parts));
                 }
             }
@@ -580,7 +583,7 @@ impl Kql<'_> {
             *final(self) == (Kql { names: final(self).names, ..*old(self) }),
             untaken(listed(all@)) ==> known(r.0@) == flat(listed(all@), all@.len()),
             untaken(listed(all@)) ==> splits_part(r.1@, listed(all@), all@.len() as int, 0),
-            untaken(listed(all@)) && closed(names_of_query(old(self).names), listed(all@))
+            untaken(listed(all@)) && closed(names_of_query(*old(self).names), listed(all@))
                 ==> *final(self) == *old(self),
     )]
     #[expect(
@@ -632,7 +635,7 @@ impl Kql<'_> {
                     has_column(known(before@), x) ==> lists_name(list, x),
                 untaken(list) ==> known(columns@) == flat(list, n as nat),
                 untaken(list) ==> splits_part(split@, list, n as int, 0),
-                untaken(list) && closed(names_of_query(old(self).names), list) ==> *self == *old(
+                untaken(list) && closed(names_of_query(hand(*old(self)).2), list) ==> *self == *old(
                     self,
                 ),
             decreases all@.len() - n,
@@ -669,7 +672,7 @@ impl Kql<'_> {
                         has_column(known(before@), x) ==> lists_name(list, x),
                     untaken(list) ==> known(columns@) == was + columns_of(list[n as int]).take(j as int),
                     untaken(list) ==> splits_part(split@, list, n as int, j as int),
-                    untaken(list) && closed(names_of_query(old(self).names), list) ==> *self
+                    untaken(list) && closed(names_of_query(hand(*old(self)).2), list) ==> *self
                         == *old(self),
                 decreases types@.len() - j,
             ))]
@@ -695,12 +698,12 @@ impl Kql<'_> {
                 // proof covers this, the query writes the new name already.
                 if ty.is(Type::Str) && writes(&self.names, name) && !writes(&self.names, &now) {
                     proof! {
-                        if untaken(list) && closed(names_of_query(old(self).names), list) {
+                        if untaken(list) && closed(names_of_query(hand(*old(self)).2), list) {
                             assert(list[n as int].1[j as int] == Type::Str);
                             assert(list[n as int].1.contains(Type::Str));
                         }
                     }
-                    add(&mut self.names, &now);
+                    add_shared(&mut self.names, &now);
                 }
                 proof_decl! { let ghost entries = split@; }
                 columns.push((now.clone(), ty));
@@ -738,7 +741,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             known(r.columns@) == known(columns@),
-            is_together(self.names, tables@, inner, r),
+            is_together(*self.names, tables@, inner, r),
     )]
     fn together(&self, tables: Vec<Table>, columns: Columns, inner: bool) -> Table {
         proof_decl! { let ghost of = tables@; }
@@ -786,7 +789,7 @@ impl Kql<'_> {
         let mut r = self.never_missing(Table::new(plan, columns, open));
         r.copies = copies;
         proof! {
-            assert(puts_texts(self.names, j, known(r.columns@), r.plan.formal()));
+            assert(puts_texts(*self.names, j, known(r.columns@), r.plan.formal()));
             if all_bare(of) {
                 assert(is_node(under, "union"@, seq![("inputs"@, each(plans_of(of)))]));
                 assert(is_union_of(j, of, inner, known(r.columns@)));
@@ -1386,8 +1389,9 @@ fn mixed(
     tables: Vec<Table>,
     first: bool,
     work: usize,
-    names: &mut BTreeSet<String>,
+    names: &mut Rc<BTreeSet<String>>,
 ) -> (Table, usize) {
+    let names = Rc::make_mut(names);
     let numbered = |i: usize| format!("union_arg{i}");
     let called: Vec<String> = (0..tables.len())
         .map(|i| {

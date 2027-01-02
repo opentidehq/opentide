@@ -892,7 +892,7 @@ pub(in crate::kql) proof fn lemma_beyond_open(
 )
     requires
         of.is matches Does::Apply(_, stages, _) && reads_beyond_row(
-            names_of_query(k.names),
+            names_of_query(*k.names),
             stages@,
         ),
     ensures

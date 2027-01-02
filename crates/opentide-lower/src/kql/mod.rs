@@ -23,6 +23,10 @@
 mod abreast;
 mod aggregate;
 #[cfg(verus_keep_ghost)]
+mod among_list;
+#[cfg(verus_keep_ghost)]
+mod among_rows;
+#[cfg(verus_keep_ghost)]
 mod applied_last;
 #[cfg(verus_keep_ghost)]
 mod applied_list;
@@ -134,6 +138,8 @@ mod reparsed;
 mod rows;
 mod scalar;
 #[cfg(verus_keep_ghost)]
+mod scalars;
+#[cfg(verus_keep_ghost)]
 mod scanned;
 mod searched;
 #[cfg(verus_keep_ghost)]
@@ -155,6 +161,8 @@ mod tabular;
 #[cfg(verus_keep_ghost)]
 mod tagged;
 mod texts;
+#[cfg(verus_keep_ghost)]
+mod texts_held;
 mod told_calls;
 mod told_times;
 #[cfg(verus_keep_ghost)]
@@ -378,12 +386,12 @@ pub struct ExCatalogRef(CatalogRef);
 struct Kql<'q> {
     s: Session<'q>,
     source: &'q str,
-    catalog: CatalogRef,
+    catalog: Rc<CatalogRef>,
     /// Every name the query writes: which columns of a table it can read.
-    names: BTreeSet<String>,
+    names: Rc<BTreeSet<String>>,
     /// Those of them that say that a table which the catalogue does not know in full has such a
     /// column: all but [`tree::Query::made`].
-    told: BTreeSet<String>,
+    told: Rc<BTreeSet<String>>,
     /// The names its `let`s bind.
     bound: BTreeSet<String>,
     /// Whether something may read the order of the rows.
@@ -447,9 +455,9 @@ impl<'q> Kql<'q> {
     #[verus_spec(r =>
         ensures
             r.s == s,
-            r.catalog == catalog,
-            r.names == names,
-            r.told == told,
+            *r.catalog == catalog,
+            *r.names == names,
+            *r.told == told,
             r.ordered == order_is_read(names_of_query(names)),
             r.level == 0,
             r.work == 0,
@@ -465,10 +473,10 @@ impl<'q> Kql<'q> {
         Self {
             s,
             source,
-            catalog,
+            catalog: Rc::new(catalog),
             ordered: reads_order(&names),
-            names,
-            told,
+            names: Rc::new(names),
+            told: Rc::new(told),
             bound: BTreeSet::new(),
             calls: 0,
             work: 0,
@@ -856,9 +864,18 @@ impl Kql<'_> {
             reads_alike(*old(self), *final(self)),
     )]
     fn takes_all_of(&mut self, made: &Json) {
+        proof_decl! { let ghost was = *self; }
         self.takes_plans();
+        proof_decl! { let ghost mid = *self; }
         if !self.is_too_much() {
             self.takes(parts_in(made));
+        }
+        proof! {
+            assert(sourced::hand(*self) == sourced::hand(mid));
+            assert forall|u: meaning::Asked| sourced::at_hand(sourced::hand(was), u)
+                implies #[trigger] sourced::at_hand(sourced::hand(*self), u) by {
+                assert(sourced::at_hand(sourced::hand(mid), u));
+            }
         }
     }
 

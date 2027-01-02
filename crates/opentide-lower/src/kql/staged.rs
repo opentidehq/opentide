@@ -33,9 +33,10 @@ use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
 use super::extended::{all_new, all_own, covers_extend, walks_extend};
 use super::found_alone::lone_word;
+pub(in crate::kql) use super::frame::extends;
 use super::frame::{
     asked, given_everywhere, given_holds, goes_on, had_room, has_its_strings, holds, known,
-    lemma_given_here, moment, reads_alike, walks_test,
+    lemma_given_here, lemma_said, moment, plans_said, plans_there, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
 use super::kept::{are_kept, covers_kept};
@@ -51,6 +52,7 @@ use super::meaning::tables::rows::has_column;
 use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
+use super::meaning::tables::unbound;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
 use super::meaning::values::type_name;
@@ -63,7 +65,7 @@ use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
-use super::sourced::{knows, lemma_knows_on, names_of_query};
+use super::sourced::{at_hand, hand, knows, lemma_knows_on, names_of_query};
 use super::spread::{are_plain_lists, covers_expand, none_cast, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
@@ -79,6 +81,8 @@ use crate::told::applied::lemma_column_there;
 use crate::told::exact::{May, comes_to, heard, lemma_filter_comes_on, may_be, sifted};
 use crate::told::plans::lemma_node;
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
 verus! {
 
 // ------------------------------------------------------------------ a run
@@ -117,13 +121,7 @@ pub(in crate::kql) open spec fn in_window(run: Run) -> Seq<Event> {
 /// The same, where its module has these plans under their names and enough `ref`s may be
 /// followed to reach each.
 pub(in crate::kql) open spec fn runs(q: Asked, w: World, named: Seq<(Text, formal::Json)>) -> bool {
-    &&& sees(q, w)
-    &&& w.left >= named.len()
-    &&& forall|i: int|
-        0 <= i < named.len() ==> w.module.plans.contains_key((#[trigger] named[i]).0) && says_plan(
-            named[i].1,
-            w.module.plans[named[i].0],
-        )
+    sees(q, w) && plans_there(named, w) && plans_said(named, w)
 }
 
 // ------------------------------------------------------------------ what a plan gives
@@ -282,6 +280,7 @@ pub(in crate::kql) proof fn lemma_named_plan(
             ) && says_plan(named[i].1, deeper.module.plans[named[i].0]) by {
                 assert(more[i] == named[i]);
             }
+            lemma_said(named, deeper);
         }
         let there = if w.module.once.contains(name) {
             Scope::empty(Site { run: at.site.run, way: seq![Crumb::Plan(name)] })
@@ -482,12 +481,14 @@ pub(in crate::kql) proof fn lemma_where(
                 j,
                 *input,
             ) && says(meets.formal(), condition)),
+        super::frame::extends(k.s.named(), after.s.named()),
     ensures
-        gives(r, k.s.named(), q, with_rows(t, then(t.may, where_rows(q, t, e)))),
+        gives(r, after.s.named(), q, with_rows(t, then(t.may, where_rows(q, t, e)))),
 {
+    super::staged::lemma_more_named(j, k.s.named(), after.s.named(), q, t);
     reveal(gives);
     let more = with_rows(t, then(t.may, where_rows(q, t, e)));
-    let named = k.s.named();
+    let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
@@ -496,6 +497,7 @@ pub(in crate::kql) proof fn lemma_where(
         p,
         at,
     ) by {
+        super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         if let means_as::Plan::Filter { input, condition } = p {
             assert(gives_so(q, t, w, *input, at.part(0)));
             if let Ok(rows) = table(w, *input, at.part(0)) {
@@ -529,7 +531,41 @@ pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Table
     &&& row.side is None
     &&& row.search is None
     &&& row.aggregates is None
-    &&& given_everywhere(k.given@, t.given, q)
+    &&& given_everywhere(k.given@, t.given, q, k.s.named())
+    &&& at_hand(hand(k), unbound(q))
+}
+
+/// A later part of a walk, with a row of the same table, reads it still.
+pub(in crate::kql) proof fn lemma_reads_on(
+    k: Kql,
+    mid: Kql,
+    row: Row,
+    next: Row,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        reads_table(k, row, q, t),
+        goes_with(unbound(q), k, mid),
+        mid.given@ == k.given@,
+        super::grouped::same_table(row, next),
+    ensures
+        reads_table(mid, next, q, t),
+{
+    super::frame::lemma_given_always_later(k.given@, t.given, q, k.s.named(), mid.s.named());
+    assert(at_hand(hand(mid), unbound(q)));
+}
+
+/// A walk that went on still has its table at work.
+pub(in crate::kql) proof fn lemma_at_work_on(k: Kql, after: Kql, table: Table, q: Asked, t: Tabled)
+    requires
+        at_work(k, table, q, t),
+        goes_with(unbound(q), k, after),
+    ensures
+        at_work(after, table, q, t),
+{
+    lemma_knows_on(k, after, q);
+    super::frame::lemma_given_always_later(k.given@, t.given, q, k.s.named(), after.s.named());
 }
 
 /// A meaning is asked of each of them.
@@ -547,9 +583,9 @@ pub(in crate::kql) proof fn lemma_asked_at(
         0 <= i < rows.len(),
     ensures
         asked(k, row, at_row(q, t, rows, i)),
-        given_holds(k.given@, t.given, moment(at_row(q, t, rows, i))),
+        given_holds(k.given@, t.given, moment(at_row(q, t, rows, i), k.s.named())),
 {
-    lemma_given_here(k.given@, t.given, q, rows[i]);
+    lemma_given_here(k.given@, t.given, q, rows[i], k.s.named());
     assert(fits_row(q, t, rows[i]));
     lemma_fits(q, t, rows[i]);
     let one = at_row(q, t, rows, i);
@@ -584,7 +620,7 @@ pub(in crate::kql) proof fn lemma_where_goes_on(
         covers_where(q, t, e),
         sees(q, w),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row0,
 {
     let rows = choose|rows: Seq<Record>|
@@ -640,7 +676,7 @@ pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Table
     &&& table.order@.len() == 0
     &&& typed_split(table.split@)
     &&& all_apart(k.s.named())
-    &&& given_everywhere(k.given@, t.given, q)
+    &&& given_everywhere(k.given@, t.given, q, k.s.named())
     &&& knows(k, q)
 }
 
@@ -649,15 +685,6 @@ pub(in crate::kql) open spec fn all_apart(named: Seq<(Text, formal::Json)>) -> b
     &&& !is_named(named, "main"@)
     &&& forall|i: int, j: int|
         0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0
-}
-
-/// Whether each plan that had a name has it still, in its place: only new ones came.
-pub(in crate::kql) open spec fn extends(
-    was: Seq<(Text, formal::Json)>,
-    is: Seq<(Text, formal::Json)>,
-) -> bool {
-    &&& was.len() <= is.len()
-    &&& forall|i: int| 0 <= i < was.len() ==> #[trigger] is[i] == was[i]
 }
 
 /// A plan gives what it did when more plans have names.
@@ -689,6 +716,7 @@ pub(in crate::kql) proof fn lemma_more_named(
             ) && says_plan(was[i].1, w.module.plans[was[i].0]) by {
                 assert(is[i] == was[i]);
             }
+            lemma_said(was, w);
         }
     }
 }
@@ -961,8 +989,10 @@ pub(in crate::kql) proof fn lemma_filtered(
         t,
         with_rows(t, then(t.may, where_rows(q, t, e))),
     ) by {
+        super::sourced::lemma_at_hand(k, q);
         assert(reads_table(k, row0, q, t));
         lemma_where_goes_on(k, row0, after, row1, e, meets, q, w, t);
+        lemma_at_work_on(k, after, from, q, t);
         if had_room(k, after) && stands(k, from, q, t) {
             lemma_where(k, row0, after, row1, e, meets, from.plan.formal(), made.formal(), q, t);
         }
@@ -1056,7 +1086,7 @@ pub(in crate::kql) proof fn lemma_open_number(
     of: Stage,
 )
     requires
-        of.is matches Does::Expand(x) && hides_told(names_of_query(k.told), from.open, x),
+        of.is matches Does::Expand(x) && hides_told(names_of_query(*k.told), from.open, x),
     ensures
         walks_stage_by(ordered, k, from, after, to, of),
 {
@@ -1237,6 +1267,17 @@ pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of
     ensures
         walks_stage(k, table, after, table, of),
 {
+    assert forall|q: Asked, t: Tabled| #[trigger] at_work(k, table, q, t) implies at_work(
+        after,
+        table,
+        q,
+        t,
+    ) && (stands(k, table, q, t) ==> stands(after, table, q, t)) by {
+        lemma_at_work_on(k, after, table, q, t);
+        if stands(k, table, q, t) {
+            lemma_more_named(table.plan.formal(), k.s.named(), after.s.named(), q, t);
+        }
+    }
 }
 
 /// A stage's plan with its place, or a reference to it, gives what the plan does.
@@ -1349,6 +1390,13 @@ pub(in crate::kql) proof fn lemma_eased_at(
         assert(at_work(done, bare, q, u));
         assert(extends(done.s.named(), after.s.named()));
         lemma_knows_on(done, after, q);
+        super::frame::lemma_given_always_later(
+            done.given@,
+            u.given,
+            q,
+            done.s.named(),
+            after.s.named(),
+        );
         if after.s.named() != done.s.named() {
             assert(after.s.named().last().0 != "main"@);
             assert forall|i: int| 0 <= i < after.s.named().len() implies (

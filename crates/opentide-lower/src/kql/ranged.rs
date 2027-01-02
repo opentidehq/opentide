@@ -46,6 +46,10 @@ use crate::made::{each, says_plan, says_term};
 use crate::told::{lemma_constant_worth, value_in, worth};
 use opentide_semantics::json as formal;
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -249,9 +253,9 @@ proof fn lemma_an_end(
         asks(q, w, at),
         covered(q, e),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row,
-        had_room(k, after) && crate::kql::frame::ready(q, k, after) ==> {
+        had_room(k, after) && crate::kql::frame::ready(q, w, k, after) ==> {
             &&& made.1 == type_of(q, e)
             &&& constant(q, e) matches Some(Value::Int(n)) ==> constant_int(made.0) == Some(n)
         },
@@ -284,10 +288,11 @@ proof fn lemma_the_ends(
         ) && walks_term(k1, r1, k2, r2, *to, made.1) && walks_term(k2, r2, k3, r3, *by, made.2),
         is_nothing(r0),
         knows(k0, q),
+        super::staged::all_apart(k0.s.named()),
         sees(q, w),
         covers_source(q, s),
     ensures
-        goes_on(k0, k3),
+        goes_with(unbound(q), k0, k3),
         had_room(k0, k3) ==> (s.is matches Primary::Points(name, from, to, by) && made.0.1
             == type_of(outside(q), *from) && constant_int(made.0.0) == Some(written(q, *from))
             && constant_int(made.1.0) == Some(written(q, *to)) && constant_int(made.2.0) == Some(
@@ -304,18 +309,31 @@ proof fn lemma_the_ends(
         };
         let out = beside(q, here.row);
         assert(known(r0.columns@) =~= out.columns);
-        lemma_given_here(k0.given@, q.given, q, here.row);
+        lemma_given_here(k0.given@, q.given, q, here.row, k0.s.named());
+        super::sourced::lemma_at_hand(k0, q);
         assert(asked(k0, r0, out));
         assert(asks(out, w, here));
         assert(covers_points(q, name@, *from, *to, *by));
         assert(covers_anywhere(q, *from));
         assert(covers_anywhere(q, *to));
         assert(covers_anywhere(q, *by));
+        // Each end is walked on, whatever the plans; then read in a run that has them all.
         lemma_an_end(k0, k1, r0, r1, *from, made.0, out, w, here);
         assert(asked(k1, r1, out));
         lemma_an_end(k1, k2, r1, r2, *to, made.1, out, w, here);
         assert(asked(k2, r2, out));
         lemma_an_end(k2, k3, r2, r3, *by, made.2, out, w, here);
+        let v = super::frame::lemma_run_with(q, w, k3.s.named());
+        assert(asks(out, v, here));
+        lemma_an_end(k0, k1, r0, r1, *from, made.0, out, v, here);
+        lemma_an_end(k1, k2, r1, r2, *to, made.1, out, v, here);
+        lemma_an_end(k2, k3, r2, r3, *by, made.2, out, v, here);
+        if had_room(k0, k3) {
+            assert(crate::kql::frame::ready(out, v, k0, k3));
+            assert(goes_with(unbound(q), k1, k3));
+            crate::kql::frame::lemma_ready_at(out, v, k0, k1, k3);
+            crate::kql::frame::lemma_ready_at(out, v, k1, k2, k3);
+        }
     }
 }
 
@@ -571,6 +589,7 @@ pub(in crate::kql) proof fn lemma_points_written(
                 assert(t == ranged(q, s));
                 assert(range_type(ty, type_of(outside(q), *to), type_of(outside(q), *by)) == ty);
                 assert(t.columns =~= known(r.columns@));
+                super::sourced::lemma_knows_on(k0, k3, q);
                 assert(at_work(k3, r, q, t));
                 reveal(gives);
                 assert forall|v: World, p: means_as::Plan, at: Scope|

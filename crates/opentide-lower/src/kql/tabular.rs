@@ -1,7 +1,10 @@
 //! Tables: a pipeline as a plan, stage by stage.
 //!
 //! Verus: pending #5243
-
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::session::{is_named, refers};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -36,7 +39,7 @@ use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use super::sourced::{lemma_pipeline, names_of_query, walks_tabular};
+use super::sourced::{lemma_hand_kept, lemma_pipeline, names_of_query, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
@@ -72,6 +75,7 @@ mod held;
 mod join;
 mod kept;
 mod keyed;
+mod less;
 mod lists;
 mod narrowed;
 mod parse;
@@ -244,10 +248,22 @@ impl Kql<'_> {
             &had,
         );
         let plan = self.s.eased(held.plan);
+        proof_decl! { let ghost named = *self; }
         let r = Table { plan, ..held };
         self.takes_plans();
         proof! {
+            lemma_hand_kept(done, named);
+            assert(self.s.named() == named.s.named() && r.plan == plan);
             if wanted is None {
+                if r.plan != set || named.s.named() != done.s.named() {
+                    let name = choose|name: Seq<char>|
+                        !is_named(done.s.named(), name) && name != "main"@ && named.s.named()
+                            == done.s.named().push((name, set.formal())) && #[trigger] refers(
+                            plan.formal(),
+                            name,
+                        );
+                    assert(refers(r.plan.formal(), name));
+                }
                 lemma_eased(ordered, was, given, before, done, bare, set, *self, r, *of);
             }
         }
@@ -268,6 +284,7 @@ impl Kql<'_> {
             is_added(*of),
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+        decreases *of, 7nat,
     )]
     pub(super) fn added_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
@@ -637,7 +654,11 @@ impl Kql<'_> {
                     return r;
                 }
                 let read = self.ordered;
-                match self.applied_chosen(table, lists, stages, at, read) {
+                let made = {
+                    proof_with! { Ghost(*of) }
+                    self.applied_chosen(table, lists, stages, at, read)
+                };
+                match made {
                     Ok(r) => {
                         proof! {
                             assert(walks_chosen(read, *old(self), was, *self, Ok(r), *of));
@@ -666,7 +687,7 @@ impl Kql<'_> {
     /// Whether the number of an `mv-expand` may meet a column that nobody lists.
     #[verus_spec(r =>
         ensures
-            r == hides_told(names_of_query(self.told), table.open, *of),
+            r == hides_told(names_of_query(*self.told), table.open, *of),
     )]
     fn hides_told(&self, table: &Table, of: &Expand) -> bool {
         match &of.index {
