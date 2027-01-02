@@ -22,6 +22,8 @@ use crate::kql::copies::Gets;
 use crate::kql::frame::{goes_on, reads_alike};
 #[cfg(verus_keep_ghost)]
 use crate::kql::keyed_stage::{is_box_over, lemma_box_over};
+#[cfg(verus_keep_ghost)]
+use crate::kql::runs::{By, at};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{lemma_filtered, walks_where};
@@ -192,13 +194,35 @@ fn rank_of(name: &str, numbers: bool) -> Vec<(u8, u128, usize, String)> {
 /// The columns that a walk asked of the rows before and after its own.
 type Windows = Vec<(String, Aggregate, bool)>;
 
+/// The names of the columns, and what sets them: of all the rows, and of those up to each.
+// unproved(pending #5243): no expression that is covered reads another row
+#[verus_verify(external_body)]
+fn by_frame(windows: Windows) -> (Vec<String>, Vec<Aggregate>, Vec<Aggregate>) {
+    let mut gone = Vec::new();
+    let (mut whole, mut running) = (Vec::new(), Vec::new());
+    for (name, agg, runs) in windows {
+        gone.push(name);
+        if runs {
+            running.push(agg);
+        } else {
+            whole.push(agg);
+        }
+    }
+    (gone, whole, running)
+}
+
 #[verus_verify]
 impl Kql<'_> {
     /// `where`: the rows that its condition is true of.
     #[verus_spec(r =>
         ensures
             of matches Some(e) ==> walks_where(*old(self), table, *final(self), r, *e),
+            // So it is of rows that have their places ([`super::super::runs`]).
+            of matches Some(e) ==> forall|none: By| none@.len() == 0 ==> walks_where(
+                *old(self), #[trigger] at(table, none, true), *final(self), at(r, none, true), *e,
+            ),
             of is None ==> r == table && *final(self) == *old(self),
+            r.order == table.order,
         decreases of,
     )]
     pub(super) fn filtered(&mut self, table: Table, of: Option<&Expr>) -> Table {
@@ -222,7 +246,17 @@ impl Kql<'_> {
         let plan = table.plan.filter(test);
         proof_decl! { let ghost made = plan; }
         let r = Self::dropped(Table { plan, ..table }, gone);
-        proof! { lemma_filtered(*old(self), was, row0, *self, row1, *of, test, made, r); }
+        proof! {
+            lemma_filtered(*old(self), was, row0, *self, row1, *of, test, made, r);
+            assert forall|none: By| none@.len() == 0 implies walks_where(
+                *old(self), #[trigger] at(was, none, true), *self, at(r, none, true), *of,
+            ) by {
+                lemma_filtered(
+                    *old(self), at(was, none, true), row0, *self, row1, *of, test, made,
+                    at(r, none, true),
+                );
+            }
+        }
         r
     }
 
@@ -231,6 +265,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             windows@.len() == 0 ==> r.0 == table && r.1@.len() == 0,
+            r.0 == (Table { plan: r.0.plan, ..table }),
     )]
     pub(super) fn widened(table: Table, windows: Windows) -> (Table, Vec<String>) {
         if windows.is_empty() {
@@ -240,31 +275,21 @@ impl Kql<'_> {
     }
 
     /// A table with the columns that something asked of the rows before and after.
-    // unproved(pending #5243): no expression that is covered reads another row
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r.0 == (Table { plan: r.0.plan, ..table }),
+    )]
     fn with_windows(table: Table, windows: Windows) -> (Table, Vec<String>) {
-        let mut gone = Vec::new();
-        let (mut whole, mut running) = (Vec::new(), Vec::new());
-        for (name, agg, runs) in windows {
-            gone.push(name);
-            if runs {
-                running.push(agg);
-            } else {
-                whole.push(agg);
-            }
+        let (gone, whole, running) = by_frame(windows);
+        let (order, again) = (order_of(&table.order), order_of(&table.order));
+        let mut plan = table.plan;
+        if !whole.is_empty() {
+            plan = plan.window(Keys::None, order, Frame::All, whole);
         }
-        let by = table.order.clone();
-        let order = || order_of(&by);
-        let table = table.with(|mut plan| {
-            if !whole.is_empty() {
-                plan = plan.window(Keys::None, order(), Frame::All, whole);
-            }
-            if !running.is_empty() {
-                plan = plan.window(Keys::None, order(), Frame::Rows(None, Some(0)), running);
-            }
-            plan
-        });
-        (table, gone)
+        if !running.is_empty() {
+            plan = plan.window(Keys::None, again, Frame::Rows(None, Some(0)), running);
+        }
+        (Table { plan, ..table }, gone)
     }
 
     /// The rows with columns set, and without some that were there for a while: `made` says
@@ -294,6 +319,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             gone@.len() == 0 ==> r == table,
+            r == (Table { plan: r.plan, ..table }),
     )]
     pub(super) fn dropped(table: Table, gone: Vec<String>) -> Table {
         if gone.is_empty() {
@@ -318,6 +344,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             table.copies.keeps_none() && table.order@.len() == 0 ==> r == table,
+            table.copies.keeps_none() && table.order@.len() > 0 ==> has_no_order(table, r),
     )]
     pub(in crate::kql) fn unordered(table: Table) -> Table {
         Self::without_order(Self::let_go(table, true))

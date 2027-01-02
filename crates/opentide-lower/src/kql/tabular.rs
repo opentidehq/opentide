@@ -41,6 +41,14 @@ use super::placed::{lemma_kept_placed, lemma_resolved, lemma_spread_names, lemma
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
+use super::runs::whole::{lemma_ordered_pipeline, walks_ordered};
+#[cfg(verus_keep_ghost)]
+use super::runs::{
+    forgets_order, in_run, lemma_extend_within, lemma_run_begun, lemma_run_forgot, lemma_run_on,
+    lemma_run_over, lemma_serialize_within, lemma_so_far_still, lemma_starts, lemma_ways,
+    lemma_ways_eased, lemma_where_within, run_so_far, walks_in_run, walks_run, walks_ways,
+};
+#[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_hand_kept, lemma_pipeline, names_of_query, walks_tabular};
@@ -48,7 +56,7 @@ use super::sourced::{lemma_hand_kept, lemma_pipeline, names_of_query, walks_tabu
 use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
+    expands, hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
     lemma_open, lemma_open_number, lemma_same_rows, lemma_walked, lemma_where_stage, so_far,
     walks_stage_by, walks_stages,
 };
@@ -133,12 +141,25 @@ pub(super) fn reads(term: &Term, name: &str) -> bool {
     field_of(term) == Some(name)
 }
 
+/// Whether the order of the rows says nothing of what a stage makes of them.
+#[verus_spec(r =>
+    ensures
+        r == forgets_order(*of),
+)]
+fn forgets(of: &Stage) -> bool {
+    matches!(
+        of.is,
+        Does::Sort(_) | Does::Count(_) | Does::Top(..) | Does::Distinct(..)
+    )
+}
+
 #[verus_verify]
 impl Kql<'_> {
     /// A pipeline.
     #[verus_spec(r =>
         ensures
             walks_tabular(*old(self), *final(self), r, *of),
+            walks_ordered(*old(self), *final(self), r, *of),
         decreases *of, 5nat,
     )]
     pub(super) fn tabular(&mut self, of: &Tabular) -> Table {
@@ -146,7 +167,10 @@ impl Kql<'_> {
         let table = self.source(&of.source);
         proof_decl! { let ghost (mid, first) = (*self, table); }
         let r = self.stages(&of.stages, table, ordered);
-        proof! { lemma_pipeline(*old(self), mid, first, *self, r, *of); }
+        proof! {
+            lemma_pipeline(*old(self), mid, first, *self, r, *of);
+            lemma_ordered_pipeline(*old(self), mid, first, *self, r, *of);
+        }
         r
     }
 
@@ -155,6 +179,10 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             walks_stages(ordered, *old(self), table, *final(self), r, of@),
+            final(self).work < super::MOST_WORK ==> walks_run(
+                ordered, *old(self), table, *final(self), r, in_run(ordered, of@, of@.len()), of@,
+                of@.len(),
+            ),
             final(self).s.large().len() >= old(self).s.large().len(),
         decreases *of, 9nat,
     )]
@@ -163,12 +191,20 @@ impl Kql<'_> {
         let wanted = copies::wanted(of);
         let mut made = table;
         let mut i = 0;
-        proof! { lemma_begun(ordered, *self, made, of@, wanted is Some); }
+        proof! {
+            lemma_begun(ordered, *self, made, of@, wanted is Some);
+            lemma_run_begun(ordered, *self, made, of@);
+        }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= of@.len(),
                 self.s.large().len() >= old(self).s.large().len(),
                 so_far(ordered, *old(self), table, *self, made, of@, i as nat, wanted is Some),
+                wanted is Some ==> expands(of@),
+                run_so_far(
+                    ordered, *old(self), table, *self, made, in_run(ordered, of@, i as nat), of@,
+                    i as nat, wanted is Some,
+                ),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
@@ -178,7 +214,19 @@ impl Kql<'_> {
                 }
                 return made;
             }
-            proof_decl! { let ghost (was, before) = (*self, made); }
+            proof_decl! { let ghost (was, had) = (*self, made); }
+            if forgets(&of[i]) {
+                made = Self::without_order(made);
+            }
+            proof_decl! { let ghost before = made; }
+            proof! {
+                lemma_so_far_still(
+                    ordered, *old(self), table, was, had, before, of@, i as nat, wanted is Some,
+                );
+                lemma_run_forgot(
+                    ordered, *old(self), table, was, had, before, of@, i as nat, wanted is Some,
+                );
+            }
             // What was too large for a module stays so, whatever a stage does.
             let large = self.s.take_large();
             proof_decl! { let ghost clean = *self; }
@@ -190,6 +238,10 @@ impl Kql<'_> {
                     ordered, *old(self), table, was, before, clean, done, *self, made, of@, i as nat,
                     wanted is Some,
                 );
+                lemma_run_on(
+                    ordered, *old(self), table, was, before, clean, done, *self, made, of@, i as nat,
+                    wanted is Some,
+                );
             }
             i += 1;
         }
@@ -197,6 +249,9 @@ impl Kql<'_> {
         let r = Self::let_go(made, true);
         proof! {
             lemma_ended(ordered, *old(self), table, *self, last, r, of@, i as nat, wanted is Some);
+            if self.work < super::MOST_WORK {
+                lemma_run_over(ordered, *old(self), table, *self, last, r, of@, wanted is Some);
+            }
         }
         r
     }
@@ -205,6 +260,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             wanted is None ==> walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+            wanted is None ==> walks_ways(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 8nat,
     )]
     fn one_stage(
@@ -228,6 +284,8 @@ impl Kql<'_> {
             proof! {
                 if wanted is None {
                     lemma_eased(ordered, was, given, before, done, bare, bare.plan, *self, r, *of);
+                    lemma_ways(ordered, was, before, done, bare, *of);
+                    lemma_ways_eased(ordered, was, given, before, done, bare, bare.plan, *self, r, *of);
                 }
             }
             return r;
@@ -271,6 +329,8 @@ impl Kql<'_> {
                     assert(refers(r.plan.formal(), name));
                 }
                 lemma_eased(ordered, was, given, before, done, bare, set, *self, r, *of);
+                lemma_ways(ordered, was, before, done, bare, *of);
+                lemma_ways_eased(ordered, was, given, before, done, bare, set, *self, r, *of);
             }
         }
         r
@@ -323,6 +383,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+            walks_in_run(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 7nat,
     )]
     #[expect(
@@ -338,6 +399,7 @@ impl Kql<'_> {
                 proof! {
                     lemma_where_stage(*old(self), was, *self, r, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    lemma_where_within(ordered, *old(self), was, *self, r, *of);
                 }
                 r
             }
@@ -346,6 +408,7 @@ impl Kql<'_> {
                 proof! {
                     lemma_same_rows(*old(self), was, *self, *of);
                     lemma_walked(ordered, *old(self), was, *self, was, *of);
+                    lemma_serialize_within(ordered, *old(self), was, *self, *of);
                 }
                 table
             }
@@ -408,6 +471,7 @@ impl Kql<'_> {
                 proof! {
                     lemma_items_stage(*old(self), was, *self, r, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    lemma_extend_within(ordered, *old(self), was, *self, r, *of);
                 }
                 r
             }
@@ -451,6 +515,7 @@ impl Kql<'_> {
             !(of.is is Render),
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+            walks_in_run(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 6nat,
     )]
     #[expect(
@@ -642,6 +707,19 @@ impl Kql<'_> {
                     lemma_walked(ordered, *old(self), was, *self, was, *of);
                 }
                 table
+            }
+            Does::Sort(by) => {
+                let Some(named) = top::keys_named(by) else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                };
+                let r = self.placed_by(table, &named, of);
+                proof! {
+                    lemma_open(ordered, *old(self), was, *self, r, *of);
+                    lemma_starts(ordered, *old(self), was, *self, r, *of);
+                }
+                r
             }
             Does::Search(exact, asks, called) => {
                 self.search_stage(of, table, *exact, asks.as_ref(), called, ordered)

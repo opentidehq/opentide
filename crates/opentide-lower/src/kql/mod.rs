@@ -119,6 +119,8 @@ mod minus;
 mod naming;
 #[cfg(verus_keep_ghost)]
 mod narrowed;
+#[cfg(verus_keep_ghost)]
+mod ordered;
 mod outline;
 mod own;
 #[cfg(verus_keep_ghost)]
@@ -142,6 +144,8 @@ mod read;
 mod renamed;
 mod reparsed;
 mod rows;
+#[cfg(verus_keep_ghost)]
+mod runs;
 mod scalar;
 #[cfg(verus_keep_ghost)]
 mod scalars;

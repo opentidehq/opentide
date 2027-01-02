@@ -13,7 +13,7 @@ pub(in crate::kql) mod covered;
 pub(in crate::kql) mod full;
 pub(in crate::kql) mod listed;
 mod parted;
-mod plan;
+pub(in crate::kql) mod plan;
 pub(in crate::kql) mod read;
 mod returned;
 mod run;

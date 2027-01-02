@@ -15,6 +15,8 @@ use crate::kql::extended::{
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::shapes::set_columns;
+#[cfg(verus_keep_ghost)]
+use crate::kql::runs::{By, at};
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Expr, Gives, Item, Says, Stands};
 use crate::kql::types::{Columns, Table};
@@ -169,6 +171,11 @@ impl Kql<'_> {
         ensures
             walks_extend(*old(self), table, *final(self), r, of@),
             walks_beside(*old(self), table, *final(self), r, of@),
+            // So it does with rows that have their places ([`crate::kql::runs`]).
+            forall|none: By| none@.len() == 0 ==> walks_extend(
+                *old(self), #[trigger] at(table, none, true), *final(self), at(r, none, true), of@,
+            ),
+            r.order == table.order,
         decreases of@,
     )]
     pub(super) fn added(&mut self, table: Table, of: &[Item]) -> Table {
@@ -230,6 +237,14 @@ impl Kql<'_> {
         proof! {
             lemma_extended(*old(self), was, row0, *self, row1, of@, given, typed, made, r);
             lemma_beside(*old(self), was, row0, *self, row1, of@, given, made, typed, r);
+            assert forall|none: By| none@.len() == 0 implies walks_extend(
+                *old(self), #[trigger] at(was, none, true), *self, at(r, none, true), of@,
+            ) by {
+                lemma_extended(
+                    *old(self), at(was, none, true), row0, *self, row1, of@, given, typed, made,
+                    at(r, none, true),
+                );
+            }
         }
         r
     }
@@ -238,6 +253,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             table.copies.keeps_none() && gone@.len() == 0 ==> is_wider(table, r, set@, columns@),
+            r.order == table.order,
     )]
     pub(super) fn put(
         mut table: Table,
@@ -270,6 +286,23 @@ impl Kql<'_> {
             let plan = table.plan.map(set);
             return Table { plan, ..table };
         }
-        Self::put_without(table, set, made, gone)
+        let Table {
+            plan,
+            columns,
+            open,
+            order,
+            split,
+            copies,
+        } = table;
+        let bare = Table {
+            plan,
+            columns,
+            open,
+            order: Vec::new(),
+            split,
+            copies,
+        };
+        let r = Self::put_without(bare, set, made, gone);
+        Table { order, ..r }
     }
 }
