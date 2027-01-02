@@ -46,6 +46,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box communityId (unsupported)
      1  box defineTable (unsupported)
      1  box formatDuration (unsupported)
+     1  box kvParse() value (unsupported)
      1  box math:floor (unsupported)
      1  box parseCsv() value (unsupported)
      1  box parseHexString (unsupported)
@@ -61,7 +62,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  open cql:entropy_empty
      1  open cql:json_at
      1  open cql:json_invalid
-     1  open cql:kv_form
      1  open cql:kv_zero
      1  open cql:once_root
      1  open cql:once_scope

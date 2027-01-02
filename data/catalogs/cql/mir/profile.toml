@@ -246,10 +246,6 @@ name = "kv_zero"
 reason = "The page says that kvParse() gives no event or one for each, and not which events give none."
 
 [[open]]
-name = "kv_form"
-reason = "No page says where a key and a value of kvParse() end for a text with a space on one side of an `=`, an `=` that has no key, a quote inside a value, a backslash, a bracket, a semicolon or `&` in a pair, a bar in a key, or a mark such as `.` at the end of a value."
-
-[[open]]
 name = "fixed_width_unit"
 reason = "No page says whether a width of parseFixedWidth() counts characters or UTF-16 units."
 

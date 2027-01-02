@@ -23,6 +23,11 @@ use opentide_semantics::words::{Fraction, Half, Kind as Cast, Whole};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::told::answer;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
+
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::fields::held_number;
 #[cfg(verus_keep_ghost)]
 use super::texts::written_of;

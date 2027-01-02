@@ -11,7 +11,7 @@ use super::super::super::filter::RAW;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::bridge::lemma_worth_there;
+use super::super::super::flow::bridge::{lemma_worth_planned, lemma_worth_there};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::{lemma_behind_closed, lemma_unchanged};
 #[cfg(verus_keep_ghost)]
@@ -285,7 +285,7 @@ proof fn lemma_column_holds(
         assert((names.given)(ground(w)));
         assert(flow::vendors(ground(w)));
         let new = kv_term(q.env, key, formal::as_text(field(q, from)));
-        assert(one_string((q.env.opened)(open_name("kv_form"@)).value));
+        assert(crate::cql::seen::vendors(q.env));
         lemma_kv_term_one(q.env, key, formal::as_text(field(q, from)));
         assert(settled(new)) by {
             reveal_with_fuel(opentide_semantics::value::one, 1);
@@ -1254,12 +1254,12 @@ impl Lowerer<'_> {
         }
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger]
-                (crate::cql::seen::Place { query, cols }).sees(q, w, s) implies worth(w, made, s, new_says(q)) by {
+                (crate::cql::seen::Place { query, cols }).sees(q, w, s) && has_plans(w, names) implies worth(w, made, s, new_says(q)) by {
                 assert(text_worth(w, s, *text, formal::as_text(field(q, from@))));
                 assert(worth(w, *text, s, held(formal::as_text(field(q, from@)))));
                 assert(q.env == w.env);
             }
-            lemma_worth_there(names, query, cols, made, new_says);
+            lemma_worth_planned(names, query, cols, made, new_says);
             assert forall|q: Asked, w: World, s: Scope| #[trigger]
                 (crate::cql::seen::Place { query, cols }).sees(q, w, s) implies worth(w, had, s, old_says(q)) by {}
             lemma_worth_there(names, query, cols, had, old_says);

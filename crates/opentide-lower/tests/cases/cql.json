@@ -17073,11 +17073,11 @@
   "rows": [
    {
     "n": "0",
-    "a": "open"
+    "a": "first"
    },
    {
     "n": "1",
-    "a": "open"
+    "a": "second"
    },
    {
     "n": "2",
@@ -17085,9 +17085,19 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:kv_form": {
-     "value": "open"
+   "boxes": {
+    "kvParse() value": {
+     "cases": [
+      {
+       "args": ["a=1.", "a"],
+       "gives": "first"
+      },
+      {
+       "args": ["a=1; b=2", "a"],
+       "gives": "second"
+      }
+     ],
+     "else": null
     }
    }
   }

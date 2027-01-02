@@ -70,6 +70,33 @@ pub proof fn lemma_worth_there(names: Names, query: Text, cols: Layout, t: Term,
     }
 }
 
+/// The same of a term that is worth it where the run has what the plans ask, as a box is.
+pub proof fn lemma_worth_planned(names: Names, query: Text, cols: Layout, t: Term, says: Says)
+    requires
+        forall|g: Ground| #[trigger] (names.given)(g) ==> vendors(g),
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            (Place { query, cols }).sees(q, w, s) && has_plans(w, names) ==> worth(w, t, s, says(q)),
+    ensures
+        worth_there(names, query, cols, t, says),
+{
+    assert forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies worth(
+        w,
+        t,
+        here,
+        says(asked(ground(w), query, cols, here.row)),
+    ) by {
+        let s = Shape {
+            query,
+            cols,
+            by: |g: Ground, a: Record, b: Record| true,
+            also: |g: Ground, r: Record| true,
+        };
+        assert(fit(ground(w), s, here.row));
+        lemma_fit_sees(w, names, s, here.row, here);
+    }
+}
+
 /// The same of a condition.
 pub proof fn lemma_true_there(
     names: Names,
