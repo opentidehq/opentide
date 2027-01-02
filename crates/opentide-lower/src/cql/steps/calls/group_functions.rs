@@ -61,7 +61,7 @@ use super::super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
     Reading, alone, as_function, called_reading, function_read, gathered, group_by_read, number_in,
-    stats_of,
+    stats_of, unparened,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::aggregate_means;
@@ -75,7 +75,7 @@ use super::super::super::{Columns, DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 use super::super::folds::grouped_columns;
-use super::super::written::{each_once, given, items_in, names_written};
+use super::super::written::{each_once, given, items_in, names_written, without_parens};
 use super::collects::{collected_at, one_collected};
 #[cfg(verus_keep_ghost)]
 use super::collects::{collected_parts, lemma_collected_flows};
@@ -120,6 +120,8 @@ proof fn lemma_functions_read(
     args: Seq<(Text, Arg)>,
     depth: nat,
     function: Arg,
+    within: Arg,
+    deep: nat,
     columns: Seq<Column>,
     fields: Seq<Text>,
     most: nat,
@@ -127,7 +129,9 @@ proof fn lemma_functions_read(
     requires
         depth < DEPTH,
         argument(args, "function"@) == Some(function),
-        all_written(items_of(function), columns),
+        unparened(function, depth) == (within, deep),
+        depth <= deep < DEPTH,
+        all_written(items_of(within), columns),
         argument(args, "field"@) is Some,
         names_given(args, "field"@) == Some(fields),
         forall|f: int| 0 <= f < fields.len() ==> (#[trigger] fields[f]).len() > 0,
@@ -148,17 +152,18 @@ proof fn lemma_functions_read(
                 q,
                 before,
                 fields,
-                as_function(q, stats_of(readings(cols, items_of(function), depth))),
+                as_function(q, stats_of(readings(cols, items_of(within), deep))),
                 most,
                 after,
             ) ==> #[trigger] (reading.gives)(q, before, after),
 {
     hide(stats_of);
-    lemma_read_items(cols, items_of(function), depth, columns);
-    lemma_read_list(cols, items_of(function), depth);
-    let inner = stats_of(readings(cols, items_of(function), depth));
+    lemma_read_items(cols, items_of(within), deep, columns);
+    lemma_read_list(cols, items_of(within), deep);
+    let inner = stats_of(readings(cols, items_of(within), deep));
     assert(function_read(cols, args, depth) == Some(inner)) by {
         reveal_with_fuel(function_read, 2);
+        reveal_with_fuel(unparened, 2);
     }
     let read = group_by_read(cols, args, false, depth);
     assert(read is Some) by {
@@ -489,9 +494,14 @@ impl Lowerer<'_> {
         let Some(function) = given(call, "function") else {
             return false;
         };
-        let written = match items_in(function) {
+        // `function=([…])` is the list in the parentheses.
+        let (within, deep) = without_parens(function, self.depth);
+        if deep >= DEPTH || (deep > self.depth && deep + 1 >= DEPTH) {
+            return false;
+        }
+        let written = match items_in(within) {
             Some(items) => columns_read(items.as_slice()),
-            None => column_alone(function),
+            None => column_alone(within),
         };
         let Some(columns) = written else {
             return false;
@@ -577,12 +587,12 @@ impl Lowerer<'_> {
             let ghost limited = limit.formal();
             let ghost made_names = names_of(columns@);
             let ghost worths = worths_of(columns@);
-            let ghost items = items_of(*function);
+            let ghost items = items_of(*within);
         }
         proof! {
             assert(all_written(items, columns@));
             lemma_columns_named(items, columns@);
-            lemma_latest_names(layout, items, self.depth as nat, columns@);
+            lemma_latest_names(layout, items, deep as nat, columns@);
         }
         let pairs = self.named_keys(&names, &flow.cols, at);
         proof_with! { Ghost(s) }
@@ -679,8 +689,8 @@ impl Lowerer<'_> {
         flow.aggregated = true;
         proof! {
             let (args, depth) = (args_of(*call), self.depth as nat);
-            let reading = lemma_functions_read(layout, args, depth, *function, columns@, fields, _most as nat);
-            let inner = stats_of(readings(layout, items, depth));
+            let reading = lemma_functions_read(layout, args, depth, *function, *within, deep as nat, columns@, fields, _most as nat);
+            let inner = stats_of(readings(layout, items, deep as nat));
             let said = said_of(columns@);
             let t = flow.shape(query);
             assert(t.cols == flow.cols.layout());
@@ -700,7 +710,7 @@ impl Lowerer<'_> {
                 && fields[f] != aggregates::count_as() && !made_names.contains(fields[f]) by {
                 assert(fields[f] == names@[f]@);
             }
-            lemma_functions_answer(layout, depth, items, columns@, fields, t);
+            lemma_functions_answer(layout, deep as nat, items, columns@, fields, t);
             let grouped_names = Seq::new(columns@.len(), |k: int| grouped_as(columns@[k], scratch@));
             let grouped_saids = Seq::new(columns@.len(), |k: int| grouped_said(columns@[k]));
             assert forall|j: int| 0 <= j < listed.len() implies says_in(
@@ -783,7 +793,7 @@ impl Lowerer<'_> {
                 let (field, separator) = collected_parts(column.of);
                 assert(column.name@ == field) by {
                     lemma_columns_named(items, columns@);
-                    lemma_latest_names(layout, items, depth, columns@);
+                    lemma_latest_names(layout, items, deep as nat, columns@);
                 }
                     lemma_columns_apart(scratch@, field);
                 lemma_collected_flows(

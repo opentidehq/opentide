@@ -80,7 +80,7 @@ use super::super::super::flow::sets::lemma_as_flows;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sort_terms::{lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{Layout, args_of, argument, column_of, items_of};
+use super::super::super::meaning::{Layout, args_of, argument, column_of, is_array, items_of};
 use super::super::super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
@@ -93,7 +93,7 @@ use super::super::super::stages::read::aggregates::{OneField, one_field_read};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
     Reading, alone, called_reading, columns_of, function_read, gathered, item_reading,
-    list_reading, one_field_of, stats_of,
+    list_reading, one_field_of, stats_of, unparened,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{fields_in, only, select_last_read, texts};
@@ -372,6 +372,7 @@ pub(super) proof fn lemma_read_list(cols: Layout, items: Seq<Arg>, depth: nat)
 proof fn lemma_called_stats(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, function: Arg)
     requires
         argument(args, "function"@) == Some(function),
+        is_array(function),
         crate::cql::stages::read::columns::of_parameters(args, seq!["function"@]),
         crate::cql::stages::read::columns::once_each(args),
     ensures
@@ -405,6 +406,7 @@ proof fn lemma_called_stats(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, fu
     assert(one_field_of("stats"@) is None);
     reveal_with_fuel(called_reading, 2);
     reveal_with_fuel(function_read, 2);
+    reveal_with_fuel(unparened, 2);
 }
 
 } // verus!

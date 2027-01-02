@@ -5,11 +5,14 @@ use opentide_cql::reading::{Arg, Call, Given, Kind};
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+use super::super::DEPTH;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{args_of, argument, is_array, items_of};
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
 use super::super::names::{bare, has_char};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::aggregates::unparened;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::*;
 
@@ -48,6 +51,26 @@ pub(in crate::cql) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {
         },
         _ => None,
     }
+}
+
+/// What stands inside the parentheses around an argument, and the depth it is read at.
+#[verus_spec(r =>
+    requires
+        depth <= DEPTH,
+    ensures
+        unparened(*arg, depth as nat) == (*r.0, r.1 as nat),
+        depth <= r.1 <= DEPTH,
+    decreases DEPTH - depth,
+)]
+pub(in crate::cql) fn without_parens(arg: &Arg, depth: usize) -> (&Arg, usize) {
+    if depth < DEPTH {
+        if let Given::Expr(x) = &arg.is {
+            if let Kind::Paren(inner) = &x.is {
+                return without_parens(inner, depth + 1);
+            }
+        }
+    }
+    (arg, depth)
 }
 
 /// The text an argument writes out.
