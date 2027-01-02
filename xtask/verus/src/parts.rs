@@ -38,10 +38,10 @@ pub struct Selection {
     pub root: bool,
 }
 
-/// What a run with `--part` proves.
+/// What a run with `--part` or `--file` proves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chosen {
-    /// The part's name in the budgets and the report: `opentide-lower:1`.
+    /// The part's name in the budgets and the report: `opentide-lower:1`, or `opentide-lower:files`.
     pub unit: String,
     /// Verus's own arguments that select the part.
     pub args: Vec<String>,
@@ -323,7 +323,7 @@ fn read_crate(root: &Path, krate: &str) -> Result<(Vec<String>, Proved)> {
     let text = std::fs::read_to_string(&lib).with_context(|| format!("read {}", lib.display()))?;
     let declared =
         declared(&text).with_context(|| format!("read the modules of {}", lib.display()))?;
-    let sources = scope::sources_of(root, &src)?;
+    let sources = scope::every_source_of(root, &src)?;
     Ok((declared, proved(&src, &sources)?))
 }
 
@@ -363,6 +363,41 @@ pub fn choose(pin: &Pin, root: &Path, crates: &[&str], number: usize) -> Result<
     Ok(Chosen {
         unit: unit(krate, number),
         args: verus_args(selection),
+    })
+}
+
+/// The modules written in `files` (from the workspace's root) of the one crate `crates`.
+///
+/// It is enough to judge a change inside the body of a function there: what calls the function
+/// knows its contract alone, and the contract is proved where the function is. A change of a
+/// contract or of a specification needs the modules that use it too.
+pub fn of_files(root: &Path, crates: &[&str], files: &[String]) -> Result<Chosen> {
+    let &[krate] = crates else {
+        bail!("--file proves files of one crate: give one -p");
+    };
+    let src = format!("crates/{krate}/src");
+    let sources = scope::every_source_of(root, &src)?;
+    let mut selection = Selection {
+        modules: Vec::new(),
+        root: false,
+    };
+    for file in files {
+        let source = sources.iter().find(|source| source.path == *file);
+        let Some(source) = source else {
+            bail!("{file} is no source of {krate} ({src}/)");
+        };
+        let here = proved(&src, std::slice::from_ref(source))?;
+        if here == Proved::default() {
+            bail!("{file} holds no proof");
+        }
+        selection.root |= here.root;
+        selection
+            .modules
+            .extend(here.modules.into_values().flatten());
+    }
+    Ok(Chosen {
+        unit: format!("{krate}:files"),
+        args: verus_args(&selection),
     })
 }
 
