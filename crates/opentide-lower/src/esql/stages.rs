@@ -79,6 +79,9 @@
 //!   left. With a `COUNT(*)` beside it, a `BY` or a `LIMIT` before it, it is false, as here.
 //! - Where an `IN (FROM …)` stands below a function or a comparison, whether its
 //!   query has a `SORT` is not looked for (`asks_ordered`): the order of a `TS`.
+//! - `GROK` with `:int` or `:float` of digits that are not those of ASCII, which Java's
+//!   `Integer.parseInt` reads (`٣` is 3): no number here. And the library's names that need
+//!   another (`%{IP}`): the engine is asked ([`grok_pattern`]).
 //! - A `TS` among the subqueries of a `FROM` that has a `STATS`: its limits are
 //!   those of a query without one (`most_rows`).
 //! - The columns of a rule's query that is not aggregating, which Kibana gives
@@ -100,7 +103,8 @@
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{
-    Call, Command, Expr, Field, Given, Kind, Pipeline, Query, Says, Sign, Source, Stats, Title,
+    Call, Command, Expr, Field, Given, Grok, Kind, Pipeline, Query, Says, Sign, Source, Stats,
+    Title,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
@@ -117,7 +121,7 @@ use opentide_semantics::nodes::{event_row, named};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, RealFunction, arithmetic, divide, real_call};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, int_text};
+use opentide_semantics::text::{Asks, fold, int_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
@@ -126,11 +130,17 @@ use opentide_semantics::value::{
     value_at, with,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, ListKey, Method, MissingKey, OfOne, Over, Quotient};
+use opentide_semantics::words::{
+    Case, Dialect, ListKey, Method, MissingKey, OfOne, Over, Quotient,
+};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::esql::fits::everywhere;
+#[cfg(verus_keep_ghost)]
+use crate::esql::grok_terms::held;
+#[cfg(verus_keep_ghost)]
+use crate::esql::grokked::{Named, Number, Reading, grok_read};
 #[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
     Asked, Column, Columns, argument_ids, as_truth, as_value, call_of, called, case_value, cast_of,
@@ -1175,6 +1185,106 @@ pub open spec fn columns_command(
                     Some(names) => filled(r.row, before.cols, names, as_record(said(r.row))),
                     None => opentide_semantics::value::over(r.row, as_record(said(r.row))),
                 },
+            ),
+    )
+}
+
+/// What the pattern of a `GROK` says, where it is a text that can be read: with its library's
+/// names written out it is a regular expression that the definition of modules reads.
+pub open spec fn grok_pattern(of: Grok) -> Option<Reading> {
+    match text_literal(of.pattern) {
+        Some(text) => match grok_read(text) {
+            Some(read) => if opentide_semantics::text::read_pattern(
+                Dialect::Oniguruma,
+                read.pattern,
+                Seq::empty(),
+                Case::Exact,
+                Asks::First,
+            ) is Some {
+                Some(read)
+            } else {
+                None
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// The columns that a pattern sets, in the order of its groups.
+pub open spec fn group_columns(groups: Seq<Named>) -> Seq<Text> {
+    groups.map_values(|g: Named| g.column)
+}
+
+/// The columns with those of a pattern's groups, each of the type that the pattern says.
+/// `single` is whether they are known to hold no list.
+pub open spec fn with_groups(cols: Columns, groups: Seq<Named>, single: bool) -> Columns
+    decreases groups.len(),
+{
+    if groups.len() == 0 {
+        cols
+    } else {
+        let before = with_groups(cols, groups.drop_last(), single);
+        let name = groups.last().column;
+        Columns {
+            known: before.known.insert(
+                name,
+                Column { stored: stored(before, name), ty: group_type(groups.last().to), single },
+            ),
+            ..before
+        }
+    }
+}
+
+/// The type of the column of a group.
+pub open spec fn group_type(to: Option<Number>) -> Ty {
+    match to {
+        None => Ty::Text,
+        Some(Number::Int) => Ty::Int,
+        Some(Number::Real) => Ty::Double,
+    }
+}
+
+/// What the groups of a pattern have for a value, each under its column's name.
+pub open spec fn grokked(t: Told, read: Reading, v: Value) -> Value {
+    Value::Map(
+        Seq::new(
+            read.groups.len(),
+            |k: int| (read.groups[k].column, held(t.env, read.pattern, read.groups, k, v)),
+        ),
+    )
+}
+
+/// `GROK` with a pattern that is read: each row, in its order, with the columns of the
+/// pattern's groups. "The pattern matches a string"; a group that has nothing makes its column
+/// null. That a column holds no list may be known where the value is a column that holds none.
+pub open spec fn grok_command(t: Told, of: Expr, read: Reading, before: Flow, after: Flow) -> bool {
+    exists|one: bool|
+        (one ==> (of.says matches Says::Name(Some(_))) && single(before.cols, of))
+            && #[trigger] grok_command_so(t, of, read, one, before, after)
+}
+
+/// The same, where that is known or not.
+pub open spec fn grok_command_so(
+    t: Told,
+    of: Expr,
+    read: Reading,
+    one: bool,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == with_groups(before.cols, read.groups, one)
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple|
+            of_events(
+                r,
+                filled(
+                    r.row,
+                    before.cols,
+                    group_columns(read.groups),
+                    as_record(grokked(t, read, on(t, before.cols, r.row, of))),
+                ),
             ),
     )
 }
@@ -3214,24 +3324,28 @@ pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) 
                 Some(name) => expand_command(name, before, after),
                 None => unread,
             },
-            Does::Grok(grok) => columns_command(
-                |r: Record|
-                    ask(
-                        t,
-                        "GROK"@,
-                        seq![
-                            text_at(t, at),
-                            if grok.is_value {
-                                on(t, before.cols, r, grok.of)
-                            } else {
-                                text_at(t, grok.of.at)
-                            },
-                        ],
-                    ),
-                set_names(grok.sets),
-                before,
-                after,
-            ),
+            Does::Grok(grok) => if grok.is_value && grok_pattern(grok) is Some {
+                grok_command(t, grok.of, grok_pattern(grok)->0, before, after)
+            } else {
+                columns_command(
+                    |r: Record|
+                        ask(
+                            t,
+                            "GROK"@,
+                            seq![
+                                text_at(t, at),
+                                if grok.is_value {
+                                    on(t, before.cols, r, grok.of)
+                                } else {
+                                    text_at(t, grok.of.at)
+                                },
+                            ],
+                        ),
+                    set_names(grok.sets),
+                    before,
+                    after,
+                )
+            },
             Does::Fork(branches) => exists|outs: Seq<Flow>|
                 {
                     &&& #[trigger] outs.len() == branches@.len()

@@ -1609,6 +1609,23 @@ pub(super) proof fn lemma_column_held(
     }
 }
 
+/// What the column of a group has is no list of lists.
+pub(super) proof fn lemma_held_flat(e: Env, pattern: Text, groups: Seq<Named>, k: int, v: Value)
+    requires
+        answers_numbers(e),
+        0 <= k < groups.len(),
+    ensures
+        super::columns_proof::flat(held(e, pattern, groups, k, v)),
+        one(held(e, pattern, groups, k, v)) == held(e, pattern, groups, k, v),
+{
+    lemma_made_of(e, false, pattern, groups[k], v);
+    let ms = makes(e, pattern, groups[k], v);
+    if ms.len() == 1 {
+        assert(one(Value::List(ms)) == one(ms[0]));
+        assert(one(ms[0]) == ms[0]);
+    }
+}
+
 /// Of a value that is no list a group makes one value at most.
 proof fn lemma_few(e: Env, pattern: Text, of: Named, v: Value)
     requires

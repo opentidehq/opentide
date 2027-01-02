@@ -62,6 +62,8 @@ mod flags_proof;
 mod forked;
 #[cfg(verus_keep_ghost)]
 mod forked_proof;
+#[cfg(verus_keep_ghost)]
+mod grok_proof;
 mod grok_terms;
 mod grokked;
 #[cfg(verus_keep_ghost)]
