@@ -50,7 +50,7 @@ proof fn lemma_leaf_same(p: Asked, q: Asked, part: Part)
 }
 
 /// What `$n + 1` is, by the values of its two parts.
-proof fn lemma_sum_value(q: Asked, part: Part, first: Part, last: Part)
+pub(super) proof fn lemma_sum_value(q: Asked, part: Part, first: Part, last: Part)
     requires
         part.is matches Kind::Math(a, rest) && *a == first && rest@.len() == 1 && rest@[0].0 is Add
             && rest@[0].1 == last,

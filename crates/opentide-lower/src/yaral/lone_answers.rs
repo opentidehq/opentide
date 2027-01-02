@@ -13,50 +13,64 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Scope, Table};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Text, Value};
-use opentide_yaral::reading::{File, Kind, Path, Query, Window as Matched};
+use opentide_yaral::reading::{File, Kind, Operator, Part, Path, Query, Window as Matched};
 use vstd::prelude::*;
 
-use super::Lowering;
-use super::allowed::{first_is_free, is_group_of, rows_allowed};
+use super::allowed::{
+    are_met, first_is_free, found_gives, is_group_of, lemma_are_of, lemma_kept_places, met_by,
+    rows_allowed,
+};
 use super::answers::{answers_file, begins_rule, lemma_rule_answers, rule_is_fed, the_profile};
+use super::entire::are_groups_of;
 use super::fits::rows_hold;
-use super::found_groups::lemma_of_match;
+use super::fits::{fits, result_column};
+use super::found_groups::{found_by, lemma_of_match, rows_ended};
 use super::free::groups_by_text;
 use super::lines::are_lines;
 use super::lone_fed::{events_read, reads_text, rule_of_one};
-use super::lone_free::lemma_lone_free;
+use super::lone_free::{lemma_lone_free, lemma_sum_value};
 use super::lone_grouped::{is_from, lemma_grouped_from, member_told, rows_told};
 use super::lone_met::{lemma_event_told, lemma_lone_met, run_gives};
 use super::lone_rule::{
-    is_field, is_lone_rule, lemma_lone_rule, lemma_rule_condition, lemma_rule_covered,
+    counts_once, is_field, is_lone_rule, lemma_lone_rule, lemma_rule_condition, lemma_rule_covered,
     lemma_rule_options,
 };
-use super::meaning::asked::{Root, Typing};
+use super::meaning::asked::{Asked, Root, Typing};
 use super::meaning::fields::{start, steps_of, typed_after};
-use super::meaning::stages::conditions::may_lack;
+use super::meaning::stages::after::{Found, found_of, group_asked, match_held, shown};
+use super::meaning::stages::conditions::{condition_met, may_lack};
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{
     Ctx as Pages, Member, Picks, events_of, joined, rows_of, source_of,
 };
 use super::meaning::stages::groups::{Group, Span, grouped, keeps, spans, spans_of, window_of};
+use super::meaning::stages::outcomes::{
+    assign_all, assignment, calls_of, is_called_at, is_total, totals_fit,
+};
 use super::meaning::stages::reads::{match_by, variables};
+use super::meaning::{applied, held, value};
 use super::ordinary::only;
+use super::page::rows_fit;
+use super::parts::children;
 use super::query::assembled;
 use super::returned::{is_ordinary_rule, source_feeds, takes_none};
-use super::shown::is_variable;
+use super::rule_met::{is_sum, stands_off};
+use super::shown::{is_variable, part_in};
 use super::sourced::sources_plain;
 use super::spans::{Lie, lemma_event_time, lemma_own_spans, lies, own_starts, span_at};
 use super::started::{in_match, is_new, names_field, names_read};
 use super::stood::{defined, defines, line_at, plain_lines, plain_query, type_by};
 use super::whole::Made;
 use super::zeroed::{path_of, values_plain, values_typed, zeros_plain, zeros_typed};
-use crate::told::second;
+use super::{Ctx, Lowering};
+use crate::told::rows::within;
+use crate::told::{gives, second};
 
 verus! {
 
@@ -314,6 +328,8 @@ pub(super) proof fn lemma_lone_ordinary(
         is_lone_run(ctx, asked, w, lie, host, kind, id),
     ensures
         is_ordinary_rule(ctx, asked),
+        groups_by_text(ctx),
+        super::allowed::plain_rule(ctx),
 {
     hide(rule_of_one);
     hide(events_read);
@@ -399,6 +415,7 @@ pub(super) proof fn lemma_lone_answers<'a, 's>(
     ensures
         table(w, m.plans["main"@], at) matches Ok(out) ==> exists|l: Lowering<'a, 's>|
             names_read(l, ctx.query) && #[trigger] rows_allowed(l, ctx, w, at, out),
+        table(w, m.plans["main"@], at) matches Ok(out) ==> each_says_so(ctx, w, at, out),
 {
     hide(is_ordinary_rule);
     let query = ctx.query;
@@ -427,6 +444,11 @@ pub(super) proof fn lemma_lone_answers<'a, 's>(
         reveal(run_gives);
     }
     lemma_rule_answers(m, source, file, Seq::<ByteSpan>::empty(), ctx, asked, w, at);
+    if let Ok(out) = table(w, m.plans["main"@], at) {
+        let l = choose|l: Lowering<'a, 's>|
+            names_read(l, query) && #[trigger] rows_allowed(l, ctx, w, at, out);
+        lemma_rows_say(l, ctx, w, at, out, host, kind, id);
+    }
 }
 
 /// The lowering that is left reads the text that the first one read, by its profile.
@@ -457,6 +479,222 @@ proof fn lemma_reads_so<'a, 's>(
     | #[trigger]
         super::query::assembled_by(before, end, of, made, j, ctx.query, read);
     super::left_so::lemma_leaves_so(before, end, of, made, j, ctx, asked, read);
+}
+
+// ---- What it says of a row
+/// What a row has under the names of the rule, where `v` is the value of its `count`: the address of
+/// the group, the count, and the count with 1 and with 2 added.
+pub(super) open spec fn says_so(ctx: Pages, w: World, here: Scope, g: Group, v: Value) -> bool {
+    let call = calls_of(ctx.query)[0].1;
+    &&& is_group_of(ctx, g)
+    &&& is_total(ctx, g.members, call, v)
+    &&& gives(w, means::Term::Field("ip"@, None), here, g.values[0])
+    &&& gives(w, means::Term::Field("n"@, None), here, v)
+    &&& gives(w, means::Term::Field("a"@, None), here, applied(Operator::Add, v, Value::Int(1)))
+    &&& gives(w, means::Term::Field("b"@, None), here, applied(Operator::Add, v, Value::Int(2)))
+}
+
+/// What the variables of the rule hold in a group.
+#[verifier::spinoff_prover]
+proof fn lemma_holds_so(
+    ctx: Pages,
+    g: Group,
+    totals: Map<ByteSpan, Value>,
+    host: Path,
+    kind: Path,
+    id: Path,
+)
+    requires
+        is_lone_rule(ctx.query, host, kind, id),
+        counts_once(ctx.query),
+        g.values.len() == 1,
+        totals_fit(ctx, g.members, totals),
+    ensures
+        ({
+            let v = totals[calls_of(ctx.query)[0].0];
+            let held = found_of(ctx, g, totals).asked.held;
+            &&& held.contains_key("ip"@) && held["ip"@] == g.values[0]
+            &&& held.contains_key("n"@) && held["n"@] == v
+            &&& held.contains_key("a"@) && held["a"@] == applied(Operator::Add, v, Value::Int(1))
+            &&& held.contains_key("b"@) && held["b"@] == applied(Operator::Add, v, Value::Int(2))
+        }),
+{
+    hide(applied);
+    hide(is_total);
+    let query = ctx.query;
+    let lines = query.outcome@;
+    let by = match_by(query);
+    let q = group_asked(ctx, g, totals);
+    let count = part_in(lines[0]);
+    let v = totals[count.at];
+    reveal_strlit("ip");
+    reveal_strlit("n");
+    reveal_strlit("a");
+    reveal_strlit("b");
+    assert("n"@[0] == 'n' && "a"@[0] == 'a' && "b"@[0] == 'b' && "ip"@.len() == 2);
+    reveal_with_fuel(match_held, 2);
+    assert(q.held["ip"@] == g.values[0] && q.held.contains_key("ip"@));
+    assert(calls_of(query)[0].0 == count.at);
+    let (one, two) = (part_in(lines[1]), part_in(lines[2]));
+    assert forall|at: ByteSpan| #[trigger] totals.contains_key(at) implies stands_off(one, at)
+        && stands_off(two, at) by {
+        assert(is_called_at(query, at));
+        assert(at == count.at);
+    }
+    assert(lines.drop_last().drop_last().drop_last() =~= Seq::empty());
+    let first = assign_all(q, lines.take(1));
+    let second = assign_all(q, lines.take(2));
+    assert(lines.take(1).drop_last() =~= Seq::empty());
+    assert(lines.take(2).drop_last() =~= lines.take(1));
+    assert(lines.drop_last() =~= lines.take(2));
+    assert(value(q, count, 0) == v);
+    assert(Asked { held: q.held, ..q } == q);
+    assert(lines.take(1).last() == lines[0]);
+    assert(assignment(lines[0]) == Some(("n"@, count)));
+    assert(assign_all(q, lines.take(1).drop_last()) == q.held);
+    assert(first == q.held.insert("n"@, v));
+    lemma_sum_so(Asked { held: first, ..q }, one, 1, v);
+    assert(second == first.insert("a"@, applied(Operator::Add, v, Value::Int(1))));
+    lemma_sum_so(Asked { held: second, ..q }, two, 2, v);
+    assert(assign_all(q, lines) == second.insert("b"@, applied(Operator::Add, v, Value::Int(2))));
+}
+
+/// What `$n + by` is.
+proof fn lemma_sum_so(q: Asked, part: Part, by: int, v: Value)
+    requires
+        is_sum(part, by),
+        forall|at: ByteSpan| #[trigger] q.totals.contains_key(at) ==> stands_off(part, at),
+        q.held.contains_key("n"@) && q.held["n"@] == v,
+    ensures
+        value(q, part, 0) == applied(Operator::Add, v, Value::Int(by)),
+{
+    hide(applied);
+    if let Kind::Math(first, rest) = part.is {
+        let last = rest@[0].1;
+        assert(children(part) =~= seq![*first, last]);
+        assert(children(*first) =~= Seq::empty() && children(last) =~= Seq::empty());
+        assert forall|at: ByteSpan| #[trigger] q.totals.contains_key(at) implies at != part.at && at
+            != first.at && at != last.at by {
+            assert(stands_off(children(part)[0], at));
+            assert(stands_off(children(part)[1], at));
+        }
+        lemma_sum_value(q, part, *first, last);
+    }
+}
+
+/// Whether each row of a table has that ([`says_so`]), of some group and a value of its `count`.
+pub(super) open spec fn each_says_so(ctx: Pages, w: World, at: Scope, out: Table) -> bool {
+    forall|i: int|
+        0 <= i < out.len() ==> exists|g: Group, v: Value| #[trigger]
+            says_so(ctx, w, Scope { row: (#[trigger] out[i]).row, ..at }, g, v)
+}
+
+/// The rows that the meaning allows, read by a lowering that reads each variable by its name, have
+/// that.
+#[verifier::spinoff_prover]
+proof fn lemma_rows_say(
+    l: Lowering,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    out: Table,
+    host: Path,
+    kind: Path,
+    id: Path,
+)
+    requires
+        is_lone_rule(ctx.query, host, kind, id),
+        counts_once(ctx.query),
+        super::allowed::plain_rule(ctx),
+        groups_by_text(ctx),
+        names_read(l, ctx.query),
+        rows_allowed(l, ctx, w, at, out),
+    ensures
+        each_says_so(ctx, w, at, out),
+{
+    hide(is_lone_rule);
+    hide(counts_once);
+    hide(super::allowed::plain_rule);
+    hide(applied);
+    hide(is_total);
+    hide(found_of);
+    hide(are_groups_of);
+    hide(found_gives);
+    hide(rows_ended);
+    hide(condition_met);
+    let query = ctx.query;
+    let (groups, totals) = choose|groups: Seq<Group>, totals: Seq<Map<ByteSpan, Value>>|
+        {
+            &&& #[trigger] are_met(ctx, groups, totals)
+            &&& rows_fit(l, Ctx::Grouped, w, at, out, met_by(ctx, groups, totals))
+            &&& found_gives(ctx, met_by(ctx, groups, totals).map_values(|f: Found| shown(ctx, f)))
+            &&& rows_ended(ctx, out, met_by(ctx, groups, totals), groups, totals)
+        };
+    let all = found_by(ctx, groups, totals);
+    let met = |f: Found| condition_met(f.asked, query.condition@);
+    let places = lemma_kept_places(all, met);
+    lemma_are_of(ctx, groups);
+    lemma_names_so(l, query, host, kind, id);
+    assert forall|i: int| 0 <= i < out.len() implies exists|g: Group, v: Value| #[trigger]
+        says_so(ctx, w, Scope { row: (#[trigger] out[i]).row, ..at }, g, v) by {
+        let here = Scope { row: out[i].row, ..at };
+        let n = places[i];
+        let (g, t) = (groups[n], totals[n]);
+        let f = found_of(ctx, g, t);
+        assert(met_by(ctx, groups, totals)[i] == f);
+        assert(is_group_of(ctx, g));
+        assert(totals_fit(ctx, groups[n].members, totals[n]));
+        lemma_holds_so(ctx, g, t, host, kind, id);
+        assert(fits(l, Ctx::Grouped, f.asked, w, here)) by {
+            assert(within(here, at));
+        }
+        lemma_reads_so_of(l, f.asked, w, here);
+        let v = t[calls_of(query)[0].0];
+        assert(t.contains_key(calls_of(query)[0].0) && is_total(
+            ctx,
+            g.members,
+            calls_of(query)[0].1,
+            v,
+        )) by {
+            reveal(counts_once);
+        }
+        assert(says_so(ctx, w, here, g, v));
+    }
+}
+
+/// The names of the rule are read as columns.
+proof fn lemma_names_so(l: Lowering, query: Query, host: Path, kind: Path, id: Path)
+    requires
+        is_lone_rule(query, host, kind, id),
+        names_read(l, query),
+    ensures
+        result_column(l, "ip"@, Ctx::Grouped),
+        result_column(l, "n"@, Ctx::Grouped),
+        result_column(l, "a"@, Ctx::Grouped),
+        result_column(l, "b"@, Ctx::Grouped),
+{
+    let lines = query.outcome@;
+    assert(super::started::gives_name(lines[0], "n"@));
+    assert(super::started::gives_name(lines[1], "a"@));
+    assert(super::started::gives_name(lines[2], "b"@));
+    assert(super::started::is_named_by(match_by(query)[0], "ip"@));
+}
+
+/// Each name that is read as a column gives what it holds.
+proof fn lemma_reads_so_of(l: Lowering, q: Asked, w: World, here: Scope)
+    requires
+        fits(l, Ctx::Grouped, q, w, here),
+    ensures
+        forall|name: Text| #[trigger]
+            result_column(l, name, Ctx::Grouped) ==> gives(
+                w,
+                means::Term::Field(name, None),
+                here,
+                held(q, name),
+            ),
+{
+    hide(result_column);
+    assert(super::fits::fits_variables(l, Ctx::Grouped, q, w, here));
 }
 
 } // verus!

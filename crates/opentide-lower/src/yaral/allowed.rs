@@ -58,7 +58,7 @@ verus! {
 
 // ---- Some things and those that are kept of them
 /// Where each thing stands that a filter leaves.
-proof fn lemma_kept_places<A>(s: Seq<A>, p: spec_fn(A) -> bool) -> (at: Seq<int>)
+pub(super) proof fn lemma_kept_places<A>(s: Seq<A>, p: spec_fn(A) -> bool) -> (at: Seq<int>)
     ensures
         at.len() == s.filter(p).len(),
         forall|i: int|
@@ -644,7 +644,7 @@ pub(super) open spec fn first_is_free(ctx: Pages) -> bool {
 
 /// The groups that the meaning makes and those in another order are groups of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_are_of(ctx: Pages, groups: Seq<Group>)
+pub(super) proof fn lemma_are_of(ctx: Pages, groups: Seq<Group>)
     requires
         plain_rule(ctx),
         are_groups_of(ctx, groups),
