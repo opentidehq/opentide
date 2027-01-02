@@ -7,6 +7,7 @@
 //! that the schema gives the field of the address ([`host_is_text`]) and of the run
 //! (`lone_met::run_gives`, [`has_time`], `zeroed::zeros_typed`): nothing of the lowering, of its
 //! plan or of the query beyond what the rule is.
+//! That a rule and a run meet all of it at once is proved in `yaral::lone_example`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
