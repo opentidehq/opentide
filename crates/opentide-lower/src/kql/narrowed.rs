@@ -964,13 +964,10 @@ proof fn lemma_found_everywhere(
         }
     }
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        u,
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(j, p) && runs(q, w, named) && super::staged::stood(
+            u,
+            at,
+        ) implies #[trigger] gives_so(q, u, w, p, at) by {
         assert(gives_so(q, t, w, p, at));
         if let Ok(rows) = table(w, p, at) {
             let all = bare_rows(rows);

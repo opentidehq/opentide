@@ -187,11 +187,23 @@ pub(in crate::kql) open spec fn staged(q: Asked, t: Tabular, n: nat) -> Tabled
             step(q, before, stage)
         };
         let shape = shapes::shape_staged(q, t, n);
-        Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..made }
+        Tabled {
+            columns: shape.columns,
+            open: shape.open,
+            stored: shape.stored,
+            beside: None,
+            ..made
+        }
     } else {
         let made = source(q, *t.source);
         let shape = shapes::shape_source(q, *t.source);
-        Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..made }
+        Tabled {
+            columns: shape.columns,
+            open: shape.open,
+            stored: shape.stored,
+            beside: None,
+            ..made
+        }
     }
 }
 

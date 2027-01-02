@@ -199,6 +199,7 @@ proof fn lemma_scalar_at(
 )
     requires
         gives(plan, named, q, t),
+        t.beside is None,
         runs(q, w, named),
         bare(here),
         any_order(t),
@@ -385,11 +386,14 @@ pub(in crate::kql) open spec fn reads_first(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && any_order(t) && !loose(ty) && t.stored == Map::<
-            Text,
-            Text,
-        >::empty() && doubled(t.columns[0].0) == t.columns[0].0 && (ty == Type::Str
-            ==> q.names.contains(t.columns[0].0)) ==> worth_any(w, x, at, scalar_of(t))
+        ) && t.columns == known(table.columns@) && any_order(t) && t.beside is None && !loose(ty)
+            && t.stored == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
+            && (ty == Type::Str ==> q.names.contains(t.columns[0].0)) ==> worth_any(
+            w,
+            x,
+            at,
+            scalar_of(t),
+        )
 }
 
 /// What was at hand is so still where no table of a `let` is kept, and more plans may have
@@ -549,11 +553,14 @@ pub(in crate::kql) proof fn lemma_reads_first(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && any_order(t) && !loose(ty) && t.stored == Map::<
-            Text,
-            Text,
-        >::empty() && doubled(t.columns[0].0) == t.columns[0].0 && (ty == Type::Str
-            ==> q.names.contains(t.columns[0].0)) implies worth_any(w, r, at, scalar_of(t)) by {
+        ) && t.columns == known(table.columns@) && any_order(t) && t.beside is None && !loose(ty)
+            && t.stored == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
+            && (ty == Type::Str ==> q.names.contains(t.columns[0].0)) implies worth_any(
+        w,
+        r,
+        at,
+        scalar_of(t),
+    ) by {
         let name_of_plan = after.s.named().last().0;
         lemma_named_plan(p, table.plan.formal(), name_of_plan, before.s.named(), q, t);
         assert(after.s.named().last() == (name_of_plan, table.plan.formal()));

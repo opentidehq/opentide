@@ -1740,7 +1740,7 @@ proof fn lemma_tables(
     at: Scope,
 ) -> (r: ((means_as::Plan, Scope), Seq<Record>, spec_fn(int) -> Seq<Fate<Value>>))
     requires
-        bare(at),
+        stood(t, at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
         covers_rows(q, t, p),
@@ -1749,7 +1749,7 @@ proof fn lemma_tables(
     ensures
         ({
             let (first, made, fates) = r;
-            &&& bare(first.1)
+            &&& stood(t, first.1)
             &&& tells_first(q, t, e, p, w, first.0, first.1)
             &&& match table(w, first.0, first.1) {
                 Err(stop) => bared(table(w, last, at)) == Err::<Seq<Record>, Stop>(stop),

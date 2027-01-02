@@ -1076,6 +1076,8 @@ proof fn lemma_made_here(
     at: Scope,
 )
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
@@ -1399,6 +1401,8 @@ proof fn lemma_join_under(
     at: Scope,
 )
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),

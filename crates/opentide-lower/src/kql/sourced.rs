@@ -1722,6 +1722,7 @@ proof fn lemma_name_gives(
     requires
         gives(j, named, q, t),
         refers(r, name),
+        t.beside is None,
     ensures
         gives(r, named.push((name, j)), q, t),
 {
@@ -1895,6 +1896,7 @@ pub(in crate::kql) proof fn lemma_table_named(
         piped(q, of),
     ) by {
         let t = piped(q, of);
+        lemma_staged(q, of, of.stages@.len());
         assert(makes(k, before, was, q, t));
         if after.s.large().len() == k.s.large().len() {
             assert(works(before, was, q, t));
@@ -1918,6 +1920,7 @@ proof fn lemma_named_at_work(
 )
     requires
         at_work(before, was, q, t),
+        t.beside is None,
         gives(was.plan.formal(), before.s.named(), q, t),
         after.s.follows() == before.s.follows(),
         after.s.named() == before.s.named().push((name, was.plan.formal())),
@@ -2123,6 +2126,8 @@ pub(in crate::kql) proof fn lemma_pipeline(
         piped(q, of),
     ) by {
         let t = source(q, *of.source);
+        lemma_staged(q, of, 0);
+        assert(after_stages(q, t, of.stages@, 0) == t);
         assert(makes(k, mid, first, q, t));
         if mid.s.large().len() == k.s.large().len() {
             assert(super::staged::carries(

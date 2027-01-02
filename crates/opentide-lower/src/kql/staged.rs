@@ -745,6 +745,12 @@ pub(in crate::kql) open spec fn stands(k: Kql, table: Table, q: Asked, t: Tabled
     gives(table.plan.formal(), k.s.named(), q, t)
 }
 
+/// Whether the plans with a name that a walk made read no parameter: where a table stands in a
+/// place with parameters, a plan that has a name is read outside of them.
+pub(in crate::kql) open spec fn may_name(before: Kql, after: Kql, t: Tabled) -> bool {
+    t.beside is None || after.s.named() == before.s.named()
+}
+
 /// What is said of a step from one table to another: where the meaning is of `t` before it
 /// and of `u` after it. A part that was too large for a module is a box of no known type, so
 /// nothing is said of the columns then; but its mark stays.
@@ -761,7 +767,8 @@ pub(in crate::kql) open spec fn carries(
     &&& after.s.large().len() == before.s.large().len() ==> {
         &&& moves_on(before, after)
         &&& works(after, to, q, u)
-        &&& had_room(before, after) && stands(before, from, q, t) ==> stands(after, to, q, u)
+        &&& had_room(before, after) && stands(before, from, q, t) && may_name(before, after, t)
+            ==> stands(after, to, q, u)
     }
 }
 
@@ -1317,6 +1324,7 @@ pub(in crate::kql) proof fn lemma_eased(
             q.names,
         ) implies carries(k, given, after, to, q, t, after_stage(q, t, of)) by {
         assert(at_work(k, before, q, t));
+        lemma_stage_beside(q, t, of);
         lemma_eased_at(
             k,
             given,
@@ -1354,6 +1362,7 @@ pub(in crate::kql) proof fn lemma_eased_at(
         at_work(k, given, q, t),
         carries(k, before, done, bare, q, t, u),
         dressed(placed.formal(), bare.plan.formal()),
+        u.beside is None || u.beside == t.beside,
         to.columns == bare.columns,
         to.open == bare.open,
         to.copies == bare.copies,
@@ -1466,6 +1475,27 @@ pub(in crate::kql) proof fn lemma_no_stage(ordered: bool, k: Kql, table: Table, 
 {
 }
 
+/// A stage gives its table in the same place as the one before it, or in any.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_stage_beside(q: Asked, t: Tabled, s: Stage)
+    ensures
+        after_stage(q, t, s).beside is None || after_stage(q, t, s).beside == t.beside,
+{
+}
+
+/// So do some stages.
+pub(in crate::kql) proof fn lemma_beside_on(q: Asked, t: Tabled, of: Seq<Stage>, n: nat)
+    ensures
+        after_stages(q, t, of, n).beside is None || after_stages(q, t, of, n).beside == t.beside,
+    decreases n,
+{
+    hide(after_stage);
+    if 0 < n <= of.len() {
+        lemma_beside_on(q, t, of, (n - 1) as nat);
+        lemma_stage_beside(q, after_stages(q, t, of, (n - 1) as nat), of[n - 1]);
+    }
+}
+
 /// One stage after the first `n`.
 pub(in crate::kql) proof fn lemma_one_stage(
     ordered: bool,
@@ -1504,6 +1534,7 @@ pub(in crate::kql) proof fn lemma_one_stage(
         let u = after_stages(q, t, of, n);
         assert(carries(k, from, mid, between, q, t, u));
         assert(covers_stage(q, u, of[n as int]));
+        lemma_beside_on(q, t, of, n);
         if mid.s.large().len() == k.s.large().len() {
             assert(at_work(mid, between, q, u));
             assert(carries(mid, between, after, to, q, u, after_stage(q, u, of[n as int])));

@@ -902,6 +902,7 @@ proof fn lemma_gives_wider(
         gives(j, named, q, v),
         u.columns == v.columns,
         u.stored == v.stored,
+        v.beside is None || u.beside == v.beside,
         forall|f: Fate<Seq<Record>>| #[trigger] (v.may)(f) ==> (u.may)(f),
     ensures
         gives(j, named, q, u),
