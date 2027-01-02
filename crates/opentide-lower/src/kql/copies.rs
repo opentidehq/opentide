@@ -219,6 +219,15 @@ impl Copies {
         gone
     }
 
+    /// Whether no column is in the rows for its copies alone, and no stage wants one there.
+    #[verus_spec(r =>
+        ensures
+            r == self.keeps_none(),
+    )]
+    pub(super) fn is_clear(&self) -> bool {
+        self.kept.is_empty() && self.wanted.is_none()
+    }
+
     /// A column has another value now, which may have been read from a list of one.
     #[verus_spec(
         ensures
