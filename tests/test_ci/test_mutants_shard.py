@@ -425,6 +425,70 @@ def test_only_a_proof_that_does_not_hold_catches_a_mutant(
     assert len(calls) == (2 if proof == 0 else 1)
 
 
+def test_a_mutant_is_proved_by_its_file_and_the_baseline_by_the_nights_files(
+    tmp_path: Path,
+) -> None:
+    """All of opentide-lower takes hours to prove, and a shard has 100 minutes (#6232)."""
+    cargo = tmp_path / "cargo"
+    cargo.write_text(FAKE_PROOF, encoding="utf-8")
+    cargo.chmod(cargo.stat().st_mode | stat.S_IXUSR)
+    one, two = "crates/opentide-lower/src/a.rs", "crates/opentide-lower/src/b/mod.rs"
+    for file in (one, two):
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text("fn f() {}\n", encoding="utf-8")
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "crates"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+
+    def proofs(*packages: str) -> list[str]:
+        seen = tmp_path / "seen"
+        seen.unlink(missing_ok=True)
+        subprocess.run(
+            ["bash", str(SPEC_CARGO), "nextest", "run", *(f"--package={p}" for p in packages)],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "OPENTIDE_REAL_CARGO": str(cargo),
+                "FAKE_SEEN": str(seen),
+                "MUTANTS_PROOF_FILES": f"{one}\n{two}",
+            },
+            check=True,
+            timeout=60,
+        )
+        calls = seen.read_text(encoding="utf-8").splitlines()
+        assert calls[-1].startswith("nextest run")
+        return [call.split("--allow-warnings ")[1] for call in calls[:-1]]
+
+    both = f"-p opentide-lower --file {one} --file {two}"
+    assert proofs("opentide-lower@1.5.2") == [both]
+    # A crate whose files are not named is proved whole, in a run of its own.
+    assert proofs("opentide-core", "opentide-lower", "opentide-mir") == [
+        both,
+        "-p opentide-core -p opentide-mir",
+    ]
+    (tmp_path / two).write_text("fn f() { g() }\n", encoding="utf-8")
+    assert proofs("opentide-lower") == [f"-p opentide-lower --file {two}"]
+
+
+def test_a_shard_tells_the_proof_wrapper_the_plans_files(sandbox: dict[str, Path]) -> None:
+    prove_one_function(sandbox["work"])
+    planned = {"crates/opentide-core/src/lib.rs": ["x"], "crates/opentide-core/src/b.rs": ["y"]}
+    (sandbox["work"] / "mutants-plan" / "planned.json").write_text(
+        json.dumps(planned), encoding="utf-8"
+    )
+    fake = sandbox["bin"] / "cargo-mutants"
+    fake.write_text(
+        FAKE_MUTANTS.replace("exit ", 'echo "$MUTANTS_PROOF_FILES" > "$FAKE_SEEN.files"\nexit '),
+        encoding="utf-8",
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    done, files = run_shard(sandbox, 0, MUTANTS_KIND="spec")
+    assert done.returncode == 0, done.stdout + done.stderr
+    told = files["seen"].with_name("seen.files").read_text(encoding="utf-8")
+    assert told.splitlines() == list(planned)
+
+
 def test_a_shard_whose_proof_could_not_run_is_red_and_does_not_report(
     sandbox: dict[str, Path],
 ) -> None:

@@ -1615,6 +1615,7 @@ WORDINGS = {
             "# the proof first, then the package's tests, as the night runs them\n"
             'export OPENTIDE_REAL_CARGO="$(command -v cargo)"\n'
             'export CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"\n'
+            "export MUTANTS_PROOF_FILES=<file>\n"
             "cargo-mutants mutants --in-place -p <package> -f <file>"
         ),
         marker=SPEC.marker,
