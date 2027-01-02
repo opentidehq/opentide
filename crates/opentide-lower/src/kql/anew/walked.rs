@@ -34,7 +34,7 @@ use super::super::sorted::order_is_read;
 use super::super::spread::are_plain_lists;
 use super::super::staged::{
     after_stage, after_stages, all_fit, at_work, carries, covers_applied_anew, covers_expansion,
-    covers_stage, covers_stages, fits_row, gives, lemma_beside_on, lemma_more_named, may_name,
+    covers_stage, covers_stages, fits_row, gives, lemma_beside_on, lemma_carries_on, lemma_more_named, may_name,
     moves_on, sees, stands, walks_stage, walks_stages, works,
 };
 use super::super::tree::{Does, Expand, Name, Stage};
@@ -259,42 +259,6 @@ proof fn lemma_one_walked(
                 lemma_carries_on(k, one, k1, mid, k2, made, q, first, u, was);
             }
         }
-    }
-}
-
-/// One step after another.
-proof fn lemma_carries_on(
-    k: Kql,
-    from: Table,
-    k1: Kql,
-    mid: Table,
-    k2: Kql,
-    to: Table,
-    q: Asked,
-    t: Tabled,
-    u: Tabled,
-    v: Tabled,
-)
-    requires
-        carries(k, from, k1, mid, q, t, u),
-        carries(k1, mid, k2, to, q, u, v),
-        k1.s.large().len() == k.s.large().len(),
-        k2.s.large().len() == k1.s.large().len(),
-        u.beside == t.beside,
-    ensures
-        carries(k, from, k2, to, q, t, v),
-{
-    hide(works);
-    hide(stands);
-    let (a, b, c) = (k.s.named(), k1.s.named(), k2.s.named());
-    assert(extends(a, c)) by {
-        assert(a =~= c.take(a.len() as int)) by {
-            assert(a =~= b.take(a.len() as int));
-            assert(b =~= c.take(b.len() as int));
-        }
-    }
-    if t.beside is Some && a == c {
-        assert(b =~= a);
     }
 }
 
@@ -542,7 +506,6 @@ proof fn lemma_left_columns(
     hide(covers_apart);
     hide(covers_one);
     hide(is_listed);
-    hide(names_once);
     hide(well_listed);
     let none: Record = Seq::empty();
     let ex = expansion(s);
@@ -1145,6 +1108,7 @@ proof fn lemma_to_stands(
 }
 
 /// The walk of such an `mv-apply` keeps its promise.
+#[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_anew_walked(
     ordered: bool,
     k: Kql,
@@ -1199,6 +1163,9 @@ pub(in crate::kql) proof fn lemma_anew_walked(
     hide(walks_stage);
     hide(walks_stages);
     hide(walked_around);
+    hide(applied);
+    hide(sees);
+    hide(order_is_read);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
         at_work(k, from, q, t) && sees(q, w) && covers_applied_anew(q, t, s) && ordered

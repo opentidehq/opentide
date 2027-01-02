@@ -33,7 +33,9 @@ use super::super::tree::{Does, Expand, Gives, Item, Name, Says, Stage};
 use super::super::types::{Columns, Table, Type};
 use super::computed;
 use super::lists;
-use crate::form::{Plan, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Plan, Term};
 use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
@@ -256,7 +258,7 @@ fn are_anew(stages: &[Stage]) -> bool {
     while i < stages.len() {
         let makes = match &stages[i].is {
             Does::Count(_) | Does::Project(_) | Does::Summarize(..) => true,
-            Does::Where(Some(_)) | Does::Take(..) | Does::Top(_, Some(_)) | Does::Extend(_) => {
+            Does::Where(Some(_)) | Does::Take(..) | Does::Top(..) | Does::Extend(_) => {
                 false
             }
             _ => {

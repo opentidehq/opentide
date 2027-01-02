@@ -49,13 +49,7 @@ proof fn lemma_shapes(
         s.is matches Does::Apply(_, stages, _) && stages@ == of,
         same_columns(other, start),
         n <= of.len(),
-        forall|k: int| 0 <= k < of.len() ==> is_kind(#[trigger] of[k]),
-        forall|k: int|
-            0 <= k < of.len() ==> covers_stage(
-                q,
-                after_stages(q, some, of, k as nat),
-                #[trigger] of[k],
-            ),
+        each_covered(q, some, of),
     ensures
         same_columns(shape_applied(q, other, s, n), after_stages(q, start, of, n)),
     decreases n,
@@ -69,6 +63,8 @@ proof fn lemma_shapes(
         let m = (n - 1) as nat;
         lemma_shapes(q, start, other, some, s, of, m);
         let st = of[m as int];
+        assert(is_kind(st));
+        assert(covered_at(q, some, of, m as int));
         assert(after_stages(q, start, of, n) == after_stage(q, after_stages(q, start, of, m), st));
         lemma_kind_shape(
             q,
@@ -147,20 +143,68 @@ proof fn lemma_covers_each(
         is_passed(q, t, s, cols, none_of_row(), params),
         s.is matches Does::Apply(_, of, _) && 0 <= k < of@.len(),
     ensures
-        s.is matches Does::Apply(_, of, _) && covers_stage(
+        s.is matches Does::Apply(_, of, _) && covered_at(
             q,
-            after_stages(
-                q,
-                expanded(q, one_of(t, cols, none_of_row(), params), expansion(s)),
-                of@,
-                k as nat,
-            ),
-            of@[k],
+            expanded(q, one_of(t, cols, none_of_row(), params), expansion(s)),
+            of@,
+            k,
         ),
 {
     hide(after_stages);
     hide(covers_one);
     hide(super::covered::covers_apart);
+}
+
+/// Whether each stage is of the kind, and covered over what the ones before it make.
+spec fn each_covered(q: Asked, some: Tabled, of: Seq<Stage>) -> bool {
+    &&& forall|k: int| 0 <= k < of.len() ==> is_kind(#[trigger] of[k])
+    &&& forall|k: int| #[trigger] covered_at(q, some, of, k)
+}
+
+/// Whether the stage with this number is covered over what the ones before it make.
+spec fn covered_at(q: Asked, some: Tabled, of: Seq<Stage>, k: int) -> bool {
+    0 <= k < of.len() ==> covers_stage(q, after_stages(q, some, of, k as nat), of[k])
+}
+
+/// Those of such an `mv-apply` are.
+#[verifier::spinoff_prover]
+proof fn lemma_each_covered(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    cols: Seq<(String, Type)>,
+    params: Map<Text, Value>,
+)
+    requires
+        covers_applied_anew(q, t, s),
+        is_passed(q, t, s, cols, none_of_row(), params),
+    ensures
+        s.is matches Does::Apply(x, of, _) && well_listed(t, x) && as_named(t.columns, x, false)
+            == x && of@.len() == stages_of(s) && each_covered(
+            q,
+            expanded(q, one_of(t, cols, none_of_row(), params), expansion(s)),
+            of@,
+        ),
+{
+    hide(after_stages);
+    hide(covers_stage);
+    hide(covers_applied_anew);
+    hide(is_passed);
+    hide(is_kind);
+    hide(expanded);
+    hide(one_of);
+    hide(well_listed);
+    hide(as_named);
+    hide(expansion);
+    lemma_lists_named(q, t, s, cols, params);
+    if let Does::Apply(_, of, _) = s.is {
+        let some = expanded(q, one_of(t, cols, none_of_row(), params), expansion(s));
+        assert forall|k: int| #[trigger] covered_at(q, some, of@, k) by {
+            if 0 <= k < of@.len() {
+                lemma_covers_each(q, t, s, cols, params, k);
+            }
+        }
+    }
 }
 
 /// The row without any column.
@@ -209,13 +253,7 @@ proof fn lemma_shapes_same(
     requires
         s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
         same_columns(was, before),
-        forall|k: int| 0 <= k < of.len() ==> is_kind(#[trigger] of[k]),
-        forall|k: int|
-            0 <= k < of.len() ==> covers_stage(
-                q,
-                after_stages(q, some, of, k as nat),
-                #[trigger] of[k],
-            ),
+        each_covered(q, some, of),
     ensures
         ({
             let (a, b) = (sub_table(was, x, none_of()), sub_table(before, x, none_of()));
@@ -253,7 +291,8 @@ proof fn lemma_same_end(q: Asked, was: Tabled, before: Tabled, s: Stage, x: Expa
         ({
             let (a, b) = (sub_table(was, x, none_of()), sub_table(before, x, none_of()));
             let made = applied_stages(q, b, s, stages_of(s));
-            same_columns(shape_applied(q, a, s, stages_of(s)), made)
+            &&& same_columns(shape_applied(q, a, s, stages_of(s)), made)
+            &&& same_columns(shape_applied(q, b, s, stages_of(s)), made)
         }),
     ensures
         same_columns(shape_step(q, was, s), after_stage(q, before, s)),
@@ -267,12 +306,16 @@ proof fn lemma_same_end(q: Asked, was: Tabled, before: Tabled, s: Stage, x: Expa
     hide(well_listed);
     hide(sub_table);
     hide(as_named);
+    hide(step);
     let made = applied_stages(q, sub_table(before, x, none_of()), s, stages_of(s));
+    let a = shape_applied(q, sub_table(before, x, none_of()), s, stages_of(s));
     let b = shape_applied(q, sub_table(was, x, none_of()), s, stages_of(s));
     lemma_same_lists(was, before, x);
+    lemma_columns_alike(before, x, a, made);
     lemma_columns_alike(before, x, b, made);
     assert(applied_columns(was, x, b) == applied_columns(before, x, b));
     lemma_shape_left(q, was, s, x);
+    lemma_shape_left(q, before, s, x);
     lemma_applied_left(q, before, s, x);
 }
 
@@ -300,6 +343,12 @@ pub(in crate::kql) proof fn lemma_anew_same(q: Asked, was: Tabled, before: Table
     hide(covers_applied_anew);
     hide(is_passed);
     hide(is_kind);
+    hide(expanded);
+    hide(as_named);
+    hide(after_stage);
+    hide(same_columns);
+    hide(one_of);
+    hide(each_covered);
     let none = none_of_row();
     let (cols, params) = choose|cols: Seq<(String, Type)>, params: Map<Text, Value>| #[trigger]
         is_passed(q, before, s, cols, none, params);
@@ -308,16 +357,8 @@ pub(in crate::kql) proof fn lemma_anew_same(q: Asked, was: Tabled, before: Table
     }
     if let Does::Apply(x, of, _) = s.is {
         let some = expanded(q, one_of(before, cols, none, params), expansion(s));
-        assert forall|k: int| 0 <= k < of@.len() implies covers_stage(
-            q,
-            after_stages(q, some, of@, k as nat),
-            #[trigger] of@[k],
-        ) by {
-            lemma_covers_each(q, before, s, cols, params, k);
-        }
-        lemma_lists_named(q, before, s, cols, params);
+        lemma_each_covered(q, before, s, cols, params);
         lemma_shapes_same(q, was, before, some, s, x, of@);
-        assert(stages_of(s) == of@.len());
         lemma_same_end(q, was, before, s, x);
     }
 }

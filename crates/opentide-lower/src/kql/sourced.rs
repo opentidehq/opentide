@@ -2921,6 +2921,7 @@ proof fn lemma_printed_beside(q: Asked, of: Source)
             may: tables::rows::exactly(Ok(seq![Seq::empty()])),
             given: q.given,
             untold: false,
+            sorted: false,
             beside: None,
         };
         let made = tables::prints(q, of, start, items@.len());

@@ -24,7 +24,7 @@ use super::meaning::tables::rows::{in_any_order, with_rows};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::tables::step;
 use super::meaning::tables::{
-    first_stop, in_keys_order, key_at, keyed, on_row, sampled, sorted_of, sorts_of, taken,
+    first_stop, has_keys, in_keys_order, key_at, keyed, on_row, sampled, sorted_of, sorts_of, taken,
 };
 use super::meaning::value;
 use super::tree::{Argument, Call, Gives, Item, Says};
@@ -36,7 +36,7 @@ use super::meaning::tables::rows::{
 use super::meaning::tables::{after, at_row, count_of, kept_row, where_at, where_rows};
 use super::meaning::{Asked, Tabled, constant, found, test};
 use super::staged::{after_stage, after_stages};
-use super::tree::{Does, Expr, Stage};
+use super::tree::{Does, Expr, Sort, Stage};
 use super::unnamed::{
     lemma_constant, lemma_first_type, lemma_given, lemma_given_valued_args, lemma_test, lemma_type, lemma_value,
     like_for, rows_alike, valued, valued_args, writes,
@@ -155,7 +155,7 @@ pub(in crate::kql) open spec fn plain_stage(
         Does::Count(_) => true,
         Does::Summarize(..) => plain_summary(s, n),
         Does::Sort(_) => true,
-        Does::Top(c, Some(_)) => plain_key(s, n) && count_of(after(q, t), c) is Some,
+        Does::Top(c, _) => plain_key(s, n) && count_of(after(q, t), c) is Some,
         Does::Project(_) => plain_items(s, n) && !refuses_items(t.columns, s),
         Does::Extend(_) => plain_items(s, n) && !refuses_items(t.columns, s) && forall|name: Text|
             #![trigger grown(t, s, n).contains(name)]
@@ -755,13 +755,16 @@ pub(in crate::kql) open spec fn ordered(q: Asked, t: Tabled, s: Stage) -> spec_f
                 sorted_of(sorts_of(s), keyed(q, t, s, rows), rows, fates, order, f)
 }
 
-/// What `top` is shown of: one key, which is written of the names.
+/// Whether a key is written of the names.
+pub(in crate::kql) open spec fn plain_by(by: Sort, n: vstd::iset::ISet<Text>) -> bool {
+    by.by matches Some(e) && writes(e, n) && valued(e)
+}
+
+/// What `top` is shown of: keys that are written of the names.
 pub(in crate::kql) open spec fn plain_key(s: Stage, n: vstd::iset::ISet<Text>) -> bool {
     match s.is {
-        Does::Top(_, Some(by)) => match by.by {
-            Some(e) => writes(e, n) && valued(e),
-            None => false,
-        },
+        Does::Top(_, by) => has_keys(by@) && forall|j: int|
+            0 <= j < by@.len() ==> #[trigger] plain_by(by@[j], n),
         _ => false,
     }
 }
@@ -798,8 +801,9 @@ proof fn lemma_sorted(
             let l = on_row(q, a, x[i]);
             let r = on_row(q, b, y[i]);
             assert(like_for(l, r, n));
-            if let Does::Top(_, Some(by)) = s.is {
-                lemma_value(l, r, by.by->0, n);
+            if let Does::Top(_, by) = s.is {
+                assert(plain_by(by@[j], n));
+                lemma_value(l, r, by@[j].by->0, n);
                 assert(key_at(q, a, s, x[i], j, v));
                 assert(key_at(q, b, s, y[i], j, v));
             }
@@ -1769,7 +1773,7 @@ pub(in crate::kql) proof fn lemma_stage(
             lemma_sampled(a, b, many, n);
         },
         Does::Sort(_) => {},
-        Does::Top(c, Some(by)) => {
+        Does::Top(c, _) => {
             assert(after(q, a) == after(q, b));
             lemma_ordered(q, a, b, s, n);
             lemma_cut(

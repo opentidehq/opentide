@@ -52,7 +52,7 @@ pub(in crate::kql) open spec fn passed_of(columns: Seq<(Text, Type)>, names: Seq
 pub(in crate::kql) open spec fn is_kind(s: Stage) -> bool {
     match s.is {
         Does::Count(_) | Does::Project(_) | Does::Summarize(..) => true,
-        Does::Where(Some(_)) | Does::Take(..) | Does::Top(_, Some(_)) | Does::Extend(_) => true,
+        Does::Where(Some(_)) | Does::Take(..) | Does::Top(..) | Does::Extend(_) => true,
         _ => false,
     }
 }
