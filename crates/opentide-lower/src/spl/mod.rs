@@ -151,6 +151,8 @@ mod mixed_order;
 mod mixed_run;
 #[cfg(verus_keep_ghost)]
 mod mixed_said;
+#[cfg(verus_keep_ghost)]
+mod mixed_stage;
 mod mixed_typed;
 mod names;
 mod nested;
