@@ -178,6 +178,7 @@ spec fn start(q: Asked) -> Tabled {
         may: super::meaning::tables::rows::exactly(Ok(seq![Seq::empty()])),
         given: q.given,
         untold: false,
+        sorted: false,
     }
 }
 

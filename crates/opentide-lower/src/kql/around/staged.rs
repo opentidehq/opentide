@@ -25,7 +25,7 @@ use super::super::meaning::tables::grouped::{
 };
 use super::super::meaning::tables::named::{apart, first_names, name_by};
 use super::super::meaning::tables::on_row;
-use super::super::meaning::tables::rows::{any_order, in_any_order, in_order_of, reorders, then};
+use super::super::meaning::tables::rows::{in_any_order, in_order_of, reorders, then};
 use super::super::meaning::{Asked, Tabled, type_of, value};
 use super::super::projected::lemma_apart;
 use super::super::staged::after_stage;
@@ -522,7 +522,7 @@ proof fn lemma_each_has(
 {
     reveal_with_fuel(ask_says, 1);
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, rows.len()) && (any_order(t) || order
+        is_order(order, rows.len()) && (!t.sorted || order
             == super::super::meaning::tables::grouped::places(rows.len())) && {
             let turned = in_order_of(rows, order);
             &&& forall|i: int| 0 <= i < turned.len() ==> has_its_own(q, t, of, #[trigger] turned[i])
@@ -626,8 +626,8 @@ proof fn lemma_at(
             assert(percentile_said(c, i) is Some);
             lemma_each_has(q, t, members, read, got[0], j);
         }
-        assert(any_order(t) ==> super::percentiles::reads_apart(q, t, read, members)) by {
-            if any_order(t) {
+        assert(!t.sorted ==> super::percentiles::reads_apart(q, t, read, members)) by {
+            if !t.sorted {
                 assert forall|i: int| 0 <= i < groups[n].len() implies 0 <= #[trigger] groups[n][i]
                     < rows.len() by {
                     assert(groups[n].contains(groups[n][i]));

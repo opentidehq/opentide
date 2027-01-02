@@ -32,7 +32,6 @@ use super::super::super::grouped::{
 use super::super::super::grouped::{gives_read, item_type};
 use super::super::super::meaning::tables::grouped::{aggregates_of, keys_of, rows_at};
 use super::super::super::meaning::tables::on_row;
-use super::super::super::meaning::tables::rows::any_order;
 use super::super::super::meaning::{Asked, Tabled};
 use super::super::super::staged::{
     all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, reads_table, runs, sees,
@@ -499,7 +498,7 @@ proof fn lemma_window_one(
     let it = others[n];
     lemma_window_suited(q, t, keys, aggs, n);
     assert(has_values(on_row(q, t, Seq::empty()), keys, what_asks(item_value(others[n]))));
-    assert(read_of(item_value(others[n])) is Some ==> any_order(t));
+    assert(read_of(item_value(others[n])) is Some ==> !t.sorted);
     assert(w.env == q.env);
     assert(picks_beside(keys, aggs));
     lemma_covered_said(it);

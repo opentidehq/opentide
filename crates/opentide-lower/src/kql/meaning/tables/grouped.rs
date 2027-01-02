@@ -36,8 +36,8 @@ use super::named::{
 use super::on_row;
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    any_order, boxed, has_column, in_any_order, in_order_of, names_of, number_text, refused_table,
-    set_column, set_value, then, with_rows,
+    boxed, has_column, in_any_order, in_order_of, names_of, number_text, refused_table, set_column,
+    set_value, then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Constant;
@@ -1340,7 +1340,7 @@ pub(in crate::kql) open spec fn of_members(
     rows: Seq<Record>,
     r: Record,
 ) -> Asked {
-    Asked { group: Some(Members { of: rows, free: any_order(t) }), ..on_row(q, t, r) }
+    Asked { group: Some(Members { of: rows, free: !t.sorted }), ..on_row(q, t, r) }
 }
 
 /// The one column of an aggregate: an outcome of its value.
@@ -1366,7 +1366,7 @@ pub(in crate::kql) open spec fn in_some_order(
 {
     |f: Fate<Value>|
         exists|order: Seq<int>| #[trigger]
-            is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && value(
+            is_order(order, rows.len()) && (!t.sorted || order == places(rows.len())) && value(
                 of_group(q, t, in_order_of(rows, order)),
                 e,
             )(f)
@@ -1808,6 +1808,7 @@ pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -
                     may: in_any_order(then(before.may, summaries(q, before, s, names))),
                     given: before.given,
                     untold: before.untold,
+                    sorted: false,
                 }
             }
         },

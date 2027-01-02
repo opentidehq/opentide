@@ -35,7 +35,7 @@ use super::meaning::tables::grouped::{
 };
 use super::meaning::tables::named::{argument_name, first_names, name_by};
 use super::meaning::tables::on_row;
-use super::meaning::tables::rows::{any_order, in_any_order, then};
+use super::meaning::tables::rows::{in_any_order, then};
 use super::meaning::tables::shapes::{shape_of, shape_step};
 use super::meaning::tables::step;
 use super::meaning::values::asks;
@@ -69,6 +69,7 @@ mod given;
 pub(in crate::kql) mod rows;
 mod summed;
 mod told;
+pub(in crate::kql) mod turned;
 
 pub(in crate::kql) use asked::*;
 use ended::*;
@@ -302,7 +303,7 @@ pub(in crate::kql) open spec fn covers_groups(
         0 <= i < all_names(keys, aggs).len() ==> doubled(#[trigger] all_names(keys, aggs)[i])
             == all_names(keys, aggs)[i]
     &&& forall|i: int|
-        0 <= i < aggs.len() && read_of(item_value(#[trigger] aggs[i])) is Some ==> any_order(t)
+        0 <= i < aggs.len() && read_of(item_value(#[trigger] aggs[i])) is Some ==> !t.sorted
     &&& forall|i: int|
         0 <= i < aggs.len() ==> has_values(shape, keys, said(item_value(#[trigger] aggs[i]))->0)
     &&& exists|row: Record|
@@ -1837,7 +1838,7 @@ proof fn check_a_mean_by_a_column_is_covered(
 )
     requires
         fits_row(q, t, row),
-        any_order(t),
+        !t.sorted,
         column(Value::Map(row), "n"@) is Int,
         s.is matches Does::Summarize(aggs, keys) && aggs@ == seq![it] && keys@ == seq![by],
         it.gives matches Gives::Named(name, Some(value)) && name@ == "m"@ && value == e,
@@ -1924,7 +1925,7 @@ proof fn check_a_value_is_covered(
 )
     requires
         fits_row(q, t, row),
-        any_order(t),
+        !t.sorted,
         column(Value::Map(row), "n"@) is Int,
         s.is matches Does::Summarize(aggs, keys) && aggs@ == seq![it] && keys@.len() == 0,
         it.gives matches Gives::Named(name, Some(value)) && name@ == "m"@ && value == e,

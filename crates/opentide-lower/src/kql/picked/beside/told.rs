@@ -6,7 +6,6 @@
 //! Verus: proved in #6100
 use super::super::super::frame::covered;
 use super::super::super::grouped::{covers_read, gives_one, tested};
-use super::super::super::meaning::tables::rows::any_order;
 use super::super::super::meaning::{plain, read, type_of, value};
 use super::super::super::tabular::asks::Which;
 use super::super::super::tree::Expr;
@@ -680,7 +679,7 @@ proof fn lemma_picking_beside_one_is_covered(
                 Value::Map(rows[i]),
                 "a"@,
             ) is Int && column(Value::Map(rows[i]), "t"@) is Int,
-        read_of(item_value(aggs[1])) is Some ==> any_order(t),
+        read_of(item_value(aggs[1])) is Some ==> !t.sorted,
         has_values(on_row(q, t, Seq::empty()), keys, what_asks(item_value(aggs[1]))),
         forall|r: Record|
             column(Value::Map(r), "t"@) is Int ==> #[trigger] covers_call(
@@ -822,7 +821,7 @@ proof fn check_a_picking_beside_a_mean_is_covered(
         t.columns == seq![("a"@, Type::Long), ("t"@, Type::Long)],
         !t.open,
         t.stored == Map::<Text, Text>::empty(),
-        any_order(t),
+        !t.sorted,
         fits_row(q, t, row),
         column(Value::Map(row), "a"@) is Int,
         column(Value::Map(row), "t"@) is Int,

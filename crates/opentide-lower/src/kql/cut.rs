@@ -1,10 +1,10 @@
 //! `take`, `limit` and `sample` (#5243): the lowering of a stage that lets so many rows stay
 //! gives rows that KQL's meaning allows.
 //!
-//! A `keep` with no order takes any rows of its input, whichever its engine picks. KQL takes
-//! them "as they come", so `take` is covered where the rows before it may come in any order
-//! ([`any_order`]): those of a table, and what is made of them until a `sort`. `sample` picks
-//! too, and is covered of every table.
+//! A `keep` with no order takes any rows of its input, whichever its engine picks. So does KQL's
+//! `take`: "there is no guarantee which records are returned, unless the source data is sorted".
+//! It is covered of every table that no `sort` put in an order. `sample` picks too, and is covered
+//! of every table.
 //!
 //! The count is a number that the query writes, or a `let` of one ([`written_count`]), of 32
 //! bits. Of `take -1` a module has a box, and Kusto no rows; of a count that 32 bits do not
@@ -70,7 +70,7 @@ pub(in crate::kql) open spec fn keeps_so_many(n: Option<Expr>) -> bool {
 /// Whether the proof covers a `take`, a `limit` or a `sample` of this table.
 pub(in crate::kql) open spec fn covers_take(t: Tabled, word: Text, n: Option<Expr>) -> bool {
     &&& keeps_so_many(n)
-    &&& word == "sample"@ || any_order(t)
+    &&& word == "sample"@ || !t.sorted
 }
 
 /// The number that the query writes is the count that the meaning reads.
@@ -306,13 +306,9 @@ pub(in crate::kql) proof fn lemma_cut(
         let many = written_count(e)->0;
         lemma_written_count(after(q, t), e);
         assert(count_of(after(q, t), n) == Some(many));
-        let mixed = with_rows(t, in_any_order(t.may));
-        let of = if word == "sample"@ {
-            mixed
-        } else {
-            t
-        };
-        let u = taken(of, many);
+        let of = with_rows(t, in_any_order(t.may));
+        let cut = taken(of, many);
+        let u = Tabled { sorted: false, ..cut };
         assert(after_stage(q, t, s) == u);
         assert(at_work(k, to, q, u));
         if stands(k, from, q, t) {
@@ -330,8 +326,29 @@ pub(in crate::kql) proof fn lemma_cut(
                 assert(reorders(t.may, g, order, Ok(in_order_of(rows, order))));
             }
             lemma_cut_plan(q, t, of, many as u32, k.s.named(), from, to);
+            assert(gives(to.plan.formal(), k.s.named(), q, cut));
+            reveal(gives);
+            assert forall|w: World, p: means_as::Plan, at: Scope|
+                says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && bare(
+                    at,
+                ) implies #[trigger] gives_so(q, u, w, p, at) by {
+                assert(gives_so(q, cut, w, p, at));
+            }
         }
     }
+}
+
+/// A `take` after a `sort` is not covered: it gives the first rows, and the plan any.
+proof fn check_a_take_of_sorted_rows_is_left(q: Asked, t: Tabled, by: Stage, s: Stage)
+    requires
+        by.is is Sort,
+        s.is matches Does::Take(word, n) && word@ == "take"@,
+    ensures
+        !super::staged::covers_stage(q, after_stage(q, t, by), s),
+{
+    reveal_strlit("take");
+    reveal_strlit("sample");
+    assert("take"@.len() != "sample"@.len());
 }
 
 } // verus!

@@ -105,6 +105,9 @@ proof fn lemma_bin_types(q: Asked, e: Expr, f: Expr, step: Expr, k: int)
     ensures
         meaning::argument_types(q, e) == seq![Type::Time, Type::Span],
 {
+    hide(type_of);
+    hide(constant);
+    hide(covered);
     lemma_arguments_of_bin(q, f, step, k);
     assert(meaning::argument_types(q, e) =~= seq![Type::Time, Type::Span]);
 }
@@ -121,6 +124,9 @@ proof fn lemma_bin_constants(q: Asked, e: Expr, f: Expr, step: Expr, k: int, c: 
     ensures
         meaning::constants(q, c) == seq![constant(q, f), Some(Value::Duration(k as _))],
 {
+    hide(type_of);
+    hide(constant);
+    hide(covered);
     lemma_arguments_of_bin(q, f, step, k);
     assert(meaning::constants(q, c) =~= seq![constant(q, f), Some(Value::Duration(k as _))]);
 }

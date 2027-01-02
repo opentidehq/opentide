@@ -512,6 +512,7 @@ pub(in crate::kql) open spec fn noted(t: Tabled) -> Tabled {
         columns: tag_first(t.columns, "$$table"@),
         may: as_read(t.stored, then(t.may, noted_rows("$$table"@))),
         untold: true,
+        sorted: false,
         ..t
     }
 }

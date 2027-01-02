@@ -17,9 +17,7 @@ use super::super::meaning::tables::grouped::{
     summary_row,
 };
 use super::super::meaning::tables::on_row;
-use super::super::meaning::tables::rows::{
-    Rows, any_order, in_any_order, in_order_of, reorders, then,
-};
+use super::super::meaning::tables::rows::{Rows, in_any_order, in_order_of, reorders, then};
 use super::super::meaning::{Asked, Tabled, test, type_of, value};
 use super::super::staged::{after_stage, all_fit, fits_row};
 use super::super::tree::{Item, Stage};
@@ -83,7 +81,7 @@ pub(in crate::kql) open spec fn ask_says(
 ) -> bool {
     &&& fits_type(of.which, reads_ty(q, t, of))
     &&& exists|order: Seq<int>| #[trigger]
-        is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
+        is_order(order, rows.len()) && (!t.sorted || order == places(rows.len())) && {
             let turned = in_order_of(rows, order);
             &&& forall|i: int| 0 <= i < turned.len() ==> has_its_own(q, t, of, #[trigger] turned[i])
             &&& gives_of(
@@ -214,6 +212,7 @@ pub(in crate::kql) open spec fn after_sums(q: Asked, t: Tabled, g: Summing) -> T
         may: in_any_order(then(t.may, sums(q, t, g))),
         given: t.given,
         untold: t.untold,
+        sorted: false,
     }
 }
 
@@ -232,7 +231,7 @@ pub(in crate::kql) open spec fn covers_sums(q: Asked, t: Tabled, g: Summing) -> 
     &&& forall|i: int|
         0 <= i < sum_names(g).len() ==> doubled(#[trigger] sum_names(g)[i]) == sum_names(g)[i]
     &&& forall|i: int|
-        0 <= i < g.asks.len() && (#[trigger] g.asks[i]).said.value is Some ==> any_order(t)
+        0 <= i < g.asks.len() && (#[trigger] g.asks[i]).said.value is Some ==> !t.sorted
     &&& forall|i: int|
         0 <= i < g.asks.len() ==> has_values(shape, g.keys, (#[trigger] g.asks[i]).said)
     &&& exists|row: Record|
@@ -260,7 +259,7 @@ pub(in crate::kql) proof fn lemma_covers_sums(q: Asked, t: Tabled, keys: Seq<Ite
     }
     assert forall|i: int| 0 <= i < g.asks.len() implies ({
         let of = (#[trigger] g.asks[i]).said;
-        &&& of.value is Some ==> any_order(t)
+        &&& of.value is Some ==> !t.sorted
         &&& has_values(shape, g.keys, of)
     }) by {
         lemma_covered_said(aggs[i]);
