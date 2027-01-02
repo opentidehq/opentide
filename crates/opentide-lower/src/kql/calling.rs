@@ -741,7 +741,7 @@ impl Kql<'_> {
             return Expressed::Value(term, ty);
         }
         let table = self.tabular(body);
-        if let Some(value) = self.scalar(table) {
+        if let Some(value) = self.scalar(table, body.at) {
             return value;
         }
         let of = self.lost(body.at, "toscalar");
@@ -1028,6 +1028,7 @@ impl Kql<'_> {
     )]
     fn value_argument(&mut self, of: &Expr, to: Option<Type>, row: &Row<'_>) -> Held {
         let mut from = Row {
+            stands: row.stands,
             columns: row.columns,
             open: row.open,
             side: row.side,

@@ -465,6 +465,13 @@ proof fn lemma_all_still(was: Kql, is: Kql, of: Seq<Table>, q: Asked, all: Seq<T
 {
     assert forall|i: int| 0 <= i < of.len() implies at_work(is, #[trigger] of[i], q, all[i]) by {
         assert(at_work(was, of[i], q, all[i]));
+        super::frame::lemma_given_always_later(
+            was.given@,
+            all[i].given,
+            q,
+            was.s.named(),
+            is.s.named(),
+        );
     }
     if all_stand(was, of, q, all) {
         assert forall|i: int| 0 <= i < of.len() implies stands(is, #[trigger] of[i], q, all[i]) by {
@@ -2651,9 +2658,9 @@ pub(in crate::kql) proof fn lemma_typed_union(
         is_split(tables, of.tag),
         forall|i: int| 0 <= i < tables.len() ==> !has_renamed(#[trigger] tables[i]),
         untaken(named_types(columns_seen(tables))) && closed(
-            names_of_query(mid.names),
+            names_of_query(*mid.names),
             named_types(columns_seen(tables)),
-        ) ==> after == (Kql { work: after.work, ..mid }) && is_retyped(mid.names, tables, r),
+        ) ==> after == (Kql { work: after.work, ..mid }) && is_retyped(*mid.names, tables, r),
     ensures
         walks_union(k, input, after, r, of),
 {
@@ -2701,7 +2708,7 @@ pub(in crate::kql) proof fn lemma_typed_union(
             ) by {
                 assert(stands(mid, tables[i], q, all[i]));
             }
-            lemma_typed_together(q, after.names, all, tables, r, after.s.named());
+            lemma_typed_together(q, *after.names, all, tables, r, after.s.named());
         }
     }
 }
@@ -2759,7 +2766,7 @@ pub(in crate::kql) proof fn lemma_united(
             put,
             tags_of(input is Some, of),
         ),
-        is_together(after.names, put, of.inner, r),
+        is_together(*after.names, put, of.inner, r),
     ensures
         walks_union(k, input, after, r, of),
 {
@@ -2817,7 +2824,7 @@ pub(in crate::kql) proof fn lemma_united(
                     }
                 }
                 assert(stands(mid, tables[0], q, all[0]));
-                lemma_together(q, after.names, all, put, r, after.s.named(), of.inner, tags);
+                lemma_together(q, *after.names, all, put, r, after.s.named(), of.inner, tags);
             }
         }
     }
@@ -3112,14 +3119,14 @@ pub(in crate::kql) proof fn lemma_knows_outside(k: Kql, q: Asked)
     lemma_remembers_alike(k.s.named(), k.made@, q, outside(q));
     if knows(k, o) {
         assert forall|name: Text| #[trigger]
-            (q.catalog)(name) == super::sourced::catalog_says(k.catalog, name) by {
-            assert((o.catalog)(name) == super::sourced::catalog_says(k.catalog, name));
+            (q.catalog)(name) == super::sourced::catalog_says(*k.catalog, name) by {
+            assert((o.catalog)(name) == super::sourced::catalog_says(*k.catalog, name));
         }
     }
     if knows(k, q) {
         assert forall|name: Text| #[trigger]
-            (o.catalog)(name) == super::sourced::catalog_says(k.catalog, name) by {
-            assert((q.catalog)(name) == super::sourced::catalog_says(k.catalog, name));
+            (o.catalog)(name) == super::sourced::catalog_says(*k.catalog, name) by {
+            assert((q.catalog)(name) == super::sourced::catalog_says(*k.catalog, name));
         }
     }
 }

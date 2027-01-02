@@ -1537,6 +1537,8 @@ impl Term {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
+            get(r.formal(), "const"@) is None,
+            get(r.formal(), "row"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Scalar(p, c, params) && says_plan(plan.formal(), *p) && c == column@
                     && params.len() == 0),
@@ -1546,6 +1548,13 @@ impl Term {
         proof! {
             assert(json(r)->Object_0 =~= seq![("scalar"@, plan.formal()), ("column"@, formal::Json::Str(column@))]);
             lemma_plainly(json(r));
+            let written = seq![("scalar"@, plan.formal()), ("column"@, formal::Json::Str(column@))];
+            reveal_strlit("scalar");
+            reveal_strlit("column");
+            reveal_strlit("const");
+            reveal_strlit("row");
+            lemma_under(written, "const"@, -1);
+            lemma_under(written, "row"@, -1);
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Scalar(p, c, params) && says_plan(plan.formal(), *p) && c == column@
                     && params.len() == 0) by {

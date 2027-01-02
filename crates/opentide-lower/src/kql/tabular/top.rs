@@ -2,7 +2,6 @@
 //! (#5243). What the proof is said of is in `kql::topped`.
 //!
 //! Verus: pending #5243
-
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
@@ -74,6 +73,7 @@ impl Kql<'_> {
             }) && sort == *by && by.by == Some(*of),
         ensures
             crate::kql::staged::walks_stage(*old(self), table, *final(self), r, *s),
+        decreases *s, 5nat,
     )]
     pub(super) fn topped(
         &mut self,
@@ -88,6 +88,7 @@ impl Kql<'_> {
         let mut row = Row::of(&table);
         row.windows = Some(Vec::new());
         proof_decl! { let ghost row0 = row; }
+        proof! { super::less::lemma_key_less(*s); }
         let key = self.term(of, &mut row);
         proof_decl! { let ghost (done, row1, made) = (*self, row, key); }
         #[expect(

@@ -12,7 +12,9 @@ use vstd::prelude::*;
 
 use super::Kql;
 use super::called::{enters, fits_call};
-use super::frame::{asked, covered, given_always, given_everywhere, is_nothing, moment, ready};
+use super::frame::{
+    asked, covered, given_always, given_everywhere, is_nothing, keeps_hand, moment, ready,
+};
 use super::meaning::tables::shapes::{shape_called, shape_source};
 use super::meaning::tables::unbound;
 use super::meaning::tables::{self, source, tabled};
@@ -21,8 +23,9 @@ use super::meaning::{self, Asked, Tabled, bound_call, outside, own_function, typ
 use super::scalar::Row;
 use super::sorted::sorts;
 use super::sourced::{
-    covers_source, covers_tabular, covers_workspace, knows, lemma_remembers_alike, makes, piped,
-    remembers, same_columns, walks_source, walks_tabular,
+    at_hand, covers_source, covers_tabular, covers_workspace, hand, knows, lemma_at_hand,
+    lemma_knows_at_hand, lemma_knows_on, lemma_remembers_alike, makes, piped, remembers,
+    same_columns, walks_source, walks_tabular,
 };
 use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, typed_split};
 use super::tree::{
@@ -31,6 +34,8 @@ use super::tree::{
 use super::types::{Table, Type};
 use crate::form::Value as _;
 
+#[cfg(verus_keep_ghost)]
+use super::frame::hand_goes;
 verus! {
 
 /// What the body of such a function is asked as: outside every row, with its parameters.
@@ -209,7 +214,6 @@ pub(in crate::kql) proof fn lemma_full_inside(
     ) by {
         assert(covers_table_call(q, e));
         lemma_entered(k, row, inner, true, q, w, of, e, c);
-        assert(after.s.named() =~= k.s.named());
     }
 }
 
@@ -269,23 +273,25 @@ proof fn lemma_entered(
         enters(k, row, inner, c, fits),
         knows(k, q),
         sees(q, w),
+        all_apart(k.s.named()),
         fits_call(outside(q), c),
         forall|row: Record| #[trigger] fits_at(q, c, row),
     ensures
         fits,
         inner.s.follows() == k.s.follows(),
-        inner.s.named() == k.s.named(),
+        extends(k.s.named(), inner.s.named()),
+        all_apart(inner.s.named()),
         inner.s.large().len() >= k.s.large().len(),
         inner.work >= k.work,
         inner.names == k.names,
         inner.told == k.told,
         inner.ordered == k.ordered,
         inner.catalog == k.catalog,
-        inner.made == k.made,
+        hand_goes(unbound(q), k, inner),
         k.given@.len() <= inner.given@.len(),
         inner.given@.take(k.given@.len() as int) == k.given@,
         inner.s.large().len() == k.s.large().len() && inner.work < super::MOST_WORK
-            ==> given_everywhere(inner.given@, in_body(q, c).given, q),
+            ==> given_everywhere(inner.given@, in_body(q, c).given, q, inner.s.named()),
 {
     let o = outside(q);
     let bound = in_body(q, c).given;
@@ -299,26 +305,58 @@ proof fn lemma_entered(
     assert(fits_call(o, c));
     assert(known_is_empty(row));
     reveal(given_always);
-    assert(given_everywhere(k.given@, q.given, q));
-    assert(super::frame::given_holds(k.given@, q.given, (q.env, q.own, q.now, at.row)));
-    super::frame::lemma_given_values(k.given@, q.given, (q.env, q.own, q.now, at.row));
+    assert(given_everywhere(k.given@, q.given, q, k.s.named()));
+    assert(super::frame::given_holds(
+        k.given@,
+        q.given,
+        (q.env, q.own, q.now, at.row, k.s.named(), q.events),
+    ));
+    super::frame::lemma_given_values(
+        k.given@,
+        q.given,
+        (q.env, q.own, q.now, at.row, k.s.named(), q.events),
+    );
+    lemma_at_hand(k, q);
+    assert(unbound(o) == unbound(q));
     assert(asked(k, row, o));
     assert(asks(o, w, at));
-    assert(ready(o, k, inner) <== inner.s.large().len() == k.s.large().len() && inner.work
+    assert(fits && all_apart(inner.s.named()));
+    let v = super::frame::lemma_run_with(o, w, inner.s.named());
+    assert(asks(o, v, at));
+    assert(ready(o, v, k, inner) <== inner.s.large().len() == k.s.large().len() && inner.work
         < super::MOST_WORK) by {
-        assert(super::frame::given_holds(k.given@, q.given, (q.env, q.own, q.now, o.row)));
+        assert(super::frame::given_holds(
+            k.given@,
+            q.given,
+            (q.env, q.own, q.now, o.row, k.s.named(), q.events),
+        ));
     }
     if inner.s.large().len() == k.s.large().len() && inner.work < super::MOST_WORK {
         assert forall|x: Record| #[trigger]
-            super::frame::given_holds(inner.given@, bound, (q.env, q.own, q.now, x)) by {
+            super::frame::given_holds(
+                inner.given@,
+                bound,
+                (q.env, q.own, q.now, x, inner.s.named(), q.events),
+            ) by {
             let there = Asked { row: x, ..o };
             let here = opentide_semantics::env::Scope { row: x, ..at };
             assert(fits_at(q, c, x));
             assert(asked(k, row, there));
-            assert(asks(there, w, here));
-            assert(super::frame::given_holds(k.given@, q.given, (q.env, q.own, q.now, x)));
-            assert(ready(there, k, inner));
-            assert(moment(there) == (q.env, q.own, q.now, x));
+            assert(asks(there, v, here));
+            assert(super::frame::given_holds(
+                k.given@,
+                q.given,
+                (q.env, q.own, q.now, x, k.s.named(), q.events),
+            ));
+            assert(ready(there, v, k, inner));
+            assert(moment(there, inner.s.named()) == (
+                q.env,
+                q.own,
+                q.now,
+                x,
+                inner.s.named(),
+                q.events,
+            ));
         }
     }
 }
@@ -351,15 +389,22 @@ proof fn lemma_knows_there(k: Kql, begun: Kql, q: Asked, there: Asked)
     requires
         knows(k, q),
         there == (Asked { given: there.given, ..outside(q) }),
-        given_everywhere(begun.given@, there.given, q),
-        super::frame::reads_alike(begun, Kql { given: begun.given, ..k }),
+        given_everywhere(begun.given@, there.given, q, begun.s.named()),
+        begun.names == k.names,
+        begun.told == k.told,
+        begun.ordered == k.ordered,
+        begun.catalog == k.catalog,
+        hand_goes(unbound(q), k, begun),
         begun.s.follows() == k.s.follows(),
-        begun.s.named() == k.s.named(),
+        extends(k.s.named(), begun.s.named()),
     ensures
         knows(begun, there),
 {
-    lemma_remembers_alike(k.s.named(), k.made@, q, there);
-    assert(given_everywhere(begun.given@, there.given, there));
+    let mid = Kql { given: k.given, ..begun };
+    assert(hand(mid) == hand(begun));
+    lemma_knows_on(k, mid, q);
+    lemma_remembers_alike(begun.s.named(), begun.made@, q, there);
+    assert(given_everywhere(begun.given@, there.given, there, begun.s.named()));
 }
 
 /// The rows of a call of such a function are those of its body.
@@ -464,7 +509,7 @@ pub(in crate::kql) proof fn lemma_called_source(
         after.told == done.told,
         after.ordered == done.ordered,
         after.catalog == done.catalog,
-        after.made == done.made,
+        keeps_hand(done, after),
         k.given@.len() <= done.given@.len() ==> after.given@ == done.given@.take(
             k.given@.len() as int,
         ),
@@ -504,13 +549,14 @@ proof fn lemma_begun(k: Kql, inner: Kql, begun: Kql, q: Asked, w: World, there: 
         all_apart(k.s.named()),
         there == (Asked { given: there.given, ..outside(q) }),
         inner.s.follows() == k.s.follows(),
-        inner.s.named() == k.s.named(),
+        extends(k.s.named(), inner.s.named()),
+        all_apart(inner.s.named()),
         inner.names == k.names,
         inner.told == k.told,
         inner.ordered == k.ordered,
         inner.catalog == k.catalog,
-        inner.made == k.made,
-        given_everywhere(inner.given@, there.given, q),
+        hand_goes(unbound(q), k, inner),
+        given_everywhere(inner.given@, there.given, q, inner.s.named()),
         super::frame::reads_alike(inner, begun),
         begun.s.follows() == inner.s.follows(),
         begun.s.named() == inner.s.named(),
@@ -518,7 +564,12 @@ proof fn lemma_begun(k: Kql, inner: Kql, begun: Kql, q: Asked, w: World, there: 
         knows(begun, there),
         sees(there, w),
         all_apart(begun.s.named()),
+        hand_goes(unbound(q), k, begun),
 {
+    if at_hand(hand(k), unbound(q)) {
+        assert(at_hand(hand(inner), unbound(q)));
+        assert(at_hand(hand(begun), unbound(q)));
+    }
     lemma_knows_there(k, begun, q, there);
 }
 
@@ -539,7 +590,9 @@ proof fn lemma_result(
         there == (Asked { given: there.given, ..outside(q) }),
         makes(begun, done, bare, there, tt),
         begun.s.follows() == k.s.follows(),
-        begun.s.named() == k.s.named(),
+        extends(k.s.named(), begun.s.named()),
+        hand_goes(unbound(q), k, begun),
+        all_apart(begun.s.named()),
         begun.s.large().len() == k.s.large().len(),
         begun.work >= k.work,
         k.given@.len() <= begun.given@.len(),
@@ -552,7 +605,7 @@ proof fn lemma_result(
         after.told == done.told,
         after.ordered == done.ordered,
         after.catalog == done.catalog,
-        after.made == done.made,
+        hand_goes(unbound(q), done, after),
         k.given@.len() <= done.given@.len() ==> after.given@ == done.given@.take(
             k.given@.len() as int,
         ),
@@ -571,7 +624,18 @@ proof fn lemma_result(
         assert(moves_on(k, after));
         if after.work < super::MOST_WORK {
             assert(at_work(done, bare, there, tt));
-            lemma_remembers_alike(done.s.named(), done.made@, there, q);
+            assert(extends(k.s.named(), done.s.named()));
+            super::frame::lemma_given_always_later(
+                k.given@,
+                q.given,
+                q,
+                k.s.named(),
+                done.s.named(),
+            );
+            lemma_at_hand(done, there);
+            assert(unbound(there) == unbound(q));
+            assert(at_hand(hand(after), unbound(q)));
+            lemma_knows_at_hand(after, q);
             assert(knows(after, q));
             assert(at_work(after, r, q, u));
             if super::frame::had_room(k, after) {

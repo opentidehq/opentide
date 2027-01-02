@@ -574,7 +574,7 @@ pub(in crate::kql) proof fn lemma_keyed(
         put_in(boxed, "sets"@, listed(names), set.plan.formal()),
         names_of_texts(names) == keys_of(columns_of(given)),
         to == (Table { plan: to.plan, ..set }),
-        puts_texts(after.names, set.plan.formal(), known(set.columns@), to.plan.formal()),
+        puts_texts(*after.names, set.plan.formal(), known(set.columns@), to.plan.formal()),
     ensures
         walks_keyed(k, from, after, to, given),
 {
@@ -615,7 +615,7 @@ pub(in crate::kql) proof fn lemma_keyed(
                     names,
                     set.plan.formal(),
                     to.plan.formal(),
-                    after.names,
+                    *after.names,
                     u,
                 );
             }

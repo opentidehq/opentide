@@ -71,11 +71,29 @@ use opentide_semantics::words::{Quantor, Word as _};
 
 use opentide_mir::Kind as Is;
 
+#[cfg(verus_keep_ghost)]
+use super::among_list::lemma_among_rows_test;
 use super::convert::{
     begins, beside, cast_constant, converted, has_null, is_plain_value, one_as, text_of, texts_of,
     whole_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::frame::gives_texts;
+#[cfg(verus_keep_ghost)]
+use super::frame::no_stop;
+#[cfg(verus_keep_ghost)]
+use super::meaning::Tabled;
+#[cfg(verus_keep_ghost)]
+use super::meaning::texts::{self, column_members};
+#[cfg(verus_keep_ghost)]
+use super::rows::no_constant;
+#[cfg(verus_keep_ghost)]
+use super::scalars::tells_rows;
+#[cfg(verus_keep_ghost)]
+use super::scalars::texts_listed;
 use super::types::Type;
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
 use crate::profile::Profile;
 use crate::words::{As, Case, Elements, Truth};
@@ -763,8 +781,13 @@ pub(super) fn between(
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, left.0, at, a)
                 && are_texts(values@, ss) && are_worth(w, at, values@, ss) && no_list(a, false)
                 ==> may_be(w, r, at, among_texts(q, written@, a, constant_in(left.0), values@[0].1, ss)),
+        values@.len() == 1 && values@[0].1 == Type::Dyn ==> tells_rows(profile.says().rows, written@, left, values@[0].0, r),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one list, read once, and the proof of each kind"
+)]
 pub(super) fn among(
     profile: &Profile,
     left: (Term, Type),
@@ -871,6 +894,31 @@ pub(super) fn among(
             assert(third == first);
             lemma_among_texts(q, w, at, x, given, first, dressed, r, a, written@, ss);
         }
+        // A list made at run time of a table's texts.
+        assert forall|q: Asked, w: World, at: Scope, a: Comes, t: Tabled|
+            #![trigger asks(q, w, at), worth_any(w, x, at, a), column_members(t)]
+            given.len() == 1 && given[0].1 == Type::Dyn && (written@ == "in"@ || written@ == "!in"@) && lt == Type::Str && no_constant(given[0].0.formal())
+                && q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && no_list(a, false) && no_stop(a) && gives_texts(a)
+                && t.columns.len() > 0 && t.columns[0].1 == Type::Str && t.stored == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
+                && worth_any(w, given[0].0, at, texts_listed(q, t, t.columns[0].0))
+            implies may_be(w, r, at, texts::among(q, written@, a, Type::Str, constant_in(x), column_members(t))) by {
+            lemma_in_negated(written@, negated);
+            let list = given[0].0;
+            assert(run_time) by {
+                assert(loose(given[0].1) && get(list.formal(), "const"@) is None);
+            }
+            assert(listed =~= seq![list]) by {
+                assert(loose(given[0].1));
+            }
+            assert(!neither) by {
+                if neither {
+                    let k = choose|k: int| 0 <= k < listed.len() && super::convert::null_in(#[trigger] listed[k]);
+                    assert(listed[k] == list);
+                }
+            }
+            assert(y == x);
+            lemma_among_rows_test(q, w, at, x, list, first, third, dressed, r, a, written@, t);
+        }
     }
     r
 }
@@ -893,7 +941,7 @@ fn guid_member(profile: &Profile, value: Term, ty: Type) -> Term {
     // A list's text begins with a bracket, and a text's with a quote.
     let is_list = Predicate::test(
         Term::call("to_json", vec![value.again()]),
-        Op::Prefix(Case::Exact.into()),
+        Op::Prefix(Choice::of(Case::Exact)),
         vec![Term::text("[")],
         Truth::False,
     );
@@ -930,7 +978,7 @@ fn first_sure(values: &[(Term, Type)]) -> Option<Type> {
 /// of any type: a dynamic value that the query does not write.
 #[verus_spec(r =>
     ensures
-        r ==> exists|i: int| 0 <= i < values@.len() && loose((#[trigger] values@[i]).1)
+        r == exists|i: int| 0 <= i < values@.len() && loose((#[trigger] values@[i]).1)
             && get(values@[i].0.formal(), "const"@) is None,
 )]
 pub(super) fn has_run_time_list(values: &[(Term, Type)]) -> bool {
@@ -938,6 +986,8 @@ pub(super) fn has_run_time_list(values: &[(Term, Type)]) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> !(loose((#[trigger] values@[k]).1)
+                && get(values@[k].0.formal(), "const"@) is None),
         decreases values@.len() - i,
     ))]
     while i < values.len() {
@@ -954,7 +1004,10 @@ pub(super) fn has_run_time_list(values: &[(Term, Type)]) -> bool {
 /// yet: a text that is none of them makes the test unknown where Kusto's
 /// conversion gives null, which `!in` finds true.
 // unproved(pending #5243): part of [`among`].
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        ty == Type::Str ==> r == Some(As::Str),
+)]
 pub(super) fn read_as_of(ty: Type) -> Option<As> {
     match ty {
         Type::Str => Some(As::Str),
@@ -2577,7 +2630,7 @@ proof fn lemma_conv(q: Asked, v: Comes, from: Type, to: Type, c: Option<Value>, 
 }
 
 /// A pair of outcomes of the sides, compared by the test, is allowed.
-proof fn lemma_holds(
+pub(super) proof fn lemma_holds(
     q: Asked,
     written: Text,
     x: Comes,

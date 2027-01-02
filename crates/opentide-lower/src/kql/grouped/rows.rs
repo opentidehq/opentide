@@ -11,8 +11,8 @@ use vstd::prelude::*;
 use super::super::extended::item_value;
 use super::super::meaning::tables::grouped::{
     aggregate_at, aggregates_of, gives_a_row, gives_several, gives_the_row, in_a_group,
-    in_some_order, is_grouping, keys_at, keys_of, of_as_many, one_of, rows_at, rows_of, same_keys,
-    stop_of, summaries, summary_of, summary_row,
+    in_some_order, is_bare, is_grouping, keys_at, keys_of, of_as_many, one_of, rows_at, rows_of,
+    same_keys, stop_of, summaries, summary_of, summary_row,
 };
 use super::super::meaning::tables::{item_expr, on_row};
 use super::super::meaning::{Asked, Tabled, found, kept_as, value};
@@ -48,7 +48,7 @@ pub(in crate::kql) open spec fn may_say(
 }
 
 /// The values of a group's row: its key's, which its first row has, and its aggregates'.
-pub(super) open spec fn row_values(
+pub(in crate::kql) open spec fn row_values(
     keyed: Seq<Seq<Value>>,
     members: Seq<int>,
     said: Seq<Value>,
@@ -168,6 +168,13 @@ pub(in crate::kql) proof fn lemma_aggregate_at(
 {
     let it = aggregates_of(s)[k];
     let may = in_some_order(q, t, rows, item_value(it));
+    assert(is_bare(item_value(it))) by {
+        match it.gives {
+            Gives::Named(_, Some(e)) => lemma_said_is_bare(e),
+            Gives::Unnamed(e) => lemma_said_is_bare(e),
+            _ => {},
+        }
+    }
     assert(may(Ok::<Value, Stop>(v)));
     assert(one_of(may, Ok::<Seq<Value>, Stop>(seq![v])));
     match it.gives {
