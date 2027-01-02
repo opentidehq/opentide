@@ -14,6 +14,7 @@ use crate::told::groups::{in_a_group, is_grouped, keys_by, keys_in, lemma_group_
 use crate::told::rows::within;
 use crate::words::{ListKey, MissingKey};
 use opentide_semantics::env::{Env, Scope, Table, Tuple, as_map, is_order};
+use opentide_semantics::formed::admits;
 use opentide_semantics::keys::{
     Group, as_keys, choices, different_keys, lacks, lemma_ints_are_the_same_key, product, with_ints,
 };
@@ -312,7 +313,12 @@ pub open spec fn read_raw(e: Env, of: Named, row: Record) -> Value {
 pub open spec fn reads_column(term: formal::Json, of: Named) -> bool {
     forall|w: World, x: means::Term, here: Scope|
         #![trigger says_term(term, x), read_raw(w.env, of, here.row)]
-        says_term(term, x) ==> gives(w, x, here, read_raw(w.env, of, here.row))
+        says_term(term, x) && admits(w.module, w.env) ==> gives(
+            w,
+            x,
+            here,
+            read_raw(w.env, of, here.row),
+        )
 }
 
 /// The values of a field in a row are those that a key takes one of, as a group shows

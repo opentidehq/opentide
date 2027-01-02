@@ -739,9 +739,8 @@ pub proof fn lemma_carried(
 )
     requires
         is_extended(of, base, before, n as int),
-        from.unsaid is Some ==> by == from && set == before,
-        from.unsaid is None ==> {
-            ||| set == before && exists|k: int|
+        ({
+            ||| set == before && from.unsaid is None && exists|k: int|
                 0 <= k < out.len() && (#[trigger] out[k]).from.means().unsaid is None
                     && out[k].from.means().name == from.name && by == (Named {
                     name: out[k].name@,
@@ -752,7 +751,7 @@ pub proof fn lemma_carried(
             ||| by == (Named { name: sort_name(n), holds: from.holds, unsaid: None, other: None })
                 && set.len() == before.len() + 1 && set.drop_last() == before && set.last().0@
                 == by.name && is_set(of, set.last().1, read_want(from))
-        },
+        }),
     ensures
         is_carried(of, listed_names(out), from, n, by, set),
         is_extended(of, base, set, n as int + 1),
@@ -761,17 +760,15 @@ pub proof fn lemma_carried(
     let named = listed_names(out);
     lemma_extended_more(of, base, before, n as int);
     if set == before {
-        if from.unsaid is None {
-            let k = choose|k: int|
-                0 <= k < out.len() && (#[trigger] out[k]).from.means().unsaid is None
-                    && out[k].from.means().name == from.name && by == (Named {
-                    name: out[k].name@,
-                    holds: from.holds,
-                    unsaid: None,
-                    other: None,
-                });
-            assert(named[k] == (out[k].name@, out[k].from.means()));
-        }
+        let k = choose|k: int|
+            0 <= k < out.len() && (#[trigger] out[k]).from.means().unsaid is None
+                && out[k].from.means().name == from.name && by == (Named {
+                name: out[k].name@,
+                holds: from.holds,
+                unsaid: None,
+                other: None,
+            });
+        assert(named[k] == (out[k].name@, out[k].from.means()));
     } else {
         let last = set.len() - 1;
         assert(set.drop_last() =~= before);
