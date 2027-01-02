@@ -42,6 +42,13 @@ fn plain_list(of: &Expand) -> Option<&str> {
     }
 }
 
+/// Whether the elements of a list are asked as a type, which a list of one is not of: to tell
+/// one, their list is kept beside them.
+// unproved(no-decision): it asks one thing
+fn is_asked(to: Option<Type>) -> bool {
+    to.is_some_and(|to| !to.is_loose())
+}
+
 /// What a hidden column is set to for a stage of this name to expand.
 fn list_term(stage: &str, term: Term) -> Term {
     if stage == "mv-expand" || is_exact(term.draft()) {
@@ -271,7 +278,8 @@ impl Kql<'_> {
         let mut then = Vec::new();
         let mut table = table;
         let mut names: Vec<String> = Vec::new();
-        // The elements whose own lists a later stage makes rows of, each with its list.
+        // The elements whose own lists a later stage makes rows of, or that are asked as a type,
+        // each with its list.
         let mut kept = Vec::new();
         // Every list is read before any of them is replaced.
         let mut copies = std::mem::take(&mut table.copies);
@@ -299,7 +307,10 @@ impl Kql<'_> {
             // To `mv-apply` an element that was a list of one is one row, whatever it is.
             let column = field_of(&made.term);
             let column = column.filter(|name| stage == "mv-expand" || copies.has_list(name));
-            let from = if of.later.contains(&made.name) {
+            // What is said of a list that a later one writes over goes with it.
+            then.retain(|(name, _)| *name != made.name);
+            kept.retain(|(_, name)| *name != made.name);
+            let from = if is_asked(to) || of.later.contains(&made.name) {
                 let hidden = free_hidden(&table, &set, &made.name);
                 let column = column.map(str::to_owned);
                 let list = own_list(stage, column, made.term, &copies);
@@ -329,8 +340,6 @@ impl Kql<'_> {
             };
             expand.push((from, made.name.clone()));
             table.set(&made.name, Type::Dyn);
-            // The type of a list that a later one writes over goes with it.
-            then.retain(|(name, _)| *name != made.name);
             if let Some(to) = to
                 && !to.is_loose()
             {
@@ -382,7 +391,8 @@ impl Kql<'_> {
             match &stage.is {
                 // `*` finds nothing in the list itself, which stands beside the element.
                 Does::Where(Some(of)) if reads_all(of) => return false,
-                Does::Where(_) => {}
+                // That a list is asked for later changes no row.
+                Does::Where(_) | Does::Listed(_) => {}
                 // A column without a name takes `Column1`, whatever the row has.
                 Does::Extend(items) | Does::Project(items)
                     if !items.iter().all(|item| self.is_titled(item, table)) =>
@@ -521,6 +531,8 @@ impl Kql<'_> {
             .map(|one| one.text.as_str())
             .filter(|name| !columns.iter().any(|(n, _)| n == name))
             .collect();
+        // The columns of the row that the pipeline has with their lists.
+        let mut whole = Vec::new();
         for name in mentioned {
             let ty = table.find(name).unwrap_or(Type::Unknown);
             let param = format!("row::{name}");
@@ -534,6 +546,7 @@ impl Kql<'_> {
             };
             if held {
                 read.push(param.clone());
+                whole.push(name);
             }
             params.push((param, term));
             columns.push((name.to_owned(), ty));
@@ -542,14 +555,20 @@ impl Kql<'_> {
         let one = Table::new(Plan::values(names, vec![cells]), columns, false);
         let mut expand = Vec::new();
         let mut then = Vec::new();
-        // The lists whose elements the pipeline makes rows of again.
+        // The lists whose elements the pipeline makes rows of again, or that are asked as a type.
         let mut kept = Vec::new();
         let mut rows = one;
+        for name in whole {
+            rows.copies.says(name, true);
+        }
         for (name, to) in &lists {
-            let from = if of.later.contains(name) {
+            let is_later = of.later.contains(name);
+            let from = if is_later || is_asked(*to) {
                 let hidden = free_hidden(&rows, &[], name);
                 kept.push((hidden.clone(), name.clone()));
-                rows.copies.says(name, true);
+                if is_later {
+                    rows.copies.says(name, true);
+                }
                 hidden
             } else {
                 name.clone()
@@ -608,7 +627,12 @@ impl Kql<'_> {
             })
             .collect();
         let mut columns = table.columns;
+        // The columns of the row stand as they stood, and those of the pipeline as it made them.
+        let mut copies = table.copies;
         for (name, ty) in made.columns {
+            copies.forget(&name);
+            let own = made.copies.source(&name) == name;
+            copies.says(&name, own && made.copies.has_list(&name));
             match columns.iter_mut().find(|(n, _)| *n == name) {
                 Some(column) => column.1 = ty,
                 None => columns.push((name, ty)),
@@ -618,6 +642,7 @@ impl Kql<'_> {
         // Each row has its elements where it stands, so the order of the rows is the outer one.
         Table {
             order: table.order,
+            copies,
             ..Table::new(plan, columns, table.open || made.open)
         }
     }
