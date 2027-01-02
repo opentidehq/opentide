@@ -26,7 +26,7 @@ use opentide_semantics::number::int_value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, key, listed, one};
+use opentide_semantics::value::{Record, Text, Value, holds, key, listed, one, place, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::written::lemma_quoted;
 use vstd::prelude::*;
@@ -1277,6 +1277,47 @@ proof fn lemma_found(items: Seq<Value>, v: Value, i: nat)
 {
     if i < items.len() {
         lemma_found(items, v, i + 1);
+    }
+}
+
+/// Where a member has no value, the predicate holds exactly where the object has its key:
+/// so where no value is read under a name, a null is there or no member.
+pub proof fn lemma_key_null_missing(above: Value, name: Text)
+    ensures
+        above matches Value::Map(of) ==> (value_at(of, name) is Missing ==> (key_null(above, name)
+            <== holds(of, name))),
+        key_null(above, name) ==> (above matches Value::Map(of) && holds(of, name)),
+{
+    if let Value::Map(of) = above {
+        lemma_placed(of, name);
+        if holds(of, name) && value_at(of, name) is Missing {
+            let i = place(of, name);
+            assert(of[i].0 == name);
+            assert(json_text(shown(of[i].1)) == "null"@) by {
+                reveal_with_fuel(shown, 1);
+                reveal_with_fuel(json_text, 1);
+            }
+        }
+    }
+}
+
+/// Where a name is placed, and that every member's name is.
+proof fn lemma_placed(of: Record, name: Text)
+    ensures
+        holds(of, name) ==> 0 <= place(of, name) < of.len() && of[place(of, name)].0 == name,
+        !holds(of, name) ==> forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).0 != name,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let front = of.drop_last();
+        lemma_placed(front, name);
+        if of.last().0 != name && !holds(of, name) {
+            assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]).0 != name by {
+                if i < front.len() {
+                    assert(front[i] == of[i]);
+                }
+            }
+        }
     }
 }
 
