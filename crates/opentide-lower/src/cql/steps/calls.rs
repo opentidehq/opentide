@@ -3,10 +3,12 @@
 //!
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
+mod append_fields;
 mod branches;
 mod collects;
 #[cfg(verus_keep_ghost)]
 mod collects_all;
+mod created;
 mod distinct;
 mod either;
 mod ends;
@@ -18,6 +20,7 @@ mod included;
 mod joined_all;
 mod joined_args;
 mod joined_nodes;
+mod json_step;
 mod kv_step;
 mod latest;
 mod lists;
@@ -28,6 +31,7 @@ mod pending;
 mod self_filtered;
 #[cfg(verus_keep_ghost)]
 mod self_filtered_lemmas;
+mod split_listed;
 mod sums;
 mod tables;
 mod to_list;

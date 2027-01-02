@@ -5,6 +5,12 @@
 #[cfg(verus_keep_ghost)]
 pub mod appended;
 #[cfg(verus_keep_ghost)]
+pub mod appended_flow;
+#[cfg(verus_keep_ghost)]
+pub mod appended_nodes;
+#[cfg(verus_keep_ghost)]
+pub mod appended_stage;
+#[cfg(verus_keep_ghost)]
 pub mod expands;
 #[cfg(verus_keep_ghost)]
 pub mod mapped;
@@ -12,5 +18,6 @@ pub mod mapped;
 pub mod pieces;
 #[cfg(verus_keep_ghost)]
 pub mod split_listed;
+pub mod split_nodes;
 #[cfg(verus_keep_ghost)]
 pub mod split_written;

@@ -63,6 +63,7 @@ use super::super::super::stages::named::{lists_read, read_behind};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::parsed::{
     each_zero_or_one, kv_args, kv_gives, kv_key, kv_means, kv_plain, kv_read, kv_value, kv_word,
+    read_or_outside, under,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::{name_in, names_given, spelled, switch};
@@ -139,7 +140,7 @@ proof fn lemma_set_covers(
             0 <= c < columns.len() && a_key(key) && columns[c]@ == prefix + key ==> exists|k: int|
                 0 <= k < set.len() && (#[trigger] set[k])@ == columns[c]@,
         lists_read(query, later, crate::cql::names::texts_of(columns)),
-        named == read_behind(query, later),
+        named == read_or_outside(query, later, prefix),
     ensures
         covers(columns_said(set), texts_said(keys), prefix, named),
 {
@@ -159,7 +160,9 @@ proof fn lemma_set_covers(
         let k = choose|k: int| 0 <= k < set.len() && (#[trigger] set[k])@ == columns[c]@;
         assert(set_texts[k] == all[c]);
     }
-    assert forall|name: Text| #[trigger] named(name) implies all.contains(name) by {
+    assert forall|name: Text| #[trigger] named(name) && under(prefix, name) implies all.contains(
+        name,
+    ) by {
         assert(read_behind(query, later)(name));
     }
     lemma_covers(names_set, key_texts, prefix, named, set_texts, all);
@@ -710,7 +713,7 @@ proof fn lemma_covers(
             #![trigger all[c], prefix + key]
             0 <= c < all.len() && a_key(key) && all[c] == prefix + key ==> exists|k: int|
                 0 <= k < set.len() && #[trigger] set[k] == all[c],
-        forall|name: Text| #[trigger] named(name) ==> all.contains(name),
+        forall|name: Text| #[trigger] named(name) && under(prefix, name) ==> all.contains(name),
     ensures
         covers(columns, keys, prefix, named),
 {
@@ -724,6 +727,7 @@ proof fn lemma_covers(
         #![trigger named(name), prefix + key]
         named(name) && a_key(key) && name == prefix + key implies exists|k: int|
         0 <= k < columns.len() && (#[trigger] columns[k]).0 == name by {
+        assert(name.take(prefix.len() as int) =~= prefix);
         assert(all.contains(name));
         let c = choose|c: int| 0 <= c < all.len() && all[c] == name;
         assert(all[c] == prefix + key);
@@ -1278,7 +1282,7 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost query = self.query@;
             let ghost later = call.at;
-            let ghost named = read_behind(query, later);
+            let ghost named = read_or_outside(query, later, prefix@);
         }
         proof! {
             lemma_set_covers(columns@, set@, keys@, prefix@, named, query, later);
@@ -1290,6 +1294,7 @@ impl Lowerer<'_> {
                 each_zero_or_one(kv_gives(pre_of(prefix@), from@, over, false, false, '=', false)),
                 named,
             );
+            assert(kv_name(pre_of(prefix@), Seq::empty()) =~= prefix@);
             assert(kv_means(query, *call, meant));
         }
         true
