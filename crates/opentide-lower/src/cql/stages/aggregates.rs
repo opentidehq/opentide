@@ -1183,8 +1183,8 @@ pub open spec fn rest_of(present: Events, fields: Seq<Text>, labels: Seq<Event>)
     present.filter(|e: Event| !of_a_kind(e, fields, labels))
 }
 
-/// The row of `rest`: its label in a field (with several, "no page says which",
-/// `top_rest_key`), and the count of the others.
+/// The row of `rest`: its label in one field, and the count of the others. With several
+/// fields "no page says which" has the label (`top_rest_key`), and the others are left out.
 pub open spec fn rest_row(
     row: Event,
     fields: Seq<Text>,
@@ -1192,9 +1192,10 @@ pub open spec fn rest_row(
     name: Text,
     n: Value,
 ) -> bool {
-    &&& exists|i: int| 0 <= i < fields.len() && there(row(#[trigger] fields[i]))
-    &&& forall|f: Text| #[trigger]
-        there(row(f)) && f != name ==> fields.contains(f) && row(f) == Value::Str(label)
+    &&& exists|i: int|
+        0 <= i < fields.len() && row(#[trigger] fields[i]) == Value::Str(label) && forall|f: Text|
+         #[trigger]
+            there(row(f)) && f != name ==> f == fields[i]
     &&& key(row(name)) == key(n)
 }
 

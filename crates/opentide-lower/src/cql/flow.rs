@@ -106,6 +106,7 @@ pub mod folds_list;
 pub mod folds_mean;
 #[cfg(verus_keep_ghost)]
 pub mod folds_noughts;
+pub mod folds_picked;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]

@@ -430,7 +430,8 @@ pub open spec fn select_last_read(args: Seq<(Text, Arg)>, stray: bool) -> Option
 }
 
 /// `selectFromMax()` and `selectFromMin()`: "field" and "include" are required
-/// (functions-selectfrommax, -selectfrommin).
+/// (functions-selectfrommax, -selectfrommin). As of `max()`, it is said of a field that
+/// holds plain values ([`plain_in`]): no page says how a time or a duration compares.
 pub open spec fn select_from_read(args: Seq<(Text, Arg)>, stray: bool, greatest: bool) -> Option<
     Reading,
 > {
@@ -439,7 +440,14 @@ pub open spec fn select_from_read(args: Seq<(Text, Arg)>, stray: bool, greatest:
             Some(
                 Reading {
                     gives: |q: Asked, before: Events, after: Events|
-                        aggregates::select_from(q, before, field, include, greatest, after),
+                        plain_in(before, field) ==> aggregates::select_from(
+                            q,
+                            before,
+                            field,
+                            include,
+                            greatest,
+                            after,
+                        ),
                     columns: texts(include),
                 },
             )

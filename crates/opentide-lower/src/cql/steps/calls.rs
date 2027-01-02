@@ -32,6 +32,7 @@ mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod picked;
 mod read_files;
 mod self_filtered;
 #[cfg(verus_keep_ghost)]

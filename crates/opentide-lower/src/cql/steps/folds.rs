@@ -74,7 +74,8 @@ use super::super::stages::read::aggregates::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, collect_read, count_reading, gathered, select_last_read,
+    Reading, alone, called_reading, collect_read, count_reading, gathered, select_from_read,
+    select_last_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
@@ -1053,6 +1054,43 @@ impl Lowerer<'_> {
                 proof! {
                     lemma_select_last_called(layout, *call, depth);
                     let reading = select_last_read(args_of(*call), call.stray)->Some_0;
+                    let s = alone(reading);
+                    assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                    assert(flow.may() == flow::behind(was, s));
+                    assert(has_all(self.plans(), self.plans()));
+                }
+                return;
+            }
+        }
+        let greatest = call.name.as_str() == "selectFromMax";
+        if greatest || call.name.as_str() == "selectFromMin" {
+            let before = flow.cols.clone();
+            if self.picked_step(call, flow, at, greatest) {
+                // The rows from here on have columns of their own.
+                self.closes(&before);
+                proof! {
+                    reveal_strlit("count");
+                    reveal_strlit("sum");
+                    reveal_strlit("avg");
+                    reveal_strlit("min");
+                    reveal_strlit("max");
+                    reveal_strlit("range");
+                    reveal_strlit("stdDev");
+                    reveal_strlit("percentile");
+                    reveal_strlit("collect");
+                    reveal_strlit("selectLast");
+                    reveal_strlit("selectFromMax");
+                    reveal_strlit("selectFromMin");
+                    reveal_strlit("appendAggregation");
+                    assert(call.name@ == if greatest { "selectFromMax"@ } else { "selectFromMin"@ });
+                    assert("selectFromMax"@[11] == 'a' && "selectFromMin"@[11] == 'i');
+                    assert("selectFromMax"@[0] == 's' && "selectLast"@.len() == 10);
+                    assert("selectFromMax"@.len() == 13 && "appendAggregation"@.len() == 17);
+                    assert(call.name@ != "appendAggregation"@);
+                    reveal_with_fuel(called_reading, 2);
+                    let reading = select_from_read(args_of(*call), call.stray, greatest)->Some_0;
+                    assert(one_field_of(call.name@) is None);
+                    assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == Some(reading));
                     let s = alone(reading);
                     assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
                     assert(flow.may() == flow::behind(was, s));

@@ -31687,6 +31687,96 @@
   ]
  },
  {
+  "name": "the row of the rest of two fields has its label in the first",
+  "query": "top([u, v], limit=1, rest=others)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "v": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "v": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "v": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:top_rest_key": 0
+   }
+  },
+  "rows": [
+   {
+    "u": "a",
+    "v": "x",
+    "_count": 2
+   },
+   {
+    "u": "others",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "the row of the rest of two fields may have its label in the second",
+  "query": "top([u, v], limit=1, rest=others)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "v": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "v": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "v": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:top_rest_key": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "a",
+    "v": "x",
+    "_count": 2
+   },
+   {
+    "v": "others",
+    "_count": 1
+   }
+  ]
+ },
+ {
   "name": "match with an empty include and nrows=2 gives an event once for each of two rows that meet it",
   "query": "match(\"hosts.csv\", field=ip, include=[], nrows=2) | table([ip])",
   "covers": [

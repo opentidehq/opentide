@@ -429,7 +429,7 @@ pub open spec fn says_extreme(f: Text, g: bool) -> Said {
 }
 
 /// What a function that makes a number of a value gives is a whole number, a double or none.
-proof fn lemma_number_key_shape(v: Value)
+pub(super) proof fn lemma_number_key_shape(v: Value)
     ensures
         a_number(number_key(v)),
         one(number_key(v)) == number_key(v),
