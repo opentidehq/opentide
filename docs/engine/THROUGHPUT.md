@@ -392,3 +392,5 @@ too (kql, spl, cql, datadog, yara). One language's counts rose, ES|QL's, three o
 | datasets `falco` | -2.1%, 1,927 allocator calls fewer | #5249 | Gain: a list's items are expanded when its name is first read |
 | spl `analyze_corpus`, its allocator calls | -1.2%, 301 fewer | #5911 (the nightly's fuzz findings) | Gain: a first stage with no leading `\|` is search terms, so the checks no longer look for a command in it. The record was missed in the pull request, and the drift check found it (#5977) |
 | esql `parse_corpus` allocator calls | 10 fewer | #5911 | Gain: a block comment's end is found with no list of the lexer's possible readings |
+| kql `analyze_corpus`, `analyze_external` allocator calls | -3.6%, -4.9% | #5974 (a `join` names its columns past both sides) | Gain: the names of both sides are borrowed where `push_all_unique` copied each. The record was missed in the pull request |
+| the same | +1.1%, +3.0% | #6104 (`mv-expand` names its number and its lists as Kusto does) | Accepted: every name of the input is copied on each `mv-expand` and `mv-apply`, though only a name that is taken needs them (#6247) |
