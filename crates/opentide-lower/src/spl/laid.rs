@@ -120,7 +120,11 @@ pub(in crate::spl) open spec fn stats_layout(
 /// The columns after a `top` or a `rare` that shows the share: the values, their count and their
 /// share, which stands for a while as how many rows there are.
 pub(in crate::spl) open spec fn share_layout(cols: Layout, asks: Ranked) -> Layout {
-    stats_layout(beside_cols(cols, Seq::empty(), all_asks(asks), 1), asks.fields, part_asks(asks))
+    stats_layout(
+        beside_cols(cols, Seq::empty(), all_asks(asks), 1),
+        asks.by + asks.fields,
+        part_asks(asks),
+    )
 }
 
 /// The columns after a stage that [`lays_out`] names, where those before it are `cols`.

@@ -1,13 +1,13 @@
 //! `top` and `rare`.
 //!
 //! What is proved: the values that are there most, or least, with how many rows each has, in an
-//! order that Splunk allows (the meaning's `ranking`), and without a `by` the share of each
-//! ([`super::ranked_share`]). With a limit and a `by`, the first of each `by`
+//! order that Splunk allows (the meaning's `ranking`), and the share of each, of the rows of its
+//! `by` ([`super::ranked_share`]). With a limit and a `by`, the first of each `by`
 //! ([`super::ranked_each`]).
 //!
 //! Left out of what is said, by name ([`told_top`]):
-//! - a stage that shows the share (`percent`), as one does without `showperc=f`, beside a `by`,
-//!   and a `percentfield` that [`super::ranked_share`] leaves out;
+//! - a stage that shows the share (`percent`), as one does without `showperc=f`, with a field of
+//!   `by` that may hold a list, and a `percentfield` that [`super::ranked_share`] leaves out;
 //! - one that does not show the count;
 //! - a limit above 32 bits;
 //! - a field that holds a time, and a `countfield` with a `*`.
@@ -70,7 +70,7 @@ use super::ranked_flow::{cut_names, is_cut, lemma_picked_flow, picked_of};
 use super::ranked_said::{counts_all, is_counted, lemma_ranking, picks};
 #[cfg(verus_keep_ghost)]
 use super::ranked_share::{Way, is_made_so, is_part, is_shared, lemma_shared, ranked_of};
-use super::ranked_share::{may_share, shared};
+use super::ranked_share::{are_single, may_share, shared};
 #[cfg(verus_keep_ghost)]
 use super::ranked_share_said::shares_fit;
 #[cfg(verus_keep_ghost)]
@@ -690,7 +690,8 @@ pub(in crate::spl) open spec fn told_top(cols: Layout, of: Stage, words: Seq<Wor
     &&& ({
         let asks = ranked(of, words)->0;
         &&& asks.has_count
-        &&& asks.has_percent ==> asks.by.len() == 0 && is_shared(cols, asks.percent)
+        &&& asks.has_percent ==> is_shared(cols, asks.percent) && forall|i: int|
+            0 <= i < asks.by.len() ==> !(known_of(cols, #[trigger] asks.by[i])).list
         &&& is_plain_name(asks.count)
         &&& forall|i: int|
             0 <= i < (asks.by + asks.fields).len() ==> !(known_of(
@@ -1225,21 +1226,21 @@ proof fn lemma_top_no_clock(cols: Layout, of: Stage, words: Seq<Word>)
     reveal(told_top);
 }
 
-/// What is read of a stage without `by` has fields, each once, and its columns are others.
+/// What is read of a stage has fields, each once, and its columns are others.
 proof fn lemma_asked_apart(of: Stage, words: Seq<Word>)
     requires
         ranked(of, words) is Some,
-        (ranked(of, words)->0).by.len() == 0,
     ensures
         ({
             let asks = ranked(of, words)->0;
-            &&& asks.fields.len() > 0 && keys_said(asks.fields)
+            let all = asks.by + asks.fields;
+            &&& asks.fields.len() > 0 && keys_said(all)
             &&& asks.count != asks.percent
-            &&& !asks.fields.contains(asks.count) && !asks.fields.contains(asks.percent)
+            &&& !all.contains(asks.count) && !all.contains(asks.percent)
         }),
 {
     let asks = ranked(of, words)->0;
-    assert(asks.fields + asks.by =~= asks.fields);
+    lemma_turned_names(asks.fields, asks.by);
 }
 
 /// What the command gives with the shares is what the stage may give.
@@ -1346,7 +1347,6 @@ proof fn lemma_told_part(cols: Layout, of: Stage, words: Seq<Word>)
     reveal(told_top);
     let asks = ranked(of, words)->0;
     lemma_asked_apart(of, words);
-    assert(asks.by + asks.fields =~= asks.fields);
 }
 
 /// So it is of the tables that are in reach.
@@ -1760,7 +1760,13 @@ pub(in crate::spl) proof fn lemma_cut_stops(
 
 /// So do the first of each `by`.
 #[verifier::spinoff_prover]
-proof fn lemma_each_stops(me: Lowering, mid: Table, to: Table, asks: Ranked, rare: bool)
+pub(in crate::spl) proof fn lemma_each_stops(
+    me: Lowering,
+    mid: Table,
+    to: Table,
+    asks: Ranked,
+    rare: bool,
+)
     requires
         is_some_each(mid, to, asks, rare),
     ensures
@@ -2019,18 +2025,27 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     }
     proof_decl! { let ghost (was, from) = (*me, table); }
     if asks.percent.1 {
-        if !asks.by.is_empty() || !may_share(&asks.percent.0, &asks.fields, &table) {
+        let names = joined(&asks.by, &asks.fields);
+        if !are_single(&asks.by, &table) || !may_share(&asks.percent.0, &names, &table) {
+            proof! {
+                if told_top(cols_of(from), *of, words@) {
+                    reveal(told_top);
+                    assert(is_read_top(*of, words@) ==> ranked(*of, words@) == Some(asks.said()));
+                    assert(texts_of(names@) =~= asks.said().by + asks.said().fields);
+                }
+            }
             return Err(table);
         }
         proof! {
-            assert(texts_of(asks.by@) =~= Seq::<Text>::empty());
+            assert(texts_of(asks.by@).len() == asks.by@.len());
+            assert(texts_of(names@) =~= asks.said().by + asks.said().fields);
             assert(texts_of(asks.fields@).len() == asks.fields@.len());
             assert(is_read_top(*of, words@) ==> ranked(*of, words@) == Some(asks.said()));
         }
-        if !are_different(&asks.fields)
+        if !are_different(&names)
             || asks.fields.is_empty()
-            || among(&asks.fields, &asks.count.0)
-            || among(&asks.fields, &asks.percent.0)
+            || among(&names, &asks.count.0)
+            || among(&names, &asks.percent.0)
             || asks.count.0 == asks.percent.0
         {
             proof! {

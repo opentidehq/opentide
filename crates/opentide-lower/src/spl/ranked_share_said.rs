@@ -423,10 +423,13 @@ pub(in crate::spl) open spec fn shares_fit(
     of: Ranked,
     rows: Seq<Record>,
 ) -> bool {
-    forall|k: Seq<Text>|
-        k.len() == of.fields.len() ==> fits(
-            (#[trigger] members(rows, cells_of(s, cols, of.fields), k, false).len() * 100) as int,
+    &&& forall|k: Seq<Text>|
+        k.len() == (of.by + of.fields).len() ==> fits(
+            (#[trigger] members(rows, cells_of(s, cols, of.by + of.fields), k, false).len()
+                * 100) as int,
         )
+    // With `by`, as many numbers of rows as can be counted.
+    &&& of.by.len() > 0 ==> rows.len() <= super::counted_said::most_values()
 }
 
 /// What is known of the columns.
