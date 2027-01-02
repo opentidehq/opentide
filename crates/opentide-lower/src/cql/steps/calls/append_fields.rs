@@ -1077,7 +1077,7 @@ fn plain_joined(of: Vec<Term>) -> Term {
 verus! {
 
 /// Values of which each is there are all there.
-proof fn lemma_all_present(of: Seq<Value>)
+pub(in crate::cql) proof fn lemma_all_present(of: Seq<Value>)
     requires
         forall|i: int| 0 <= i < of.len() ==> !(#[trigger] of[i] is Missing),
     ensures
@@ -1120,7 +1120,14 @@ proof fn lemma_two_flat(a: Value, b: Value)
 
 /// The call of `list_concat` of two lists is their elements in a row.
 #[verifier::spinoff_prover]
-proof fn lemma_two_lists_worth(w: World, r: Term, args: Seq<Term>, s: Scope, a: Value, b: Value)
+pub(in crate::cql) proof fn lemma_two_lists_worth(
+    w: World,
+    r: Term,
+    args: Seq<Term>,
+    s: Scope,
+    a: Value,
+    b: Value,
+)
     requires
         made_call(r, means::Function::ListConcat, args),
         args.len() == 2,

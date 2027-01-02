@@ -5,7 +5,7 @@
 //! `pending_holds`, which its proof is to take over.
 mod append_fields;
 mod array_eval;
-mod array_filter;
+pub(in crate::cql) mod array_filter;
 mod branches;
 mod collects;
 #[cfg(verus_keep_ghost)]
