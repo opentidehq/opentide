@@ -51,6 +51,8 @@ use super::staged::{How, gives, gives_so, is_read, singles, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, closed, given_columns, is_aggregate_call, key_columns, title};
 #[cfg(verus_keep_ghost)]
+use super::stats_fixed::{fixes, lemma_fixed_type, lemma_reads_apart};
+#[cfg(verus_keep_ghost)]
 use super::stats_made::{
     adds_wide, aggs_grow, is_list, is_open, is_ready, lemma_call_reads, lemma_reads_value,
     lemma_written_reads, lemma_written_renamed, names_apart, of_rows, open_id, takes_all,
@@ -63,8 +65,8 @@ use super::stats_proof::tidied::lemma_stats_tidy;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     agg_proved, call_in, counts_rows, estimates_ok, field_ready, flags, given_type, has_keys,
-    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, plain_gives, reads_one,
-    rows_cols, stats_cols, stats_ready, stats_row_ok, stats_step,
+    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, plain_gives, presence,
+    reads_one, rows_cols, stats_cols, stats_ready, stats_row_ok, stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -167,7 +169,8 @@ pub(super) open spec fn made_ready(l: Lower<'_>, f: Field) -> bool {
     &&& agg_proved(f.value)
     &&& l.aggs matches Some(a) && (is_ready(*a, call_in(f.value)) || is_open(*a, call_in(f.value)))
     &&& f.only matches Some(c) ==> proved(c)
-    &&& stamped(call_in(f.value)) ==> f.only is None
+    &&& l.aggs matches Some(a) && (stamped(call_in(f.value)) || presence(call_in(f.value))
+        && !a.is_grouped ==> f.only is None)
 }
 
 /// The same of each of some fields.
@@ -475,6 +478,7 @@ proof fn lemma_one_more(
         l0.aggs is Some,
         l0.text@ == start.text@,
         l0.aggs->Some_0.env == start.aggs->Some_0.env,
+        l0.aggs->Some_0.is_grouped == start.aggs->Some_0.is_grouped,
         made_ready(start, f),
         f.value.says == Says::Call(c),
         only is None <==> f.only is None,
@@ -488,9 +492,10 @@ proof fn lemma_one_more(
         l1.aggs is Some,
         l1.text@ == l0.text@,
         l1.aggs->Some_0.env == l0.aggs->Some_0.env,
+        l1.aggs->Some_0.is_grouped == l0.aggs->Some_0.is_grouped,
         l1.aggs->Some_0.made@ == l0.aggs->Some_0.made@,
         l2.aggs matches Some(a) && a.env == l1.aggs->Some_0.env && a.only == only && a.made@
-            == l1.aggs->Some_0.made@,
+            == l1.aggs->Some_0.made@ && a.is_grouped == l1.aggs->Some_0.is_grouped,
         l2.text@ == l1.text@,
         (is_ready(*l2.aggs->Some_0, c) || is_open(*l2.aggs->Some_0, c)) && takes_all(
             *l2.aggs->Some_0,
@@ -499,6 +504,7 @@ proof fn lemma_one_more(
     ensures
         l3.aggs is Some,
         l3.aggs->Some_0.env == start.aggs->Some_0.env,
+        l3.aggs->Some_0.is_grouped == start.aggs->Some_0.is_grouped,
         ({
             let (held, made) = (l0.aggs->Some_0.made@, l3.aggs->Some_0.made@);
             let n = held.len() as int;
@@ -587,6 +593,9 @@ pub(super) proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Co
 {
     hide(meaning::single);
     lemma_ends_apart(call_in(f.value));
+    if fixes(call_in(f.value)) {
+        lemma_fixed_type(call_in(f.value).args@[0], cols, beside);
+    }
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
         "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values" "first" "last"];
     assert("first"@[0] == 'f' && "last"@[0] == 'l' && "median"@[0] == 'm' && "percentile"@[0] == 'p'
@@ -824,7 +833,7 @@ pub(super) open spec fn parts_made(
     aggs: Seq<Aggregate>,
 ) -> bool {
     &&& keys_made(before, of, keys, lists)
-    &&& l.aggs matches Some(a) && a.env == before.env
+    &&& l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0)
     &&& l.text@ == before.text@
     &&& aggs.len() == of.gives@.len()
     &&& plain_gives(of.gives@)
@@ -1073,7 +1082,7 @@ proof fn lemma_is_node(
 pub(super) proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>, i: int)
     requires
         stats_ready(t, cols, of),
-        l.aggs matches Some(a) && cols_of(a.env) == cols,
+        l.aggs matches Some(a) && cols_of(a.env) == cols && a.is_grouped == (of.by@.len() > 0),
         0 <= i < of.gives@.len(),
     ensures
         made_ready(l, of.gives@[i]),
@@ -1086,6 +1095,7 @@ pub(super) proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l
     assert(field_ready(t, cols, of, of.gives@[i]));
     let c = call_in(of.gives@[i].value);
     if counts_rows(c) && reads_one(c) {
+        lemma_reads_apart(c);
         assert(false);
     }
 }
@@ -1247,7 +1257,7 @@ proof fn lemma_parts(
         start.aggs is None,
         t.text == start.text@,
         stats_ready(t, cols_of(start.env), of),
-        beside.aggs matches Some(a) && a.env == start.env,
+        beside.aggs matches Some(a) && a.env == start.env && a.is_grouped == (of.by@.len() > 0),
         beside.text@ == start.text@,
         keys.len() == of.by@.len(),
         forall|k: int|
@@ -1316,7 +1326,7 @@ proof fn lemma_after(start: Lower<'_>, beside: Lower<'_>, of: Stats, keys: Env, 
     requires
         t.text == start.text@,
         stats_ready(t, cols_of(start.env), of),
-        beside.aggs matches Some(a) && a.env == start.env,
+        beside.aggs matches Some(a) && a.env == start.env && a.is_grouped == (of.by@.len() > 0),
         keys_proved(cols_of(start.env), of.by@) ==> cols_of(keys) == key_columns(
             t,
             cols_of(start.env),
@@ -1845,7 +1855,8 @@ impl Lower<'_> {
             final(self).s == old(self).s,
             final(self).names == old(self).names,
             final(self).aggs matches Some(a) && a.env == old(self).aggs->Some_0.env && a.only == only
-                && a.made@ == old(self).aggs->Some_0.made@,
+                && a.made@ == old(self).aggs->Some_0.made@
+                && a.is_grouped == old(self).aggs->Some_0.is_grouped,
     )]
     fn read_only(&mut self, only: Option<Predicate>) {
         if let Some(aggs) = self.aggs.take() {
@@ -2036,6 +2047,7 @@ impl Lower<'_> {
                 extends(start, *self),
                 self.aggs is Some,
                 all_ready(start, gives@) ==> self.aggs->Some_0.env == start.aggs->Some_0.env,
+                all_ready(start, gives@) ==> self.aggs->Some_0.is_grouped == start.aggs->Some_0.is_grouped,
                 outputs@.len() == i,
                 !env.series,
                 forall|t: Told, n: int| t.text == start.text@ && 0 <= n < i
@@ -2253,6 +2265,7 @@ impl Lower<'_> {
             env,
             only: None,
             keys: Vec::new(),
+            is_grouped: !stats.by.is_empty(),
         }));
         proof_decl! { let ghost beside = *self; }
         let given = self.aggregates_of(&stats.gives, keys.env);
