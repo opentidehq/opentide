@@ -2192,7 +2192,9 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
         },
         Does::Summarize(aggs, keys) => {
-            if super::grouped::tells_groups(keys@, aggs@) {
+            if super::around::taken::takes_around(keys@, aggs@) {
+                super::around::walked::lemma_same_around(q, was, before, stage);
+            } else if super::grouped::tells_groups(keys@, aggs@) {
                 super::grouped::lemma_same_groups(q, was, before, stage);
             } else if super::picked::picks_rows(keys@, aggs@) {
                 super::picked::lemma_same_picked(q, was, before, stage);

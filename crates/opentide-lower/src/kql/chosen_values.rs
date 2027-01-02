@@ -855,6 +855,7 @@ proof fn lemma_is_covered(q: Asked, e: Expr, name: Text, of: Seq<Expr>)
 /// `not(b)` as a value: `x = not(b)`.
 proof fn check_not(q: Asked, e: Expr, b: Expr)
     requires
+        q.group is None,
         e.says matches Says::Not(c) && c.args@ == seq![Argument::Of(b)],
         is_column(q, b, Type::Bool),
     ensures
@@ -938,6 +939,19 @@ proof fn check_iff_of_texts(q: Asked, e: Expr, b: Expr, a: Expr, d: Expr, text: 
     lemma_an_iff(q, e, b, a, d);
 }
 
+/// Two such values are those of a choice that is told.
+#[verifier::spinoff_prover]
+proof fn lemma_iff_is_chosen(q: Asked, b: Expr, x: Expr, y: Expr)
+    requires
+        type_of(q, b) == Type::Bool,
+        fits_two(type_of(q, x), type_of(q, y)),
+        type_of(q, y) == Type::Dyn ==> constant(q, y) is None,
+    ensures
+        is_chosen(q, "iff"@, seq![b, x, y]),
+{
+    lemma_two_fit(q, b, x, y);
+}
+
 /// `iff` of a `bool` and two values, of a kind or one a `dynamic` beside a text.
 proof fn lemma_an_iff(q: Asked, e: Expr, b: Expr, x: Expr, y: Expr)
     requires
@@ -951,8 +965,10 @@ proof fn lemma_an_iff(q: Asked, e: Expr, b: Expr, x: Expr, y: Expr)
         covered(q, e),
 {
     let of = seq![b, x, y];
-    lemma_two_fit(q, b, x, y);
-    assert(is_chosen(q, "iff"@, of));
+    lemma_iff_is_chosen(q, b, x, y);
+    assert forall|i: int| 0 <= i < of.len() implies covered(q, #[trigger] of[i]) by {
+        assert(of[i] == b || of[i] == x || of[i] == y);
+    }
     lemma_is_covered(q, e, "iff"@, of);
 }
 

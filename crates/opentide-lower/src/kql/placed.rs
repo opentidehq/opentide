@@ -489,6 +489,7 @@ pub(in crate::kql) proof fn lemma_computed_placed(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         sets_lists(set, x, made, x.lists@.len()),
         reads_hidden(x, y),
         x.index is Some == name is Some,

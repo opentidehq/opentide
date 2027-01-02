@@ -10,14 +10,21 @@ use super::super::Kql;
 use super::super::extended::values_in;
 use super::super::frame::{covered, goes_with, had_room, walks_terms};
 use super::super::grouped::{
-    Made, Said, Summing, Tail, aggregate_name, all_suit, ask_says, ask_type, asked_of, counts,
-    covers_sums, covers_sums_row, keys_so, lemma_asked_gives, lemma_counts_is, lemma_counts_none,
-    lemma_gives_wider, lemma_groups_go_on, lemma_sums, made_type, makes_groups, said, same_table,
-    suits_made, sum_columns, sum_names, tells_groups, walks_calls,
+    Beside, Made, Said, Summing, Tail, aggregate_name, all_suit, ask_says, ask_type, asked_of,
+    counts, covers_sums, covers_sums_row, key_name, keys_so, lemma_asked_gives, lemma_counts_is,
+    lemma_counts_none, lemma_gives_wider, lemma_groups_go_on, lemma_sums, made_type, makes_groups,
+    said, same_table, suits_made, sum_columns, sum_names, tells_groups, tells_sums, walks_calls,
 };
-use super::super::meaning::tables::grouped::{aggregates_of, is_aggregate, keys_of, of_members};
+use super::super::meaning::tables::grouped::{
+    aggregate, aggregate_type, aggregates_of, boxed_aggregate, first_type, in_any_turn,
+    is_aggregate, is_bare, keyed_plainly, keys_of, of_members,
+};
+use super::super::meaning::tables::rows::in_order_of;
+use super::super::meaning::tables::shapes::shape_step;
 use super::super::meaning::tables::{on_row, unbound};
-use super::super::meaning::{Asked, Tabled, type_of, value};
+use super::super::meaning::{
+    Asked, Members, Tabled, call, call_type, constant, own_function, plain, type_of, value,
+};
 use super::super::picked::alone::picks_alone;
 use super::super::picked::beside::picks_beside;
 use super::super::picked::{pick_of, picks_rows};
@@ -27,6 +34,7 @@ use super::super::staged::{
     after_stage, at_work, carries, covers_stage, fits_row, reads_table, sees, stands, walks_stage,
 };
 use super::super::stands::stand_name;
+use super::super::tabular::asks::Which;
 use super::super::tree::{Does, Expr, Gives, Item, Says, Stage};
 use super::super::types::{Table, Type};
 use super::given::{exprs, lemma_rounds};
@@ -36,11 +44,12 @@ use super::staged::lemma_rounds_of_stage;
 use super::taken::*;
 use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
+use crate::told::applied::lemma_column_there;
 use crate::told::outcomes::just;
-use opentide_semantics::env::as_map;
+use opentide_semantics::env::{Fate, Stop, as_map, is_order};
 use opentide_semantics::json::Json;
 use opentide_semantics::meaning::World;
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, column};
 
 verus! {
 
@@ -75,6 +84,34 @@ pub(in crate::kql) proof fn lemma_around_alone(keys: Seq<Item>, aggs: Seq<Item>)
     let i = choose|i: int| 0 <= i < aggs.len() && item_sets(#[trigger] aggs[i]).len() > 0;
     assert(aggregate_name(aggs[i]) is None);
     assert(pick_of(aggs[i]) is None);
+}
+
+/// What it makes has the columns of its shape.
+pub(in crate::kql) proof fn lemma_same_around(q: Asked, was: Tabled, before: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        takes_around(keys_of(s), aggregates_of(s)),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, s), after_stage(q, before, s));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    hide(after_stage);
+    hide(shape_step);
+    let keys = keys_of(s);
+    assert(keyed_plainly(s)) by {
+        assert forall|j: int| 0 <= j < keys.len() implies !((
+        #[trigger] keys[j]).gives is Several) by {
+            assert(key_name(keys[j]) is Some);
+        }
+    }
+    super::super::picked::beside::lemma_same_summary(q, was, before, s);
 }
 
 // ------------------------------------------------------------------ the walk
@@ -453,6 +490,12 @@ proof fn check_takes(s: Stage, e: Expr, of: Expr)
     lemma_bare_count();
     assert(parts_of(e) == Some(seq![of]));
     assert(calls_in(of) == Some(seq![of]));
+    assert(parts_of(e)->0[0] == of);
+    assert(calls_to(e, 0) == Some(Seq::<Expr>::empty()));
+    assert(calls_to(e, 1) == both(calls_to(e, 0), calls_in(of)));
+    assert(Seq::<Expr>::empty() + seq![of] =~= seq![of]);
+    assert(!is_bare(e));
+    assert(calls_in(e) == calls_to(e, 1));
     assert(calls_in(e)->0 =~= seq![of]);
     assert(hides(of));
     assert(around_of(aggs[0]) == Some(("x"@, e)));
@@ -460,11 +503,109 @@ proof fn check_takes(s: Stage, e: Expr, of: Expr)
     assert(shown_names(keys, aggs) =~= seq!["x"@]);
 }
 
+/// `count()` of a group is the number of its rows, whatever turn they come in.
+proof fn lemma_count_of_group(q: Asked, e: Expr, n: nat)
+    requires
+        counts(e),
+        q.group matches Some(m) && m.of.len() == n,
+    ensures
+        value(q, e) == just(Value::Int(n as int)),
+        type_of(q, e) == Type::Long,
+{
+    lemma_bare_count();
+    let m = q.group->0;
+    let all = just(Value::Int(n as int));
+    assert(value(q, e) == plain(q, e));
+    assert(plain(q, e) == call(q, e));
+    lemma_count_in_turn(q, e);
+    if m.free {
+        let same = Seq::new(n, |i: int| i);
+        assert(is_order(same, n));
+        let turned = |order: Seq<int>|
+            Asked { group: Some(Members { of: in_order_of(m.of, order), free: false }), ..q };
+        assert forall|order: Seq<int>| #[trigger] is_order(order, n) implies aggregate(
+            turned(order),
+            e,
+        ) == all by {
+            lemma_count_in_turn(turned(order), e);
+        }
+        assert forall|f: Fate<Value>| #[trigger] in_any_turn(q, e)(f) == all(f) by {
+            if all(f) {
+                assert(aggregate(turned(same), e)(f));
+            }
+        }
+        assert(in_any_turn(q, e) =~= all);
+    }
+}
+
+proof fn lemma_count_in_turn(q: Asked, e: Expr)
+    requires
+        counts(e),
+        q.group is Some,
+    ensures
+        aggregate(q, e) == just(Value::Int(q.group->0.of.len() as int)),
+        type_of(q, e) == Type::Long,
+{
+    lemma_bare_count();
+    lemma_count_type(q, e);
+    reveal(boxed_aggregate);
+    letters!["count" "hll_merge" "binary_all_and" "binary_all_or" "binary_all_xor" "buildschema"
+        "make_bag" "make_bag_if" "make_dictionary" "make_list_with_nulls" "hll" "hll_if"
+        "percentilesw" "percentilesw_array" "tdigest" "tdigest_merge" "covariance" "covarianceif"
+        "covariancep" "covariancepif" "percentilew" "percentiles_array"];
+}
+
+/// `count()` is a `long`.
+proof fn lemma_count_type(q: Asked, e: Expr)
+    requires
+        counts(e),
+        q.group is Some,
+    ensures
+        type_of(q, e) == Type::Long,
+{
+    lemma_counts_is(e);
+    lemma_bare_count();
+    reveal(aggregate_type);
+    if let Says::Call(c) = e.says {
+        assert(own_function(c) is None);
+        assert(aggregate_type(c.name@, first_type(q, e)) == Type::Long);
+        assert(call_type(q, e) == Type::Long);
+    }
+}
+
 proof fn lemma_bare_count()
     ensures
         is_aggregate("count"@),
 {
-    letters!["count"];
+    reveal(is_aggregate);
+}
+
+/// The one hidden column and the one expression.
+proof fn check_shape(s: Stage, e: Expr, of: Expr, g: Rounding, parts: Seq<Seq<int>>)
+    requires
+        alone_as_x(s, e),
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+        is_rounding(keys_of(s), aggregates_of(s), g, parts),
+        hidden_to(aggregates_of(s), 1) == seq![of],
+    ensures
+        shown(g) == 0,
+        g.sums.keys.len() == 0,
+        g.sums.asks.len() == 1,
+        g.list.len() == 1,
+        g.sums.asks[0].said == said(of)->0,
+        g.sets =~= seq![("x"@, e)],
+{
+    let it = aggregates_of(s)[0];
+    assert(is_part(g, it, parts[0]));
+    assert(parts =~= seq![parts[0]]);
+    parts.lemma_flatten_one_element();
+    assert(g.from.len() == 1);
+    assert(shown(g) == 0);
+    let calls = hidden_to(aggregates_of(s), 1);
+    assert(asks_hidden(g, calls));
+    assert(calls[0] == of);
+    assert(g.list[0].0 == start_of(calls[0]));
 }
 
 proof fn check_sums(
@@ -491,16 +632,32 @@ proof fn check_sums(
         g.sets =~= seq![("x"@, e)],
 {
     lemma_counts_is(of);
-    let it = aggregates_of(s)[0];
-    assert(is_part(g, it, parts[0]));
-    assert(parts =~= seq![parts[0]]);
-    parts.lemma_flatten_one_element();
-    assert(g.from.len() == 1);
-    assert(shown(g) == 0);
-    assert(g.sums.asks[0].said == said(of)->0);
+    check_shape(s, e, of, g, parts);
     lemma_doubled_stand(g.list[0].1, g.list[0].0 as nat);
     assert(sum_names(g.sums) =~= hidden_names(g));
-    assert(covers_sums_row(on_row(q, t, row), on_row(q, t, Seq::empty()), g.sums));
+    check_one_count(q, t, row, g.sums);
+}
+
+/// One count of every row is covered, over any table.
+#[verifier::spinoff_prover]
+proof fn check_one_count(q: Asked, t: Tabled, row: Record, g: Summing)
+    requires
+        g.keys.len() == 0,
+        tells_sums(g),
+        g.asks.len() == 1,
+        g.asks[0].said == (Said {
+            which: Which::Rows,
+            value: None,
+            test: None,
+            most: Beside::Nothing,
+        }),
+        sum_names(g).len() == 1,
+        doubled(sum_names(g)[0]) == sum_names(g)[0],
+        fits_row(q, t, row),
+    ensures
+        covers_sums(q, t, g),
+{
+    assert(covers_sums_row(on_row(q, t, row), on_row(q, t, Seq::empty()), g));
 }
 
 /// Nothing in the name of a hidden column is doubled.
@@ -538,14 +695,35 @@ proof fn check_set(
     let v = as_map(row)[name];
     lemma_counts_is(of);
     lemma_bare_count();
+    lemma_count_of_group(here, of, members.len());
     assert(ask_says(q, t, members, g.sums.asks[0].said, v));
     lemma_asked_gives(q, t, of, members, v);
     lemma_bare_within(q, t, members, row, of, Ok(v));
-    assert(value(here, of) == just(Value::Int(members.len() as int)));
-    assert(type_of(here, of) == Type::Long);
-    assert(type_of(here, e) == Type::Long);
+    assert(v == Value::Int(members.len() as int));
+    lemma_column_there(row, name);
+    check_covered(here, of, e, v);
+}
+
+/// A count that its row holds as a column is covered, and so is the expression around it.
+proof fn check_covered(here: Asked, of: Expr, e: Expr, v: Value)
+    requires
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+        here.group is Some,
+        v is Int,
+        value(here, of) == just(v),
+        type_of(here, of) == Type::Long,
+        as_map(here.row).contains_key(stand_name(Type::Long, start_of(of) as nat)),
+        column(Value::Map(here.row), stand_name(Type::Long, start_of(of) as nat)) == v,
+    ensures
+        covered(here, e),
+        forall|stop: Stop| !(#[trigger] value(here, e)(Err(stop))),
+        type_of(here, e) == Type::Long,
+{
+    lemma_bare_count();
     assert(covered(here, of));
-    assert(covered(here, e));
+    assert(type_of(here, e) == Type::Long);
+    assert(constant(here, of) is None);
 }
 
 proof fn check_rounds(
@@ -588,7 +766,9 @@ proof fn check_rounds(
     let none = Seq::<Record>::empty();
     let one = seq![(name, Value::Int(0))];
     lemma_counts_none(q, t, ask.said);
-    assert(as_map(one)[name] == Value::Int(0) && as_map(one).dom() =~= set![name]);
+    assert(one.drop_last() =~= Seq::empty());
+    reveal_with_fuel(as_map, 2);
+    assert(as_map(one) =~= Map::empty().insert(name, Value::Int(0)));
     assert(holds_asks(q, t, g, none, one));
 }
 

@@ -2616,6 +2616,7 @@ pub(super) proof fn lemma_drawn_one(fates: Seq<Fate<Value>>)
 }
 
 /// The test of one text against another.
+#[verifier::spinoff_prover]
 proof fn lemma_text_value(
     q: Asked,
     u: Value,

@@ -6,7 +6,7 @@
 //!
 //! Verus: pending #5243
 use opentide_semantics::env::{Fate, Stop, as_map};
-use opentide_semantics::value::{Record, Text, Value, over};
+use opentide_semantics::value::{Record, Text, Value, in_order, over};
 use vstd::prelude::*;
 
 use super::super::Kql;
@@ -195,6 +195,7 @@ pub(in crate::kql) open spec fn holds_asks(
     members: Seq<Record>,
     row: Record,
 ) -> bool {
+    &&& in_order(row)
     &&& forall|k: int|
         0 <= k < g.sums.asks.len() ==> {
             let of = #[trigger] g.sums.asks[k];
