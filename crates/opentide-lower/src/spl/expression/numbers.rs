@@ -1,9 +1,14 @@
-//! What is not proved yet of the functions of numbers: `round` to fewer than no digits or to
-//! more than 18. The others are [`number_calls`](super::number_calls)'s.
+//! `round` to fewer than no digits or to more than 18. The other functions of numbers are
+//! [`number_calls`](super::number_calls)'s.
+//!
+//! The proof says nothing of what these give (`is_covered` leaves the calls out). What is
+//! proved is that each ends, and that the lowering stays as it was but for what is left out.
 
-use super::{Made, Val};
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, is_call, made_said};
+use super::called_said::lemma_argument_smaller;
+#[cfg(verus_keep_ghost)]
+use super::is_call;
+use super::{Made, Val};
 use crate::form::Term;
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
@@ -12,13 +17,12 @@ use vstd::prelude::*;
 
 #[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
     #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
+        decreases *of, 0int,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -31,22 +35,25 @@ impl Lowering<'_> {
         args: &[Expr],
         table: &Table,
     ) -> Option<Made> {
-        let made: Made = match (name, args) {
-            ("round", [of, digits]) => {
-                // Fewer than none, or more than a whole number of a module has zeros.
-                let digits = self.value(digits, table).integer()?;
-                let of = self.value(of, table);
-                let of = Term::call("round", vec![of.plain()])
-                    .with("digits", crate::form::int(digits))
-                    .with("half", "up");
-                Val {
-                    whole: digits <= 0,
-                    ..Val::made(of, Kind::Num)
-                }
-                .into()
-            }
-            _ => return None,
-        };
-        Some(made)
+        proof! { old(self).lemma_aside_self(); }
+        if name != "round" || args.len() != 2 {
+            return None;
+        }
+        proof! {
+            lemma_argument_smaller(*of, 0);
+            lemma_argument_smaller(*of, 1);
+        }
+        // Fewer than none, or more than a whole number of a module has zeros.
+        let digits = self.value(&args[1], table).integer()?;
+        proof_decl! { let ghost between = *self; }
+        let of = self.value(&args[0], table);
+        proof! { self.lemma_aside_trans(between, *old(self)); }
+        let of = Term::call("round", vec![of.plain()])
+            .with("digits", crate::form::int(digits))
+            .with("half", "up");
+        Some(Made::Value(Val {
+            whole: digits <= 0,
+            ..Val::made(of, Kind::Num)
+        }))
     }
 }

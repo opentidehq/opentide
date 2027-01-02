@@ -44,9 +44,9 @@ use super::columns::texts_of;
 use super::expression::cut_free;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    as_splunk, as_told, asks_of, cols_of, flow_in, flowing, flows, is_among, is_given, is_row,
-    is_run, lemma_declared, lemma_goes_on_itself, lemma_mapped_flow, lemma_wider_flow, made_flow,
-    may_run, names, order_known, rows_in,
+    as_splunk, as_told, asks_of, cols_of, flow_in, flowing, flows, goes_on, is_among, is_given,
+    is_row, is_run, lemma_declared, lemma_goes_on_itself, lemma_goes_on_same, lemma_mapped_flow,
+    lemma_wider_flow, made_flow, may_run, names, order_known, rows_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::held::{Whole, is_flat};
@@ -61,7 +61,7 @@ use super::meaning::stages::joined::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{at, finds, same_rows, shown};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::{Flow, Searched, command, on_row};
+use super::meaning::stages::{Flow, Searched, command, nothing, on_row};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{comparison, truth_of};
 #[cfg(verus_keep_ghost)]
@@ -76,6 +76,8 @@ use super::searched::{search_in_reach, told_search};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
 use super::table::{Table, own};
+#[cfg(verus_keep_ghost)]
+use super::whole::lemma_known_runs;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Op, Plan, Term};
@@ -142,10 +144,53 @@ pub(in crate::spl) open spec fn file_reached(
     may: spec_fn(Ground, Flow) -> bool,
 ) -> bool {
     forall|g: Ground| #[trigger]
-        as_splunk(g) ==> (exists|f: Flow| #[trigger] may(g, f)) && file_in_reach(
+        as_splunk(g) && (whole.runs)(g) ==> (exists|f: Flow| #[trigger] may(g, f)) && file_in_reach(
             asks_of(g, whole),
             asks,
         )
+}
+
+/// A file's rows in the runs that a proof is of.
+pub(in crate::spl) open spec fn file_runs(whole: Whole, name: Text, columns: Seq<Text>) -> spec_fn(
+    Ground,
+    Flow,
+) -> bool {
+    |g: Ground, f: Flow| file_flows(name, columns)(g, f) && (whole.runs)(g)
+}
+
+/// What the meaning allows of an `inputlookup` that begins a search.
+pub(in crate::spl) open spec fn file_made(whole: Whole, of: Stage) -> spec_fn(
+    Ground,
+    Flow,
+) -> bool {
+    given(whole, of, true, only_nothing())
+}
+
+/// The table before the first stage, and no other.
+pub(in crate::spl) open spec fn only_nothing() -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, b: Flow| b == nothing()
+}
+
+/// What the first stage promises where it is one: that of a run that has the file in reach.
+pub(in crate::spl) open spec fn filed_so(
+    was: Lowering,
+    me: Lowering,
+    to: Table,
+    of: Stage,
+    asks: Inputlookup,
+) -> bool {
+    told_file(of, asks) ==> {
+        &&& goes_on(me, was)
+        &&& cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> {
+            &&& cols_of(to) == file_cols()
+            &&& (forall|g: Ground| #[trigger]
+                (was.whole().runs)(g) ==> file_in_reach(asks_of(g, was.whole()), asks)) ==> flows(
+                me,
+                to,
+                file_made(was.whole(), of),
+            )
+        }
+    }
 }
 
 /// The same of the `where` as a whole, where there is one: no time, and terms that are said.
@@ -430,7 +475,7 @@ fn names_of(set: &[(String, Term)]) -> Vec<String> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => of.does == Does::Inputlookup(Some(*asks)) ==> stage_said(*old(me), table, *final(me), to, *of, true),
+            Ok(to) => of.does == Does::Inputlookup(Some(*asks)) ==> stage_said(*old(me), table, *final(me), to, *of, true) && filed_so(*old(me), *final(me), to, *of, *asks),
             Err(from) => from == table && *final(me) == *old(me) && !told_file(*of, *asks),
         },
 )]
@@ -1266,6 +1311,7 @@ proof fn lemma_of_file(
         asks.terms is None ==> me == was && to == base,
     ensures
         stage_said(was, from, me, to, of, true),
+        filed_so(was, me, to, of, asks),
 {
     let (whole, start) = (was.whole(), file_flows(asks.name@, texts_of(asks.columns@)));
     if asks.terms is None {
@@ -1282,49 +1328,105 @@ proof fn lemma_of_file(
                 reveal(flows);
             }
             assert(file_reached(whole, asks, may));
-            let more = given(whole, of, true, may);
-            let mid = if asks.terms is None {
-                start
-            } else {
-                given(whole, by, false, start)
-            };
-            if asks.terms is Some {
-                lemma_file_reached(whole, asks, by, may);
-            }
-            assert(flows(me, to, mid));
-            assert(cols_of(to) == file_cols() || asks.terms is Some);
-            assert forall|g: Ground, f: Flow| #[trigger]
-                mid(g, f) && f.cols == cols_of(to) && rows_in(g, me.whole(), f) implies more(
-                g,
-                f,
-            ) by {
-                let s = asks_of(g, whole);
-                let f0 = if asks.terms is None {
-                    f
-                } else {
-                    choose|b: Flow| #[trigger] start(g, b) && command(s, by, false, b, f)
-                };
-                assert(start(g, f0));
-                let before = choose|b: Flow| #[trigger] may(g, b);
-                let keep = |row: Record| file_keeps(s, asks, row);
-                if let Some(search) = asks.terms {
-                    let found = |row: Record| finds(s, f0.cols, search, false, row);
-                    super::cells::lemma_same_filter(f0.rows, found, keep);
-                } else {
-                    lemma_stays_all(f0.rows, keep);
-                }
-                assert(same_rows(f.cols, f.rows, f0.rows.filter(keep)));
-                assert forall|i: int| 0 <= i < f.rows.len() implies is_plain_row(
-                    #[trigger] f.rows[i],
-                ) by {
-                    assert(is_row(g, me.whole(), f.cols, f.rows[i]));
-                }
-                lemma_file_command(s, of, asks, before, f0.rows, keep, f);
-                assert(may(g, before) && command(s, of, true, before, f));
-            }
-            lemma_wider_flow(me, to, mid, more);
+            lemma_file_gives(was, me, base, to, of, asks, by, may);
         }
     }
+    if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
+        assert(cols_of(to) == file_cols());
+        if forall|g: Ground| #[trigger] (whole.runs)(g) ==> file_in_reach(asks_of(g, whole), asks) {
+            let may = |g: Ground, b: Flow| b == nothing();
+            assert(file_reached(whole, asks, may)) by {
+                assert forall|g: Ground| #[trigger] as_splunk(g) && (whole.runs)(g) implies (exists|
+                    f: Flow,
+                | #[trigger]
+                    may(g, f)) && file_in_reach(asks_of(g, whole), asks) by {
+                    assert(may(g, nothing()));
+                }
+            }
+            lemma_file_gives(was, me, base, to, of, asks, by, may);
+        }
+    }
+}
+
+/// The tables it may give after those that are allowed before it.
+#[verifier::spinoff_prover]
+proof fn lemma_file_gives(
+    was: Lowering,
+    me: Lowering,
+    base: Table,
+    to: Table,
+    of: Stage,
+    asks: Inputlookup,
+    by: Stage,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        of.does == Does::Inputlookup(Some(asks)),
+        told_file(of, asks),
+        cols_of(base) == file_cols(),
+        was.elements() == Map::<Text, Text>::empty(),
+        flows(was, base, file_flows(asks.name@, texts_of(asks.columns@))),
+        by.does == Does::Search(asks.terms),
+        asks.terms matches Some(search) ==> told_search(search) && stage_said(
+            was,
+            base,
+            me,
+            to,
+            by,
+            false,
+        ),
+        asks.terms is None ==> me == was && to == base,
+        goes_on(me, was),
+        cut_free(me, was),
+        file_reached(was.whole(), asks, may),
+    ensures
+        flows(me, to, given(was.whole(), of, true, may)),
+{
+    let (whole, start) = (was.whole(), file_flows(asks.name@, texts_of(asks.columns@)));
+    lemma_goes_on_same(me, was);
+    if asks.terms is Some {
+        lemma_where_said(asks.terms);
+    }
+    let more = given(whole, of, true, may);
+    let running = file_runs(whole, asks.name@, texts_of(asks.columns@));
+    let mid = if asks.terms is None {
+        start
+    } else {
+        given(whole, by, false, running)
+    };
+    if asks.terms is Some {
+        lemma_file_reached(whole, asks, by, may);
+        lemma_known_runs(was, base, start, running);
+    }
+    assert(flows(me, to, mid));
+    assert(cols_of(to) == file_cols() || asks.terms is Some);
+    assert forall|g: Ground, f: Flow| #[trigger]
+        mid(g, f) && f.cols == cols_of(to) && rows_in(g, me.whole(), f) && (me.whole().runs)(
+            g,
+        ) implies more(g, f) by {
+        let s = asks_of(g, whole);
+        let f0 = if asks.terms is None {
+            f
+        } else {
+            choose|b: Flow| #[trigger] running(g, b) && command(s, by, false, b, f)
+        };
+        assert(start(g, f0));
+        let before = choose|b: Flow| #[trigger] may(g, b);
+        let keep = |row: Record| file_keeps(s, asks, row);
+        if let Some(search) = asks.terms {
+            let found = |row: Record| finds(s, f0.cols, search, false, row);
+            super::cells::lemma_same_filter(f0.rows, found, keep);
+        } else {
+            lemma_stays_all(f0.rows, keep);
+        }
+        assert(same_rows(f.cols, f.rows, f0.rows.filter(keep)));
+        assert forall|i: int| 0 <= i < f.rows.len() implies is_plain_row(#[trigger] f.rows[i]) by {
+            assert(is_row(g, me.whole(), f.cols, f.rows[i]));
+        }
+        lemma_file_command(s, of, asks, before, f0.rows, keep, f);
+        assert(may(g, before) && command(s, of, true, before, f));
+    }
+    lemma_known_runs(me, to, mid, more);
 }
 
 /// Each row that the terms are asked of is in reach.
@@ -1340,10 +1442,10 @@ proof fn lemma_file_reached(
         by.does == Does::Search(asks.terms),
         asks.terms is Some,
     ensures
-        reached(whole, file_cols(), by, file_flows(asks.name@, texts_of(asks.columns@))),
+        reached(whole, file_cols(), by, file_runs(whole, asks.name@, texts_of(asks.columns@))),
 {
     let columns = texts_of(asks.columns@);
-    let start = file_flows(asks.name@, columns);
+    let start = file_runs(whole, asks.name@, columns);
     assert forall|g: Ground, f: Flow, i: int|
         #![trigger start(g, f), f.rows[i]]
         start(g, f) && f.cols == file_cols() && 0 <= i < f.rows.len() implies in_reach(

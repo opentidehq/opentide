@@ -15,7 +15,7 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::beside_alike::rows_alike;
-use super::beside_flow::lemma_part_rows;
+use super::beside_flow::{lemma_key_filter, lemma_key_of, lemma_part_rows};
 use super::columns::texts_of;
 use super::counted_flow::keys_read;
 use super::counted_lists::{lemma_swapped, swapped};
@@ -23,9 +23,10 @@ use super::counted_said::rows_at;
 use super::flows::{asks_of, flow_in, flowing, is_row, lemma_a_flow, may_run, ways};
 use super::held::Whole;
 use super::meaning::Layout;
-use super::meaning::stages::Flow;
+use super::meaning::stages::rows::row_key;
 use super::meaning::stages::rows::{option, option_flag, option_says, options_in};
 use super::meaning::stages::statistics::{last_rows, of_key, window_size};
+use super::meaning::stages::{Flow, Searched};
 use super::pins::{flow_alike, loosely, row_alike};
 use super::plain::Stage;
 use super::table::{Running, keys_of, runs_by};
@@ -34,6 +35,7 @@ use crate::told::arranged::{arranged, lemma_order_has, lemma_stands_order};
 use crate::told::besides::{framed_at, has_all, key_at};
 use crate::told::plans::Ground;
 use crate::told::rows::{is_sorted, stands};
+use crate::told::windowed::lemma_filter_once;
 
 verus! {
 
@@ -47,20 +49,34 @@ pub ghost enum Seen {
     UpTo(bool, nat),
 }
 
-/// These rows, for the row at a place.
-pub open spec fn seen_at(seen: Seen, rows: Seq<Record>, i: int) -> Seq<Record> {
+/// The rows up to the one at a place, and with `current` that one.
+pub open spec fn up_to_row(rows: Seq<Record>, i: int, current: bool) -> Seq<Record> {
+    rows.take(
+        if current {
+            i + 1
+        } else {
+            i
+        },
+    )
+}
+
+/// These rows, for the row at a place. A window is of the rows with its key: the node has one for
+/// each key, which is `global=f`, and without a key it is `global=t` too.
+pub open spec fn seen_at(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    seen: Seen,
+    rows: Seq<Record>,
+    i: int,
+) -> Seq<Record> {
     match seen {
         Seen::All => rows,
-        Seen::UpTo(current, n) => last_rows(
-            rows.take(
-                if current {
-                    i + 1
-                } else {
-                    i
-                },
-            ),
-            n,
-        ),
+        Seen::UpTo(current, n) => if n > 0 {
+            last_rows(of_key(s, cols, by, up_to_row(rows, i, current), rows[i]), n)
+        } else {
+            up_to_row(rows, i, current)
+        },
     }
 }
 
@@ -92,6 +108,11 @@ pub(in crate::spl) open spec fn seen_of(of: Stage) -> Seen {
             window_size(of)->0,
         )
     }
+}
+
+/// Whether a `streamstats` says `global=f`: its window is then of the rows with the key of each.
+pub(in crate::spl) open spec fn of_each_key(of: Stage) -> bool {
+    !(option(of, "global"@) is None || option_says(of, "global"@))
 }
 
 /// Whether only the last rows are read.
@@ -439,7 +460,7 @@ proof fn lemma_but_last(a: Seq<int>)
     }
 }
 
-/// The same of the last rows, where there are no keys: the part is the table, in its one order.
+/// The same of the last rows: the part is the rows with the key, in the one order of the table.
 #[verifier::spinoff_prover]
 proof fn lemma_short_rows(
     g: Ground,
@@ -477,7 +498,6 @@ proof fn lemma_short_rows(
         is_sorted(rows, found, ways, values),
         parted(rows, ways, values),
         is_short(seen),
-        by.len() == 0,
     ensures
         ({
             let mine = framed_at(g.env, frame_of(seen), rows, part, i);
@@ -485,7 +505,7 @@ proof fn lemma_short_rows(
                 asks_of(g, of),
                 cols,
                 by,
-                seen_at(seen, arranged(rows, found), o),
+                seen_at(asks_of(g, of), cols, by, seen, arranged(rows, found), o),
                 rows[found[o]].row,
             ).to_multiset()
             &&& forall|m: int| 0 <= m < mine.len() ==> 0 <= #[trigger] mine[m] < rows.len()
@@ -493,56 +513,180 @@ proof fn lemma_short_rows(
 {
     hide(is_row);
     hide(stands);
-    let keys = keys_read(asks_of(g, of), cols, by);
+    hide(has_all);
+    hide(key_at);
+    hide(row_key);
+    let (s, keys) = (asks_of(g, of), keys_read(asks_of(g, of), cols, by));
     let r = found[o];
     let mine = framed_at(g.env, frame_of(seen), rows, part, i);
-    assert forall|j: int| 0 <= j < rows.len() implies has_all(keys, rows, j) && #[trigger] key_at(
-        keys,
-        rows,
-        j,
-    ) == key_at(keys, rows, r) by {
-        assert(keys(rows[j].row) =~= keys(rows[r].row));
-    }
     assert(found.no_duplicates());
-    assert forall|j: int| #[trigger] part.contains(j) <==> found.contains(j) by {
+    let keep = |j: int| has_all(keys, rows, j) && key_at(keys, rows, j) == key_at(keys, rows, r);
+    let all = found.filter(keep);
+    lemma_filter_once(found, keep);
+    lemma_sorted_filter(rows, ways, values, found, keep);
+    assert forall|j: int| #[trigger] part.contains(j) <==> all.contains(j) by {
         if 0 <= j < rows.len() {
             lemma_order_has(found, rows.len(), j);
-            assert(key_at(keys, rows, j) == key_at(keys, rows, r));
         }
         if found.contains(j) {
             let b = choose|b: int| 0 <= b < found.len() && found[b] == j;
             assert(0 <= found[b] < rows.len());
         }
     }
-    lemma_one_order(rows, ways, values, part, found);
-    assert(i == o);
-    if let Seen::UpTo(current, n) = seen {
-        let last = if current {
-            o + 1
-        } else {
-            o
-        };
-        let first = if n >= last {
-            0
-        } else {
-            last - n
-        };
-        assert(mine =~= found.subrange(first, last));
-        assert(arranged(rows, mine) =~= seen_at(seen, arranged(rows, found), o));
-    }
+    assert forall|j: int| #[trigger] part.contains(j) implies 0 <= j < rows.len() by {}
+    lemma_one_order(rows, ways, values, part, all);
+    let (current, n) = match seen {
+        Seen::UpTo(current, n) => (current, n),
+        Seen::All => (false, 0),
+    };
+    assert(seen == Seen::UpTo(current, n) && n > 0);
+    assert(keep(r));
+    lemma_filter_taken(found, keep, o);
+    let last = if current {
+        i + 1
+    } else {
+        i
+    };
+    let taken = if current {
+        o + 1
+    } else {
+        o
+    };
+    let first = if n >= last {
+        0
+    } else {
+        last - n
+    };
+    assert(all[i] == found[o]);
+    assert(all.take(i + 1) == found.take(o + 1).filter(keep));
+    assert(found.take(taken).filter(keep) =~= part.take(last));
+    assert(mine =~= part.subrange(first, last));
     assert forall|k: int| 0 <= k < mine.len() implies 0 <= #[trigger] mine[k] < rows.len() by {
-        assert(part.contains(part[k]));
+        assert(part.contains(part[first + k]));
     }
-    assert forall|j: int| #[trigger]
-        mine.contains(j) <==> mine.contains(j) && has_all(keys, rows, j) && key_at(keys, rows, j)
-            == key_at(keys, rows, r) by {
-        if mine.contains(j) {
-            let k = choose|k: int| 0 <= k < mine.len() && mine[k] == j;
-            assert(0 <= mine[k] < rows.len());
-            assert(key_at(keys, rows, j) == key_at(keys, rows, r));
+    let table = arranged(rows, found);
+    let far = up_to_row(table, o, current);
+    assert(far =~= arranged(rows, found.take(taken)));
+    assert(table[o] == rows[r].row);
+    let some = found.take(taken);
+    assert forall|j: int| 0 <= j < some.len() implies 0 <= #[trigger] some[j] < rows.len() by {
+        assert(some[j] == found[j]);
+    }
+    assert(some.no_duplicates()) by {
+        assert forall|a: int, b: int|
+            0 <= a < some.len() && 0 <= b < some.len() && a != b implies some[a] != some[b] by {
+            assert(some[a] == found[a] && some[b] == found[b]);
         }
     }
-    lemma_part_rows(g, of, cols, by, rows, mine, r, mine);
+    assert forall|j: int| 0 <= j < some.len() implies keep(#[trigger] some[j]) == (row_key(
+        s,
+        cols,
+        by,
+        rows[some[j]].row,
+    ) == row_key(s, cols, by, rows[r].row)) by {
+        assert(0 <= some[j] < rows.len());
+        lemma_key_of(g, of, cols, by, rows, some[j], r);
+    }
+    lemma_key_filter(g, of, cols, by, rows, some, r, keep);
+    let mine_of = of_key(s, cols, by, far, table[o]);
+    assert(mine_of == arranged(rows, part.take(last)));
+    let read = seen_at(s, cols, by, seen, table, o);
+    assert(read == last_rows(mine_of, n));
+    assert(read =~= rows_at(rows, mine));
+    let same = |row: Record| row_key(s, cols, by, row) == row_key(s, cols, by, table[o]);
+    assert forall|k: int| 0 <= k < read.len() implies same(#[trigger] read[k]) by {
+        let j = part[first + k];
+        assert(part.contains(j));
+        assert(read[k] == rows[j].row);
+        lemma_key_of(g, of, cols, by, rows, j, r);
+    }
+    opentide_semantics::algebra::seqs::lemma_filter_all(read, same);
+    assert(of_key(s, cols, by, read, table[o]) == read);
+}
+
+/// The members of some that pass, of the rows in an order, are in it too.
+proof fn lemma_sorted_filter(
+    rows: Tuples,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    order: Seq<int>,
+    keep: spec_fn(int) -> bool,
+)
+    requires
+        is_sorted(rows, order, ways, values),
+    ensures
+        is_sorted(rows, order.filter(keep), ways, values),
+    decreases order.len(),
+{
+    hide(stands);
+    reveal(Seq::filter);
+    if order.len() > 0 {
+        let before = order.drop_last();
+        assert(is_sorted(rows, before, ways, values)) by {
+            assert forall|i: int, j: int| 0 <= i < j < before.len() implies !(stands(
+                ways,
+                as_keys(values(rows[#[trigger] before[i]].row)),
+                as_keys(values(rows[#[trigger] before[j]].row)),
+                ways.len(),
+            ) is After) by {
+                assert(before[i] == order[i] && before[j] == order[j]);
+            }
+        }
+        lemma_sorted_filter(rows, ways, values, before, keep);
+        if keep(order.last()) {
+            let (done, out) = (before.filter(keep), order.filter(keep));
+            assert(out == done.push(order.last()));
+            assert forall|i: int, j: int| 0 <= i < j < out.len() implies !(stands(
+                ways,
+                as_keys(values(rows[#[trigger] out[i]].row)),
+                as_keys(values(rows[#[trigger] out[j]].row)),
+                ways.len(),
+            ) is After) by {
+                if j == done.len() {
+                    before.lemma_filter_contains_rev(keep, done[i]);
+                    let a = choose|a: int| 0 <= a < before.len() && before[a] == done[i];
+                    assert(order[a] == out[i] && order[order.len() - 1] == out[j]);
+                } else {
+                    assert(out[i] == done[i] && out[j] == done[j]);
+                }
+            }
+        }
+    }
+}
+
+/// The members that pass of those up to a place are the first of all that pass.
+proof fn lemma_filter_taken(of: Seq<int>, keep: spec_fn(int) -> bool, o: int)
+    requires
+        of.no_duplicates(),
+        0 <= o < of.len(),
+        keep(of[o]),
+    ensures
+        forall|i: int|
+            0 <= i < of.filter(keep).len() && of.filter(keep)[i] == of[o] ==> {
+                &&& of.take(o + 1).filter(keep) == #[trigger] of.filter(keep).take(i + 1)
+                &&& of.take(o).filter(keep) == of.filter(keep).take(i)
+            },
+{
+    let (head, tail, all) = (of.take(o + 1), of.skip(o + 1), of.filter(keep));
+    assert(of =~= head + tail);
+    Seq::filter_distributes_over_add(head, tail, keep);
+    let done = of.take(o).filter(keep);
+    assert(head =~= of.take(o).push(of[o]));
+    assert(head.filter(keep) == done.push(of[o])) by {
+        reveal(Seq::filter);
+        assert(head.drop_last() =~= of.take(o));
+    }
+    lemma_filter_once(of, keep);
+    assert forall|i: int| 0 <= i < all.len() && all[i] == of[o] implies {
+        &&& head.filter(keep) == #[trigger] all.take(i + 1)
+        &&& done == all.take(i)
+    } by {
+        let c = done.len() as int;
+        assert(all[c] == of[o]);
+        assert(c == i);
+        assert(all.take(i + 1) =~= head.filter(keep));
+        assert(all.take(i) =~= done);
+    }
 }
 
 /// The rows of a frame are, in some order, those that Splunk takes for the row at place `o` of the
@@ -583,7 +727,6 @@ pub(in crate::spl) proof fn lemma_frame_rows(
             ),
         seen is UpTo ==> is_sorted(rows, part, ways, values) && is_sorted(rows, found, ways, values)
             && parted(rows, ways, values),
-        is_short(seen) ==> by.len() == 0,
     ensures
         ({
             let mine = framed_at(g.env, frame_of(seen), rows, part, i);
@@ -591,7 +734,7 @@ pub(in crate::spl) proof fn lemma_frame_rows(
                 asks_of(g, of),
                 cols,
                 by,
-                seen_at(seen, arranged(rows, found), o),
+                seen_at(asks_of(g, of), cols, by, seen, arranged(rows, found), o),
                 rows[found[o]].row,
             ).to_multiset()
             &&& forall|m: int| 0 <= m < mine.len() ==> 0 <= #[trigger] mine[m] < rows.len()
@@ -628,7 +771,14 @@ pub(in crate::spl) proof fn lemma_frame_rows(
         },
     };
     assert(mine =~= part.subrange(0, m));
-    assert(arranged(rows, some) =~= seen_at(seen, arranged(rows, found), o));
+    assert(arranged(rows, some) =~= seen_at(
+        asks_of(g, of),
+        cols,
+        by,
+        seen,
+        arranged(rows, found),
+        o,
+    ));
     assert forall|k: int| 0 <= k < mine.len() implies 0 <= #[trigger] mine[k] < rows.len() by {
         assert(mine[k] == part[k]);
         assert(part.contains(part[k]));

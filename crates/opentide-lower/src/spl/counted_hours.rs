@@ -21,9 +21,9 @@ use super::counted_clock::{
     spelled, spelled_all, spells, table_spelled,
 };
 use super::counted_flow::{
-    all_few, asks_read, groups_of, is_groups, keys_read, lemma_a_turn, lemma_by_known,
-    lemma_field_held, lemma_groups_flowing, lemma_key_gives, lemma_keyed_node, lemma_lists,
-    lemma_texts_read, reads_field, reads_texts, run_keys, runs_by, texts_read,
+    all_few, asks_read, core, core_at, groups_of, is_groups, keys_read, lemma_a_turn,
+    lemma_by_known, lemma_field_held, lemma_groups_flowing, lemma_key_gives, lemma_keyed_node,
+    lemma_lists, lemma_texts_read, mains, reads_field, reads_texts, run_keys, runs_by, texts_read,
 };
 use super::counted_rows::{lemma_arranged_bag, lemma_filtered_in};
 use super::counted_said::{
@@ -1112,7 +1112,7 @@ proof fn lemma_hours_node(
             rows,
             ways_run(keys@),
             |row: Record| order(ground(w), row),
-            opentide_semantics::env::picked(w.env, group_turn(at), rows.len()),
+            opentide_semantics::env::picked(w.env, group_turn(core_at(p, at)), rows.len()),
             found,
         ) && super::counted_lists::lists_so(
             asks_of(ground(w), me.whole()),
@@ -1131,9 +1131,10 @@ proof fn lemma_hours_node(
         forall|k: int| 0 <= k < by.len() ==> reads_key(me, from, #[trigger] by[k], keys[k]),
         asks_read(me, from, asks, terms),
         is_groups(from, by, asks, keys, terms, p),
-        gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
-            rows,
-        ),
+        gives_table(w, *core(p)->Group_input, core_at(p, at).part(0)) == Ok::<
+            Tuples,
+            opentide_semantics::env::Stop,
+        >(rows),
         forall|i: int|
             0 <= i < rows.len() ==> is_row(
                 ground(w),
@@ -1147,8 +1148,8 @@ proof fn lemma_hours_node(
             let all = super::counted_rows::rows_in_turn(rows);
             gives_table(w, p, at) matches Ok(out) && is_group_table(
                 rows,
-                p->Group_names,
-                p->Group_aggs,
+                core(p)->Group_names,
+                mains(p, asks),
                 clocks_read(s, cols_of(from), by),
                 turned_told(s, cols_of(from), asks, found),
                 by.len() == 0,
@@ -1195,7 +1196,8 @@ proof fn lemma_hours_node(
         let a = choose|a: int| 0 <= a < all.len() && all[a] == row;
         lemma_clocks_read(g, of, cols, by, all, a);
     }
-    assert forall|k: Seq<Value>| #[trigger] fine(k) implies k.len() == by.len() by {
+    assert forall|k: Seq<Value>| #[trigger] fine(k) implies k.len() == by.len() && (forall|i: int|
+        0 <= i < k.len() ==> is_flat(one(#[trigger] k[i]))) by {
         reveal(is_clocked);
     }
     assert forall|i: int| 0 <= i < rows.len() implies good(#[trigger] rows[i].row) by {
@@ -1298,11 +1300,12 @@ pub(in crate::spl) proof fn lemma_hours_flow(
             let g = ground(w);
             let s = asks_of(g, of);
             assert(is_groups(from, by, asks, keys, terms, p));
-            let input = *p->Group_input;
-            lemma_table_of(w, from.plan.formal(), input, at.part(0), all, told);
-            let rows = gives_table(w, input, at.part(0))->Ok_0;
+            let input = *core(p)->Group_input;
+            let there = core_at(p, at);
+            lemma_table_of(w, from.plan.formal(), input, there.part(0), all, told);
+            let rows = gives_table(w, input, there.part(0))->Ok_0;
             assert(flowing(g, of, cols, from.order, values, may, rows));
-            let found = lemma_a_turn(w, group_turn(at), of, cols, from.order, values, may, rows);
+            let found = lemma_a_turn(w, group_turn(there), of, cols, from.order, values, may, rows);
             lemma_arranged_bag(rows, found);
             lemma_reached_bag(s, cols, asks, flow_in(cols, rows, found).rows, rows);
             lemma_lists(g, of, cols, from.order, by, asks, values, may, rows, found);
@@ -1311,18 +1314,19 @@ pub(in crate::spl) proof fn lemma_hours_flow(
             lemma_steady(s, cols, by, held);
             lemma_hours_node(me, from, by, asks, keys, terms, w, p, at, rows, values, found);
             let out = gives_table(w, p, at)->Ok_0;
-            assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] p->Group_aggs[j]).name
+            assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] mains(p, asks)[j]).name
                 == column_of(asks[j].name) by {
+                assert(mains(p, asks)[j] == core(p)->Group_aggs[j]);
                 assert(super::counted_flow::is_ask(
                     cols,
                     asks[j],
                     column_of(asks[j].name),
                     terms[j],
-                    p->Group_aggs[j],
+                    core(p)->Group_aggs[j],
                 ));
                 reveal(super::counted_flow::is_ask);
             }
-            lemma_said_flat(s, cols, by, asks, p->Group_aggs, found);
+            lemma_said_flat(s, cols, by, asks, mains(p, asks), found);
             let (time, seen) = (timed(cols, by), of_rows(s, cols, by, held));
             let (mine, theirs) = (clocks_read(s, cols, by), keys_read(s, cols, by));
             assert(table_spelled(by.len(), time, seen, rows, mine, theirs)) by {
@@ -1342,7 +1346,7 @@ pub(in crate::spl) proof fn lemma_hours_flow(
                 time,
                 seen,
                 rows,
-                p->Group_aggs,
+                mains(p, asks),
                 mine,
                 theirs,
                 turned_told(s, cols, asks, found),
@@ -1355,7 +1359,7 @@ pub(in crate::spl) proof fn lemma_hours_flow(
                 cols,
                 by,
                 asks,
-                p->Group_aggs,
+                mains(p, asks),
                 text_layout(cols, by, after),
                 from.order,
                 values,

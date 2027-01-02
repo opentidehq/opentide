@@ -11,6 +11,7 @@ use opentide_semantics::json::as_text;
 use opentide_semantics::keys::Group;
 use opentide_semantics::meaning::{World, table as gives_table};
 use opentide_semantics::module as means;
+use opentide_semantics::number::{Operation, arithmetic};
 use opentide_semantics::value::{Key, Record, Text, Value, column as column_at, listed, one};
 use opentide_semantics::words::{Dir, ListKey, MissingKey, OnEmpty, Place};
 use vstd::prelude::*;
@@ -23,6 +24,9 @@ use super::counted_amounts::{lemma_numbers, numbers_of_kind, small_numbers};
 use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_lists::{
     as_listing, is_listed, lemma_list_told, lemma_ties_alike, lists_settled, lists_so,
+};
+use super::counted_range::{
+    doubles, end_given, is_ranged, lemma_end, lemma_ranges, lemma_read_doubles, low_name, ranges,
 };
 use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_ways_texts, rows_in_turn, textual,
@@ -137,6 +141,23 @@ pub(in crate::spl) open spec fn reads_numbers(
             t,
             at,
             amounts_of(known.kind, meaning::field(on, name)),
+        )
+}
+
+/// Whether it reads the numbers of the field, each as a double.
+pub(in crate::spl) open spec fn reads_doubles(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    let known = known_of(cols_of(from), name);
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known, meaning::field(on, name)) ==> worth(
+            w,
+            t,
+            at,
+            doubles(known.kind, meaning::field(on, name)),
         )
 }
 
@@ -415,6 +436,8 @@ pub(in crate::spl) open spec fn is_ask(
                 && a.order is None,
             Function::Earliest | Function::Latest => as_ended(cols, ask.function, a),
             Function::Percentile(_) => as_share(ask.function, a),
+            // The greatest: the least stands in a column beside it until the `map`.
+            Function::Range => a.agg is Max && a.order is None && a.empty == Some(Value::Missing),
             _ => a.agg is Distincts && (forall|w: World| #[trigger] by_value(w, a)) && a.max is None
                 && a.empty == Some(Value::Missing),
         }
@@ -446,12 +469,66 @@ pub(in crate::spl) open spec fn asks_read(
             reads_last(me, from, name, t)
         } else if asks[j].function is List {
             reads_plain(me, from, name, t)
+        } else if asks[j].function is Range {
+            reads_doubles(me, from, name, t)
         } else {
             reads_texts(me, from, name, t)
         })
 }
 
+/// The `group` of a plan: what the `map` after it is of, where one of the aggregates needs one.
+pub(in crate::spl) open spec fn core(p: means::Plan) -> means::Plan {
+    match p {
+        means::Plan::Map { input, .. } => *input,
+        _ => p,
+    }
+}
+
+/// Where the `group` of a plan stands.
+pub(in crate::spl) open spec fn core_at(p: means::Plan, at: Scope) -> Scope {
+    if p is Map {
+        at.part(0)
+    } else {
+        at
+    }
+}
+
+/// The aggregates of a plan that are asked, each in its own column.
+pub(in crate::spl) open spec fn mains(p: means::Plan, asks: Seq<Asked>) -> Seq<means::Aggregate> {
+    core(p)->Group_aggs.take(asks.len() as int)
+}
+
+/// Whether an aggregate has the least number of what a `range` reads.
+pub(in crate::spl) open spec fn is_low(ask: Asked, t: Source, a: means::Aggregate) -> bool {
+    &&& a.name == low_name(ask.name)
+    &&& a.estimate is None && a.condition is None && a.each
+    &&& a.of matches Some(x) && t matches Source::Of(t) && says_term(t.formal(), x)
+    &&& a.agg is Min && a.order is None && a.empty == Some(Value::Missing)
+}
+
+/// Whether a term takes the least number of a `range` from the greatest.
+pub(in crate::spl) open spec fn takes_low(x: means::Term, name: Text) -> bool {
+    forall|w: World, here: Scope|
+        #![trigger gives(w, x, here, lowered(here.row, name))]
+        gives(w, x, here, lowered(here.row, name))
+}
+
+/// What the greatest number of a row less the least is.
+pub(in crate::spl) open spec fn lowered(row: Record, name: Text) -> Value {
+    arithmetic(
+        Operation::Subtract,
+        one(column_at(Value::Map(row), column_of(name))),
+        one(column_at(Value::Map(row), low_name(name))),
+    )
+}
+
+/// The columns that the `map` takes away.
+pub(in crate::spl) open spec fn low_names(asks: Seq<Asked>) -> Seq<Text> {
+    ranges(asks).map_values(|j: int| low_name(asks[j].name))
+}
+
 /// Whether a plan is the node: the keys that `keys` read, and the aggregates that read `terms`.
+/// Where a `range` is asked, it is a `map` of that, which takes the least from the greatest.
 pub(in crate::spl) open spec fn is_groups(
     from: Table,
     by: Seq<Text>,
@@ -460,7 +537,15 @@ pub(in crate::spl) open spec fn is_groups(
     terms: Seq<Source>,
     p: means::Plan,
 ) -> bool {
-    p matches means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } && {
+    &&& core(p) matches means::Plan::Group {
+        input,
+        names,
+        keys: held,
+        aggs,
+        max_groups,
+        past,
+        on_empty,
+    } && {
         &&& says_plan(from.plan.formal(), *input)
         &&& names == columns_of(by)
         &&& held.terms.len() == by.len()
@@ -471,7 +556,7 @@ pub(in crate::spl) open spec fn is_groups(
             0 <= k < by.len() ==> !known_of(cols_of(from), #[trigger] by[k]).list
         &&& max_groups is None
         &&& by.len() == 0 ==> on_empty == Some(means::Choice::Set(OnEmpty::Row))
-        &&& aggs.len() == asks.len()
+        &&& aggs.len() == asks.len() + ranges(asks).len()
         &&& forall|j: int|
             0 <= j < asks.len() ==> is_ask(
                 cols_of(from),
@@ -482,6 +567,30 @@ pub(in crate::spl) open spec fn is_groups(
             )
         &&& forall|j: int|
             0 <= j < asks.len() && is_ordered(asks[j]) ==> runs_so(from.order, #[trigger] aggs[j])
+        &&& forall|m: int|
+            0 <= m < ranges(asks).len() ==> is_low(
+                asks[#[trigger] ranges(asks)[m]],
+                terms[ranges(asks)[m]],
+                aggs[asks.len() + m],
+            )
+    }
+    &&& is_lowered(asks, p)
+}
+
+/// Whether a plan is a `map` that takes the least from the greatest where a `range` is asked, and
+/// none where none is.
+pub(in crate::spl) open spec fn is_lowered(asks: Seq<Asked>, p: means::Plan) -> bool {
+    if ranges(asks).len() == 0 {
+        !(p is Map)
+    } else {
+        p matches means::Plan::Map { set, keep, drop, .. } && {
+            &&& keep is None && drop.names == low_names(asks) && drop.like.len() == 0
+            &&& set.len() == ranges(asks).len()
+            &&& forall|m: int|
+                0 <= m < set.len() ==> (#[trigger] set[m]).0 == column_of(
+                    asks[ranges(asks)[m]].name,
+                ) && takes_low(set[m].1, asks[ranges(asks)[m]].name)
+        }
     }
 }
 
@@ -842,7 +951,9 @@ proof fn lemma_as_many(of: Column, v: Value, each: bool)
         lemma_all_kept(items, there);
         super::cells::lemma_same_filter(items, there, |v: Value| !(v is Missing));
         assert(items =~= listed(v)) by {
-            assert forall|i: int| 0 <= i < items.len() implies items[i] == listed(v)[i] by {
+            assert forall|i: int| 0 <= i < items.len() implies #[trigger] items[i] == listed(
+                v,
+            )[i] by {
                 assert(!(listed(v)[i] is List));
             }
         }
@@ -1532,10 +1643,314 @@ proof fn lemma_share_so(
     lemma_share_told(s, cols, asks, j, table, members, found, v);
 }
 
-/// What the node gives in one run. `found` has the rows in the order of the table, and those that
+/// Whether what is said of the aggregates of the `group` is so: of a `range` its greatest number, and
+/// of the aggregates after those that are asked the least.
+pub(in crate::spl) open spec fn kept_told(
+    s: Searched,
+    cols: Layout,
+    asks: Seq<Asked>,
+    found: Seq<int>,
+) -> crate::told::repeated::Told {
+    |k: int, table: Tuples, members: Seq<int>, v: Value|
+        {
+            let m = k - asks.len();
+            let low = 0 <= m < ranges(asks).len();
+            if low || 0 <= k < asks.len() && asks[k].function is Range {
+                let j = if low {
+                    ranges(asks)[m]
+                } else {
+                    k
+                };
+                end_given(
+                    numbers_in(held_in(s, cols, rows_at(table, members), asks[j].of), false),
+                    !low,
+                    v,
+                )
+            } else {
+                turned_told(s, cols, asks, found)(k, table, members, v)
+            }
+        }
+}
+
+/// What a `range` reads of a row, and its greatest and least numbers.
+#[verifier::spinoff_prover]
+proof fn lemma_range_so(
+    me: Lowering,
+    from: Table,
+    w: World,
+    at: Scope,
+    asks: Seq<Asked>,
+    terms: Seq<Source>,
+    j: int,
+    greatest: bool,
+    a: means::Aggregate,
+    table: Tuples,
+    members: Seq<int>,
+    turn: opentide_semantics::env::Site,
+    here: Scope,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        0 <= j < asks.len(),
+        asks[j].function is Range,
+        is_said(cols_of(from), asks[j]),
+        asks_read(me, from, asks, terms),
+        if greatest {
+            is_ask(cols_of(from), asks[j], column_of(asks[j].name), terms[j], a)
+        } else {
+            is_low(asks[j], terms[j], a)
+        },
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row),
+        within(here, at),
+        crate::told::repeated::all_in(table, members, good),
+    ensures
+        opentide_semantics::aggregate::aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, a),
+            table,
+            members,
+            turn,
+            here,
+        ) matches Ok(v) && end_given(
+            numbers_in(
+                held_in(
+                    asks_of(ground(w), me.whole()),
+                    cols_of(from),
+                    rows_at(table, members),
+                    asks[j].of,
+                ),
+                false,
+            ),
+            greatest,
+            v,
+        ),
+{
+    hide(is_row);
+    hide(numbers_in);
+    hide(held_in);
+    hide(is_held);
+    hide(doubles);
+    hide(end_given);
+    hide(opentide_semantics::aggregate::aggregate);
+    hide(crate::told::repeated::is_of);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    let ask = asks[j];
+    assert(is_ranged(cols, ask));
+    let name = ask.of->Field_0;
+    let t = terms[j]->Of_0;
+    let x = a.of->0;
+    let known = known_of(cols, name);
+    let value = |row: Record| doubles(known.kind, read_of(s, cols, row, ask.of));
+    assert(reads_doubles(me, from, name, t));
+    assert forall|row: Record| #[trigger] good(row) implies is_held(
+        known,
+        read_of(s, cols, row, ask.of),
+    ) && value(row) == doubles(known.kind, read_of(s, cols, row, ask.of)) by {
+        lemma_field_held(g, of, cols, row, name);
+    }
+    assert forall|there: Scope|
+        #![trigger within(there, here)]
+        within(there, here) && good(there.row) implies gives(w, x, there, value(there.row)) by {
+        let on = on_row(s, cols, there.row);
+        lemma_asked(me, from, w, there);
+        assert(me.fits(from, on, w, there));
+        lemma_field_held(g, of, cols, there.row, name);
+        assert(worth(w, t, there, doubles(known.kind, meaning::field(on, name))));
+    }
+    crate::told::repeated::lemma_aggregate_of(
+        w,
+        a,
+        table,
+        members,
+        turn,
+        here,
+        Some(value),
+        None,
+        good,
+    );
+    lemma_read_doubles(s, cols, ask.of, known, table, members, good, value);
+    let v = opentide_semantics::aggregate::aggregate(
+        w.env,
+        opentide_semantics::meaning::agg(w, a),
+        table,
+        members,
+        turn,
+        here,
+    )->Ok_0;
+    let held = numbers_in(held_in(s, cols, rows_at(table, members), ask.of), false);
+    super::counted_sums::lemma_numbers_in(held_in(s, cols, rows_at(table, members), ask.of));
+    lemma_end(
+        w.env,
+        a,
+        crate::told::repeated::read_of(table, members, a.each, value),
+        held,
+        greatest,
+        v,
+    );
+}
+
+/// What one aggregate of the `group` says that is in its column as it is.
+#[verifier::spinoff_prover]
+proof fn lemma_one_told(
+    me: Lowering,
+    from: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    terms: Seq<Source>,
+    w: World,
+    at: Scope,
+    k: int,
+    a: means::Aggregate,
+    rows: Tuples,
+    members: Seq<int>,
+    turn: opentide_semantics::env::Site,
+    here: Scope,
+    order: spec_fn(Ground, Record) -> Seq<Value>,
+    found: Seq<int>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        turns_known(from.order, asks),
+        order_known(names(me), from.order, order),
+        from.order matches Running::By(keys) ==> in_turn(
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            opentide_semantics::env::picked(w.env, turn, rows.len()),
+            found,
+        ) && lists_so(
+            asks_of(ground(w), me.whole()),
+            cols_of(from),
+            asks,
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            found,
+        ),
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        keyed_groups(cols_of(from), by, asks),
+        asks_read(me, from, asks, terms),
+        0 <= k < asks.len(),
+        !(asks[k].function is Range),
+        is_ask(cols_of(from), asks[k], column_of(asks[k].name), terms[k], a),
+        is_ordered(asks[k]) ==> runs_so(from.order, a),
+        within(here, at),
+        crate::told::repeated::all_in(rows, members, good),
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row) && row_reached(
+                asks_of(ground(w), me.whole()),
+                cols_of(from),
+                asks,
+                row,
+            ),
+    ensures
+        opentide_semantics::aggregate::aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, a),
+            rows,
+            members,
+            turn,
+            here,
+        ) matches Ok(v) && turned_told(asks_of(ground(w), me.whole()), cols_of(from), asks, found)(
+            k,
+            rows,
+            members,
+            v,
+        ),
+{
+    hide(is_row);
+    hide(asks_so);
+    hide(asks_read);
+    hide(is_ask);
+    hide(is_told);
+    hide(row_reached);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    assert(asks[k] == asks[k]);
+    assert(is_said(cols, asks[k]));
+    let value = |row: Record| ask_read(cols, asks[k], read_of(s, cols, row, asks[k].of));
+    assert(is_ask(cols, asks[k], column_of(asks[k].name), terms[k], a));
+    if by_turn(asks[k].function) {
+        assert(is_turned(asks[k])) by {
+            reveal(is_told);
+        }
+        lemma_turn_so(
+            me,
+            from,
+            w,
+            at,
+            asks,
+            terms,
+            k,
+            column_of(asks[k].name),
+            a,
+            rows,
+            members,
+            turn,
+            here,
+            order,
+            found,
+            good,
+        );
+    } else if asks[k].function is List {
+        assert(is_listed(cols, asks[k])) by {
+            reveal(is_told);
+        }
+        lemma_list_so(
+            me,
+            from,
+            w,
+            at,
+            asks,
+            terms,
+            k,
+            column_of(asks[k].name),
+            a,
+            rows,
+            members,
+            turn,
+            here,
+            order,
+            found,
+            good,
+        );
+    } else if asks[k].function is Percentile {
+        assert(is_shared(cols, asks[k])) by {
+            reveal(is_told);
+        }
+        lemma_share_so(
+            me,
+            from,
+            w,
+            at,
+            asks,
+            terms,
+            k,
+            column_of(asks[k].name),
+            a,
+            rows,
+            members,
+            turn,
+            here,
+            good,
+            found,
+        );
+    } else {
+        assert(is_told(cols, asks[k]));
+        lemma_ask_so(me, from, w, at, asks, terms, k, column_of(asks[k].name), a, good, value);
+        lemma_ask_told(w, s, cols, asks, k, a, at, good, value, rows, members, turn, here);
+    }
+}
+
+/// What the `group` gives in one run. `found` has the rows in the order of the table, and those that
 /// tie as the node picks them, where an aggregate goes by it.
 #[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_keyed_node(
+proof fn lemma_keyed_core(
     me: Lowering,
     from: Table,
     by: Seq<Text>,
@@ -1543,6 +1958,7 @@ pub(in crate::spl) proof fn lemma_keyed_node(
     keys: Seq<Term>,
     terms: Seq<Source>,
     w: World,
+    whole: means::Plan,
     p: means::Plan,
     at: Scope,
     rows: Tuples,
@@ -1587,7 +2003,8 @@ pub(in crate::spl) proof fn lemma_keyed_node(
             good(row) && 0 <= k < ways(values(row)).len() ==> fine(ways(values(row))[k]),
         forall|k: Seq<Value>| #[trigger] fine(k) ==> k.len() == by.len(),
         asks_read(me, from, asks, terms),
-        is_groups(from, by, asks, keys, terms, p),
+        is_groups(from, by, asks, keys, terms, whole),
+        p == core(whole),
         gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
             rows,
         ),
@@ -1607,7 +2024,7 @@ pub(in crate::spl) proof fn lemma_keyed_node(
                 p->Group_names,
                 p->Group_aggs,
                 values,
-                turned_told(s, cols_of(from), asks, found),
+                kept_told(s, cols_of(from), asks, found),
                 by.len() == 0,
                 fine,
                 out,
@@ -1615,14 +2032,18 @@ pub(in crate::spl) proof fn lemma_keyed_node(
         }),
 {
     hide(is_row);
-    hide(asks_so);
     hide(asks_read);
     hide(is_ask);
     hide(is_told);
+    hide(turned_told);
+    hide(end_given);
+    hide(is_low);
+    hide(is_lowered);
     hide(row_reached);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
-    let told = turned_told(s, cols, asks, found);
+    let told = kept_told(s, cols, asks, found);
+    lemma_ranges(asks);
     let turn = group_turn(at);
     if let means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } = p {
         assert forall|row: Record| #[trigger] good(row) implies taken(w.env, held.list) is Every
@@ -1652,24 +2073,16 @@ pub(in crate::spl) proof fn lemma_keyed_node(
                 turn,
                 here,
             ) matches Ok(v) && told(k, rows, members, v)) by {
-                assert(aggs[k] == aggs[k] && asks[k] == asks[k]);
-                assert(is_said(cols, asks[k]));
-                let value = |row: Record|
-                    ask_read(cols, asks[k], read_of(s, cols, row, asks[k].of));
-                assert(is_ask(cols, asks[k], column_of(asks[k].name), terms[k], aggs[k]));
-                if by_turn(asks[k].function) {
-                    assert(is_turned(asks[k])) by {
-                        reveal(is_told);
-                    }
-                    lemma_turn_so(
+                if k < asks.len() && !(asks[k].function is Range) {
+                    lemma_one_told(
                         me,
                         from,
-                        w,
-                        at,
+                        by,
                         asks,
                         terms,
+                        w,
+                        at,
                         k,
-                        column_of(asks[k].name),
                         aggs[k],
                         rows,
                         members,
@@ -1678,84 +2091,198 @@ pub(in crate::spl) proof fn lemma_keyed_node(
                         order,
                         found,
                         good,
-                    );
-                } else if asks[k].function is List {
-                    assert(is_listed(cols, asks[k])) by {
-                        reveal(is_told);
-                    }
-                    lemma_list_so(
-                        me,
-                        from,
-                        w,
-                        at,
-                        asks,
-                        terms,
-                        k,
-                        column_of(asks[k].name),
-                        aggs[k],
-                        rows,
-                        members,
-                        turn,
-                        here,
-                        order,
-                        found,
-                        good,
-                    );
-                } else if asks[k].function is Percentile {
-                    assert(is_shared(cols, asks[k])) by {
-                        reveal(is_told);
-                    }
-                    lemma_share_so(
-                        me,
-                        from,
-                        w,
-                        at,
-                        asks,
-                        terms,
-                        k,
-                        column_of(asks[k].name),
-                        aggs[k],
-                        rows,
-                        members,
-                        turn,
-                        here,
-                        good,
-                        found,
                     );
                 } else {
-                    assert(is_told(cols, asks[k]));
-                    lemma_ask_so(
+                    let j = if k < asks.len() {
+                        k
+                    } else {
+                        ranges(asks)[k - asks.len()]
+                    };
+                    assert(k >= asks.len() ==> is_low(asks[j], terms[j], aggs[k]));
+                    assert(k < asks.len() ==> is_ask(
+                        cols,
+                        asks[j],
+                        column_of(asks[j].name),
+                        terms[j],
+                        aggs[k],
+                    ));
+                    lemma_range_so(
                         me,
                         from,
                         w,
                         at,
                         asks,
                         terms,
-                        k,
-                        column_of(asks[k].name),
+                        j,
+                        k < asks.len(),
                         aggs[k],
-                        good,
-                        value,
-                    );
-                    lemma_ask_told(
-                        w,
-                        s,
-                        cols,
-                        asks,
-                        k,
-                        aggs[k],
-                        at,
-                        good,
-                        value,
                         rows,
                         members,
                         turn,
                         here,
+                        good,
                     );
                 }
             }
         }
         lemma_repeated_group(w, p, at, values, told, good, fine, rows);
+    }
+}
+
+/// What the node gives in one run. `found` has the rows in the order of the table, and those that
+/// tie as the node picks them, where an aggregate goes by it.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_keyed_node(
+    me: Lowering,
+    from: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Source>,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Tuples,
+    order: spec_fn(Ground, Record) -> Seq<Value>,
+    found: Seq<int>,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+    fine: spec_fn(Seq<Value>) -> bool,
+)
+    requires
+        turns_known(from.order, asks),
+        order_known(names(me), from.order, order),
+        from.order matches Running::By(keys) ==> in_turn(
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            opentide_semantics::env::picked(w.env, group_turn(core_at(p, at)), rows.len()),
+            found,
+        ) && lists_so(
+            asks_of(ground(w), me.whole()),
+            cols_of(from),
+            asks,
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            found,
+        ),
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        keyed_groups(cols_of(from), by, asks),
+        keys.len() == by.len(),
+        forall|row: Record| (#[trigger] values(row)).len() == by.len(),
+        forall|here: Scope, k: int, x: means::Term|
+            within(here, at) && good(here.row) && 0 <= k < by.len() && #[trigger] says_term(
+                keys[k].formal(),
+                x,
+            ) ==> #[trigger] gives(w, x, here, values(here.row)[k]),
+        (forall|k: int| 0 <= k < by.len() ==> !known_of(cols_of(from), #[trigger] by[k]).list)
+            ==> forall|row: Record| #[trigger] good(row) ==> all_single(values(row)),
+        forall|row: Record, k: int|
+            #![trigger ways(values(row))[k]]
+            good(row) && 0 <= k < ways(values(row)).len() ==> fine(ways(values(row))[k]),
+        forall|k: Seq<Value>| #[trigger]
+            fine(k) ==> k.len() == by.len() && forall|i: int|
+                0 <= i < k.len() ==> is_flat(one(#[trigger] k[i])),
+        asks_read(me, from, asks, terms),
+        is_groups(from, by, asks, keys, terms, p),
+        gives_table(w, *core(p)->Group_input, core_at(p, at).part(0)) == Ok::<
+            Tuples,
+            opentide_semantics::env::Stop,
+        >(rows),
+        forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row) && row_reached(
+                asks_of(ground(w), me.whole()),
+                cols_of(from),
+                asks,
+                row,
+            ),
+    ensures
+        ({
+            let s = asks_of(ground(w), me.whole());
+            gives_table(w, p, at) matches Ok(out) && is_group_table(
+                rows,
+                core(p)->Group_names,
+                mains(p, asks),
+                values,
+                turned_told(s, cols_of(from), asks, found),
+                by.len() == 0,
+                fine,
+                out,
+            )
+        }),
+{
+    hide(is_row);
+    hide(row_reached);
+    hide(asks_read);
+    hide(is_ask);
+    hide(is_low);
+    hide(keyed_groups);
+    hide(turned_told);
+    hide(is_group_table);
+    hide(takes_low);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    lemma_keyed_core(
+        me,
+        from,
+        by,
+        asks,
+        keys,
+        terms,
+        w,
+        p,
+        core(p),
+        core_at(p, at),
+        rows,
+        order,
+        found,
+        values,
+        good,
+        fine,
+    );
+    let (told, kept) = (turned_told(s, cols, asks, found), kept_told(s, cols, asks, found));
+    let aggs = core(p)->Group_aggs;
+    if ranges(asks).len() == 0 {
+        lemma_ranges(asks);
+        assert(mains(p, asks) =~= aggs);
+        assert(told =~= kept) by {
+            assert forall|k: int, table: Tuples, members: Seq<int>, v: Value| #[trigger]
+                told(k, table, members, v) == kept(k, table, members, v) by {
+                if 0 <= k < asks.len() && asks[k].function is Range {
+                    assert(ranges(asks).contains(k));
+                }
+            }
+        }
+    } else {
+        assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] aggs[j]).name == column_of(
+            asks[j].name,
+        ) by {
+            assert(is_ask(cols, asks[j], column_of(asks[j].name), terms[j], aggs[j]));
+            reveal(is_ask);
+        }
+        assert forall|m: int| 0 <= m < ranges(asks).len() implies (#[trigger] aggs[asks.len()
+            + m]).name == low_name(asks[ranges(asks)[m]].name) by {
+            assert(is_low(asks[ranges(asks)[m]], terms[ranges(asks)[m]], aggs[asks.len() + m]));
+            reveal(is_low);
+        }
+        super::counted_ranges::lemma_lowered_table(
+            w,
+            p,
+            at,
+            s,
+            cols,
+            by,
+            asks,
+            rows,
+            values,
+            found,
+            by.len() == 0,
+            fine,
+            gives_table(w, core(p), at.part(0))->Ok_0,
+        );
     }
 }
 
@@ -1782,7 +2309,7 @@ proof fn lemma_group_node(
             rows,
             ways_run(keys@),
             |row: Record| order(ground(w), row),
-            opentide_semantics::env::picked(w.env, group_turn(at), rows.len()),
+            opentide_semantics::env::picked(w.env, group_turn(core_at(p, at)), rows.len()),
             found,
         ) && lists_so(
             asks_of(ground(w), me.whole()),
@@ -1800,9 +2327,10 @@ proof fn lemma_group_node(
         forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
         asks_read(me, from, asks, terms),
         is_groups(from, by, asks, keys, terms, p),
-        gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
-            rows,
-        ),
+        gives_table(w, *core(p)->Group_input, core_at(p, at).part(0)) == Ok::<
+            Tuples,
+            opentide_semantics::env::Stop,
+        >(rows),
         forall|i: int|
             0 <= i < rows.len() ==> is_row(
                 ground(w),
@@ -1815,8 +2343,8 @@ proof fn lemma_group_node(
             let s = asks_of(ground(w), me.whole());
             gives_table(w, p, at) matches Ok(out) && is_group_table(
                 rows,
-                p->Group_names,
-                p->Group_aggs,
+                core(p)->Group_names,
+                mains(p, asks),
                 keys_read(s, cols_of(from), by),
                 turned_told(s, cols_of(from), asks, found),
                 by.len() == 0,
@@ -1859,7 +2387,8 @@ proof fn lemma_group_node(
         ==> all_single(values(row))) by {
         lemma_keys_read(g, of, cols, by, row);
     }
-    assert forall|k: Seq<Value>| #[trigger] is_texts(by.len())(k) implies k.len() == by.len() by {
+    assert forall|k: Seq<Value>| #[trigger] is_texts(by.len())(k) implies k.len() == by.len() && (
+    forall|i: int| 0 <= i < k.len() ==> is_flat(one(#[trigger] k[i]))) by {
         reveal(is_texts);
     }
     lemma_keyed_node(
@@ -2520,19 +3049,27 @@ pub(in crate::spl) proof fn lemma_groups_flow(
         #[trigger] gives_table(w, p, at) matches Ok(rows) && next(ground(w), rows)) by {
             let g = ground(w);
             assert(is_groups(from, by, asks, keys, terms, p));
-            let input = *p->Group_input;
-            lemma_table_of(w, from.plan.formal(), input, at.part(0), all, told);
-            let rows = gives_table(w, input, at.part(0))->Ok_0;
+            let input = *core(p)->Group_input;
+            let there = core_at(p, at);
+            lemma_table_of(w, from.plan.formal(), input, there.part(0), all, told);
+            let rows = gives_table(w, input, there.part(0))->Ok_0;
             assert(flowing(g, of, cols, from.order, values, may, rows));
-            let found = lemma_a_turn(w, group_turn(at), of, cols, from.order, values, may, rows);
+            let found = lemma_a_turn(w, group_turn(there), of, cols, from.order, values, may, rows);
             lemma_arranged_bag(rows, found);
             lemma_reached_bag(asks_of(g, of), cols, asks, flow_in(cols, rows, found).rows, rows);
             lemma_lists(g, of, cols, from.order, by, asks, values, may, rows, found);
             lemma_group_node(me, from, by, asks, keys, terms, w, p, at, rows, values, found);
             let out = gives_table(w, p, at)->Ok_0;
-            assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] p->Group_aggs[j]).name
+            assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] mains(p, asks)[j]).name
                 == column_of(asks[j].name) by {
-                assert(is_ask(cols, asks[j], column_of(asks[j].name), terms[j], p->Group_aggs[j]));
+                assert(mains(p, asks)[j] == core(p)->Group_aggs[j]);
+                assert(is_ask(
+                    cols,
+                    asks[j],
+                    column_of(asks[j].name),
+                    terms[j],
+                    core(p)->Group_aggs[j],
+                ));
                 reveal(is_ask);
             }
             lemma_groups_flowing(
@@ -2541,7 +3078,7 @@ pub(in crate::spl) proof fn lemma_groups_flow(
                 cols,
                 by,
                 asks,
-                p->Group_aggs,
+                mains(p, asks),
                 after,
                 from.order,
                 values,

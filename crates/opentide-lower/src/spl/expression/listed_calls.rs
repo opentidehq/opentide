@@ -1,6 +1,8 @@
 //! The calls of functions of lists that are proved: `mvcount`, `mvindex`, `mvjoin`, `mvsort`,
 //! `mvdedup` and `mvfind`.
 #[cfg(verus_keep_ghost)]
+use super::called::is_one;
+#[cfg(verus_keep_ghost)]
 use super::called_said::{calls_it, lemma_argument_smaller};
 use super::choose::unless_empty;
 #[cfg(verus_keep_ghost)]
@@ -14,8 +16,9 @@ use super::listed::{at_place, by_key, in_a_row, in_line, of_all, once, only, par
 #[cfg(verus_keep_ghost)]
 use super::listed_said::{
     found_in, given_as, is_list_call, lemma_append_said, lemma_append_worth, lemma_at_worth,
-    lemma_count_worth, lemma_found_worth, lemma_join_worth, lemma_list_said, lemma_once_worth,
-    lemma_one_told, lemma_part_worth, lemma_sort_worth, lemma_values,
+    lemma_count_worth, lemma_found_worth, lemma_join_text, lemma_join_worth, lemma_joined_by_said,
+    lemma_list_said, lemma_once_worth, lemma_one_told, lemma_part_worth, lemma_sort_worth,
+    lemma_values,
 };
 #[cfg(verus_keep_ghost)]
 use super::said::lemma_value_said_stays;
@@ -25,12 +28,14 @@ use super::sides::{as_its_text, lemma_side, side};
 use super::sums::Check;
 use super::text_calls::place;
 #[cfg(verus_keep_ghost)]
+use super::texts_said::lemma_text_side;
+#[cfg(verus_keep_ghost)]
 use super::texts_said::place_written;
+use super::{DEEP, Types, Val, levels, told_text};
 #[cfg(verus_keep_ghost)]
 use super::{
     Made, Meant, cut_free, lemma_cut_free_chain, lemma_uncovered, made_said, told_val, value_said,
 };
-use super::{Types, Val, told_text};
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, how_many, lemma_mapped_worth, over_each, per_text, together};
 use crate::called::{join, mapped, size};
@@ -45,9 +50,13 @@ use crate::spl::meaning::calls::lists::{all_values, reads};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::many;
 #[cfg(verus_keep_ghost)]
+use crate::spl::meaning::calls::{lists, text_given};
+#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::plain;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::Ty;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::typing::Checked;
 use crate::spl::plain::{Expr, Says};
 use crate::spl::table::{Kind, Table};
 #[cfg(verus_keep_ghost)]
@@ -56,6 +65,9 @@ use crate::told::{
     worth,
 };
 use crate::worked::first_there;
+#[cfg(verus_keep_ghost)]
+use crate::worked::one_case;
+use crate::worked::only_where;
 #[cfg(verus_keep_ghost)]
 use crate::worked::two_worth;
 #[cfg(verus_keep_ghost)]
@@ -412,6 +424,95 @@ fn found_term(x: &Val, pattern: &str) -> Term {
     r
 }
 
+/// `mvjoin` by what is computed in the row; where that is none or several, there is nothing.
+#[verus_spec(r =>
+    ensures
+        plainly(r.term.formal()),
+        forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_val(*x, w, at, a) && #[trigger] told_val(*by, w, at, b)
+            ==> worth(w, r.term, at, given_as(r.kind, lists::join(a, b)).v),
+        r.kind == Of::Joined("").holds(x.kind, x.list),
+        r.list == false,
+        r.types == Of::Joined("").may_be(*x),
+        r.whole_of is None,
+        r.check.says() == Checked::Str,
+)]
+fn joined_by(x: &Val, by: &Val, emptied: bool) -> Val {
+    let single = by.is_single(true);
+    proof_decl! { let ghost one = single; }
+    let made = made_by(Of::Joined(""), x, emptied);
+    let term = if x.list {
+        let own = x.plain();
+        proof_decl! { let ghost first = own; }
+        let same = x.plain();
+        proof_decl! { let ghost second = same; }
+        let between = by.plain();
+        proof_decl! { let ghost third = between; }
+        let whole = join(same, between);
+        proof_decl! { let ghost all = whole; }
+        let either = one_or(own, whole);
+        proof! {
+            assert forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_val(*x, w, at, a) && #[trigger] told_val(*by, w, at, b) && text_given(b) is Some
+                implies worth(w, either, at, plain(lists::join(a, b).v)) by {
+                lemma_side(*x, w, at, a);
+                lemma_side(*by, w, at, b);
+                lemma_text_side(*by, w, at, b);
+                let s = text_given(b)->0;
+                assert(worth(w, x.term, at, a.v));
+                assert(worth(w, by.term, at, b.v));
+                assert(worth(w, first, at, side(a)));
+                assert(worth(w, second, at, side(a)));
+                assert(worth(w, third, at, side(b)));
+                lemma_join_text(*x, w, at, a, s);
+                let u = per_text(side(b), |t: Text| together(listed(side(a)), t));
+                assert(u == together(listed(side(a)), s));
+                assert(worth(w, all, at, u));
+                assert(two_worth(w, first, whole, at, side(a), u));
+                assert(lists::join(a, b) == lists::join(a, Meant { v: Value::Str(s), ty: Ty::Str })) by {
+                    assert(text_given(Meant { v: Value::Str(s), ty: Ty::Str }) == Some(s));
+                }
+            }
+        }
+        either
+    } else {
+        x.term.again()
+    };
+    proof_decl! { let ghost joined = term; }
+    let r = Val {
+        term: only_where(single, term),
+        ..made
+    };
+    proof! {
+        reveal_strlit("");
+        assert forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_val(*x, w, at, a) && #[trigger] told_val(*by, w, at, b)
+            implies worth(w, r.term, at, given_as(r.kind, lists::join(a, b)).v) by {
+            lemma_side(*x, w, at, a);
+            lemma_values(*x, w, at, a);
+            lemma_side(*by, w, at, b);
+            lemma_values(*by, w, at, b);
+            lemma_text_side(*by, w, at, b);
+            assert(true_when(w, one, at, is_one(b)));
+            assert(is_one(b) == (text_given(b) is Some));
+            if is_one(b) {
+                let v = given_as(r.kind, lists::join(a, b)).v;
+                if x.list {
+                    assert(v == plain(lists::join(a, b).v));
+                } else {
+                    assert(lists::join(a, b) == Of::Joined("").gives(a)) by {
+                        reveal(Of::gives);
+                        assert(text_given(Meant { v: Value::Str(""@), ty: Ty::Str }) == Some(""@));
+                    }
+                    lemma_term_is(Of::Joined(""), *x, w, at, a);
+                    lemma_one_told(Of::Joined(""), *x, w, at, a);
+                    assert(worth(w, x.term, at, a.v));
+                }
+                assert(worth(w, joined, at, v));
+                assert(one_case(w, one, joined, at, true, v));
+            }
+        }
+    }
+    r
+}
+
 /// What a function of a list gives of a value, as a term.
 #[verus_spec(r =>
     requires
@@ -473,7 +574,6 @@ proof fn lemma_term_is(how: Of, x: Val, w: World, at: Scope, a: Meant)
 }
 
 } // verus!
-
 /// Whether what it gives is told by the type that a row's value has.
 #[verus_spec(r => ensures r == how.is_guessed(*x))]
 fn is_guessed(how: Of<'_>, x: &Val) -> bool {
@@ -570,6 +670,51 @@ impl Lowering<'_> {
             }
         }
         self.if_not_too_large(of, r, table)
+    }
+
+    /// `mvjoin` by what is computed.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Call(name, args) && name@ == "mvjoin"@ && args@.len() == 2 && args@[0] == *x && args@[1] == *by,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(r)),
+        decreases *of, 1int,
+    )]
+    pub(super) fn join_call(&mut self, of: &Expr, x: &Expr, by: &Expr, table: &Table) -> Val {
+        proof_decl! { let ghost start = *self; }
+        proof! { lemma_argument_smaller(*of, 0); lemma_argument_smaller(*of, 1); }
+        let value = self.value(x, table);
+        proof_decl! { let ghost after = *self; }
+        let between = self.value(by, table);
+        proof_decl! { let ghost told = *self; }
+        let r = joined_by(&value, &between, self.emptied);
+        proof! {
+            told.lemma_aside_trans(after, start);
+            if cut_free(told, start) {
+                lemma_cut_free_chain(start, after, told);
+                lemma_value_said_stays(after, start, *table, *by, between);
+                if let Says::Call(_, all) = &of.says {
+                    assert(calls_it(*of, "mvjoin"@, all@));
+                    lemma_joined_by_said(start, *table, *of, all@, value, between, r);
+                }
+            }
+        }
+        // Not `if_not_too_large`: only the depth was a limit here.
+        if levels(r.term.draft()) > DEEP {
+            self.session.too_large(of.at.span);
+            proof_decl! { let ghost cut = *self; }
+            proof! { self.lemma_aside_large(told); }
+            let r = self.unknown(of, table);
+            proof! {
+                self.lemma_aside_trans(cut, told);
+                self.lemma_aside_trans(told, start);
+                self.lemma_aside_cuts(cut);
+                told.lemma_aside_cuts(start);
+            }
+            return r;
+        }
+        r
     }
 }
 
