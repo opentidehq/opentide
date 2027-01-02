@@ -765,7 +765,9 @@ fn conversion(of: &Json) -> Option<(&Json, &str)> {
         return None;
     };
     let tested = json_get(two.first()?, "test")?;
-    let [read] = (word(tested, "call") == Some("type_of")).then(|| listed(tested, "args"))? else {
+    // It asks for the type, or for the JSON of a list that it writes as a text.
+    let asks = matches!(word(tested, "call"), Some("type_of" | "to_json"));
+    let [read] = asks.then(|| listed(tested, "args"))? else {
         return None;
     };
     let same = plain(read);
