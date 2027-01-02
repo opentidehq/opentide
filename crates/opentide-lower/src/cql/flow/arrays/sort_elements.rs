@@ -2,12 +2,17 @@
 //! is the row that holds the list, [`lemma_elements_table`]
 //! is its table before the aggregate: one row for each element, in the place that it has.
 //! [`lemma_sorted_list`] is what the aggregate reads of such a table: one item for each row,
-//! none after a later one. [`lemma_sorted_group`] is the one row of the `group` that holds
+//! none after a later one. [`lemma_text_order`] is how the order of the plan stands to that
+//! of the page, for texts. [`lemma_sorted_group`] is the one row of the `group` that holds
 //! that aggregate, and [`lemma_scalar_row`] what a scalar subquery of one row is worth.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::split_nodes::lemma_cell;
+#[cfg(verus_keep_ghost)]
+use crate::cql::stages::Asked;
+#[cfg(verus_keep_ghost)]
+use crate::cql::stages::rows::{ReadAs, folded, stand};
 #[cfg(verus_keep_ghost)]
 use crate::told::expanded::{
     Opening, cell, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of, spread,
@@ -39,13 +44,15 @@ use opentide_semantics::kept_columns::lemma_over;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{By, as_keys, places};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, sets, table, term, terms, written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::staying;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, holds, one, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, column, holds, key, one, own, value_at};
 use vstd::prelude::*;
 
 verus! {
@@ -202,6 +209,45 @@ pub(in crate::cql) proof fn lemma_elements_table(
             assert(o.columns[0].1 == each);
         }
     }
+}
+
+/// What a text sort orders an element by: its letters without case, and no value for none.
+pub(in crate::cql) open spec fn text_key(q: Asked, x: Value) -> Value {
+    if x is Missing {
+        Value::Missing
+    } else {
+        Value::Str(folded(q, x))
+    }
+}
+
+/// By one key that is [`text_key`], with rows without a value last, two elements stand as
+/// they do in a sort of texts ([`stand`]).
+pub(in crate::cql) proof fn lemma_text_order(
+    q: Asked,
+    order: Seq<By>,
+    descending: bool,
+    x: Value,
+    y: Value,
+)
+    requires
+        order.len() == 1,
+        order[0].missing is Last,
+        order[0].dir is Desc <==> descending,
+    ensures
+        places(order, as_keys(seq![text_key(q, x)]), as_keys(seq![text_key(q, y)]), 1) == stand(
+            q,
+            ReadAs::Text,
+            !descending,
+            false,
+            false,
+            x,
+            y,
+        ),
+{
+    let a = as_keys(seq![text_key(q, x)]);
+    let b = as_keys(seq![text_key(q, y)]);
+    assert(a[0] == key(text_key(q, x)) && b[0] == key(text_key(q, y)));
+    reveal_with_fuel(places, 2);
 }
 
 /// An aggregate that lists one value of each row in an order, over rows that are each read
