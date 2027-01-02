@@ -191,7 +191,7 @@ spec fn is_written(of: Expr, x: Expr, pattern: Text, new: Text) -> bool {
 }
 
 /// Whether a value is one that a term may hold for one that is told: no time, no list.
-pub(super) open spec fn is_flat(u: Value) -> bool {
+pub(in crate::spl) open spec fn is_flat(u: Value) -> bool {
     one(u) == u && !(u is List) && !(u is Time) && !(u is Bool) && !(u is Map) && !(u is Duration)
 }
 
@@ -407,7 +407,6 @@ proof fn lemma_kept(of: Val, w: World, at: Scope, b: Meant)
 }
 
 } // verus!
-
 /// One value where a condition holds, and another elsewhere.
 #[verus_spec(r =>
     ensures
@@ -490,7 +489,6 @@ pub(super) proof fn lemma_alone(of: Val, w: World, at: Scope, a: Meant)
 }
 
 } // verus!
-
 /// Before the first call.
 #[verus_spec(r =>
     ensures
@@ -642,7 +640,6 @@ spec fn was_changed(w: World, of: Option<Predicate>, at: Scope, c: bool) -> bool
 }
 
 } // verus!
-
 /// A call more.
 #[verus_spec(r =>
     requires
@@ -794,7 +791,6 @@ proof fn lemma_settled(of: Layers, w: World, at: Scope, b: Meant, a: Meant, c: b
 }
 
 } // verus!
-
 /// Whether every match of a pattern has a character, by what is written.
 #[verus_spec(r =>
     ensures
@@ -1069,7 +1065,6 @@ proof fn lemma_replace_said(
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_> {
     /// The layers of a call.
