@@ -721,6 +721,75 @@ pub(super) proof fn lemma_lowerings(
 }
 
 // ---- What the run gives
+/// The rows of an input of events under the windows of `match` are read as the lines say, whichever
+/// columns and tests are written as those of the lines are.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_windowed_reads(
+    join: Joining,
+    window: Window,
+    lie: Lie,
+    i: int,
+    mid: formal::Json,
+    base: formal::Json,
+    f: Fed,
+) -> (below: formal::Json)
+    requires
+        0 <= i < join.l.inputs@.len(),
+        join.l.inputs@[i].source is Events,
+        join.l.profile.says().language == "yaral"@,
+        in_blocks(window),
+        lie.hop == (window.kind is Hop),
+        input_over(join.l, join.last, Some(window), i, mid, base),
+        f.reads.input == join.l.inputs@[i],
+        same_columns(super::joins::columns_of(join.last.bound@[i]@), f.reads.bound),
+        same_tests(join.last.filters@[i]@, f.tests),
+    ensures
+        super::joins::is_source_of(join.l, i, base),
+        reads_over(f.reads.input, below, base, f.reads.bound, f.tests),
+        windows_on(lie, window.seconds as int, mid, below),
+{
+    let (l, last) = (join.l, join.last);
+    let input = l.inputs@[i];
+    let below = choose|below: formal::Json| #[trigger]
+        reads_as_told(l, last, i, below, base) && super::joins::in_windows(
+            l,
+            i,
+            window,
+            mid,
+            below,
+        );
+    let (c, t) = choose|c: Seq<(String, Term)>, t: Seq<Predicate>| #[trigger]
+        reads_over(input, below, base, c, t) && same_columns(
+            c,
+            super::joins::columns_of(last.bound@[i]@),
+        ) && same_tests(t, last.filters@[i]@);
+    assert(same_columns(c, f.reads.bound)) by {
+        assert forall|k: int| 0 <= k < c.len() implies (#[trigger] c[k]).0@ == f.reads.bound[k].0@
+            && c[k].1.formal() == f.reads.bound[k].1.formal() by {
+            assert(super::joins::columns_of(last.bound@[i]@)[k].0@ == f.reads.bound[k].0@);
+        }
+    }
+    assert(same_tests(t, f.tests)) by {
+        assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).formal()
+            == f.tests[k].formal() by {
+            assert(last.filters@[i]@[k].formal() == f.tests[k].formal());
+        }
+    }
+    lemma_reads_alike(input, below, base, c, t, f.reads.bound, f.tests);
+    reveal_strlit("yaral");
+    reveal_strlit("hop_step");
+    reveal_strlit("hop_origin");
+    reveal_strlit("tumbling_origin");
+    reveal_strlit("yaral:hop_step:");
+    reveal_strlit("yaral:hop_origin");
+    reveal_strlit("yaral:tumbling_origin");
+    assert(super::joins::open_step(l, window.seconds as int) =~= step_name(window.seconds as int));
+    assert(super::joins::open_name(l, "hop_origin"@) =~= "yaral:hop_origin"@);
+    assert(super::joins::open_name(l, "tumbling_origin"@) =~= "yaral:tumbling_origin"@);
+    assert(windows_on(lie, window.seconds as int, mid, below));
+    below
+}
+
 /// The plan of the one input is that of its rows with the windows of `match` on them, whichever
 /// columns and tests are written as those of the lines are.
 #[verifier::spinoff_prover]
@@ -742,47 +811,10 @@ proof fn lemma_lone_plan(join: Joining, window: Window, lie: Lie, f: Fed) -> (ba
         feeds_lone(Fed { base, ..f }, lie, window.seconds as int, join.links[0].plan),
 {
     let (l, last, plan) = (join.l, join.last, join.links[0].plan);
-    let input = l.inputs@[0];
     let base = choose|base: formal::Json| #[trigger]
         input_over(l, last, Some(window), 0, plan, base);
-    let below = choose|below: formal::Json| #[trigger]
-        reads_as_told(l, last, 0, below, base) && super::joins::in_windows(
-            l,
-            0,
-            window,
-            plan,
-            below,
-        );
-    let (c, t) = choose|c: Seq<(String, Term)>, t: Seq<Predicate>| #[trigger]
-        reads_over(input, below, base, c, t) && same_columns(
-            c,
-            super::joins::columns_of(last.bound@[0]@),
-        ) && same_tests(t, last.filters@[0]@);
-    assert(same_columns(c, f.reads.bound)) by {
-        assert forall|k: int| 0 <= k < c.len() implies (#[trigger] c[k]).0@ == f.reads.bound[k].0@
-            && c[k].1.formal() == f.reads.bound[k].1.formal() by {
-            assert(super::joins::columns_of(last.bound@[0]@)[k].0@ == f.reads.bound[k].0@);
-        }
-    }
-    assert(same_tests(t, f.tests)) by {
-        assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).formal()
-            == f.tests[k].formal() by {
-            assert(last.filters@[0]@[k].formal() == f.tests[k].formal());
-        }
-    }
-    lemma_reads_alike(input, below, base, c, t, f.reads.bound, f.tests);
-    reveal_strlit("yaral");
-    reveal_strlit("hop_step");
-    reveal_strlit("hop_origin");
-    reveal_strlit("tumbling_origin");
-    reveal_strlit("yaral:hop_step:");
-    reveal_strlit("yaral:hop_origin");
-    reveal_strlit("yaral:tumbling_origin");
-    assert(super::joins::open_step(l, window.seconds as int) =~= step_name(window.seconds as int));
-    assert(super::joins::open_name(l, "hop_origin"@) =~= "yaral:hop_origin"@);
-    assert(super::joins::open_name(l, "tumbling_origin"@) =~= "yaral:tumbling_origin"@);
-    assert(windows_on(lie, window.seconds as int, plan, below));
     let made = Fed { base, ..f };
+    let below = lemma_windowed_reads(join, window, lie, 0, plan, base, made);
     assert(reads_over(made.reads.input, below, made.base, made.reads.bound, made.tests));
     base
 }
@@ -1777,7 +1809,7 @@ pub(super) proof fn lemma_vars_one(query: Query, vars: Seq<Text>, v: Text)
 
 /// What `match` lists is read above the window.
 #[verifier::spinoff_prover]
-proof fn lemma_lists_ready(
+pub(super) proof fn lemma_lists_ready(
     of: Whole,
     made: Made,
     steps: Steps,

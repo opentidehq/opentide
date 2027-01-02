@@ -1572,6 +1572,16 @@ pub(super) proof fn lemma_same_sizes(m: Made)
     }
 }
 
+/// So no line is a key of the joins, by all that the lines made.
+pub(super) proof fn lemma_no_pairs(m: Made, query: Query)
+    requires
+        made_right(m, query),
+    ensures
+        m.last.pairs@.len() == 0,
+{
+    lemma_no_others(m);
+}
+
 /// No line is a key or a condition of the joins.
 proof fn lemma_no_others(m: Made)
     requires
