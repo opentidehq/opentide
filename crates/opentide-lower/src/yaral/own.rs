@@ -14,8 +14,8 @@ use super::fields::{Source, Step as Typed, Zero};
 use super::fits::{listing, own_root, own_under, value_under};
 use super::meaning::asked::{Asked, Root, Seen, Step, Typing};
 use super::meaning::fields::{
-    dotted, elements, has_key, in_copy, list_at, looked, or_zero, reached, read_at, record, start,
-    step_of, stepped, takes_list, typed_after, unspecified, zero,
+    dotted, elements, has_key, in_copy, list_at, looked, open_zero, or_zero, reached, read_at,
+    record, start, step_of, stepped, takes_list, typed_after, unspecified, zero,
 };
 use super::spelled::unique::{lemma_spelled_unique, reader_name, reader_steps, spelled, then};
 use super::spelled::{
@@ -40,7 +40,7 @@ pub(super) open spec fn zero_is(zero: Zero, typing: Typing) -> bool {
             zero is EnumOpen
         },
         Typing::Message(_) => zero is Message,
-        Typing::Unknown => zero is Open,
+        Typing::Unknown(name) => zero matches Zero::Open(own) && own@ == name,
     }
 }
 
@@ -59,8 +59,14 @@ pub(super) open spec fn zero_value(w: World, of: Zero) -> Value {
             },
         ),
         Zero::EnumOpen(_) | Zero::Message => Value::Missing,
-        Zero::Open => (w.env.opened)("yaral:uncatalogued_type"@).value,
+        Zero::Open(name) => (w.env.opened)(open_zero(name@)).value,
     }
+}
+
+/// Whether the zero value of each field without a type is one value, no list of one.
+pub(super) open spec fn zeros_single(q: Asked) -> bool {
+    forall|name: Text|
+        one(#[trigger] zero(q, Typing::Unknown(name))) == zero(q, Typing::Unknown(name))
 }
 
 /// The zero value of a type is the one that the meaning gives it.

@@ -243,7 +243,7 @@ impl Lower<'_, '_> {
     /// either of two.
     #[verus_spec(r =>
         ensures
-            forall|w: World, s: Scope| #[trigger] worth(w, r, s, field_takes(w.env, written@, value_of(row_alone(w.env, s.row), field.means()))),
+            forall|w: World, s: Scope| admits(w.module, w.env) ==> #[trigger] worth(w, r, s, field_takes(w.env, written@, value_of(row_alone(w.env, s.row), field.means()))),
     )]
     fn taken(&self, field: &Column, written: &str) -> Term {
         match takes(written) {
@@ -254,7 +254,7 @@ impl Lower<'_, '_> {
                 proof_decl! { let ghost (a, b) = (first, second_one); }
                 let r = Term::open(&why, first, second_one);
                 proof! {
-                    assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, field_takes(w.env, written@, value_of(row_alone(w.env, s.row), field.means()))) by {
+                    assert forall|w: World, s: Scope| admits(w.module, w.env) implies #[trigger] worth(w, r, s, field_takes(w.env, written@, value_of(row_alone(w.env, s.row), field.means()))) by {
                         let u = value_of(row_alone(w.env, s.row), field.means());
                         let v = field_takes(w.env, written@, u);
                         assert(worth(w, a, s, captured_by(w.env, one@, u)));
@@ -276,7 +276,7 @@ impl Lower<'_, '_> {
                 proof! {
                     reveal_strlit("");
                     assert(""@ =~= Seq::<char>::empty());
-                    assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, field_takes(w.env, written@, value_of(row_alone(w.env, s.row), field.means()))) by {
+                    assert forall|w: World, s: Scope| admits(w.module, w.env) implies #[trigger] worth(w, r, s, field_takes(w.env, written@, value_of(row_alone(w.env, s.row), field.means()))) by {
                         lemma_text_worth(w, r, s, Seq::empty());
                     }
                 }
@@ -288,7 +288,7 @@ impl Lower<'_, '_> {
     /// What one pattern takes from a field: a `(?i)` before it ignores the case.
     #[verus_spec(r =>
         ensures
-            forall|w: World, s: Scope| #[trigger] worth(w, r, s, captured_by(w.env, pattern@, value_of(row_alone(w.env, s.row), field.means()))),
+            forall|w: World, s: Scope| admits(w.module, w.env) ==> #[trigger] worth(w, r, s, captured_by(w.env, pattern@, value_of(row_alone(w.env, s.row), field.means()))),
     )]
     fn captured(&self, field: &Column, pattern: &str) -> Term {
         proof! { reveal_strlit("(?i)"); }
@@ -303,7 +303,7 @@ impl Lower<'_, '_> {
         if captures(&pattern) == 0 {
             let r = capture(field, &pattern, folds, 0);
             proof! {
-                assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, captured_by(w.env, written, value_of(row_alone(w.env, s.row), field.means()))) by {
+                assert forall|w: World, s: Scope| admits(w.module, w.env) implies #[trigger] worth(w, r, s, captured_by(w.env, written, value_of(row_alone(w.env, s.row), field.means()))) by {
                     let u = value_of(row_alone(w.env, s.row), field.means());
                     assert(group_at(w.env, pattern@) == 0);
                     assert(worth(w, r, s, captured_of(pattern@, case_of(folds), 0, u)));
@@ -317,7 +317,7 @@ impl Lower<'_, '_> {
             proof_decl! { let ghost (a, b) = (whole, group); }
             let r = Term::open(&why, whole, group);
             proof! {
-                assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, captured_by(w.env, written, value_of(row_alone(w.env, s.row), field.means()))) by {
+                assert forall|w: World, s: Scope| admits(w.module, w.env) implies #[trigger] worth(w, r, s, captured_by(w.env, written, value_of(row_alone(w.env, s.row), field.means()))) by {
                     let u = value_of(row_alone(w.env, s.row), field.means());
                     let v = captured_by(w.env, written, u);
                     assert(worth(w, a, s, captured_of(pattern@, case_of(folds), 0, u)));
@@ -372,7 +372,7 @@ fn none_of(of: Term) -> Predicate {
 /// A group of the first match of a pattern in a field, or in each element of a list.
 #[verus_spec(r =>
     ensures
-        forall|w: World, s: Scope| #[trigger] worth(w, r, s, captured_of(pattern@, case_of(folds), group as nat, value_of(row_alone(w.env, s.row), field.means()))),
+        forall|w: World, s: Scope| admits(w.module, w.env) ==> #[trigger] worth(w, r, s, captured_of(pattern@, case_of(folds), group as nat, value_of(row_alone(w.env, s.row), field.means()))),
 )]
 fn capture(field: &Column, pattern: &str, folds: bool, group: u32) -> Term {
     let case = if folds { "simple" } else { "exact" };
@@ -393,7 +393,7 @@ fn capture(field: &Column, pattern: &str, folds: bool, group: u32) -> Term {
     made = made.with("lists", "each");
     proof! {
         lemma_written(seq![call, first, second_part, third, fourth, made.formal()], given, pattern@, case@, group as int);
-        assert forall|w: World, s: Scope| #[trigger] worth(w, made, s, captured_of(pattern@, case_of(folds), group as nat, value_of(row_alone(w.env, s.row), field.means()))) by {
+        assert forall|w: World, s: Scope| admits(w.module, w.env) implies #[trigger] worth(w, made, s, captured_of(pattern@, case_of(folds), group as nat, value_of(row_alone(w.env, s.row), field.means()))) by {
             let of = field.means();
             let u = raw_read(w.env, s.row, of);
             let v = captured_of(pattern@, case_of(folds), group as nat, value_of(row_alone(w.env, s.row), of));

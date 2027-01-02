@@ -32,9 +32,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Least;
-#[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::Line;
-use opentide_yaral::reading::{Kind, Part, Query, Says};
+use opentide_yaral::reading::{Kind, Line, Part, Query, Says};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
@@ -477,6 +475,14 @@ pub(super) open spec fn line_counts(l: Lowering, line: Line) -> bool {
     }
 }
 
+/// Whether a line of `outcome` or `condition` may count: where a part of one is `#x`, a placeholder
+/// or a field of one.
+pub(super) open spec fn may_count(l: Lowering, query: Query) -> bool {
+    ||| exists|k: int| 0 <= k < query.outcome@.len() && line_counts(l, #[trigger] query.outcome@[k])
+    ||| exists|k: int|
+        0 <= k < query.condition@.len() && line_counts(l, #[trigger] query.condition@[k])
+}
+
 /// The name that a side of a comparison counts, or asks to be 0 in a window without events.
 pub(super) open spec fn zero_side(zero: Names, part: Part) -> Option<Text> {
     match part.is {
@@ -912,21 +918,39 @@ impl Lowering<'_, '_> {
             r == exists|k: int|
                 0 <= k < parts.condition@.len() && line_counts(*self, #[trigger] parts.condition@[k]),
     )]
+    pub(super) fn counts_in(&self, parts: &Query) -> bool {
+        self.one_counts(parts.condition.as_slice())
+    }
+
+    /// Whether `outcome` or `condition` has a part that may be counted.
+    #[verus_spec(r =>
+        ensures
+            r == may_count(*self, *parts),
+    )]
+    pub(super) fn may_count(&self, parts: &Query) -> bool {
+        self.one_counts(parts.outcome.as_slice()) || self.counts_in(parts)
+    }
+
+    /// Whether one of some lines counts.
+    #[verus_spec(r =>
+        ensures
+            r == exists|k: int| 0 <= k < lines@.len() && line_counts(*self, #[trigger] lines@[k]),
+    )]
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(clippy::collapsible_if, reason = "Verus reads no let chains")
     )]
-    pub(super) fn counts_in(&self, parts: &Query) -> bool {
+    fn one_counts(&self, lines: &[Line]) -> bool {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                n <= parts.condition@.len(),
-                forall|k: int| 0 <= k < n ==> !line_counts(*self, #[trigger] parts.condition@[k]),
-            decreases parts.condition@.len() - n,
+                n <= lines@.len(),
+                forall|k: int| 0 <= k < n ==> !line_counts(*self, #[trigger] lines@[k]),
+            decreases lines@.len() - n,
         ))]
-        while n < parts.condition.len() {
-            let statement = &parts.condition[n];
-            proof! { assert(*statement == parts.condition@[n as int]); }
+        while n < lines.len() {
+            let statement = &lines[n];
+            proof! { assert(*statement == lines@[n as int]); }
             if let Says::Cross(variables) = &statement.says {
                 if self.counts_a_variable(variables.as_slice()) {
                     return true;

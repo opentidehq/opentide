@@ -117,7 +117,7 @@ fn missing(kind: K) -> String {
 /// the comparison.
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures r == g::is(text@, word@))]
-fn is(text: &str, word: &str) -> bool {
+pub(crate) fn is(text: &str, word: &str) -> bool {
     text.eq_ignore_ascii_case(word)
 }
 

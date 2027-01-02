@@ -35,7 +35,7 @@ use super::counts::{lemma_count_told, tells_apart};
 #[cfg(verus_keep_ghost)]
 use super::ended::{ends_fit, is_end_agg, is_end_name, lemma_end_told, reads_end};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::Typing;
+use super::meaning::asked::untyped;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::conditions::count_of;
 #[cfg(verus_keep_ghost)]
@@ -911,10 +911,7 @@ pub proof fn lemma_same_groups(
 /// no zero where the function leaves those out.
 pub open spec fn is_read(ctx: Ctx, m: Member, call: Call) -> bool {
     argument(call, 0) matches Some(arg) && outcomes::counted(ctx, m, arg) && !(call.name@
-        == "window.avg"@ && leaves_zeros(call) && is_zero(
-        value_read(ctx, m, call),
-        Typing::Unknown,
-    ))
+        == "window.avg"@ && leaves_zeros(call) && is_zero(value_read(ctx, m, call), untyped()))
 }
 
 /// Whether an aggregate with this condition, or with none, reads a row.
@@ -966,7 +963,7 @@ proof fn lemma_asked_values(ctx: Ctx, members: Seq<Member>, call: Call)
     let kept = members.filter(there);
     assert(all =~= kept.map_values(made));
     if call.name@ == "window.avg"@ && leaves_zeros(call) {
-        let some = |v: Value| !is_zero(v, Typing::Unknown);
+        let some = |v: Value| !is_zero(v, untyped());
         lemma_filter_map(kept, made, some);
         lemma_twice(members, there, |m: Member| some(made(m)));
         let both = |m: Member| there(m) && (|m: Member| some(made(m)))(m);

@@ -684,15 +684,7 @@ proof fn lemma_by_row_alike(a: Asked, b: Asked, kind: Text, name: Text, args: Se
                 name,
                 args,
             )(g) by {
-                let terms = choose|terms: Seq<Comes>| #[trigger]
-                    unknown_box(a.env, name, terms)(g) && terms.len() == args.len() && forall|
-                        i: int,
-                    |
-                        0 <= i < args.len() ==> meaning::values::passed_on(
-                            args[i],
-                            #[trigger] terms[i],
-                        );
-                assert(unknown_box(b.env, name, terms)(g));
+                assert(unknown_box(b.env, name, args)(g));
             }
             lemma_no_text_grows(made(a), made(b));
         }

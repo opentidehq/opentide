@@ -11,17 +11,20 @@ use super::glyphs::{is, lower, same, starts};
 use super::meaning::{self, Named};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Term, Unknown};
+use crate::form::{Argument, Boxed, Term, Unknown, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_term;
+use crate::made::{argument_says, box_says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::fields::{lemma_any_value, lemma_open_term_taken};
+use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_plain_gives, second, worth};
+use crate::told::{argument_gives, gives, lemma_box_gives, lemma_plain_gives, second, worth};
+use crate::words::{Depends, OnFailure, Repeats};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -57,8 +60,8 @@ pub struct Column {
     pub name: String,
     /// What it holds.
     pub holds: Holds,
-    /// Why no page says what a read of it gives, where that is so.
-    pub unsaid: Option<Unknown>,
+    /// Where no page says what a read of it gives: the name that is read, in lower case.
+    pub unsaid: Option<String>,
     /// Why no page says which of two columns it is, and the other one, where that is so.
     pub other: Option<(Unknown, String)>,
 }
@@ -85,7 +88,7 @@ impl Column {
             name: self.name@,
             holds: self.holds,
             unsaid: match self.unsaid {
-                Some(why) => Some(why.name()),
+                Some(name) => Some(name@),
                 None => None,
             },
             other: match self.other {
@@ -99,7 +102,7 @@ impl Column {
 /// What a term that reads a column has of a row, before a list of one is that value.
 pub open spec fn raw(e: Env, of: Named, row: Record) -> Value {
     match (of.unsaid, of.other) {
-        (Some(id), _) => (e.opened)(id).value,
+        (Some(name), _) => meaning::unsaid_value(e, name, row),
         (None, Some((id, name))) if second(e, id) => one(column(Value::Map(row), name)),
         _ => one(column(Value::Map(row), of.name)),
     }
@@ -116,8 +119,8 @@ pub proof fn lemma_raw(q: meaning::Asked, of: Named)
     if let Some((_, name)) = of.other {
         lemma_one_is_settled(column(Value::Map(q.row), name));
     }
-    if let Some(id) = of.unsaid {
-        lemma_one_is_settled((q.env.opened)(id).value);
+    if let Some(name) = of.unsaid {
+        lemma_one_is_settled(meaning::unsaid_value(q.env, name, q.row));
     }
 }
 
@@ -189,7 +192,7 @@ impl Column {
     )]
     pub fn again(&self) -> Self {
         let unsaid = match &self.unsaid {
-            Some(why) => Some(Unknown::new(&why.id, &why.reason)),
+            Some(name) => Some(name.clone()),
             None => None,
         };
         let other = match &self.other {
@@ -207,15 +210,28 @@ impl Column {
     /// A read of it.
     #[verus_spec(r =>
         ensures
-            forall|w: World, at: Scope| #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)),
+            forall|w: World, at: Scope| admits(w.module, w.env) ==> #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)),
     )]
     pub fn term(&self) -> Term {
-        if let Some(why) = &self.unsaid {
-            let r = Term::any(why);
+        if let Some(name) = &self.unsaid {
+            let mut asks = "field ".to_owned();
+            asks.push_str(name);
+            proof! { assert(asks@ =~= meaning::asked_field(name@)); }
+            let mut of = Boxed::new(&asks, Why::Closed, vec![Argument::Row]);
+            of.reads = Some(Depends::Args);
+            of.same_answer = Some(Repeats::Always);
+            of.on_failure = Some(OnFailure::Missing);
+            proof_decl! { let ghost asked = of; }
+            let r = Term::boxed(of);
             proof! {
-                assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)) by {
+                assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)) by {
+                    let args = seq![Value::Map(visible(at.row))];
                     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, raw(w.env, self.means(), at.row)) by {
-                        lemma_any_value(w, x->Open_0, at);
+                        let call = x->Opaque_0;
+                        assert(box_says(asked, call));
+                        assert(argument_says(asked.args@[0], call.args[0]));
+                        assert forall|i: int| 0 <= i < args.len() implies argument_gives(w, #[trigger] call.args[i], at, args[i]) by {}
+                        lemma_box_gives(w, call, at, args);
                     }
                 }
             }
@@ -273,21 +289,11 @@ impl Column {
         }
     }
 
-    /// A name that the rows at hand may not have, `why` being one of the profile's
-    /// open values: each name has an answer of its own.
-    #[verus_spec(r => ensures r.means() == (Named { unsaid: Some(meaning::open_name(why@) + ":"@ + meaning::lower(written@)), ..meaning::field_of_event(written@) }))]
-    pub fn unsaid(written: &str, why: &str) -> Self {
-        let mut id = "exabeam:".to_owned();
-        id.push_str(why);
-        id.push(':');
-        let small = lower(written);
-        id.push_str(&small);
-        proof! {
-            reveal_strlit(":");
-            assert(id@ =~= meaning::open_name(why@) + ":"@ + meaning::lower(written@));
-        }
+    /// A name that the rows at hand may not have: Exabeam is asked what it is in each.
+    #[verus_spec(r => ensures r.means() == (Named { unsaid: Some(meaning::lower(written@)), ..meaning::field_of_event(written@) }))]
+    pub fn unsaid(written: &str) -> Self {
         let mut of = Self::of_event(written);
-        of.unsaid = Some(Unknown::new(&id, &because(why)));
+        of.unsaid = Some(lower(written));
         of
     }
 
@@ -433,7 +439,7 @@ impl Shown {
                 };
                 was.or("not_selected", &now)
             }
-            None => Column::unsaid(written, "not_selected"),
+            None => Column::unsaid(written),
         }
     }
 }
@@ -443,11 +449,7 @@ mod tests {
     use super::*;
 
     fn told(of: &Column) -> (&str, Holds, Option<&str>) {
-        (
-            &of.name,
-            of.holds,
-            of.unsaid.as_ref().map(|why| why.id.as_str()),
-        )
+        (&of.name, of.holds, of.unsaid.as_deref())
     }
 
     #[test]
@@ -498,7 +500,7 @@ mod tests {
         shown.closed = true;
         assert_eq!(
             told(&shown.column("TIME")),
-            ("time", Holds::Time, Some("exabeam:not_selected:time"))
+            ("time", Holds::Time, Some("time"))
         );
     }
 }

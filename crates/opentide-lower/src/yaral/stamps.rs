@@ -53,7 +53,7 @@ use crate::cast::as_a;
 use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Duration, Term, Unknown};
+use crate::form::{Duration, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, plainly, put_in, says_term, terms_say};
 use crate::profile::Given;
@@ -405,14 +405,14 @@ proof fn lemma_parse_worth(
 
 /// What the module gives is the meaning's answer.
 #[verifier::spinoff_prover]
-proof fn lemma_unix(q: Asked, values: Seq<Value>, by: Text, unknown: Value)
+proof fn lemma_unix(values: Seq<Value>, by: Text, unknown: Value)
     requires
         stamped(values, by),
     ensures
         ({
             let made = as_kind(time_of(values[0], by), Kind::Int, Some(1_000_000_000));
-            unix_seconds(q, values, unknown) == if made is Missing {
-                (q.env.opened)("yaral:bad_time"@).value
+            unix_seconds(values, unknown) == if made is Missing {
+                unknown
             } else {
                 made
             }
@@ -446,19 +446,19 @@ proof fn lemma_unix(q: Asked, values: Seq<Value>, by: Text, unknown: Value)
 
 } // verus!
 
-/// The seconds of the time that a text writes, and the open value where it writes none.
+/// The seconds of the time that a text writes, and the vendor's answer where it writes none.
 #[verus_spec(r =>
     requires
         given@.len() > 0,
         by@.len() > 0,
     ensures
         plainly(r.formal()),
-        why.name() == "yaral:bad_time"@ ==> forall|q: Asked, w: World, at: Scope, values: Seq<Value>, unknown: Value|
-            #![trigger all_worth(w, terms_of(given@), at, values), unix_seconds(q, values, unknown)]
-            q.env == w.env && all_worth(w, terms_of(given@), at, values) && stamped(values, by@)
-                ==> worth(w, r, at, unix_seconds(q, values, unknown)),
+        other matches Some(own) ==> forall|w: World, at: Scope, values: Seq<Value>, unknown: Value|
+            #![trigger all_worth(w, terms_of(given@), at, values), unix_seconds(values, unknown)]
+            worth(w, own, at, unknown) && all_worth(w, terms_of(given@), at, values) && stamped(values, by@)
+                ==> worth(w, r, at, unix_seconds(values, unknown)),
 )]
-pub(super) fn seconds_of(given: &[Given], by: &str, why: &Unknown) -> Term {
+pub(super) fn seconds_of(given: &[Given], by: &str, other: Option<Term>) -> Term {
     let args = vec![given[0].term.again()];
     proof_decl! { let ghost asked = args@; }
     let first = Term::call("parse_time", args);
@@ -469,27 +469,26 @@ pub(super) fn seconds_of(given: &[Given], by: &str, why: &Unknown) -> Term {
     proof_decl! { let ghost when = time; }
     let made = as_a(time, Kind::Int, Some(Duration::seconds(1)));
     proof_decl! { let ghost whole = made; }
-    let bad = Term::any(why);
-    proof_decl! { let ghost nothing = bad; }
-    let r = or_else(made, bad);
+    let Some(own) = other else {
+        return made;
+    };
+    proof_decl! { let ghost vendor = own; }
+    let r = or_else(made, own);
     proof! {
         letters!["row" "format" "zone" "call" "args"];
         assert(asked =~= seq![asked[0]]);
-        if why.name() == "yaral:bad_time"@ {
-            assert forall|q: Asked, w: World, at: Scope, values: Seq<Value>, unknown: Value|
-                #![trigger all_worth(w, terms_of(given@), at, values), unix_seconds(q, values, unknown)]
-                q.env == w.env && all_worth(w, terms_of(given@), at, values) && stamped(values, by@)
-                    implies worth(w, r, at, unix_seconds(q, values, unknown)) by {
-                let v = values[0];
-                assert(terms_of(given@)[0] == given@[0].term);
-                assert(worth(w, given@[0].term, at, v));
-                assert(asked[0].formal() == given@[0].term.formal());
-                assert(worth(w, asked[0], at, v));
-                lemma_parse_worth(bare, shaped, when, asked[0], by@, w, at, v);
-                lemma_unix(q, values, by@, unknown);
-                lemma_open_worth(nothing, *why, w, at);
-                assert(worth(w, whole, at, as_kind(time_of(v, by@), Kind::Int, Some(1_000_000_000))));
-            }
+        assert forall|w: World, at: Scope, values: Seq<Value>, unknown: Value|
+            #![trigger all_worth(w, terms_of(given@), at, values), unix_seconds(values, unknown)]
+            worth(w, vendor, at, unknown) && all_worth(w, terms_of(given@), at, values) && stamped(values, by@)
+                implies worth(w, r, at, unix_seconds(values, unknown)) by {
+            let v = values[0];
+            assert(terms_of(given@)[0] == given@[0].term);
+            assert(worth(w, given@[0].term, at, v));
+            assert(asked[0].formal() == given@[0].term.formal());
+            assert(worth(w, asked[0], at, v));
+            lemma_parse_worth(bare, shaped, when, asked[0], by@, w, at, v);
+            lemma_unix(values, by@, unknown);
+            assert(worth(w, whole, at, as_kind(time_of(v, by@), Kind::Int, Some(1_000_000_000))));
         }
     }
     r

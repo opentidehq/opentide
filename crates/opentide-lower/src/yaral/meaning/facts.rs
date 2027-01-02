@@ -34,7 +34,7 @@ use crate::fill::{Hole, has};
 use crate::told::filled::row_value;
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::{
-    Asked, Defined, From, Root, Step, Typing, defined, root_message,
+    Asked, Defined, From, Root, Step, Typing, defined, root_message, untyped,
 };
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::*;
@@ -96,7 +96,7 @@ proof fn lemma_field_to_text(
         sign == Sign::Eq || sign == Sign::Ne,
     ensures
         ({
-            let case = case_of_sides(q, nocase, path_type(q, path), Typing::Unknown);
+            let case = case_of_sides(q, nocase, path_type(q, path), untyped());
             let same = equal(field_value(q, path), Value::Str(text), case);
             holds(q, part, 0) == (if sign == Sign::Eq {
                 same
@@ -339,11 +339,11 @@ proof fn nocase_does_not_fold_an_enum(q: Asked, names: Seq<Seq<char>>)
     requires
         !q.search,
     ensures
-        case_of_sides(q, true, Typing::Enum(names), Typing::Unknown) == Case::Exact,
+        case_of_sides(q, true, Typing::Enum(names), untyped()) == Case::Exact,
         !equal(
             Value::Str(seq!['A']),
             Value::Str(seq!['a']),
-            case_of_sides(q, true, Typing::Enum(names), Typing::Unknown),
+            case_of_sides(q, true, Typing::Enum(names), untyped()),
         ),
 {
     assert(seq!['A'][0] != seq!['a'][0]);

@@ -42,14 +42,9 @@ use crate::told::applied::lemma_column_there;
 
 verus! {
 
-/// What the key of a group has for a field: the one of its name, or what no page says
-/// of a read.
+/// What the key of a group has for a field: the one of its name.
 pub open spec fn key_read(e: Env, keys: Seq<Named>, key: Seq<Value>, field: Named) -> Value {
-    match field.unsaid {
-        Some(id) => one((e.opened)(id).value),
-        None => key[choose|j: int|
-            0 <= j < keys.len() && lower(#[trigger] keys[j].name) == lower(field.name)],
-    }
+    key[choose|j: int| 0 <= j < keys.len() && lower(#[trigger] keys[j].name) == lower(field.name)]
 }
 
 /// Which of the functions of rows the `c`th column is.
@@ -462,13 +457,11 @@ pub(super) proof fn lemma_key_column(
         let from = out[i].1;
         assert(as_map(after).contains_key(out[i].0));
         assert(one(as_map(after)[out[i].0]) == value_of(row_alone(e, grouped), from));
-        if read.unsaid is None {
-            let j = choose|j: int|
-                0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(read.name) && from
-                    == (Named { name: keys[j].name, holds: read.holds, unsaid: None, other: None });
-            lemma_key_value(e, keys, key, grouped, read, j);
-            assert(from == read_as(keys[j].name, read.holds));
-        }
+        let j = choose|j: int|
+            0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(read.name) && from == (
+            Named { name: keys[j].name, holds: read.holds, unsaid: None, other: None });
+        lemma_key_value(e, keys, key, grouped, read, j);
+        assert(from == read_as(keys[j].name, read.holds));
     }
 }
 
@@ -502,7 +495,6 @@ pub(super) proof fn lemma_key_value(
         holds_key(keys, key, grouped),
         0 <= j < keys.len(),
         lower(keys[j].name) == lower(field.name),
-        field.unsaid is None,
     ensures
         key_read(e, keys, key, field) == key[j],
         forall|holds: Holds|

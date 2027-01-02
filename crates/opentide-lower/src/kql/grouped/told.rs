@@ -44,6 +44,10 @@ use crate::told::rows::within;
 use crate::told::windowed::ones;
 use crate::told::{alike, gives as term_gives, tells};
 
+#[cfg(verus_keep_ghost)]
+use super::super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what a module says
@@ -124,14 +128,20 @@ pub(in crate::kql) proof fn lemma_keys_mean(
         bare(here),
         here.row == row,
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row0,
-        had_room(k, after) ==> all_mean(made, on_row(q, t, row), w, here, keys),
+        had_room(k, after) && crate::kql::frame::plans_said(after.s.named(), w) ==> all_mean(
+            made,
+            on_row(q, t, row),
+            w,
+            here,
+            keys,
+        ),
 {
     let one = on_row(q, t, row);
     let shape = on_row(q, t, Seq::empty());
     lemma_fits(q, t, row);
-    crate::kql::frame::lemma_given_here(k.given@, t.given, q, row);
+    crate::kql::frame::lemma_given_here(k.given@, t.given, q, row, k.s.named());
     assert(crate::kql::frame::asked(k, row0, one));
     assert(asks(one, w, here));
     assert(covers_items(one, shape, keys)) by {
@@ -539,6 +549,7 @@ proof fn lemma_calls_read(
             values_in(aggregates_of(s)),
             calls,
         ),
+        crate::kql::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
         own.len() == aggs.len(),
@@ -600,7 +611,9 @@ proof fn lemma_calls_read(
         assert(is_read(own[k], e, calls[k]));
         assert(kept(here.row));
         lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+        crate::kql::staged::lemma_reads_on(k0, mid, row0, rowb, q, t);
         lemma_calls_mean(mid, rowb, after, row2, items, calls, q, t, here.row, w, here);
+        crate::kql::frame::lemma_fewer_plans(mid.s.named(), after.s.named(), w);
         assert(values_in(items)[k] == e);
         assert(covers_call(
             on_row(q, t, here.row),
@@ -644,6 +657,7 @@ proof fn lemma_rows_read(
         same_table(row0, rowb),
         had_room(k0, after),
         made.len() == keys_of(s).len(),
+        crate::kql::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
         by.terms.len() == made.len(),
@@ -684,7 +698,9 @@ proof fn lemma_rows_read(
         let here = at.on(i as nat, rows[i].row);
         assert(is_good(q, t, keys)(rows[i].row));
         lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+        crate::kql::staged::lemma_reads_on(k0, mid, row0, rowb, q, t);
         lemma_calls_mean(mid, rowb, after, row2, items, calls, q, t, here.row, w, here);
+        crate::kql::frame::lemma_fewer_plans(mid.s.named(), after.s.named(), w);
         lemma_key_given(q, t, keys, made, w, here, by.terms[n], n);
     }
     assert forall|i: int, n: int|
@@ -699,7 +715,9 @@ proof fn lemma_rows_read(
         let e = item_value(items[n]);
         assert(is_good(q, t, keys)(rows[i].row));
         lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+        crate::kql::staged::lemma_reads_on(k0, mid, row0, rowb, q, t);
         lemma_calls_mean(mid, rowb, after, row2, items, calls, q, t, here.row, w, here);
+        crate::kql::frame::lemma_fewer_plans(mid.s.named(), after.s.named(), w);
         assert(values_in(items)[n] == e);
         assert(covers_call(on_row(q, t, here.row), shape, values_in(items)[n]));
         assert(is_whole(calls[n], values_in(items)[n]));
@@ -1290,6 +1308,7 @@ proof fn lemma_out_given(
                 t,
                 item_value(aggregates_of(s)[k]),
             ),
+        crate::kql::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
         by.terms.len() == made.len(),
@@ -1399,6 +1418,7 @@ pub(super) proof fn lemma_texts_known(
         same_table(row0, rowb),
         reads_table(k0, row0, q, t),
         had_room(k0, after),
+        crate::kql::frame::plans_said(after.s.named(), w),
         sees(q, w),
     ensures
         forall|k: int|
@@ -1420,7 +1440,9 @@ pub(super) proof fn lemma_texts_known(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, row, w, here);
+    crate::kql::staged::lemma_reads_on(k0, mid, row0, rowb, q, t);
     lemma_calls_mean(mid, rowb, after, row2, items, calls, q, t, row, w, here);
+    crate::kql::frame::lemma_fewer_plans(mid.s.named(), after.s.named(), w);
     assert forall|k: int| 0 <= k < calls.len() implies made_ty(#[trigger] calls[k]) == reads_ty(
         q,
         t,
@@ -1474,6 +1496,7 @@ pub(super) proof fn lemma_groups_here(
             values_in(aggregates_of(s)),
             calls,
         ),
+        crate::kql::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
         is_told(p, all_names(keys_of(s), aggregates_of(s)), made, aggs),
@@ -1522,7 +1545,9 @@ pub(super) proof fn lemma_groups_here(
         ) by {
             assert(kept(here.row));
             lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, here.row, w, here);
+            crate::kql::staged::lemma_reads_on(k0, mid, row0, rowb, q, t);
             lemma_calls_mean(mid, rowb, after, row2, items, calls, q, t, here.row, w, here);
+            crate::kql::frame::lemma_fewer_plans(mid.s.named(), after.s.named(), w);
             lemma_key_given(q, t, keys, made, w, here, by.terms[n], n);
         }
         if let Ok(rows) = table(w, *input, at.part(0)) {

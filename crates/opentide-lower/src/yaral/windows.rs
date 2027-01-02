@@ -34,7 +34,7 @@ use opentide_semantics::number::{bin, down};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::fits;
+use opentide_semantics::text::{fits, int_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, one, over, with};
 #[cfg(verus_keep_ghost)]
@@ -70,6 +70,7 @@ use crate::made::{
     call_json, constant_says, dressed, each, lemma_any_term, lemma_dressed_plan,
     lemma_dressed_term, lemma_read_term, open_json, pair, put_in, says_plan, says_term, terms_say,
 };
+use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::applied::lemma_all_rows_given;
 #[cfg(verus_keep_ghost)]
@@ -183,6 +184,21 @@ pub(super) fn tumbled(plan: Plan, time: &str, seconds: i64, why: &Unknown, at: B
         assert(starts_block(all[0], time@, seconds as int, why.name()));
     }
     r
+}
+
+/// How far apart the hop windows of some seconds start, which no page says: each size has its own
+/// answer.
+#[verus_spec(r =>
+    ensures
+        r.name() == profile.says().language + seq![':'] + "hop_step"@ + seq![':'] + int_text(seconds as int),
+)]
+pub(super) fn step_of(profile: &Profile, seconds: i64) -> Unknown {
+    let mut why = profile.unknown("hop_step");
+    let mut id = why.id.clone();
+    id.push(':');
+    id.push_str(&crate::eql::value::written(seconds));
+    why.id = id;
+    why
 }
 
 /// A row for each hop window that holds the time in a column. How far apart the windows start

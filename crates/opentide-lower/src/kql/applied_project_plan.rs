@@ -614,8 +614,8 @@ pub(in crate::kql) proof fn lemma_projected_step(
                 if had_room(before, after) && stands(before, mid, q, c) {
                     assert(beside_asked(before, mid, q, w, c, e));
                     let set = choose|set: Seq<(String, Term)>| #[trigger]
-                        sets_beside(before, mid, wide, set, q, c, items);
-                    lemma_dropped_stands(before, mid, wide, to, set, gone, q, w, t, s, c, e);
+                        sets_beside(after, mid, wide, set, q, c, items);
+                    lemma_dropped_stands(after, mid, wide, to, set, gone, q, w, t, s, c, e);
                 }
             }
         }

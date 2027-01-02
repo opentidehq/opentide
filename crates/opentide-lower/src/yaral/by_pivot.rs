@@ -624,7 +624,7 @@ proof fn lemma_agreed_there(
 }
 
 /// A row and copy that a variable has among those that are kept.
-proof fn lemma_option_row(
+pub(super) proof fn lemma_option_row(
     ctx: MeansCtx,
     var: Text,
     keep: spec_fn(Text, super::meaning::stages::data::Source) -> bool,

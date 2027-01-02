@@ -50,7 +50,7 @@ use super::linked::{
     Chained, Said, agree, agreed, all_told, at_places, given_to, input_at, lemma_linked_rows,
 };
 use super::matched::matched;
-use super::meaning::asked::{Asked, Typing};
+use super::meaning::asked::{Asked, Typing, untyped};
 use super::meaning::fields::{field_value, path_type};
 use super::meaning::functions::letter_case;
 use super::meaning::holds;
@@ -68,6 +68,7 @@ use super::paired::{Link, spine, vars_of};
 use super::parts::pointed;
 use super::query::{Events, Window, all_conjuncts, are_sorted, sorted_from};
 use super::sorting::{Place, Sorting, among, filters_on, is_sorted, sorts};
+use super::sourced::sources_plain;
 use super::spans::Lie;
 use super::windowed::starts_some;
 use crate::made::says_plan;
@@ -680,7 +681,7 @@ pub(super) open spec fn zero_held(h: Held, x: Text) -> bool {
         if h.typed.contains_key(x) {
             h.typed[x]
         } else {
-            Typing::Unknown
+            untyped()
         },
     )
 }
@@ -884,6 +885,8 @@ pub(super) open spec fn handed(
 /// text as they are, no entity, and one event for two variables let be.
 pub(super) open spec fn plain_query(ctx: Ctx) -> bool {
     &&& plain_lines(ctx.query)
+    &&& sources_plain(ctx.query)
+    &&& ctx.data.stages.dom() == Set::<Text>::empty()
     &&& keeps_case(ctx)
     &&& !second(ctx.base.env, "yaral:same_event"@)
     &&& forall|v: Text| #[trigger]

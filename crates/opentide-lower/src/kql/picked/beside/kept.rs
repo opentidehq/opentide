@@ -188,9 +188,11 @@ pub(super) proof fn lemma_beside_typed(
         at_work(k, from, q, t),
         had_room(k, after),
         sees(q, w),
+        crate::kql::frame::plans_said(after.s.named(), w),
     ensures
         walked.calls.len() == others_of(aggregates_of(s)).len(),
         had_room(k, walked.mid),
+        crate::kql::frame::plans_said(walked.mid.s.named(), w),
         forall|n: int|
             0 <= n < walked.calls.len() ==> made_ty(#[trigger] walked.calls[n]) == read_type(
                 on_row(q, t, Seq::empty()),
@@ -202,6 +204,7 @@ pub(super) proof fn lemma_beside_typed(
     let shape = on_row(q, t, Seq::empty());
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, the_pick(aggs));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(same_table(walked.row0, walked.rowb));
     let row = choose|row: Record| #[trigger] super::told::is_seen(q, t, e, others, row);
@@ -213,6 +216,7 @@ pub(super) proof fn lemma_beside_typed(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k, walked.row0, walked.mid, walked.row1, e, walked.made, q, t, row, w, here);
+    crate::kql::staged::lemma_reads_on(k, walked.mid, walked.row0, walked.rowb, q, t);
     lemma_calls_mean(
         walked.mid,
         walked.rowb,
@@ -227,6 +231,7 @@ pub(super) proof fn lemma_beside_typed(
         here,
     );
     assert(had_room(k, walked.mid));
+    crate::kql::frame::lemma_fewer_plans(walked.mid.s.named(), after.s.named(), w);
     assert forall|n: int| 0 <= n < walked.calls.len() implies made_ty(#[trigger] walked.calls[n])
         == read_type(shape, item_value(others[n])) by {
         let x = item_value(others[n]);
@@ -966,7 +971,7 @@ proof fn lemma_beside_keep_at(
         at_work(k, from, q, t),
         all_suit(walked.calls, others_of(aggregates_of(s))),
         had_room(k, after),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
             window,
             from.plan.formal(),
@@ -988,7 +993,7 @@ proof fn lemma_beside_keep_at(
             shown_of(the_pick(aggregates_of(s))).ordered,
         ),
         says_plan(kept, p1),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at1),
     ensures
         match table(w, p1, at1) {
@@ -1013,6 +1018,7 @@ proof fn lemma_beside_keep_at(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, pick);
     assert(picked_values(keys, pick) == values_in(e));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(walked.made.len() == e.len());
     lemma_beside_typed(k, from, after, s, walked, to, q, t, w);
@@ -1159,10 +1165,10 @@ pub(super) proof fn lemma_beside_kept(
         at_work(k, from, q, t),
         all_suit(walked.calls, others_of(aggregates_of(s))),
         had_room(k, after),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         known(to.columns@) == after_stage(q, t, s).columns,
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
     ensures
         match table(w, p, at) {
@@ -1186,6 +1192,7 @@ pub(super) proof fn lemma_beside_kept(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, pick);
     assert(picked_values(keys, pick) == values_in(e));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(walked.made.len() == e.len());
     assert(walked.calls.len() == others_of(aggs).len());

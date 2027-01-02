@@ -2,7 +2,6 @@
 //! proof is said of is in `kql::computed` and `kql::computed_plan`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use super::cut::count_written;
@@ -483,6 +482,7 @@ impl Kql<'_> {
             meant_computed(known(table.columns@), *of),
         ensures
             forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) ==> #[trigger] walks_stage(*old(self), table, *final(self), r, s),
+        decreases *of,
     )]
     pub(super) fn computed(&mut self, table: Table, of: &Expand) -> Table {
         proof_decl! {
