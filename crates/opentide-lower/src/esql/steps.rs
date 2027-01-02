@@ -2719,6 +2719,7 @@ impl Lower<'_> {
 
     /// `INLINE STATS`, whose rows keep their `$sort.` columns, and so their order. Nothing says
     /// so of the box that stands for one that is not lowered.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

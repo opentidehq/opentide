@@ -390,6 +390,7 @@ impl Lower<'_> {
 #[verus_verify]
 impl Lower<'_> {
     /// An `INLINE STATS` of which a key may be a list.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
             old(self).aggs is None,
