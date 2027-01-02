@@ -1221,6 +1221,85 @@ pub(in crate::kql) proof fn lemma_anew_walked(
     }
 }
 
+/// A walk that says that the query is too large promises nothing more.
+pub(in crate::kql) proof fn lemma_anew_marked(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    one: Table,
+    k1: Kql,
+    mid: Table,
+    last: Kql,
+    to: Table,
+    s: Stage,
+    cols: Seq<(String, Type)>,
+)
+    requires
+        !from.open,
+        is_first(one, cols),
+        s.is matches Does::Apply(x, _, _) && x.asked matches Some(asked) && known(cols)
+            == passed_of(known(from.columns@), asked@),
+        walks_stage(k, one, k1, mid, expansion(s)),
+        last.s.large().len() > k1.s.large().len(),
+    ensures
+        walks_anew(ordered, k, from, last, Ok(to), s),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_applied_anew(q, t, s) && ordered
+            == order_is_read(q.names) implies carries(k, from, last, to, q, t, applied(q, t, s)) by {
+        lemma_marked_at(k, from, one, k1, mid, s, cols, q, w, t);
+    }
+}
+
+/// The walk of its lists takes no mark away.
+#[verifier::spinoff_prover]
+proof fn lemma_marked_at(
+    k: Kql,
+    from: Table,
+    one: Table,
+    k1: Kql,
+    mid: Table,
+    s: Stage,
+    cols: Seq<(String, Type)>,
+    q: Asked,
+    w: World,
+    t: Tabled,
+)
+    requires
+        !from.open,
+        is_first(one, cols),
+        s.is matches Does::Apply(x, _, _) && x.asked matches Some(asked) && known(cols)
+            == passed_of(known(from.columns@), asked@),
+        walks_stage(k, one, k1, mid, expansion(s)),
+        at_work(k, from, q, t),
+        sees(q, w),
+        covers_applied_anew(q, t, s),
+    ensures
+        k1.s.large().len() >= k.s.large().len(),
+{
+    hide(covers_anew);
+    hide(covers_expansion);
+    hide(after_stages);
+    hide(expanded);
+    let none: Record = Seq::empty();
+    let pass = none_passed(cols);
+    let (ex, first) = (expansion(s), one_of(t, cols, none, pass));
+    assert(covers_apart(q, t, s)) by {
+        reveal_with_fuel(covers_applied_anew, 1);
+    }
+    lemma_none_passed(cols);
+    assert(is_passed(q, t, s, cols, none, pass));
+    lemma_one_at_work(k, from, one, q, t, cols, none, pass);
+    assert(covers_one(q, t, s, cols, none, pass)) by {
+        reveal_with_fuel(covers_applied_anew, 1);
+    }
+    assert(covers_stage(q, first, ex)) by {
+        reveal_with_fuel(covers_stage, 1);
+    }
+    assert(carries(k, one, k1, mid, q, first, after_stage(q, first, ex)));
+}
+
 // ------------------------------------------------------------------ where there is none
 /// An `mv-apply` of another kind is not covered here.
 pub(in crate::kql) proof fn lemma_anew_none(ordered: bool, k: Kql, from: Table, s: Stage)

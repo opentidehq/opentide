@@ -6,6 +6,8 @@
 //!
 //! Verus: pending #5243
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 use vstd::prelude::*;
 
 use super::super::Kql;
@@ -19,16 +21,22 @@ use super::super::anew::listed::{title, titles};
 use super::super::anew::read::{holds_each, sends_each};
 #[cfg(verus_keep_ghost)]
 use super::super::anew::walked::{
-    is_around, is_left, lemma_anew_none, lemma_anew_not_expanded, lemma_anew_walked,
+    is_around, is_first, is_left, is_one, lemma_anew_marked, lemma_anew_none,
+    lemma_anew_not_expanded,
+    lemma_anew_walked, walked_around,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::anew::{hides, param_of};
+#[cfg(verus_keep_ghost)]
+use super::super::computed::{are_computed, hides_as};
 #[cfg(verus_keep_ghost)]
 use super::super::frame::known;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::tables::rows::has_column;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::tables::shapes::set_columns;
+#[cfg(verus_keep_ghost)]
+use super::super::spread::are_plain_lists;
 #[cfg(verus_keep_ghost)]
 use super::super::staged::walks_stage;
 use super::super::tree::{Does, Expand, Gives, Item, Name, Says, Stage};
@@ -184,9 +192,9 @@ fn passed(cols: &[(String, Type)]) -> Passed {
         proof! {
             let (was, is) = (cols@.take(i as int), cols@.take(i + 1));
             assert(is =~= was.push(cols@[i as int]));
-            assert(forall|c: int| 0 <= c < i ==> cells@[c] == cells0[c]);
-            assert(forall|c: int| 0 <= c < i ==> set@[c] == set0[c]);
-            assert(forall|c: int| 0 <= c < i ==> params@[c] == params0[c]);
+            assert(forall|c: int| 0 <= c < i ==> #[trigger] cells@[c] == cells0[c]);
+            assert(forall|c: int| 0 <= c < i ==> #[trigger] set@[c] == set0[c]);
+            assert(forall|c: int| 0 <= c < i ==> #[trigger] params@[c] == params0[c]);
         }
         i += 1;
     }
@@ -548,6 +556,31 @@ fn put_around(table: Table, of: &Expand, made: Table, around: Around) -> Table {
 
 #[verus_verify]
 impl Kql<'_> {
+    /// The one row for each element of the lists; none where they are neither columns nor
+    /// computed.
+    #[verus_spec(r =>
+        requires
+            of.limit is None,
+            of.index is None,
+        ensures
+            r is None ==> *final(self) == *old(self) && !are_plain_lists(known(one.columns@), *of) && !(
+                are_computed(known(one.columns@), *of) && forall|i: int|
+                    0 <= i < of.lists@.len() ==> !has_column(known(one.columns@), #[trigger] hides_as(*of, i))
+            ),
+            r matches Some(mid) ==> forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
+                ==> #[trigger] walks_stage(*old(self), one, *final(self), mid, s),
+        decreases *of, 1nat,
+    )]
+    fn each_listed(&mut self, one: Table, of: &Expand) -> Option<Table> {
+        if let Some(pairs) = lists::lists_by_name(&one, of) {
+            Some(self.applied_in_place(one, of, pairs))
+        } else if computed::are_computed_apart(&one, of) {
+            Some(self.computed(one, of))
+        } else {
+            None
+        }
+    }
+
     /// Such an `mv-apply`. The table is given back where it is none that is shown.
     #[cfg_attr(
         target_pointer_width = "64",
@@ -601,25 +634,25 @@ impl Kql<'_> {
             after,
         } = passed(&cols);
         proof_decl! { let ghost (written0, cells0, set0, params0, after0) = (written@, cells, set@, params@, after@); }
-        let one = Table::new(Plan::values(written, vec![cells]), cols, false);
+        let rows = vec![cells];
+        proof! { assert(rows@ =~= seq![cells0]); }
+        let one = Table::new(Plan::values(written, rows), cols, false);
         let one = with_lists(one, &table);
         proof_decl! { let ghost first = one; }
-        let mid = if let Some(pairs) = lists::lists_by_name(&one, of) {
-            self.applied_in_place(one, of, pairs)
-        } else if computed::are_computed_apart(&one, of) {
-            self.computed(one, of)
-        } else {
+        let plans = self.s.plans();
+        let Some(mid) = self.each_listed(one, of) else {
             proof! { lemma_anew_not_expanded(ordered, k, from, first, s, names); }
             return Err(table);
         };
         proof_decl! { let ghost (k1, mid0) = (*self, mid); }
-        let plans = self.s.plans();
+        proof! { assert(walks_stage(k, first, k1, mid0, expansion(s))); }
         let made = self.stages(stages, mid, ordered);
         proof_decl! { let ghost (k2, made0) = (*self, made); }
         if self.s.plans() != plans {
             // Nothing that `asked` lets through names a plan. One would be read outside of the
             // row, so the query is one box then.
             self.s.too_large(at);
+            proof! { lemma_anew_marked(ordered, k, from, first, k1, mid0, *self, made, s, names); }
             return Ok(made);
         }
         proof_decl! { let ghost of0 = *of; }
@@ -633,6 +666,17 @@ impl Kql<'_> {
                 );
         }
         proof! {
+            assert(is_first(first, names));
+            assert(is_one(first.plan.formal(), names, written0, cells0));
+            assert(known(names) == passed_of(known(from.columns@), asked@));
+            assert(is_left(from, made0, r, of0, gone0));
+            assert(expansion(s).is matches Does::Expand(x) && x == of0);
+            assert(walks_stage(k, first, k1, mid0, expansion(s)));
+            assert(k2.s.named().len() == k.s.named().len());
+            assert(walked_around(
+                ordered, k, from, first, k1, mid0, k2, made0, r, s, names, written0, cells0,
+                set0, params0, gone0, after0, second, third,
+            ));
             lemma_anew_walked(
                 ordered, k, from, first, k1, mid0, k2, made0, r, s, names, written0, cells0,
                 set0, params0, gone0, after0, second, third,

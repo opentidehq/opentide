@@ -805,10 +805,16 @@ pub(in crate::kql) open spec fn covers_expansion(q: Asked, t: Tabled, x: Expand)
 /// Whether it covers an `mv-apply` whose pipeline makes its rows anew: each stage of it over what
 /// the ones before it make of each row that the table may have.
 pub(in crate::kql) open spec fn covers_applied_anew(q: Asked, t: Tabled, s: Stage) -> bool
+    decreases s, 1nat,
+{
+    covers_apart(q, t, s) && covers_passed(q, t, s)
+}
+
+/// Whether each stage of the pipeline is covered over each row that is passed to it.
+pub(in crate::kql) open spec fn covers_passed(q: Asked, t: Tabled, s: Stage) -> bool
     decreases s, 0nat,
 {
-    &&& covers_apart(q, t, s)
-    &&& s.is matches Does::Apply(x, of, _) && forall|
+    s.is matches Does::Apply(x, of, _) && forall|
         cols: Seq<(String, Type)>,
         row: Record,
         params: Map<Text, Value>,
@@ -824,7 +830,7 @@ pub(in crate::kql) open spec fn covers_applied_anew(q: Asked, t: Tabled, s: Stag
 
 /// Whether the proof covers a stage, of this table.
 pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool
-    decreases of, 1nat,
+    decreases of, 2nat,
 {
     match of.is {
         Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@) || covers_picked(
@@ -1332,7 +1338,7 @@ proof fn lemma_told_sorted(j: formal::Json, named: Seq<(Text, formal::Json)>, q:
     }
     if gives(j, named, q, t) {
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
             q,
             u,
             w,
@@ -1344,7 +1350,7 @@ proof fn lemma_told_sorted(j: formal::Json, named: Seq<(Text, formal::Json)>, q:
     }
     if gives(j, named, q, u) {
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(j, p) && runs(q, w, named) && stood(t, at) implies #[trigger] gives_so(
             q,
             t,
             w,
@@ -1768,8 +1774,6 @@ pub(in crate::kql) proof fn lemma_carries_on(
     ensures
         carries(k, from, k2, to, q, t, v),
 {
-    hide(works);
-    hide(stands);
     let (a, b, c) = (k.s.named(), k1.s.named(), k2.s.named());
     assert(extends(a, c)) by {
         assert forall|i: int| 0 <= i < a.len() implies #[trigger] c[i] == a[i] by {

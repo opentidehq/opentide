@@ -463,8 +463,9 @@ pub(in crate::kql) proof fn lemma_passes_on(
                 assert(bare[i] == row);
                 assert(wide[i].row == given_row(columns, gone, row));
                 assert(passed_in(params, values(wide[i].row)) == given_to(columns, row)) by {
-                    assert forall|c: int| 0 <= c < columns.len() implies values(wide[i].row)[c]
-                        == column(Value::Map(row), columns[c]) by {
+                    assert forall|c: int| 0 <= c < columns.len() implies #[trigger] values(
+                        wide[i].row,
+                    )[c] == column(Value::Map(row), columns[c]) by {
                         lemma_reads_back(columns, gone, row, c);
                     }
                     assert(Seq::new(params.len(), |k: int| (params[k].0, values(wide[i].row)[k]))

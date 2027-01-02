@@ -1526,7 +1526,7 @@ proof fn lemma_kept_opened(
         is_kept_stage(t, y),
         gives(from, named, q, t),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
         says_plan(c, p),
         are_held(set, y, y.lists@.len()),
         are_kept_pairs(pairs, y),
@@ -1563,7 +1563,7 @@ proof fn lemma_kept_opened(
     lemma_sets(a, from, set, pa);
     let source = *pa->Map_input;
     let bottom = there.part(0);
-    assert(bare(bottom));
+    assert(stood(t, bottom));
     reveal(gives);
     assert(gives_so(q, t, w, source, bottom));
     match table(w, source, bottom) {

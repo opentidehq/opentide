@@ -483,7 +483,7 @@ impl Kql<'_> {
             meant_computed(known(table.columns@), *of),
         ensures
             forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) ==> #[trigger] walks_stage(*old(self), table, *final(self), r, s),
-        decreases *of,
+        decreases *of, 0nat,
     )]
     pub(super) fn computed(&mut self, table: Table, of: &Expand) -> Table {
         proof_decl! {

@@ -2178,7 +2178,9 @@ proof fn lemma_same_summary(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     hide(after_stage);
     hide(shape_step);
     if let Does::Summarize(aggs, keys) = stage.is {
-        if super::grouped::tells_groups(keys@, aggs@) {
+        if super::around::taken::takes_around(keys@, aggs@) {
+            super::around::walked::lemma_same_around(q, was, before, stage);
+        } else if super::grouped::tells_groups(keys@, aggs@) {
             super::grouped::lemma_same_groups(q, was, before, stage);
         } else if super::picked::picks_rows(keys@, aggs@) {
             super::picked::lemma_same_picked(q, was, before, stage);
@@ -2266,6 +2268,71 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     }
 }
 
+/// The same of an `extend` that is covered over some other table.
+#[verifier::spinoff_prover]
+proof fn lemma_kind_extend(q: Asked, was: Tabled, before: Tabled, some: Tabled, stage: Stage)
+    requires
+        same_columns(was, before),
+        stage.is is Extend,
+        covers_stage(q, some, stage),
+    ensures
+        same_columns(shape_step(q, was, stage), after_stage(q, before, stage)),
+{
+    lemma_same_extend(q, was, before, stage);
+}
+
+/// The same of a `summarize` that is covered over some other table.
+#[verifier::spinoff_prover]
+proof fn lemma_kind_summary(q: Asked, was: Tabled, before: Tabled, some: Tabled, stage: Stage)
+    requires
+        same_columns(was, before),
+        stage.is is Summarize,
+        covers_stage(q, some, stage),
+    ensures
+        same_columns(shape_step(q, was, stage), after_stage(q, before, stage)),
+{
+    let (keys, aggs) = (
+        super::meaning::tables::grouped::keys_of(stage),
+        super::meaning::tables::grouped::aggregates_of(stage),
+    );
+    if super::around::taken::takes_around(keys, aggs) {
+        super::around::walked::lemma_same_around(q, was, before, stage);
+    } else if super::grouped::tells_groups(keys, aggs) {
+        super::grouped::lemma_same_groups(q, was, before, stage);
+    } else {
+        lemma_kind_picked(q, was, before, stage);
+    }
+}
+
+/// The same of one that picks rows.
+#[verifier::spinoff_prover]
+proof fn lemma_kind_picked(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        same_columns(was, before),
+        stage.is is Summarize,
+        ({
+            let (keys, aggs) = (
+                super::meaning::tables::grouped::keys_of(stage),
+                super::meaning::tables::grouped::aggregates_of(stage),
+            );
+            super::picked::picks_rows(keys, aggs) || super::picked::alone::picks_alone(keys, aggs)
+                || super::picked::beside::picks_beside(keys, aggs)
+        }),
+    ensures
+        same_columns(shape_step(q, was, stage), after_stage(q, before, stage)),
+{
+    hide(after_stage);
+    hide(shape_step);
+    let keys = super::meaning::tables::grouped::keys_of(stage);
+    assert(super::meaning::tables::grouped::keyed_plainly(stage)) by {
+        assert forall|j: int| 0 <= j < keys.len() implies !((
+        #[trigger] keys[j]).gives is Several) by {
+            assert(super::picked::key_column(keys[j]) is Some);
+        }
+    }
+    super::picked::beside::lemma_same_summary(q, was, before, stage);
+}
+
 /// The same of a stage of an `mv-apply` that makes its rows anew, which is covered over some
 /// other table: of the stage itself that says enough.
 #[verifier::spinoff_prover]
@@ -2286,27 +2353,10 @@ pub(in crate::kql) proof fn lemma_kind_shape(
     hide(after_stage);
     hide(shape_step);
     match stage.is {
-        Does::Extend(_) => {
-            assert(on_row(q, was, Seq::empty()) == on_row(q, before, Seq::empty()));
-            lemma_same_types(q, was, before, stage, items_of(stage).len());
-            reveal(after_stage);
-            reveal(shape_step);
-        },
+        Does::Extend(_) => lemma_kind_extend(q, was, before, some, stage),
         Does::Project(_) => lemma_same_project(q, was, before, stage),
         Does::Count(_) => lemma_same_count(q, was, before, stage),
-        Does::Summarize(aggs, keys) => {
-            if super::around::taken::takes_around(keys@, aggs@) {
-                super::around::walked::lemma_same_around(q, was, before, stage);
-            } else if super::grouped::tells_groups(keys@, aggs@) {
-                super::grouped::lemma_same_groups(q, was, before, stage);
-            } else if super::picked::picks_rows(keys@, aggs@) {
-                super::picked::lemma_same_picked(q, was, before, stage);
-            } else if super::picked::alone::picks_alone(keys@, aggs@) {
-                super::picked::alone::lemma_same_alone(q, was, before, stage);
-            } else {
-                super::picked::beside::lemma_same_beside(q, was, before, stage);
-            }
-        },
+        Does::Summarize(..) => lemma_kind_summary(q, was, before, some, stage),
         _ => lemma_same_others(q, was, before, stage),
     }
 }
@@ -2961,6 +3011,77 @@ proof fn lemma_covered_kinds(q: Asked, of: Source)
     hide(covers_workspace);
 }
 
+/// What a `print` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_print(q: Asked, of: Source)
+    requires
+        of.is is Print,
+    ensures
+        source(q, of) == tables::printed(q, of),
+{
+}
+
+/// What a name begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_named(q: Asked, of: Source)
+    requires
+        of.is is Named,
+    ensures
+        of.is matches Primary::Named(n) ==> source(q, of) == named_table(q, n),
+{
+}
+
+/// What a pipeline in brackets begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_of(q: Asked, of: Source)
+    requires
+        of.is is Of || of.is is Once,
+    ensures
+        of.is matches Primary::Of(t) ==> source(q, of) == tabled(q, t),
+        of.is matches Primary::Once(t) ==> source(q, of) == tabled(q, t),
+{
+}
+
+/// What a call begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_call(q: Asked, of: Source)
+    requires
+        of.is is Call,
+    ensures
+        of.is matches Primary::Call(e) ==> source(q, of) == tables::called_table(q, *e),
+{
+}
+
+/// What a `union` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_union(q: Asked, of: Source)
+    requires
+        of.is is Union,
+    ensures
+        source(q, of) == tables::joined::union_source(q, of),
+{
+}
+
+/// What a `datatable` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_written(q: Asked, of: Source)
+    requires
+        of.is is Written,
+    ensures
+        source(q, of) == tables::written_table(q, of),
+{
+}
+
+/// What a `range` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_points(q: Asked, of: Source)
+    requires
+        of.is is Points,
+    ensures
+        source(q, of) == tables::ranged(q, of),
+{
+}
+
 /// What a pipeline begins with, by its kind.
 #[verifier::spinoff_prover]
 proof fn lemma_source_is(q: Asked, of: Source)
@@ -2974,18 +3095,17 @@ proof fn lemma_source_is(q: Asked, of: Source)
         of.is is Written ==> source(q, of) == tables::written_table(q, of),
         of.is is Points ==> source(q, of) == tables::ranged(q, of),
 {
-    hide(covers_source);
-    hide(covers_tabular);
-    hide(tabled);
-    hide(named_table);
-    hide(tables::called_table);
-    hide(tables::printed);
-    hide(tables::joined::union_source);
-    hide(tables::written_table);
-    hide(tables::external_table);
-    hide(tables::finds::search_source);
-    hide(super::meaning::table_named);
-    hide(tables::ranged);
+    hide(source);
+    match of.is {
+        Primary::Print(_) => lemma_source_is_print(q, of),
+        Primary::Named(_) => lemma_source_is_named(q, of),
+        Primary::Of(_) | Primary::Once(_) => lemma_source_is_of(q, of),
+        Primary::Call(_) => lemma_source_is_call(q, of),
+        Primary::Union(_) => lemma_source_is_union(q, of),
+        Primary::Written(..) => lemma_source_is_written(q, of),
+        Primary::Points(..) => lemma_source_is_points(q, of),
+        _ => {},
+    }
 }
 
 /// So has one of this kind.
