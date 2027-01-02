@@ -22,6 +22,8 @@ use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
 use super::narrowed::{lemma_narrowed, lemma_reordered};
 #[cfg(verus_keep_ghost)]
+use super::picked::alone::{Alone, is_walked_alone, lemma_alone};
+#[cfg(verus_keep_ghost)]
 use super::picked::beside::{Walked, is_walked_beside, lemma_beside};
 #[cfg(verus_keep_ghost)]
 use super::picked::lemma_picked;
@@ -75,8 +77,10 @@ mod parse;
 pub(in crate::kql) mod parse_regex;
 mod parse_typed;
 pub(in crate::kql) mod picked;
+mod picks_alone;
 mod picks_beside;
 mod printed;
+mod projected;
 mod renamed;
 mod sources;
 mod summarize;
@@ -485,6 +489,16 @@ impl Kql<'_> {
                             let walked = choose|walked: Walked|
                                 #[trigger] is_walked_beside(*old(self), was, *self, r, keys@, aggs@, walked);
                             lemma_beside(*old(self), was, *self, *of, walked, r);
+                            lemma_walked(ordered, *old(self), was, *self, r, *of);
+                        }
+                        return r;
+                    }
+                    if picks_alone::is_picked_alone(&table, keys, aggs) {
+                        let r = self.picks_alone_rows(table, keys, aggs, of);
+                        proof! {
+                            let walked = choose|walked: Alone|
+                                #[trigger] is_walked_alone(*old(self), was, *self, r, keys@, aggs@, walked);
+                            lemma_alone(*old(self), was, *self, *of, walked, r);
                             lemma_walked(ordered, *old(self), was, *self, r, *of);
                         }
                         return r;

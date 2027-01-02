@@ -1,7 +1,7 @@
 //! Comparisons and patterns of what `TO_LOWER` and `TO_UPPER` give, which the
 //! engine reads without computing the call, and `LIKE` and `RLIKE`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_esql::reading::{Compare, Expr, Like, Says};
 

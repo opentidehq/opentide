@@ -308,7 +308,7 @@ impl Kql<'_> {
         ensures
             table.copies.keeps_none() ==> r == table,
     )]
-    pub(super) fn let_go(mut table: Table, all: bool) -> Table {
+    pub(in crate::kql) fn let_go(mut table: Table, all: bool) -> Table {
         let gone = table.copies.let_go(all);
         Self::dropped(table, gone)
     }
@@ -405,7 +405,7 @@ impl Kql<'_> {
         );
         self.give(
             number,
-            Held::Rows(rows.plan, rows.columns, rows.open, rows.order),
+            Held::Rows(rows.plan, rows.columns, rows.open, rows.order, rows.copies),
         );
         self.bound.insert(name.to_owned());
         Table { plan, ..table }
@@ -730,7 +730,7 @@ impl Kql<'_> {
         );
         drop.retain(|old| !set.iter().any(|(new, _)| new == old));
         let mut table = table;
-        let made = table.copies.made(&set);
+        let made = table.copies.renamed(&set, &table.columns);
         let held = (table.copies).after(made, |name| !drop.iter().any(|old| old == name));
         drop.retain(|old| !held.contains(old));
         let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));

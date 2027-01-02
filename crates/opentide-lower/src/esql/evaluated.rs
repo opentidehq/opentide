@@ -24,6 +24,9 @@ use super::flags_proof::{
     says_flags,
 };
 #[cfg(verus_keep_ghost)]
+use super::others::asks_whole;
+use super::others::places_of_fields;
+#[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, all_titled, title};
@@ -42,15 +45,18 @@ broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans
 #[verus_verify]
 impl Lower<'_> {
     /// Fields of `EVAL` whose name has a parameter: the engine is asked of the command.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            asks_whole(old(self).text@, plan.formal(), called@, fields@.map_values(|one: Field| one.at), BoxRows::Any, r.formal()),
     )]
     fn eval_boxed(&mut self, plan: Plan, at: ByteSpan, fields: &[Field], called: &str) -> Plan {
-        let args = self.texts(fields.iter().map(|field| field.at));
-        self.boxed_stage(at, called, args, BoxRows::Any, vec![plan], None)
+        let places = places_of_fields(fields, &[]);
+        proof! {
+            let at = |one: Field| one.at;
+            assert(fields@.map_values(at) + Seq::<Field>::empty().map_values(at) =~= fields@.map_values(at));
+        }
+        self.whole_boxed(plan, at, called, &places, BoxRows::Any)
     }
 
     /// Each field sets a column of the rows its input gives, one `map` for each.

@@ -13,7 +13,7 @@ use opentide_semantics::value::{Record, Value};
 use opentide_semantics::words::{Dir, KeepTies, ListKey, MissingKey, PastKeep, Place};
 use vstd::prelude::*;
 
-use super::groups::{is_grouped, is_some_of, keys_by, rises};
+use super::groups::{has_key, in_a_group, is_grouped, is_some_of, keys_by, rises};
 use super::parts::{is_first_of_each, lemma_keep_first_of_each_on, upto};
 use super::plans::lemma_node;
 use super::rows::{directions, is_sorted, lemma_stands_order, stands, within};
@@ -101,6 +101,68 @@ pub proof fn lemma_best_node(
         ) by {
             assert(each(per)->List_0[k] == per[k].formal());
         }
+    }
+}
+
+/// The same of a `keep` with no terms of `per` and nothing said of a missing key: all rows are
+/// one group.
+pub proof fn lemma_best_node_all(
+    j: formal::Json,
+    input: formal::Json,
+    n: formal::Json,
+    order: Order,
+    p: means::Plan,
+)
+    requires
+        is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, n),
+                ("per"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+        // What `Limit::by(From::Engine, 1)` and `MissingKey::Same` write.
+        n == by_whom(1u32.formal(), From::Engine),
+        says_plan(j, p),
+    ensures
+        p matches means::Plan::Keep { input: q, per: by, order: said, ties, past, .. } && says_plan(
+            input,
+            *q,
+        ) && by.terms.len() == 0 && by.missing is None && by.list == means::Choice::Set(
+            ListKey::Whole,
+        ) && ties == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut)
+            && (said matches means::Choice::Set(keys) && keys.len() == order.0@.len() && forall|
+            i: int,
+        |
+            0 <= i < keys.len() ==> says_order_key(order_key(order.0@[i]), #[trigger] keys[i])),
+        p matches means::Plan::Keep { n: count, .. } && forall|e: Env| #[trigger]
+            taken(e, count) == 1,
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("n");
+    reveal_strlit("per");
+    reveal_strlit("order");
+    reveal_strlit("ties");
+    reveal_strlit("past");
+    reveal_strlit("missing_key");
+    reveal_strlit("list_key");
+    let members = seq![
+        ("input"@, input),
+        ("n"@, n),
+        ("per"@, each(Seq::<Term>::empty())),
+        ("order"@, order.formal()),
+    ];
+    lemma_node(j, "keep"@, members);
+    assert(members[0].0 == "input"@ && members[1].0 == "n"@ && members[2].0 == "per"@
+        && members[3].0 == "order"@);
+    lemma_keep_says(j, p);
+    if let means::Plan::Keep { n: count, per: by, order: said, ties, past, .. } = p {
+        lemma_count(1u32, count);
+        lemma_order(order, said);
     }
 }
 
@@ -325,6 +387,89 @@ pub proof fn lemma_best_rows(
                 );
             }
         }
+    }
+}
+
+/// Whether a row of a table is one that no other of it stands before.
+pub open spec fn is_best_row(
+    rows: Table,
+    by: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    pick: int,
+) -> bool {
+    &&& 0 <= pick < rows.len()
+    &&& forall|i: int|
+        0 <= i < rows.len() ==> !(stands(
+            by,
+            as_keys(values(rows[pick].row)),
+            as_keys(values((#[trigger] rows[i]).row)),
+            by.len(),
+        ) is After)
+}
+
+/// Where all rows have the same one key, the best of each group is the best of all rows.
+pub proof fn lemma_one_group(
+    rows: Table,
+    keys: spec_fn(Record) -> Seq<Seq<Value>>,
+    by: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    groups: Seq<Group>,
+    picks: Seq<int>,
+    out: Table,
+    one: Seq<Value>,
+)
+    requires
+        is_best_of_each(rows, keys, by, values, groups, picks, out),
+        forall|i: int| 0 <= i < rows.len() ==> keys(#[trigger] rows[i].row) == seq![one],
+    ensures
+        out.len() == (if rows.len() == 0 {
+            0int
+        } else {
+            1
+        }),
+        rows.len() > 0 ==> exists|pick: int| #[trigger]
+            is_best_row(rows, by, values, pick) && out[0] == rows[pick],
+{
+    assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] groups[g]).values == one
+        && rows.len() > 0 by {
+        let first = groups[g].rows[0];
+        assert(groups[g].rows.contains(first));
+        assert(keys(rows[first].row) == seq![one]);
+        assert(keys(rows[first].row).contains(groups[g].values));
+    }
+    if groups.len() > 1 {
+        assert(groups[0].values == one && groups[1].values == one);
+        assert(as_keys(groups[0].values) != as_keys(groups[1].values));
+    }
+    if rows.len() == 0 {
+        if groups.len() > 0 {
+            assert(groups[0].values == one);
+        }
+        assert(out =~= Seq::empty());
+    } else {
+        assert(keys(rows[0].row) == seq![one]);
+        assert(keys(rows[0].row)[0] == one);
+        assert(in_a_group(groups, keys(rows[0].row)[0]));
+        assert(groups.len() == 1);
+        let members = groups[0].rows;
+        let pick = picks[0];
+        assert(members.contains(pick));
+        assert(groups[0].values == one);
+        assert forall|i: int| 0 <= i < rows.len() implies !(stands(
+            by,
+            as_keys(values(rows[pick].row)),
+            as_keys(values((#[trigger] rows[i]).row)),
+            by.len(),
+        ) is After) by {
+            assert(keys(rows[i].row) == seq![one]);
+            assert(keys(rows[i].row)[0] == one);
+            assert(has_key(keys(rows[i].row), one));
+            assert(members.contains(i));
+            let k = choose|k: int| 0 <= k < members.len() && members[k] == i;
+            assert(groups[0].rows[k] == i);
+        }
+        assert(is_best_row(rows, by, values, pick));
+        assert(out[0] == rows[pick]);
     }
 }
 
