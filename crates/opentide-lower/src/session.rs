@@ -27,9 +27,10 @@ use crate::form::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    cut_members, cuts_of, each, lemma_absent, lemma_after, lemma_cuts_names, lemma_form_is_object,
-    lemma_json, lemma_module, lemma_module_alert, lemma_module_cuts, lemma_module_once,
-    lemma_there, listed, members_of, module_says, nodes::is_node, written,
+    cut_members, cuts_of, each, each_its_name, lemma_absent, lemma_after, lemma_cuts_names,
+    lemma_form_is_object, lemma_json, lemma_module, lemma_module_alert, lemma_module_cuts,
+    lemma_module_names, lemma_module_once, lemma_there, listed, members_of, module_says,
+    nodes::is_node, written,
 };
 use crate::mend::mended;
 #[cfg(verus_keep_ghost)]
@@ -786,6 +787,9 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
                 it.module@,
                 self.named().push(("main"@, main.formal())),
             ),
+            r matches Ok(it) ==> it.as_drafted ==> each_its_name(
+                self.named().push(("main"@, main.formal())),
+            ),
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
@@ -824,7 +828,19 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
             assert(unread@.len() == 0 ==> after =~= before.push(last));
         }
         of.plans = all;
-        match of.finish(main) {
+        let r = of.finish(main);
+        proof! {
+            if r is Ok && r->Ok_0.as_drafted {
+                let after = of.named().push(("main"@, main.formal()));
+                let named = before.push(last);
+                assert(each_its_name(after));
+                assert forall|i: int, k: int| 0 <= i < k < named.len() implies (#[trigger] named[i]).0
+                    != (#[trigger] named[k]).0 by {
+                    assert(after[i].0 == named[i].0 && after[k].0 == named[k].0);
+                }
+            }
+        }
+        match r {
             Ok(it) => Ok(Lowered { unread, ..it }),
             Err(why) => Err(why),
         }
@@ -842,6 +858,9 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
             r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
+                self.named().push(("main"@, main.formal())),
+            ),
+            r matches Ok(it) ==> it.as_drafted ==> each_its_name(
                 self.named().push(("main"@, main.formal())),
             ),
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
@@ -897,6 +916,7 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
                 proof! {
                     assert(members_of(plans@) =~= self.named().push(("main"@, main.formal())));
                     lemma_module(module.form(), members_of(plans@), module@);
+                    lemma_module_names(module.form(), members_of(plans@), module@);
                     lemma_module_cuts(module.form(), self.tokenizers@, module@);
                     lemma_module_once(module.form(), self.once@, module@);
                     lemma_module_alert(module.form(), module@);

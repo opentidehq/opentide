@@ -1953,6 +1953,39 @@ pub proof fn lemma_module_once(j: formal::Json, of: Seq<String>, m: means::Modul
     }
 }
 
+/// Whether no two of some plans have one name.
+pub open spec fn each_its_name(plans: Seq<(Seq<char>, formal::Json)>) -> bool {
+    forall|i: int, k: int|
+        0 <= i < k < plans.len() ==> (#[trigger] plans[i]).0 != (#[trigger] plans[k]).0
+}
+
+/// A form that is read as a module names no member twice, so none of its plans hides
+/// another. A draft in which a name was given twice is none, and a lowering need not show
+/// that it gives each once.
+pub proof fn lemma_module_names(
+    j: formal::Json,
+    plans: Seq<(Seq<char>, formal::Json)>,
+    m: means::Module,
+)
+    requires
+        is_form(j, m),
+        get(j, "plans"@) == Some(formal::Json::Object(plans)),
+    ensures
+        each_its_name(plans),
+{
+    assert(form::is_plain(j)) by {
+        reveal(is_form);
+        reveal(form::module_of);
+    }
+    lemma_form_is_object(j, m);
+    let of = j->Object_0;
+    lemma_known_as(of, "plans"@);
+    let n = choose|n: int|
+        0 <= n < of.len() && #[trigger] of[n] == ("plans"@, formal::Json::Object(plans));
+    reveal_with_fuel(form::is_plain, 2);
+    assert(form::is_plain(of[n].1));
+}
+
 /// The form of a module is an object.
 pub proof fn lemma_form_is_object(j: formal::Json, m: means::Module)
     requires

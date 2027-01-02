@@ -80,6 +80,7 @@ mod transform;
 mod unmatched;
 mod unmatched_said;
 mod values;
+pub mod whole;
 mod wide;
 
 use std::collections::BTreeMap;
@@ -120,6 +121,7 @@ const PLANS: usize = 20;
 const SOURCE: &str = "events";
 
 /// How many events a search without an aggregate function shows.
+#[verus_verify]
 const TAIL: u32 = 200;
 
 static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
@@ -174,14 +176,17 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
     let saved = saved::Saved::of(query, &tree, definitions);
     let mut of = Lowerer::new(profile, query, &saved, None);
-    let done = of.read_query(&tree, &pipeline);
+    outline(&mut of.s, &tree);
+    let done = of.answered(&pipeline);
     // A stage that adds all columns of a file was met. What the query reads of
     // them is known now, so it is lowered again with that.
     let files = match of.reads.into_reads() {
         reads if reads.known() => return done,
         reads => reads.files(),
     };
-    Lowerer::new(profile, query, &saved, Some(files)).read_query(&tree, &pipeline)
+    let mut of = Lowerer::new(profile, query, &saved, Some(files));
+    outline(&mut of.s, &tree);
+    of.answered(&pipeline)
 }
 
 /// Whether more than [`PLANS`] plans nest, by the inputs of the nodes.
@@ -1431,20 +1436,6 @@ impl<'q> Lowerer<'q> {
         }
     }
 
-    /// The whole query, once.
-    fn read_query(&mut self, tree: &SyntaxNode, pipeline: &Pipeline) -> Result<Lowered, Refused> {
-        outline(&mut self.s, tree);
-        let mut flow = self.first_flow();
-        self.pipeline(pipeline, &mut flow);
-        for table in std::mem::take(&mut self.tables).into_values() {
-            self.unread(&table);
-        }
-        self.everything(&flow.cols);
-        let main = self.tail(flow);
-        let session = std::mem::replace(&mut self.s, Session::new(self.profile, self.query));
-        session.finish_boxing(main)
-    }
-
     /// A part with its place.
     fn at<P: Located>(&self, part: P, at: ByteSpan) -> P {
         part.located(&self.s, at)
@@ -1471,20 +1462,6 @@ impl<'q> Lowerer<'q> {
     /// The next node of a pipeline, at its place.
     fn node(&self, flow: &mut Flow, at: ByteSpan, make: impl FnOnce(Plan) -> Plan) {
         flow.then(|plan| self.at(make(plan), at));
-    }
-
-    /// A search without an aggregate function shows its newest events, as if
-    /// `tail(200)` ended it. A filter alert raises every event all the same, so
-    /// it is of the way the query is run: a bound says it, not a node.
-    fn tail(&mut self, flow: Flow) -> Plan {
-        if !flow.aggregated {
-            self.s.bound(
-                "events of a search",
-                Limit::by(From::Default, TAIL),
-                "A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event.",
-            );
-        }
-        flow.plan
     }
 }
 
