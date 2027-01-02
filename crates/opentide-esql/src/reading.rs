@@ -2320,6 +2320,15 @@ impl Reader<'_> {
                     }
                 }
                 _ => {
+                    if command.kind() == K::RENAME_COMMAND {
+                        for (from, to) in
+                            self.renames(&command).into_iter().filter_map(|of| of.names)
+                        {
+                            keys.iter_mut()
+                                .filter(|key| **key == from)
+                                .for_each(|key| key.clone_from(&to));
+                        }
+                    }
                     // What is moved over an `INLINE STATS` reads the columns as they are there.
                     is_plain &= run.is_empty();
                     run.last().is_some_and(|one| one.is_counted)
@@ -2401,20 +2410,30 @@ impl Reader<'_> {
                 sets.push(self.text(field).to_owned());
             }
         }
+        let mut live: Vec<String> = sets.clone();
         let after = std::iter::successors(stats.next_sibling(), SyntaxNode::next_sibling);
         for command in after.take(MOST_SIDES) {
-            let is_name = |of: &SyntaxNode| match of.kind() {
-                K::NAME_PATTERN if self.text(of).contains('*') => true,
-                K::NAME_PATTERN | K::QUALIFIED_NAME => {
-                    self.name(of).is_none_or(|name| sets.contains(&name))
+            if command.kind() == K::DROP_COMMAND {
+                let drops = self.patterns(&command);
+                live.retain(|name| !drops.iter().any(|of| is_of(of, name)));
+                if live.is_empty() {
+                    return None;
                 }
+                continue;
+            }
+            let is_read = |of: &SyntaxNode| match of.kind() {
+                K::NAME_PATTERN => {
+                    let pattern = Pattern {
+                        at: at(of),
+                        name: self.name(of),
+                        pieces: self.between_stars(of),
+                    };
+                    live.iter().any(|name| is_of(&pattern, name))
+                }
+                K::QUALIFIED_NAME => self.name(of).is_none_or(|name| live.contains(&name)),
                 _ => false,
             };
-            let is_read = command.descendants().any(|of| is_name(&of));
-            if command.kind() == K::DROP_COMMAND {
-                return (!is_read || sets.len() > 1).then_some(sets);
-            }
-            if is_read {
+            if command.descendants().any(|of| is_read(&of)) {
                 break;
             }
             if matches!(command.kind(), K::KEEP_COMMAND | K::STATS_COMMAND) {
@@ -2424,7 +2443,7 @@ impl Reader<'_> {
         Some(sets)
     }
 
-    /// The columns that an `INLINE STATS` groups by.
+    /// What the columns that an `INLINE STATS` groups by are called after it.
     // unproved(library): it walks a `rowan` node
     fn stats_keys(&self, stats: &SyntaxNode) -> Vec<String> {
         if stats.kind() != K::INLINE_STATS_COMMAND {
@@ -2433,8 +2452,13 @@ impl Reader<'_> {
         let parts = stats.children_with_tokens();
         let keys = parts.skip_while(|part| part.kind() != K::BY_KW);
         let keys = keys.filter_map(|part| part.into_node());
-        let names = keys.filter(|of| !has(of, K::EQ));
-        names.map(|of| self.text(&of).to_owned()).collect()
+        // `BY w = m` names one.
+        let names = keys.filter_map(|of| {
+            let first = of.children().next();
+            let first = first.filter(|first| has(&of, K::EQ) || at(first) == at(&of));
+            self.name(&first.unwrap_or(of))
+        });
+        names.collect()
     }
 
     /// Adds the columns that a command between two `WHERE`s sets or names anew. None for one that
@@ -2458,8 +2482,8 @@ impl Reader<'_> {
         }
     }
 
-    /// Whether a condition asks for the null of a column that another one reads, and none asks for
-    /// the null of one three times: what the engine makes of that has no rule (#6268).
+    /// Whether a condition asks for the null of a column that another one reads, and none is
+    /// asked for its null three times: what the engine makes of that has no rule (#6268).
     // unproved(library): it compares tokens of the query
     fn ask_null_of_another(&self, run: &[Together]) -> bool {
         let numbered = run.iter().enumerate();
@@ -2473,6 +2497,10 @@ impl Reader<'_> {
             of.1 |= of.0 != n;
             of.2 += usize::from(*is_test);
         }
+        // Where a side stays, the engine puts the others together in another order, and may keep one
+        // of two tests.
+        let is_parted = run.iter().any(|one| !one.computed.is_empty());
+        let most = if is_parted { 2 } else { 3 };
         // A column computed in between that is called as one before it is another.
         let mut computed = run.iter().flat_map(|one| &one.computed);
         let is_other = computed.any(|at| {
@@ -2483,7 +2511,7 @@ impl Reader<'_> {
             && read
                 .values()
                 .any(|(_, is_shared, tests)| *is_shared && *tests > 0)
-            && read.values().all(|(_, _, tests)| *tests < 3)
+            && read.values().all(|(_, _, tests)| *tests < most)
     }
 
     /// Reads conditions that all have to hold as one, and keeps what is left of each.
