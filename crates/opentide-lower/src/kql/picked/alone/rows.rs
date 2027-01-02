@@ -318,9 +318,9 @@ proof fn lemma_alone_node(
             greatest_of(aggregates_of(s)),
             shown_of(aggregates_of(s)).ordered,
         ),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         says_plan(r, p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
     ensures
         match table(w, p, at) {
@@ -505,9 +505,9 @@ proof fn lemma_alone_kept(
             picked_by(keys_of(s), aggregates_of(s)),
             shown_of(aggregates_of(s)),
         ),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         says_plan(walked.kept.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
     ensures
         match table(w, p, at) {
@@ -1351,8 +1351,8 @@ proof fn lemma_alone_finished(
             picked_by(keys_of(s), aggregates_of(s)),
             shown_of(aggregates_of(s)),
         ),
-        gives(from.plan.formal(), k.s.named(), q, t),
-        runs(q, w, k.s.named()),
+        gives(from.plan.formal(), after.s.named(), q, t),
+        runs(q, w, after.s.named()),
         ends_at(q, t, s, walked.kept.plan.formal(), w, p, at, of, there),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
@@ -1414,18 +1414,18 @@ pub(super) proof fn lemma_alone_plan(
         ),
         makes_alone(walked.kept, to, walked.node, walked.set),
         known(to.columns@) == after_stage(q, t, s).columns,
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
     ensures
-        gives(to.plan.formal(), k.s.named(), q, after_stage(q, t, s)),
+        gives(to.plan.formal(), after.s.named(), q, after_stage(q, t, s)),
 {
     hide(after_stage);
     reveal(gives);
     let u = after_stage(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && bare(
+        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && bare(
             at,
         ) implies #[trigger] gives_so(q, u, w, p, at) by {
-        lemma_alone_ended(walked, to, s, q, w, t, k.s.named(), p, at);
+        lemma_alone_ended(walked, to, s, q, w, t, after.s.named(), p, at);
         let (of, there) = choose|of: means_as::Plan, there: Scope| #[trigger]
             ends_at(q, t, s, walked.kept.plan.formal(), w, p, at, of, there);
         lemma_alone_finished(k, from, after, s, walked, q, w, t, p, at, of, there);

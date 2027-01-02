@@ -196,10 +196,12 @@ impl Kql<'_> {
     /// so the first value of each column is that row's.
     #[verus_spec(r =>
         requires
+            of.is matches crate::kql::tree::Does::Summarize(some, by) && some@ == aggs@ && by@ == keys@,
             picks_alone(keys@, aggs@),
             can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@)),
         ensures
             exists|walked: Alone| #[trigger] is_walked_alone(*old(self), table, *final(self), r, keys@, aggs@, walked),
+        decreases *of, 5nat,
     )]
     pub(super) fn picks_alone_rows(
         &mut self,
