@@ -103,7 +103,7 @@ proof fn lemma_found_at(s: Text, delimiter: char, from: nat)
 }
 
 /// A text is split where the run of other characters ends.
-proof fn lemma_split_at(s: Text, delimiter: char)
+pub(super) proof fn lemma_split_at(s: Text, delimiter: char)
     ensures
         ({
             let k = run(s, other_than(delimiter));

@@ -19,6 +19,8 @@ use super::super::stages::parsed::{
     csv_gives, csv_parts, csv_plain, csv_quoted, csv_read, each_zero_or_one,
 };
 #[cfg(verus_keep_ghost)]
+use super::super::stages::parsed::{other_space, other_than, run, space};
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::filters::{genuine, passing, row_of};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{assign_all, columns_set, fewer};
@@ -26,6 +28,8 @@ use super::super::stages::rows::{assign_all, columns_set, fewer};
 use super::super::stages::{Event, text_of, there};
 #[cfg(verus_keep_ghost)]
 use super::columns::lemma_field_settled;
+#[cfg(verus_keep_ghost)]
+use super::csv_text::{bare_part, bare_parts, lemma_csv_bare, lemma_split_at};
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
@@ -46,6 +50,12 @@ use super::{May, Shape, alike, all_alike, asked, behind, each_by, flows};
 use crate::told::plans::{Ground, Names};
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{trimmed_end, trimmed_start};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::split;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
 
 verus! {
 
@@ -69,6 +79,75 @@ pub uninterp spec fn csv_rest(
     exclude_empty: bool,
 ) -> Value;
 
+/// Whether a text has a quote.
+pub open spec fn has_quote(t: Text) -> bool {
+    exists|i: int| 0 <= i < t.len() && #[trigger] t[i] == '"'
+}
+
+/// The characters that the first trim takes: a plain space.
+pub open spec fn blank() -> spec_fn(char) -> bool {
+    |c: char| " "@.contains(c)
+}
+
+/// What the lowering trims of a part: the plain spaces around it, and then what
+/// Unicode holds for white space.
+pub open spec fn trimmed(part: Text) -> Text {
+    let uni = |c: char| unicode_space(c);
+    trimmed_end(
+        trimmed_start(trimmed_end(trimmed_start(part, blank()), blank()), uni),
+        uni,
+    )
+}
+
+/// What the column at a place gets of a text without a quote: the text is split at
+/// the delimiter.
+pub open spec fn bare_value(
+    t: Text,
+    i: int,
+    delimiter: char,
+    trim: bool,
+    exclude_empty: bool,
+) -> Value {
+    let parts = split(t, seq![delimiter]);
+    if 0 <= i < parts.len() {
+        let v = if trim {
+            trimmed(parts[i])
+        } else {
+            parts[i]
+        };
+        if exclude_empty && v.len() == 0 {
+            Value::Missing
+        } else {
+            Value::Str(v)
+        }
+    } else {
+        Value::Missing
+    }
+}
+
+/// What it gets of a text with a quote.
+pub open spec fn quoted_value(
+    e: Env,
+    t: Text,
+    i: int,
+    delimiter: char,
+    trim: bool,
+    exclude_empty: bool,
+) -> Value {
+    if csv_plain(t, delimiter, trim) && csv_read(t, delimiter, trim) is Some {
+        part_value(
+            csv_parts(
+                csv_read(t, delimiter, trim)->0,
+                second(e, open_name("csv_quoted"@)),
+            ),
+            i,
+            exclude_empty,
+        )
+    } else {
+        csv_rest(e, t, i, delimiter, trim, exclude_empty)
+    }
+}
+
 /// What `parseCsv()` gives the column at a place, from the field it reads.
 pub open spec fn csv_column_value(
     e: Env,
@@ -80,15 +159,149 @@ pub open spec fn csv_column_value(
 ) -> Value {
     match of {
         None => Value::Missing,
-        Some(t) => if csv_plain(t, delimiter, trim) && csv_read(t, delimiter, trim) is Some {
-            part_value(
-                csv_parts(csv_read(t, delimiter, trim)->0, second(e, open_name("csv_quoted"@))),
-                i,
-                exclude_empty,
-            )
+        Some(t) => if has_quote(t) {
+            quoted_value(e, t, i, delimiter, trim, exclude_empty)
         } else {
-            csv_rest(e, t, i, delimiter, trim, exclude_empty)
+            bare_value(t, i, delimiter, trim, exclude_empty)
         },
+    }
+}
+
+/// A run of plain spaces at the start is what the first trim takes.
+proof fn lemma_blank_start(s: Text)
+    ensures
+        trimmed_start(s, blank()) == s.skip(run(s, space()) as int),
+    decreases s.len(),
+{
+    reveal_strlit(" ");
+    assert forall|c: char| #[trigger] blank()(c) == (c == ' ') by {
+        if c == ' ' {
+            assert(" "@[0] == ' ');
+        }
+    }
+    if s.len() > 0 && s[0] == ' ' {
+        lemma_blank_start(s.skip(1));
+        assert(blank()(s[0]));
+        assert(space()(s[0]));
+        let k = run(s.skip(1), space());
+        lemma_run_short(s.skip(1), space());
+        assert(s.skip(1).skip(k as int) =~= s.skip(1 + k as int));
+    } else {
+        if s.len() > 0 {
+            assert(!blank()(s[0]));
+            assert(!space()(s[0]));
+        }
+        assert(s.skip(0) =~= s);
+    }
+}
+
+proof fn lemma_run_short(s: Text, of: spec_fn(char) -> bool)
+    ensures
+        run(s, of) <= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 && of(s[0]) {
+        lemma_run_short(s.skip(1), of);
+    }
+}
+
+/// What a trim leaves is a piece of the text, and ends in no character that it takes.
+proof fn lemma_trimmed_end(s: Text, of: spec_fn(char) -> bool)
+    ensures
+        trimmed_end(s, of).len() <= s.len(),
+        trimmed_end(s, of) =~= s.take(trimmed_end(s, of).len() as int),
+        trimmed_end(s, of).len() > 0 ==> !of(trimmed_end(s, of).last()),
+    decreases s.len(),
+{
+    if s.len() > 0 && of(s.last()) {
+        lemma_trimmed_end(s.drop_last(), of);
+        let n = trimmed_end(s, of).len() as int;
+        assert(s.drop_last().take(n) =~= s.take(n));
+    }
+}
+
+/// Where the only white space is the plain space, the two trims of a part are the
+/// value that the pages give it.
+proof fn lemma_trimmed(part: Text)
+    requires
+        forall|i: int| 0 <= i < part.len() ==> !other_space(#[trigger] part[i]),
+    ensures
+        trimmed(part) == bare_part(part, true),
+{
+    reveal_strlit(" ");
+    assert forall|c: char| #[trigger] blank()(c) == space()(c) by {
+        if c == ' ' {
+            assert(" "@[0] == ' ');
+        }
+    }
+    assert(blank() =~= space());
+    lemma_blank_start(part);
+    let k = run(part, space());
+    lemma_run_short(part, space());
+    let from = part.skip(k as int);
+    let r = trimmed_end(from, space());
+    lemma_trimmed_end(from, space());
+    let uni = |c: char| unicode_space(c);
+    if r.len() > 0 {
+        lemma_run_ends(part, space());
+        assert(r[0] == from[0]);
+        assert(from[0] == part[k as int]);
+        assert(!other_space(part[k as int]));
+        assert(!uni(r[0]));
+        let last = r.len() - 1;
+        assert(r[last] == part[k + last]);
+        assert(!other_space(part[k + last]));
+        assert(!uni(r.last()));
+    }
+    assert(trimmed_start(r, uni) == r);
+    assert(trimmed_end(r, uni) == r);
+}
+
+proof fn lemma_run_ends(s: Text, of: spec_fn(char) -> bool)
+    ensures
+        run(s, of) < s.len() ==> !of(s[run(s, of) as int]),
+    decreases s.len(),
+{
+    if s.len() > 0 && of(s[0]) {
+        lemma_run_ends(s.skip(1), of);
+        lemma_run_short(s.skip(1), of);
+    }
+}
+
+/// Every character of a part of a split text is one of the text.
+proof fn lemma_parts_plain(s: Text, delimiter: char)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> !other_space(#[trigger] s[i]),
+    ensures
+        forall|p: int, i: int|
+            0 <= p < split(s, seq![delimiter]).len() && 0 <= i < split(s, seq![delimiter])[p].len()
+                ==> !other_space(#[trigger] split(s, seq![delimiter])[p][i]),
+    decreases s.len(),
+{
+    let k = run(s, other_than(delimiter));
+    lemma_run_short(s, other_than(delimiter));
+    lemma_split_at(s, delimiter);
+    if k < s.len() {
+        let rest = s.skip(k + 1 as int);
+        assert forall|i: int| 0 <= i < rest.len() implies !other_space(#[trigger] rest[i]) by {
+            assert(rest[i] == s[k + 1 + i]);
+        }
+        lemma_parts_plain(rest, delimiter);
+    }
+    let parts = split(s, seq![delimiter]);
+    assert forall|p: int, i: int| 0 <= p < parts.len() && 0 <= i < parts[p].len() implies !other_space(
+        #[trigger] parts[p][i],
+    ) by {
+        if k < s.len() {
+            if p == 0 {
+                assert(parts[0] =~= s.take(k as int));
+                assert(parts[p][i] == s[i]);
+            } else {
+                assert(parts[p] == split(s.skip(k + 1 as int), seq![delimiter])[p - 1]);
+            }
+        } else {
+            assert(parts[p] =~= s);
+        }
     }
 }
 
@@ -244,6 +457,36 @@ proof fn lemma_csv_allows(
         );
         let y = columns_set(x, columns, parts, exclude_empty);
         assert(y == assign_all(x, list));
+        if !has_quote(s) {
+            let bare = bare_parts(s, delimiter, trim);
+            lemma_csv_bare(s, delimiter, trim, csv_quoted(g));
+            assert(parts =~= bare);
+            if trim {
+                lemma_parts_plain(s, delimiter);
+            }
+        }
+        assert forall|k: int| 0 <= k < columns.len() implies #[trigger] csv_column_value(
+            g.env,
+            Some(s),
+            k,
+            delimiter,
+            trim,
+            exclude_empty,
+        ) == part_value(parts, k, exclude_empty) by {
+            if !has_quote(s) {
+                let of = split(s, seq![delimiter]);
+                assert(parts.len() == of.len());
+                if k < of.len() {
+                    assert(parts[k] == bare_part(of[k], trim));
+                    if trim {
+                        assert forall|i: int| 0 <= i < of[k].len() implies !other_space(
+                            #[trigger] of[k][i],
+                        ) by {}
+                        lemma_trimmed(of[k]);
+                    }
+                }
+            }
+        }
         assert(gives(g, x, Some(y)));
         assert(formal::as_text(x(from)) == Some(s));
         assert forall|name: Text| name.len() > 0 implies #[trigger] y(name) == made(name) by {
