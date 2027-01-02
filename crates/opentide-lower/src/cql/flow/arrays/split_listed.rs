@@ -40,7 +40,8 @@ use super::super::super::meaning::{
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::arrays::{
-    in_any_order, listed_run, reordered, split_args, split_lists, split_means, values_end,
+    in_any_order, listed_run, reordered, split_args, split_lists, split_means, unnumbered,
+    values_end,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::named::{agree_on, on_named, query_name};
@@ -80,17 +81,28 @@ pub(in crate::cql) open spec fn listed_does(array: Text, named: spec_fn(Text) ->
     Events,
 ) -> bool {
     |g: Ground, x: Event, run: Events|
-        exists|n: nat|
-            {
-                &&& #[trigger] values_end(x, array, n)
-                &&& n > 0 ==> run.len() == n && forall|k: int|
-                    0 <= k < n ==> same_named(#[trigger] run[k], piece(x, array, k as nat), named)
-                &&& n == 0 ==> run.len() == 0 || (run.len() == 1 && same_named(run[0], x, named))
-            }
+        {
+            ||| unnumbered(x, array)
+            ||| exists|n: nat|
+                {
+                    &&& #[trigger] values_end(x, array, n)
+                    &&& n > 0 ==> run.len() == n && forall|k: int|
+                        0 <= k < n ==> same_named(
+                            #[trigger] run[k],
+                            piece(x, array, k as nat),
+                            named,
+                        )
+                    &&& n == 0 ==> run.len() == 0 || (run.len() == 1 && same_named(
+                        run[0],
+                        x,
+                        named,
+                    ))
+                }
+        }
 }
 
 /// What the meaning states of some events has, in the named fields, what their runs have.
-proof fn lemma_listed_said(array: Text, named: spec_fn(Text) -> bool)
+pub(super) proof fn lemma_listed_said(array: Text, named: spec_fn(Text) -> bool)
     ensures
         said_of(listed_does(array, named), split_lists(array), named),
 {
@@ -118,7 +130,9 @@ proof fn lemma_listed_said(array: Text, named: spec_fn(Text) -> bool)
         let parts = Seq::new(
             before.len(),
             |i: int|
-                if count(i) > 0 {
+                if unnumbered(before[i], array) {
+                    runs[i]
+                } else if count(i) > 0 {
                     Seq::new(count(i), |k: int| piece(before[i], array, k as nat))
                 } else if runs[i].len() == 0 {
                     Seq::empty()
@@ -133,18 +147,20 @@ proof fn lemma_listed_said(array: Text, named: spec_fn(Text) -> bool)
         ) && agree_on(parts[i], runs[i], named) by {
             let x = before[i];
             assert(does(g, x, runs[i]));
-            let n = count(i);
-            assert(values_end(x, array, n) && (n > 0 ==> runs[i].len() == n) && (n == 0
-                ==> runs[i].len() <= 1));
-            assert forall|k: int, name: Text|
-                0 <= k < parts[i].len() && name.len() > 0 && #[trigger] named(name) implies (
-            #[trigger] parts[i][k])(name) == runs[i][k](name) by {
-                if n > 0 {
-                    assert(parts[i][k] == piece(x, array, k as nat));
-                    assert(same_named(runs[i][k], piece(x, array, k as nat), named));
-                } else {
-                    assert(parts[i][k] == x);
-                    assert(same_named(runs[i][0], x, named));
+            if !unnumbered(x, array) {
+                let n = count(i);
+                assert(values_end(x, array, n) && (n > 0 ==> runs[i].len() == n) && (n == 0
+                    ==> runs[i].len() <= 1));
+                assert forall|k: int, name: Text|
+                    0 <= k < parts[i].len() && name.len() > 0 && #[trigger] named(name) implies (
+                #[trigger] parts[i][k])(name) == runs[i][k](name) by {
+                    if n > 0 {
+                        assert(parts[i][k] == piece(x, array, k as nat));
+                        assert(same_named(runs[i][k], piece(x, array, k as nat), named));
+                    } else {
+                        assert(parts[i][k] == x);
+                        assert(same_named(runs[i][0], x, named));
+                    }
                 }
             }
         }
@@ -725,7 +741,7 @@ proof fn lemma_of_list(g: Ground, query: Text, cols: Layout, row: Record, array:
 
 /// A field of a name that is no element reads its column, where the rows are no longer
 /// the events of the search.
-proof fn lemma_plain_field(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
+pub(super) proof fn lemma_plain_field(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
     requires
         cols.changed,
         cols.elements == Map::<Text, Text>::empty(),
@@ -875,7 +891,7 @@ proof fn lemma_piece_says(x: Event, array: Text, k: nat, name: Text)
 }
 
 /// The names that the nodes set are plain ones.
-proof fn lemma_set_names()
+pub(super) proof fn lemma_set_names()
     ensures
         "_index"@.len() > 0 && "_index"@.last() != ']' && "_index"@ != "@timestamp"@,
         "@id"@.len() > 0 && "@id"@.last() != ']' && "@id"@ != "@timestamp"@,
