@@ -448,7 +448,8 @@ proof fn lemma_listed_outside(q: Asked, t: Tabled, name: Text)
     ensures
         texts_listed(outside(q), t, name) == texts_listed(q, t, name),
 {
-    assert forall|rows: Seq<Record>| all_fit(outside(q), t, rows) == all_fit(q, t, rows) by {
+    assert forall|rows: Seq<Record>| #[trigger]
+        all_fit(outside(q), t, rows) == all_fit(q, t, rows) by {
         assert(outside(q).names == q.names);
     }
     assert(texts_listed(outside(q), t, name) =~= texts_listed(q, t, name));

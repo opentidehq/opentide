@@ -127,7 +127,7 @@ pub(in crate::spl) open spec fn sits_beside(
             by,
             asks,
             names,
-            seen_at(seen, was, i),
+            seen_at(s, cols, by, seen, was, i),
             was[i],
             #[trigger] now[i],
         )
@@ -182,7 +182,7 @@ pub(in crate::spl) open spec fn beside_ready(
             held_in(
                 s,
                 cols,
-                of_key(s, cols, by, seen_at(seen, rows, i), #[trigger] rows[i]),
+                of_key(s, cols, by, seen_at(s, cols, by, seen, rows, i), #[trigger] rows[i]),
                 asks[j].of,
             ),
         )
@@ -252,6 +252,105 @@ proof fn lemma_read_filter(
     } else {
         assert(found.map_values(f).filter(keep) =~= found.filter(pass).map_values(f));
     }
+}
+
+/// A row that has the keys of another has the key that Splunk gives it.
+pub(in crate::spl) proof fn lemma_key_of(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    rows: Tuples,
+    j: int,
+    r: int,
+)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        forall|i: int| 0 <= i < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[i]).row),
+        0 <= j < rows.len(),
+        0 <= r < rows.len(),
+        has_all(keys_read(asks_of(g, of), cols, by), rows, r),
+    ensures
+        ({
+            let (s, keys) = (asks_of(g, of), keys_read(asks_of(g, of), cols, by));
+            (row_key(s, cols, by, rows[j].row) == row_key(s, cols, by, rows[r].row)) <==> has_all(
+                keys,
+                rows,
+                j,
+            ) && key_at(keys, rows, j) == key_at(keys, rows, r)
+        }),
+{
+    hide(is_row);
+    hide(row_key);
+    lemma_has_key(g, of, cols, by, rows[j].row);
+    lemma_has_key(g, of, cols, by, rows[r].row);
+    if has_all(keys_read(asks_of(g, of), cols, by), rows, j) {
+        lemma_same_key(g, of, cols, by, rows[j].row, rows[r].row);
+    }
+}
+
+/// Tests that agree on each of some numbers keep the same of them.
+proof fn lemma_same_members(of: Seq<int>, f: spec_fn(int) -> bool, g: spec_fn(int) -> bool)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> f(#[trigger] of[i]) == g(of[i]),
+    ensures
+        of.filter(f) == of.filter(g),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let before = of.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies f(#[trigger] before[i]) == g(
+            before[i],
+        ) by {
+            assert(before[i] == of[i]);
+        }
+        lemma_same_members(before, f, g);
+        assert(f(of[of.len() - 1]) == g(of[of.len() - 1]));
+    }
+}
+
+/// Of rows in an order, those with the key of one are the rows of the numbers whose rows have it.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_key_filter(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    rows: Tuples,
+    found: Seq<int>,
+    r: int,
+    pass: spec_fn(int) -> bool,
+)
+    requires
+        forall|i: int|
+            0 <= i < found.len() ==> pass(#[trigger] found[i]) == (row_key(
+                asks_of(g, of),
+                cols,
+                by,
+                rows[found[i]].row,
+            ) == row_key(asks_of(g, of), cols, by, rows[r].row)),
+    ensures
+        of_key(asks_of(g, of), cols, by, arranged(rows, found), rows[r].row) == arranged(
+            rows,
+            found.filter(pass),
+        ),
+{
+    hide(row_key);
+    let s = asks_of(g, of);
+    let f = |i: int| rows[i].row;
+    let k = row_key(s, cols, by, rows[r].row);
+    let keep = |row: Record| row_key(s, cols, by, row) == k;
+    let same = |i: int| row_key(s, cols, by, rows[i].row) == k;
+    lemma_read_filter(found, f, keep, same);
+    lemma_same_members(found, same, pass);
+    assert(arranged(rows, found) =~= found.map_values(f));
+    super::cells::lemma_same_filter(
+        arranged(rows, found),
+        keep,
+        |row: Record| row_key(s, cols, by, row) == row_key(s, cols, by, rows[r].row),
+    );
+    assert(arranged(rows, found.filter(pass)) =~= found.filter(pass).map_values(f));
 }
 
 /// The rows of some that have the key of a row are, in some order, those that Splunk takes for it.
@@ -364,7 +463,6 @@ proof fn lemma_sits(
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == names[j],
         beside_ready(asks_of(g, of), cols, by, asks, seen, arranged(rows, found)),
         seen is UpTo ==> is_sorted(rows, found, ways, values) && parted(rows, ways, values),
-        is_short(seen) ==> by.len() == 0,
         has_all(keys_read(asks_of(g, of), cols, by), rows, found[o]) ==> part.no_duplicates() && (
         seen is UpTo ==> is_sorted(rows, part, ways, values)) && forall|j: int| #[trigger]
             part.contains(j) <==> 0 <= j < rows.len() && has_all(
@@ -394,7 +492,7 @@ proof fn lemma_sits(
             by,
             asks,
             names,
-            seen_at(seen, arranged(rows, found), o),
+            seen_at(asks_of(g, of), cols, by, seen, arranged(rows, found), o),
             rows[found[o]].row,
             t.row,
         ),
@@ -416,7 +514,7 @@ proof fn lemma_sits(
     let keys = keys_read(s, cols, by);
     let told = asks_told(s, cols, asks);
     let all = arranged(rows, found);
-    let before = seen_at(seen, all, o);
+    let before = seen_at(s, cols, by, seen, all, o);
     let row = rows[r].row;
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
@@ -871,7 +969,6 @@ proof fn lemma_sat(
         forall|i: int| 0 <= i < out.len() ==> #[trigger] was[i] == from[found[i]],
         beside_ready(asks_of(g, of), cols, by, asks, seen, arranged(rows, was)),
         seen is UpTo ==> is_sorted(rows, was, ways, values) && parted(rows, ways, values),
-        is_short(seen) ==> by.len() == 0,
     ensures
         sits_beside(
             asks_of(g, of),
@@ -901,7 +998,7 @@ proof fn lemma_sat(
         by,
         asks,
         names,
-        seen_at(seen, before, i),
+        seen_at(s, cols, by, seen, before, i),
         before[i],
         #[trigger] after[i],
     ) by {
@@ -1006,7 +1103,6 @@ proof fn lemma_beside_flowing(
             out,
         ),
         seen is UpTo ==> from.order is By && untied(cols_of(from), may),
-        is_short(seen) ==> by.len() == 0,
     ensures
         flowing(
             g,
@@ -1067,16 +1163,17 @@ proof fn lemma_beside_flowing(
         assert(at[back[k]] == first[k]);
         let row = rows[at[i]].row;
         assert(is_row(g, of, cols, rows[at[i]].row));
-        assert(sits(s, cols, by, asks, names, seen_at(seen, was, k), was[k], now[k])) by {
+        assert(sits(s, cols, by, asks, names, seen_at(s, cols, by, seen, was, k), was[k], now[k]))
+            by {
             reveal(sits_beside);
         }
         let said = choose|said: Seq<Value>| #[trigger]
-            is_given_beside(s, cols, by, asks, seen_at(seen, was, k), was[k], said) && now[k]
-                == said_row(was[k], names, said);
+            is_given_beside(s, cols, by, asks, seen_at(s, cols, by, seen, was, k), was[k], said)
+                && now[k] == said_row(was[k], names, said);
         assert(is_plain_row(row)) by {
             reveal(is_row);
         }
-        lemma_given_flat(s, cols, by, asks, names, seen_at(seen, was, k), row, said);
+        lemma_given_flat(s, cols, by, asks, names, seen_at(s, cols, by, seen, was, k), row, said);
         if from.order is By {
             lemma_same_place(me, from, values, g, names, row, out[i].row);
         }
@@ -1196,7 +1293,6 @@ pub(in crate::spl) proof fn lemma_beside_flow(
                 p,
             ),
         seen is UpTo ==> from.order is By && untied(cols_of(from), may),
-        is_short(seen) ==> by.len() == 0,
     ensures
         flows(
             me,

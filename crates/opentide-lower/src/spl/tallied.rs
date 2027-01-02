@@ -148,12 +148,6 @@ use crate::told::rows::{lemma_filter_on, within};
 use crate::told::{gives, kept, tells, true_when};
 use crate::words::Repeats;
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What is said
@@ -264,7 +258,7 @@ proof fn lemma_has(of: Stage, tstats: Tstats)
 }
 
 /// What is said without a span is not said of one with it, and both are said of such parts.
-proof fn lemma_which(of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn lemma_which(of: Stage, tstats: Tstats)
     ensures
         told_tstats(of, tstats) ==> told_parts(of, tstats) && spanning(of) is None
             && tstats.by is Some,
@@ -937,7 +931,7 @@ proof fn lemma_window_rows(
                 of,
                 true,
             ) ==> window_is(w, on, of, true, source_in(p)->Source_window),
-        has_index(of) ==> p is Filter && forall|on: On, here: Scope|
+        has_index(of) ==> p is Filter && forall|on: On, here: Scope| #[trigger]
             was.fits(base, on, w, here) && window_asked(was, on, w, of) && index_bounds(on, of)
                 ==> tells(w, p->Filter_condition, here, terms::indexed_within(on, of.times@)),
         !has_index(of) ==> p is Source,
@@ -1450,7 +1444,7 @@ spec fn is_windowed(mid: Lowering, base: Table, read: Table, of: Search) -> bool
     &&& has_index(of) ==> forall|p: means::Plan| #[trigger]
         says_plan(read.plan.formal(), p) ==> {
             &&& p is Filter
-            &&& forall|on: On, w: World, at: Scope|
+            &&& forall|on: On, w: World, at: Scope| #[trigger]
                 mid.fits(base, on, w, at) && window_asked(mid, on, w, of) && index_bounds(on, of)
                     ==> tells(w, p->Filter_condition, at, terms::indexed_within(on, of.times@))
         }
@@ -2642,7 +2636,7 @@ fn summaries(of: &Stage) -> Option<bool> {
                 let o = #[trigger] all@[k];
                 &&& !o.joins && few.contains(o.name@)
                 &&& o.name@ != "chunk_size"@ && o.name@ != "fillnull_value"@ && o.name@ != "span"@ ==> flag(o.value@) is Some
-                &&& forall|j: int| 0 <= j < k ==> all@[j].name@ != o.name@
+                &&& forall|j: int| 0 <= j < k ==> (#[trigger] all@[j]).name@ != o.name@
             },
             some == exists|k: int| 0 <= k < i && (#[trigger] all@[k]).name@ == "summariesonly"@ && flag(all@[k].value@) == Some(true),
         decreases all@.len() - i,
@@ -2688,11 +2682,11 @@ fn summaries(of: &Stage) -> Option<bool> {
         assert forall|k: int| 0 <= k < of.options@.len() implies {
             let o = #[trigger] of.options@[k];
             &&& !o.joins && few.contains(o.name@)
-            &&& forall|j: int| 0 <= j < of.options@.len() && j != k ==> of.options@[j].name@ != o.name@
+            &&& forall|j: int| 0 <= j < of.options@.len() && j != k ==> (#[trigger] of.options@[j]).name@ != o.name@
             &&& o.name@ != "chunk_size"@ && o.name@ != "fillnull_value"@ && o.name@ != "span"@ ==> flag(o.value@) is Some
         } by {
             assert(all@[k] == of.options@[k]);
-            assert forall|j: int| 0 <= j < of.options@.len() && j != k implies of.options@[j].name@ != of.options@[k].name@ by {
+            assert forall|j: int| 0 <= j < of.options@.len() && j != k implies (#[trigger] of.options@[j]).name@ != of.options@[k].name@ by {
                 assert(all@[j] == of.options@[j]);
             }
         }
@@ -2832,6 +2826,7 @@ fn has_each(asks: &[Counting<'_>]) -> bool {
                         Counted::Count
                             | Counted::Least
                             | Counted::Greatest
+                            | Counted::Range
                             | Counted::Earliest
                             | Counted::Latest
                     )

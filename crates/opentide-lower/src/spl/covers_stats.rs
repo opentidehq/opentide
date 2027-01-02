@@ -6,6 +6,8 @@
 #[cfg(verus_keep_ghost)]
 use super::binned::{lemma_one_option, told_bin};
 #[cfg(verus_keep_ghost)]
+use super::charted::{chart_by, chart_in_reach};
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted::{is_plain_item, told_stats};
@@ -20,15 +22,18 @@ use super::counted_shares::lemma_two_shares;
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::is_told_test;
 #[cfg(verus_keep_ghost)]
-use super::expression::told_covered;
+use super::covers_chain::lemma_count_reached;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::Flow;
+use super::expression::told_covered;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
-    Asked, Function, Of, Span, all_asked, function, names_of, said_again, time_span,
+    Asked, Function, Of, Span, all_asked, function, may_read, names_of, reads_back, said_again,
+    time_span,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::{Flow, Searched};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{Unit, nanos, unit};
 #[cfg(verus_keep_ghost)]
@@ -36,7 +41,7 @@ use super::meaning::values::known;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Expr, Item, Reads, Stage, Word};
+use super::plain::{Counts, Does, Expr, Item, Reads, Stage, Word};
 #[cfg(verus_keep_ghost)]
 use super::staged::{runs_for, told_stage};
 #[cfg(verus_keep_ghost)]
@@ -109,6 +114,7 @@ proof fn lemma_items(items: Seq<Item>)
         all_asked(items)[1].name == "b"@ && all_asked(items)[1].function is Values && all_asked(
             items,
         )[1].of is Field,
+        all_asked(items)[1].of == Of::Field("a"@),
 {
     letters();
     super::counted::lemma_words();
@@ -175,6 +181,26 @@ pub(in crate::spl) proof fn lemma_its_count(items: Seq<Item>)
 {
     letters();
     super::counted::lemma_words();
+}
+
+/// Any rows are within what a `chart` of one `count` is proved for.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn check_chart_reach(
+    s: Searched,
+    cols: Layout,
+    counts: Counts,
+    rows: Seq<Record>,
+)
+    requires
+        counts.items@.len() == 1,
+        is_count(counts.items@[0]),
+    ensures
+        chart_in_reach(s, cols, counts, rows),
+{
+    hide(is_count);
+    hide(super::meaning::stages::statistics::asked);
+    lemma_its_count(counts.items@);
+    lemma_count_reached(s, cols, chart_by(counts), all_asked(counts.items@), rows);
 }
 
 /// `stats count by x`, where `x` holds no times.
@@ -344,6 +370,27 @@ proof fn check_eventstats(cols: Layout, of: Stage, items: Seq<Item>)
     lemma_told_beside(cols, all_asked(items));
 }
 
+/// The two read no column that they write.
+#[verifier::spinoff_prover]
+proof fn lemma_reads_none(all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "count"@ && all[0].function is Count && all[0].of is Rows,
+        all[1].name == "b"@ && all[1].function is Values && all[1].of == Of::Field("a"@),
+    ensures
+        !reads_back(all),
+{
+    letters();
+    assert("a"@[0] == 'a' && "b"@[0] == 'b');
+    assert forall|j: int, k: int| 0 <= j < all.len() && 0 <= k < all.len() implies !may_read(
+        #[trigger] all[j],
+        (#[trigger] all[k]).name,
+    ) by {
+        assert(j == 0 || j == 1);
+        assert(k == 0 || k == 1);
+    }
+}
+
 /// `streamstats count, values(a) as b by h` of events, in a known order, with `current=f` too.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -374,6 +421,8 @@ proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Run
     hide(super::beside_rows::told_beside);
     hide(said_again);
     hide(is_plain_item);
+    hide(reads_back);
+    hide(may_read);
     reveal(super::beside_rows::told_besides);
     reveal_strlit("eventstats");
     reveal_strlit("streamstats");
@@ -396,6 +445,7 @@ proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Run
     lemma_items(items);
     lemma_keyed_groups(cols, all_asked(items));
     lemma_told_beside(cols, all_asked(items));
+    lemma_reads_none(all_asked(items));
 }
 
 /// `streamstats window=2 count` is said of too: the last rows of the table, of any key.
@@ -433,6 +483,79 @@ proof fn check_window(of: Stage)
     assert(leading(t) == 1 && digits_value(t) == 2);
 }
 
+/// `streamstats global=f window=2 count, values(a) as b by h` is said of: a window for each key.
+#[verifier::spinoff_prover]
+proof fn check_window_by(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "streamstats"@,
+        of.options@.len() == 2,
+        of.options@[0].name@ == "global"@ && !of.options@[0].joins && of.options@[0].value@ == "f"@,
+        of.options@[1].name@ == "window"@ && !of.options@[1].joins && of.options@[1].value@ == "2"@,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_count(items[0]),
+        is_values(items[1]),
+        cols.known == Map::<Text, super::table::Column>::empty(),
+        cols.elements == Map::<Text, Text>::empty(),
+        !cols.closed,
+        order is By,
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(true, 2),
+        super::beside_seen::is_short(super::beside_seen::seen_of(of)),
+{
+    hide(super::beside_rows::told_beside);
+    hide(said_again);
+    hide(is_plain_item);
+    hide(super::beside_rows::copies_none);
+    reveal(super::beside_rows::told_besides);
+    reveal_strlit("eventstats");
+    reveal_strlit("streamstats");
+    reveal_strlit("f");
+    reveal_strlit("2");
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    assert(super::beside_seen::stream_options()[2] == "global"@);
+    assert(super::beside_seen::stream_options()[3] == "window"@);
+    assert(of.options@[0].name@ == "global"@ && of.options@[1].name@ == "window"@);
+    assert("window"@[0] != "global"@[0]);
+    assert("current"@[0] != "global"@[0] && "current"@[0] != "window"@[0]);
+    assert("allnum"@[0] != "global"@[0] && "allnum"@[0] != "window"@[0]);
+    assert(option(of, "global"@) == Some("f"@));
+    assert(option(of, "window"@) == Some("2"@));
+    assert(option(of, "allnum"@) is None);
+    assert(option(of, "current"@) is None);
+    assert("f"@ =~= seq!['f']);
+    let t = "2"@;
+    assert(t =~= seq!['2']);
+    reveal_with_fuel(digits_value, 3);
+    reveal_with_fuel(leading, 3);
+    assert(t.skip(1) =~= Seq::empty());
+    assert(t.drop_last() =~= Seq::empty());
+    assert(leading(t) == 1 && digits_value(t) == 2);
+    lemma_items(items);
+    lemma_keyed_groups(cols, all_asked(items));
+    lemma_told_beside(cols, all_asked(items));
+    lemma_none_copied(all_asked(items));
+}
+
+/// `count` and `values` copy no value by its place in the window.
+proof fn lemma_none_copied(asks: Seq<Asked>)
+    requires
+        asks.len() == 2,
+        asks[0].function is Count,
+        asks[1].function is Values,
+    ensures
+        super::beside_rows::copies_none(asks),
+{
+}
+
 /// Two rows that differ in a field have one order, where the table is the one that is allowed.
 #[verifier::spinoff_prover]
 proof fn check_untied(cols: Layout, rows: Seq<Record>, name: Text)
@@ -458,7 +581,7 @@ proof fn check_untied(cols: Layout, rows: Seq<Record>, name: Text)
 }
 
 /// `min(_time)`, `sum(b)` or `avg(b)`, with a name of its own.
-spec fn is_of(item: Item, word: Text, of: Text, alias: Text) -> bool {
+pub(in crate::spl) open spec fn is_of(item: Item, word: Text, of: Text, alias: Text) -> bool {
     &&& item.same is Some
     &&& item.asks matches Some(a) && {
         &&& a.function@ == word
