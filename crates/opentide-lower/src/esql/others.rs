@@ -6,11 +6,13 @@
 //! of `staged` against [`stages`](super::stages): see `asked_proof`.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{self, Command, Grok, Other};
+use opentide_esql::reading::{self, Command, Field, Grok, Other, Pattern, Rename};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -44,9 +46,119 @@ use super::value::{Ty, grok, stored};
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_plan;
+use crate::made::{says_plan, says_term};
 use crate::profile::Lowers;
 use crate::words::{BoxRows, Case, Dialect, Span, Truth};
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Whether some arguments of a box are the texts that the query has at some places.
+pub(super) open spec fn are_texts(text: Text, at: Seq<ByteSpan>, args: Seq<Argument>) -> bool {
+    &&& args.len() == at.len()
+    &&& forall|i: int|
+        0 <= i < args.len() ==> ((#[trigger] args[i]) matches Argument::Of(term) && forall|
+            x: means::Term,
+        | #[trigger]
+            says_term(term.formal(), x) ==> x == means::Term::Const(
+                Value::Str(source_at(text, at[i])),
+            ))
+}
+
+/// Whether a stage asks the engine of a whole command over `input`: by the command's own name,
+/// with the text of each of its parts.
+pub(super) open spec fn asks_whole(
+    text: Text,
+    input: Json,
+    called: Text,
+    at: Seq<ByteSpan>,
+    rows: BoxRows,
+    r: Json,
+) -> bool {
+    exists|args: Seq<Argument>| #[trigger]
+        are_texts(text, at, args) && forall|p: means::Plan| #[trigger]
+            says_plan(r, p) ==> stage_read(p, seq![input], upper(called), args, rows, None)
+}
+
+} // verus!
+
+/// Where a query writes each of some patterns.
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|one: Pattern| one.at),
+)]
+pub(super) fn places_of_patterns(of: &[Pattern]) -> Vec<ByteSpan> {
+    let mut r = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            r@ =~= of@.take(i as int).map_values(|one: Pattern| one.at),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        r.push(of[i].at);
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    r
+}
+
+/// Where a query writes each of some clauses of a `RENAME`.
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|one: Rename| one.at),
+)]
+pub(super) fn places_of_clauses(of: &[Rename]) -> Vec<ByteSpan> {
+    let mut r = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            r@ =~= of@.take(i as int).map_values(|one: Rename| one.at),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        r.push(of[i].at);
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    r
+}
+
+/// Where a query writes each of some fields, and then each of some others.
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|one: Field| one.at) + more@.map_values(|one: Field| one.at),
+)]
+pub(super) fn places_of_fields(of: &[Field], more: &[Field]) -> Vec<ByteSpan> {
+    let mut r = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            r@ =~= of@.take(i as int).map_values(|one: Field| one.at),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        r.push(of[i].at);
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= more@.len(),
+            r@ =~= of@.map_values(|one: Field| one.at) + more@.take(k as int).map_values(|one: Field| one.at),
+        decreases more@.len() - k,
+    ))]
+    while k < more.len() {
+        r.push(more[k].at);
+        k += 1;
+    }
+    proof! { assert(more@.take(k as int) =~= more@); }
+    r
+}
 
 /// Where a part of a command stands: it chooses no row.
 #[verus_verify]
@@ -506,12 +618,56 @@ impl Lower<'_> {
     }
 
     /// The texts of parts of a command as the arguments of a box.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
-    pub(super) fn texts(&self, parts: impl Iterator<Item = ByteSpan>) -> Vec<Argument> {
-        parts
-            .map(|at| Argument::Of(Term::text(&self.of(at))))
-            .collect()
+    #[verus_spec(r =>
+        ensures
+            are_texts(self.text@, parts@, r@),
+    )]
+    pub(super) fn texts(&self, parts: &[ByteSpan]) -> Vec<Argument> {
+        let mut args = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                are_texts(self.text@, parts@.take(i as int), args@),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            args.push(Argument::Of(Term::text(&self.of(parts[i]))));
+            i += 1;
+        }
+        proof! { assert(parts@.take(i as int) =~= parts@); }
+        args
+    }
+
+    /// A command that no module can say: the engine is asked of the whole of it, by its own name
+    /// and with the text of each of its parts.
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            keeps(*old(self), *final(self)),
+            asks_whole(old(self).text@, plan.formal(), called@, parts@, rows, r.formal()),
+    )]
+    pub(super) fn whole_boxed(
+        &mut self,
+        plan: Plan,
+        at: ByteSpan,
+        called: &str,
+        parts: &[ByteSpan],
+        rows: BoxRows,
+    ) -> Plan {
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost text = self.text@;
+        }
+        let args = self.texts(parts);
+        proof_decl! { let ghost said = args@; }
+        let r = self.boxed_stage(at, called, args, rows, vec![plan], None);
+        proof! {
+            broadcast use lemma_extends_refl;
+            assert(seq![plan].map_values(|x: Plan| x.formal()) =~= seq![input]);
+            assert(are_texts(text, parts@, said));
+        }
+        r
     }
 
     /// A stage as a box, with what its row says of it and the columns it sets.

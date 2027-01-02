@@ -1,7 +1,7 @@
 //! Comparisons: which of two comes first, and whether a value is one of some
 //! others, each read as the types of both say.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use std::net::Ipv4Addr;
 
@@ -11,16 +11,17 @@ use opentide_esql::reading::{Compare, Expr};
 use super::among_proof::one_casing;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
-    all_tested_as, asked, boolean_word, compared_any, equal_premise, equal_truth, held, held_each,
-    is_finer, lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
-    lemma_ip_worth, lemma_ordered_boxed, lemma_outright, lemma_read_beside, lemma_read_constant,
-    lemma_readings_worth, lemma_same_held, lemma_same_worth, lemma_tests_say, ordered_box,
-    readings_of, single_test, terms_of, tests_these, texts_read, usual_op,
+    agrees_pair, all_tested_as, asked, boolean_word, compared_any, equal_premise, equal_truth,
+    held, held_each, is_finer, lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one,
+    lemma_held_read, lemma_ip_worth, lemma_mapped_dropped, lemma_ordered_boxed, lemma_outright,
+    lemma_read_beside, lemma_read_constant, lemma_readings_worth, lemma_same_held,
+    lemma_same_worth, lemma_tests_say, ordered_box, outright, readings_of, single_test, terms_of,
+    tests_these, texts_read, usual_op,
 };
 #[cfg(verus_keep_ghost)]
 use super::compared_said::{
-    equal_made, finished, ipv4_pair, ipv4_text, lemma_reads_proved, lemma_sides_proved,
-    lemma_truth_equal,
+    also_mapped, equal_made, finished, ipv4_text, lemma_reads_proved, lemma_sides_proved,
+    lemma_truth_equal, mapped_address, maps_to,
 };
 use super::condition::{negated_if, turned};
 use super::expr::{Lower, Stands, pure, terms};
@@ -140,7 +141,7 @@ impl Lower<'_> {
     #[inline(never)]
     #[verus_spec(r =>
         ensures
-            (operator is Eq || operator is Ne) && !ipv4_pair(a, b) ==> finished(a, b, operator, r),
+            operator is Eq || operator is Ne ==> finished(a, b, operator, r),
             !(operator is Eq || operator is Ne) ==> exists|swap: bool|
                 order_made(a, b, operator, r, swap),
     )]
@@ -164,7 +165,10 @@ impl Lower<'_> {
                     Some(text) if matches!(first.ty, Ty::Ip | Ty::Unknown) => mapped_of(text),
                     _ => None,
                 };
-                proof_decl! { let ghost also = mapped is Some; }
+                proof_decl! {
+                    let ghost also = mapped is Some;
+                    let ghost mapped_text = mapped;
+                }
                 let mut values = vec![second];
                 if let Some(mapped) = mapped {
                     values.push(Val::one(Term::constant(Constant::Ip(mapped)), Ty::Ip));
@@ -174,23 +178,33 @@ impl Lower<'_> {
                 proof_decl! { let ghost made = equal_to; }
                 let r = negated_if(matches!(operator_after, Compare::Ne), equal_to);
                 proof! {
-                    if !ipv4_pair(given_left, given_right) {
-                        assert(!also);
+                    assert(text_of(fv) is Some ==> text_of(sv) is Some);
+                    reveal(equal_made);
+                    assert(fv == if swap {
+                        given_right
+                    } else {
+                        given_left
+                    });
+                    assert(sv == if swap {
+                        given_left
+                    } else {
+                        given_right
+                    });
+                    if also {
+                        let more = listed[1];
+                        let own = mapped_text->0;
+                        let a = meaning::addressed(own@)->0;
+                        assert forall|w: World, at: Scope| #[trigger] held(w, at, more, a) by {
+                            lemma_ip_worth(w, own, more.term, at);
+                        }
+                        assert(maps_to(more, a));
+                        assert(listed.take(1) =~= seq![sv]);
+                        assert(also_mapped(fv, listed) == (text_of(fv) is None && text_of(sv) is Some
+                            && !meaning::finer(text_of(sv)->0) && (fv.ty is Ip || fv.ty is Unknown)));
+                    } else {
                         assert(listed =~= seq![sv]);
-                        assert(text_of(fv) is Some ==> text_of(sv) is Some);
-                        reveal(equal_made);
-                        assert(fv == if swap {
-                            given_right
-                        } else {
-                            given_left
-                        });
-                        assert(sv == if swap {
-                            given_left
-                        } else {
-                            given_right
-                        });
-                        assert(equal_made(given_left, given_right, operator, r, made, swap, fv, sv));
                     }
+                    assert(equal_made(given_left, given_right, operator, r, made, swap, fv, sv));
                 }
                 r
             }
@@ -455,7 +469,8 @@ fn is_ipv4(text: &str) -> bool {
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r is Some ==> ipv4_text(text@),
+        r matches Some(own) ==> ipv4_text(text@) && (meaning::addressed(own@) matches Some(a)
+            && mapped_address(a)),
 )]
 fn mapped_of(text: &str) -> Option<String> {
     let address: Ipv4Addr = text.parse().ok()?;
@@ -718,6 +733,17 @@ fn has_finer(values: &[Val]) -> bool {
                 v,
                 vs,
             ) ==> stays_truth(w, r, at, equal_truth(q, of, values@, v, vs)),
+        // Of an address and the IPv6 one that it maps to, as of the first alone: a value is
+        // held in one form, so the test of the other finds nothing.
+        also_mapped(of, values@) ==> forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, equal_truth(q, of, values@.take(1), v, vs))]
+            asked(q, w) && held(w, at, of, v) && held_each(w, at, values@.take(1), vs)
+                && equal_premise(q, of, values@.take(1), v, vs) ==> stays_truth(
+                w,
+                r,
+                at,
+                equal_truth(q, of, values@.take(1), v, vs),
+            ),
 )]
 pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
     proof_decl! { let ghost given = of; let ghost others = values@; }
@@ -727,6 +753,12 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
     let vector = !values.is_empty() && (matches!(of.ty, Ty::Vector) || has_vector(&values));
     let asks_engine = vector || matches!(of.ty, Ty::Unknown) && has_finer(&values);
     if asks_engine {
+        proof! {
+            // Nothing is asked of the engine of an address and its mapped one.
+            if also_mapped(of, values@) {
+                lemma_mapped_not_asked(of, values@);
+            }
+        }
         return equal_asked(of, &values);
     }
     let ty = if of.text().is_some() && !values.is_empty() {
@@ -808,7 +840,105 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
     proof_decl! { let ghost tested = each@; }
     let r = test(of, Op::Eq(None), each);
     proof! {
-        assert forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+        assert forall|w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger held(w, at, beside, v), held_each(w, at, others, vs)]
+            admits(w.module, w.env) && held(w, at, beside, v) && held_each(w, at, others, vs)
+                && texts_read(ty, others, vs) implies stays_truth(
+            w,
+            r,
+            at,
+            compared_any(
+                w.env,
+                w.module.tokenizers,
+                means::Op::Eq,
+                v,
+                all_tested_as(ty, others, vs, others.len()),
+            ),
+        ) by {
+            assert(held_each(w, at, tested, all_tested_as(ty, others, vs, others.len())));
+        }
+        assert(tests_all(r, beside, others, ty)) by {
+            reveal(tests_all);
+        }
+        lemma_equal_says(r, given, beside, others, ty);
+    }
+    r
+}
+
+// What `equal` tests of an IPv4 text and its mapped address is what it tests of the text
+// alone: the values held of the two, and the answer.
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// What the test that `equal` writes says, of whatever is held of the value and the
+/// others.
+#[verifier::opaque]
+spec fn tests_all(r: Predicate, beside: Val, others: Seq<Val>, ty: Ty) -> bool {
+    forall|w: World, at: Scope, v: Value, vs: Seq<Value>|
+        #![trigger held(w, at, beside, v), held_each(w, at, others, vs)]
+        admits(w.module, w.env) && held(w, at, beside, v) && held_each(w, at, others, vs)
+            && texts_read(ty, others, vs) ==> stays_truth(
+            w,
+            r,
+            at,
+            compared_any(
+                w.env,
+                w.module.tokenizers,
+                means::Op::Eq,
+                v,
+                all_tested_as(ty, others, vs, others.len()),
+            ),
+        )
+}
+
+/// Nothing is asked of the engine of an address and its mapped one: no run that the
+/// theorem is of comes to the box.
+proof fn lemma_mapped_not_asked(given: Val, others: Seq<Val>)
+    requires
+        also_mapped(given, others),
+    ensures
+        forall|q: Asked, v: Value, vs: Seq<Value>|
+            vs.len() == 1 && #[trigger] equal_premise(q, given, others.take(1), v, vs) ==> !(
+            others.len() > 0 && (given.ty is Vector || exists|i: int|
+                0 <= i < others.len() && (#[trigger] others[i]).ty is Vector)) && !(
+            given.ty is Unknown && exists|i: int|
+                0 <= i < others.len() && is_finer(#[trigger] others[i])),
+{
+    assert forall|q: Asked, v: Value, vs: Seq<Value>|
+        vs.len() == 1 && #[trigger] equal_premise(q, given, others.take(1), v, vs) implies !(
+    others.len() > 0 && (given.ty is Vector || exists|i: int|
+        0 <= i < others.len() && (#[trigger] others[i]).ty is Vector)) && !(given.ty is Unknown
+        && exists|i: int| 0 <= i < others.len() && is_finer(#[trigger] others[i])) by {
+        let one = others.take(1);
+        assert(one[0] == others[0]);
+        lemma_outright(given, one, v, vs);
+        assert(!outright(given, one));
+        assert forall|i: int| 0 <= i < others.len() implies !is_finer(#[trigger] others[i]) && !(
+        others[i].ty is Vector) by {
+            if i == 0 {
+                assert(one[0] == others[i]);
+            }
+        }
+    }
+}
+
+/// The two things that `equal` promises of the test it writes.
+#[verifier::spinoff_prover]
+proof fn lemma_equal_says(r: Predicate, given: Val, beside: Val, others: Seq<Val>, ty: Ty)
+    requires
+        tests_all(r, beside, others, ty),
+        gives_converted(given, ty, beside),
+        ty == if text_of(given) is Some && others.len() > 0 {
+            others[0].ty
+        } else {
+            given.ty
+        },
+        !(others.len() > 0 && (given.ty is Vector || exists|i: int|
+            0 <= i < others.len() && (#[trigger] others[i]).ty is Vector)),
+        !(given.ty is Unknown && exists|i: int|
+            0 <= i < others.len() && is_finer(#[trigger] others[i])),
+    ensures
+        forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
             #![trigger stays_truth(w, r, at, equal_truth(q, given, others, v, vs))]
             asked(q, w) && held(w, at, given, v) && held_each(w, at, others, vs) && equal_premise(
                 q,
@@ -816,18 +946,137 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
                 others,
                 v,
                 vs,
-            ) implies stays_truth(w, r, at, equal_truth(q, given, others, v, vs)) by {
-            lemma_outright(given, others, v, vs);
-            lemma_read_beside(given, others, v, vs, ty);
+            ) ==> stays_truth(w, r, at, equal_truth(q, given, others, v, vs)),
+        also_mapped(given, others) ==> forall|
+            q: Asked,
+            w: World,
+            at: Scope,
+            v: Value,
+            vs: Seq<Value>,
+        |
+            #![trigger stays_truth(w, r, at, equal_truth(q, given, others.take(1), v, vs))]
+            asked(q, w) && held(w, at, given, v) && held_each(w, at, others.take(1), vs)
+                && equal_premise(q, given, others.take(1), v, vs) ==> stays_truth(
+                w,
+                r,
+                at,
+                equal_truth(q, given, others.take(1), v, vs),
+            ),
+{
+    reveal(tests_all);
+    assert forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+        #![trigger stays_truth(w, r, at, equal_truth(q, given, others, v, vs))]
+        asked(q, w) && held(w, at, given, v) && held_each(w, at, others, vs) && equal_premise(
+            q,
+            given,
+            others,
+            v,
+            vs,
+        ) implies stays_truth(w, r, at, equal_truth(q, given, others, v, vs)) by {
+        lemma_outright(given, others, v, vs);
+        lemma_read_beside(given, others, v, vs, ty);
+        lemma_same_held(w, at, given, beside, v);
+        let xs = all_tested_as(ty, others, vs, others.len());
+        lemma_all_pairs(q, w, given, v, ty, others, vs, others.len());
+        assert(stays_truth(
+            w,
+            r,
+            at,
+            compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, xs),
+        ));
+    }
+    if also_mapped(given, others) {
+        let one = others.take(1);
+        assert forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, equal_truth(q, given, one, v, vs))]
+            asked(q, w) && held(w, at, given, v) && held_each(w, at, one, vs) && equal_premise(
+                q,
+                given,
+                one,
+                v,
+                vs,
+            ) implies stays_truth(w, r, at, equal_truth(q, given, one, v, vs)) by {
+            let (both, xs) = lemma_mapped_tested(q, w, at, given, others, ty, v, vs);
             lemma_same_held(w, at, given, beside, v);
-            let xs = all_tested_as(ty, others, vs, others.len());
-            assert(held_each(w, at, tested, xs));
-            lemma_all_pairs(q, w, given, v, ty, others, vs, others.len());
-            assert(stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, xs)));
+            let ys = all_tested_as(ty, others, both, others.len());
+            assert(stays_truth(
+                w,
+                r,
+                at,
+                compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, ys),
+            ));
         }
     }
-    r
 }
+
+proof fn lemma_mapped_tested(
+    q: Asked,
+    w: World,
+    at: Scope,
+    given: Val,
+    others: Seq<Val>,
+    ty: Ty,
+    v: Value,
+    vs: Seq<Value>,
+) -> (r: (Seq<Value>, Seq<Value>))
+    requires
+        also_mapped(given, others),
+        ty == given.ty,
+        asked(q, w),
+        held_each(w, at, others.take(1), vs),
+        equal_premise(q, given, others.take(1), v, vs),
+    ensures
+        held_each(w, at, others, r.0),
+        texts_read(ty, others, r.0),
+        compared_any(
+            w.env,
+            w.module.tokenizers,
+            means::Op::Eq,
+            v,
+            all_tested_as(ty, others, r.0, 2),
+        ) == equal_truth(q, given, others.take(1), v, vs),
+{
+    let one = others.take(1);
+    let a = choose|a: Value| #[trigger] maps_to(others[1], a);
+    let both = vs.push(a);
+    assert(one[0] == others[0]);
+    assert(both[0] == vs[0]);
+    lemma_outright(given, one, v, vs);
+    lemma_read_beside(given, one, v, vs, ty);
+    assert(held(w, at, one[0], vs[0]));
+    assert(held(w, at, others[1], a));
+    assert forall|i: int| 0 <= i < others.len() implies held(
+        w,
+        at,
+        #[trigger] others[i],
+        both[i],
+    ) by {
+        if i == 1 {
+            assert(both[1] == a);
+        }
+    }
+    assert forall|i: int| 0 <= i < others.len() implies (text_of(#[trigger] others[i]) matches Some(
+        s,
+    ) ==> both[i] == Value::Str(s) && read_as_meant(s) && (ty is Time ==> meaning::dated(s) is Some)
+        && (ty is Ip ==> meaning::addressed(s) is Some)) by {
+        if i == 0 {
+            assert(text_of(one[0]) == text_of(others[0]));
+        }
+    }
+    let xs = all_tested_as(ty, one, vs, 1);
+    lemma_all_pairs(q, w, given, v, ty, one, vs, 1);
+    assert(all_tested_as(ty, others, both, 2) =~= xs.push(a)) by {
+        reveal_with_fuel(all_tested_as, 3);
+    }
+    assert(agrees_pair(given.ty, text_of(given), v, one[0].ty, text_of(one[0]), vs[0]));
+    assert(xs.len() > 0) by {
+        reveal_with_fuel(all_tested_as, 2);
+    }
+    lemma_mapped_dropped(w, v, xs, a);
+    (both, xs)
+}
+
+} // verus!
 
 /// The box that asks the engine how a value and some others compare.
 #[verus_verify]

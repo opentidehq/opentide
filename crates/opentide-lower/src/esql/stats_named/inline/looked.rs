@@ -545,7 +545,7 @@ pub(super) proof fn lemma_behind_one(rows: Table, e: Text)
 
 // What a row has under a name --------------------------------------------------------
 /// What some columns set over a row leave under a name.
-pub(super) proof fn lemma_over_at(r: Record, names: Seq<Text>, values: Seq<Value>, s: Text)
+pub(in crate::esql) proof fn lemma_over_at(r: Record, names: Seq<Text>, values: Seq<Value>, s: Text)
     requires
         forall|i: int, j: int|
             0 <= i < j < names.len() ==> #[trigger] names[i] != #[trigger] names[j],
@@ -608,7 +608,7 @@ proof fn lemma_missing_there(r: Record, s: Text)
 }
 
 /// What is under a name of a row once some columns are gone and the keys are set.
-pub(super) proof fn lemma_based_at(
+pub(in crate::esql) proof fn lemma_based_at(
     r: Record,
     keys: Seq<Text>,
     values: Seq<Value>,

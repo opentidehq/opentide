@@ -499,16 +499,20 @@ same time boxes, shards and packing, and a base of its own (`nightly_mutants.py 
   them at most (#5958).
 - **The oracle.** cargo-mutants' test command is `$CARGO` (cargo-mutants runs `cargo-mutants mutants`
   itself, not as a `cargo` subcommand, so it can be set): `scripts/ci/mutants-spec-cargo.sh` passes
-  every build to cargo, and for the test phase first runs `cargo run -p xtask-verus -- -p <crate>`
-  (the proof of the mutated crate, on the mutated tree, in place) and only then the nextest run.
+  every build to cargo, and for the test phase first runs `cargo run -p xtask-verus -- -p <crate>
+  --file <file>` (the proof of the mutated file's modules, on the mutated tree, in place) and only then
+  the nextest run. The file is enough: a mutant changes the body of a function, and what calls it
+  knows its contract alone. All of `opentide-lower` would take over four hours (#6232). Verus still loads the
+  whole crate, so the job has the proof jobs' swap.
   A mutant that fails to verify is *caught* (by the proof); one that verifies runs the tests, and
   one the tests also pass is *missed*, a spec gap. The baseline is the same two steps on the
-  unmutated tree, so a crate that does not verify fails the shard, as any failing baseline does.
+  unmutated tree, with every file the shard mutates, so a file that does not verify fails the shard,
+  as any failing baseline does.
   A proof that *could not run* (Verus did not start or did not finish, a crate with no proof)
   catches nothing: `xtask-verus` exits 1 only when cargo counts errors in the crate's own code, the
   shard is red with status 70 and its window is tested again the next night.
-- **What a night costs.** A mutant's seconds are its crate's proof (`[seconds]` in
-  `tests/bench/verus.toml`) plus the crate's tests (the seeds above), so a spec-gap shard holds
+- **What a night costs.** Until a night has measured it, a mutant's seconds are its crate's whole
+  proof (`[seconds]` in `tests/bench/verus.toml`), more than it takes, plus the crate's tests (the seeds above), so a spec-gap shard holds
   fewer mutants than a tests' one; the plan measures them as the other night does
   (`spec-gaps-state` carries the costs and the files the box did not reach).
 - **The issue.** The night's one report, whose first part, "Proved code", lists the gaps, and whose

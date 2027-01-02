@@ -2,7 +2,7 @@
 //! `DATE_EXTRACT`, `DATE_FORMAT`, `DAY_NAME`, `MONTH_NAME`, `DATE_PARSE`,
 //! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_DATEPERIOD` and `TO_TIMEDURATION`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_esql::reading::Expr;
 
