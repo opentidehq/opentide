@@ -13,6 +13,7 @@
 //! works out before it reads a row.
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_no_query;
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     covered, fits, no_query, said_of, singles_hold, steady, steady_under, written_only,
 };
