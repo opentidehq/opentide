@@ -123,6 +123,8 @@ pub mod joins_parts;
 #[cfg(verus_keep_ghost)]
 pub mod joins_right;
 #[cfg(verus_keep_ghost)]
+pub mod json_nulls;
+#[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
 pub mod json_plain;

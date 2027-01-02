@@ -774,18 +774,22 @@ proof fn lemma_member_alike(k: Text, value: Text, name: Text)
     }
 }
 
-/// `index_of` finds the text of a key with a null among the entries exactly where there
-/// is one, in an object whose members a whole number counts: `index_of` is `missing`
-/// beyond that.
-pub proof fn lemma_key_null(above: Value, name: Text)
-    requires
-        above matches Value::Map(r) ==> fits(r.len() as int),
+/// Whether `index_of` finds the text of a key with a null among the entries.
+pub open spec fn key_found(above: Value, name: Text) -> bool {
+    !(position_of(
+        listed(over_each(entries_said(above), |x: Value| written_value(x))),
+        Value::Str(null_member(name)),
+        0,
+    ) is Missing)
+}
+
+/// It finds one only where there is one, and in an object whose members a whole number
+/// counts wherever there is one: `index_of` is `missing` beyond that.
+pub proof fn lemma_key_found(above: Value, name: Text)
     ensures
-        position_of(
-            listed(over_each(entries_said(above), |x: Value| written_value(x))),
-            Value::Str(null_member(name)),
-            0,
-        ) is Missing <==> !key_null(above, name),
+        key_found(above, name) ==> key_null(above, name),
+        key_null(above, name) && (above matches Value::Map(r) && fits(r.len() as int))
+            ==> key_found(above, name),
 {
     let f = |x: Value| written_value(x);
     let made = listed(over_each(entries_said(above), f));
@@ -800,14 +804,17 @@ pub proof fn lemma_key_null(above: Value, name: Text)
                 lemma_none_missing(all);
             }
             assert(made == all);
-            lemma_position(made, want, 0);
+            lemma_found_match(made, want, 0);
+            if fits(r.len() as int) {
+                lemma_position(made, want, 0);
+            }
             assert forall|i: int| 0 <= i < r.len() implies (key(#[trigger] made[i]) == key(want)
                 <==> (r[i].0 == name && json_text(shown(r[i].1)) == "null"@)) by {
                 assert(made[i] == written_value(Value::Map(seq![r[i]])));
                 lemma_one_member(r[i]);
                 lemma_member_alike(r[i].0, json_text(shown(r[i].1)), name);
             }
-            if key_null(above, name) {
+            if key_null(above, name) && fits(r.len() as int) {
                 let i = choose|i: int|
                     0 <= i < r.len() && (#[trigger] r[i]).0 == name && json_text(shown(r[i].1))
                         == "null"@;
@@ -843,6 +850,21 @@ proof fn lemma_none_missing(values: Seq<Value>)
         assert(present(values) =~= values);
     } else {
         assert(present(values) =~= values);
+    }
+}
+
+/// A place is that of a value that is the one looked for.
+proof fn lemma_found_match(items: Seq<Value>, v: Value, i: nat)
+    ensures
+        !(position_of(items, v, i) is Missing) ==> exists|k: int|
+            i <= k < items.len() && key(#[trigger] items[k]) == key(v),
+    decreases items.len() - i,
+{
+    if i < items.len() {
+        lemma_found_match(items, v, i + 1);
+        if key(items[i as int]) != key(v) {
+            assert(position_of(items, v, i) == position_of(items, v, i + 1));
+        }
     }
 }
 
@@ -1202,7 +1224,8 @@ proof fn lemma_three_texts(values: Seq<Value>, texts: Seq<Text>)
 
 /// `present(index_of(list_map(entries(above), to_json(member)), concat("{", to_json(name),
 /// ":null}")))` holds of a key with a null, in an object whose members a whole number
-/// counts. `listed_entries` is the `list_map`, `null` the `concat`.
+/// counts, and of nothing else ([`lemma_key_found`]). `listed_entries` is the `list_map`,
+/// `null` the `concat`.
 pub proof fn lemma_key_there(
     w: World,
     r: Predicate,
@@ -1217,7 +1240,6 @@ pub proof fn lemma_key_there(
     name: Text,
 )
     requires
-        above matches Value::Map(of) ==> fits(of.len() as int),
         worth(w, entries, at, entries_said(above)),
         is_mapped(listed_entries, entries, member, make),
         forall|x: Value|
@@ -1237,7 +1259,7 @@ pub proof fn lemma_key_there(
             says_predicate(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
                 && says_term(place.formal(), x) && empty == means::Choice::Set(false)),
     ensures
-        true_when(w, r, at, key_null(above, name)),
+        true_when(w, r, at, key_found(above, name)),
 {
     let f = |x: Value| written_value(x);
     let v = entries_said(above);
@@ -1254,14 +1276,13 @@ pub proof fn lemma_key_there(
     assert(!(made is Str));
     lemma_index_term(w, place, listed_entries, null, at, made, want);
     let found = position_of(listed(made), want, 0);
-    lemma_key_null(above, name);
     lemma_found(listed(made), want, 0);
-    assert(there(found) == key_null(above, name));
+    assert(there(found) == key_found(above, name));
     assert forall|p: means::Predicate| #[trigger] says_predicate(r.formal(), p) implies tells(
         w,
         p,
         at,
-        key_null(above, name),
+        key_found(above, name),
     ) by {
         let x = p->Present_0;
         assert(gives(w, x, at, found));
