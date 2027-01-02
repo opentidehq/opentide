@@ -45,6 +45,7 @@ use super::carried::under;
 #[cfg(verus_keep_ghost)]
 use super::chained::{all_covered, all_put, is_chain, lines_of};
 use super::coded::or_else;
+use super::columns::spares_all;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, none_optional, reads};
 #[cfg(verus_keep_ghost)]
@@ -1609,6 +1610,9 @@ impl Lowering<'_, '_> {
         proof! { if plain { lemma_no_wheres(was, events, order@); } }
         let joins = self.chains(&events, order.as_slice());
         proof_decl! { let ghost at_joins = *self; }
+        if !spares_all(self.inputs.as_slice()) {
+            return whole_box("yaral.field", "a field named as a column of the plan", at);
+        }
         let tail = self.steps_said(parts, grouped);
         proof_decl! {
             let ghost chain = joins@[0]@[0]@;

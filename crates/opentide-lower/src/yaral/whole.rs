@@ -262,6 +262,7 @@ pub(super) open spec fn is_joined_up(
     &&& only_filters(events, join.last)
     &&& zeros_put(l, query, events, join.last)
     &&& grows(l, join.l)
+    &&& super::columns::spares_names(join.l.inputs@)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.counts.len() == join.l.counts@.len()
     &&& of.then.session.source() == of.l.session.source()
