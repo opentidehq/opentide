@@ -94,12 +94,6 @@ pub(in crate::kql) open spec fn any_order(t: Tabled) -> bool {
         (t.may)(Ok(rows)) && is_order(order, rows.len()) ==> (t.may)(Ok(in_order_of(rows, order)))
 }
 
-/// Whether an engine may read the rows of a table in whatever order: no `sort` put them in one, or
-/// they are as likely in any other.
-pub(in crate::kql) open spec fn reads_freely(t: Tabled) -> bool {
-    !t.sorted || any_order(t)
-}
-
 /// Whether `f` is an outcome of `may` in some order.
 pub(in crate::kql) open spec fn reorders(
     may: Rows,

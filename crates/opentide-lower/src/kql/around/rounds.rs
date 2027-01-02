@@ -20,7 +20,7 @@ use super::super::grouped::{
 use super::super::meaning::tables::grouped::{
     aggregates_of, gives_several, is_bare, keys_of, of_group, of_members, percent_name, rows_at,
 };
-use super::super::meaning::tables::rows::{Rows, reads_freely, in_any_order, then};
+use super::super::meaning::tables::rows::{Rows, in_any_order, then};
 use super::super::meaning::{Asked, Tabled, shown as titled, type_of, value};
 use super::super::scalar::Row;
 use super::super::staged::{at_work, carries, sees};
@@ -378,7 +378,7 @@ pub(in crate::kql) open spec fn first_percentile(e: Expr) -> Option<Said> {
 /// Of a `percentiles`, that no two of the values read stand alike and are not one: nothing says
 /// in which order they are read.
 pub(in crate::kql) open spec fn reads_one_way(q: Asked, t: Tabled, aggs: Seq<Item>) -> bool {
-    reads_freely(t) ==> forall|k: int, members: Seq<Record>|
+    !t.sorted ==> forall|k: int, members: Seq<Record>|
         #![trigger aggs[k], is_of_table(t, members)]
         0 <= k < aggs.len() && is_of_table(t, members) ==> (first_percentile(
             item_value(aggs[k]),

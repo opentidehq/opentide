@@ -27,8 +27,7 @@ use super::super::meaning::tables::named::{
     gives_many, is_made, item_row, items_at, items_of, made_rows, refuses_items,
 };
 use super::super::meaning::tables::rows::{
-    Rows, reads_freely, exactly, in_any_order, in_order_of, names_of, only_columns, refused, reorders,
-    then,
+    Rows, exactly, in_any_order, in_order_of, names_of, only_columns, refused, reorders, then,
 };
 use super::super::meaning::tables::shapes::item_types;
 use super::super::meaning::tables::{
@@ -1219,7 +1218,7 @@ proof fn lemma_count_at(
             Err(stop) => Err::<Seq<Value>, Stop>(stop),
         };
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, was.len()) && (reads_freely(has) || order == places(was.len())) && value(
+        is_order(order, was.len()) && (!has.sorted || order == places(was.len())) && value(
             of_group(q, has, in_order_of(was, order)),
             e,
         )(v);

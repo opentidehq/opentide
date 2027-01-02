@@ -36,8 +36,8 @@ use super::named::{
 use super::on_row;
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    boxed, has_column, in_any_order, in_order_of, names_of, number_text, reads_freely, refused_table,
-    set_column, set_value, then, with_rows,
+    boxed, has_column, in_any_order, in_order_of, names_of, number_text, refused_table, set_column,
+    set_value, then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Constant;
@@ -1366,7 +1366,7 @@ pub(in crate::kql) open spec fn in_some_order(
 {
     |f: Fate<Value>|
         exists|order: Seq<int>| #[trigger]
-            is_order(order, rows.len()) && (reads_freely(t) || order == places(rows.len())) && value(
+            is_order(order, rows.len()) && (!t.sorted || order == places(rows.len())) && value(
                 of_group(q, t, in_order_of(rows, order)),
                 e,
             )(f)

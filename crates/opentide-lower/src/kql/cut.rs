@@ -1,10 +1,10 @@
 //! `take`, `limit` and `sample` (#5243): the lowering of a stage that lets so many rows stay
 //! gives rows that KQL's meaning allows.
 //!
-//! A `keep` with no order takes any rows of its input, whichever its engine picks. KQL takes
-//! them "as they come", so `take` is covered where the rows before it may come in any order
-//! ([`any_order`]): those of a table, and what is made of them until a `sort`. `sample` picks
-//! too, and is covered of every table.
+//! A `keep` with no order takes any rows of its input, whichever its engine picks. So does KQL's
+//! `take`: "there is no guarantee which records are returned, unless the source data is sorted".
+//! It is covered of every table that no `sort` put in an order. `sample` picks too, and is covered
+//! of every table.
 //!
 //! The count is a number that the query writes, or a `let` of one ([`written_count`]), of 32
 //! bits. Of `take -1` a module has a box, and Kusto no rows; of a count that 32 bits do not
@@ -22,7 +22,7 @@ use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
 
 use super::Kql;
-pub(in crate::kql) use super::meaning::tables::rows::{any_order, reads_freely};
+pub(in crate::kql) use super::meaning::tables::rows::any_order;
 use super::meaning::tables::rows::{exactly, in_any_order, in_order_of, reorders, with_rows};
 use super::meaning::tables::{after, count_of, sampled, taken};
 use super::meaning::{Asked, Tabled, constant};
@@ -70,7 +70,7 @@ pub(in crate::kql) open spec fn keeps_so_many(n: Option<Expr>) -> bool {
 /// Whether the proof covers a `take`, a `limit` or a `sample` of this table.
 pub(in crate::kql) open spec fn covers_take(t: Tabled, word: Text, n: Option<Expr>) -> bool {
     &&& keeps_so_many(n)
-    &&& word == "sample"@ || reads_freely(t)
+    &&& word == "sample"@ || !t.sorted
 }
 
 /// The number that the query writes is the count that the meaning reads.
@@ -306,19 +306,9 @@ pub(in crate::kql) proof fn lemma_cut(
         let many = written_count(e)->0;
         lemma_written_count(after(q, t), e);
         assert(count_of(after(q, t), n) == Some(many));
-        let mixed = with_rows(t, in_any_order(t.may));
-        let free = word == "sample"@ || !t.sorted;
-        let of = if free {
-            mixed
-        } else {
-            t
-        };
+        let of = with_rows(t, in_any_order(t.may));
         let cut = taken(of, many);
-        let u = if free {
-            Tabled { sorted: false, ..cut }
-        } else {
-            cut
-        };
+        let u = Tabled { sorted: false, ..cut };
         assert(after_stage(q, t, s) == u);
         assert(at_work(k, to, q, u));
         if stands(k, from, q, t) {
