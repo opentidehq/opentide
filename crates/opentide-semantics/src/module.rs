@@ -162,9 +162,9 @@ pub ghost enum Plan {
         columns: Seq<(Text, Text)>,
         /// The column of an element's place.
         index: Option<Text>,
-        /// What it does when every column is missing.
+        /// What it does when no column gives an element and one is missing.
         missing: Choice<DropKeep>,
-        /// What an empty list does.
+        /// What it does when no column gives an element and none is missing.
         empty: Choice<DropKeep>,
         /// What a map gives.
         maps: Choice<Maps>,
@@ -561,6 +561,9 @@ pub ghost enum Argument {
 pub ghost enum Term {
     /// "The row's value", of another side where `of` names one.
     Field(Text, Option<Text>),
+    /// "The value of the same column as the row has it: a list of one is a
+    /// list, and what reads it treats it as a list that a function made."
+    Held(Text, Option<Text>),
     /// The constant.
     Const(Value),
     /// A function of its arguments, and whether it takes a list's elements
@@ -584,6 +587,8 @@ pub ghost enum Term {
     Element(Text),
     /// "A list of every value in the row's columns."
     Row,
+    /// "A list with the value of each of the row's columns as the row has it."
+    Columns,
     /// A box.
     Opaque(Opaque),
     /// An open value.

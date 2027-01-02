@@ -581,8 +581,8 @@ pub(super) fn row_text(
         let r = settled(profile, tested, values, !negated).written(written);
         proof! {
             lemma_row_unsaid(rows, op, written@, (x, tl), input, Quantor::Any, r);
-            assert forall|s: Text| is_word(written@, s) && looks_as(op, written@) && input[0].1 == Type::Str
-                && #[trigger] constant_in(input[0].0) == Some(Value::Str(s)) implies row_finds(
+            assert forall|s: Text| #[trigger] is_word(written@, s) && looks_as(op, written@) && input[0].1 == Type::Str
+                && constant_in(input[0].0) == Some(Value::Str(s)) implies row_finds(
                 rows,
                 written@,
                 input[0].0,
@@ -652,8 +652,8 @@ fn searched_row(
             value,
             r,
         ) by {
-            assert forall|s: Text| is_word(written@, s) && looks_as(op, written@) && value.1 == Type::Str
-                && #[trigger] constant_in(value.0) == Some(Value::Str(s)) implies row_finds(
+            assert forall|s: Text| #[trigger] is_word(written@, s) && looks_as(op, written@) && value.1 == Type::Str
+                && constant_in(value.0) == Some(Value::Str(s)) implies row_finds(
                 rows,
                 written@,
                 value.0,
@@ -1219,16 +1219,16 @@ fn with_present(present: Option<Predicate>, negated: bool, test: Predicate) -> P
         plainly(row.formal()),
     ensures
         forall|s: Text|
-            values@.len() == 1 && s.len() > 0 && #[trigger] constant_in(values@[0]) == Some(
+            values@.len() == 1 && s.len() > 0 && constant_in(values@[0]) == Some(
                 Value::Str(s),
-            ) && number_searched(s) is None ==> row_shaped(row, op, values@, negated, r.formal()),
+            ) && #[trigger] number_searched(s) is None ==> row_shaped(row, op, values@, negated, r.formal()),
 )]
 fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
     proof! {
-        assert forall|s: Text| values@.len() == 1 && #[trigger] constant_in(values@[0]) == Some(
-            Value::Str(s),
-        ) implies constant_text(values@[0]) == Some(s) by {
-            lemma_text_constant(values@[0], s);
+        if values@.len() == 1 {
+            if let Some(Value::Str(s)) = constant_in(values@[0]) {
+                lemma_text_constant(values@[0], s);
+            }
         }
     }
     let Some(numbers) = numbers_in(&values) else {
@@ -1253,7 +1253,7 @@ fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
         r is None ==> exists|i: int| 0 <= i < values@.len() && constant_text((#[trigger] values@[i])) is None,
         (forall|i: int| 0 <= i < values@.len() ==> constant_text((#[trigger] values@[i])) is Some) ==> r is Some,
         forall|s: Text|
-            values@.len() == 1 && #[trigger] constant_text(values@[0]) == Some(s) && number_searched(s)
+            values@.len() == 1 && constant_text(values@[0]) == Some(s) && #[trigger] number_searched(s)
                 is None ==> (r matches Some(of) && of@.len() == 0),
 )]
 fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
@@ -1264,7 +1264,7 @@ fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
             i <= values@.len(),
             forall|k: int| 0 <= k < i ==> constant_text((#[trigger] values@[k])) is Some,
             forall|s: Text|
-                values@.len() == 1 && #[trigger] constant_text(values@[0]) == Some(s) && number_searched(s)
+                values@.len() == 1 && constant_text(values@[0]) == Some(s) && #[trigger] number_searched(s)
                     is None ==> numbers@.len() == 0,
         decreases values@.len() - i,
     ))]
@@ -1393,28 +1393,13 @@ pub(super) fn starred(
         let column = (Term::field(name, side), ty);
         on_text(profile, op, written, column, again(&values), Quantor::Any)
     };
-    let mut parts = Vec::new();
     if open {
-        // What is under a `dynamic` value, a test of the whole row does not see.
-        parts.push(on_text(
-            profile,
-            op,
-            written,
-            row,
-            again(&values),
-            Quantor::Any,
-        ));
-        for (name, ty) in columns {
-            if *ty == Type::Dyn {
-                parts.push(by_name(name, *ty));
-            }
-        }
-    } else {
-        parts = of_typed(profile, op, written, columns, side, again(&values));
-        for (name, ty) in columns {
-            if ty.is_loose() {
-                parts.push(by_name(name, *ty));
-            }
+        return of_untyped(profile, op, written, again(&values));
+    }
+    let mut parts = of_typed(profile, op, written, columns, side, again(&values));
+    for (name, ty) in columns {
+        if ty.is_loose() {
+            parts.push(by_name(name, *ty));
         }
     }
     if parts.len() > 1 {
@@ -1427,6 +1412,62 @@ pub(super) fn starred(
         parts
             .pop()
             .unwrap_or_else(|| Predicate::literal(Truth::False))
+    }
+}
+
+/// [`starred`] of a row whose columns nobody gives: what each of them is, its
+/// value has to say. A text, a list and a bag are asked as a column of no known
+/// type, a number as a number column, and nothing else is found. A `guid` is a
+/// text here, and so is what Kusto keeps as a time.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+fn of_untyped(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    const COLUMN: &str = "column";
+    let plain = written
+        .strip_prefix('!')
+        .or_else(|| written.strip_prefix("not"))
+        .map_or(written, str::trim_start);
+    let of_type = |names: &[&str]| {
+        let kind = Term::call("type_of", vec![Term::element(COLUMN)]);
+        let names = names.iter().map(|name| Term::text(name)).collect();
+        Predicate::test(kind, Op::Eq(None), names, Truth::False)
+    };
+    let texts = as_texts(
+        profile,
+        values.iter().map(|(v, ty)| (v.again(), *ty)).collect(),
+        false,
+    );
+    let searched = on_text(
+        profile,
+        op,
+        plain,
+        (Term::element(COLUMN), Type::Unknown),
+        values,
+        Quantor::Any,
+    );
+    // The cases in order, so that no number asks what a search reads in a text.
+    let mut cases = vec![(of_type(&["string", "list", "map"]), Term::bool(searched))];
+    let equal =
+        |numbers| Predicate::test(Term::element(COLUMN), Op::Eq(None), numbers, Truth::False);
+    let number = match numbers_in(&texts) {
+        // A text that the query computes: nobody knows yet if it reads as a number.
+        None => Some(equal(texts).converted(As::Str)),
+        Some(numbers) => (!numbers.is_empty()).then(|| equal(numbers)),
+    };
+    cases.extend(number.map(|test| (of_type(&["int", "real"]), Term::bool(test))));
+    let found = Predicate::truth(Term::choose(
+        cases,
+        Some(Term::constant(Constant::Bool(false))),
+    ));
+    let any = Predicate::some(Term::columns(), COLUMN, found);
+    if negates(written) {
+        Predicate::not(any)
+    } else {
+        any
     }
 }
 
@@ -1957,8 +1998,8 @@ pub(super) closed spec fn row_says(
     value: (Term, Type),
     r: Predicate,
 ) -> bool {
-    looks_as(op, written) && value.1 == Type::Str ==> forall|s: Text|
-        is_word(written, s) && #[trigger] constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
+    looks_as(op, written) && value.1 == Type::Str ==> forall|s: Text| #[trigger]
+        is_word(written, s) && constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
             rows,
             written,
             value.0,
@@ -1975,14 +2016,10 @@ proof fn lemma_row_said(
     r: Predicate,
 )
     requires
-        forall|s: Text|
-            is_word(written, s) && looks_as(op, written) && value.1 == Type::Str
-                && #[trigger] constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
-                rows,
-                written,
+        forall|s: Text| #[trigger]
+            is_word(written, s) && looks_as(op, written) && value.1 == Type::Str && constant_in(
                 value.0,
-                r,
-            ),
+            ) == Some(Value::Str(s)) ==> row_finds(rows, written, value.0, r),
     ensures
         row_says(rows, op, written, row, value, r),
 {

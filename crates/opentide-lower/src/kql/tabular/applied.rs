@@ -23,6 +23,7 @@ use super::projected::{beside_fits, ending_project, only_new};
 use super::projected::{
     fits_beside, lemma_covered_shape, lemma_new_adds, lemma_one_listed, projected_asked,
 };
+use super::sources::same_names;
 use crate::esql::value::stored;
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -51,13 +52,16 @@ use crate::kql::computed::{all_hidden, as_list, hides_as, lemma_as_list};
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::expanded::{applied, expanded, list_name};
+use crate::kql::meaning::tables::expanded::{applied, expanded, list_name, placed};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::{Asked, Tabled};
 #[cfg(verus_keep_ghost)]
 use crate::kql::sorted::order_is_read;
 #[cfg(verus_keep_ghost)]
-use crate::kql::spread::{are_lists, are_pairs, is_list, lemma_spread, list_of, makes, name_of};
+use crate::kql::spread::{
+    are_lists, are_pairs, is_list, is_spread, lemma_lists_once, lemma_spread, list_of, makes,
+    name_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{at_work, carries, lemma_eased_at, sees};
 #[cfg(verus_keep_ghost)]
@@ -114,6 +118,8 @@ pub(super) fn applied_column(
         lists,
         limit: None,
         copied: of.copied,
+        later: Vec::new(),
+        shown: same_names(&of.shown),
     };
     let set = vec![(as_hidden(new), listed_column(read, name))];
     let pairs = vec![(as_hidden(new), new.to_owned())];
@@ -128,8 +134,9 @@ pub(super) fn applied_column(
     let plan = table.plan.map(set);
     let table = Table { plan, ..table };
     proof_decl! { let ghost first = table.plan.formal(); }
-    let table = spread(table, &over, pairs, Vec::new());
-    proof_decl! { let ghost second = table.plan.formal(); }
+    proof_decl! { let ghost mid = table; }
+    let table = spread(table, &over, pairs, Vec::new(), None);
+    proof_decl! { let ghost (second, spread_to) = (table.plan.formal(), table); }
     let plan = table.plan.without(gone);
     let r = Table { plan, ..table };
     proof! {
@@ -137,6 +144,8 @@ pub(super) fn applied_column(
             implies #[trigger] is_applied_column(was, r, *of, name@, rows) by {
             reveal_with_fuel(casts_in, 2);
             assert(are_casts(Seq::empty(), over, rows, 1));
+            // What `spread` says of the walk is asked by this name.
+            assert(is_spread(mid, spread_to, over, rows));
             assert(names.map_values(|n: String| n@) =~= all_hidden(*of));
             assert(is_applied_by(was, r, *of, over, sets, names, first, second, name@, rows));
         }
@@ -150,7 +159,8 @@ pub(super) fn applied_column(
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some(pairs) ==> are_lists(known(table.columns@), *of) && are_pairs(pairs@, *of),
+        r matches Some(pairs) ==> are_lists(known(table.columns@), *of) && are_pairs(pairs@, *of)
+            && of.index is None,
 )]
 pub(super) fn direct_column(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
     if of.lists.len() != 1 || of.lists[0].1.is_some() {
@@ -353,6 +363,7 @@ impl Kql<'_> {
             are_lists(known(table.columns@), *of),
             are_pairs(pairs@, *of),
             of.limit is None,
+            of.index is None,
         ensures
             forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
                 ==> #[trigger] walks_stage(*self, table, *self, r, s),
@@ -365,10 +376,17 @@ impl Kql<'_> {
     ) -> Table {
         proof_decl! { let ghost was = table; }
         let then = casts_of(self.s.followed(), of, &pairs);
-        let r = spread(table, of, pairs, then);
+        let r = spread(table, of, pairs, then, None);
         proof! {
             assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
                 implies #[trigger] walks_stage(*self, was, *self, r, s) by {
+                assert forall|t: Tabled| t.columns == known(was.columns@) implies #[trigger] placed(
+                    t,
+                    *of,
+                    true,
+                ) == *of by {
+                    lemma_lists_once(known(was.columns@), t.columns, *of);
+                }
                 lemma_spread(*self, was, r, *of, s);
             }
         }
@@ -490,9 +508,7 @@ impl Kql<'_> {
                             assert forall|q: Asked, t: Tabled| #[trigger]
                                 at_work(k, from, q, t) implies !covers_applied(q, t, s) by {
                                 if covers_applied(q, t, s) {
-                                    if covers_applied(q, t, s) {
-                                        lemma_covered_shape(q, t, s);
-                                    }
+                                    lemma_covered_shape(q, t, s);
                                 }
                             }
                         }
@@ -702,6 +718,8 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
+            shown: BTreeSet::new(),
         }
     }
 

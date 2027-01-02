@@ -88,12 +88,14 @@ fn is_of(own: &Option<String>, side: Option<&str>) -> bool {
 
 verus! {
 
-/// What a term that is no field asks by itself: the whole row, or nothing.
+/// What a term that names no column asks by itself: the whole row, or nothing.
 proof fn lemma_itself(of: formal::Part, side: Option<Seq<char>>)
     ensures
         match of {
-            formal::Part::Term(means::Term::Field(name, own)) => itself_asks(of, side) == if own
-                == side {
+            formal::Part::Term(
+                means::Term::Field(name, own)
+                | means::Term::Held(name, own),
+            ) => itself_asks(of, side) == if own == side {
                 wants::stems(name)
             } else {
                 Columns::none()
@@ -105,7 +107,7 @@ proof fn lemma_itself(of: formal::Part, side: Option<Seq<char>>)
         },
 {
     match of {
-        formal::Part::Term(means::Term::Field(name, own)) => {
+        formal::Part::Term(means::Term::Field(name, own) | means::Term::Held(name, own)) => {
             assert(itself_asks(of, side).names =~= if own == side {
                 wants::stems(name)
             } else {
@@ -142,14 +144,14 @@ fn only_whole(whole: bool) -> Asked {
 fn itself(of: &Term, side: Option<&str>) -> Asked {
     proof! { lemma_itself(formal::Part::Term(term_of(*of)), side_of(side)); }
     match of {
-        Term::Field(name, own) => {
+        Term::Field(name, own) | Term::Held(name, own) => {
             if is_of(own, side) {
                 Asked::stems(name)
             } else {
                 Asked::none()
             }
         }
-        Term::Row => only_whole(side.is_none()),
+        Term::Row | Term::Columns => only_whole(side.is_none()),
         Term::Opaque(call) => {
             let row = takes_row(&call.args);
             let r = only_whole(side.is_none() && row);

@@ -359,7 +359,7 @@ pub fn number(raw: &str) -> Option<(Constant, Ty)> {
     ensures
         r == signed_digits(raw@),
 )]
-fn digits_and_signs(raw: &str) -> bool {
+pub(super) fn digits_and_signs(raw: &str) -> bool {
     let of = characters(raw);
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

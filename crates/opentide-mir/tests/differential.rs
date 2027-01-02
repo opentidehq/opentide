@@ -448,7 +448,7 @@ const NAMED: &str = "
         index_of slice list_map list_filter url_decode base64_decode hex_decode hash
     agg.agg: count distinct sum avg min max variance percentile first last any list set row_number
         rank lag lead
-    has: field of const call choose else bool scalar column params run param element row box open
+    has: field held of const call choose else bool scalar column params run param element row box open
         example all any not settle lit present truth test lists
     predicate: some every
     test.op: eq lt le gt ge prefix suffix contains glob regex word cidr

@@ -21,6 +21,8 @@ fn a_query_as_text() {
         "T | where a > 1 | project a, b = a + 1",
         "T | where s startswith 'svc-' and s !startswith_cs 'x' or not(s has 'y' and n != 2)",
         "T | where d has 'word' or d has_cs 'word' or d contains '4624'",
+        "search 'word'",
+        "T | where * !startswith 'svc-' and * has '4624'",
         "T | where s in~ ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
          'cccccccccccccccccccccccccccccc')",
         "T | where s !in ('a', 'b') and s matches regex 'x.*'",
@@ -51,6 +53,17 @@ fn a_long_list_keeps_its_options() {
         page.lines().all(|line| line.chars().count() < 120),
         "{page}"
     );
+}
+
+/// A column as it stands is named as any other column.
+#[test]
+fn a_held_column_has_its_name() {
+    let module = opentide_mir::read(
+        r#"{"mir":"1.0","language":"test","profile":"test/1","plans":{"main":{"node":"map","input":{"node":"source","name":"events"},"set":[["n",{"call":"size","args":[{"held":"d"}]}]]}},"alert":null}"#,
+    )
+    .unwrap();
+    let page = text(module.json());
+    assert!(page.contains("size(d)"), "{page}");
 }
 
 #[test]

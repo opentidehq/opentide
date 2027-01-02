@@ -5,7 +5,7 @@
 //! `asked`, `aggregated` and the small helpers are in `stats_made`, proved.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Pipeline, Says, Stats};
+use opentide_esql::reading::{Expr, Kind, Pipeline, Says, Stats};
 
 use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by};
 use super::sorted::end;
@@ -348,6 +348,10 @@ impl Lower<'_> {
                     one: of.one,
                 }
             }
+            // One weight for every row leaves the mean.
+            "weighted_avg" if args.len() == 2 && args.iter().skip(1).all(is_folded) => {
+                Val::one(self.made(Agg::Avg(term), each), Ty::Double)
+            }
             "weighted_avg" => {
                 let Some(weight) = args.get(1) else {
                     return self.collected(function, args, stands);
@@ -385,7 +389,7 @@ impl Lower<'_> {
                 Val::one(Term::call("multiply", vec![rows, of.term.again()]), ty)
             }
             "min" | "max" => of.again(),
-            "avg" | "median" | "percentile" => Val::one(real(), Ty::Double),
+            "avg" | "median" | "percentile" | "weighted_avg" => Val::one(real(), Ty::Double),
             _ => return None,
         })
     }
@@ -535,7 +539,7 @@ impl Lower<'_> {
         let aggs = self.aggs.take();
         let env = std::mem::take(&mut self.env);
         let carried = std::mem::take(&mut self.carried);
-        let plan = self.subquery(sub);
+        let (plan, _) = self.subquery(sub);
         let inner = std::mem::replace(&mut self.env, env);
         self.carried = carried;
         self.aggs = aggs;
@@ -606,4 +610,28 @@ fn direct(
         .zip(names)
         .map(|(agg, name)| agg.with("name", name.as_str()))
         .collect())
+}
+
+/// Whether a weight is a constant that the engine folds before it plans the `STATS`
+/// (`is_folded` of `stages`).
+// unproved(pending #5242)
+fn is_folded(of: &Expr) -> bool {
+    match &of.says {
+        Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(_) | Says::Interval(..) => true,
+        Says::List(items) => items.iter().all(|(_, item)| is_folded(item)),
+        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => is_folded(x),
+        Says::Chain(first, rest) => is_folded(first) && rest.iter().all(|(_, x)| is_folded(x)),
+        Says::Call(c) => {
+            !matches!(
+                c.name.as_str(),
+                "to_integer" | "to_long" | "to_ip" | "clamp"
+            ) && !matches!(c.kind, Kind::Aggregate)
+                && c.args.iter().all(is_folded)
+        }
+        Says::Compare(_, left, right) => is_folded(left) && is_folded(right),
+        Says::In(x, _, values) => is_folded(x) && values.iter().all(is_folded),
+        Says::Like(like) => is_folded(&like.of) && like.patterns.iter().all(is_folded),
+        Says::All(parts) | Says::Any(parts) => parts.iter().all(is_folded),
+        _ => false,
+    }
 }
