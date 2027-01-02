@@ -11,10 +11,12 @@ use super::asks::beside;
 use super::asks::{Asks, Which, argument, asks_of, gives_type, percent, suits};
 #[cfg(verus_keep_ghost)]
 use super::grouped::are_walked;
-use super::grouped::{aggregate_of, key_of, percent_title, title_of};
+use super::grouped::{Walk, aggregate_of, key_of, percent_title, title_of};
 #[cfg(verus_keep_ghost)]
 use super::less;
 use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::around::given::exprs;
@@ -22,7 +24,7 @@ use crate::kql::around::given::exprs;
 use crate::kql::around::percentiles::percentile_said;
 #[cfg(verus_keep_ghost)]
 use crate::kql::around::rounds::{
-    hidden_names, is_grouped_row, is_rounded, round_name, shown, title_said,
+    Rounding, hidden_names, is_grouped_row, is_rounded, round_name, shown, title_said,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::around::taken::*;
@@ -34,9 +36,11 @@ use crate::kql::extended::item_value;
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
+use crate::kql::grouped::is_whole;
+#[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    Ask, Made, Tail, aggregate_name, all_differ, all_suit, asked_of, fits_type, key_name,
-    made_type, makes_groups, result_type, said, suits_made, sum_names,
+    Ask, Made, Tail, aggregate_name, all_differ, all_suit, asked_of, columns_so, fits_type,
+    key_name, keys_so, made_type, makes_groups, result_type, said, suits_made, sum_names,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::own_function;
@@ -48,6 +52,10 @@ use crate::kql::stands::stand_name;
 use crate::kql::stands::{is_aggregating, stand_name_of};
 use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Of, Says, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, each_pair};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
@@ -362,6 +370,7 @@ fn percentiles_of(of: &Item) -> Option<Vec<(String, Asks<'_>)>> {
             i <= call.args@.len() - 1,
             call.args@.len() >= 2,
             call.name@ == "percentiles"@,
+            several_asks(*of) is Some ==> forall|j: int| 0 <= j < call.args@.len() - 1 ==> #[trigger] percentile_said(*call, j) is Some,
             title_said(*call) == Some(title@),
             named@ == crate::kql::meaning::shown(title@),
             crate::kql::grouped::argument_at(*call, 0) == Some(*read),
@@ -439,6 +448,7 @@ fn expression_of(of: &Item) -> Option<Around<'_>> {
             calls@.len() == i,
             lent(found@) == calls_in(*value)->0,
             calls_in(*value) is Some,
+            around_of(*of) is Some ==> all_hide(lent(found@)),
             forall|j: int| 0 <= j < i ==> Some((#[trigger] calls@[j]).1.said()) == said(lent(found@)[j]) && calls@[j].1.call.at.start == start_of(lent(found@)[j]),
             forall|j: int| 0 <= j < i ==> hides(#[trigger] lent(found@)[j]),
         decreases found@.len() - i,
@@ -712,11 +722,13 @@ fn one_more<'a>(of: &'a Item, taken: &mut Taken<'a>) -> bool {
         let first = taken.asks.len();
         let count = asks.len();
         put_after(&mut taken.asks, asks);
+        proof! { assert(taken.asks.len() as int == taken.asks@.len()); }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= count,
                 first + count == taken.asks@.len(),
+                first + count <= usize::MAX,
                 taken.asks@ == had.asks@ + new,
                 taken.sets == had.sets,
                 taken.hidden == had.hidden,
@@ -798,8 +810,729 @@ fn hidden_type(which: Which, ty: Type) -> Type {
     }
 }
 
+verus! {
+
+/// What an aggregate's walk says, as the proof has it.
+pub(super) open spec fn made_by(walked: Walk) -> Made {
+    Made { meets: walked.0, value: walked.1 }
+}
+
+/// Whether what is asked from the `first` on stands under a name of the lowering's own, after its
+/// place and its type, and what is asked before under its own.
+pub(super) open spec fn stand_so(
+    asks: Seq<(String, Asks<'_>)>,
+    walked: Seq<Walk>,
+    first: int,
+    named: Seq<(String, Asks<'_>)>,
+    list: Seq<(usize, Type)>,
+    gone: Seq<String>,
+) -> bool {
+    &&& named.len() == asks.len()
+    &&& list.len() == asks.len() - first
+    &&& gone.len() == list.len()
+    &&& forall|j: int| 0 <= j < asks.len() ==> (#[trigger] named[j]).1 == asks[j].1
+    &&& forall|j: int| 0 <= j < first ==> (#[trigger] named[j]).0@ == asks[j].0@
+    &&& forall|j: int|
+        0 <= j < list.len() ==> (#[trigger] list[j]).0 == asks[first + j].1.call.at.start
+    &&& forall|j: int|
+        0 <= j < list.len() ==> (#[trigger] gone[j])@ == stand_name(list[j].1, list[j].0 as nat)
+    &&& forall|j: int|
+        0 <= j < list.len() ==> (#[trigger] named[first + j]).0@ == stand_name(
+            list[j].1,
+            list[j].0 as nat,
+        )
+    &&& forall|j: int|
+        0 <= j < list.len() && suits_made(
+            made_by(#[trigger] walked[first + j]),
+            asks[first + j].1.said(),
+        ) ==> list[j].1 == made_type(made_by(walked[first + j]), asks[first + j].1.said())
+}
+
+/// Whether these are the columns of the result: the keys, and for each code an aggregate of the
+/// group or an expression.
+pub(super) open spec fn are_shown(
+    made: Seq<(String, Type)>,
+    few: Seq<(String, Type)>,
+    keys: int,
+    code: Seq<int>,
+    sets: Seq<(String, &Expr)>,
+    types: Seq<Type>,
+) -> bool {
+    &&& made.len() == keys + code.len()
+    &&& forall|j: int|
+        0 <= j < keys ==> (#[trigger] made[j]).0@ == few[j].0@ && made[j].1 == few[j].1
+    &&& forall|j: int|
+        0 <= j < code.len() ==> if code[j] >= 0 {
+            (#[trigger] made[keys + j]).0@ == few[keys + code[j]].0@ && made[keys + j].1 == few[keys
+                + code[j]].1
+        } else {
+            made[keys + j].0@ == sets[-1 - code[j]].0@ && made[keys + j].1 == types[-1 - code[j]]
+        }
+}
+
+/// So they are those that the meaning has.
+proof fn lemma_rounded_columns(
+    few: Seq<(Text, Type)>,
+    made: Seq<(String, Type)>,
+    g: Rounding,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    types: Seq<Type>,
+    terms: Seq<(Term, Type)>,
+    set_types: Seq<Type>,
+    code: Seq<int>,
+    first: int,
+)
+    requires
+        g == rounding(keys, aggs, types),
+        code == codes_to(aggs, aggs.len()),
+        first == asks_to(aggs, aggs.len()).len(),
+        sum_names(g.sums).len() == keys.len() + first + g.list.len(),
+        few.len() == sum_names(g.sums).len(),
+        forall|i: int| 0 <= i < few.len() ==> (#[trigger] few[i]).0 == sum_names(g.sums)[i],
+        terms.len() == g.sets.len() && set_types.len() == g.sets.len(),
+        forall|j: int| 0 <= j < terms.len() ==> #[trigger] set_types[j] == terms[j].1,
+        forall|j: int| 0 <= j < code.len() ==> -g.sets.len() <= #[trigger] code[j] < first,
+        made.len() == keys.len() + code.len(),
+        forall|j: int|
+            0 <= j < keys.len() ==> (#[trigger] made[j]).0@ == few[j].0 && made[j].1 == few[j].1,
+        forall|j: int|
+            0 <= j < code.len() ==> if code[j] >= 0 {
+                (#[trigger] made[keys.len() + j]).0@ == few[keys.len() + code[j]].0
+                    && made[keys.len() + j].1 == few[keys.len() + code[j]].1
+            } else {
+                made[keys.len() + j].0@ == g.sets[-1 - code[j]].0 && made[keys.len() + j].1
+                    == set_types[-1 - code[j]]
+            },
+    ensures
+        made.len() == g.from.len(),
+        forall|i: int|
+            0 <= i < g.from.len() ==> (#[trigger] made[i]).0@ == round_name(g, g.from[i])
+                && made[i].1 == if g.from[i] < shown(g) {
+                few[g.from[i]].1
+            } else {
+                terms[g.from[i] - shown(g)].1
+            },
+{
+    let keyed = keys.len() as int;
+    assert(shown(g) == keyed + first);
+    assert forall|i: int| 0 <= i < g.from.len() implies (#[trigger] made[i]).0@ == round_name(
+        g,
+        g.from[i],
+    ) && made[i].1 == if g.from[i] < shown(g) {
+        few[g.from[i]].1
+    } else {
+        terms[g.from[i] - shown(g)].1
+    } by {
+        if i < keyed {
+            assert(g.from[i] == i);
+        } else {
+            let j = i - keyed;
+            assert(made[keyed + j] == made[i]);
+            assert(g.from[i] == place_of(keyed, first)(code[j]));
+        }
+    }
+}
+
+/// So named, they are what the meaning asks of the group.
+proof fn lemma_named_so(
+    all: Seq<(String, Asks<'_>)>,
+    walked: Seq<Walk>,
+    calls: Seq<Made>,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    types: Seq<Type>,
+    g: Rounding,
+    named: Seq<(String, Asks<'_>)>,
+    list: Seq<(usize, Type)>,
+    gone: Seq<String>,
+)
+    requires
+        g == rounding(keys, aggs, types),
+        asks_to(aggs, aggs.len()).len() <= all.len(),
+        are_asks(all.take(asks_to(aggs, aggs.len()).len() as int), asks_to(aggs, aggs.len())),
+        are_calls(all.skip(asks_to(aggs, aggs.len()).len() as int), hidden_to(aggs, aggs.len())),
+        are_walked(walked, calls),
+        calls.len() == all.len(),
+        stand_so(all, walked, asks_to(aggs, aggs.len()).len() as int, named, list, gone),
+        types == Seq::new(list.len(), |j: int| list[j].1),
+    ensures
+        types_made(types, calls, asked_of(g.sums)),
+        are_asks(named, g.sums.asks),
+        list == g.list,
+        gone.map_values(|x: String| x@) == hidden_names(g),
+{
+    let (gives, hides) = (asks_to(aggs, aggs.len()), hidden_to(aggs, aggs.len()));
+    let first = gives.len() as int;
+    let (one, two) = (all.take(first), all.skip(first));
+    assert(g.sums.asks == gives + hidden_asks(hides, types));
+    assert forall|j: int| 0 <= j < all.len() implies (#[trigger] named[j]).0@ == g.sums.asks[j].name
+        && named[j].1.said() == g.sums.asks[j].said by {
+        if j < first {
+            assert(one[j] == all[j]);
+        } else {
+            let i = j - first;
+            assert(two[i] == all[j]);
+            assert(named[first + i].0@ == stand_name(list[i].1, list[i].0 as nat));
+            assert(g.sums.asks[j] == hidden_asks(hides, types)[i]);
+        }
+    }
+    assert forall|i: int|
+        0 <= i < types.len() && suits_made(
+            calls[first + i],
+            asked_of(g.sums)[first + i],
+        ) implies #[trigger] types[i] == made_type(
+        calls[first + i],
+        asked_of(g.sums)[first + i],
+    ) by {
+        assert(calls[first + i] == made_by(walked[first + i]));
+        assert(named[first + i].1 == all[first + i].1);
+    }
+    assert forall|i: int| 0 <= i < list.len() implies #[trigger] list[i] == g.list[i] && gone[i]@
+        == hidden_names(g)[i] by {
+        assert(two[i] == all[first + i]);
+    }
+    assert(list =~= g.list);
+    assert(gone.map_values(|x: String| x@) =~= hidden_names(g));
+}
+
+/// What the group and the `map` of its rows are made of.
+pub(super) ghost struct Ending<'a> {
+    pub(super) few: Table,
+    pub(super) by: Seq<(String, Term)>,
+    pub(super) nodes: Seq<opentide_semantics::json::Json>,
+    pub(super) tail: Tail,
+    pub(super) rowg: Row<'a>,
+    pub(super) rowh: Row<'a>,
+    pub(super) set: Seq<(String, Term)>,
+    pub(super) gone: Seq<String>,
+    pub(super) terms: Seq<(Term, Type)>,
+}
+
+/// What they are, where the walk of them began at `mid` and ended at `after`.
+pub(super) open spec fn ends(
+    mid: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    g: Rounding,
+    keys: Seq<Item>,
+    made: Seq<(Term, Type)>,
+    calls: Seq<Made>,
+    end: Ending,
+) -> bool {
+    &&& keys_so(end.by, keys, made)
+    &&& end.few.columns@.len() == sum_names(g.sums).len()
+    &&& is_grouped_row(end.rowg, from, g)
+    &&& walks_terms(mid, end.rowg, after, end.rowh, exprs(g), end.terms)
+    &&& from.order@.len() == 0 && all_suit(calls, asked_of(g.sums)) ==> {
+        &&& makes_groups(from, end.few, g.sums, end.by, made, calls, end.nodes, end.tail)
+        &&& is_rounded(end.few, to, g, end.set, end.gone, end.terms)
+    }
+}
+
+/// Each thing that is asked, also within an expression, is a part of the stage.
+proof fn lemma_asks_below(s: Stage, asks: Seq<(String, Asks<'_>)>, aggs: Seq<Item>, first: int)
+    requires
+        s.is matches crate::kql::tree::Does::Summarize(of, _) && of@ == aggs,
+        0 <= first <= asks.len(),
+        forall|i: int| 0 <= i < aggs.len() ==> is_taken(#[trigger] aggs[i]),
+        are_asks(asks.take(first), asks_to(aggs, aggs.len())),
+        are_calls(asks.skip(first), hidden_to(aggs, aggs.len())),
+    ensures
+        forall|j: int| 0 <= j < asks.len() ==> less::asks_within((#[trigger] asks[j]).1.said(), s),
+{
+    lemma_all_below(s, aggs, aggs.len());
+    let (shows, within) = (asks.take(first), asks.skip(first));
+    assert forall|j: int| 0 <= j < asks.len() implies less::asks_within(
+        (#[trigger] asks[j]).1.said(),
+        s,
+    ) by {
+        if j < first {
+            assert(shows[j] == asks[j]);
+            assert(asks[j].1.said() == asks_to(aggs, aggs.len())[j].said);
+        } else {
+            assert(within[j - first] == asks[j]);
+            assert(Some(asks[j].1.said()) == said(hidden_to(aggs, aggs.len())[j - first]));
+        }
+    }
+}
+
+/// So is each expression.
+proof fn lemma_sets_below(
+    s: Stage,
+    sets: Seq<(String, &Expr)>,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    types: Seq<Type>,
+)
+    requires
+        s.is matches crate::kql::tree::Does::Summarize(of, _) && of@ == aggs,
+        forall|i: int| 0 <= i < aggs.len() ==> is_taken(#[trigger] aggs[i]),
+        are_sets(sets, rounding(keys, aggs, types).sets),
+    ensures
+        forall|j: int| 0 <= j < sets.len() ==> less::is_part(*(#[trigger] sets[j]).1, s),
+{
+    lemma_all_below(s, aggs, aggs.len());
+    let g = rounding(keys, aggs, types);
+    assert forall|j: int| 0 <= j < sets.len() implies less::is_part(*(#[trigger] sets[j]).1, s) by {
+        assert(less::is_part(g.sets[j].1, s));
+    }
+}
+
+/// The `map` is the one that the meaning is shown of.
+#[verifier::spinoff_prover]
+proof fn lemma_is_rounded(
+    was: Table,
+    few: Table,
+    to: Table,
+    g: Rounding,
+    by: Seq<(String, Term)>,
+    set: Seq<(String, Term)>,
+    gone: Seq<String>,
+    made: Seq<(Term, Type)>,
+    calls: Seq<Made>,
+    nodes: Seq<opentide_semantics::json::Json>,
+    tail: Tail,
+    terms: Seq<(Term, Type)>,
+    sets: Seq<(String, &Expr)>,
+    set_types: Seq<Type>,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    types: Seq<Type>,
+    code: Seq<int>,
+    first: int,
+)
+    requires
+        was.order@.len() == 0 && all_suit(calls, asked_of(g.sums)) ==> makes_groups(
+            was,
+            few,
+            g.sums,
+            by,
+            made,
+            calls,
+            nodes,
+            tail,
+        ),
+        few.columns@.len() == sum_names(g.sums).len(),
+        takes_around(keys, aggs),
+        g == rounding(keys, aggs, types),
+        code == codes_to(aggs, aggs.len()),
+        first == asks_to(aggs, aggs.len()).len(),
+        sum_names(g.sums).len() == keys.len() + first + g.list.len(),
+        set.len() == g.sets.len() && terms.len() == g.sets.len() && set_types.len() == g.sets.len(),
+        forall|j: int|
+            0 <= j < set.len() ==> (#[trigger] set[j]).0@ == g.sets[j].0 && set[j].1 == terms[j].0,
+        forall|j: int| 0 <= j < terms.len() ==> #[trigger] set_types[j] == terms[j].1,
+        gone.map_values(|x: String| x@) == hidden_names(g),
+        is_node(
+            to.plan.formal(),
+            "map"@,
+            seq![("input"@, few.plan.formal()), ("set"@, each_pair(set)), ("drop"@, each(gone))],
+        ),
+        are_shown(to.columns@, few.columns@, keys.len() as int, code, sets, set_types),
+        are_sets(sets, g.sets),
+        !to.open,
+        to.order@.len() == 0,
+        to.split@.len() == 0,
+        few.copies.keeps_none() ==> to.copies.keeps_none(),
+    ensures
+        was.order@.len() == 0 && all_suit(calls, asked_of(g.sums)) ==> is_rounded(
+            few,
+            to,
+            g,
+            set,
+            gone,
+            terms,
+        ),
+{
+    if was.order@.len() == 0 && all_suit(calls, asked_of(g.sums)) {
+        lemma_codes(aggs, aggs.len());
+        assert(makes_groups(was, few, g.sums, by, made, calls, nodes, tail));
+        assert forall|i: int| 0 <= i < sum_names(g.sums).len() implies (#[trigger] known(
+            few.columns@,
+        )[i]).0 == sum_names(g.sums)[i] by {
+            assert(columns_so(few.columns@, g.sums, made, calls));
+        }
+        lemma_rounded_columns(
+            known(few.columns@),
+            to.columns@,
+            g,
+            keys,
+            aggs,
+            types,
+            terms,
+            set_types,
+            code,
+            first,
+        );
+        assert(is_rounded(few, to, g, set, gone, terms));
+    }
+}
+
+} // verus!
+
+/// What is asked, each call within an expression as a column that is named after its place and
+/// its type; those places and types; and those names.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        first <= asks@.len(),
+        asks@.len() == walked@.len(),
+    ensures
+        stand_so(asks@, walked@, first as int, r.0@, r.1@, r.2@),
+)]
+fn named_apart<'a>(
+    asks: Vec<(String, Asks<'a>)>,
+    walked: &[Walk],
+    first: usize,
+) -> (Vec<(String, Asks<'a>)>, Vec<(usize, Type)>, Vec<String>) {
+    let mut named: Vec<(String, Asks<'a>)> = Vec::new();
+    let mut list: Vec<(usize, Type)> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
+    proof_decl! { let ghost all = asks@; }
+    let mut asks = asks;
+    let total = asks.len();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= total,
+            first <= total,
+            total == all.len(),
+            total == walked@.len(),
+            asks@ == all.skip(n as int),
+            n <= first ==> stand_so(all.take(n as int), walked@, n as int, named@, list@, gone@),
+            n >= first ==> stand_so(all.take(n as int), walked@, first as int, named@, list@, gone@),
+        decreases total - n,
+    ))]
+    while n < total {
+        let (name, one) = asks.remove(0);
+        proof_decl! { let ghost (had, sofar) = (named@, all.take(n as int)); }
+        proof! {
+            assert(asks@ =~= all.skip(n + 1));
+            assert(all.take(n + 1) =~= sofar.push(all[n as int]));
+        }
+        if n < first {
+            named.push((name, one));
+        } else {
+            let read = match &walked[n].1 {
+                Some((_, ty)) => *ty,
+                None => Type::Unknown,
+            };
+            let ty = hidden_type(one.which, read);
+            let start = one.call.at.start;
+            let name = stand_name_of(ty, start);
+            list.push((start, ty));
+            gone.push(name.clone());
+            named.push((name, one));
+            proof! {
+                let m = n - first;
+                assert(walked@[first + m] == walked@[n as int]);
+                assert(sofar.push(all[n as int])[first + m] == all[n as int]);
+            }
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < n implies #[trigger] named@[j] == had[j] by {}
+        }
+        n += 1;
+    }
+    proof! { assert(all.take(total as int) =~= all); }
+    (named, list, gone)
+}
+
+/// What is asked as [`named_apart`] names it, which is what the meaning asks of the group.
+#[verus_verify]
+#[verus_spec(r =>
+    with
+        Ghost(calls): Ghost<Seq<Made>>,
+        Ghost(keys): Ghost<Seq<Item>>,
+        Ghost(aggs): Ghost<Seq<Item>>,
+            -> types: Ghost<Seq<Type>>
+    requires
+        first == asks_to(aggs, aggs.len()).len(),
+        first <= asks@.len(),
+        are_asks(asks@.take(first as int), asks_to(aggs, aggs.len())),
+        are_calls(asks@.skip(first as int), hidden_to(aggs, aggs.len())),
+        are_walked(walked@, calls),
+        calls.len() == asks@.len(),
+    ensures
+        ({
+            let g = rounding(keys, aggs, types@);
+            &&& types@.len() == hidden_to(aggs, aggs.len()).len()
+            &&& types_made(types@, calls, asked_of(g.sums))
+            &&& are_asks(r.0@, g.sums.asks)
+            &&& r.1@ == g.list
+            &&& r.2@.map_values(|x: String| x@) == hidden_names(g)
+            &&& asks@.map_values(|a: (String, Asks<'_>)| a.1.said()) == asked_of(g.sums)
+        }),
+)]
+fn named_so<'a>(
+    asks: Vec<(String, Asks<'a>)>,
+    walked: &[Walk],
+    first: usize,
+) -> (Vec<(String, Asks<'a>)>, Vec<(usize, Type)>, Vec<String>) {
+    proof_decl! { let ghost all = asks@; }
+    let (named, list, gone) = named_apart(asks, walked, first);
+    proof_decl! {
+        let ghost types = Seq::new(list@.len(), |j: int| list@[j].1);
+        let ghost g = rounding(keys, aggs, types);
+    }
+    proof! {
+        assert(all.skip(first as int).len() == hidden_to(aggs, aggs.len()).len());
+        lemma_named_so(all, walked@, calls, keys, aggs, types, g, named@, list@, gone@);
+        let reads = all.map_values(|a: (String, Asks<'_>)| a.1.said());
+        assert(reads =~= asked_of(g.sums)) by {
+            assert forall|j: int| 0 <= j < reads.len() implies #[trigger] reads[j] == asked_of(g.sums)[j] by {
+                assert(named@[j].1 == all[j].1);
+            }
+        }
+    }
+    proof_with! { |= Ghost(types) }
+    (named, list, gone)
+}
+
+/// The rows of the group with the expressions set, and without what is hidden.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        is_node(r.plan.formal(), "map"@, seq![("input"@, few.plan.formal()), ("set"@, each_pair(set@)), ("drop"@, each(gone@))]),
+        r.columns@ == columns@,
+        !r.open,
+        r.order@.len() == 0,
+        r.split@.len() == 0,
+        few.copies.keeps_none() ==> r.copies.keeps_none(),
+)]
+fn rounded(few: Table, set: Vec<(String, Term)>, gone: Vec<String>, columns: Columns) -> Table {
+    let gets = few.copies.made(&set);
+    let plan = few.plan.replace(set, gone);
+    let mut r = Table::new(plan, columns, false);
+    r.copies = few.copies;
+    r.copies.all_stay(gets);
+    r
+}
+
+/// The columns of the result, by what each place of the walk stands for.
+#[verus_verify]
+#[verus_spec(r =>
+    with
+        Ghost(code): Ghost<Seq<int>>,
+    requires
+        are_codes(places@, code),
+        keys + first <= few@.len(),
+        sets@.len() == types@.len(),
+        forall|j: int| 0 <= j < code.len() ==> -sets@.len() <= #[trigger] code[j] < first,
+    ensures
+        are_shown(r@, few@, keys as int, code, sets@, types@),
+)]
+fn columns_shown(
+    few: &[(String, Type)],
+    keys: usize,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "only the contract reads it")
+    )]
+    first: usize,
+    places: &[(bool, usize)],
+    sets: &[(String, &Expr)],
+    types: &[Type],
+) -> Columns {
+    let mut columns: Columns = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys <= few@.len(),
+            columns@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] columns@[j]).0@ == few@[j].0@ && columns@[j].1 == few@[j].1,
+        decreases keys - i,
+    ))]
+    while i < keys {
+        let (name, ty) = &few[i];
+        columns.push((name.clone(), *ty));
+        i += 1;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= places@.len(),
+            are_codes(places@, code),
+            keys + first <= few@.len(),
+            sets@.len() == types@.len(),
+            forall|j: int| 0 <= j < code.len() ==> -sets@.len() <= #[trigger] code[j] < first,
+            are_shown(columns@, few@, keys as int, code.take(i as int), sets@, types@),
+        decreases places@.len() - i,
+    ))]
+    while i < places.len() {
+        let (is_set, at) = places[i];
+        proof_decl! { let ghost had = columns@; }
+        proof! {
+            assert(code_of(places@[i as int]) == code[i as int]);
+            vstd::slice::axiom_spec_len(few);
+            assert(few.len() as int == few@.len());
+        }
+        if is_set {
+            columns.push((sets[at].0.clone(), types[at]));
+        } else {
+            let (name, ty) = &few[keys + at];
+            columns.push((name.clone(), *ty));
+        }
+        proof! {
+            let (less, more) = (code.take(i as int), code.take(i + 1));
+            assert forall|j: int| 0 <= j < keys + i implies #[trigger] columns@[j] == had[j] by {}
+            assert forall|j: int| 0 <= j < i implies #[trigger] more[j] == less[j] by {}
+            assert(more[i as int] == code[i as int]);
+        }
+        i += 1;
+    }
+    proof! { assert(code.take(i as int) =~= code); }
+    columns
+}
+
 #[verus_verify]
 impl Kql<'_> {
+    /// The expressions, each as a term under its name, and the types of them.
+    #[verus_spec(r =>
+        with Ghost(s): Ghost<Stage>, Ghost(of): Ghost<Seq<Expr>> -> terms: Ghost<Seq<(Term, Type)>>
+        requires
+            forall|j: int| 0 <= j < sets@.len() ==> less::is_part(*(#[trigger] sets@[j]).1, s),
+            of.len() == sets@.len(),
+            forall|j: int| 0 <= j < of.len() ==> #[trigger] of[j] == *sets@[j].1,
+        ensures
+            walks_terms(*old(self), *old(row), *final(self), *final(row), of, terms@),
+            r.0@.len() == sets@.len() && r.1@.len() == sets@.len() && terms@.len() == sets@.len(),
+            forall|j: int| 0 <= j < sets@.len() ==> (#[trigger] r.0@[j]).0@ == sets@[j].0@ && r.0@[j].1 == terms@[j].0,
+            forall|j: int| 0 <= j < sets@.len() ==> #[trigger] r.1@[j] == terms@[j].1,
+        decreases s, 4nat,
+    )]
+    fn sets_walked(
+        &mut self,
+        row: &mut Row<'_>,
+        sets: &[(String, &Expr)],
+    ) -> (Vec<(String, Term)>, Vec<Type>) {
+        proof_decl! {
+            let ghost mut terms: Seq<(Term, Type)> = Seq::empty();
+            let ghost (mid, rowg) = (*self, *row);
+        }
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut types: Vec<Type> = Vec::new();
+        let mut i = 0;
+        proof! { assert(walks_terms(mid, rowg, *self, *row, of.take(0), terms)); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= sets@.len(),
+                of.len() == sets@.len(),
+                forall|j: int| 0 <= j < of.len() ==> #[trigger] of[j] == *sets@[j].1,
+                forall|j: int| 0 <= j < sets@.len() ==> less::is_part(*(#[trigger] sets@[j]).1, s),
+                set@.len() == i,
+                types@.len() == i,
+                terms.len() == i,
+                forall|j: int| 0 <= j < i ==> (#[trigger] set@[j]).0@ == sets@[j].0@ && set@[j].1 == terms[j].0,
+                forall|j: int| 0 <= j < i ==> #[trigger] types@[j] == terms[j].1,
+                walks_terms(mid, rowg, *self, *row, of.take(i as int), terms),
+            decreases sets@.len() - i,
+        ))]
+        while i < sets.len() {
+            proof_decl! { let ghost (k1, row1, sofar) = (*self, *row, terms); }
+            let (term, ty) = self.term(sets[i].1, row);
+            proof! {
+                assert(of[i as int] == *sets@[i as int].1);
+                lemma_one_more_term(mid, rowg, k1, row1, *self, *row, of, i as int, sofar, (term, ty));
+                terms = sofar.push((term, ty));
+            }
+            set.push((sets[i].0.clone(), term));
+            types.push(ty);
+            i += 1;
+        }
+        proof! { assert(of.take(i as int) =~= of); }
+        proof_with! { |= Ghost(terms) }
+        (set, types)
+    }
+
+    /// The group, and the `map` of its rows that sets each expression and drops what is hidden.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<Stage>,
+            Ghost(keys): Ghost<Seq<Item>>,
+            Ghost(aggs): Ghost<Seq<Item>>,
+            Ghost(types): Ghost<Seq<Type>>,
+            Ghost(made): Ghost<Seq<(Term, Type)>>,
+            Ghost(calls): Ghost<Seq<Made>>,
+                -> end: Ghost<Ending>
+        requires
+            s.is matches crate::kql::tree::Does::Summarize(some, _) && some@ == aggs,
+            takes_around(keys, aggs),
+            types.len() == hidden_to(aggs, aggs.len()).len(),
+            are_asks(asked.0@, rounding(keys, aggs, types).sums.asks),
+            asked.1@ == rounding(keys, aggs, types).list,
+            asked.2@.map_values(|x: String| x@) == hidden_names(rounding(keys, aggs, types)),
+            are_sets(places.0@, sets_to(aggs, aggs.len())),
+            are_codes(places.1@, codes_to(aggs, aggs.len())),
+            counts.0 == keys.len(),
+            counts.1 == asks_to(aggs, aggs.len()).len(),
+            by@.len() == keys.len() && columns@.len() == keys.len() && made.len() == keys.len(),
+            forall|j: int| 0 <= j < keys.len() ==> Some((#[trigger] by@[j]).0@) == key_name(keys[j]) && by@[j].1 == made[j].0,
+            forall|j: int| 0 <= j < keys.len() ==> Some((#[trigger] columns@[j]).0@) == key_name(keys[j]) && columns@[j].1 == made[j].1,
+            are_walked(walked@, calls),
+            calls.len() == asked.0@.len(),
+            forall|j: int| 0 <= j < calls.len() ==> is_whole(#[trigger] calls[j], asked_of(rounding(keys, aggs, types).sums)[j]),
+        ensures
+            ends(*old(self), table, *final(self), r, rounding(keys, aggs, types), keys, made, calls, end@),
+        decreases s, 4nat,
+    )]
+    fn rounds_made(
+        &mut self,
+        table: Table,
+        by: Vec<(String, Term)>,
+        columns: Columns,
+        asked: (Vec<(String, Asks<'_>)>, Vec<(usize, Type)>, Vec<String>),
+        walked: Vec<Walk>,
+        places: (Vec<(String, &Expr)>, Vec<(bool, usize)>),
+        counts: (usize, usize),
+    ) -> Table {
+        let ((named, list, gone), (sets, places), (keyed, first)) = (asked, places, counts);
+        proof_decl! {
+            let ghost was = table;
+            let ghost g = rounding(keys, aggs, types);
+        }
+        proof! { lemma_is_rounding(keys, aggs, types); }
+        // The expressions, at a row of the group.
+        let mut row = Row::of(&table);
+        row.stands = Some(list.as_slice());
+        proof_decl! {
+            let ghost rowg = row;
+            let ghost of = exprs(g);
+        }
+        proof_decl! { let ghost terms: Seq<(Term, Type)>; }
+        proof! {
+            lemma_sets_below(s, sets@, keys, aggs, types);
+        }
+        proof_with! { Ghost(s), Ghost(of) => Ghost(terms) }
+        let (set, types_set) = self.sets_walked(&mut row, &sets);
+        proof_decl! {
+            let ghost rowh = row;
+            let ghost (given, put, dropped) = (by@, set@, gone@);
+            let ghost node: (Seq<opentide_semantics::json::Json>, Tail);
+        }
+        proof_with! { Ghost(g.sums), Ghost(made), Ghost(calls) => Ghost(node) }
+        let few = self.node_of(table, by, columns, &named, walked);
+        proof_decl! { let ghost group = few; }
+        proof_decl! { let ghost code = codes_to(aggs, aggs.len()); }
+        proof! { lemma_codes(aggs, aggs.len()); }
+        let columns = {
+            proof_with! { Ghost(code) }
+            columns_shown(&few.columns, keyed, first, &places, &sets, &types_set)
+        };
+        let r = rounded(few, set, gone, columns);
+        proof! {
+            lemma_is_rounded(was, group, r, g, given, put, dropped, made, calls, node.0, node.1, terms, sets@, types_set@, keys, aggs, types, code, first as int);
+            assert(rowg.stands matches Some(l) && l@ == g.list);
+        }
+        proof_decl! {
+            let ghost end = Ending { few: group, by: given, nodes: node.0, tail: node.1, rowg, rowh, set: put, gone: dropped, terms };
+        }
+        proof_with! { |= Ghost(end) }
+        r
+    }
+
     /// Such a `summarize`: a group that is asked every aggregate there is, those within an
     /// expression under a hidden column, and a `map` of its rows that sets each expression and
     /// drops what is hidden.
@@ -831,6 +1564,7 @@ impl Kql<'_> {
         proof_decl! {
             let ghost was = table;
             let ghost (gives, hides) = (asks_to(aggs@, aggs@.len()), hidden_to(aggs@, aggs@.len()));
+            let ghost (shows, within) = (taken.asks@, taken.hidden@);
         }
         let Taken {
             asks,
@@ -843,14 +1577,7 @@ impl Kql<'_> {
         let mut asks = asks;
         put_after(&mut asks, hidden);
         proof! {
-            lemma_all_below(*s, aggs@, aggs@.len());
-            assert forall|j: int| 0 <= j < asks@.len() implies less::asks_within((#[trigger] asks@[j]).1.said(), *s) by {
-                if j < first {
-                    assert(asks@[j].1.said() == gives[j].said);
-                } else {
-                    assert(Some(asks@[j].1.said()) == said(hides[j - first]));
-                }
-            }
+            lemma_asks_below(*s, asks@, aggs@, first as int);
         }
         let mut row = Row::of(&table);
         proof_decl! { let ghost row0 = row; }
@@ -882,192 +1609,29 @@ impl Kql<'_> {
             return table;
         }
         // Each call stands as a column that is named after its place and its type.
-        let mut named: Vec<(String, Asks<'_>)> = Vec::new();
-        let mut list: Vec<(usize, Type)> = Vec::new();
-        let mut gone: Vec<String> = Vec::new();
-        proof_decl! {
-            let ghost all = asks@;
-            let ghost mut types: Seq<Type> = Seq::empty();
+        proof! {
+            assert(asks@.take(first as int) =~= shows);
+            assert(asks@.skip(first as int) =~= within);
         }
-        let total = asks.len();
-        let mut n = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                n <= total,
-                total == all.len(),
-                total == walked@.len(),
-                total == first + count,
-                asks@ == all.skip(n as int),
-                are_walked(walked@, calls),
-                named@.len() == n,
-                forall|j: int| 0 <= j < n ==> (#[trigger] named@[j]).1 == all[j].1,
-                forall|j: int| 0 <= j < n && j < first ==> (#[trigger] named@[j]).0@ == all[j].0@,
-                types.len() == (if n < first { 0 } else { n - first }),
-                list@.len() == types.len(),
-                gone@.len() == types.len(),
-                forall|j: int| 0 <= j < types.len() ==> #[trigger] list@[j] == (all[first + j].1.call.at.start, types[j]),
-                forall|j: int| 0 <= j < types.len() ==> (#[trigger] gone@[j])@ == stand_name(types[j], all[first + j].1.call.at.start as nat),
-                forall|j: int| 0 <= j < types.len() ==> (#[trigger] named@[first + j]).0@ == stand_name(types[j], all[first + j].1.call.at.start as nat),
-                forall|j: int| 0 <= j < types.len() && suits_made(#[trigger] calls[first + j], all[first + j].1.said()) ==> types[j] == made_type(calls[first + j], all[first + j].1.said()),
-            decreases total - n,
-        ))]
-        while n < total {
-            let (name, one) = asks.remove(0);
-            proof! { assert(asks@ =~= all.skip(n + 1)); }
-            if n < first {
-                named.push((name, one));
-            } else {
-                let read = match &walked[n].1 {
-                    Some((_, ty)) => *ty,
-                    None => Type::Unknown,
-                };
-                let ty = hidden_type(one.which, read);
-                let start = one.call.at.start;
-                let name = stand_name_of(ty, start);
-                proof! {
-                    assert(calls[n as int] == (Made { meets: walked@[n as int].0, value: walked@[n as int].1 }));
-                    assert(calls[first + (n - first)] == calls[n as int]);
-                    types = types.push(ty);
-                }
-                list.push((start, ty));
-                gone.push(name.clone());
-                named.push((name, one));
-            }
-            n += 1;
-        }
+        proof_decl! { let ghost types: Seq<Type>; }
+        proof_with! { Ghost(calls), Ghost(keys@), Ghost(aggs@) => Ghost(types) }
+        let (named, list, gone) = named_so(asks, &walked, first);
         proof_decl! { let ghost g = rounding(keys@, aggs@, types); }
+        proof! { lemma_is_rounding(keys@, aggs@, types); }
+        proof_decl! { let ghost end: Ending; }
+        proof! { assert(reads =~= asked_of(g.sums)); }
+        proof_with! { Ghost(*s), Ghost(keys@), Ghost(aggs@), Ghost(types), Ghost(made), Ghost(calls) => Ghost(end) }
+        let r = self.rounds_made(
+            table,
+            by,
+            columns,
+            (named, list, gone),
+            walked,
+            (sets, places),
+            (keys.len(), first),
+        );
         proof! {
-            assert(reads =~= asked_of(g.sums));
-            assert(types_made(types, calls, asked_of(g.sums)));
-            lemma_is_rounding(keys@, aggs@, types);
-            assert forall|j: int| 0 <= j < named@.len() implies (#[trigger] named@[j]).0@ == g.sums.asks[j].name && named@[j].1.said() == g.sums.asks[j].said by {
-                assert(reads[j] == all[j].1.said());
-                if j >= first {
-                    assert(named@[first + (j - first)].0@ == stand_name(types[j - first], all[j].1.call.at.start as nat));
-                }
-            }
-            assert(list@ =~= g.list) by {
-                assert forall|j: int| 0 <= j < list@.len() implies #[trigger] list@[j] == g.list[j] by {
-                    assert(all[first + j].1.call.at.start == start_of(hides[j]));
-                }
-            }
-            assert(gone@.map_values(|x: String| x@) =~= hidden_names(g)) by {
-                assert forall|j: int| 0 <= j < gone@.len() implies (#[trigger] gone@[j])@ == hidden_names(g)[j] by {
-                    assert(all[first + j].1.call.at.start == start_of(hides[j]));
-                }
-            }
-        }
-        // The expressions, at a row of the group.
-        let mut row = Row::of(&table);
-        row.stands = Some(list.as_slice());
-        proof_decl! {
-            let ghost rowg = row;
-            let ghost mut terms: Seq<(Term, Type)> = Seq::empty();
-            let ghost of = exprs(g);
-        }
-        let mut set: Vec<(String, Term)> = Vec::new();
-        let mut types_set: Vec<Type> = Vec::new();
-        let mut i = 0;
-        proof! { assert(walks_terms(*self, rowg, *self, row, of.take(0), terms)); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= sets@.len(),
-                are_sets(sets@, g.sets),
-                of == exprs(g),
-                forall|j: int| 0 <= j < g.sets.len() ==> less::is_part((#[trigger] g.sets[j]).1, *s),
-                set@.len() == i,
-                types_set@.len() == i,
-                terms.len() == i,
-                forall|j: int| 0 <= j < i ==> (#[trigger] set@[j]).0@ == g.sets[j].0 && set@[j].1 == terms[j].0,
-                forall|j: int| 0 <= j < i ==> #[trigger] types_set@[j] == terms[j].1,
-                walks_terms(mid, rowg, *self, row, of.take(i as int), terms),
-            decreases sets@.len() - i,
-        ))]
-        while i < sets.len() {
-            proof_decl! { let ghost (k1, row1, sofar) = (*self, row, terms); }
-            proof! {
-                assert(*sets@[i as int].1 == g.sets[i as int].1);
-                assert(less::is_part(g.sets[i as int].1, *s));
-            }
-            let (term, ty) = self.term(sets[i].1, &mut row);
-            proof! {
-                assert(of[i as int] == *sets@[i as int].1);
-                lemma_one_more_term(mid, rowg, k1, row1, *self, row, of, i as int, sofar, (term, ty));
-                terms = sofar.push((term, ty));
-            }
-            set.push((sets[i].0.clone(), term));
-            types_set.push(ty);
-            i += 1;
-        }
-        proof! { assert(of.take(i as int) =~= of); }
-        proof_decl! {
-            let ghost rowh = row;
-            let ghost (given, put, dropped) = (by@, set@, gone@);
-            let ghost node: (Seq<opentide_semantics::json::Json>, Tail);
-        }
-        proof_with! { Ghost(g.sums), Ghost(made), Ghost(calls) => Ghost(node) }
-        let few = self.node_of(table, by, columns, &named, walked);
-        proof_decl! { let ghost group = few; }
-        let mut columns: Columns = Vec::new();
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= keys@.len(),
-                few.columns@.len() >= keys@.len(),
-                columns@.len() == i,
-                forall|j: int| 0 <= j < i ==> (#[trigger] columns@[j]).0@ == few.columns@[j].0@ && columns@[j].1 == few.columns@[j].1,
-            decreases keys@.len() - i,
-        ))]
-        while i < keys.len() {
-            let (name, ty) = &few.columns[i];
-            columns.push((name.clone(), *ty));
-            i += 1;
-        }
-        let mut i = 0;
-        proof_decl! { let ghost code = codes_to(aggs@, aggs@.len()); }
-        proof! { lemma_codes(aggs@, aggs@.len()); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= places@.len(),
-                code == codes_to(aggs@, aggs@.len()),
-                are_codes(places@, code),
-                first == gives.len(),
-                forall|j: int| 0 <= j < code.len() ==> -g.sets.len() <= #[trigger] code[j] < first,
-                few.columns@.len() == keys@.len() + first + count,
-                are_sets(sets@, g.sets),
-                types_set@.len() == sets@.len(),
-                columns@.len() == keys@.len() + i,
-                forall|j: int| 0 <= j < keys@.len() ==> (#[trigger] columns@[j]).0@ == few.columns@[j].0@ && columns@[j].1 == few.columns@[j].1,
-                forall|j: int| 0 <= j < i && code[j] >= 0 ==> (#[trigger] columns@[keys@.len() + j]).0@ == few.columns@[keys@.len() + code[j]].0@ && columns@[keys@.len() + j].1 == few.columns@[keys@.len() + code[j]].1,
-                forall|j: int| 0 <= j < i && code[j] < 0 ==> (#[trigger] columns@[keys@.len() + j]).0@ == g.sets[-1 - code[j]].0 && columns@[keys@.len() + j].1 == types_set@[-1 - code[j]],
-            decreases places@.len() - i,
-        ))]
-        while i < places.len() {
-            let (is_set, at) = places[i];
-            proof! { assert(code_of(places@[i as int]) == code[i as int]); }
-            if is_set {
-                columns.push((sets[at].0.clone(), types_set[at]));
-            } else {
-                let (name, ty) = &few.columns[keys.len() + at];
-                columns.push((name.clone(), *ty));
-            }
-            i += 1;
-        }
-        let gets = few.copies.made(&set);
-        let plan = few.plan.replace(set, gone);
-        let mut r = Table::new(plan, columns, false);
-        r.copies = few.copies;
-        r.copies.all_stay(gets);
-        proof! {
-            if was.order@.len() == 0 && all_suit(calls, asked_of(g.sums)) {
-                assert(makes_groups(was, group, g.sums, given, made, calls, node.0, node.1));
-                assert forall|i: int| 0 <= i < sum_names(g.sums).len() implies (#[trigger] group.columns@[i]).0@ == sum_names(g.sums)[i] by {
-                    assert(known(group.columns@)[i].0 == sum_names(g.sums)[i]);
-                }
-                lemma_codes(aggs@, aggs@.len());
-                assert(is_rounded(group, r, g, put, dropped, terms));
-            }
-            lemma_walks_around(*old(self), was, row0, half, row1, rowb, mid, row2, given, made, calls, node.0, node.1, group, rowg, *self, rowh, put, dropped, terms, r, keys@, aggs@, types, *s);
+            lemma_walks_around(*old(self), was, row0, half, row1, rowb, mid, row2, end.by, made, calls, end.nodes, end.tail, end.few, end.rowg, *self, end.rowh, end.set, end.gone, end.terms, r, keys@, aggs@, types, *s);
         }
         r
     }

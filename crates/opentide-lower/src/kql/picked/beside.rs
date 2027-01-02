@@ -494,6 +494,36 @@ proof fn lemma_same_columns(q: Asked, was: Tabled, before: Tabled, s: Stage)
     assert(summary_names(was, s) == summary_names(before, s));
 }
 
+/// What a `summarize` makes has the columns of its shape.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_same_summary(q: Asked, was: Tabled, before: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        keyed_plainly(s),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, s), after_stage(q, before, s));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    hide(after_stage);
+    hide(shape_step);
+    hide(summary_columns);
+    hide(on_row);
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    lemma_shape_is(q, was, s);
+    lemma_after_is(q, before, s);
+    lemma_same_agg_names(was, before, keys, aggs, aggs.len());
+    lemma_same_agg_types(q, was, before, s, aggs.len());
+    lemma_same_key_types(q, was, before, s, keys.len());
+    lemma_same_columns(q, was, before, s);
+}
+
 /// What such a stage makes has the columns of its shape.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_same_beside(q: Asked, was: Tabled, before: Tabled, s: Stage)
@@ -511,11 +541,6 @@ pub(in crate::kql) proof fn lemma_same_beside(q: Asked, was: Tabled, before: Tab
                 && is.given == made.given
         }),
 {
-    hide(after_stage);
-    hide(shape_step);
-    hide(summary_columns);
-    hide(on_row);
-    let keys = keys_of(s);
     assert(keyed_plainly(s)) by {
         assert forall|j: int| 0 <= j < keys_of(s).len() implies !((#[trigger] keys_of(
             s,
@@ -523,13 +548,7 @@ pub(in crate::kql) proof fn lemma_same_beside(q: Asked, was: Tabled, before: Tab
             assert(key_column(keys_of(s)[j]) is Some);
         }
     }
-    lemma_shape_is(q, was, s);
-    lemma_after_is(q, before, s);
-    let aggs = aggregates_of(s);
-    lemma_same_agg_names(was, before, keys, aggs, aggs.len());
-    lemma_same_agg_types(q, was, before, s, aggs.len());
-    lemma_same_key_types(q, was, before, s, keys.len());
-    lemma_same_columns(q, was, before, s);
+    lemma_same_summary(q, was, before, s);
 }
 
 /// What the lowering of such a `summarize` makes is what the query means.
@@ -562,6 +581,9 @@ pub(in crate::kql) proof fn lemma_beside(
         t,
         after_stage(q, t, s),
     ) by {
+        if crate::kql::around::rounds::covers_around(q, t, keys, aggs) {
+            crate::kql::around::walked::lemma_around_alone(keys, aggs);
+        }
         assert(covers_beside(q, t, keys, aggs));
         lemma_beside_carry(k, from, after, s, walked, to, q, w, t);
     }

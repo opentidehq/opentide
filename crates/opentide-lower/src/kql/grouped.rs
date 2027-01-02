@@ -1721,6 +1721,9 @@ pub(in crate::kql) proof fn lemma_groups(k: Kql, from: Table, after: Kql, to: Ta
         if super::picked::beside::covers_beside(q, t, keys, items) {
             super::picked::beside::lemma_told_beside_none(keys, items);
         }
+        if super::around::rounds::covers_around(q, t, keys, items) {
+            super::around::walked::lemma_around_alone(keys, items);
+        }
         assert(covers_groups(q, t, keys, items));
         lemma_covers_sums(q, t, keys, items);
         lemma_carries_stage(k, from, after, to, q, t, s);
