@@ -1,7 +1,9 @@
 //! What is known of a value's type before it is lowered, and which letter case
 //! a comparison of it ignores.
 //!
-//! Verus: proved in #5246, but for what a pattern finds ([`pattern_cased`])
+//! Verus: proved in #5246
+//!
+//! What a pattern finds is taken on trust ([`pattern_cased`]).
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +24,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::simple_fold;
+use opentide_semantics::unicode::{simple_fold, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 use opentide_yaral::reading::{self, Call, Gives, Part};
@@ -48,6 +50,9 @@ use super::parts::{lemma_value_below, values_of};
 use super::query::Stage;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, written_as};
+use crate::called::in_simple_lower_case;
+#[cfg(verus_keep_ghost)]
+use crate::called::per_text;
 #[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +100,21 @@ pub(super) open spec fn holds_plain(l: Lowering, name: Seq<char>) -> bool {
         Some(found) if found.typed is Some => found.typed->0 is Plain,
         _ => l.defined.at(name) matches Some(typed) && typed is Plain,
     }
+}
+
+/// A value with each text of it in lower case, by Unicode's simple mapping.
+pub(super) open spec fn in_lower(v: Value) -> Value {
+    per_text(v, |t: Text| Value::Str(unicode_lower(t, false)))
+}
+
+/// Whether a term is the open value `search_case` of two readings: the key as it
+/// is, and one worth the key's value in lower case.
+pub(super) open spec fn either_case(x: means::Term, key: Term) -> bool {
+    x matches means::Term::Open(of) && of.id == "yaral:search_case"@ && (of.candidates matches Some(
+        xs,
+    ) && xs.len() == 2 && says_term(key.formal(), xs[0]) && forall|w: World, s: Scope, v: Value|
+     #[trigger]
+        worth(w, key, s, v) ==> gives(w, xs[1], s, in_lower(v)))
 }
 
 /// The type of a column of a stage.
@@ -401,6 +421,8 @@ pub(super) open spec fn typed_as(l: Lowering, part: Part, found: bool) -> bool {
 /// One argument of a call.
 #[verus_spec(r =>
     ensures
+        (r is Some) == (n < values_of(call.args@).len()),
+        r matches Some(of) ==> *of == values_of(call.args@)[n as int],
         r matches Some(of) ==> is_smaller_than(*of, *call),
 )]
 fn argument(call: &Call, n: usize) -> Option<&Part> {
@@ -1187,15 +1209,21 @@ impl Lowering<'_, '_> {
             self.profile.says().language == "yaral"@ ==> forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, r, s, v)]
                 worth(w, key, s, v) && keeps_case(*self, w) ==> worth(w, r, s, v),
+            !self.search || !(of is Text) ==> r == key,
+            self.search && of is Text && self.profile.says().language == "yaral"@ ==> forall|
+                x: means::Term,
+            | #[trigger] says_term(r.formal(), x) ==> either_case(x, key),
     )]
     pub(super) fn search_key(&self, key: Term, of: Typed, at: ByteSpan) -> Term {
         if !self.search || !matches!(of, Typed::Text) {
             return key;
         }
-        let lower = Term::call("lower", vec![key.again()])
-            .with("case", Case::Simple)
-            .at(at, &[]);
-        proof_decl! { let ghost (bare, low) = (key.formal(), lower.formal()); }
+        let same = key.again();
+        proof_decl! { let ghost twin = same; }
+        let small = in_simple_lower_case(same);
+        proof_decl! { let ghost unplaced = small; }
+        let lower = small.at(at, &[]);
+        proof_decl! { let ghost (bare, low, given) = (key.formal(), lower.formal(), key); }
         let why = self.profile.unknown("search_case");
         let either = Term::open(&why, key, lower);
         proof_decl! { let ghost open = either.formal(); }
@@ -1217,6 +1245,29 @@ impl Lowering<'_, '_> {
                         }
                         assert(says_term(bare, of.candidates->0[0]));
                         lemma_open_term_taken(w, of, s, v);
+                    }
+                }
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies either_case(
+                    x,
+                    given,
+                ) by {
+                    lemma_dressed_term(r.formal(), open, x);
+                    assert(x matches means::Term::Open(of) && term_opens(of, why, bare, low));
+                    let of = x->Open_0;
+                    assert(why.name() == "yaral:search_case"@) by {
+                        reveal_strlit("yaral");
+                        reveal_strlit("search_case");
+                        reveal_strlit("yaral:search_case");
+                        assert("yaral"@ + seq![':'] + "search_case"@ =~= "yaral:search_case"@);
+                    }
+                    let second = of.candidates->0[1];
+                    assert(says_term(low, second));
+                    lemma_dressed_term(low, unplaced.formal(), second);
+                    assert forall|w: World, s: Scope, v: Value| #[trigger]
+                        worth(w, given, s, v) implies gives(w, second, s, in_lower(v)) by {
+                        assert(worth(w, twin, s, v));
+                        assert(worth(w, unplaced, s, per_text(v, |t: Text| Value::Str(unicode_lower(t, false)))));
+                        assert(per_text(v, |t: Text| Value::Str(unicode_lower(t, false))) == in_lower(v));
                     }
                 }
             }

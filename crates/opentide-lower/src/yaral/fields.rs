@@ -2,8 +2,11 @@
 //! field has the zero value of that type, and each event variable's input,
 //! the source with those values and its repeated fields unnested.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
+//!
+//! Of a place and a key of a path it is proved that they pick some value, not which (`picks`).
 use opentide_core::ByteSpan;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -590,8 +593,13 @@ impl Path {
             proof_decl! { let ghost read = value; }
             if let Some(zero) = self.zero.term(profile) {
                 proof_decl! { let ghost none = zero; }
-                value = or_else(value, zero);
+                let made = or_else(value, zero);
+                proof_decl! { let ghost unplaced = made; }
+                value = made.at(at, &[]);
                 proof! {
+                    assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, unplaced, s, v) implies worth(w, value, s, v) by {
+                        lemma_placed_worth(w, value, unplaced, s, v);
+                    }
                     if proved {
                         assert(all_fields(rest@));
                         assert forall|w: World, s: Scope, x: Value| #[trigger] worth(w, value, s.element(0, "$value"@, x), filled(w, false, self.zero, under_keys(x, behind))) by {
@@ -599,6 +607,7 @@ impl Path {
                             lemma_element_read(w, s, bare, placed, x);
                             assert(worth(w, read, here, under_keys(x, behind)));
                             assert(worth(w, none, here, zero_value(w, self.zero)));
+                            assert(worth(w, unplaced, here, filled(w, false, self.zero, under_keys(x, behind))));
                         }
                     }
                 }
@@ -1202,18 +1211,20 @@ fn unrepeat(steps: &mut Vec<Step>) {
         final(out)@ == old(out)@ + escaped(key@),
 )]
 fn escape(out: &mut String, key: &str) {
-    let n = key.unicode_len();
+    let all = characters(key);
+    let n = all.len();
     let mut i = 0;
     proof! { assert(out@ =~= old(out)@ + escaped(key@.take(0))); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all@ == key@,
             n == key@.len(),
             i <= n,
             out@ == old(out)@ + escaped(key@.take(i as int)),
         decreases n - i,
     ))]
     while i < n {
-        let c = key.get_char(i);
+        let c = all[i];
         if c == '"' || c == '\\' {
             out.push('\\');
         }
@@ -1287,7 +1298,8 @@ pub(super) fn written(steps: &[Step]) -> String {
         r@ == placeless(name@, false),
 )]
 pub(super) fn without_places(name: &str) -> String {
-    let n = name.unicode_len();
+    let all = characters(name);
+    let n = all.len();
     let mut out = String::from_str("");
     let mut skipping = false;
     let mut i = 0;
@@ -1299,6 +1311,7 @@ pub(super) fn without_places(name: &str) -> String {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= n,
+            all@ == name@,
             n == name@.len(),
             placeless(name@, false) == out@ + placeless(name@.subrange(i as int, n as int), skipping),
         invariant_except_break
@@ -1308,14 +1321,14 @@ pub(super) fn without_places(name: &str) -> String {
         decreases n - i,
     ))]
     while i < n {
-        let c = name.get_char(i);
+        let c = all[i];
         proof_decl! { let ghost rest = name@.subrange(i as int, n as int); }
         proof! {
             assert(rest.subrange(1, rest.len() as int) =~= name@.subrange(i + 1, n as int));
             assert(rest[0] == c);
         }
         if c == '[' {
-            if i + 1 < n && name.get_char(i + 1) == '"' {
+            if i + 1 < n && all[i + 1] == '"' {
                 proof! {
                     assert(rest[1] == '"');
                     assert(out@ + Seq::<char>::empty() =~= out@);
@@ -2737,6 +2750,17 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
     }
 }
 
+verus! {
+
+/// Whether the first `n` steps are the fields before the first step that is no field.
+pub(super) open spec fn fields_lead(steps: Seq<Step>, n: int) -> bool {
+    &&& 0 <= n <= steps.len()
+    &&& forall|k: int| 0 <= k < n ==> #[trigger] steps[k] is Field
+    &&& n < steps.len() ==> !(steps[n] is Field)
+}
+
+} // verus!
+
 impl Input {
     /// The column of a map or a repeated field in the event itself, before
     /// anything is unnested: of a field below a repeated one, all its values.
@@ -2779,6 +2803,10 @@ impl Input {
             final(self).source == old(self).source,
             final(self).depths == old(self).depths,
             !(old(self).source is Graph) ==> *final(self) == *old(self),
+            old(self).source is Graph ==> exists|n: int|
+                #[trigger] fields_lead(steps@, n) && forall|other: Seq<char>| #[trigger]
+                    final(self).table.has(other) == (other == written_as(all_said(steps@.take(n)))
+                        || old(self).table.has(other)),
     )]
     fn ask_graph(&mut self, steps: &[Step]) {
         if matches!(self.source, Source::Graph) {
@@ -2786,12 +2814,17 @@ impl Input {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     plain <= steps@.len(),
+                    forall|k: int| 0 <= k < plain ==> #[trigger] steps@[k] is Field,
                 decreases steps@.len() - plain,
             ))]
             while plain < steps.len() && matches!(steps[plain], Step::Field { .. }) {
                 plain += 1;
             }
             self.table.insert(written(slice_subrange(steps, 0, plain)));
+            proof! {
+                assert(steps@.take(plain as int) =~= steps@.subrange(0, plain as int));
+                assert(fields_lead(steps@, plain as int));
+            }
         }
     }
 

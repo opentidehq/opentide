@@ -429,7 +429,7 @@ pub open spec fn own_column(from: From, steps: Seq<Step>) -> Option<Text> {
 }
 
 /// The whole seconds of a time: "`timestamp.seconds` is a number of seconds"
-/// (profile, "conversion").
+/// (profile, "conversion"). Of a time that says none they are 0, the zero value of a number.
 pub open spec fn seconds_of(time: Value) -> Value {
     match time {
         Value::Time(at) => Value::Int(at / second()),
@@ -437,7 +437,10 @@ pub open spec fn seconds_of(time: Value) -> Value {
             Some(at) => Value::Int(at / second()),
             None => Value::Int(0),
         },
-        Value::Map(entries) => value_at(entries, "seconds"@),
+        Value::Map(entries) => match value_at(entries, "seconds"@) {
+            Value::Missing => Value::Int(0),
+            found => found,
+        },
         _ => Value::Int(0),
     }
 }

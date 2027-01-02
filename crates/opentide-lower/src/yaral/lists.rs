@@ -5,7 +5,7 @@
 //! column whose type the query does not say is compared as the type that is taken. The same
 //! of one value of a grouped field ([`Lowering::among_rows`]).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -157,7 +157,7 @@ impl Lowering<'_, '_> {
         };
         let meets = self.row_test(how, &name, &column, at);
         proof_decl! { let ghost test = meets; }
-        let found = counted(self.session, &name, vec![column], meets, value, at);
+        let found = counted(&self.session, &name, vec![column], meets, value, at);
         proof_decl! { let ghost bare = found; }
         let found = found.at(self.session.place(at), self.session.via());
         proof_decl! { let ghost count = found; }
@@ -175,7 +175,7 @@ impl Lowering<'_, '_> {
                 }
             }
         }
-        let r = above_zero(self.session, found, nothing, at);
+        let r = above_zero(&self.session, found, nothing, at);
         proof! {
             if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
@@ -256,7 +256,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost test = meets; }
         let place = self.session.place(at);
         let found = counted(
-            self.session,
+            &self.session,
             name,
             vec![column.to_owned()],
             meets,
@@ -280,7 +280,7 @@ impl Lowering<'_, '_> {
                 }
             }
         }
-        let r = above_zero(self.session, found, nothing, at);
+        let r = above_zero(&self.session, found, nothing, at);
         proof! {
             if self.profile.says().language == "yaral"@ {
                 reveal_strlit("value");

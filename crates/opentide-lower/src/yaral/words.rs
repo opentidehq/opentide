@@ -4,8 +4,8 @@
 //! What is proved: `ip = "10.0.0.1"` holds where a value of one of the word's fields is
 //! that text, and `!=` where none is ([`of_word`]); beside a regular expression or in a
 //! list, where a value of one of them has the pattern or is in the list, and `!=` where
-//! none does ([`Lowering::word_among`]). The pattern has to find the same in two cases that
-//! fold its own source alike, and have no `(?i)`.
+//! none does ([`Lowering::word_among`]). The pattern may not start with `(?i)`, and one that
+//! has no letters by `kinds::without_letters` has to find the same in every letter case.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -1090,7 +1090,7 @@ impl Lowering<'_, '_> {
     /// Whether a part is a word of a search that stands for several fields.
     #[verus_spec(r =>
         ensures
-            r ==> self.search && (part.is matches Kind::Word(name) && grouped_names(name@) is Some),
+            r == (self.search && (part.is matches Kind::Word(name) && grouped_names(name@) is Some)),
     )]
     pub(super) fn is_grouped_word(&self, part: &Part) -> bool {
         match &part.is {

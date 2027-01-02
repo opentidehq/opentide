@@ -6,6 +6,7 @@
 //!
 //! Verus: proved in #5246
 use opentide_core::ByteSpan;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -58,8 +59,8 @@ use super::page::{
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::{
-    has_column_of, left_listed, lemma_set_from, lemma_set_more, names_column, names_known,
-    one_list, set_listed, shows_step, terms_of,
+    distinct_columns, has_column_of, left_listed, lemma_set_from, lemma_set_more, names_column,
+    names_known, one_list, set_listed, shows_step, terms_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, said};
@@ -1852,6 +1853,8 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             r is Export || r is Write,
+            (statement.says matches Says::Part(Part { at, is: Kind::Write(call) }) && at
+                == statement.at && fold(Case::Ascii, call.function@) == "write_row"@) ==> r is Write,
             r is Write ==> (statement.says matches Says::Part(Part { at, is: Kind::Write(call) })
                 && fold(Case::Ascii, call.function@) == "write_row"@),
             r matches After::Write(table, set, joined) ==> (statement.says matches Says::Part(
@@ -2475,6 +2478,7 @@ impl Lowering<'_, '_> {
             r@.len() <= of@.len(),
             proved_in(*old(self)) && list_covered(of@) && names_known(of@, ctx) ==> {
                 &&& grows(*old(self), *final(self))
+                &&& distinct_columns(*old(self), of@) ==> r@.len() == of@.len()
                 &&& r@.len() == of@.len() ==> set_listed(*old(self), *final(self), ctx, r@, of@)
             },
     )]
@@ -2496,6 +2500,8 @@ impl Lowering<'_, '_> {
                 proved == (proved_in(first) && list_covered(of@) && names_known(of@, ctx)),
                 proved ==> grows(first, *self) && proved_in(*self),
                 proved && set@.len() == i ==> set_listed(first, *self, ctx, set@, of@.take(i as int)),
+                proved && distinct_columns(first, of@) ==> set@.len() == i && forall|k: int|
+                    0 <= k < i ==> names_column(first, of@[k], (#[trigger] set@[k]).0@),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
@@ -2504,6 +2510,18 @@ impl Lowering<'_, '_> {
             let (name, value) = self.shown(e, ctx);
             let new = !has_column(&set, &name);
             proof_decl! { let ghost (x, term) = (name, value); }
+            proof! {
+                if proved && distinct_columns(first, of@) {
+                    assert(covered(of@[i as int], 0));
+                    assert(first.matched == was.matched);
+                    assert(names_column(first, of@[i as int], x@));
+                    assert forall|k: int| 0 <= k < set@.len() implies (#[trigger] set@[k]).0@
+                        != x@ by {
+                        assert(names_column(first, of@[k], set@[k].0@));
+                    }
+                    assert(new);
+                }
+            }
             if new {
                 set.push((name, value));
             }
@@ -2610,7 +2628,7 @@ impl Lowering<'_, '_> {
                 None => written_of(path),
             },
             Kind::Variable(name) => name.clone(),
-            _ => written_alone(self.session, e),
+            _ => written_alone(&self.session, e),
         }
     }
 
@@ -2704,8 +2722,8 @@ fn add_made(set: &[(String, Term)], made: &[String], joined: &mut Vec<String>) {
         r@ == bare(name@, prefix@),
 )]
 fn bare_name(name: &str, prefix: &str) -> String {
-    let n = name.unicode_len();
-    let p = prefix.unicode_len();
+    let (all, before) = (characters(name), characters(prefix));
+    let (n, p) = (all.len(), before.len());
     if p > n {
         return name.to_owned();
     }
@@ -2714,13 +2732,15 @@ fn bare_name(name: &str, prefix: &str) -> String {
         invariant
             i <= p,
             p <= n,
+            all@ == name@,
+            before@ == prefix@,
             n == name@.len(),
             p == prefix@.len(),
             forall|k: int| 0 <= k < i ==> name@[k] == #[trigger] prefix@[k],
         decreases p - i,
     ))]
     while i < p {
-        if name.get_char(i) != prefix.get_char(i) {
+        if all[i] != before[i] {
             proof! { assert(!prefix@.is_prefix_of(name@)) by {
                 if prefix@.is_prefix_of(name@) {
                     assert(name@.subrange(0, p as int)[i as int] == name@[i as int]);

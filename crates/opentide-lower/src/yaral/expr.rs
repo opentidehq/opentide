@@ -906,7 +906,7 @@ impl Lowering<'_, '_> {
     /// `!` and `not` is written.
     #[verus_spec(r =>
         ensures
-            r == (old(self.session).written_at(at).len() > 0 && old(self.session).written_at(at)[0] == '!'),
+            r == (old(self).session.written_at(at).len() > 0 && old(self).session.written_at(at)[0] == '!'),
     )]
     fn is_bang(&self, at: ByteSpan) -> bool {
         let written = self.session.written(at);

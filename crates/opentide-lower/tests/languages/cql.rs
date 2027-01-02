@@ -115,7 +115,7 @@ fn window(query: &str) -> Option<Value> {
     find(&placeless(query)?)
 }
 
-/// A case has no run with a window, so this reads the module.
+/// What the windows are in the module; `tests/cases/cql.json` has what they give.
 #[test]
 fn a_subquery_reads_the_window_its_start_and_end_say() {
     let ago = |length: &str| {
@@ -133,6 +133,69 @@ fn a_subquery_reads_the_window_its_start_and_end_say() {
     let both = says(&ago("7d"), &ago("1d"));
     assert_eq!(window(&join(", start=7d, end=1d")), both);
     assert_eq!(window(table), says(&ago("1d"), &end));
+}
+
+/// functions-join: "For events in the subquery that do not have one or more of the named
+/// include fields, the output will be the empty string", so an included column holds a
+/// text: a later stage reads it as one.
+#[test]
+fn an_included_column_is_not_taken_for_a_number() {
+    let query = "t=a | join(query={t=b | groupBy(u, function=count(as=n))}, field=u, include=[n]) \
+                 | groupBy(n)";
+    let module = placeless(query).unwrap_or_default().to_string();
+    assert!(
+        module.contains(r#""args":[{"field":"n"}],"call":"cast""#),
+        "{module}"
+    );
+}
+
+/// A negated join reads the rows of its subquery up to `limit`, as every join does.
+#[test]
+fn a_negated_join_reads_no_more_rows_than_its_limit() {
+    let module = placeless("t=a | !join(query={t=b}, field=u, limit=7)")
+        .unwrap_or_default()
+        .to_string();
+    assert!(module.contains(r#""n":7,"#), "{module}");
+}
+
+/// syntax-time-relative: a unit in lower case after at most one space, above zero. Any other
+/// `start` is left to LogScale.
+#[test]
+fn a_subquery_reads_a_start_as_the_page_writes_relative_times() {
+    for (call, then) in [
+        ("join(query={b=2}, field=k", "a=1"),
+        (
+            r#"defineTable(query={b=2}, include=[k], name="t""#,
+            r#"match("t", field=k)"#,
+        ),
+    ] {
+        for read in ["7d", "2 hours", "1month", "1mon", "1y", "500ms", "24h"] {
+            let query = format!("{call}, start=\"{read}\") | {then}");
+            assert!(window(&query).is_some(), "{query}");
+        }
+        for left in [
+            "7D",
+            "2Hours",
+            "15mins",
+            "2  hours",
+            " 7d",
+            "0d",
+            "1700000000000",
+            "now",
+        ] {
+            let query = format!("{call}, start=\"{left}\") | {then}");
+            assert!(window(&query).is_none(), "{query}");
+        }
+    }
+}
+
+/// An inner join is the default, so `!join()` may write it. What the inverse of a left join
+/// is, the page does not say.
+#[test]
+fn a_negated_join_may_say_that_it_is_an_inner_one() {
+    let module = |mode: &str| placeless(&format!("t=a | !join(query={{t=b}}, field=u{mode})"));
+    assert_eq!(module(", mode=inner"), module(""));
+    assert_ne!(module(", mode=left"), module(""));
 }
 
 /// The stack of the browser's WASM module. A Windows or coverage build has

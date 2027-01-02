@@ -1,7 +1,7 @@
 //! `match`, `outcome` and `condition`: the keys of the group, its aggregates and
 //! what is above it.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign, WindowKind as Windows};

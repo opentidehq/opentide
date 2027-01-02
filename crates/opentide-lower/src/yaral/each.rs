@@ -396,7 +396,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost same = again; }
         let count = size(again);
         proof_decl! { let ghost counted = count; }
-        let some = above_zero(self.session, count, zero(), at);
+        let some = above_zero(&self.session, count, zero(), at);
         proof_decl! { let ghost is_some = some; }
         let zero = match zero_term(of, self.profile) {
             Some(zero) => zero,
