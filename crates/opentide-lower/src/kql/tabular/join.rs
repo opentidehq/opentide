@@ -447,6 +447,7 @@ impl Kql<'_> {
     // unproved(pending #5243): a stage that is not lowered
     #[verus_verify(external_body)]
     fn with_no_other(&mut self, left: Table, at: ByteSpan) -> Table {
+        eprintln!("UNCOV join with_no_other ::: {}", at.start);
         self.unlowered("join", at, left, BoxRows::Any)
     }
 
@@ -456,6 +457,7 @@ impl Kql<'_> {
     // than columns of one type, a `where` in its place, and kinds that Kusto refuses
     #[verus_verify(external_body)]
     fn beside_each_other(&mut self, left: Table, right: Table, of: &Join, at: ByteSpan) -> Table {
+        eprintln!("UNCOV join beside_each_other ::: {}", at.start);
         let looks_up = of.looks_up;
         let kind = of.kind.as_deref().or(looks_up.then_some("leftouter"));
         let mut pairs: Vec<(Term, Term)> = Vec::new();

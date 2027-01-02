@@ -743,6 +743,7 @@ impl Kql<'_> {
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
+        eprintln!("UNCOV stage {} ::: {}", match &of.is { Does::Where(_)=>"where",Does::Extend(_)=>"extend",Does::Serialize=>"serialize",Does::Project(_)=>"project",Does::Fewer(..)=>"fewer",Does::Reorder(..)=>"reorder",Does::Rename(_)=>"rename",Does::Count(_)=>"count",Does::Distinct(..)=>"distinct",Does::Take(..)=>"take",Does::Top(..)=>"top",Does::Sort(_)=>"sort",Does::SampleDistinct(..)=>"sampled",Does::Render=>"render",Does::As(..)=>"as",Does::Union(_)=>"union",Does::Summarize(..)=>"summarize",Does::Join(_)=>"join",Does::Expand(_)=>"expand",Does::Apply(..)=>"apply",Does::Parse(_)=>"parse",Does::ParseKv(_)=>"parsekv",Does::Search(..)=>"search",Does::Invoke(_)=>"invoke",Does::Listed(_)=>"listed",Does::Unread(..)=>"unread"}, at.start);
         match &of.is {
             Does::Where(_)
             | Does::Serialize

@@ -243,6 +243,7 @@ impl Kql<'_> {
     // unproved(pending #5243): no expression that is covered reads another row
     #[verus_verify(external_body)]
     fn with_windows(table: Table, windows: Windows) -> (Table, Vec<String>) {
+        eprintln!("UNCOV windows ::: 0");
         let mut gone = Vec::new();
         let (mut whole, mut running) = (Vec::new(), Vec::new());
         for (name, agg, runs) in windows {

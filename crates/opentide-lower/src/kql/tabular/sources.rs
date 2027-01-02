@@ -1081,6 +1081,7 @@ impl Kql<'_> {
     // unproved(pending #5243): tables of calls, `print`, `search`
     #[verus_verify(external_body)]
     fn other_primary(&mut self, of: &Source) -> Table {
+        eprintln!("UNCOV source {} ::: {}", match &of.is { Primary::Named(n)=>format!("named {}",n.text),Primary::Elsewhere(..)=>"elsewhere".to_owned(),Primary::Of(_)=>"of".to_owned(),Primary::Once(_)=>"once".to_owned(),Primary::Print(_)=>"print".to_owned(),_=>"other".to_owned()}, of.at.start);
         let at = of.at;
         match &of.is {
             Primary::Named(name) => self.table_named(&name.text, name.at, &name.stands),

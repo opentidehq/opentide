@@ -1912,6 +1912,7 @@ impl Kql<'_> {
     // unproved(pending #5243)
     #[verus_verify(external_body)]
     fn elsewhere(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        eprintln!("UNCOV expr {} ::: {}", match &of.says { Says::Among(..)=>"among".to_owned(),Says::Side(..)=>"side".to_owned(),Says::Call(c)=>format!("call {}",c.name),Says::Scalar(_)=>"toscalar".to_owned(),Says::Star=>"star".to_owned(),Says::Compare(w,..)=>format!("compare {w}"),Says::Unread(n)=>format!("unread {n}"),_=>"other".to_owned()}, of.at.start);
         match &of.says {
             Says::Among(written, lhs, set) => self.membership(of.at, written, lhs, set, row),
             // `$left.a` is of a join's `on`, which reads its pairs itself.
