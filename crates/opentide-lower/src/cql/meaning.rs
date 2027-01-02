@@ -18,6 +18,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use crate::cql::seen::parameter_said;
+#[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{
@@ -598,12 +600,12 @@ pub open spec fn parameter_text(q: Asked, p: Parameter) -> Text {
 }
 
 /// The same where a number is needed: "open … where a number is needed". "A
-/// parameter's value is given when the query runs" (profile, `parameter_value`).
+/// parameter's value is given when the query runs".
 pub open spec fn needed_number(q: Asked, p: Parameter) -> Value {
     if writes_number(parameter_text(q, p)) {
         Value::Str(parameter_text(q, p))
     } else {
-        (q.env.opened)(open_name("parameter_value"@)).value
+        parameter_said(q.env, p.name@)
     }
 }
 
@@ -724,6 +726,17 @@ pub open spec fn sent(q: Asked) -> Option<Seq<Value>> {
         Event::Row => Some(leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0))))),
         Event::Kept => Some(listed(read(q, "$event"@))),
         Event::Lost => None,
+    }
+}
+
+/// What the event is read as where it is still there, and of the
+/// row itself where it is not: every value of the row, or
+/// what the column that keeps them holds.
+pub open spec fn event_value(q: Asked) -> Value {
+    if q.cols.event is Kept {
+        read(q, "$event"@)
+    } else {
+        Value::List(leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0)))))
     }
 }
 

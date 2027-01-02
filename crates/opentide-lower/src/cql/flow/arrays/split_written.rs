@@ -294,7 +294,7 @@ pub(in crate::cql) proof fn lemma_still_sound(
 }
 
 /// A name that is no element of `to` and not `to[]` reads as before.
-proof fn lemma_other_field(
+pub(in crate::cql) proof fn lemma_other_field(
     g: Ground,
     query: Text,
     cols: Layout,

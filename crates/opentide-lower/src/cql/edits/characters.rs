@@ -357,7 +357,7 @@ pub(in crate::cql) proof fn lemma_substring_node(first: formal::Json, r: Term, a
 }
 
 /// The text without the white space at a side.
-spec fn bare(v: Value, side: TextSide) -> Value {
+pub(in crate::cql) open spec fn bare(v: Value, side: TextSide) -> Value {
     let space = |c: char| unicode_space(c);
     match as_text(v) {
         None => Value::Missing,
@@ -372,7 +372,7 @@ spec fn bare(v: Value, side: TextSide) -> Value {
 }
 
 /// `trim` of a string.
-proof fn lemma_trim_out(e: Env, side: TextSide, v: Value)
+pub(in crate::cql) proof fn lemma_trim_out(e: Env, side: TextSide, v: Value)
     requires
         one_string(v),
     ensures
@@ -407,7 +407,11 @@ proof fn lemma_trim_out(e: Env, side: TextSide, v: Value)
 }
 
 /// Two tests that agree take off the same characters.
-proof fn lemma_same_start(s: Text, f: spec_fn(char) -> bool, g: spec_fn(char) -> bool)
+pub(in crate::cql) proof fn lemma_same_start(
+    s: Text,
+    f: spec_fn(char) -> bool,
+    g: spec_fn(char) -> bool,
+)
     requires
         forall|c: char| #[trigger] f(c) == g(c),
     ensures
@@ -420,7 +424,11 @@ proof fn lemma_same_start(s: Text, f: spec_fn(char) -> bool, g: spec_fn(char) ->
 }
 
 /// And at the end.
-proof fn lemma_same_end(s: Text, f: spec_fn(char) -> bool, g: spec_fn(char) -> bool)
+pub(in crate::cql) proof fn lemma_same_end(
+    s: Text,
+    f: spec_fn(char) -> bool,
+    g: spec_fn(char) -> bool,
+)
     requires
         forall|c: char| #[trigger] f(c) == g(c),
     ensures
@@ -433,7 +441,13 @@ proof fn lemma_same_end(s: Text, f: spec_fn(char) -> bool, g: spec_fn(char) -> b
 }
 
 /// A `trim` call with its side is that function of its arguments.
-proof fn lemma_trim_node(first: formal::Json, r: Term, args: Seq<Term>, side: TextSide, word: Text)
+pub(in crate::cql) proof fn lemma_trim_node(
+    first: formal::Json,
+    r: Term,
+    args: Seq<Term>,
+    side: TextSide,
+    word: Text,
+)
     requires
         first == call_json("trim"@, each(args)),
         put_in(first, "side"@, formal::Json::Str(word), r.formal()),
@@ -458,7 +472,7 @@ proof fn lemma_trim_node(first: formal::Json, r: Term, args: Seq<Term>, side: Te
 }
 
 /// The word of a side.
-spec fn side_word(side: TextSide) -> Text {
+pub(in crate::cql) open spec fn side_word(side: TextSide) -> Text {
     match side {
         TextSide::Both => "both"@,
         TextSide::Start => "start"@,

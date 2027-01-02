@@ -263,6 +263,8 @@ fn reads_zone_field(query: &str) -> bool {
 /// Whether a query, or a saved search it calls, may read what `parseTimestamp()` writes
 /// beside its value: it names `@timezone` or `@error`, or has a function of a part of a
 /// time, whose zone is the former's.
+// unproved(library): it searches texts with `str::contains`, and claims nothing
+#[verus_verify(external_body)]
 pub(super) fn reads_stamp_fields(query: &str, saved: &saved::Saved) -> bool {
     ["@timezone", "@error"]
         .iter()

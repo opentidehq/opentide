@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
-use opentide_cql::reading::{self, Step, span, text, unquote};
+use opentide_cql::reading::{self, Stage as Written, Step, span, text, unquote};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_parse::ast::AstNode;
 
@@ -51,6 +51,8 @@ use super::{DEPTH, Flow, Lowerer};
 use crate::told::plans::has_all;
 
 /// What a query is lowered with beside its text.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub struct Definitions {
     /// The text of each saved search, by the name a call writes after the `$`,
@@ -76,8 +78,6 @@ pub(super) struct Expansion {
     pub text: String,
     pub steps: Vec<Step>,
     pub calls: Calls,
-    /// Whether all its stages are `defineTable()`.
-    tables: bool,
     /// What tells a place in this text from one in another.
     base: usize,
 }
@@ -93,6 +93,16 @@ pub(super) struct Saved {
     /// The values each call gives, without their quotes, by the key of the
     /// stage that would start where the call does.
     pub given: BTreeMap<usize, Vec<String>>,
+}
+
+#[verus_verify]
+impl Saved {
+    /// The calls of the query itself.
+    // unproved(library): it is a field of what no proof looks into, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn of_query(&self) -> &Calls {
+        &self.query
+    }
 }
 
 impl Saved {
@@ -185,7 +195,6 @@ impl Writer<'_> {
         if steps.is_empty() {
             return Err(Why::Unsupported);
         }
-        let tables = only_tables(&written, &tree);
         let base = self.base;
         self.base += written.len();
         self.calling.push(name.clone());
@@ -196,24 +205,10 @@ impl Writer<'_> {
             text: written,
             steps,
             calls,
-            tables,
             base,
         });
         Ok(self.all.len() - 1)
     }
-}
-
-/// Whether every stage of a text is a call written `defineTable`.
-fn only_tables(of: &str, tree: &SyntaxNode) -> bool {
-    let Some(pipeline) = ast::SourceFile::cast(tree.clone()).and_then(|f| f.pipeline()) else {
-        return false;
-    };
-    pipeline.steps().all(|step| match step {
-        ast::Step::FunctionCall(call) => call
-            .name()
-            .is_some_and(|n| text(of, n.syntax()) == "defineTable"),
-        _ => false,
-    })
 }
 
 /// The text each argument of a call gives its parameter.
@@ -318,25 +313,35 @@ pub(super) struct Called<'a> {
     pub calls: &'a Calls,
     /// What tells a place in that text from one in another.
     pub base: usize,
-    /// Whether all its stages are `defineTable()`.
-    pub tables: bool,
 }
 
 #[verus_verify]
 impl<'q> Lowerer<'q> {
-    /// The saved search that the call at `at` stands for, written out: or why there is none.
-    /// What it claims is the one thing the meaning names ([`saved_search`]): the text and
-    /// the stages of the context's search, with the arguments of the call in it.
+    /// The saved search that the call at `at` of a text stands for, written out: or why there
+    /// is none. `calls` are the calls of that text. What it claims is the one thing the
+    /// meaning names ([`saved_search`]): the text and the stages of the context's search, with
+    /// the arguments of the call in it, and that there is none where the context has no search
+    /// of that name.
     // unproved(library): it looks the call up in what the context gave
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r matches Ok(one) ==> saved_search(self.query@, at) matches Some((text, body))
+            r matches Ok(one) ==> saved_search(query@, at) matches Some((text, body))
                 && text == one.text@ && body.steps@ == one.steps@,
+            r matches Err(why) ==> why is Unresolved ==> saved_search(query@, at) is None,
     )]
-    fn expansion(&self, at: ByteSpan) -> Result<Called<'q>, Why> {
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the text is what the proof speaks of")
+    )]
+    pub(super) fn expansion(
+        &self,
+        query: &str,
+        calls: &Calls,
+        at: ByteSpan,
+    ) -> Result<Called<'q>, Why> {
         let saved: &'q Saved = self.saved;
-        let index = *self.calls.get(&at.start).unwrap_or(&Err(Why::Unsupported));
+        let index = *calls.get(&at.start).unwrap_or(&Err(Why::Unsupported));
         let one = index.and_then(|i| saved.all.get(i).ok_or(Why::Unsupported))?;
         Ok(Called {
             name: &one.name,
@@ -344,8 +349,37 @@ impl<'q> Lowerer<'q> {
             steps: &one.steps,
             calls: &one.calls,
             base: one.base,
-            tables: one.tables,
         })
+    }
+
+    /// No lookup file is meant where the name of a table is read that a saved search defines
+    /// whose call is a box.
+    #[verus_spec(
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+    )]
+    fn shadow_tables(&mut self, steps: &[Step], at: ByteSpan) {
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= steps@.len(),
+                self.query == old(self).query,
+                self.depth == old(self).depth,
+                self.plans() == old(self).plans(),
+            decreases steps@.len() - next,
+        ))]
+        while next < steps.len() {
+            let step = &steps[next];
+            next += 1;
+            let Written::Call(call) = &step.is else {
+                continue;
+            };
+            if call.name.as_str() == "defineTable" {
+                self.shadow_table(call, at);
+            }
+        }
     }
 
     /// What the context is told a saved search was read.
@@ -357,7 +391,8 @@ impl<'q> Lowerer<'q> {
 
     /// A stage that calls a saved search: the stages of that search, over all the events,
     /// lowered as the text it was written out to; a box where the context has none, or it
-    /// is too deep, or all its stages define tables.
+    /// is too deep. One of `defineTable()` stages alone makes its tables and passes every
+    /// event on.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -382,10 +417,10 @@ impl<'q> Lowerer<'q> {
             let ghost outer = self.query@;
             let ghost depth = self.depth as nat;
         }
-        let looked = self.expansion(at);
+        let looked = self.expansion(self.query, self.calls, at);
         match looked {
             Ok(one) => {
-                if self.depth < DEPTH / 2 && !one.tables {
+                if self.depth < DEPTH / 2 {
                     let used = Self::saved_name(one.name);
                     self.s.used(used);
                     self.s.enter(one.name, at, "saved search");
@@ -429,6 +464,7 @@ impl<'q> Lowerer<'q> {
                     }
                     return;
                 }
+                self.shadow_tables(one.steps, at);
                 self.opaque(flow, at, "saved search", Why::Unsupported);
             }
             Err(why) => self.opaque(flow, at, "saved search", why),

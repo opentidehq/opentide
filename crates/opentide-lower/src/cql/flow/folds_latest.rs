@@ -6,7 +6,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{AggregateOf, Item, exact, items_of};
+use opentide_semantics::aggregate::{AggregateOf, Item, exact, items_of, rows_in};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Site, Table, each_row, is_order, picked, taken};
 #[cfg(verus_keep_ghost)]
@@ -279,19 +279,31 @@ pub open spec fn last_by_time(
     time: spec_fn(Record) -> Value,
 ) -> bool {
     &&& forall|i: int| 0 <= i < table.len() ==> a_time(time((#[trigger] table[i]).row))
+    &&& a.condition is None
+    &&& taken(e, a.agg.skip_missing)
+    &&& a.order matches Some(order) && order.len() == 1 && order[0].dir is Asc
+        && order[0].missing is Last
+    &&& last_in_order(e, a, table, value, time)
+}
+
+/// Whether an aggregate is `last` of `value`, missing or not, in the order of `time`.
+pub open spec fn last_in_order(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    value: spec_fn(Record) -> Value,
+    time: spec_fn(Record) -> Value,
+) -> bool {
     &&& a.agg.agg is Last
     &&& !a.agg.each
-    &&& taken(e, a.agg.skip_missing)
     &&& a.agg.estimate is None
-    &&& a.condition is None
     &&& a.of matches Some(of) && forall|at: Scope, i: int|
         #![trigger of(at), table[i]]
         0 <= i < table.len() && at.row == table[i].row ==> of(at) == Ok::<
             Value,
             opentide_semantics::env::Stop,
         >(value(table[i].row))
-    &&& a.order matches Some(order) && order.len() == 1 && order[0].dir is Asc
-        && order[0].missing is Last && forall|at: Scope, i: int|
+    &&& a.order matches Some(order) && order.len() == 1 && forall|at: Scope, i: int|
         #![trigger (order[0].term)(at), table[i]]
         0 <= i < table.len() && at.row == table[i].row ==> (order[0].term)(at) == Ok::<
             Value,
@@ -310,7 +322,7 @@ proof fn lemma_timed_items(
     at: Scope,
 )
     requires
-        last_by_time(e, a, table, value, time),
+        last_in_order(e, a, table, value, time),
         forall|k: int| 0 <= k < rows.len() ==> 0 <= #[trigger] rows[k] < table.len(),
     ensures
         items_of(a, table, rows, at) == Ok::<Seq<Item>, opentide_semantics::env::Stop>(
@@ -373,7 +385,6 @@ proof fn lemma_timed_items(
         let there = here.element(0, "value"@, one(v));
         assert(there.row == table[rows[k]].row);
         let t = time(table[rows[k]].row);
-        assert(a_time(time(table[rows[k]].row)));
         assert((order[0].term)(there.part(0)) == Ok::<Value, opentide_semantics::env::Stop>(t));
         assert(opentide_semantics::keys::place_of(order, there) == Ok::<
             Seq<Key>,
@@ -490,7 +501,7 @@ proof fn lemma_present_last(s: Seq<Value>)
 }
 
 /// The rows in an order that the engine picks are those rows.
-proof fn lemma_picked_rows(order: Seq<int>, rows: Seq<int>, n: nat)
+pub(super) proof fn lemma_picked_rows(order: Seq<int>, rows: Seq<int>, n: nat)
     requires
         is_order(order, n),
         forall|k: int| 0 <= k < rows.len() ==> 0 <= #[trigger] rows[k] < n,
@@ -746,6 +757,228 @@ pub proof fn lemma_latest_event(
             assert(one(value(table[rows[j]].row)) is Missing == (events[j](field) is Missing));
         }
         assert(latest_has(events, field, k));
+    }
+}
+
+// ---- The value of the row with the greatest number, or the least
+/// Where a number stands among the numbers: the other way round for the least.
+pub open spec fn height(v: Value, greatest: bool) -> int {
+    match key(v) {
+        Key::Number(n) => if greatest {
+            n
+        } else {
+            -n
+        },
+        _ => 0,
+    }
+}
+
+/// The row that `last` in the order of a number takes, which no column has a say in: so the
+/// columns of one node all take the same.
+pub open spec fn taken_row(
+    by_order: Seq<By>,
+    table: Table,
+    ordered: Seq<int>,
+    number: spec_fn(Record) -> Value,
+) -> int {
+    sorted(ordered, by_rows(by_order, table, number)).last()
+}
+
+/// The order of two rows by their numbers.
+pub open spec fn by_rows(
+    by_order: Seq<By>,
+    table: Table,
+    number: spec_fn(Record) -> Value,
+) -> spec_fn(int, int) -> Order {
+    |a: int, b: int|
+        places(
+            by_order,
+            seq![key(number(table[a].row))],
+            seq![key(number(table[b].row))],
+            by_order.len(),
+        )
+}
+
+/// One more item, placed, is placed the same way after a change that keeps the order.
+proof fn lemma_placed_map<T, U>(
+    s: Seq<T>,
+    x: T,
+    f: spec_fn(T) -> U,
+    by: spec_fn(T, T) -> Order,
+    to: spec_fn(U, U) -> Order,
+)
+    requires
+        forall|a: T, b: T| #[trigger] to(f(a), f(b)) == by(a, b),
+    ensures
+        placed(s.map_values(f), f(x), to) == placed(s, x, by).map_values(f),
+    decreases s.len(),
+{
+    reveal_with_fuel(placed, 2);
+    let mapped = s.map_values(f);
+    if s.len() > 0 {
+        assert(mapped.last() == f(s.last()));
+        assert(to(mapped.last(), f(x)) == by(s.last(), x));
+    }
+    if s.len() > 0 && by(s.last(), x) is After {
+        lemma_placed_map(s.drop_last(), x, f, by, to);
+        assert(mapped.drop_last() =~= s.drop_last().map_values(f));
+        assert(placed(mapped, f(x), to) =~= placed(s, x, by).map_values(f));
+    } else {
+        assert(mapped.push(f(x)) =~= s.push(x).map_values(f));
+    }
+}
+
+/// A sort is the same sort after a change that keeps the order.
+proof fn lemma_sorted_map<T, U>(
+    s: Seq<T>,
+    f: spec_fn(T) -> U,
+    by: spec_fn(T, T) -> Order,
+    to: spec_fn(U, U) -> Order,
+)
+    requires
+        forall|a: T, b: T| #[trigger] to(f(a), f(b)) == by(a, b),
+    ensures
+        sorted(s.map_values(f), to) == sorted(s, by).map_values(f),
+    decreases s.len(),
+{
+    reveal_with_fuel(sorted, 2);
+    let mapped = s.map_values(f);
+    if s.len() > 0 {
+        assert(mapped.drop_last() =~= s.drop_last().map_values(f));
+        lemma_sorted_map(s.drop_last(), f, by, to);
+        lemma_placed_map(sorted(s.drop_last(), by), s.last(), f, by, to);
+    } else {
+        assert(sorted(mapped, to) =~= sorted(s, by).map_values(f));
+    }
+}
+
+/// `last` in the order of a number, of rows that each have one, gives the value of one row,
+/// than whose number no other is greater (in descending order: less). The row is the same
+/// whatever the value: what `selectFromMax()` and `selectFromMin()` take of their fields.
+#[verifier::spinoff_prover]
+pub proof fn lemma_greatest(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    passed: Seq<int>,
+    value: spec_fn(Record) -> Value,
+    number: spec_fn(Record) -> Value,
+    greatest: bool,
+    turn: Site,
+    at: Scope,
+)
+    requires
+        last_in_order(e, a, table, value, number),
+        !taken(e, a.agg.skip_missing),
+        a.order matches Some(order) && (order[0].dir is Asc <==> greatest),
+        rows_in(a, table, rows, at) == Ok::<Seq<int>, opentide_semantics::env::Stop>(passed),
+        forall|k: int| 0 <= k < passed.len() ==> 0 <= #[trigger] passed[k] < table.len(),
+        forall|k: int|
+            0 <= k < passed.len() ==> key(number(table[#[trigger] passed[k]].row)) is Number,
+    ensures
+        ({
+            let pick = taken_row(
+                a.order->Some_0,
+                table,
+                as_ordered(picked(e, turn, table.len()), passed),
+                number,
+            );
+            exact(e, a, table, rows, turn, at) matches Ok((v, _)) && if passed.len() == 0 {
+                v is Missing
+            } else {
+                &&& passed.contains(pick)
+                &&& v == one(value(table[pick].row))
+                &&& forall|j: int|
+                    0 <= j < passed.len() ==> height(
+                        number(table[#[trigger] passed[j]].row),
+                        greatest,
+                    ) <= height(number(table[pick].row), greatest)
+            }
+        }),
+{
+    let n = table.len();
+    let order = picked(e, turn, n);
+    assert(is_order(order, n)) by {
+        assert(is_order(Seq::new(n, |i: int| i), n));
+    }
+    let ordered = as_ordered(order, passed);
+    lemma_picked_rows(order, passed, n);
+    lemma_timed_items(e, a, table, ordered, value, number, at);
+    let item = |row: int| timed_item(table, value, number, row);
+    let items = ordered.map_values(item);
+    let by_order = a.order->Some_0;
+    let by = |x: Item, y: Item| places(by_order, x.place, y.place, by_order.len());
+    let tall = |x: Item| height(number(table[x.row].row), greatest);
+    assert(by_number(by, tall, items)) by {
+        assert forall|x: Item, y: Item| items.contains(x) && items.contains(y) implies ((
+        #[trigger] by(x, y)) is After <==> tall(x) > tall(y)) by {
+            let i = choose|i: int| 0 <= i < items.len() && items[i] == x;
+            let j = choose|j: int| 0 <= j < items.len() && items[j] == y;
+            assert(x == item(ordered[i]) && y == item(ordered[j]));
+            assert(ordered.contains(ordered[i]) && ordered.contains(ordered[j]));
+            let p = choose|p: int| 0 <= p < passed.len() && passed[p] == ordered[i];
+            let q = choose|q: int| 0 <= q < passed.len() && passed[q] == ordered[j];
+            assert(key(number(table[passed[p]].row)) is Number);
+            assert(key(number(table[passed[q]].row)) is Number);
+            reveal_with_fuel(places, 2);
+            reveal_with_fuel(keys, 2);
+        }
+    }
+    lemma_sorted_rising(items, by, tall, items);
+    let s = sorted(items, by);
+    let every = s.map_values(|i: Item| i.value);
+    let v = if every.len() == 0 {
+        Value::Missing
+    } else {
+        every.last()
+    };
+    assert(exact(e, a, table, rows, turn, at) matches Ok((found, _)) && found == v) by {
+        reveal_with_fuel(opentide_semantics::aggregate::aggregated, 1);
+    }
+    let rowwise = by_rows(by_order, table, number);
+    assert forall|x: int, y: int| #[trigger] by(item(x), item(y)) == rowwise(x, y) by {}
+    lemma_sorted_map(ordered, item, rowwise, by);
+    let plain = sorted(ordered, rowwise);
+    assert(s =~= plain.map_values(item));
+    // Each row that passes has its item in the sort, and each item there is one of them.
+    assert forall|j: int| #![trigger passed[j]] 0 <= j < passed.len() implies s.contains(
+        item(passed[j]),
+    ) by {
+        assert(passed.contains(passed[j]));
+        assert(ordered.contains(passed[j]));
+        let k = choose|k: int| 0 <= k < ordered.len() && ordered[k] == passed[j];
+        assert(items[k] == item(passed[j]));
+        assert(items.contains(item(passed[j])));
+    }
+    if passed.len() == 0 {
+        if s.len() > 0 {
+            assert(s.contains(s[0]));
+            let k = choose|k: int| 0 <= k < items.len() && items[k] == s[0];
+            assert(ordered.contains(ordered[k]));
+        }
+        assert(every.len() == 0);
+    } else {
+        assert(s.contains(item(passed[0])));
+        let last = s.last();
+        assert(s.contains(s[s.len() - 1]));
+        let k = choose|k: int| 0 <= k < items.len() && items[k] == last;
+        assert(ordered.contains(ordered[k]));
+        let pick = plain.last();
+        assert(last == item(pick));
+        assert(pick == ordered[k]);
+        assert(passed.contains(pick));
+        assert(v == one(value(table[pick].row)));
+        assert forall|j: int| 0 <= j < passed.len() implies height(
+            number(table[#[trigger] passed[j]].row),
+            greatest,
+        ) <= height(number(table[pick].row), greatest) by {
+            assert(s.contains(item(passed[j])));
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == item(passed[j]);
+            if i < s.len() - 1 {
+                assert(tall(s[i]) <= tall(s[s.len() - 1]));
+            }
+        }
     }
 }
 

@@ -73,6 +73,8 @@ pub mod columns;
 #[cfg(verus_keep_ghost)]
 pub mod correlate;
 #[cfg(verus_keep_ghost)]
+pub mod csv_text;
+#[cfg(verus_keep_ghost)]
 pub mod drops;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
@@ -104,6 +106,7 @@ pub mod folds_list;
 pub mod folds_mean;
 #[cfg(verus_keep_ghost)]
 pub mod folds_noughts;
+pub mod folds_picked;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]
@@ -215,6 +218,8 @@ pub mod sort_terms;
 pub mod sort_turned;
 #[cfg(verus_keep_ghost)]
 pub mod sorts;
+#[cfg(verus_keep_ghost)]
+pub mod tables;
 #[cfg(verus_keep_ghost)]
 pub mod turns;
 #[cfg(verus_keep_ghost)]

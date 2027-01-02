@@ -4,6 +4,8 @@
 //! into keys.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -120,7 +122,7 @@ verus! {
 type Named = spec_fn(Text) -> bool;
 
 /// What LogScale answers from values alone, of one event, is one string.
-proof fn lemma_flat_answer(e: Env, name: Text, values: Seq<Value>)
+pub(in crate::cql) proof fn lemma_flat_answer(e: Env, name: Text, values: Seq<Value>)
     requires
         super::super::super::seen::vendors(e),
     ensures
@@ -495,6 +497,7 @@ spec fn case_values(e: Env, of: Value, keys: Seq<Text>, v: Value) -> Seq<Value> 
     ]
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_rest_cases(
     w: World,
     s: Scope,
@@ -770,6 +773,7 @@ pub(super) open spec fn along(
 }
 
 /// The choice of the cases of a path is worth what is read along it, in every row.
+#[verifier::spinoff_prover]
 proof fn lemma_value_there(
     names: crate::told::plans::Names,
     keys: Seq<Text>,
@@ -946,6 +950,7 @@ proof fn lemma_first_two(a: bool, b: bool, holds: Seq<bool>, values: Seq<Value>)
     reveal_with_fuel(chosen_of, 3);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_member_value(
     w: World,
     s: Scope,
@@ -1146,6 +1151,7 @@ spec fn with_blank_value(values: Seq<Value>, ex: bool) -> Seq<Value> {
 }
 
 /// The first case that holds reads the value, with or without the case of an empty text.
+#[verifier::spinoff_prover]
 proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool, v: Value)
     requires
         one_string(v),
@@ -1317,6 +1323,7 @@ spec fn had_there(
 }
 
 /// The column's term is worth what the column says, in every row.
+#[verifier::spinoff_prover]
 proof fn lemma_field_there(
     ex: bool,
     names: crate::told::plans::Names,
@@ -1422,6 +1429,7 @@ proof fn lemma_field_there(
 
 /// In one row, what the terms of the paths give and then the field is what the column
 /// says.
+#[verifier::spinoff_prover]
 proof fn lemma_field_here(
     ex: bool,
     w: World,
@@ -1504,6 +1512,7 @@ pub(super) open spec fn marks_as(mark: Option<&str>, nulls: Nulls) -> bool {
 }
 
 /// The term of the one path of a column is what is found along it.
+#[verifier::spinoff_prover]
 proof fn lemma_one_column(
     names: crate::told::plans::Names,
     made: Term,
@@ -1556,6 +1565,7 @@ proof fn lemma_one_column(
 }
 
 /// The terms of the paths of a column, and of their `null` cases, are what is found.
+#[verifier::spinoff_prover]
 proof fn lemma_many_columns(
     names: crate::told::plans::Names,
     reads: Seq<Term>,
@@ -1630,6 +1640,7 @@ proof fn lemma_many_columns(
 }
 
 /// For one path, what is found is what the choice of it is worth.
+#[verifier::spinoff_prover]
 proof fn lemma_found_of_one(
     e: Env,
     of: Value,
@@ -1665,6 +1676,7 @@ proof fn lemma_found_of_one(
 }
 
 /// The first of what is read along the paths and what the event had.
+#[verifier::spinoff_prover]
 proof fn lemma_member_field(
     ex: bool,
     w: World,
@@ -1789,6 +1801,7 @@ proof fn lemma_member_field(
 }
 
 /// None of what the terms of a column are worth is a list.
+#[verifier::spinoff_prover]
 proof fn lemma_said_flat(
     e: Env,
     of: Value,
@@ -2065,6 +2078,57 @@ fn cuts_of(parts: &[String]) -> Vec<Vec<String>> {
     proof! { assert(views(parts@).skip(0) =~= views(parts@)); }
     all
 }
+
+verus! {
+
+/// A member that is a text or a whole number has its cast as its case's value.
+proof fn lemma_case_text(
+    r: (Predicate, Term),
+    member: Term,
+    path: Seq<String>,
+    kinds: Seq<Text>,
+    names: crate::told::plans::Names,
+)
+    requires
+        kinds == seq!["string"@, "int"@],
+        forall|w: World, s: Scope, q: Asked|
+            #![trigger true_when(w, r.0, s, of_kind(got(held(q), views(path)), kinds))]
+            q.row == s.row ==> true_when(w, r.0, s, of_kind(got(held(q), views(path)), kinds)),
+        forall|w: World, s: Scope, q: Asked|
+            #![trigger worth(w, member, s, got(held(q), views(path)))]
+            q.row == s.row ==> worth(w, member, s, got(held(q), views(path))),
+        forall|w: World, s: Scope, v: Value| #[trigger]
+            worth(w, member, s, v) ==> worth(w, r.1, s, cast(v, Kind::Str, None, Fraction::Cut)),
+    ensures
+        any_case(
+            r,
+            |o: Value| of_kind(got(o, views(path)), seq!["string"@, "int"@]),
+            |e: Env, o: Value, v: Value| cast(got(o, views(path)), Kind::Str, None, Fraction::Cut),
+            names,
+        ),
+{
+    let keys = views(path);
+    let holds = |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]);
+    let gives = |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut);
+    assert forall|long: Term| #[trigger] is_case(r, holds, gives, names, long) by {
+        reveal(is_case);
+        assert forall|w: World, s: Scope, q: Asked, v: Value|
+            #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
+            q.row == s.row && has_plans(w, names) && worth(w, long, s, v) implies true_when(
+            w,
+            r.0,
+            s,
+            holds(held(q)),
+        ) && worth(w, r.1, s, gives(w.env, held(q), v)) by {
+            let u = got(held(q), keys);
+            assert(worth(w, member, s, u));
+            assert(worth(w, r.1, s, cast(u, Kind::Str, None, Fraction::Cut)));
+            assert(true_when(w, r.0, s, of_kind(u, seq!["string"@, "int"@])));
+        }
+    }
+}
+
+} // verus!
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -2611,7 +2675,8 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, values: Seq<Value>|
                 #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
-                has_plans(w, self.plans()) && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
+                (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
+                    && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
                     #![trigger args@[i]]
                     0 <= i < args@.len() ==> (args@[i] matches Argument::Named(_, t) && worth(
                         w,
@@ -2623,7 +2688,7 @@ impl Lowerer<'_> {
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
         proof_decl! { let ghost given = args@; }
         let mut of = Boxed::new(name, Why::Unsupported, args);
         of.reads = Some(Depends::Args);
@@ -2636,7 +2701,8 @@ impl Lowerer<'_> {
             super::super::super::lemma_plans_vendors(*self);
             assert forall|w: World, s: Scope, values: Seq<Value>|
                 #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
-                has_plans(w, self.plans()) && values.len() == given.len() && given.len() > 0 && (forall|i: int|
+                (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
+                    && values.len() == given.len() && given.len() > 0 && (forall|i: int|
                     #![trigger given[i]]
                     0 <= i < given.len() ==> (given[i] matches Argument::Named(_, t) && worth(
                         w,
@@ -2646,8 +2712,10 @@ impl Lowerer<'_> {
                     ))) implies worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
                 one(answer(w.env, name@, values)),
             ) by {
-                assert((self.plans().given)(ground(w)));
-                assert(flow::vendors(ground(w)));
+                if has_plans(w, self.plans()) {
+                    assert((self.plans().given)(ground(w)));
+                    assert(flow::vendors(ground(w)));
+                }
                 let v = answer(w.env, name@, values);
                 lemma_flat_answer(w.env, name@, values);
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, v) by {
@@ -2786,22 +2854,8 @@ impl Lowerer<'_> {
         let value = self.text_of(got_value, at);
         let r = (test, value);
         proof! {
-            let keys = views(path@);
-            let holds = |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]);
-            let gives = |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut);
-            assert(keys.take(path@.len() as int) =~= keys);
-            assert forall|long: Term| #[trigger] is_case(r, holds, gives, self.plans(), long) by {
-                reveal(is_case);
-                assert forall|w: World, s: Scope, q: Asked, v: Value|
-                    #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
-                    q.row == s.row && has_plans(w, self.plans()) && worth(w, long, s, v) implies true_when(w, r.0, s, holds(held(q)))
-                        && worth(w, r.1, s, gives(w.env, held(q), v)) by {
-                    let u = got(held(q), keys);
-                    assert(worth(w, got_term, s, got(held(q), keys.take(path@.len() as int))));
-                    assert(worth(w, r.1, s, cast(u, Kind::Str, None, Fraction::Cut)));
-                    assert(true_when(w, r.0, s, of_kind(u, seq!["string"@, "int"@])));
-                }
-            }
+            assert(views(path@).take(path@.len() as int) =~= views(path@));
+            lemma_case_text(r, got_term, path@, kinds, self.plans());
         }
         r
     }

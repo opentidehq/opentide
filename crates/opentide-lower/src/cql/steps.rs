@@ -49,6 +49,7 @@ mod folds;
 mod keeps;
 mod renames;
 pub(super) mod sorts;
+mod widths;
 pub(super) mod written;
 
 #[cfg(verus_keep_ghost)]

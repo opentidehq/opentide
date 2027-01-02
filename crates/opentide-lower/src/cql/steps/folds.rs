@@ -62,6 +62,8 @@ use super::super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::args_of;
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::argument;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::field;
@@ -69,15 +71,20 @@ use super::super::names::{Names, bare};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::aggregates::field_in;
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
     OneField, one_field_gives, one_field_of, one_field_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, collect_read, count_reading, gathered, select_last_read,
+    Reading, alone, called_reading, collect_read, count_reading, gathered, select_from_read,
+    select_last_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::columns::switch;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Asked as Stated, Events};
 use super::super::{Columns, Event, Flow, Lowerer};
@@ -164,7 +171,7 @@ proof fn lemma_collect_called(layout: Layout, call: Call, depth: nat)
 
 /// A call of `selectLast` is read as [`select_last_read`] says, and is none of the calls that
 /// have a meaning of their own in an entry.
-proof fn lemma_select_last_called(layout: Layout, call: Call, depth: nat)
+pub(super) proof fn lemma_select_last_called(layout: Layout, call: Call, depth: nat)
     requires
         call.name@ == "selectLast"@,
     ensures
@@ -275,6 +282,9 @@ pub open spec fn counts_as_read(call: Call, name: Text, of: Option<Text>) -> boo
     ensures
         r matches Some(asked) ==> asked.0@.len() > 0 && (asked.1 matches Some(of) ==> of@.len()
             > 0) && counts_as_read(*call, asked.0@, written_of(asked.1)),
+        r matches Some(asked) ==> switch(args_of(*call), "distinct"@, false) == Some(false),
+        r matches Some(asked) ==> (asked.1 matches Some(of) ==> field_in(args_of(*call), "field"@)
+            == Some(of@)) && (asked.1 is None ==> argument(args_of(*call), "field"@) is None),
 )]
 pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>)> {
     count_written(call, false)
@@ -299,6 +309,9 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
                 asked.0@,
                 after,
             )),
+        r matches Some(asked) ==> switch(args_of(*call), "distinct"@, false) == Some(distinct),
+        r matches Some(asked) ==> (asked.1 matches Some(of) ==> field_in(args_of(*call), "field"@)
+            == Some(of@)) && (asked.1 is None ==> argument(args_of(*call), "field"@) is None),
 )]
 pub(in crate::cql) fn count_written(
     call: &Call,
@@ -360,6 +373,7 @@ pub(in crate::cql) fn count_written(
             asked.0@,
             Worth::Furthest(asked.1@, greatest),
         )),
+        r matches Some(asked) ==> field_in(args_of(*call), "field"@) == Some(asked.1@),
 )]
 pub(in crate::cql) fn extreme_asked(call: &Call, greatest: bool) -> Option<(String, String)> {
     proof! {
@@ -413,6 +427,7 @@ pub(in crate::cql) fn extreme_asked(call: &Call, greatest: bool) -> Option<(Stri
             asked.0@,
             Worth::Mean(asked.1@),
         )),
+        r matches Some(asked) ==> field_in(args_of(*call), "field"@) == Some(asked.1@),
 )]
 pub(in crate::cql) fn mean_asked(call: &Call) -> Option<(String, String)> {
     proof! {
@@ -1061,6 +1076,43 @@ impl Lowerer<'_> {
                 return;
             }
         }
+        let greatest = call.name.as_str() == "selectFromMax";
+        if greatest || call.name.as_str() == "selectFromMin" {
+            let before = flow.cols.clone();
+            if self.picked_step(call, flow, at, greatest) {
+                // The rows from here on have columns of their own.
+                self.closes(&before);
+                proof! {
+                    reveal_strlit("count");
+                    reveal_strlit("sum");
+                    reveal_strlit("avg");
+                    reveal_strlit("min");
+                    reveal_strlit("max");
+                    reveal_strlit("range");
+                    reveal_strlit("stdDev");
+                    reveal_strlit("percentile");
+                    reveal_strlit("collect");
+                    reveal_strlit("selectLast");
+                    reveal_strlit("selectFromMax");
+                    reveal_strlit("selectFromMin");
+                    reveal_strlit("appendAggregation");
+                    assert(call.name@ == if greatest { "selectFromMax"@ } else { "selectFromMin"@ });
+                    assert("selectFromMax"@[11] == 'a' && "selectFromMin"@[11] == 'i');
+                    assert("selectFromMax"@[0] == 's' && "selectLast"@.len() == 10);
+                    assert("selectFromMax"@.len() == 13 && "appendAggregation"@.len() == 17);
+                    assert(call.name@ != "appendAggregation"@);
+                    reveal_with_fuel(called_reading, 2);
+                    let reading = select_from_read(args_of(*call), call.stray, greatest)->Some_0;
+                    assert(one_field_of(call.name@) is None);
+                    assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == Some(reading));
+                    let s = alone(reading);
+                    assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                    assert(flow.may() == flow::behind(was, s));
+                    assert(has_all(self.plans(), self.plans()));
+                }
+                return;
+            }
+        }
         if call.name.as_str() == "sum" && self.sum_step(call, flow, at) {
             proof! {
                 reveal_strlit("count");
@@ -1113,7 +1165,8 @@ impl Lowerer<'_> {
         if call.name.as_str() == "groupBy"
             && (self.group_count_step(call, flow, at)
                 || self.group_all_step(call, flow, at)
-                || self.group_function_step(call, flow, at))
+                || self.group_function_step(call, flow, at)
+                || self.group_lists_step(call, flow, at))
         {
             proof! {
                 let s = choose|s: Stage|

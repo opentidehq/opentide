@@ -3,6 +3,9 @@
 //! is behind a contract that is stated under `pending_holds` and not proved. Its proof takes the entry over; the file
 //! goes with the last.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
+#[cfg(verus_keep_ghost)]
+use super::super::super::super::stages::arrays::sort_args;
+use super::super::sort_asked::{Sorting, sort_asked};
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
@@ -83,10 +86,11 @@ impl Lowerer<'_> {
     /// flow behind `split()`'s meaning (`flow::arrays::pieces`, `lemma_split_behind`).
     /// What is missing is that the other lowered nodes have such runs (`expands_by` with
     /// `split_run`), which for an array held as fields takes the maps before and after the
-    /// `expand` too. And for some events they have other runs: where the array has
-    /// objects, more elements than the module reads, or no `a[0]`, the module asks the
-    /// vendor, and `rows::split` states the pieces of every event. The meaning has to leave
-    /// those open before the whole of `split()` can be proved.
+    /// `expand` too. Where an array has more elements than the module reads, the meaning
+    /// states LogScale's answer (`asked_run`). For an array with objects or without `a[0]`
+    /// the module asks the vendor too, and `rows::split` still states the pieces of every
+    /// event: the meaning has to leave those open before the whole of `split()` can be
+    /// proved.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -109,9 +113,8 @@ impl Lowerer<'_> {
         self.split(call, flow, at);
     }
 
-    /// Stated and not proved yet: `array:sort()`.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
+    /// `array:sort()`: any other form than the page's is a box, and that is proved; what
+    /// the page's form gives is [`Lowerer::sort_other`]'s.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -129,7 +132,39 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn sort_array_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        self.sort_array(call, flow, at);
+        let Some(asked) = sort_asked(call) else {
+            self.boxed_call(call, flow, at);
+            return;
+        };
+        self.sort_other(call, asked, flow, at);
+    }
+
+    /// Stated and not proved yet: `array:sort()` of the form that
+    /// [`sort_asked`](super::super::sort_asked::sort_asked) reads.
+    ///
+    /// Its term of a sort of texts is built and read
+    /// ([`Lowerer::sorted_texts`]); what it is worth is not proved, nor are the writes.
+    // unproved(pending #5245): stated under `pending_holds`
+    #[verus_verify(external_body)]
+    #[verus_spec(
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            call.name@ == "array:sort"@,
+            sort_args(*call) == Some((asked.name@, asked.number, asked.order is Desc, asked.out@)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage|
+                (array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    fn sort_other(&mut self, call: &Call, asked: Sorting, flow: &mut Flow, at: ByteSpan) {
+        self.sort_array(call, asked, flow, at);
     }
 
     /// Stated and not proved yet: `array:reduceColumn()`.

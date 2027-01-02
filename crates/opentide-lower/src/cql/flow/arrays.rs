@@ -14,9 +14,14 @@ pub mod appended_stage;
 pub mod expands;
 #[cfg(verus_keep_ghost)]
 pub mod mapped;
+/// Values written into a list column whose rest stays.
+pub mod merged;
 #[cfg(verus_keep_ghost)]
 pub mod pieces;
 pub mod sort_elements;
+pub mod sort_shape;
+pub mod sort_worth;
+pub mod sort_written;
 #[cfg(verus_keep_ghost)]
 pub mod split_listed;
 pub mod split_nodes;

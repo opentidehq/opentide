@@ -62,9 +62,14 @@ pub open spec fn a_time(v: Value) -> bool {
     v is Missing || (v matches Value::Time(m) && timestamped(m))
 }
 
+/// What the run has for the parameter of a name: LogScale's answer for the name, so
+/// two parameters of one query need not have one value.
+pub open spec fn parameter_said(e: Env, name: Text) -> Value {
+    answer(e, "a parameter's value"@, seq![Value::Str(name)])
+}
+
 /// What is taken for granted of LogScale's answers about one event: it always answers,
-/// with one string; and a parameter's value is one text, or none (the profile's
-/// `parameter_value`).
+/// with one string; and a parameter's value is one text, or none.
 ///
 /// A box for which something is vouched (`holds`) is left out of the second, since it
 /// may only answer what meets that, and what meets it may be a map alone. Asking for
@@ -76,10 +81,8 @@ pub open spec fn vendors(e: Env) -> bool {
         (e.boxes)(ask) matches Reply::Gives(v) ==> (ask.inputs.len() == 0 && ask.call.holds is None
             ==> one_string(v))
     &&& forall|id: Text| one_string((#[trigger] (e.opened)(id)).value)
-    &&& {
-        let given = (e.opened)(super::meaning::open_name("parameter_value"@)).value;
-        given is Str || given is Missing
-    }
+    &&& forall|name: Text|
+        (#[trigger] parameter_said(e, name)) is Str || parameter_said(e, name) is Missing
 }
 
 /// What an engine estimates for a count is a number. functions-count gives deviations that it

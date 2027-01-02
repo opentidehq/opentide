@@ -430,7 +430,11 @@ pub open spec fn select_last_read(args: Seq<(Text, Arg)>, stray: bool) -> Option
 }
 
 /// `selectFromMax()` and `selectFromMin()`: "field" and "include" are required
-/// (functions-selectfrommax, -selectfrommin).
+/// (functions-selectfrommax, -selectfrommin). As of `max()`, it is said of a field that
+/// holds plain values ([`plain_in`]). `@timestamp` is one: a stage reads it as whole
+/// milliseconds (`flow::folds_picked::lemma_timestamp_plain`), so what the page shows,
+/// `selectFromMax(@timestamp, ..)`, is said: the most recent event. Of another field in
+/// which an event was sent with a time, an address or a longer number, nothing is said.
 pub open spec fn select_from_read(args: Seq<(Text, Arg)>, stray: bool, greatest: bool) -> Option<
     Reading,
 > {
@@ -439,7 +443,14 @@ pub open spec fn select_from_read(args: Seq<(Text, Arg)>, stray: bool, greatest:
             Some(
                 Reading {
                     gives: |q: Asked, before: Events, after: Events|
-                        aggregates::select_from(q, before, field, include, greatest, after),
+                        plain_in(before, field) ==> aggregates::select_from(
+                            q,
+                            before,
+                            field,
+                            include,
+                            greatest,
+                            after,
+                        ),
                     columns: texts(include),
                 },
             )

@@ -1,4 +1,4 @@
-//! `mode` and `ignoreCase` of `match()`: `mode` is not written, "string" or "cidr", and
+//! `mode` and `ignoreCase` of `match()`: `mode` is not written, "string", "cidr" or "glob", and
 //! `ignoreCase` is either value (functions-match).
 
 use opentide_cql::reading::Call;
@@ -29,14 +29,13 @@ pub open spec fn string_mode(args: Seq<(Text, Arg)>) -> bool {
     argument(args, "mode"@) matches Some(a) ==> spelled(a) == Some("string"@)
 }
 
-/// `mode` is written as this mode: "string" may be left out, and no step lowers "glob"
-/// through here.
+/// `mode` is written as this mode: "string" may be left out.
 #[verifier::opaque]
 pub open spec fn mode_said(args: Seq<(Text, Arg)>, mode: Mode) -> bool {
     match mode {
         Mode::Exact => string_mode(args),
         Mode::Cidr => argument(args, "mode"@) matches Some(a) && spelled(a) == Some("cidr"@),
-        Mode::Glob => false,
+        Mode::Glob => argument(args, "mode"@) matches Some(a) && spelled(a) == Some("glob"@),
     }
 }
 
@@ -65,33 +64,38 @@ pub(super) fn string_mode_written(call: &Call) -> Option<bool> {
     }
 }
 
-/// Whether `mode` is "cidr", and `ignoreCase`; `None` for "glob" and what is not read.
+/// Whether `mode` is "cidr", whether it is "glob", and `ignoreCase`; `None` for what is not
+/// read.
 #[verus_spec(r =>
     ensures
-        r matches Some((cidr, ignore)) ==> mode_said(args_of(*call), mode_of(cidr)) && switch(
+        r matches Some((cidr, glob, ignore)) ==> mode_said(args_of(*call), mode_of(cidr, glob))
+            && switch(
             args_of(*call),
             "ignoreCase"@,
             false,
         ) == Some(ignore),
 )]
-pub(super) fn mode_written(call: &Call) -> Option<(bool, bool)> {
+pub(super) fn mode_written(call: &Call) -> Option<(bool, bool, bool)> {
     proof! {
         reveal(mode_said);
         reveal(string_mode);
     }
     let ignore = switched(call, "ignoreCase", false)?;
     let Some(mode) = given(call, "mode") else {
-        return Some((false, ignore));
+        return Some((false, false, ignore));
     };
     let mode = text_written(mode)?;
     proof! {
         reveal_strlit("string");
         reveal_strlit("cidr");
+        reveal_strlit("glob");
     }
     if mode.as_str() == "string" {
-        Some((false, ignore))
+        Some((false, false, ignore))
     } else if mode.as_str() == "cidr" {
-        Some((true, ignore))
+        Some((true, false, ignore))
+    } else if mode.as_str() == "glob" {
+        Some((false, true, ignore))
     } else {
         None
     }

@@ -178,17 +178,27 @@ pub open spec fn other_space(c: char) -> bool {
 }
 
 // ---- parseCsv()
+/// A plain space.
+pub open spec fn space() -> spec_fn(char) -> bool {
+    |c: char| c == ' '
+}
+
+/// Any character but the delimiter.
+pub open spec fn other_than(delimiter: char) -> spec_fn(char) -> bool {
+    |c: char| c != delimiter
+}
+
 /// A value of a CSV text, from its start to a delimiter or the end: its text, whether it
 /// stood in quotes, and how much of the text it takes. "Quotes are optional"; with
 /// `trim`, "spaces around the separation character ... are ignored, but retained within
 /// quoted columns", and "the quotes can start after the spaces"; without it "the
 /// quotation mark after the space does not start a quoted value" (functions-parsecsv).
 /// `None` where no page says what the text gives: a quote that is not closed, or text
-/// beside a value in quotes (the profile's `csv_quote`), which takes in a quote written
+/// beside a value in quotes, which takes in a quote written
 /// twice.
 pub open spec fn csv_value(s: Text, delimiter: char, trim: bool) -> Option<((Text, bool), nat)> {
     let lead = if trim {
-        run(s, |c: char| c == ' ')
+        run(s, space())
     } else {
         0
     };
@@ -199,7 +209,7 @@ pub open spec fn csv_value(s: Text, delimiter: char, trim: bool) -> Option<((Tex
             None
         } else {
             let tail = if trim {
-                run(t.skip((close + 1) as int), |c: char| c == ' ')
+                run(t.skip((close + 1) as int), space())
             } else {
                 0
             };
@@ -211,13 +221,13 @@ pub open spec fn csv_value(s: Text, delimiter: char, trim: bool) -> Option<((Tex
             }
         }
     } else {
-        let v = run(t, |c: char| c != delimiter);
+        let v = run(t, other_than(delimiter));
         let raw = t.take(v as int);
         Some(
             (
                 (
                     if trim {
-                        opentide_semantics::function::trimmed_end(raw, |c: char| c == ' ')
+                        opentide_semantics::function::trimmed_end(raw, space())
                     } else {
                         raw
                     },
@@ -352,9 +362,8 @@ pub open spec fn kv_word(c: char, separator: char) -> bool {
 }
 
 /// Whether a character may be in a key here: a letter or digit of ASCII, `_` or `.`
-/// (`release.type`, the cases). A key with another mark is the vendor's: "No page says
-/// where a key and a value of kvParse() end for ... a bar in a key" (the profile's
-/// `kv_form`).
+/// (`release.type`, the cases). A key with another mark is the vendor's: no page says
+/// where a key and a value of kvParse() end for a bar in a key.
 pub open spec fn kv_key(c: char) -> bool {
     ('a' <= c <= 'z') || ('A' <= c <= 'Z') || ('0' <= c <= '9') || c == '_' || c == '.'
 }
@@ -364,8 +373,8 @@ pub open spec fn alnum(c: char) -> bool {
     ('a' <= c <= 'z') || ('A' <= c <= 'Z') || ('0' <= c <= '9')
 }
 
-/// Whether a character may be in a value without quotes here: not a mark that
-/// `kv_form` names ("a bracket, a semicolon or `&` in a pair, a bar"; `<` and `>` are
+/// Whether a character may be in a value without quotes here: not one of the marks
+/// that no page reads ("a bracket, a semicolon or `&` in a pair, a bar"; `<` and `>` are
 /// brackets too), nor a `,`, which ends one ("id=123, name=..." gives `id=123`,
 /// functions-kvparse).
 pub open spec fn kv_bare(c: char, separator: char) -> bool {
@@ -389,7 +398,7 @@ pub open spec fn kv_end(s: Text, at: nat) -> Option<nat> {
 /// text it takes: "key=value", "key=\"value\"", "key='value'"; "if using quotes, the
 /// quotes must be terminated" (functions-kvparse). A value without quotes ends in a
 /// letter or digit: "a mark such as `.` at the end of a value" is the vendor's, as is an
-/// empty one, which `separatorPadding` reads apart (the profile's `kv_form`).
+/// empty one, which `separatorPadding` reads apart.
 pub open spec fn kv_value(s: Text, separator: char) -> Option<(Text, nat)> {
     if s.len() > 0 && (s[0] == '"' || s[0] == '\'') {
         let quote = s[0];
@@ -419,7 +428,7 @@ pub open spec fn kv_value(s: Text, separator: char) -> Option<(Text, nat)> {
 /// (`creating new user id=123, name='john doe' email=john@doe` gives `id`, `name` and
 /// `email`, functions-kvparse). `None` where a part of the text is of a form no page
 /// reads: a space beside the separator, a quote or a backslash in a word, a key or a
-/// value with a mark the profile's `kv_form` names, a separator in a value.
+/// value with a mark that no page reads, a separator in a value.
 pub open spec fn kv_read(s: Text, separator: char) -> Option<Seq<(Text, Text)>>
     decreases s.len(),
 {
@@ -1118,8 +1127,7 @@ pub open spec fn param_args(call: Call) -> Option<Text> {
 }
 
 /// `beta:param()`: "Reads the given parameter and assigns value to a field in the event"
-/// (functions-beta-param). "A parameter's value is given when the query runs" (the
-/// profile's `parameter_value`): one text, or none, for every event; an assignment of
+/// (functions-beta-param). "A parameter's value is given when the query runs": one text, or none, for every event; an assignment of
 /// none leaves the field (functions-eval). No page says what it gives where the run has
 /// no value for the parameter.
 pub open spec fn param_means(call: Call, stage: Stage) -> bool {
@@ -1238,7 +1246,7 @@ pub open spec fn field_means(
 
 // ---- Facts from the pages
 // Small things that the pages say, proved of the definitions above.
-/// "a mark such as `.` at the end of a value" is the vendor's (the profile's `kv_form`).
+/// "a mark such as `.` at the end of a value" is the vendor's.
 proof fn fact_a_mark_at_the_end_of_a_value_is_the_vendors() {
     let s = seq!['a', '=', '1', '.'];
     reveal_with_fuel(run, 4);

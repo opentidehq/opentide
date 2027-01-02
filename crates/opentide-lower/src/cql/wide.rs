@@ -87,6 +87,16 @@ pub(super) fn set(all: &mut [Since], name: &str) {
 #[derive(Debug, Default)]
 pub(super) struct Kept(RefCell<Reads>);
 
+#[verus_verify]
+impl Kept {
+    /// Nothing, which is what was read before the first stage.
+    // unproved(library): it makes a `RefCell`, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn none() -> Self {
+        Self::default()
+    }
+}
+
 impl Kept {
     /// What was read.
     pub(super) fn into_reads(self) -> Reads {

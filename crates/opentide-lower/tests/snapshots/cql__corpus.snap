@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-80 queries: 10 with neither, 38 with a box, 63 with an open value
+80 queries: 10 with neither, 42 with a box, 59 with an open value
     15  open cql:format_missing
     12  open cql:regex_case
     10  open cql:ignore_case
@@ -14,18 +14,18 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      6  open cql:false_positives
      6  open cql:sort_case
      6  open cql:sort_text
+     5  box a free-text group (unsupported)
      5  box lower (unsupported)
-     5  open cql:free_text_capture
      4  box ioc:lookup (closed)
      4  box ipLocation (closed)
      4  box match row (unsupported)
      4  open cql:correlate_time
+     3  box a parameter's value (unsupported)
      3  box kvParse (unsupported)
      3  box round (unsupported)
      3  open cql:bucket_origin
      3  open cql:empty_aggregate
      3  open cql:empty_bucket
-     3  open cql:parameter_value
      3  open cql:round_half
      3  open cql:split_empty
      3  open cql:top_shown
@@ -33,12 +33,13 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box format (unsupported)
      2  box match (unsupported)
      2  box parseInt (unsupported)
+     2  box parseInt() (unsupported)
      2  box parseJson (unsupported)
      2  box replace (unsupported)
+     2  box split (unsupported)
      2  box timeChart (unsupported)
      2  box upper (unsupported)
      2  open cql:parameter_default
-     2  open cql:parse_int_range
      2  open cql:sum_empty
      1  box !in (unsupported)
      1  box asn (closed)
@@ -46,26 +47,24 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box communityId (unsupported)
      1  box defineTable (unsupported)
      1  box formatDuration (unsupported)
+     1  box kvParse() value (unsupported)
      1  box math:floor (unsupported)
+     1  box parseCsv() value (unsupported)
      1  box parseHexString (unsupported)
      1  box parseJson() number (unsupported)
      1  box parseJson() value (unsupported)
      1  box parseUrl (unsupported)
      1  box regex (unsupported)
-     1  box split (unsupported)
+     1  box shannonEntropy() (unsupported)
      1  box urlDecode (unsupported)
-     1  open cql:csv_quote
      1  open cql:csv_quoted
      1  open cql:csv_zero
      1  open cql:entropy_empty
-     1  open cql:entropy_unit
      1  open cql:json_at
      1  open cql:json_invalid
-     1  open cql:kv_form
      1  open cql:kv_zero
      1  open cql:once_root
      1  open cql:once_scope
      1  open cql:remainder_sign
      1  open cql:sankey_missing
-     1  open cql:split_longer
      1  open cql:top_rest_key

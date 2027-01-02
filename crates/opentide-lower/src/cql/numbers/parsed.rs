@@ -2,11 +2,16 @@
 //!
 //! What is proved: the term is worth what `meaning`'s `parse_int_of` says of the value, and
 //! the call's box where that says nothing.
+use crate::form::Argument;
+#[cfg(verus_keep_ghost)]
+use crate::told::answer;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function, some_list, some_missing, trimmed_start};
 #[cfg(verus_keep_ghost)]
@@ -55,7 +60,7 @@ use super::super::Lowerer;
 #[cfg(verus_keep_ghost)]
 use super::super::compared::{lemma_text_compare, meant, text_is};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::numbers::{all_digits, digit_in, parse_int_of, unprefixed};
+use super::super::meaning::numbers::{all_digits, digit_in, parse_int_of, said_int, unprefixed};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, open_name};
 #[cfg(verus_keep_ghost)]
@@ -325,7 +330,7 @@ pub(in crate::cql) open spec fn of_ten(e: Env, v: Value, other: Value) -> Value 
     match as_text(v) {
         None => Value::Missing,
         Some(t) => if starts(t, "-"@) {
-            (e.opened)(open_name("parse_int_sign"@)).value
+            said_int(e, t, 10, false)
         } else if starts(t, "0x"@) || starts(t, "0X"@) || starts(t, "16#"@) {
             other
         } else if !all_digits(t, 10) {
@@ -623,13 +628,70 @@ impl Lowerer<'_> {
         r
     }
 
+    /// What `parseInt()` has where no page says, asked for the text, the base and the
+    /// order of the bytes.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, t: Text| #![trigger worth(w, *text, s, Value::Str(t))]
+                worth(w, *text, s, Value::Str(t)) && vendors(w.env) && admits(w.module, w.env) ==> worth(
+                    w,
+                    r,
+                    s,
+                    said_int(w.env, t, radix as int, little),
+                ) && one_string(said_int(w.env, t, radix as int, little)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(in crate::cql) fn asked_int(
+        &self,
+        text: &Term,
+        radix: u8,
+        little: bool,
+        at: ByteSpan,
+    ) -> Term {
+        let copy = text.again();
+        let base = Term::constant(Constant::Int(i64::from(radix)));
+        proof_decl! { let ghost bare_base = base; }
+        let base = term(&self.s, base, at);
+        let order = Term::constant(Constant::Bool(little));
+        proof_decl! { let ghost bare_order = order; }
+        let order = term(&self.s, order, at);
+        proof_decl! { let ghost (text_term, base_term, order_term) = (copy, base, order); }
+        let args = vec![
+            Argument::Named("text".to_owned(), copy),
+            Argument::Named("radix".to_owned(), base),
+            Argument::Named("little".to_owned(), order),
+        ];
+        proof_decl! { let ghost given = args@; }
+        let r = self.asked_box("parseInt()", args, at);
+        proof! {
+            assert forall|w: World, s: Scope, t: Text| #![trigger worth(w, *text, s, Value::Str(t))]
+                worth(w, *text, s, Value::Str(t)) && vendors(w.env) && admits(w.module, w.env) implies worth(
+                w,
+                r,
+                s,
+                said_int(w.env, t, radix as int, little),
+            ) && one_string(said_int(w.env, t, radix as int, little)) by {
+                let values = seq![Value::Str(t), Value::Int(radix as int), Value::Bool(little)];
+                assert(worth(w, text_term, s, values[0]));
+                lemma_constant_worth(w, Constant::Int(radix as i64), bare_base, s);
+                lemma_constant_worth(w, Constant::Bool(little), bare_order, s);
+                assert(worth(w, base_term, s, values[1]));
+                assert(worth(w, order_term, s, values[2]));
+                assert forall|i: int| #![trigger given[i]] 0 <= i < given.len() implies (given[i] matches Argument::Named(_, x) && worth(w, x, s, values[i])) by {}
+                assert(worth(w, r, s, one(answer(w.env, "parseInt()"@, values))));
+            }
+        }
+        r
+    }
+
     /// `parseInt()` of base 10 of a term; `boxed` where it is the vendor's.
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         ensures
             forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, *read, s, v), worth(w, boxed, s, v0)]
-                worth(w, *read, s, v) && one_string(v) && worth(w, boxed, s, v0) && vendors(w.env) ==> worth(w, r, s, of_ten(w.env, v, v0)),
+                worth(w, *read, s, v) && one_string(v) && worth(w, boxed, s, v0) && vendors(w.env) && admits(w.module, w.env)
+                    ==> worth(w, r, s, of_ten(w.env, v, v0)),
     )]
     pub(in crate::cql) fn parsed_ten(&self, read: &Term, boxed: Term, at: ByteSpan) -> Term {
         let copy = read.again();
@@ -643,10 +705,7 @@ impl Lowerer<'_> {
         let nothing = Term::constant(Constant::Missing);
         proof_decl! { let ghost bare_nothing = nothing; }
         let nothing = term(&self.s, nothing, at);
-        let why = self.unknown("parse_int_sign");
-        let unsaid = Term::any(&why);
-        proof_decl! { let ghost bare_unsaid = unsaid; }
-        let unsaid = term(&self.s, unsaid, at);
+        let unsaid = self.asked_int(&text, 10, false, at);
         proof_decl! { let ghost (a, b, c, n, z, u, other) = (sign, prefix, digits, number, nothing, unsaid, boxed); }
         let counted = chosen_if(digits, number, nothing);
         proof_decl! { let ghost inner = counted; }
@@ -657,18 +716,16 @@ impl Lowerer<'_> {
             reveal_strlit("-");
             assert forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, *read, s, v), worth(w, other, s, v0)]
-                worth(w, *read, s, v) && one_string(v) && worth(w, other, s, v0) && vendors(w.env) implies worth(w, r, s, of_ten(w.env, v, v0)) by {
+                worth(w, *read, s, v) && one_string(v) && worth(w, other, s, v0) && vendors(w.env) && admits(w.module, w.env)
+                    implies worth(w, r, s, of_ten(w.env, v, v0)) by {
                 let t = number::cast(v, Kind::Str, None, Fraction::Cut);
                 assert(worth(w, same, s, v));
                 assert(worth(w, spelled, s, t));
                 assert(t is Str || t is Missing);
                 assert(one_string(t));
-                let x = (w.env.opened)(open_name("parse_int_sign"@)).value;
-                assert(worth(w, u, s, x)) by {
-                    assert forall|m: means::Term| #[trigger] says_term(u.formal(), m) implies gives(w, m, s, x) by {
-                        assert(says_term(bare_unsaid.formal(), m));
-                        lemma_any_value(w, m->Open_0, s);
-                    }
+                let x = match t { Value::Str(of) => said_int(w.env, of, 10, false), _ => Value::Missing };
+                if let Value::Str(of) = t {
+                    assert(worth(w, u, s, x));
                 }
                 assert(worth(w, z, s, Value::Missing)) by {
                     lemma_constant_worth(w, Constant::Missing, bare_nothing, s);

@@ -157,6 +157,7 @@ proof fn lemma_is_covered(q: Asked, e: Expr, c: Call)
 }
 
 /// The call is covered.
+#[verifier::spinoff_prover]
 proof fn lemma_bin_covered(q: Asked, e: Expr, f: Expr, step: Expr, k: int)
     requires
         q.group is None,

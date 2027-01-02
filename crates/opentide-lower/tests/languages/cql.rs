@@ -486,37 +486,37 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
 /// event with such a field.
 #[test]
 fn a_split_that_shows_all_columns_asks_for_the_fields_of_an_object() {
-    boxes(
-        "split",
-        &[
-            ("split(a)", true),
-            ("split(a) | k=1", true),
-            ("split(a) | sort(k) | head(5)", true),
-            ("split(a) | split(b)", true),
-            ("split(a) | select([\"a[1]\", _index])", true),
-            (
-                "split(a) | array:contains(\"a[]\", value=q) | count()",
-                true,
-            ),
-            ("split(a) | split(a) | count()", true),
-            ("parseJson(f) | split(a) | select([\"a[1]\", _index])", true),
-            ("split(a) | select([\"b[1]\", ab, _index])", false),
-            (
-                "split(a) | match(\"t.csv\", field=k, include=[\"a[1]\"], strict=false) | select([\"a[1]\"])",
-                true,
-            ),
-            (
-                "split(a) | join({x=1}, field=k, include=[\"a[1]\"], mode=left) | select([\"a[1]\"])",
-                true,
-            ),
-            ("split(\"a[]\") | count()", true),
-            ("split(a) | count()", false),
-            ("split(a) | select([k, _index])", false),
-            ("split(a) | split(b) | groupBy(k)", false),
-            ("parseJson(f) | split(a) | groupBy(k)", false),
-            ("parseJson(f) | select([k, a[0], a[1]]) | split(k)", true),
-        ],
-    );
+    // Each `split()` asks of an event with more elements than are read, and one whose
+    // columns are all shown asks a second time, of the fields of an object.
+    each_asks_twice(&[
+        ("split(a)", true),
+        ("split(a) | k=1", true),
+        ("split(a) | sort(k) | head(5)", true),
+        ("split(a) | split(b)", true),
+        ("split(a) | select([\"a[1]\", _index])", true),
+        (
+            "split(a) | array:contains(\"a[]\", value=q) | count()",
+            true,
+        ),
+        ("split(a) | split(a) | count()", true),
+        ("parseJson(f) | split(a) | select([\"a[1]\", _index])", true),
+        ("split(a) | select([\"b[1]\", ab, _index])", false),
+        (
+            "split(a) | match(\"t.csv\", field=k, include=[\"a[1]\"], strict=false) | select([\"a[1]\"])",
+            true,
+        ),
+        (
+            "split(a) | join({x=1}, field=k, include=[\"a[1]\"], mode=left) | select([\"a[1]\"])",
+            true,
+        ),
+        ("split(a) | count()", false),
+        ("split(a) | select([k, _index])", false),
+        ("split(a) | split(b) | groupBy(k)", false),
+        ("parseJson(f) | split(a) | groupBy(k)", false),
+        ("parseJson(f) | select([k, a[0], a[1]]) | split(k)", true),
+    ]);
+    // Brackets make the whole call LogScale's.
+    boxes("split", &[("split(\"a[]\") | count()", true)]);
 }
 
 /// functions-join ("Minimum 1", "Maximum 200000"), functions-match ("Maximum 500"),
@@ -545,6 +545,28 @@ fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
                 false,
             ),
             ("match(file=\"a.csv\", field=u, include=r, nrows=501)", true),
+        ],
+    );
+    // `nrows` is required of `matchAsArray()`, from 1 to 10, and it has no `mode`; the
+    // values of `mode` are written in small letters (functions-match, functions-matchasarray).
+    boxes(
+        "match",
+        &[("match(file=\"a.csv\", field=u, include=r, mode=CIDR)", true)],
+    );
+    boxes(
+        "!match",
+        &[("!match(file=\"a.csv\", field=u, mode=Glob)", true)],
+    );
+    boxes(
+        "!matchAsArray",
+        &[
+            ("!matchAsArray(file=\"a.csv\", field=u)", true),
+            ("!matchAsArray(file=\"a.csv\", field=u, nrows=11)", true),
+            (
+                "!matchAsArray(file=\"a.csv\", field=u, nrows=1, mode=string)",
+                true,
+            ),
+            ("!matchAsArray(file=\"a.csv\", field=u, nrows=10)", false),
         ],
     );
     boxes(
@@ -751,6 +773,16 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     }
 }
 
+/// Whether each query's `split()` asks LogScale of the fields of an object, beside the ask
+/// that each has of a longer array, as the second of its pair says.
+fn each_asks_twice(queries: &[(&str, bool)]) {
+    for (query, expected) in queries {
+        let asks = module(query).matches("\"box\":\"split\"").count();
+        let splits = query.matches("split(").count();
+        assert_eq!(asks > splits, *expected, "{query}: {asks} boxes");
+    }
+}
+
 /// The functions of an array that give one value are read where their pages say: an element
 /// of `array:exists()` without `var` goes by the array's name, a parameter is an open value,
 /// and a name with square brackets is no base name for `concatArray()`.
@@ -868,7 +900,7 @@ fn a_regular_expression_that_is_a_box_still_sets_its_groups() {
 }
 
 /// The groups of an expression that looks in every field come "from the original
-/// `@rawstring`": where the query wrote over that field, their value is open.
+/// `@rawstring`": where the query wrote over that field, their value is asked.
 #[test]
 fn the_groups_of_free_text_come_from_the_original_event() {
     for (query, open) in [
@@ -877,7 +909,7 @@ fn the_groups_of_free_text_come_from_the_original_event() {
     ] {
         let made = module(query);
         assert_eq!(made.contains(r#""call":"capture""#), !open, "{made}");
-        assert!(made.contains("cql:free_text_capture"), "{made}");
+        assert!(made.contains(r#""box":"a free-text group""#), "{made}");
     }
 }
 
@@ -1501,7 +1533,7 @@ fn a_number_is_one_with_a_bare_point_too() {
 fn a_default_that_is_a_number_bounds_an_order() {
     let made = module("x > ?{p=5}");
     assert!(made.contains("cql:parameter_default"), "{made}");
-    assert!(made.contains("cql:parameter_value"), "{made}");
+    assert!(made.contains(r#""box":"a parameter's value""#), "{made}");
     // A default that is no number leaves the number open.
     let open = module("x > ?{p=a}");
     assert!(!open.contains("cql:parameter_default"), "{open}");

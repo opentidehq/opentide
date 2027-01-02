@@ -22,7 +22,7 @@ use opentide_cql::reading::{Arg, Asks, Call, Called, Filter, Given, Kind, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::value::{Record, Text, Value, leaves, listed, one, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -150,12 +150,105 @@ pub open spec fn split_means(query: Text, before: Layout, call: Call, stage: Sta
             if before.lists.contains(list_column(array)) {
                 split_lists(array)
             } else {
-                |g: Ground, before: Events, after: Events|
-                    rows::split(rows_asked(g), before, array, after)
+                split_fields_of(query, before, array)
             },
         ),
         |name: Text| query_name(query, name),
     )
+}
+
+/// Whether an array that is a field for each element has, in an event, more elements
+/// than a module reads.
+pub open spec fn split_longer(x: Event, array: Text) -> bool {
+    forall|i: nat| i <= ELEMENTS ==> #[trigger] rows::has_element(x, array, i)
+}
+
+/// The values of the fields that a row has of an array.
+pub open spec fn array_fields(row: Record, array: Text) -> Value {
+    Value::List(
+        leaves(
+            Value::Map(
+                opentide_semantics::meaning::visible(row).filter(
+                    |c: (Text, Value)|
+                        c.0.len() > array.len() && c.0.take(array.len() as int) == array
+                            && c.0[array.len() as int] == '[',
+                ),
+            ),
+        ),
+    )
+}
+
+/// What LogScale is given to split such an array: the values of the array's fields, and
+/// what a `parseJson()` kept of the array of its JSON text, which may be longer than the
+/// fields that it wrote.
+pub open spec fn split_given(row: Record, array: Text) -> Seq<Value> {
+    seq![array_fields(row, array), value_at(row, "$objects["@ + array + "]"@)]
+}
+
+/// What `split()` gives of such an event: no page has a limit, so the values are
+/// LogScale's answer for [`split_given`]. There is one piece for each value of the answer,
+/// in its order. Each piece is the event's ([`rows::piece`]) with the value in the array's
+/// name. An answer of nothing gives no piece, and one of an empty list gives none or the
+/// one of an event that stays.
+pub open spec fn asked_run(q: meaning::Asked, array: Text, x: Event, run: Events) -> bool {
+    let answer = one(crate::told::answer(q.env, "split"@, split_given(q.row, array)));
+    let values = listed(answer);
+    &&& if answer is Missing {
+        run.len() == 0
+    } else if values.len() == 0 {
+        run.len() <= 1
+    } else {
+        run.len() == values.len()
+    }
+    &&& forall|k: int|
+        0 <= k < run.len() ==> #[trigger] run[k] == asked_piece(
+            x,
+            array,
+            k as nat,
+            if k < values.len() {
+                one(values[k])
+            } else {
+                Value::Missing
+            },
+        )
+}
+
+/// A piece with a value that LogScale says.
+pub open spec fn asked_piece(x: Event, array: Text, k: nat, value: Value) -> Event {
+    |name: Text|
+        if name == array && there(value) {
+            value
+        } else {
+            rows::piece(x, array, k)(name)
+        }
+}
+
+/// `split()` of an array that is a field for each element: [`rows::split`] where no event
+/// has more elements than are read. An event that has is LogScale's ([`asked_run`]), and
+/// every other splits as the page says.
+pub open spec fn split_fields_of(query: Text, cols: Layout, array: Text) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        if exists|i: int| 0 <= i < before.len() && split_longer(#[trigger] before[i], array) {
+            exists|runs: Seq<Events>|
+                {
+                    &&& #[trigger] runs.len() == before.len()
+                    &&& forall|i: int|
+                        0 <= i < before.len() ==> if split_longer(before[i], array) {
+                            exists|q: meaning::Asked| #[trigger]
+                                row_asked(g, query, cols, before[i], q) && asked_run(
+                                    q,
+                                    array,
+                                    before[i],
+                                    runs[i],
+                                )
+                        } else {
+                            rows::split(rows_asked(g), seq![before[i]], array, #[trigger] runs[i])
+                        }
+                    &&& after == runs.flatten()
+                }
+        } else {
+            rows::split(rows_asked(g), before, array, after)
+        }
 }
 
 /// Whether the values of an array end at a place: `a[0]`, `a[1]` ... are there up to it.
@@ -377,7 +470,8 @@ pub open spec fn but_for_the_name(x: Event, y: Event, array: Text) -> bool {
 /// named as the output array holds behind it ([`but_for_the_name`]). An array held as
 /// fields with more elements than are read is LogScale's ([`filtered_as_a_whole`]). The
 /// page is also silent on how many elements an array may have, and only an array that is
-/// one column can have more than a number names ([`unnumbered`]): of that one nothing is
+/// one column can have more than a number names ([`unnumbered`]): of that one, and of such
+/// an output whose rest stays, nothing is
 /// said.
 pub open spec fn filter_does(
     query: Text,
@@ -392,8 +486,12 @@ pub open spec fn filter_does(
     |g: Ground, x: Event, y: Event|
         {
             ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| rows::stays(rows_asked(g), array, to) && cols.lists.contains(list_column(to))
+                && unnumbered(x, to)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
+                rows::stays(rows_asked(g), array, to) && (longer_than_read(cols, x, to, to)
+                    || behind_gap(cols, x, to))) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -542,8 +640,12 @@ pub open spec fn eval_does(
     |g: Ground, x: Event, y: Event|
         {
             ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| rows::stays(rows_asked(g), array, to) && cols.lists.contains(list_column(to))
+                && unnumbered(x, to)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
+                rows::stays(rows_asked(g), array, to) && (longer_than_read(cols, x, to, to)
+                    || behind_gap(cols, x, to))) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -600,6 +702,23 @@ pub open spec fn longer_than_read(cols: Layout, x: Event, array: Text, to: Text)
     &&& !cols.lists.contains(list_column(array))
     &&& !cols.lists.contains(list_column(to))
     &&& forall|i: nat| i <= ELEMENTS ==> there(x(#[trigger] nth(array, i)))
+}
+
+/// Whether an array that is held as fields has, in an event, a field of its own that is
+/// not one of the values from its start: one behind a missing element, past those read or
+/// inside an element. A list holds none of them, so where the old elements of an array
+/// written to stay, what the function makes of it is LogScale's too.
+pub open spec fn behind_gap(cols: Layout, x: Event, array: Text) -> bool {
+    &&& !cols.lists.contains(list_column(array))
+    &&& exists|name: Text|
+        {
+            &&& there(#[trigger] x(name))
+            &&& name.len() > array.len() && name.take(array.len() as int) == array
+                && name[array.len() as int] == '['
+            &&& !exists|k: nat|
+                name == #[trigger] nth(array, k) && forall|j: nat|
+                    j <= k ==> there(x(#[trigger] nth(array, j)))
+        }
 }
 
 /// What is said of such an event: element `k` of the array written, for each place that
@@ -726,7 +845,11 @@ pub open spec fn sort_does(
     at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        if longer_than_read(cols, x, array, to) {
+     // Into another array that is fields, from one column, the old elements are lost.
+
+        if longer_than_read(cols, x, array, to) || to != array && cols.lists.contains(
+            list_column(array),
+        ) && (longer_than_read(cols, x, to, to) || behind_gap(cols, x, to)) {
             exists|q: meaning::Asked| #[trigger]
                 row_asked(g, query, cols, x, q) && as_a_whole(
                     x,

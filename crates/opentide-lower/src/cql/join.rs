@@ -5,11 +5,13 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
+    Agg, Aggregate, Constant, Frame, From, Keys, Limit, Order, Plan, Predicate, Term,
 };
-use crate::words::{Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
+use crate::words::{Dir, JoinKind, MissingKey, Place};
 
-use super::filter::text_test;
+#[cfg(verus_keep_ghost)]
+use super::flow::tables::Told;
+use super::named_tables::Named;
 use super::names::Names;
 use super::stats::Folds;
 use super::{Columns, Event, Flow, Lowerer, wide};
@@ -35,6 +37,13 @@ pub(super) struct Table {
     /// `None` for a table of a call that is not lowered.
     pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
+    /// Which text its `defineTable()` is in, as `Lowerer::base` tells them apart.
+    pub base: usize,
+    /// Where the call stands in that text.
+    pub call: ByteSpan,
+    /// What its plan gives, where it has one.
+    #[cfg(verus_keep_ghost_body)]
+    pub told: Ghost<Told>,
 }
 
 /// Whether one of these is the name of a column that a module would keep under another
@@ -233,35 +242,35 @@ impl Lowerer<'_> {
 }
 
 impl Lowerer<'_> {
-    /// The rows of a table: one the query defines, or a lookup file.
+    /// The rows of a table: one the query defines, or a lookup file. `None` where no page
+    /// says which table the name is.
     pub(super) fn table_rows(
         &mut self,
         file: &str,
         columns: Vec<String>,
         at: ByteSpan,
     ) -> Option<Plan> {
-        let name = format!("table::{file}");
-        match self.tables.get_mut(file) {
-            Some(table) => {
-                let held = table.columns.as_ref()?;
+        match self.table_named(file) {
+            Named::Table => {
+                let held = self.tables.get(file)?.columns.as_ref()?;
                 if !columns.iter().all(|c| held.contains(c)) {
                     return None;
                 }
-                if let Some(plan) = table.plan.take() {
-                    self.s.plan(&name, plan, true);
-                }
-                Some(self.at(Plan::named(&name), at))
+                let rows = self.named_table(file)?;
+                Some(self.at(rows, at))
             }
-            None => Some(self.at(Plan::reference(file, columns), at)),
+            Named::File => Some(self.at(Plan::reference(file, columns), at)),
+            Named::Unclear => None,
         }
     }
 
     /// The columns of a table that a stage takes all of: those of the query's
     /// own table, or those of a file that the query reads.
     pub(super) fn all_columns(&self, file: &str, stage: ByteSpan) -> Option<(Vec<String>, bool)> {
-        match self.tables.get(file) {
-            Some(table) => Some((table.columns.clone()?, true)),
-            None => Some((self.file_columns(self.stage_key(stage))?, false)),
+        match self.table_named(file) {
+            Named::Table => Some((self.tables.get(file)?.columns.clone()?, true)),
+            Named::File => Some((self.file_columns(self.stage_key(stage))?, false)),
+            Named::Unclear => None,
         }
     }
 
@@ -351,22 +360,7 @@ impl Lowerer<'_> {
                 self.exact_key(param, column, at)
             };
         }
-        let given = self.at(Term::param(param), at);
-        let held = self.at(Term::field(column, None), at);
-        // A glob of a plan reads `\*` as a star, and `\\` as one backslash. To
-        // LogScale a `*` cannot be escaped (syntax-operators) and a backslash of a
-        // cell is itself, so each one is doubled.
-        let one = self.at(Term::text("\\"), at);
-        let two = self.at(Term::text("\\\\"), at);
-        let doubled = Term::call("replace", vec![held, one, two]).with("case", "exact");
-        let pattern = self.at(doubled, at);
-        let test = text_test(
-            given,
-            Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
-            vec![pattern],
-            Truth::False,
-        );
-        self.at(test, at)
+        self.glob_key(param, column, ignore, at)
     }
 
     /// Which matching rows come first: the most specific subnet, the first
@@ -409,7 +403,8 @@ impl Lowerer<'_> {
     fn match_rows(&self, call: &Call) -> Option<(String, Limit<u32>, u32)> {
         let mode = match call.get("mode") {
             None => "string".to_owned(),
-            Some(mode) => mode.literal()?.to_ascii_lowercase(),
+            // The page has three values, in small letters: any other is the box's.
+            Some(mode) => mode.literal()?,
         };
         let (rows, most) = match call.get("nrows") {
             None => (Limit::by(From::Default, 1), 1),

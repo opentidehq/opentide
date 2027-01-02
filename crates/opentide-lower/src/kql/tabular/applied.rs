@@ -557,6 +557,7 @@ impl Kql<'_> {
             reason = "the table is moved in, and moved back where it is none"
         )
     )]
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         with
             Ghost(whole): Ghost<Stage>,

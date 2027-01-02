@@ -47,7 +47,8 @@ pub open spec fn part_says(number: Text, start: int, width: int, trim: bool) -> 
             } else {
                 opentide_semantics::words::TextUnit::Char
             };
-            if there(v) && opentide_semantics::function::length(text_of(v), unit) > start {
+            let size = opentide_semantics::function::length(text_of(v), unit) as int;
+            if there(v) && opentide_semantics::text::fits(size) && size > start {
                 Value::Str(cut(text_of(v), unit, start, width, trim))
             } else {
                 Value::Missing
@@ -288,7 +289,9 @@ proof fn lemma_widths_row(
                     != n by {
                     assert(columns[m] != columns[i]);
                 }
-                if there(v) {
+                if there(v) && opentide_semantics::text::fits(
+                    opentide_semantics::function::length(text, unit) as int,
+                ) {
                     assert(!(opentide_semantics::function::length(text, unit) > start_of(
                         widths,
                         i,

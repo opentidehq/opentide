@@ -31,6 +31,8 @@ use super::super::flow::ways::columns;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, Does, Each, alike, behind, changes, event_of, fit};
 #[cfg(verus_keep_ghost)]
+use super::super::lemma_still_sure;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::captures::named_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Asked, Layout};
@@ -146,8 +148,12 @@ impl Lowerer<'_> {
         };
         flow.plan = match name {
             Some(name) => {
+                proof_decl! { let ghost first = *self; }
                 let made = self.s.plan(&name, plan, false);
                 proof! {
+                    self.kept@ = first.sure();
+                    assert(self.raw_plans().plans =~= first.raw_plans().plans.push((name@, was.plan.formal())));
+                    lemma_still_sure(first, *self);
                     let after = self.plans();
                     assert(after.plans =~= before.plans.push((name@, was.plan.formal())));
                     lemma_named_flow(
@@ -163,8 +169,11 @@ impl Lowerer<'_> {
                 made
             }
             None => {
+                proof_decl! { let ghost first = *self; }
                 let made = self.s.eased(plan);
                 proof! {
+                    self.kept@ = first.sure();
+                    lemma_still_sure(first, *self);
                     let after = self.plans();
                     if self.s.named() == named {
                         assert(after == before);

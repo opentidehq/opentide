@@ -5,11 +5,12 @@
 //! `pending_holds`, which its proof is to take over.
 mod append_fields;
 mod array_eval;
-mod array_filter;
+pub(in crate::cql) mod array_filter;
 mod branches;
 mod collects;
 #[cfg(verus_keep_ghost)]
 mod collects_all;
+mod collects_many;
 mod created;
 mod distinct;
 mod either;
@@ -22,7 +23,7 @@ mod included;
 mod joined_all;
 mod joined_args;
 mod joined_nodes;
-mod json_read;
+pub(in crate::cql) mod json_read;
 pub(in crate::cql) mod json_step;
 mod kv_step;
 mod latest;
@@ -31,11 +32,14 @@ mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod picked;
 mod read_files;
 mod self_filtered;
 #[cfg(verus_keep_ghost)]
 mod self_filtered_lemmas;
 mod self_joined;
+pub(in crate::cql) mod sort_asked;
+pub(in crate::cql) mod sort_built;
 mod split_listed;
 mod sums;
 mod tables;
@@ -55,7 +59,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Boxed, Predicate, Why};
+use crate::form::{Predicate, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_term;
 use crate::placed;
@@ -66,8 +70,6 @@ use crate::words::BoxRows;
 #[cfg(verus_keep_ghost)]
 use super::super::asks::{is_list, true_there};
 use super::super::filter::Cond;
-#[cfg(verus_keep_ghost)]
-use super::super::flow::boxes::never_stop;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
@@ -971,7 +973,7 @@ impl Lowerer<'_> {
             } else {
                 Why::Unresolved
             };
-            let of = self.boxed_as(call, why, &flow.cols);
+            let of = self.signature_box(call, why, &flow.cols);
             proof_decl! { let ghost s = all_box(of.name@); }
             self.boxed_step(flow, at, of, BoxRows::Any);
             proof! {
@@ -1044,6 +1046,7 @@ impl Lowerer<'_> {
                     && !self.join_call(call, flow, at, None)
                     && !self.self_filtered_call(call, flow, at, None)
                     && !self.matched_step(call, flow, at)
+                    && !self.copied_step(call, flow, at)
                     && !self.included_step(call, flow, at)
                 {
                     self.join_entry(call, flow, at);
@@ -1584,20 +1587,6 @@ impl Lowerer<'_> {
             assert(assign_says(0, query, before, *assignment, depth, s, flow.cols.layout()));
             lemma_assign_means(0, query, before, *assignment, depth, s, flow.cols.layout());
         }
-    }
-
-    /// The box of a call, for the reason there is. Another proof is to say that none of
-    /// its arguments stops.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).plans() == old(self).plans(),
-            final(self).query == old(self).query,
-            final(self).depth == old(self).depth,
-            never_stop(old(self).plans(), r.args@),
-    )]
-    fn boxed_as(&mut self, call: &Call, why: Why, cols: &Columns) -> Boxed {
-        self.signature_box(call, why, cols)
     }
 
     /// Whether a function gives a value or is a filter. Nothing is claimed of it.

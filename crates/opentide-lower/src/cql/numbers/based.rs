@@ -9,6 +9,8 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{all_texts, trimmed_start};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
@@ -78,7 +80,7 @@ use super::super::given::lemma_argument;
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{
-    all_digits, digit_in, horner, parse_int_of, swapped, unprefixed,
+    all_digits, digit_in, horner, parse_int_of, said_int, swapped, unprefixed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{parse_int_given, written_or};
@@ -395,11 +397,11 @@ proof fn lemma_list_sum(of: Seq<int>)
 
 // ---- What the meaning says
 /// The number that digits write, as far as 64 bits hold it.
-pub(in crate::cql) open spec fn counted(e: Env, n: int) -> Value {
+pub(in crate::cql) open spec fn counted(n: int, unsaid: Value) -> Value {
     if n < 0x8000_0000_0000_0000 {
         Value::Int(n)
     } else {
-        (e.opened)(open_name("parse_int_range"@)).value
+        unsaid
     }
 }
 
@@ -414,28 +416,28 @@ pub(in crate::cql) open spec fn of_base(
     match as_text(v) {
         None => Value::Missing,
         Some(t) => if starts(t, "-"@) {
-            (e.opened)(open_name("parse_int_range"@)).value
+            said_int(e, t, radix, little)
         } else if (radix == 16 && starts(t, "0X"@)) || (radix != 16 && (starts(t, "0x"@) || starts(
             t,
             "0X"@,
         ) || starts(t, "16#"@))) {
             other
         } else {
-            of_bare(e, unprefixed(t), radix, little)
+            of_bare(unprefixed(t), radix, little, said_int(e, t, radix, little))
         },
     }
 }
 
 /// The same of the digits without a prefix.
-pub(in crate::cql) open spec fn of_bare(e: Env, d: Text, radix: int, little: bool) -> Value {
+pub(in crate::cql) open spec fn of_bare(d: Text, radix: int, little: bool, unsaid: Value) -> Value {
     if !all_digits(d, radix) {
         Value::Missing
     } else if !little {
-        counted(e, horner(d, radix))
+        counted(horner(d, radix), unsaid)
     } else if d.len() % 2 == 1 {
-        (e.opened)(open_name("parse_int_range"@)).value
+        unsaid
     } else {
-        counted(e, horner(swapped(d), radix))
+        counted(horner(swapped(d), radix), unsaid)
     }
 }
 
@@ -1710,29 +1712,6 @@ proof fn lemma_noughts(t: Text)
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// An open value: the number is past what the page says.
-    #[verus_spec(r =>
-        ensures
-            forall|w: World, s: Scope| #[trigger] worth(w, r, s, (w.env.opened)(open_name("parse_int_range"@)).value),
-    )]
-    fn past_range(&self, at: ByteSpan) -> Term {
-        let why = self.unknown("parse_int_range");
-        let unsaid = Term::any(&why);
-        proof_decl! { let ghost bare = unsaid; }
-        let r = term(&self.s, unsaid, at);
-        proof! {
-            reveal_strlit("parse_int_range");
-            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, (w.env.opened)(open_name("parse_int_range"@)).value) by {
-                let x = (w.env.opened)(open_name("parse_int_range"@)).value;
-                assert forall|m: means::Term| #[trigger] says_term(r.formal(), m) implies gives(w, m, s, x) by {
-                    assert(says_term(bare.formal(), m));
-                    lemma_any_value(w, m->Open_0, s);
-                }
-            }
-        }
-        r
-    }
-
     /// A call of a function with no option.
     #[verus_spec(r =>
         requires
@@ -2154,9 +2133,9 @@ impl Lowerer<'_> {
             placed_well(places@),
             topped(places@, radix as int, top as int),
         ensures
-            forall|w: World, s: Scope, d: Text| #![trigger worth(w, *digits, s, Value::Str(d))]
-                worth(w, *digits, s, Value::Str(d)) && lowered_digits(d, radix as int)
-                    ==> worth(w, r, s, counted(w.env, summed(products(d, radix as int, places@)))),
+            forall|w: World, s: Scope, d: Text, x: Value| #![trigger worth(w, *digits, s, Value::Str(d)), worth(w, *unsaid, s, x)]
+                worth(w, *digits, s, Value::Str(d)) && worth(w, *unsaid, s, x) && lowered_digits(d, radix as int)
+                    ==> worth(w, r, s, counted(summed(products(d, radix as int, places@)), x)),
     )]
     fn at_places(
         &self,
@@ -2164,6 +2143,7 @@ impl Lowerer<'_> {
         radix: u8,
         places: &[(i64, i64)],
         top: usize,
+        unsaid: &Term,
         at: ByteSpan,
     ) -> Term {
         let (place, weight) = places[top];
@@ -2183,16 +2163,16 @@ impl Lowerer<'_> {
         proof_decl! { let ghost copy_total = again; }
         let there_sum = present(&self.s, again, at);
         proof_decl! { let ghost (p, q) = (there_top, there_sum); }
-        let past = self.past_range(at);
-        let past_again = self.past_range(at);
+        let past = unsaid.again();
+        let past_again = unsaid.again();
         proof_decl! { let ghost (open_, open_again) = (past, past_again); }
         let inner = chosen_if(there_sum, sum, past);
         proof_decl! { let ghost kept = inner; }
         let r = chosen_if(there_top, inner, past_again);
         proof! {
-            assert forall|w: World, s: Scope, d: Text| #![trigger worth(w, *digits, s, Value::Str(d))]
-                worth(w, *digits, s, Value::Str(d)) && lowered_digits(d, radix as int)
-                    implies worth(w, r, s, counted(w.env, summed(products(d, radix as int, places@)))) by {
+            assert forall|w: World, s: Scope, d: Text, x: Value| #![trigger worth(w, *digits, s, Value::Str(d)), worth(w, *unsaid, s, x)]
+                worth(w, *digits, s, Value::Str(d)) && worth(w, *unsaid, s, x) && lowered_digits(d, radix as int)
+                    implies worth(w, r, s, counted(summed(products(d, radix as int, places@)), x)) by {
                 let v = Value::Str(d);
                 let all = products(d, radix as int, places@);
                 let n = summed(all);
@@ -2210,9 +2190,8 @@ impl Lowerer<'_> {
                         value_at(d, place as int, radix as int) >= 0,
                         weight >= 0,
                 ;
-                let unsaid = (w.env.opened)(open_name("parse_int_range"@)).value;
-                assert(worth(w, open_, s, unsaid));
-                assert(worth(w, open_again, s, unsaid));
+                assert(worth(w, open_, s, x));
+                assert(worth(w, open_again, s, x));
                 if fits(big) {
                     lemma_products_fit(d, radix as int, places@, top as int);
                     let m = int_value(n);
@@ -2220,7 +2199,7 @@ impl Lowerer<'_> {
                     assert(worth(w, copy_total, s, m));
                     assert(true_when(w, p, s, true));
                     assert(true_when(w, q, s, there(m)));
-                    assert(worth(w, kept, s, if there(m) { m } else { unsaid }));
+                    assert(worth(w, kept, s, if there(m) { m } else { x }));
                 } else {
                     assert(n > 0x7fff_ffff_ffff_ffff);
                     assert(true_when(w, p, s, false));
@@ -2433,11 +2412,11 @@ impl Lowerer<'_> {
         requires
             2 <= radix <= 36,
         ensures
-            forall|w: World, s: Scope, t: Text| #![trigger worth(w, *digits, s, Value::Str(t))]
-                worth(w, *digits, s, Value::Str(t)) && lowered_digits(t, radix as int)
-                    ==> worth(w, r, s, counted(w.env, horner(t, radix as int))),
+            forall|w: World, s: Scope, t: Text, x: Value| #![trigger worth(w, *digits, s, Value::Str(t)), worth(w, *unsaid, s, x)]
+                worth(w, *digits, s, Value::Str(t)) && worth(w, *unsaid, s, x) && lowered_digits(t, radix as int)
+                    ==> worth(w, r, s, counted(horner(t, radix as int), x)),
     )]
-    fn big_endian(&self, digits: &Term, radix: u8, at: ByteSpan) -> Term {
+    fn big_endian(&self, digits: &Term, radix: u8, unsaid: &Term, at: ByteSpan) -> Term {
         proof! { reveal_strlit("0"); }
         let weights = Self::weights(radix);
         let places = Self::straight_places(radix, &weights);
@@ -2453,17 +2432,17 @@ impl Lowerer<'_> {
         proof_decl! { let ghost given = args@; }
         let turned = self.unoptioned_call("reverse", args, at);
         proof_decl! { let ghost round_ = turned; }
-        let sum = self.at_places(&turned, radix, &places, top, at);
-        let unsaid = self.past_range(at);
-        proof_decl! { let ghost (fitting, total, open_) = (short, sum, unsaid); }
-        let r = chosen_if(short, sum, unsaid);
+        let sum = self.at_places(&turned, radix, &places, top, unsaid, at);
+        let otherwise = unsaid.again();
+        proof_decl! { let ghost (fitting, total, open_) = (short, sum, otherwise); }
+        let r = chosen_if(short, sum, otherwise);
         proof! {
             letters!["index_of" "multiply" "reverse" "list_sum" "0" ""];
             assert(""@ =~= Seq::<char>::empty());
             assert(meant(op) == means::Op::Eq);
-            assert forall|w: World, s: Scope, t: Text| #![trigger worth(w, *digits, s, Value::Str(t))]
-                worth(w, *digits, s, Value::Str(t)) && lowered_digits(t, radix as int)
-                    implies worth(w, r, s, counted(w.env, horner(t, radix as int))) by {
+            assert forall|w: World, s: Scope, t: Text, x: Value| #![trigger worth(w, *digits, s, Value::Str(t)), worth(w, *unsaid, s, x)]
+                worth(w, *digits, s, Value::Str(t)) && worth(w, *unsaid, s, x) && lowered_digits(t, radix as int)
+                    implies worth(w, r, s, counted(horner(t, radix as int), x)) by {
                 let base = radix as int;
                 let n = places@.len() as int;
                 let v = Value::Str(t);
@@ -2505,9 +2484,9 @@ impl Lowerer<'_> {
                         assert(back[i] == c[c.len() - 1 - i]);
                     }
                 }
-                assert(worth(w, open_, s, (w.env.opened)(open_name("parse_int_range"@)).value));
+                assert(worth(w, open_, s, x));
                 if c.len() <= n {
-                    assert(worth(w, total, s, counted(w.env, summed(products(back, base, places@)))));
+                    assert(worth(w, total, s, counted(summed(products(back, base, places@)), x)));
                     lemma_straight(back, base, places@);
                     lemma_weighted_past(back, base, c.len(), n as nat);
                 } else {
@@ -2543,15 +2522,15 @@ impl Lowerer<'_> {
     #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     #[verus_spec(r =>
         ensures
-            forall|w: World, s: Scope, t: Text| #![trigger worth(w, *digits, s, Value::Str(t))]
-                worth(w, *digits, s, Value::Str(t)) && lowered_digits(t, 16)
+            forall|w: World, s: Scope, t: Text, x: Value| #![trigger worth(w, *digits, s, Value::Str(t)), worth(w, *unsaid, s, x)]
+                worth(w, *digits, s, Value::Str(t)) && worth(w, *unsaid, s, x) && lowered_digits(t, 16)
                     ==> worth(w, r, s, if t.len() % 2 == 1 {
-                        (w.env.opened)(open_name("parse_int_range"@)).value
+                        x
                     } else {
-                        counted(w.env, horner(swapped(t), 16))
+                        counted(horner(swapped(t), 16), x)
                     }),
     )]
-    fn little_endian(&self, digits: &Term, at: ByteSpan) -> Term {
+    fn little_endian(&self, digits: &Term, unsaid: &Term, at: ByteSpan) -> Term {
         let weights = Self::weights(16);
         proof! {
             let n = weights@.len();
@@ -2567,26 +2546,26 @@ impl Lowerer<'_> {
         let op = Op::Eq(None);
         let short = self.against_text(cut, op, "", false, at);
         let odd = self.odd_digits(digits, &past, at);
-        let sum = self.at_places(digits, 16, &places, 14, at);
-        let unsaid = self.past_range(at);
-        let unpaired = self.past_range(at);
-        proof_decl! { let ghost (fitting, lone, total, open_, open_again) = (short, odd, sum, unsaid, unpaired); }
+        let sum = self.at_places(digits, 16, &places, 14, unsaid, at);
+        let otherwise = unsaid.again();
+        let unpaired = unsaid.again();
+        proof_decl! { let ghost (fitting, lone, total, open_, open_again) = (short, odd, sum, otherwise, unpaired); }
         let held = chosen_if(odd, unpaired, sum);
         proof_decl! { let ghost kept = held; }
-        let r = chosen_if(short, held, unsaid);
+        let r = chosen_if(short, held, otherwise);
         proof! {
             letters!["0" ""];
             assert(""@ =~= Seq::<char>::empty());
             assert(meant(op) == means::Op::Eq);
-            assert forall|w: World, s: Scope, t: Text| #![trigger worth(w, *digits, s, Value::Str(t))]
-                worth(w, *digits, s, Value::Str(t)) && lowered_digits(t, 16)
+            assert forall|w: World, s: Scope, t: Text, x: Value| #![trigger worth(w, *digits, s, Value::Str(t)), worth(w, *unsaid, s, x)]
+                worth(w, *digits, s, Value::Str(t)) && worth(w, *unsaid, s, x) && lowered_digits(t, 16)
                     implies worth(w, r, s, if t.len() % 2 == 1 {
-                        (w.env.opened)(open_name("parse_int_range"@)).value
+                        x
                     } else {
-                        counted(w.env, horner(swapped(t), 16))
+                        counted(horner(swapped(t), 16), x)
                     }) by {
                 let v = Value::Str(t);
-                let unsaid_ = (w.env.opened)(open_name("parse_int_range"@)).value;
+                let unsaid_ = x;
                 let after = from_on_of(v, 16);
                 assert(worth(w, rest, s, after));
                 let tail = after->Str_0;
@@ -2599,7 +2578,7 @@ impl Lowerer<'_> {
                         assert(c =~= ""@);
                     }
                 }
-                assert(worth(w, total, s, counted(w.env, summed(products(t, 16, places@)))));
+                assert(worth(w, total, s, counted(summed(products(t, 16, places@)), x)));
                 assert(worth(w, open_, s, unsaid_));
                 assert(worth(w, open_again, s, unsaid_));
                 lemma_values(t, 16);
@@ -2638,7 +2617,7 @@ impl Lowerer<'_> {
                             }
                         }
                         assert(places@.len() / 2 == 8);
-                        assert(worth(w, kept, s, counted(w.env, horner(swapped(t), 16))));
+                        assert(worth(w, kept, s, counted(horner(swapped(t), 16), x)));
                     } else {
                         assert(worth(w, kept, s, unsaid_));
                     }
@@ -2885,7 +2864,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, *read, s, v), worth(w, boxed, s, v0)]
-                worth(w, *read, s, v) && one_string(v) && worth(w, boxed, s, v0) && vendors(w.env) ==> worth(w, r, s,
+                worth(w, *read, s, v) && one_string(v) && worth(w, boxed, s, v0) && vendors(w.env) && admits(w.module, w.env) ==> worth(w, r, s,
                     of_base(w.env, v, radix as int, little, v0)),
     )]
     pub(in crate::cql) fn parsed_base(
@@ -2955,15 +2934,15 @@ impl Lowerer<'_> {
         let low = in_ascii_case(bare_text, false);
         proof_decl! { let ghost lowered = low; }
         let digits = self.only_of(&low, radix, at);
+        let unsaid = self.asked_int(&text, radix, little, at);
         let value = if little {
-            self.little_endian(&low, at)
+            self.little_endian(&low, &unsaid, at)
         } else {
-            self.big_endian(&low, radix, at)
+            self.big_endian(&low, radix, &unsaid, at)
         };
         let nothing = Term::constant(Constant::Missing);
         proof_decl! { let ghost bare_nothing = nothing; }
         let nothing = term(&self.s, nothing, at);
-        let unsaid = self.past_range(at);
         proof_decl! { let ghost (a, b, c, n, z, u, other) = (sign, bad, digits, value, nothing, unsaid, boxed); }
         let counted_ = chosen_if(digits, value, nothing);
         proof_decl! { let ghost inner = counted_; }
@@ -2974,15 +2953,17 @@ impl Lowerer<'_> {
             letters!["-" "0X"];
             assert forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, *read, s, v), worth(w, other, s, v0)]
-                worth(w, *read, s, v) && one_string(v) && worth(w, other, s, v0) && vendors(w.env) implies worth(w, r, s,
+                worth(w, *read, s, v) && one_string(v) && worth(w, other, s, v0) && vendors(w.env) && admits(w.module, w.env) implies worth(w, r, s,
                     of_base(w.env, v, radix as int, little, v0)) by {
                 let t = number::cast(v, Kind::Str, None, Fraction::Cut);
                 assert(worth(w, same, s, v));
                 assert(worth(w, spelled, s, t));
                 assert(t is Str || t is Missing);
                 assert(one_string(t));
-                let x = (w.env.opened)(open_name("parse_int_range"@)).value;
-                assert(worth(w, u, s, x));
+                let x = match t { Value::Str(of) => said_int(w.env, of, radix as int, little), _ => Value::Missing };
+                if let Value::Str(of) = t {
+                    assert(worth(w, u, s, x));
+                }
                 assert(worth(w, z, s, Value::Missing)) by {
                     lemma_constant_worth(w, Constant::Missing, bare_nothing, s);
                 }
@@ -3016,16 +2997,16 @@ impl Lowerer<'_> {
                         if of.len() % 2 == 1 {
                             x
                         } else {
-                            counted(w.env, horner(swapped(of), 16))
+                            counted(horner(swapped(of), 16), x)
                         }
                     } else {
-                        counted(w.env, horner(of, radix as int))
+                        counted(horner(of, radix as int), x)
                     };
                     if some_digits {
                         assert(worth(w, n, s, written));
                     }
                     assert(worth(w, inner, s, written));
-                    assert(written == of_bare(w.env, bare_of, radix as int, little));
+                    assert(written == of_bare(bare_of, radix as int, little, x));
                     assert(worth(w, middle, s, if other_prefix { v0 } else { written }));
                     assert(worth(w, r, s, if minus { x } else if other_prefix { v0 } else { written }));
                     lemma_prefixes(t->Str_0);
@@ -3105,8 +3086,11 @@ pub(in crate::cql) proof fn lemma_one_parsed(q: Asked, args: Seq<(Text, Arg)>)
     ensures
         parse_int_given(q, args) matches Some(v) ==> one_string(v),
 {
-    assert forall|name: Text|
-        one_string(#[trigger] super::super::meaning::numbers::left_open(q, name)) by {}
+    assert forall|t: Text, radix: int, little: bool|
+        one_string(#[trigger] said_int(q.env, t, radix, little)) by {
+        let values = seq![Value::Str(t), Value::Int(radix), Value::Bool(little)];
+        assert(one_string(crate::told::answer(q.env, "parseInt()"@, values)));
+    }
     assert forall|s: Text|
         (#[trigger] opentide_semantics::text::read_number(s)) matches Some(v) ==> one_string(
             v,

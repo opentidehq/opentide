@@ -457,7 +457,7 @@ proof fn lemma_latest_run(
 }
 
 /// What a term that says something of a row gives at a place of a row that fits.
-proof fn lemma_says_there(
+pub(super) proof fn lemma_says_there(
     names: Names,
     s: Shape,
     term: Term,

@@ -2,19 +2,28 @@
 //! runs.
 //!
 //! What is proved: it is worth what `param_given` says of the call, the value the run has for
-//! the profile's `parameter_value`, and the vendor's answer where that says nothing: a
+//! the parameter, and the vendor's answer where that says nothing: a
 //! parameter that a saved search's `?p` names.
 
+#[cfg(verus_keep_ghost)]
+use super::super::seen::{lemma_seen, parameter_said, vendors};
+use crate::form::Argument;
+#[cfg(verus_keep_ghost)]
+use crate::told::{answer, lemma_text_worth};
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
 use vstd::prelude::*;
 
 use crate::form::Term;
@@ -61,16 +70,14 @@ impl Lowerer<'_> {
         let Some(arg) = given(call, "parameter") else {
             return boxed;
         };
-        if arg.literal().is_none() {
+        let Some(name) = arg.literal() else {
             return boxed;
-        }
+        };
         self.s.leave_out(
             arg.at,
             "the value of a parameter is open, whatever it is called",
         );
-        let made = Term::any(&self.unknown("parameter_value"));
-        proof_decl! { let ghost asked = made; }
-        let r = term(&self.s, made, at);
+        let r = self.asked_parameter(&name, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope, v0: Value|
                 #![trigger old(self).place(*_cols).sees(q, w, s), worth(w, boxed, s, v0)]
@@ -78,11 +85,39 @@ impl Lowerer<'_> {
                     let v = match param_given(q, args_of(*call)) { Some(v) => v, None => v0 };
                     worth(w, r, s, v) && one_string(v)
                 }) by {
-                let x = (w.env.opened)(open_name("parameter_value"@)).value;
-                assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, s, x) by {
-                    assert(says_term(asked.formal(), t));
-                    lemma_any_value(w, t->Open_0, s);
-                }
+                lemma_seen(old(self).place(*_cols), q, w, s);
+                let x = parameter_said(w.env, name@);
+                assert(x is Str || x is Missing);
+                reveal_with_fuel(opentide_semantics::value::one, 1);
+                assert(worth(w, r, s, x));
+            }
+        }
+        r
+    }
+
+    /// What the run has for the parameter of a name, asked for the name.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope| #![trigger worth(w, r, s, parameter_said(w.env, name@))]
+                admits(w.module, w.env) && vendors(w.env) ==> worth(w, r, s, parameter_said(w.env, name@)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(in crate::cql) fn asked_parameter(&self, name: &str, at: ByteSpan) -> Term {
+        let key = term(&self.s, Term::text(name), at);
+        proof_decl! { let ghost key_term = key; }
+        let args = vec![Argument::Named("name".to_owned(), key)];
+        proof_decl! { let ghost given = args@; }
+        let r = self.asked_box("a parameter's value", args, at);
+        proof! {
+            assert forall|w: World, s: Scope| #![trigger worth(w, r, s, parameter_said(w.env, name@))]
+                admits(w.module, w.env) && vendors(w.env) implies worth(w, r, s, parameter_said(w.env, name@)) by {
+                let values = seq![Value::Str(name@)];
+                lemma_text_worth(w, key_term, s, name@);
+                assert forall|i: int| #![trigger given[i]] 0 <= i < given.len() implies (given[i] matches Argument::Named(_, t) && worth(w, t, s, values[i])) by {}
+                assert(worth(w, r, s, one(answer(w.env, "a parameter's value"@, values))));
+                let x = parameter_said(w.env, name@);
+                assert(x is Str || x is Missing);
+                reveal_with_fuel(one, 1);
             }
         }
         r

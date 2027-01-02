@@ -51,6 +51,8 @@ use super::seen::one_string;
 use super::stages::parsed::{kv_plain, kv_read};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_called;
+use crate::form::Argument;
+use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
@@ -60,10 +62,18 @@ use crate::placed::{put, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::algebra::lemma_choose_gives;
 #[cfg(verus_keep_ghost)]
+use crate::told::answer;
+#[cfg(verus_keep_ghost)]
 use crate::told::either::lemma_is_coalesce;
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_constant_worth;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_plans;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_present_tells, lemma_text_worth, tells, there, true_when, worth};
 use crate::words::{Case, Dialect, Span, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
 
 verus! {
 
@@ -106,9 +116,27 @@ pub(super) open spec fn hits(pattern: Text, t: Text) -> bool {
     ) matches Some(of) && of.len() > 0
 }
 
+/// What a key of a text that is not of the forms that leave no doubt has: LogScale's
+/// answer for that text and that key.
+pub(super) closed spec fn said_form(e: Env, key: Text, t: Text) -> Value {
+    one(
+        answer(
+            e,
+            "kvParse() value"@,
+            seq![
+                Value::Str(t),
+                Value::Str(key),
+                Value::Bool(false),
+                Value::Bool(false),
+                Value::Bool(true),
+            ],
+        ),
+    )
+}
+
 /// What the term for a key is worth, with the defaults: nothing without a text, what
-/// the expression takes where the text is of the forms that leave no doubt, and what
-/// the run has for `kv_form` otherwise.
+/// the expression takes where the text is of the forms that leave no doubt, and
+/// [`said_form`] otherwise.
 pub(super) closed spec fn kv_term(e: Env, key: Text, of: Option<Text>) -> Value {
     match of {
         None => Value::Missing,
@@ -120,7 +148,7 @@ pub(super) closed spec fn kv_term(e: Env, key: Text, of: Option<Text>) -> Value 
                 group_value(pattern, t, 3),
             )
         } else {
-            (e.opened)(open_name("kv_form"@)).value
+            said_form(e, key, t)
         },
     }
 }
@@ -145,13 +173,23 @@ pub(super) proof fn lemma_kv_term_none(e: Env, key: Text)
 {
 }
 
-/// It is a value that a field holds, where what the run has is one.
+/// It is a value that a field holds, where the answers of the run are.
 pub(super) proof fn lemma_kv_term_one(e: Env, key: Text, of: Option<Text>)
     requires
-        one_string((e.opened)(open_name("kv_form"@)).value),
+        super::seen::vendors(e),
     ensures
         one_string(kv_term(e, key, of)),
 {
+    if let Some(t) = of {
+        let values = seq![
+            Value::Str(t),
+            Value::Str(key),
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Bool(true),
+        ];
+        assert(one_string(answer(e, "kvParse() value"@, values)));
+    }
 }
 
 /// Whether a term is what a group takes, wherever its text is the value.
@@ -519,6 +557,7 @@ impl Lowerer<'_> {
 
     /// What `kvParse()` gives for one key of a text, open where the text is
     /// not of the forms that leave no doubt.
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         requires
             pairs.groups == 3 || pairs.groups == 4,
@@ -536,7 +575,8 @@ impl Lowerer<'_> {
                 w: World,
                 s: Scope,
                 of: Option<Text>,
-            | #[trigger] worth(w, *text, s, held(of)) ==> worth(w, r, s, kv_term(w.env, key@, of)),
+            | has_plans(w, self.plans()) && #[trigger] worth(w, *text, s, held(of))
+                ==> worth(w, r, s, kv_term(w.env, key@, of)),
     )]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(super) fn kv_value(
@@ -575,8 +615,27 @@ impl Lowerer<'_> {
         let plain = self.found(searched, &pairs.text, at);
         let present = Predicate::present(text.again());
         let other = put(&self.s, present, at);
-        let unknown = self.unknown("kv_form");
-        let unsaid = term(&self.s, Term::any(&unknown), at);
+        let one_key = term(&self.s, Term::text(key), at);
+        // The options change which pair a key has, so each is told.
+        let without = Term::constant(Constant::Bool(no_empty));
+        proof_decl! { let ghost bare_without = without; }
+        let without = term(&self.s, without, at);
+        let earliest = Term::constant(Constant::Bool(first));
+        proof_decl! { let ghost bare_earliest = earliest; }
+        let earliest = term(&self.s, earliest, at);
+        let padded = Term::constant(Constant::Bool(pairs.spaced));
+        proof_decl! { let ghost bare_padded = padded; }
+        let padded = term(&self.s, padded, at);
+        proof_decl! { let ghost (w_, e_, p_) = (without, earliest, padded); }
+        let asked = vec![
+            Argument::Named("text".to_owned(), text.again()),
+            Argument::Named("key".to_owned(), one_key),
+            Argument::Named("excludeEmpty".to_owned(), without),
+            Argument::Named("keepFirst".to_owned(), earliest),
+            Argument::Named("separatorPadding".to_owned(), padded),
+        ];
+        proof_decl! { let ghost (key_term, args_given) = (one_key, asked@); }
+        let unsaid = self.asked_box("kvParse() value", asked, at);
         let value = term(&self.s, parsed, at);
         let cases = vec![(plain, value), (other, unsaid)];
         proof_decl! { let ghost given = cases@; }
@@ -609,10 +668,8 @@ impl Lowerer<'_> {
                     assert(true_when(w, plain, s, true));
                     lemma_chosen(w, r, made, given, *text, s, t, v);
                 }
-                assert forall|w: World, s: Scope, of: Option<Text>| #[trigger]
+                assert forall|w: World, s: Scope, of: Option<Text>| has_plans(w, self.plans()) && #[trigger]
                     worth(w, *text, s, held(of)) implies worth(w, r, s, kv_term(w.env, key@, of)) by {
-                    reveal_strlit("cql:");
-                    reveal_strlit("kv_form");
                     assert(all.len() == 3);
                     assert(takes(all[0], *text, pattern@, 1));
                     assert(takes(all[1], *text, pattern@, 2));
@@ -635,15 +692,22 @@ impl Lowerer<'_> {
                                 assert(worth(w, value, s, kv_term(w.env, key@, of)));
                                 lemma_chosen(w, r, made, given, *text, s, t, kv_term(w.env, key@, of));
                             } else {
-                                assert forall|x: means::Term| #[trigger]
-                                    says_term(unsaid.formal(), x) implies gives(
-                                    w,
-                                    x,
-                                    s,
-                                    kv_term(w.env, key@, of),
-                                ) by {
-                                    crate::told::fields::lemma_any_value(w, x->Open_0, s);
-                                }
+                                let values = seq![
+                                    Value::Str(t),
+                                    Value::Str(key@),
+                                    Value::Bool(false),
+                                    Value::Bool(false),
+                                    Value::Bool(true),
+                                ];
+                                lemma_text_worth(w, key_term, s, key@);
+                                lemma_constant_worth(w, Constant::Bool(no_empty), bare_without, s);
+                                lemma_constant_worth(w, Constant::Bool(first), bare_earliest, s);
+                                lemma_constant_worth(w, Constant::Bool(pairs.spaced), bare_padded, s);
+                                assert(worth(w, w_, s, values[2]));
+                                assert(worth(w, e_, s, values[3]));
+                                assert(worth(w, p_, s, values[4]));
+                                assert forall|i: int| #![trigger args_given[i]] 0 <= i < args_given.len() implies (args_given[i] matches Argument::Named(_, x) && worth(w, x, s, values[i])) by {}
+                                assert(worth(w, unsaid, s, one(answer(w.env, "kvParse() value"@, values))));
                                 lemma_unread(w, r, made, given, *text, s, t, kv_term(w.env, key@, of));
                             }
                         },

@@ -178,16 +178,51 @@ pub open spec fn reads_as_latest(reading: Reading, names: Seq<Text>, worths: Seq
         (reading.gives)(q, before, after) == aggregates::select_last(q, before, names, after)
 }
 
+/// Whether a reading is `collect()` of the fields that have these names, with one limit and
+/// one separator, which writes a column for each.
+pub open spec fn reads_as_collected(
+    reading: Reading,
+    names: Seq<Text>,
+    worths: Seq<Worth>,
+    limit: nat,
+    separator: Text,
+) -> bool {
+    &&& limit >= 1
+    &&& reading.columns == typed(names, worths)
+    &&& forall|k: int|
+        0 <= k < names.len() ==> #[trigger] worths[k] == Worth::Collected(
+            names[k],
+            limit,
+            separator,
+        )
+    &&& forall|q: Stated, before: Events, after: Events| #[trigger]
+        (reading.gives)(q, before, after) == aggregates::collect(
+            q,
+            before,
+            names,
+            limit,
+            separator,
+            true,
+            after,
+        )
+}
+
+/// [`reads_as_collected`], with some limit and separator.
+pub open spec fn reads_as_collects(reading: Reading, names: Seq<Text>, worths: Seq<Worth>) -> bool {
+    exists|limit: nat, separator: Text| #[trigger]
+        reads_as_collected(reading, names, worths, limit, separator)
+}
+
 /// Whether a reading is one function of a list that writes these columns: one column, or
-/// several of `selectLast()`.
+/// several of `selectLast()` or of `collect()`.
 pub open spec fn reads_as_columns(reading: Reading, names: Seq<Text>, worths: Seq<Worth>) -> bool {
     &&& names.len() > 0
     &&& worths.len() == names.len()
-    &&& names.len() == 1 && reads_as_column(reading, names[0], worths[0]) || reads_as_latest(
-        reading,
-        names,
-        worths,
-    )
+    &&& {
+        ||| names.len() == 1 && reads_as_column(reading, names[0], worths[0])
+        ||| reads_as_latest(reading, names, worths)
+        ||| reads_as_collects(reading, names, worths)
+    }
 }
 
 /// Whether these places cut `columns` columns into `parts` runs, none empty. Read through
@@ -314,6 +349,11 @@ pub proof fn lemma_read_names(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Wo
         let at = k - cuts[i];
         assert(some[at] == names[k]);
         assert(what[at] == worths[k]);
+        if reads_as_collects(of[i], some, what) {
+            let (limit, separator) = choose|limit: nat, separator: Text| #[trigger]
+                reads_as_collected(of[i], some, what, limit, separator);
+            assert(what[at] == Worth::Collected(some[at], limit, separator));
+        }
     }
 }
 
@@ -670,6 +710,89 @@ proof fn lemma_place(r: Record, name: Text)
     }
 }
 
+/// What `collect()` of some fields gives: the row of the list said of each.
+proof fn lemma_collected_row(
+    q: Stated,
+    read: Events,
+    names: Seq<Text>,
+    values: Seq<Value>,
+    limit: nat,
+    separator: Text,
+)
+    requires
+        names.len() > 0,
+        values.len() == names.len(),
+        own_names(names),
+        forall|k: int|
+            0 <= k < names.len() ==> said_by(
+                Worth::Collected(#[trigger] names[k], limit, separator),
+            )(q.env, read, values[k]),
+    ensures
+        aggregates::collect(
+            q,
+            read,
+            names,
+            limit,
+            separator,
+            true,
+            piece(q.env, read, names, values),
+        ),
+{
+    let out = piece(q.env, read, names, values);
+    let row = row_with(names, values);
+    assert forall|k: int| 0 <= k < names.len() implies row(#[trigger] names[k]) == values[k] by {
+        assert(names.contains(names[k]));
+        let at = names.index_of(names[k]);
+        assert(0 <= at < names.len() && names[at] == names[k]);
+    }
+    let kept = Seq::new(
+        names.len(),
+        |k: int|
+            choose|one: Seq<Text>| #[trigger]
+                aggregates::collected(read, names[k], limit, one) && values[k]
+                    == aggregates::together(one, separator),
+    );
+    assert forall|k: int| 0 <= k < names.len() implies aggregates::collected(
+        read,
+        #[trigger] names[k],
+        limit,
+        kept[k],
+    ) && values[k] == aggregates::together(kept[k], separator) by {
+        assert(said_by(Worth::Collected(names[k], limit, separator))(q.env, read, values[k]));
+    }
+    assert(aggregates::collect_kept(read, names, limit, kept));
+    if forall|f: int| 0 <= f < kept.len() ==> (#[trigger] kept[f]).len() == 0 {
+        assert forall|j: int| 0 <= j < names.len() implies #[trigger] values[j] is Missing by {
+            assert(kept[j].len() == 0);
+            assert(aggregates::collected(read, names[j], limit, kept[j]));
+        }
+        if !none_rows(q.env, read) {
+            assert(bare(row)) by {
+                assert forall|n: Text| !there(#[trigger] row(n)) by {
+                    if names.contains(n) {
+                        let at = names.index_of(n);
+                        assert(values[at] is Missing);
+                    }
+                }
+            }
+            assert(out[0] == row);
+        }
+        assert(gives_one(q, read, names[0], Value::Missing, out));
+    } else {
+        let f = choose|f: int| 0 <= f < kept.len() && (#[trigger] kept[f]).len() != 0;
+        assert(aggregates::collected(read, names[f], limit, kept[f]));
+        assert(aggregates::held(read, names[f], kept[f][0]));
+        assert(read.len() > 0);
+        assert(!none_rows(q.env, read));
+        assert(out[0] == row);
+        assert forall|k: int| 0 <= k < names.len() implies out[0](#[trigger] names[k])
+            == aggregates::together(kept[k], separator) by {
+            assert(row(names[k]) == values[k]);
+        }
+        assert forall|n: Text| !names.contains(n) implies !there(#[trigger] out[0](n)) by {}
+    }
+}
+
 /// What `selectLast()` of some fields gives: the row of what was said for each.
 proof fn lemma_latest_row(q: Stated, read: Events, names: Seq<Text>, values: Seq<Value>)
     requires
@@ -774,6 +897,16 @@ pub proof fn lemma_columns_give(
             }
         }
         assert(out =~= part(q.env, read, name, v));
+    } else if reads_as_collects(reading, names, worths) {
+        let (limit, separator) = choose|limit: nat, separator: Text| #[trigger]
+            reads_as_collected(reading, names, worths, limit, separator);
+        assert forall|k: int| 0 <= k < names.len() implies said_by(
+            Worth::Collected(#[trigger] names[k], limit, separator),
+        )(q.env, read, values[k]) by {
+            assert(worths[k] == Worth::Collected(names[k], limit, separator));
+            assert(said_by(worths[k])(q.env, read, values[k]));
+        }
+        lemma_collected_row(q, read, names, values, limit, separator);
     } else {
         assert forall|k: int| 0 <= k < names.len() implies says_latest(#[trigger] names[k])(
             q.env,

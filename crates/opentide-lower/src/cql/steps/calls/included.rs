@@ -3806,7 +3806,7 @@ impl Lowerer<'_> {
                     ),
             forall|i: int|
                 0 <= i < fields@.len() ==> keys_as(
-                    How { mode: mode_of(cidr), ignore: ignore },
+                    How { mode: mode_of(mode.0, mode.1), ignore: ignore },
                     #[trigger] r.1@[i],
                     param(i),
                     columns@[i]@,
@@ -3818,7 +3818,7 @@ impl Lowerer<'_> {
         fields: &[String],
         columns: &[String],
         cols: &super::super::super::Columns,
-        cidr: bool,
+        mode: (bool, bool),
         ignore: bool,
         at: ByteSpan,
     ) -> (Vec<(String, Term)>, Vec<Predicate>) {
@@ -3848,7 +3848,7 @@ impl Lowerer<'_> {
                         ),
                 forall|k: int|
                     0 <= k < i ==> keys_as(
-                        How { mode: mode_of(cidr), ignore: ignore },
+                        How { mode: mode_of(mode.0, mode.1), ignore: ignore },
                         #[trigger] tests@[k],
                         param(k),
                         columns@[k]@,
@@ -3858,7 +3858,9 @@ impl Lowerer<'_> {
         while i < fields.len() {
             let (key, _) = self.read(fields[i].as_str(), cols, at);
             let name = key_name(i);
-            let test = if cidr {
+            let test = if mode.1 {
+                self.glob_key(name.as_str(), columns[i].as_str(), ignore, at)
+            } else if mode.0 {
                 self.cidr_key(name.as_str(), columns[i].as_str(), at)
             } else if ignore {
                 self.folded_key(name.as_str(), columns[i].as_str(), at)
@@ -4026,7 +4028,14 @@ impl Lowerer<'_> {
         let main = placed::plan(&self.s, main, at);
         proof_decl! { let ghost j_clear = main.formal(); }
 
-        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, false, of.ignore, at);
+        let (params, tests) = self.keys_of(
+            of.field,
+            of.column,
+            &flow.cols,
+            (false, false),
+            of.ignore,
+            at,
+        );
         proof_decl! {
             let ghost (fields, columns) = (texts_of(of.field@), texts_of(of.column@));
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);

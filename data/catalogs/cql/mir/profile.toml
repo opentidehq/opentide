@@ -114,16 +114,8 @@ name = "sort_missing"
 reason = "No page says where sort() puts a row whose field is missing."
 
 [[open]]
-name = "parameter_value"
-reason = "A parameter's value is given when the query runs."
-
-[[open]]
 name = "parameter_default"
 reason = "A saved search uses the parameter's default, and a query in the UI ignores it and uses `*`."
-
-[[open]]
-name = "free_text_capture"
-reason = "A free-text expression with named groups takes them from @rawstring if it matches there; no page says from which field otherwise."
 
 [[open]]
 name = "bucket_span"
@@ -166,18 +158,6 @@ name = "json_invalid"
 reason = "The page says that parseJson() gives no event or one for each, and not whether a text that is not JSON is what gives none."
 
 [[open]]
-name = "parse_int_range"
-reason = "No page says what parseInt() gives for digits of another base with a minus, for more of them than 63 bits hold, or for an odd number of them in pairs."
-
-[[open]]
-name = "parse_int_sign"
-reason = "The page says that the conversion is always unsigned, and not what a text with a minus gives."
-
-[[open]]
-name = "split_longer"
-reason = "The module counts the first 16 elements of an array that is a field for each. What split() makes of a longer one is not in it."
-
-[[open]]
 name = "split_empty"
 reason = "Whether split() keeps an event that does not have the array is not said."
 
@@ -210,20 +190,12 @@ name = "sankey_missing"
 reason = "No page says whether sankey() counts an event without the source or the target field."
 
 [[open]]
-name = "entropy_unit"
-reason = "shannonEntropy() counts the characters of a text, and no page says what a character is beyond ASCII."
-
-[[open]]
 name = "entropy_empty"
 reason = "No page says what shannonEntropy() gives for an empty text."
 
 [[open]]
 name = "csv_zero"
 reason = "The page says that parseCsv() gives no event or one for each, and not which events give none."
-
-[[open]]
-name = "csv_quote"
-reason = "No page says what parseCsv() gives for a quote that is not closed, or text beside a value in quotes."
 
 [[open]]
 name = "csv_quoted"
@@ -252,10 +224,6 @@ reason = "includeMatchesOnceOnly keeps an event to one match, and the page says 
 [[open]]
 name = "kv_zero"
 reason = "The page says that kvParse() gives no event or one for each, and not which events give none."
-
-[[open]]
-name = "kv_form"
-reason = "No page says where a key and a value of kvParse() end for a text with a space on one side of an `=`, an `=` that has no key, a quote inside a value, a backslash, a bracket, a semicolon or `&` in a pair, a bar in a key, or a mark such as `.` at the end of a value."
 
 [[open]]
 name = "fixed_width_unit"

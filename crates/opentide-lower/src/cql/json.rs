@@ -143,32 +143,23 @@ impl Lowerer<'_> {
             .iter()
             .map(|path| self.json_text(path, alone, no_empty, &long, at))
             .collect();
-        // A field of the event that starts with `@` may or may not give
-        // way to a key of the object of its name.
-        let value = if name.starts_with('@') {
-            let mut has: Vec<Predicate> = paths
-                .iter()
-                .map(|path| self.at(Predicate::present(self.value_at(path, at)), at))
-                .collect();
-            if !matches!(null, Null::Discard) {
-                has.extend(paths.iter().filter_map(|path| self.key_there(path, at)));
-            }
-            let has = self.at(Predicate::some_of(has), at);
-            let either = self.at(Term::any(&self.profile.unknown("json_at")), at);
-            Term::choose(vec![(has, either)], Some(old))
-        } else {
-            // A name of several parts has several paths, and a value of one wins over
-            // a null of another.
-            if paths.len() > 1 {
-                values.extend(
-                    paths
-                        .iter()
-                        .filter_map(|path| self.json_null(path, null, at)),
-                );
-            }
-            values.push(old);
-            Term::call("coalesce", values)
-        };
+        // A name of several parts has several paths, and a value of one wins over
+        // a null of another.
+        if paths.len() > 1 {
+            values.extend(
+                paths
+                    .iter()
+                    .filter_map(|path| self.json_null(path, null, at)),
+            );
+        }
+        values.push(old.again());
+        let mut value = Term::call("coalesce", values);
+        // A field of the event that starts with `@` may or may not give way to a
+        // key of the object of its name: one of the two is read, in the whole run.
+        if name.starts_with('@') {
+            let value_there = self.at(value, at);
+            value = Term::open(&self.profile.unknown("json_at"), value_there, old);
+        }
         self.at(value, at)
     }
 
@@ -315,7 +306,14 @@ impl Lowerer<'_> {
             let array = self.is_array(value(), at);
             let all = Predicate::all(vec![array, self.at(told, at)]);
             let places = self.places(value(), how, at);
-            cases.push((self.at(all, at), places));
+            // Where more are left than are read, `split()` asks LogScale, which is
+            // given the array as the JSON has it, up to the same end.
+            let count = size(places.again());
+            let long = more(count.again(), i64::from(ELEMENTS));
+            let part = vec![value(), self.whole(0, at), count];
+            let part = self.at(Term::call("slice", part), at);
+            let column = Term::choose(vec![(self.at(long, at), part)], Some(places));
+            cases.push((self.at(all, at), self.at(column, at)));
             cases.push((self.at(Predicate::present(value()), at), none()));
         }
         let old = self.at(Term::field(column, None), at);

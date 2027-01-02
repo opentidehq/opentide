@@ -1,0 +1,1 @@
+- **CQL: `selectFromMax()`, `selectFromMin()` and `top(max=)` compare whole numbers above 2^53 exactly.** Two values such as `9007199254740992` and `9007199254740993` were read as one number. ([#5245](https://github.com/opentidehq/opentide/issues/5245))

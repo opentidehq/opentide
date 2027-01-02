@@ -209,16 +209,29 @@ impl Lowerer<'_> {
         self.node(&mut rest, at, |plan| {
             plan.group(Keys::None, vec![sum], OnEmpty::None)
         });
-        // With one field it holds the label. No page says which of several.
+        // With one field it holds the label. No page says which of several, so one of
+        // them holds it and the others are left out: which one is open.
+        let unknown = self.profile.unknown("top_rest_key");
         let labels = keys
             .iter()
-            .map(|name| {
+            .enumerate()
+            .map(|(k, name)| {
                 let value = if keys.len() == 1 {
-                    Term::text(label)
+                    self.at(Term::text(label), at)
                 } else {
-                    Term::any(&self.profile.unknown("top_rest_key"))
+                    let choices = (0..keys.len())
+                        .map(|held| {
+                            let value = if held == k {
+                                Term::text(label)
+                            } else {
+                                Term::constant(Constant::Missing)
+                            };
+                            self.at(value, at)
+                        })
+                        .collect();
+                    self.at(Term::one_of(&unknown, choices), at)
                 };
-                (stored(name), self.at(value, at))
+                (stored(name), value)
             })
             .collect();
         self.node(&mut rest, at, |plan| plan.map(labels));

@@ -12,27 +12,49 @@
 use super::*;
 
 use super::super::super::join::Table;
+#[cfg(verus_keep_ghost)]
+use super::super::super::kept_tables::entry_fits;
 use super::super::super::{DEPTH, SOURCE};
 use crate::form::{Plan, Term};
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::boxes::lemma_no_keys;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::bridge::lemma_worth_there;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::{first_layout, lemma_searched_closed, lemma_source_flows};
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::maps::{lemma_projects, says_map};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::sort_nodes::lemma_weaker;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::tables::{
+    Told, gives_rows, lemma_gives_rows, lemma_included_once, reads_included,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::ways::columns;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::worth_there;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::{May, flows};
 #[cfg(verus_keep_ghost)]
+use super::super::super::lemma_plans_vendors;
+#[cfg(verus_keep_ghost)]
 use super::super::super::meaning::DEPTH as DEPTH_READ;
+#[cfg(verus_keep_ghost)]
+use super::super::super::meaning::field;
+#[cfg(verus_keep_ghost)]
+use super::super::super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::joins::Include;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::boxes::left_open;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::branches::chain_tried;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::chain::one_after_another;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::chain::{reads_chain, searched, step_means};
 #[cfg(verus_keep_ghost)]
@@ -44,11 +66,19 @@ use super::super::super::stages::read::joins::{
 };
 use super::super::super::steps::written::{each_once, given, names_written, text_written};
 #[cfg(verus_keep_ghost)]
+use super::joined_all::lemma_reads_sub;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, each_pair};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Names, lemma_more_names, table_of};
 #[cfg(verus_keep_ghost)]
 use crate::words::BoxRows;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 
@@ -73,6 +103,77 @@ pub(super) proof fn lemma_told_more(flow: Flow, query: Text, of: Names, more: Na
     lemma_more_names(j, of, more, sat);
     assert(flows(j, more, s, may)) by {
         reveal(table_of);
+    }
+}
+
+/// The plan of a table, from the flow of its subquery and the terms of its columns.
+proof fn lemma_table_told(
+    j: formal::Json,
+    plain: formal::Json,
+    names: Names,
+    sub: Flow,
+    query: Text,
+    source: May,
+    said: Seq<Stage>,
+    of: Seq<(String, Term)>,
+    none: Seq<String>,
+    inc: Seq<Text>,
+    written: Seq<Text>,
+)
+    requires
+        sub.told(query, names),
+        sub.may() == one_after_another(source, said),
+        reads_included(names, query, sub.cols.layout(), of, inc),
+        none.len() == 0,
+        is_node(
+            plain,
+            "map"@,
+            seq![("input"@, sub.plan.formal()), ("set"@, each_pair(of)), ("keep"@, each(none))],
+        ),
+        forall|p: means::Plan| #[trigger] says_plan(j, p) ==> says_plan(plain, p),
+        forall|name: Text| #[trigger] inc.contains(name) == written.contains(name),
+    ensures
+        gives_rows(j, names, table_rows(source, piped(said), Include::Only(written))),
+{
+    let input = sub.plan.formal();
+    let s = sub.shape(query);
+    lemma_reads_sub(source, said);
+    assert(flows(input, names, s, sub.may()));
+    assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies says_map(
+        p,
+        input,
+        of,
+        Some(Seq::<Text>::empty()),
+        Seq::empty(),
+    ) by {
+        lemma_projects(plain, input, of, none, p);
+        assert(none.map_values(|n: String| n@) =~= Seq::<Text>::empty());
+    }
+    lemma_gives_rows(j, input, names, s, source, piped(said), sub.may(), of, inc);
+    lemma_included_once(j, names, source, piped(said), inc, written);
+}
+
+/// The names that stay where each is taken once are those that were written.
+proof fn lemma_same_names(a: Seq<String>, b: Seq<String>)
+    requires
+        forall|name: Text| #[trigger] has_name(a, name) == has_name(b, name),
+    ensures
+        forall|name: Text| #[trigger] texts_of(a).contains(name) == texts_of(b).contains(name),
+{
+    assert forall|name: Text| #[trigger]
+        texts_of(a).contains(name) == texts_of(b).contains(name) by {
+        assert(has_name(a, name) == has_name(b, name));
+        assert forall|of: Seq<String>| #[trigger]
+            has_name(of, name) == texts_of(of).contains(name) by {
+            if has_name(of, name) {
+                let k = choose|k: int| 0 <= k < of.len() && (#[trigger] of[k])@ == name;
+                assert(texts_of(of)[k] == name);
+            }
+            if texts_of(of).contains(name) {
+                let k = choose|k: int| 0 <= k < texts_of(of).len() && texts_of(of)[k] == name;
+                assert(of[k]@ == name);
+            }
+        }
     }
 }
 
@@ -285,13 +386,19 @@ impl Lowerer<'_> {
     )]
     pub(in crate::cql) fn shadow_table(&mut self, call: &Call, at: ByteSpan) {
         if let Some(name) = call.literal("name") {
+            proof_with! { told: Ghost(arbitrary()) }
             let table = Table {
                 plan: None,
                 columns: None,
                 at: self.s.place(at),
+                base: self.base,
+                call: call.at,
             };
-            if let Some(old) = self.tables.insert(name, table) {
-                self.unread(&old);
+            proof_decl! { let ghost (was, one) = (*self, (name, table)); }
+            self.tables.insert(name, table);
+            proof! {
+                self.kept@ = was.sure();
+                assert(entry_fits(one, was.raw_plans()));
             }
         }
     }
@@ -380,13 +487,23 @@ impl Lowerer<'_> {
         let Some(pipeline) = in_braces(query_arg) else {
             return false;
         };
-        if given(call, "include").is_none() {
+        let Some(include_arg) = given(call, "include") else {
+            return false;
+        };
+        // "If set to * all fields will be included": which those are is not known here.
+        let all = match text_written(include_arg) {
+            Some(all) => all.as_str() == "*",
+            None => false,
+        };
+        if all {
             return false;
         }
         let Some(include) = names_written(call, "include") else {
             return false;
         };
+        proof_decl! { let ghost wrote = include@; }
         let include = each_name_once(include);
+        proof! { lemma_same_names(include@, wrote); }
         if include.is_empty() {
             return false;
         }
@@ -400,6 +517,7 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost said = choose|said: Seq<Stage>| {
                 &&& #[trigger] reads_chain(step_means(query, (depth + 1) as nat), first_layout(), pipeline.steps@, said, sub.cols.layout())
+                &&& sub.may() == one_after_another(source_of(query, args), said)
             };
             let ghost read = piped(said);
             let ghost now = self.plans();
@@ -409,6 +527,7 @@ impl Lowerer<'_> {
             assert(inner(query, first_layout(), *pipeline, depth, read));
         }
 
+        proof_decl! { let ghost (inc, layout) = (texts_of(include@), sub.cols.layout()); }
         let mut set: Vec<(String, Term)> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -417,22 +536,78 @@ impl Lowerer<'_> {
                 self.query@ == query,
                 self.depth as nat == depth,
                 self.plans() == now,
+                inc == texts_of(include@),
+                layout == sub.cols.layout(),
+                set@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] set@[k]).0@ == inc[k]
+                    && worth_there(now, query, layout, set@[k].1, |q: Asked| field(q, inc[k])),
             decreases include@.len() - i,
         ))]
         while i < include.len() {
             let (read, _) = self.read(include[i].as_str(), &sub.cols, at);
+            proof! {
+                lemma_plans_vendors(*self);
+                lemma_worth_there(now, query, layout, read, |q: Asked| field(q, inc[i as int]));
+            }
             set.push((include[i].clone(), read));
             i += 1;
         }
         self.closes(&sub.cols);
-        let rows = placed::plan(&self.s, sub.plan.project(set, Vec::new()), at);
+        let none: Vec<String> = Vec::new();
+        proof_decl! {
+            let ghost (terms, kept_none) = (set@, none@);
+            let ghost given_rows = table_rows(source_of(query, args), read, table_include(args)->0);
+        }
+        proof_decl! { let ghost subquery = sub; }
+        proof! {
+            reveal_strlit("defineTable");
+            let of = parameters@.map_values(|one: &str| one@);
+            let all = seq!["query"@, "name"@, "include"@, "start"@, "end"@, "view"@];
+            assert forall|k: int| 0 <= k < args.len() implies all.contains((#[trigger] args[k]).0) by {
+                assert(of.contains(args[k].0));
+                let j = choose|j: int| 0 <= j < of.len() && of[j] == args[k].0;
+                assert(all[j] == of[j]);
+            }
+            reveal_with_fuel(defined_says, 2);
+            assert(!call.stray);
+            assert(argument(args, "name"@) matches Some(a) && spelled(a) matches Some(n) && n.len() > 0);
+            assert(braced(*query_arg) == Some(*pipeline));
+            assert(of_parameters(args, all));
+            assert(once_each(args));
+            assert(table_include(args) is Some);
+            assert(argument(args, "query"@) == Some(*query_arg));
+            assert(stage_tried(read));
+            assert(defined_says(query, *call, depth, given_rows));
+        }
+        let tabled = sub.plan.project(set, none);
+        proof_decl! { let ghost plain = tabled.formal(); }
+        let rows = placed::plan(&self.s, tabled, at);
+        proof! {
+            reveal_strlit("*");
+            assert(table_include(args) == Some(Include::Only(texts_of(wrote))));
+            lemma_table_told(rows.formal(), plain, now, subquery, query, source_of(query, args), said, terms, kept_none, inc, texts_of(wrote));
+        }
+        proof_decl! {
+            let ghost told = Told { query, call: *call, depth, rows: given_rows, names: now, plan: rows.formal() };
+        }
+        proof_with! { told: Ghost(told) }
         let table = Table {
             plan: Some(rows),
             columns: Some(include),
             at: self.s.place(at),
+            base: self.base,
+            call: call.at,
         };
-        if let Some(old) = self.tables.insert(name.clone(), table) {
-            self.unread(&old);
+        let name = name.clone();
+        proof_decl! { let ghost (kept_as, one) = (*self, (name, table)); }
+        self.tables.insert(name, table);
+        proof! {
+            self.kept@ = kept_as.sure();
+            if kept_as.sure() {
+                assert(now == kept_as.raw_plans());
+                assert(entry_fits(one, now));
+            }
+            assert(self.plans() == now);
         }
         proof! {
             assert(self.plans() == now);
@@ -456,26 +631,7 @@ impl Lowerer<'_> {
             reveal_strlit("matchAsArray");
             reveal_strlit("defineTable");
             assert("defineTable"@.len() == 11);
-            let of = parameters@.map_values(|one: &str| one@);
-            let all = seq!["query"@, "name"@, "include"@, "start"@, "end"@, "view"@];
-            assert forall|k: int| 0 <= k < args.len() implies all.contains((#[trigger] args[k]).0) by {
-                assert(of.contains(args[k].0));
-                let j = choose|j: int| 0 <= j < of.len() && of[j] == args[k].0;
-                assert(all[j] == of[j]);
-            }
-            let kept = table_include(args)->0;
-            let tabled = table_rows(source_of(query, args), read, kept);
-            reveal_with_fuel(defined_says, 2);
-            assert(!call.stray);
-            assert(argument(args, "name"@) matches Some(a) && spelled(a) matches Some(n) && n.len() > 0);
-            assert(braced(*query_arg) == Some(*pipeline));
-            assert(of_parameters(args, all));
-            assert(once_each(args));
-            assert(table_include(args) is Some);
-            assert(argument(args, "query"@) == Some(*query_arg));
-            assert(stage_tried(read));
-            assert(defined_says(query, *call, depth, tabled));
-            assert(rows_tried(tabled));
+            assert(rows_tried(given_rows));
             let s = define_stage();
             assert(join_means(query, before, *call, depth, s, flow.cols.layout()));
         }

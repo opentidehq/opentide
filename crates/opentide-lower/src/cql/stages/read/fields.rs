@@ -6,6 +6,8 @@ use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{between, length, trimmed_end, trimmed_start};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
@@ -243,10 +245,12 @@ pub open spec fn reached(s: Text, unit: TextUnit, widths: Seq<int>, from: int) -
     }
 }
 
-/// The columns that the value of a field reaches.
+/// The columns that the value of a field reaches. The length is one of 64 bits, as
+/// LogScale's and a module's numbers are: no field holds a longer text, and what the
+/// function would make of one no page says.
 pub open spec fn parts_of(g: Ground, v: Value, widths: Seq<int>, trim: bool) -> Seq<Text> {
-    if there(v) {
-        let (s, unit) = (text_of(v), width_unit(g));
+    let (s, unit) = (text_of(v), width_unit(g));
+    if there(v) && fits(length(s, unit) as int) {
         Seq::new(
             reached(s, unit, widths, 0) as nat,
             |i: int| cut(s, unit, start_of(widths, i), widths[i], trim),

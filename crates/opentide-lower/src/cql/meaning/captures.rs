@@ -14,8 +14,9 @@ use opentide_semantics::function::numbered_group;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, regex_matches};
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, regex_matches};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
@@ -26,9 +27,9 @@ use crate::told::answer;
 use super::super::stages::read::filters::Captures;
 #[cfg(verus_keep_ghost)]
 use super::{
-    Asked, DEPTH, Event, all_flags, args_of, argument, column_of, dialect, field, form_args, found,
-    known_flags, module_flags, name_length, open_name, quote_ends, read_pattern, regex_case, room,
-    starts_insensitive,
+    Asked, DEPTH, Event, all_flags, args_of, argument, column_of, dialect, event_value, field,
+    form_args, found, known_flags, module_flags, name_length, open_name, quote_ends, read_pattern,
+    regex_case, room, starts_insensitive,
 };
 
 verus! {
@@ -135,16 +136,45 @@ pub open spec fn first_group(q: Asked, v: Value, pattern: Text, flags: Text, n: 
     }
 }
 
+/// The event as a search that names no field has it: every column of the row with its
+/// name, or the values alone where they were kept before a stage that changed the rows.
+pub open spec fn named_event(q: Asked) -> Value {
+    if q.cols.event is Kept {
+        event_value(q)
+    } else {
+        Value::Map(visible(q.row))
+    }
+}
+
+/// What a group has where no page says from which field it is taken: LogScale's answer
+/// for the `@rawstring` of the row, the expression, the group and the event
+/// ([`named_event`]), so two events that differ in any of them are each asked for.
+pub open spec fn said_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Value {
+    one(
+        answer(
+            q.env,
+            "a free-text group"@,
+            seq![
+                field(q, "@rawstring"@),
+                Value::Str(read_pattern(pattern)->0),
+                Value::Bool(all_flags(pattern, flags).contains('i')),
+                Value::Int(n as int),
+                named_event(q),
+            ],
+        ),
+    )
+}
+
 /// What a group takes in a search that names no field: "extract the data into a new
 /// field from the original `@rawstring`" (syntax-regex-diffs). Where the expression is
 /// found in another field alone, or `@rawstring` is no longer the original, no page says
-/// what it takes (profile, `free_text_capture`).
+/// what it takes ([`said_group`]).
 pub open spec fn free_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Value {
     let raw = field(q, "@rawstring"@);
     if from_raw(q) && found(q, raw, pattern, flags) {
         first_group(q, raw, pattern, flags, n)
     } else {
-        (q.env.opened)(open_name("free_text_capture"@)).value
+        said_group(q, pattern, flags, n)
     }
 }
 

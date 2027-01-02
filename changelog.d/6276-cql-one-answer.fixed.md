@@ -1,0 +1,1 @@
+- **CrowdStrike queries keep different things apart.** Where a page leaves the answer open, it may differ by input, option or column, for `parseCsv()`, `kvParse()`, `parseInt()`, `shannonEntropy()`, `parseJson()`, named groups, parameters, `split()` and `top(rest=)`. ([#6276](https://github.com/opentidehq/opentide/issues/6276))

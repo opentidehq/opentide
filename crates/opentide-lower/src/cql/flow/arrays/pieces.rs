@@ -4,9 +4,9 @@
 //! [`lemma_expand_behind`] asks of an `expand` node what each event gives (`does`), and
 //! that the meaning says it of the runs (`said_of`). Here `does` is [`split_run`], which
 //! speaks of one event and the fields that are named, and `said_of` is proved of it
-//! ([`lemma_split_said`]). So [`lemma_split_behind`] gives the stage of `split()`'s
-//! meaning for a node whose runs are these. No node of the lowering is shown to be one
-//! yet.
+//! ([`lemma_split_said`]). So [`lemma_split_behind`] gives the stage that `split()` means
+//! where no event has more elements than are read, for a node whose runs are these. No
+//! node of the lowering is shown to be one yet.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -20,18 +20,14 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{Layout, list_column};
-#[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names, has_plans};
-#[cfg(verus_keep_ghost)]
-use opentide_cql::reading::Call;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::arrays::{in_any_order, split_args, split_means};
+use super::super::super::stages::arrays::in_any_order;
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::named::{agree_on, on_named, query_name};
+use super::super::super::stages::named::{agree_on, on_named};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
@@ -194,25 +190,8 @@ pub(in crate::cql) proof fn lemma_split_said(array: Text, named: spec_fn(Text) -
     }
 }
 
-/// The stage of [`lemma_split_behind`] is one that `split()` means.
-pub(in crate::cql) proof fn lemma_split_meant(query: Text, cols: Layout, call: Call, array: Text)
-    requires
-        split_args(call) == Some(array),
-        !cols.lists.contains(list_column(array)),
-    ensures
-        split_means(
-            query,
-            cols,
-            call,
-            on_named(in_any_order(split_base(array)), |name: Text| query_name(query, name)),
-        ),
-{
-    let stated = |g: Ground, before: Events, after: Events|
-        split(rows_asked(g), before, array, after);
-    assert(split_base(array) =~= stated);
-}
-
-/// A node whose runs are the pieces of its events is a flow behind `split()`'s meaning.
+/// A node whose runs are the pieces of its events is a flow behind the stage that
+/// `split()` means where no event has more elements than are read.
 pub(in crate::cql) proof fn lemma_split_behind(
     j: formal::Json,
     input: formal::Json,
