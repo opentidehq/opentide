@@ -1260,7 +1260,27 @@ proof fn lemma_ends(
     hide(walks_terms);
     hide(keys_so);
     hide(are_shown);
-    lemma_is_rounded(was, few, to, g, by, set, gone, made, calls, nodes, tail, terms, sets, set_types, keys, aggs, types, code, first);
+    lemma_is_rounded(
+        was,
+        few,
+        to,
+        g,
+        by,
+        set,
+        gone,
+        made,
+        calls,
+        nodes,
+        tail,
+        terms,
+        sets,
+        set_types,
+        keys,
+        aggs,
+        types,
+        code,
+        first,
+    );
 }
 
 } // verus!
@@ -1488,7 +1508,7 @@ impl Kql<'_> {
             forall|j: int| 0 <= j < sets@.len() ==> #[trigger] r.1@[j] == terms@[j].1,
         decreases s, 4nat,
     )]
-    fn sets_walked(
+    pub(super) fn sets_walked(
         &mut self,
         row: &mut Row<'_>,
         sets: &[(String, &Expr)],
