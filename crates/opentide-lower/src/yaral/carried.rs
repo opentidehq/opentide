@@ -49,6 +49,7 @@ use crate::told::{gives, lemma_plain_gives, worth};
 #[verus_spec(r =>
     ensures
         forall|name: Seq<char>| is_carried(*one, name) ==> #[trigger] r.has(name),
+        forall|name: Seq<char>| #[trigger] r.has(name) <==> is_listed(*one, name),
 )]
 pub(super) fn names_of(one: &Input) -> Names {
     let mut names = Names::none();
@@ -60,6 +61,7 @@ pub(super) fn names_of(one: &Input) -> Names {
                 0 <= i < d && 0 <= k < one.depths@[i].0@.len() ==> names.has(
                     (#[trigger] one.depths@[i].0@[k]).0@,
                 ),
+            forall|name: Seq<char>| #[trigger] names.has(name) ==> one.sets(name),
         decreases one.depths@.len() - d,
     ))]
     while d < one.depths.len() {
@@ -75,6 +77,7 @@ pub(super) fn names_of(one: &Input) -> Names {
                         (#[trigger] one.depths@[i].0@[k]).0@,
                     ),
                 forall|i: int| 0 <= i < k ==> names.has((#[trigger] set@[i]).0@),
+                forall|name: Seq<char>| #[trigger] names.has(name) ==> one.sets(name),
             decreases set@.len() - k,
         ))]
         while k < set.len() {
@@ -108,6 +111,9 @@ pub(super) fn names_of(one: &Input) -> Names {
                     "metadata.interval.end_time"@,
                 ),
                 forall|i: int| 0 <= i < k ==> names.has((#[trigger] table@[i])@),
+                forall|name: Seq<char>| #[trigger] names.has(name) ==> is_listed(*one, name),
+                one.source is Graph || one.source is Table || one.source is Stage,
+                forall|name: Seq<char>| one.table.has(name) == exists|k: int| 0 <= k < table@.len() && (#[trigger] table@[k])@ == name,
             decreases table@.len() - k,
         ))]
         while k < table.len() {
@@ -264,6 +270,13 @@ pub(super) fn column_term(name: &str, at: ByteSpan) -> Term {
 }
 
 verus! {
+
+/// Whether a name is one of those that [`names_of`] gives: one that the input sets, or one that
+/// its source has. Of a stage it may set one that [`is_carried`] does not have.
+pub(super) open spec fn is_listed(one: Input, name: Text) -> bool {
+    ||| one.sets(name)
+    ||| is_carried(one, name)
+}
 
 /// Whether an input has a column that a join carries: one that it made or its source has.
 pub(super) open spec fn is_carried(one: Input, name: Text) -> bool {

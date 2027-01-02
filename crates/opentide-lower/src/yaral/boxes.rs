@@ -595,7 +595,14 @@ proof fn lemma_carry_add(
 
 /// A box whose arguments are worth these values has the vendor's answer for
 /// them.
-proof fn lemma_boxed_worth(w: World, q: Asked, at: Scope, of: Boxed, made: Term, values: Seq<Value>)
+pub(super) proof fn lemma_boxed_worth(
+    w: World,
+    q: Asked,
+    at: Scope,
+    of: Boxed,
+    made: Term,
+    values: Seq<Value>,
+)
     requires
         answers_boxes(q, w),
         forall|x: means::Term| #[trigger]
@@ -734,10 +741,8 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The box of a part, whose own value is an argument where `own` says so.
-    ///
-    /// The arguments are reads ([`Self::read`]): one that names no value is a
-    /// box of its own, asked of its text alone, so that this ends.
+    /// The box of a part, whose own value is an argument where `own` says so, of
+    /// the arguments that [`Self::part_args`] gives.
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
@@ -751,13 +756,74 @@ impl Lowering<'_, '_> {
                     *expr,
                     own,
                 ) ==> worth(w, r, s, box_value(q, name@, *expr, own)),
-        decreases *expr, if own { 5nat } else { 0nat },
+        decreases *expr, if own { 5nat } else { 0nat }, 1nat,
+    )]
+    fn part_box(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx, own: bool) -> Term {
+        let (args, told, missing) = self.part_args(expr, ctx, own);
+        proof_decl! { let ghost carried = args@; }
+        let mut of = Boxed::new(name, why, args);
+        if told {
+            of.reads = Some(Depends::Args);
+            of.same_answer = Some(Repeats::Always);
+            of.on_failure = if missing {
+                Some(OnFailure::Missing)
+            } else {
+                None
+            };
+        }
+        proof_decl! { let ghost of_is = of; }
+        let made = Term::boxed(of);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(expr.at), self.session.via());
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*self, ctx, q, w, s), box_value(q, name@, *expr, own)]
+                fits(*self, ctx, q, w, s) && simple(*expr) && readable(*old(self), ctx, q, *expr, own)
+                    implies worth(w, r, s, box_value(q, name@, *expr, own)) by {
+                let values = asked(q, *expr, own).push(Value::Str(source_at(q.query, expr.at)));
+                assert(carry(w, carried, s, values));
+                lemma_boxed_worth(w, q, s, of_is, first, values);
+                lemma_placed_worth(w, r, first, s, box_value(q, name@, *expr, own));
+            }
+        }
+        r
+    }
+
+    /// What the box of a part is told: what its reads are, and its text. With it,
+    /// whether the box declares what its answer depends on, and whether a failure
+    /// of it may be `missing`.
+    ///
+    /// The arguments are reads ([`Self::read`]): one that names no value is a
+    /// box of its own, asked of its text alone, so that this ends.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), asked(q, *expr, own)]
+                fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
+                    *old(self),
+                    ctx,
+                    q,
+                    *expr,
+                    own,
+                ) ==> carry(
+                    w,
+                    r.0@,
+                    s,
+                    asked(q, *expr, own).push(Value::Str(source_at(q.query, expr.at))),
+                ),
+        decreases *expr, if own { 4nat } else { 0nat }, 0nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(clippy::too_many_lines, reason = "one walk, with its proof")
     )]
-    fn part_box(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx, own: bool) -> Term {
+    pub(super) fn part_args(
+        &mut self,
+        expr: &Part,
+        ctx: Ctx,
+        own: bool,
+    ) -> (Vec<Argument>, bool, bool) {
         let at = expr.at;
         // A read that is not asked of is in the text by its name alone, which is
         // the same in every event.
@@ -968,25 +1034,16 @@ impl Lowering<'_, '_> {
             let ghost last_is = last;
         }
         args.push(Argument::Of(last));
-        let mut of = Boxed::new(name, why, args);
-        if told {
-            of.reads = Some(Depends::Args);
-            of.same_answer = Some(Repeats::Always);
-            of.on_failure = if missing {
-                Some(OnFailure::Missing)
-            } else {
-                None
-            };
-        }
-        proof_decl! { let ghost of_is = of; }
-        let made = Term::boxed(of);
-        proof_decl! { let ghost first = made; }
-        let r = made.at(self.session.place(at), self.session.via());
         proof! {
             assert forall|q: Asked, w: World, s: Scope|
-                #![trigger fits(*self, ctx, q, w, s), box_value(q, name@, *expr, own)]
+                #![trigger fits(*self, ctx, q, w, s), asked(q, *expr, own)]
                 fits(*self, ctx, q, w, s) && simple(*expr) && readable(was, ctx, q, *expr, own)
-                    implies worth(w, r, s, box_value(q, name@, *expr, own)) by {
+                    implies carry(
+                    w,
+                    args@,
+                    s,
+                    asked(q, *expr, own).push(Value::Str(source_at(q.query, at))),
+                ) by {
                 lemma_apart(q, *expr);
                 let values = said_of(q, so_far(*expr, own, n as int));
                 assert(carry(w, carried, s, values));
@@ -994,11 +1051,9 @@ impl Lowering<'_, '_> {
                 lemma_text_worth(w, last_is, s, text@);
                 lemma_carry_add(w, carried, s, values, last_is, written);
                 lemma_all_said(q, *expr, own);
-                lemma_boxed_worth(w, q, s, of_is, first, values.push(written));
-                lemma_placed_worth(w, r, first, s, box_value(q, name@, *expr, own));
             }
         }
-        r
+        (args, told, missing)
     }
 
     /// What the query writes at a place, which a box is told.
