@@ -17,6 +17,7 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::check::gates::SyntaxElement;
+use crate::constants::{Constant, Constants};
 use crate::sides::{Against, Kind as Role, Sides, Told, can_be_list};
 use crate::syntax::SyntaxKind as K;
 use crate::{Catalog, SyntaxNode, parser};
@@ -1245,7 +1246,7 @@ type Word<'a> = (K, &'a str);
 
 /// The functions that the engine takes for a null where an argument is one, before it reads a
 /// row. Measured on 9.5.6, each as `f(null) == 1`.
-const NULL_OF_NULL: [&str; 47] = [
+pub(crate) const NULL_OF_NULL: [&str; 47] = [
     "abs",
     "bit_length",
     "byte_length",
@@ -1327,10 +1328,11 @@ fn null_beside_null(of: &mut Expr, values: &[Expr]) {
 /// condition is asked of it, or nothing: not one with a function, two columns or a bare boolean
 /// column in it. Measured on 9.5.6.
 // unproved(library): only the reader reads it
-fn asked_of_index(of: &mut Expr, computed: &[String]) {
+fn asked_of_index(of: &mut Expr, computed: &[String], constants: &Constants) {
     // An `IN` by itself finds the same rows either way.
-    if !matches!(of.says, Says::In(..)) && is_in_index(of, computed, 0) {
-        without_listed_nulls(of);
+    let is_alone = matches!(of.says, Says::In(..)) || constants.tell(of) && constants.is_alone(of);
+    if !is_alone && is_in_index(of, computed, constants, 0) {
+        without_listed_nulls(of, constants);
     }
 }
 
@@ -1344,7 +1346,11 @@ fn is_text(name: &str) -> bool {
 
 /// Whether the index can answer a condition.
 // unproved(library): only the reader reads it
-fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
+fn is_in_index(of: &Expr, computed: &[String], constants: &Constants, depth: usize) -> bool {
+    // The engine has worked that out.
+    if constants.is_told(of) {
+        return true;
+    }
     let is_stored =
         |of: &Expr| matches!(&of.says, Says::Name(Some(name)) if !computed.contains(name));
     let is_column =
@@ -1365,8 +1371,9 @@ fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
         }
         _ => true,
     };
-    let is_constant = |of: &Expr| !of.has_name && !of.has_parameter;
-    let is_in_index = |of: &Expr| depth < DEEPEST && is_in_index(of, computed, depth + 1);
+    let is_constant = |of: &Expr| !of.has_name && !of.has_parameter || constants.is_told(of);
+    let is_in_index =
+        |of: &Expr| depth < DEEPEST && is_in_index(of, computed, constants, depth + 1);
     match &of.says {
         Says::All(parts) | Says::Any(parts) => parts.iter().all(is_in_index),
         Says::Not(of) => is_in_index(of),
@@ -1410,15 +1417,19 @@ fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
 
 /// An expression without the nulls that an `IN` in it lists beside other values.
 // unproved(library): only the reader reads it
-fn without_listed_nulls(of: &mut Expr) {
+fn without_listed_nulls(of: &mut Expr, constants: &Constants) {
+    if constants.is_told(of) {
+        return;
+    }
+    let without = |of: &mut Expr| without_listed_nulls(of, constants);
     match &mut of.says {
-        Says::All(parts) | Says::Any(parts) => parts.iter_mut().for_each(without_listed_nulls),
-        Says::Not(of) => without_listed_nulls(of),
+        Says::All(parts) | Says::Any(parts) => parts.iter_mut().for_each(without),
+        Says::Not(of) => without(of),
         Says::Compare(Compare::Eq | Compare::Ne, of, value)
         | Says::Compare(Compare::Eq | Compare::Ne, value, of)
             if matches!(value.says, Says::Bool(_)) =>
         {
-            without_listed_nulls(of);
+            without(of);
         }
         Says::In(_, false, values) if values.iter().any(|value| !is_null(value, 0)) => {
             values.retain(|value| !is_null(value, 0));
@@ -1521,6 +1532,25 @@ fn conditions(of: &SyntaxNode) -> Vec<SyntaxNode> {
     } else {
         vec![of]
     }
+}
+
+/// The commands before one, the last first, if they are at most `left`. A branch of a `FORK` goes
+/// on from the commands before the `FORK`.
+// unproved(library): it walks `rowan` nodes
+fn commands_before(command: &SyntaxNode, left: &mut usize) -> Option<Vec<SyntaxNode>> {
+    let (mut first, mut before) = (command.clone(), Vec::new());
+    loop {
+        while let Some(one) = first.prev_sibling() {
+            *left = left.checked_sub(1)?;
+            before.push(one.clone());
+            first = one;
+        }
+        if before.last().unwrap_or(command).kind() == K::FROM_COMMAND {
+            break;
+        }
+        first = first.ancestors().find(|of| of.kind() == K::FORK_COMMAND)?;
+    }
+    Some(before)
 }
 
 /// The names of columns in a node, but for those in a subquery, which has columns of its own.
@@ -2903,17 +2933,208 @@ impl Reader<'_> {
             None => self.expr(node, depth),
         };
         self.is_where.set(was_where);
+        let constants = self.constants_before(node);
         if node.descendants().any(|of| lists_null(&of))
             && let Some(computed) = self.computed_before(node)
         {
             match &mut of.says {
                 Says::All(parts) => parts
                     .iter_mut()
-                    .for_each(|of| asked_of_index(of, &computed)),
-                _ => asked_of_index(&mut of, &computed),
+                    .for_each(|of| asked_of_index(of, &computed, &constants)),
+                _ => asked_of_index(&mut of, &computed, &constants),
             }
         }
+        self.with_constants(of, &constants, node, depth)
+    }
+
+    /// Whether a condition has an `m IS NULL` and reads `m` elsewhere too.
+    // unproved(library): it walks a `rowan` node
+    fn tests_twice(&self, node: &SyntaxNode) -> bool {
+        let names = own_names(node);
+        let around = |of: &SyntaxNode| of.parent().filter(|of| of.kind() == K::IS_NULL_EXPRESSION);
+        let is_denied = |of: &SyntaxNode| {
+            let mut around = of.ancestors().skip(1);
+            let of = around.find(|of| of.kind() != K::PARENTHESIZED_EXPRESSION);
+            of.is_some_and(|of| of.kind() == K::NOT_EXPRESSION)
+        };
+        names.iter().any(|name| {
+            around(name).is_some_and(|test| has(&test, K::NOT_KW) == is_denied(&test))
+                && names
+                    .iter()
+                    .filter(|of| self.said(of) == self.said(name))
+                    .count()
+                    > 1
+        })
+    }
+
+    /// A condition as the engine reads it with the columns that have one value for all rows.
+    fn with_constants(
+        &self,
+        of: Expr,
+        constants: &Constants,
+        node: &SyntaxNode,
+        depth: usize,
+    ) -> Expr {
+        if constants.is_empty() {
+            return of;
+        }
+        let is_known = |of: &SyntaxNode| self.name(of).and_then(|name| constants.get(&name));
+        if !own_names(node).iter().any(|of| is_known(of).is_some()) {
+            return of;
+        }
+        // What a null in the condition itself does beside them has more rules.
+        let lists_null = node.descendants().any(|of| lists_null(&of));
+        let is_mixed = lists_null && constants.can_be_null(&of) || self.tests_twice(node);
+        let told = if is_mixed { None } else { constants.told(of) };
+        let Some((of, changed)) = told else {
+            return self.unsaid(node, at(node), depth);
+        };
+        self.simplified.borrow_mut().extend(changed);
         of
+    }
+
+    /// The columns that have one value for all rows where a condition stands, if it has a `NOT`
+    /// around an `AND` or an `OR`: without one a null and false are the same to a `WHERE`.
+    // unproved(library): it walks `rowan` nodes
+    fn constants_before(&self, node: &SyntaxNode) -> Constants {
+        let is_denied = node.descendants().any(|of| match of.kind() {
+            K::NOT_EXPRESSION => denied(&of).is_some_and(|of| is_logic(&of)),
+            K::COMPARISON => of.children().any(|of| is_logic(&bare(&of))),
+            _ => false,
+        });
+        let of =
+            |command: &SyntaxNode| matches!(command.kind(), K::WHERE_COMMAND | K::STATS_COMMAND);
+        let command = node.ancestors().find(of).filter(|_| is_denied);
+        let mut left = MOST_SIDES;
+        let constants = command.and_then(|command| self.constants_at(&command, &mut left));
+        constants.unwrap_or_default()
+    }
+
+    /// The same where a command stands, in at most `left` commands.
+    // unproved(library): it walks `rowan` nodes
+    fn constants_at(&self, command: &SyntaxNode, left: &mut usize) -> Option<Constants> {
+        let mut constants = Constants::default();
+        for command in commands_before(command, left)?.iter().rev() {
+            self.tell(command, &mut constants, left)?;
+        }
+        Some(constants)
+    }
+
+    /// What a command makes of the columns that have one value for all rows.
+    // unproved(library): it walks a `rowan` node
+    fn tell(
+        &self,
+        command: &SyntaxNode,
+        constants: &mut Constants,
+        left: &mut usize,
+    ) -> Option<()> {
+        let of_each =
+            |of: &mut dyn Iterator<Item = SyntaxNode>, first: &Constants, left: &mut usize| {
+                let mut all: Option<Constants> = None;
+                for pipeline in of {
+                    let mut own = first.clone();
+                    for command in pipeline.children() {
+                        *left = left.checked_sub(1)?;
+                        self.tell(&command, &mut own, left)?;
+                    }
+                    match &mut all {
+                        Some(all) => all.meet(&own),
+                        None => all = Some(own),
+                    }
+                }
+                Some(all.unwrap_or_default())
+            };
+        match command.kind() {
+            K::FROM_COMMAND => {
+                let is_query = |of: &SyntaxNode| of.kind() == K::SOURCE_SUBQUERY;
+                let mut sources = command.children();
+                *constants = if sources.all(|of| is_query(&of)) {
+                    of_each(&mut command.children(), constants, left)?
+                } else {
+                    Constants::default()
+                };
+            }
+            K::FORK_COMMAND => *constants = of_each(&mut command.children(), constants, left)?,
+            K::WHERE_COMMAND
+            | K::KEEP_COMMAND
+            | K::DROP_COMMAND
+            | K::SORT_COMMAND
+            | K::SAMPLE_COMMAND => {}
+            K::LIMIT_COMMAND => constants.limit(),
+            K::EVAL_COMMAND => {
+                for field in command.children().filter(|of| has(of, K::EQ)) {
+                    let mut parts = field.children();
+                    let name = self.name(&parts.next()?)?;
+                    let of = self.told(&parts.next()?, constants);
+                    constants.set(name, of);
+                }
+            }
+            K::INLINE_STATS_COMMAND => {
+                // A count is never null, by the name that it is given or its text.
+                let is_count = |name: &String| {
+                    command.children().any(|field| {
+                        let mut parts = field.children().map(|of| bare(&of));
+                        let first = parts.next().filter(|_| has(&field, K::EQ));
+                        let of = if first.is_some() { parts.next() } else { None };
+                        let is_called = first.and_then(|of| self.name(&of)).as_ref() == Some(name);
+                        let words = of.iter().flat_map(|of| self.said(of)).map(|(_, text)| text);
+                        let words: Vec<String> = words.take(2).map(|of| of.to_lowercase()).collect();
+                        is_called && matches!(words.as_slice(), [of, open] if of == "count" && open == "(")
+                            && of.is_some_and(|of| of.kind() == K::FUNCTION_CALL)
+                    })
+                };
+                let is_keyed = has(command, K::BY_KW);
+                for name in self.stats_sets(command).into_iter().flatten() {
+                    let one = Constant {
+                        is_there: is_count(&name),
+                        is_run: true,
+                    };
+                    constants.set(name, (!is_keyed).then_some(one));
+                }
+            }
+            K::RENAME_COMMAND => {
+                for clause in self.renames(command) {
+                    let (from, to) = clause.names?;
+                    let of = constants.get(&from);
+                    constants.set(from, None);
+                    constants.set(to, of);
+                }
+            }
+            K::MV_EXPAND_COMMAND => constants.set(self.name(&command.children().next()?)?, None),
+            _ => {
+                let mut sets = Vec::new();
+                self.compute(command, &mut sets, left)?;
+                for name in sets {
+                    constants.set(name, None);
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// What is known of the value that an `EVAL` sets, if it is one for all rows.
+    // unproved(library): it walks a `rowan` node
+    fn told(&self, value: &SyntaxNode, constants: &Constants) -> Option<Constant> {
+        let value = bare(value);
+        let mut all = Constant {
+            is_there: matches!(
+                value.kind(),
+                K::NUMBER | K::STRING | K::BOOLEAN | K::QUALIFIED_NAME
+            ),
+            is_run: false,
+        };
+        for of in value.descendants() {
+            match of.kind() {
+                K::QUALIFIED_NAME => {
+                    let of = constants.get(&self.name(&of)?)?;
+                    all.is_there &= of.is_there;
+                    all.is_run |= of.is_run;
+                }
+                K::PARAMETER | K::FROM_COMMAND => return None,
+                _ => {}
+            }
+        }
+        Some(all)
     }
 
     /// The columns that are computed before the command of a condition, where nothing before it
@@ -2933,18 +3154,7 @@ impl Reader<'_> {
     /// most `left` commands. A branch of a `FORK` goes on from the commands before the `FORK`.
     // unproved(library): it walks `rowan` nodes
     fn computed_at(&self, command: &SyntaxNode, left: &mut usize) -> Option<Vec<String>> {
-        let (mut first, mut before) = (command.clone(), Vec::new());
-        loop {
-            while let Some(one) = first.prev_sibling() {
-                *left = left.checked_sub(1)?;
-                before.push(one.clone());
-                first = one;
-            }
-            if before.last().unwrap_or(command).kind() == K::FROM_COMMAND {
-                break;
-            }
-            first = first.ancestors().find(|of| of.kind() == K::FORK_COMMAND)?;
-        }
+        let before = commands_before(command, left)?;
         let mut computed = Vec::new();
         for command in before.iter().rev() {
             self.compute(command, &mut computed, left)?;
@@ -4049,7 +4259,8 @@ impl Reader<'_> {
         let (sides, around) = every_side(&node);
         let is_some = depth <= DEEPEST && sides.len() <= MOST_SIDES && !around.is_empty();
         let of = is_some.then(|| self.simplify(&node, &sides, around, depth, true));
-        of.flatten().unwrap_or_else(|| self.expr(&node, depth))
+        let of = of.flatten().unwrap_or_else(|| self.expr(&node, depth));
+        self.with_constants(of, &self.constants_before(&node), &node, depth)
     }
 
     /// A condition of these sides, as Elasticsearch writes it before it reads a row. None for

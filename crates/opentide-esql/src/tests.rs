@@ -2211,3 +2211,56 @@ fn the_reader_loses_no_part_of_a_query() {
         }
     }
 }
+
+/// A condition on a column that has one value for all rows is read as Elasticsearch reads it, and
+/// where that takes more than one `AND` or `OR` under a `NOT` it is asked (#6301).
+#[test]
+fn a_condition_on_a_column_of_one_value_is_read_or_asked() {
+    let read = |query: &str| format!("{:?}", crate::reading::read(query));
+    let maximum = "FROM t | INLINE STATS c = MAX(m)";
+    for condition in [
+        "NOT (k == \"a\" OR (c == 1 AND m == 1))",
+        "NOT (c == 1 AND c == m AND t)",
+        "NOT (c == m OR n IN (1, null))",
+        "NOT (m IS NULL AND c == 1 AND m == 2)",
+    ] {
+        let query = format!("{maximum} | WHERE {condition}");
+        assert!(read(&query).contains("Deep"), "{query}");
+    }
+    for (query, is_changed) in [
+        (format!("{maximum} | WHERE NOT (c == 1 OR m == 1)"), true),
+        (format!("{maximum} | WHERE NOT (c == m OR t)"), true),
+        // A null and false are the same to a `WHERE`.
+        (format!("{maximum} | WHERE c == 1 OR m == 1"), false),
+        (
+            format!("{maximum} | WHERE NOT c == 1 AND NOT m == 1"),
+            false,
+        ),
+        // These have a value for each group, and none that a `LIMIT` lets through.
+        (
+            format!("{maximum} BY k | WHERE NOT (c == 1 OR m == 1)"),
+            false,
+        ),
+        (
+            format!("{maximum} | LIMIT 5 | WHERE NOT (c == 1 OR m == 1)"),
+            false,
+        ),
+        (
+            format!("{maximum} | EVAL c = m | WHERE NOT (c == 1 OR m == 1)"),
+            false,
+        ),
+        // A count and a number are never null.
+        (
+            "FROM t | INLINE STATS c = COUNT(*) | WHERE NOT (c > 1 OR m == 1)".to_owned(),
+            false,
+        ),
+        (
+            "FROM t | EVAL c = 5 | WHERE NOT (c > n OR m == 1)".to_owned(),
+            false,
+        ),
+    ] {
+        let read = read(&query);
+        assert!(!read.contains("Deep"), "{query}");
+        assert_eq!(read.contains("IsNull"), is_changed, "{query}");
+    }
+}
