@@ -246,6 +246,7 @@ proof fn lemma_input_stored(
 }
 
 /// So what is asked of the inputs holds.
+#[verifier::spinoff_prover]
 proof fn lemma_inputs_stored(
     m: Lines,
     l: Lowering,
