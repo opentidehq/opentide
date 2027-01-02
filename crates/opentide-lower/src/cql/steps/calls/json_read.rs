@@ -2616,12 +2616,14 @@ impl Lowerer<'_> {
                 (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
                     && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
                     #![trigger args@[i]]
-                    0 <= i < args@.len() ==> (args@[i] matches Argument::Named(_, t) && worth(
+                    0 <= i < args@.len() ==> ((args@[i] matches Argument::Named(_, t) && worth(
                         w,
                         t,
                         s,
                         values[i],
-                    ))) ==> worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
+                    )) || (args@[i] is Row && values[i] == Value::Map(
+                        opentide_semantics::meaning::visible(s.row),
+                    )))) ==> worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
                     one(answer(w.env, name@, values)),
                 ),
     )]
@@ -2642,12 +2644,14 @@ impl Lowerer<'_> {
                 (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
                     && values.len() == given.len() && given.len() > 0 && (forall|i: int|
                     #![trigger given[i]]
-                    0 <= i < given.len() ==> (given[i] matches Argument::Named(_, t) && worth(
+                    0 <= i < given.len() ==> ((given[i] matches Argument::Named(_, t) && worth(
                         w,
                         t,
                         s,
                         values[i],
-                    ))) implies worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
+                    )) || (given[i] is Row && values[i] == Value::Map(
+                        opentide_semantics::meaning::visible(s.row),
+                    )))) implies worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
                 one(answer(w.env, name@, values)),
             ) by {
                 if has_plans(w, self.plans()) {

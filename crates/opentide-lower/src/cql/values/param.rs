@@ -2,7 +2,7 @@
 //! runs.
 //!
 //! What is proved: it is worth what `param_given` says of the call, the value the run has for
-//! the profile's `parameter_value`, and the vendor's answer where that says nothing: a
+//! the parameter, and the vendor's answer where that says nothing: a
 //! parameter that a saved search's `?p` names.
 
 #[cfg(verus_keep_ghost)]

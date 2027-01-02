@@ -90,7 +90,7 @@ impl Lowerer<'_> {
                 let not_taken = self.at(Predicate::not(taken), at);
                 let mut cases = vec![(
                     self.at(Predicate::all(vec![there, not_taken]), at),
-                    self.csv_asked(&text, i, &delimiter, trim, at),
+                    self.csv_asked(&text, i, &delimiter, trim, no_empty, at),
                 )];
                 if no_empty {
                     let empty = self.at(Term::text(""), at);
@@ -122,6 +122,7 @@ impl Lowerer<'_> {
         column: i64,
         delimiter: &str,
         trim: bool,
+        no_empty: bool,
         at: ByteSpan,
     ) -> Term {
         let of = |name: &str, term: Term| Argument::Named(name.to_owned(), term);
@@ -130,6 +131,10 @@ impl Lowerer<'_> {
             of("column", self.at(Term::constant(Constant::Int(column)), at)),
             of("delimiter", self.at(Term::text(delimiter), at)),
             of("trim", self.at(Term::constant(Constant::Bool(trim)), at)),
+            of(
+                "excludeEmpty",
+                self.at(Term::constant(Constant::Bool(no_empty)), at),
+            ),
         ];
         self.asked_box("parseCsv() value", args, at)
     }

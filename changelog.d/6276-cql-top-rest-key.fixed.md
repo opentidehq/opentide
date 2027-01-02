@@ -1,1 +1,0 @@
-- **CQL: `top()` of several fields with `rest=` puts the label in one of them.** Which one is an open answer. Before, every field of that row got the same answer. ([#6276](https://github.com/opentidehq/opentide/issues/6276))

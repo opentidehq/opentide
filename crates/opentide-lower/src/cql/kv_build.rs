@@ -642,12 +642,15 @@ pub(super) struct Pairs {
     /// What stands after a key, in a group for each way a value is written.
     pub(super) value: String,
     pub(super) groups: u32,
+    /// Whether `key = value` is a pair (`separatorPadding`).
+    pub(super) spaced: bool,
 }
 
 verus! {
 
 /// The pairs of `separatorPadding=unknown` without `excludeEmpty`.
 pub(super) open spec fn defaults(p: Pairs) -> bool {
+    &&& p.spaced
     &&& p.part@ == said::part_text()
     &&& p.text@ == kv_holds::pattern()
     &&& p.start@ == said::behind_text()
@@ -696,6 +699,7 @@ impl Pairs {
             start,
             value,
             groups,
+            spaced,
         }
     }
 

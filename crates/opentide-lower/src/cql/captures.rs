@@ -4,9 +4,7 @@
 //! wherever the row is seen, also where the expression is a box, and that value is one
 //! that a field may hold.
 #[cfg(verus_keep_ghost)]
-use super::meaning::captures::said_group;
-#[cfg(verus_keep_ghost)]
-use super::meaning::event_value;
+use super::meaning::captures::{named_event, said_group};
 #[cfg(verus_keep_ghost)]
 use super::meaning::read_pattern;
 use crate::form::Constant;
@@ -30,6 +28,8 @@ use opentide_semantics::json as formal;
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{self as means, CaptureGroup};
 #[cfg(verus_keep_ghost)]
@@ -594,14 +594,14 @@ impl Lowerer<'_> {
         let number = Term::constant(Constant::Int(i64::from(group)));
         proof_decl! { let ghost bare_number = number; }
         let number = term(&self.s, number, at);
-        let searched = self.searched_values(cols, at);
+        let searched = self.searched_argument(cols, at);
         proof_decl! { let ghost (r_, e_, l_, n_, o_) = (raw_term, expression, loose, number, searched); }
         let args = vec![
             Argument::Named("text".to_owned(), raw_term),
             Argument::Named("pattern".to_owned(), expression),
             Argument::Named("insensitive".to_owned(), loose),
             Argument::Named("group".to_owned(), number),
-            Argument::Named("event".to_owned(), searched),
+            searched,
         ];
         proof_decl! { let ghost asked_ = args@; }
         let elsewhere = self.asked_box("a free-text group", args, at);
@@ -619,7 +619,7 @@ impl Lowerer<'_> {
                     Value::Str(read_pattern(pattern)->0),
                     Value::Bool(all_flags(pattern, flags).contains('i')),
                     Value::Int(group as int),
-                    event_value(q),
+                    named_event(q),
                 ];
                 assert(worth(w, r_, s, values[0]));
                 lemma_text_worth(w, e_, s, re.pattern@);
@@ -627,8 +627,9 @@ impl Lowerer<'_> {
                 lemma_constant_worth(w, Constant::Int(group as i64), bare_number, s);
                 assert(worth(w, l_, s, values[2]));
                 assert(worth(w, n_, s, values[3]));
-                assert(worth(w, o_, s, values[4]));
-                assert forall|i: int| #![trigger asked_[i]] 0 <= i < asked_.len() implies (asked_[i] matches Argument::Named(_, x) && worth(w, x, s, values[i])) by {}
+                assert forall|i: int| #![trigger asked_[i]] 0 <= i < asked_.len() implies
+                    ((asked_[i] matches Argument::Named(_, x) && worth(w, x, s, values[i]))
+                        || (asked_[i] is Row && values[i] == Value::Map(visible(s.row)))) by {}
                 assert(worth(w, other, s, one(answer(w.env, "a free-text group"@, values))));
             }
         }
@@ -676,6 +677,30 @@ impl Lowerer<'_> {
             }
         }
         r
+    }
+
+    /// The event a search that names no field is asked about.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                (r matches Argument::Named(_, t) && worth(w, t, s, named_event(q)))
+                    || (r is Row && named_event(q) == Value::Map(visible(s.row))),
+    )]
+    fn searched_argument(&self, cols: &Columns, at: ByteSpan) -> Argument {
+        proof! { lemma_event_kept(*cols); }
+        if matches!(cols.event, Event::Kept) {
+            if let Some(of) = self.event(cols, at) {
+                return Argument::Named("event".to_owned(), of);
+            }
+        }
+        self.all_read(cols);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies q.row == s.row by {
+                lemma_seen(self.place(*cols), q, w, s);
+            }
+        }
+        Argument::Row
     }
 
     /// The columns of an expression that is a box: LogScale has the answer for each name.
