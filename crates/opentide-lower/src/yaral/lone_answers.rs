@@ -9,7 +9,8 @@
 //! `zeroed::zeros_typed`), and the pages' answer that two variables may be one event, which means
 //! nothing for a rule of one. Of the module it asks that it is the one that `lower` gives the text
 //! (`answers::answers_file`), where nothing of the text was too large, and that its `main` is no box.
-//! That a rule and a run meet all of [`is_lone_run`] at once is proved in `yaral::lone_example`.
+//! What the rows have under the four names of the rule is said outright too ([`each_says_so`]), by no
+//! lowering. That a rule and a run meet all of [`is_lone_run`] at once is proved in `yaral::lone_example`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;

@@ -1034,10 +1034,11 @@ fn part_of(column: &str, names: &[Option<(String, String)>]) -> Option<usize> {
         decreases names@.len() - k,
     ))]
     while k < names.len() {
-        if let Some((name, element)) = &names[k] {
-            if name.as_str() == column || element.as_str() == column {
+        match &names[k] {
+            Some((name, element)) if name.as_str() == column || element.as_str() == column => {
                 return Some(k);
             }
+            _ => {}
         }
         k += 1;
     }
