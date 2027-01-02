@@ -1859,6 +1859,19 @@ pub(super) open spec fn equals_in_events(query: Query, name: Seq<char>) -> bool 
     exists|k: int| 0 <= k < query.events@.len() && equals_in_line(#[trigger] query.events@[k], name)
 }
 
+/// Without a condition on several inputs each join has none.
+proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
+    requires
+        events.wheres@.len() == 0,
+        proved_in(l),
+    ensures
+        all_put(events),
+        all_covered(l, events),
+        forall|k: int| #[trigger] lines_of(events, order, k).len() == 0,
+{
+}
+
+} // verus!
 /// Whether one of some lines is a `left join` or a `right join`.
 #[verus_spec(r =>
     ensures
@@ -1929,19 +1942,6 @@ fn bare_among_several(inputs: &[Input]) -> bool {
     count > 1 && bare
 }
 
-/// Without a condition on several inputs each join has none.
-proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
-    requires
-        events.wheres@.len() == 0,
-        proved_in(l),
-    ensures
-        all_put(events),
-        all_covered(l, events),
-        forall|k: int| #[trigger] lines_of(events, order, k).len() == 0,
-{
-}
-
-} // verus!
 /// Whether some line of `events` assigns a variable what a function gives.
 #[verus_spec(r =>
     ensures

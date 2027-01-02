@@ -77,10 +77,6 @@ use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
 use opentide_semantics::canonical::get;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Rows that read as those that `inline_command` says of the rows before: the same columns,
