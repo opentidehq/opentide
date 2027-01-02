@@ -5,17 +5,14 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Constant, Keys, Order, Plan, Term, list, text};
+use crate::form::{Agg, Aggregate, Constant, Keys, Order, Plan, Term};
 use crate::placed;
 use crate::words::{Dir, DropKeep, Maps, OnEmpty, Place};
 
 #[cfg(verus_keep_ghost)]
-use crate::made::{each, each_pair, listed};
+use crate::made::{each, each_pair};
 #[cfg(verus_keep_ghost)]
-use crate::made::{put_in, says_plan};
-#[cfg(verus_keep_ghost)]
-use opentide_mir::json;
+use crate::made::{says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -54,16 +51,11 @@ pub(in crate::cql) open spec fn sorts_texts(
     values: formal::Json,
     r: formal::Json,
 ) -> bool {
-    &&& put_in(
-        formal::Json::Object(
-            seq![("scalar"@, plan), ("column"@, formal::Json::Str("$sorted"@))],
-        ),
-        "params"@,
-        formal::Json::List(
-            seq![formal::Json::List(seq![formal::Json::Str("list"@), values])],
-        ),
-        r,
-    )
+    &&& forall|x: means::Term| #[trigger]
+        says_term(r, x) ==> (x matches means::Term::Scalar(p, c, passed) && {
+            &&& says_plan(plan, *p) && c == "$sorted"@
+            &&& passed.len() == 1 && passed[0].0 == "list"@ && says_term(values, passed[0].1)
+        })
     &&& forall|p: means::Plan| #[trigger]
         says_plan(plan, p) ==> sorted_plan(p, "$each"@, "list"@, order)
 }
@@ -122,23 +114,9 @@ impl Lowerer<'_> {
         proof_decl! { let ghost grouped = rows.formal(); }
         let rows = placed::plan(&self.s, rows, at);
         proof_decl! { let ghost plan = rows.formal(); }
-        let list_name = text("list");
         proof_decl! { let ghost values_formal = values.formal(); }
-        let values = values.json();
-        let two = vec![list_name, values];
-        proof_decl! { let ghost both = two@; }
-        let pair = list(two);
-        let one_pair = vec![pair];
-        proof_decl! { let ghost pairs = one_pair@; }
-        let params = list(one_pair);
-        proof! {
-            assert(listed(both)->List_0 =~= seq![formal::Json::Str("list"@), values_formal]);
-            assert(listed(pairs)->List_0 =~= seq![listed(both)]);
-            assert(json(params) =~= formal::Json::List(
-                seq![formal::Json::List(seq![formal::Json::Str("list"@), values_formal])],
-            ));
-        }
-        let r = Term::scalar(rows, SORTED).with("params", params);
+        let passed = vec![("list".to_owned(), values)];
+        let r = Term::scalar_with(rows, SORTED, passed);
         proof! {
             letters!["node" "map" "values" "expand" "group" "input" "set" "columns" "rows" "keys" "aggs"
                 "on_empty" "missing" "empty" "maps" "name" "agg" "of" "order" "where" "elements" "max"

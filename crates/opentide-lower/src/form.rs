@@ -1537,7 +1537,6 @@ impl Term {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
-            r.formal() == formal::Json::Object(seq![("scalar"@, plan.formal()), ("column"@, formal::Json::Str(column@))]),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Scalar(p, c, params) && says_plan(plan.formal(), *p) && c == column@
                     && params.len() == 0),
@@ -1551,6 +1550,37 @@ impl Term {
                 x matches means::Term::Scalar(p, c, params) && says_plan(plan.formal(), *p) && c == column@
                     && params.len() == 0) by {
                 lemma_scalar(plan.formal(), column@, x);
+            }
+        }
+        Self(r)
+    }
+
+    /// The same of a plan that is passed values.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
+                x matches means::Term::Scalar(p, c, passed) && says_plan(plan.formal(), *p) && c == column@
+                    && passed.len() == params@.len() && forall|i: int| 0 <= i < passed.len()
+                    ==> (#[trigger] passed[i]).0 == params@[i].0@ && says_term(params@[i].1.formal(), passed[i].1)),
+    )]
+    pub fn scalar_with(plan: Plan, column: &str, params: Vec<(String, Self)>) -> Self {
+        proof_decl! { let ghost given = params@; }
+        let passed = pairs(params);
+        proof_decl! { let ghost listed = json(passed); }
+        let r = object(vec![("scalar", plan.0), ("column", text(column)), ("params", passed)]);
+        proof! {
+            assert(json(r)->Object_0 =~= seq![("scalar"@, plan.formal()), ("column"@, formal::Json::Str(column@)), ("params"@, listed)]);
+            assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
+                x matches means::Term::Scalar(p, c, passed) && says_plan(plan.formal(), *p) && c == column@
+                    && passed.len() == given.len() && forall|i: int| 0 <= i < passed.len()
+                    ==> (#[trigger] passed[i]).0 == given[i].0@ && says_term(given[i].1.formal(), passed[i].1)) by {
+                lemma_scalar_params(plan.formal(), column@, listed, x);
+                let ps = x->Scalar_2;
+                assert forall|i: int| 0 <= i < ps.len() implies (#[trigger] ps[i]).0 == given[i].0@
+                    && says_term(given[i].1.formal(), ps[i].1) by {
+                    assert(listed->List_0[i] == pair(given[i]));
+                }
             }
         }
         Self(r)
