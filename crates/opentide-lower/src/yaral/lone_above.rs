@@ -226,7 +226,7 @@ proof fn lemma_lone_placeholders(
         assert(set[j] == ("$ph."@ + x, own_value(ctx, v, b, cols[j])));
         lemma_same_end("$ph."@, x, name);
         lemma_col_named(m, ctx, 0, f, j);
-        lemma_col_line(m, ctx, j);
+        lemma_col_line(m, ctx, 0, j);
         assert(defines(ctx.query, cols[j], name));
         assert(given_by(ctx, p, cols[j]) == own_value(ctx, v, b, cols[j]));
         assert("$ph."@.is_prefix_of(full)) by {
@@ -239,22 +239,22 @@ proof fn lemma_lone_placeholders(
 
 /// The line of a column is a line of the query.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_col_line(m: Made, ctx: Pages, k: int)
+pub(super) proof fn lemma_col_line(m: Made, ctx: Pages, i: int, k: int)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
-        0 < m.was.inputs@.len(),
-        0 <= k < cols_of(m, 0).len(),
+        0 <= i < m.was.inputs@.len(),
+        0 <= k < cols_of(m, i).len(),
     ensures
-        is_line(ctx.query, cols_of(m, 0)[k]),
+        is_line(ctx.query, cols_of(m, i)[k]),
 {
-    let wrote = m.by.bound[0];
+    let wrote = m.by.bound[i];
     assert(super::sorting::just_those(
         wrote,
         m.steps.len() as int,
-        super::marked::column_on(m.steps, 0),
+        super::marked::column_on(m.steps, i),
     ));
-    assert(super::marked::column_on(m.steps, 0)(wrote[k]));
+    assert(super::marked::column_on(m.steps, i)(wrote[k]));
 }
 
 /// A row above the window of the one input fits what is asked of its event.

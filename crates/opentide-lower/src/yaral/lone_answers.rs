@@ -56,7 +56,6 @@ use super::meaning::stages::outcomes::{
 };
 use super::meaning::stages::reads::{match_by, variables};
 use super::meaning::{applied, held, value};
-use super::ordinary::only;
 use super::page::rows_fit;
 use super::parts::children;
 use super::query::assembled;
@@ -226,21 +225,15 @@ proof fn lemma_picks_given(ctx: Pages, vars: Seq<Text>, span: Option<Span>, m: M
     super::lone_fed::lemma_vars_one(ctx.query, vars, v);
     super::aboved::lemma_row_picks(ctx, vars, span, m);
     assert(vars[0] == v);
-    let of = super::members::options_of(ctx, keeps(ctx, span));
-    let every = super::chosen::all_picks(vars, of);
-    let k = choose|k: int| 0 <= k < every.len() && every[k] == m.picks;
-    super::chosen::lemma_picks_named(vars, of, k);
-    let b = m.picks[v];
-    assert(m.picks =~= only(v, b)) by {
-        assert forall|u: Text| #[trigger] m.picks.dom().contains(u) implies u == v by {
-            assert(vars.to_set().contains(u));
-            assert(vars.contains(u));
-        }
+    assert forall|u: Text| #[trigger] variables(ctx.query).contains(u) implies m.picks.contains_key(
+        u,
+    ) && events_read(ctx, u) by {
+        assert(u == v);
+        assert(m.picks.contains_key(vars[0]));
     }
-    assert(super::ordinary::is_choice(ctx, only(v, b)));
+    super::lone_fed::lemma_all_read(ctx, m.picks);
 }
 
-// ---- The windows
 /// An event with a time has a window.
 proof fn lemma_has_span(ctx: Pages, asked: Matched, lie: Lie)
     requires

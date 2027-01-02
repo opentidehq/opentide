@@ -81,7 +81,7 @@ use super::fits::answers_boxes;
 use super::laid_fits::of_held;
 use super::laid_lines::{has_field, lines_valued};
 use super::lone_answers::{has_time, host_is_text, is_lone_run};
-use super::lone_fed::{event_read, events_read, run_read, shaped_at, starts_fit};
+use super::lone_fed::{event_read, events_read, own_given, run_read, shaped_at, starts_fit};
 use super::lone_grouped::{row_told, rows_told};
 use super::lone_met::run_gives;
 use super::lone_rule::{gives, is_field, is_lone_rule};
@@ -1122,10 +1122,8 @@ proof fn lemma_events_read(ctx: Pages, host: Path, kind: Path, id: Path)
     #[trigger] ctx.data.events[k]).record == the_row(t) by {
         reveal(is_example);
     }
-    assert forall|b: Bound| #[trigger] is_choice(ctx, only("e"@, b)) implies all_given(
-        ctx,
-        only("e"@, b),
-    ) && lines_valued(ctx, "e"@, b) by {
+    assert forall|b: Bound| #[trigger] is_choice(ctx, only("e"@, b)) implies own_given(ctx, "e"@, b)
+        && lines_valued(ctx, "e"@, b) by {
         lemma_all_given(ctx, b, host, kind, id);
         lemma_lines_valued(ctx, b, host, kind, id);
     }
