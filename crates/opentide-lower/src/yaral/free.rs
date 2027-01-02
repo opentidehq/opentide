@@ -11,7 +11,7 @@
 use opentide_core::ByteSpan;
 use opentide_semantics::keys::as_keys;
 use opentide_semantics::value::{Key, Text, Value, key};
-use opentide_yaral::reading::{Call, Kind, Path, Query, Says};
+use opentide_yaral::reading::{Call, Kind, Part, Path, Query, Says};
 use vstd::prelude::*;
 use vstd::seq_lib::group_to_multiset_ensures;
 
@@ -27,8 +27,9 @@ use super::meaning::stages::outcomes::{
     argument, assign_all, calls_of, column, counted, is_total, totals_fit,
 };
 use super::meaning::stages::reads::{match_by, variables};
-use super::meaning::{atom, eaches_of, grouped_side, holds, tested, typing};
+use super::meaning::{atom, eaches_of, holds, tested, typing, value_in};
 use super::rule_asked::{is_rule_of_two, names_told, said};
+use super::rule_met::is_over;
 use super::shown::{is_of_match, part_in};
 
 verus! {
@@ -359,6 +360,45 @@ pub(super) open spec fn groups_by_text(ctx: Pages) -> bool {
             && !first_of(g).held.typed.dom().contains("n"@)
 }
 
+/// What a test reads of `$n` or of a number is the same of both, and it is read as one value of no
+/// type of an enum.
+proof fn lemma_side_same(p: Asked, q: Asked, part: Part)
+    requires
+        q == (Asked { of: q.of, typed: q.typed, ..p }),
+        !p.typed.dom().contains("n"@),
+        !q.typed.dom().contains("n"@),
+        part.is is Int || (part.is matches Kind::Variable(x) && x@ == "n"@),
+    ensures
+        value_in(p, part, 2, None) == value_in(q, part, 2, None),
+        eaches_of(part).len() == 0,
+        !(typing(p, part) is Enum) && !(typing(q, part) is Enum),
+{
+    assert(super::meaning::leaf(p, part, 2, None) == super::meaning::leaf(q, part, 2, None));
+}
+
+/// Whether `$n > 3` holds is the same of two things that are asked, where they differ in their events
+/// alone, of which none gives `$n` a type.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_over_same(p: Asked, q: Asked, part: Part, by: int)
+    requires
+        q == (Asked { of: q.of, typed: q.typed, ..p }),
+        !p.typed.dom().contains("n"@),
+        !q.typed.dom().contains("n"@),
+        is_over(part, by),
+    ensures
+        holds(p, part, 1) == holds(q, part, 1),
+{
+    hide(value_in);
+    hide(typing);
+    if let Kind::Compare(left, _, right, _) = part.is {
+        lemma_side_same(p, q, *left);
+        lemma_side_same(p, q, *right);
+        assert(eaches_of(part).len() == 0);
+        assert(atom(p, part, 1, None) == atom(q, part, 1, None));
+        assert(tested(p, part, 1) == tested(q, part, 1));
+    }
+}
+
 /// The `condition` of the rule reads what is counted of a group and what `$n` is.
 #[verifier::spinoff_prover]
 proof fn lemma_condition_same(
@@ -385,33 +425,7 @@ proof fn lemma_condition_same(
     if let Kind::And(of) = all.is {
         assert(holds(p, of@[0], 1) == holds(q, of@[0], 1));
         assert(holds(p, of@[1], 1) == holds(q, of@[1], 1));
-        if let Kind::Compare(left, _, right, _) = of@[2].is {
-            assert(super::meaning::value_in(p, *left, 2, None) == super::meaning::value_in(
-                q,
-                *left,
-                2,
-                None,
-            ));
-            assert(super::meaning::value_in(p, *right, 2, None) == super::meaning::value_in(
-                q,
-                *right,
-                2,
-                None,
-            ));
-        }
-        let more = of@[2];
-        if let Kind::Compare(left, _, right, _) = more.is {
-            assert(eaches_of(*left) =~= Seq::empty());
-            assert(eaches_of(*right) =~= Seq::empty());
-            assert(eaches_of(more).len() == 0);
-            assert(typing(p, *left) is Unknown && typing(q, *left) is Unknown);
-            assert(!(typing(p, *right) is Enum) && !(typing(q, *right) is Enum));
-            assert(grouped_side(p, *left) is None && grouped_side(q, *left) is None);
-            assert(grouped_side(p, *right) is None && grouped_side(q, *right) is None);
-            assert(atom(p, more, 1, None) == atom(q, more, 1, None));
-            assert(tested(p, more, 1) == tested(q, more, 1));
-        }
-        assert(holds(p, more, 1) == holds(q, more, 1));
+        lemma_over_same(p, q, of@[2], 3);
         assert(holds(p, all, 0) == holds(q, all, 0)) by {
             assert forall|i: int| 0 <= i < of@.len() implies holds(p, #[trigger] of@[i], 1)
                 == holds(q, of@[i], 1) by {
@@ -423,7 +437,7 @@ proof fn lemma_condition_same(
 }
 
 /// One count for each of some names.
-proof fn lemma_counts_each(ctx: Pages, members: Seq<Member>, names: Seq<Text>)
+pub(super) proof fn lemma_counts_each(ctx: Pages, members: Seq<Member>, names: Seq<Text>)
     ensures
         forall|name: Text| #[trigger]
             counts_of(ctx, members, names).dom().contains(name) == names.contains(name),

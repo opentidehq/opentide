@@ -554,7 +554,15 @@ pub(super) proof fn lemma_windows_alike(ctx: Pages)
         all.map_values(|at: (int, int)| blocks(at.0, at.1, size, tumbling_origin(env, size)))
     } else {
         all.map_values(
-            |at: (int, int)| hops(env, at.0, at.1, size, hop_step(env, size), hop_origin(env)),
+            |at: (int, int)|
+                hops(
+                    env,
+                    at.0,
+                    at.1,
+                    size,
+                    hop_step(env, window.seconds->0 as int),
+                    hop_origin(env),
+                ),
         )
     };
     lemma_flat_all(each, p);

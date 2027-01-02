@@ -378,52 +378,52 @@ pub(super) fn nearest(given: &[Given], why: &Unknown) -> Term {
     r
 }
 
-/// The natural logarithm of a value, and the open value where it has none.
+/// The natural logarithm of a value, and the vendor's answer where it has none.
 #[verus_spec(r =>
     requires
         given@.len() > 0,
     ensures
         plainly(r.formal()),
-        why.name() == "yaral:log_domain"@ ==> forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
-            #![trigger all_worth(w, terms_of(given@), at, values), math_log(q, values)]
-            q.env == w.env && all_worth(w, terms_of(given@), at, values) ==> worth(
+        other matches Some(own) ==> forall|w: World, at: Scope, values: Seq<Value>, unknown: Value|
+            #![trigger all_worth(w, terms_of(given@), at, values), math_log(values, unknown)]
+            worth(w, own, at, unknown) && all_worth(w, terms_of(given@), at, values) ==> worth(
                 w,
                 r,
                 at,
-                math_log(q, values),
+                math_log(values, unknown),
             ),
 )]
-pub(super) fn logarithm(given: &[Given], why: &Unknown) -> Term {
+pub(super) fn logarithm(given: &[Given], other: Option<Term>) -> Term {
     let of = given[0].term.again();
     proof_decl! { let ghost value = of; }
     let args = vec![of];
     proof_decl! { let ghost asked = args@; }
     let made = Term::call("log", args);
     proof_decl! { let ghost written = made; }
-    let none = Term::any(why);
-    proof_decl! { let ghost nothing = none; }
-    let r = or_else(made, none);
+    proof! { reveal_strlit("log"); reveal_strlit("row"); }
+    let Some(own) = other else {
+        return made;
+    };
+    proof_decl! { let ghost vendor = own; }
+    let r = or_else(made, own);
     proof! {
         assert(asked =~= seq![value]);
-        if why.name() == "yaral:log_domain"@ {
-            assert forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
-                #![trigger all_worth(w, terms_of(given@), at, values), math_log(q, values)]
-                q.env == w.env && all_worth(w, terms_of(given@), at, values) implies worth(
-                    w,
-                    r,
-                    at,
-                    math_log(q, values),
-                ) by {
-                let v = values[0];
-                assert(terms_of(given@)[0] == given@[0].term);
-                assert(worth(w, given@[0].term, at, v));
-                lemma_same_worth(w, given@[0].term, value, at, v);
-                lemma_one_is_settled(v);
-                assert(number(v) == number(one(v)));
-                assert(real_call(RealFunction::Ln, v, v) == real_call(RealFunction::Ln, argument(values, 0), argument(values, 0)));
-                lemma_log_worth(written, asked, w, at, v);
-                lemma_open_worth(nothing, *why, w, at);
-            }
+        assert forall|w: World, at: Scope, values: Seq<Value>, unknown: Value|
+            #![trigger all_worth(w, terms_of(given@), at, values), math_log(values, unknown)]
+            worth(w, vendor, at, unknown) && all_worth(w, terms_of(given@), at, values) implies worth(
+                w,
+                r,
+                at,
+                math_log(values, unknown),
+            ) by {
+            let v = values[0];
+            assert(terms_of(given@)[0] == given@[0].term);
+            assert(worth(w, given@[0].term, at, v));
+            lemma_same_worth(w, given@[0].term, value, at, v);
+            lemma_one_is_settled(v);
+            assert(number(v) == number(one(v)));
+            assert(real_call(RealFunction::Ln, v, v) == real_call(RealFunction::Ln, argument(values, 0), argument(values, 0)));
+            lemma_log_worth(written, asked, w, at, v);
         }
     }
     r

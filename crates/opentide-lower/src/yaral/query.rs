@@ -37,6 +37,8 @@ use super::compare::swapped;
 use super::expr::only_told;
 use super::fields::{self, Raw, Source};
 #[cfg(verus_keep_ghost)]
+use super::fits::comes_from;
+#[cfg(verus_keep_ghost)]
 use super::given::{gives_field, used_told};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{names_part, names_parts};
@@ -46,22 +48,36 @@ use super::lines::assigned;
 #[cfg(verus_keep_ghost)]
 use super::marked::{definitions_told, names_in};
 #[cfg(verus_keep_ghost)]
+use super::meaning::asked::From;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::conditions::{forces, holds_without, stands_for};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::{from_of, is_table, table_var};
 use super::named::Named;
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_pointed_push, lemma_preorder, pointed, preorder};
 #[cfg(verus_keep_ghost)]
+use super::read_vars::{lemma_crossed, lemma_uses_wanted};
+#[cfg(verus_keep_ghost)]
 use super::shape::is_a_box;
 #[cfg(verus_keep_ghost)]
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
+use super::sourced::{
+    Want, all_shaped, from_found, from_one, inputs_sourced, is_pair, lemma_found_sources,
+    lemma_name_again, lemma_name_first, lemma_one_more_wanted, lemma_one_pair, lemma_one_sign,
+    lines_wanted, match_wanted, names_found, names_sourced, one_wanted, one_way, parts_wanted,
+    query_wanted, reads_wanted, shaped, sources_plain,
+};
+#[cfg(verus_keep_ghost)]
 use super::started::{
     all_differ, are_added, are_found, gives_name, groups_first, has_name, has_named, has_part,
-    is_found, is_named_by, is_sourced, lemma_all_events, lemma_are_found, lemma_one_added,
-    lemma_one_found, lemma_one_named, lemma_one_sourced, lemma_same_sourced, line_assigns,
-    lines_assign, lines_cross, lines_name, match_names_one, may_name, names_apart, names_first,
-    names_input, names_one, names_told, nothing_later, one_names, parts_name, reads_name, said_by,
+    is_found, is_named_by, is_sourced, is_taken, lemma_all_events, lemma_are_found,
+    lemma_one_added, lemma_one_found, lemma_one_named, lemma_one_sourced, lemma_same_sourced,
+    line_assigns, lines_assign, lines_cross, lines_name, match_names_one, may_name, names_apart,
+    names_first, names_input, names_one, names_told, no_stages, nothing_later, one_names,
+    parts_name, reads_name, said_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::whole::{
@@ -286,6 +302,13 @@ pub(super) open spec fn shown_reads(query: Query, staged: bool, v: Text) -> bool
     ensures
         forall|v: Text| #[trigger]
             is_found(final(out)@, v) == (is_found(old(out)@, v) || reads_name(*part, v)),
+        forall|v: Text, root: Root0|
+            root != Root0::Table ==> #[trigger] is_pair(final(out)@, v, Some(root)) == (is_pair(
+                old(out)@,
+                v,
+                Some(root),
+            ) || reads_wanted(*part, Want::From(v, root))),
+        all_shaped(old(out)@) && !reads_wanted(*part, Want::Misshapen) ==> all_shaped(final(out)@),
 )]
 fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
     let mut parts = Vec::new();
@@ -304,6 +327,14 @@ fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
                     n as int,
                     v,
                 )),
+            forall|v: Text, root: Root0|
+                root != Root0::Table ==> #[trigger] is_pair(out@, v, Some(root)) == (is_pair(
+                    old(out)@,
+                    v,
+                    Some(root),
+                ) || one_wanted(preorder(*part), n as int, Want::From(v, root))),
+            all_shaped(old(out)@) && !one_wanted(preorder(*part), n as int, Want::Misshapen)
+                ==> all_shaped(out@),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
@@ -313,18 +344,29 @@ fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
             Kind::Field(Path { of, steps, .. }) => {
                 let root = root0(steps.first());
                 out.push((of.clone(), root));
-                proof! { assert(out@.drop_last() =~= had); lemma_one_found(had, out@); }
+                proof! {
+                    assert(out@.drop_last() =~= had);
+                    lemma_one_found(had, out@);
+                    lemma_one_pair(had, out@);
+                }
             }
             Kind::Column(table, _) => {
                 let mut name = "%".to_owned();
                 name.push_str(table.as_str());
                 out.push((name, Some(Root0::Table)));
-                proof! { assert(out@.drop_last() =~= had); lemma_one_found(had, out@); }
+                proof! {
+                    reveal_strlit("%");
+                    assert(out@.last().0@ =~= table_var(table@));
+                    assert(out@.drop_last() =~= had);
+                    lemma_one_found(had, out@);
+                    lemma_one_pair(had, out@);
+                }
             }
             _ => {}
         }
         proof! {
             lemma_one_named(preorder(*part), n as int);
+            lemma_one_more_wanted(preorder(*part), n as int);
         }
         n += 1;
     }
@@ -339,6 +381,15 @@ fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
                 lines@.len() as int,
                 v,
             )),
+        forall|v: Text, root: Root0|
+            root != Root0::Table ==> #[trigger] is_pair(final(out)@, v, Some(root)) == (is_pair(
+                old(out)@,
+                v,
+                Some(root),
+            ) || lines_wanted(lines@, lines@.len() as int, Want::From(v, root))),
+        all_shaped(old(out)@) && !lines_wanted(lines@, lines@.len() as int, Want::Misshapen) ==> all_shaped(
+            final(out)@,
+        ),
 )]
 fn variables_in(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
     let mut n = 0;
@@ -347,6 +398,13 @@ fn variables_in(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
             n <= lines@.len(),
             forall|v: Text| #[trigger]
                 is_found(out@, v) == (is_found(old(out)@, v) || lines_name(lines@, n as int, v)),
+            forall|v: Text, root: Root0|
+                root != Root0::Table ==> #[trigger] is_pair(out@, v, Some(root)) == (is_pair(
+                    old(out)@,
+                    v,
+                    Some(root),
+                ) || lines_wanted(lines@, n as int, Want::From(v, root))),
+            all_shaped(old(out)@) && !lines_wanted(lines@, n as int, Want::Misshapen) ==> all_shaped(out@),
         decreases lines@.len() - n,
     ))]
     while n < lines.len() {
@@ -366,6 +424,15 @@ fn variables_in(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
                 parts@.len() as int,
                 v,
             )),
+        forall|v: Text, root: Root0|
+            root != Root0::Table ==> #[trigger] is_pair(final(out)@, v, Some(root)) == (is_pair(
+                old(out)@,
+                v,
+                Some(root),
+            ) || parts_wanted(parts@, parts@.len() as int, Want::From(v, root))),
+        all_shaped(old(out)@) && !parts_wanted(parts@, parts@.len() as int, Want::Misshapen) ==> all_shaped(
+            final(out)@,
+        ),
 )]
 fn variables_among(parts: &[Part], out: &mut Vec<(String, Option<Root0>)>) {
     let mut n = 0;
@@ -374,6 +441,13 @@ fn variables_among(parts: &[Part], out: &mut Vec<(String, Option<Root0>)>) {
             n <= parts@.len(),
             forall|v: Text| #[trigger]
                 is_found(out@, v) == (is_found(old(out)@, v) || parts_name(parts@, n as int, v)),
+            forall|v: Text, root: Root0|
+                root != Root0::Table ==> #[trigger] is_pair(out@, v, Some(root)) == (is_pair(
+                    old(out)@,
+                    v,
+                    Some(root),
+                ) || parts_wanted(parts@, n as int, Want::From(v, root))),
+            all_shaped(old(out)@) && !parts_wanted(parts@, n as int, Want::Misshapen) ==> all_shaped(out@),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
@@ -391,6 +465,12 @@ fn variables_among(parts: &[Part], out: &mut Vec<(String, Option<Root0>)>) {
                 lines@.len() as int,
                 v,
             )),
+        forall|v: Text, root: Root0| #[trigger]
+            is_pair(final(out)@, v, Some(root)) == is_pair(old(out)@, v, Some(root)),
+        all_shaped(old(out)@) && (forall|v: Text| #[trigger]
+            lines_cross(lines@, lines@.len() as int, v) ==> !is_table(v)) ==> all_shaped(
+            final(out)@,
+        ),
 )]
 fn variables_crossed(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
     let mut n = 0;
@@ -399,6 +479,10 @@ fn variables_crossed(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
             n <= lines@.len(),
             forall|v: Text| #[trigger]
                 is_found(out@, v) == (is_found(old(out)@, v) || lines_cross(lines@, n as int, v)),
+            forall|v: Text, root: Root0| #[trigger]
+                is_pair(out@, v, Some(root)) == is_pair(old(out)@, v, Some(root)),
+            all_shaped(old(out)@) && (forall|v: Text| #[trigger]
+                lines_cross(lines@, lines@.len() as int, v) ==> !is_table(v)) ==> all_shaped(out@),
         decreases lines@.len() - n,
     ))]
     while n < lines.len() {
@@ -415,12 +499,22 @@ fn variables_crossed(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
                             n as int,
                             v,
                         ) || names_one(variables@, k as int, v)),
+        forall|v: Text, root: Root0| #[trigger]
+            is_pair(out@, v, Some(root)) == is_pair(old(out)@, v, Some(root)),
+        all_shaped(old(out)@) && (forall|v: Text| #[trigger]
+            lines_cross(lines@, lines@.len() as int, v) ==> !is_table(v)) ==> all_shaped(out@),
                 decreases variables@.len() - k,
             ))]
             while k < variables.len() {
                 proof_decl! { let ghost had = out@; }
                 out.push((variables[k].clone(), None));
-                proof! { assert(out@.drop_last() =~= had); lemma_one_found(had, out@); }
+                proof! {
+                    assert(names_one(variables@, variables@.len() as int, variables@[k as int]@));
+                    assert(lines_cross(lines@, lines@.len() as int, variables@[k as int]@));
+                    assert(out@.drop_last() =~= had);
+                    lemma_one_found(had, out@);
+                    lemma_one_pair(had, out@);
+                }
                 k += 1;
             }
         }
@@ -467,6 +561,11 @@ impl Lowering<'_, '_> {
                 final(self).inputs@,
                 *parts,
             ),
+            old(self).inputs@.len() == 0 && nothing_later(*parts) && no_stages(*old(self))
+                && sources_plain(*parts) && parts.matched@.len() <= 1 ==> inputs_sourced(
+                *parts,
+                final(self).inputs@,
+            ),
     )]
     pub(super) fn scan(&mut self, parts: &Query) {
         let mut found: Vec<(String, Option<Root0>)> = Vec::new();
@@ -480,21 +579,52 @@ impl Lowering<'_, '_> {
                 n <= parts.matched@.len(),
                 forall|v: Text| #[trigger]
                     is_found(found@, v) == (is_found(had, v) || match_names_one(*parts, n as int, v)),
+                forall|v: Text, root: Root0|
+                    root != Root0::Table ==> #[trigger] is_pair(found@, v, Some(root)) == (is_pair(
+                        had,
+                        v,
+                        Some(root),
+                    ) || match_wanted(*parts, n as int, Want::From(v, root))),
+                all_shaped(had) && !match_wanted(*parts, n as int, Want::Misshapen) ==> all_shaped(
+                    found@,
+                ),
             decreases parts.matched@.len() - n,
         ))]
         while n < parts.matched.len() {
             variables_among(&parts.matched[n].by, &mut found);
             n += 1;
         }
+        proof_decl! { let ghost matched = found@; }
         self.variables_later(parts, &mut found);
         variables_crossed(&parts.events, &mut found);
         proof! {
             if nothing_later(*parts) {
                 assert forall|v: Text| #[trigger] is_found(found@, v) == names_input(*parts, v) by {}
             }
+            if nothing_later(*parts) && sources_plain(*parts) && parts.matched@.len() <= 1 {
+                lemma_uses_wanted(*parts, Want::Misshapen);
+                assert forall|v: Text| #[trigger]
+                    lines_cross(parts.events@, parts.events@.len() as int, v) implies !is_table(v) by {
+                    lemma_crossed(parts.events@, v);
+                }
+                assert(all_shaped(had));
+                assert(all_shaped(matched));
+                assert forall|v: Text, root: Root0| root != Root0::Table implies #[trigger] is_pair(
+                    found@,
+                    v,
+                    Some(root),
+                ) == query_wanted(*parts, Want::From(v, root)) by {
+                    assert(is_pair(found@, v, Some(root)) == is_pair(matched, v, Some(root)));
+                }
+                lemma_found_sources(*parts, found@);
+            }
         }
         let names = self.sources_of(found.as_slice());
         proof! {
+            if no_stages(*old(self)) && nothing_later(*parts) && sources_plain(*parts)
+                && parts.matched@.len() <= 1 {
+                assert(names_sourced(*parts, names@));
+            }
             if self.inputs@.len() == 0 {
                 assert(are_added(self.inputs@, names@, true, 0));
             }
@@ -518,6 +648,25 @@ impl Lowering<'_, '_> {
                     assert(is_sourced(names@, v) == is_found(found@, v));
                 }
                 lemma_are_found(had, self.inputs@, names@, *parts);
+                if no_stages(*old(self)) && sources_plain(*parts) && parts.matched@.len() <= 1 {
+                    assert(inputs_sourced(*parts, had));
+                    if had.len() == 0 {
+                        assert(found@.len() == 0) by {
+                            if found@.len() > 0 {
+                                assert(is_found(found@, found@[0].0@));
+                                assert(is_sourced(names@, found@[0].0@));
+                                let k = choose|k: int|
+                                    0 <= k < names@.len() && (#[trigger] names@[k]).0@ == found@[0].0@;
+                                assert(is_taken(names@, false, names@.len() as int, k));
+                            }
+                        }
+                        assert(from_found(found@, ""@) == from_of(*parts, Set::empty(), ""@)) by {
+                            reveal_strlit("");
+                        }
+                        reveal_strlit("");
+                        assert(inputs_sourced(*parts, self.inputs@));
+                    }
+                }
             }
         }
     }
@@ -611,6 +760,7 @@ impl Lowering<'_, '_> {
         ensures
             all_differ(r@),
             forall|v: Text| #[trigger] is_sourced(r@, v) == is_found(found@, v),
+            no_stages(*self) && all_shaped(found@) && one_way(found@) ==> names_found(r@, found@),
     )]
     fn sources_of(&self, found: &[(String, Option<Root0>)]) -> Vec<(String, Source)> {
         let mut names: Vec<(String, Source)> = Vec::new();
@@ -621,24 +771,49 @@ impl Lowering<'_, '_> {
                 all_differ(names@),
                 forall|v: Text| #[trigger]
                     is_sourced(names@, v) == is_found(found@.take(n as int), v),
+                no_stages(*self) && all_shaped(found@) && one_way(found@) ==> names_found(
+                    names@,
+                    found@.take(n as int),
+                ),
             decreases found@.len() - n,
         ))]
         while n < found.len() {
             proof_decl! { let ghost had = names@; }
             let name = &found[n].0;
             let source = self.source_of(name.as_str(), found[n].1);
+            proof_decl! { let ghost own = source; }
+            proof! {
+                if no_stages(*self) && all_shaped(found@) {
+                    assert(shaped(found@[n as int].0@, found@[n as int].1));
+                    if found@[n as int].1 == Some(Root0::Table) {
+                        if let Source::Table(of) = own {
+                            lemma_one_sign(name@, of@);
+                        }
+                    }
+                    assert(comes_from(own, from_one(found@[n as int].0@, found@[n as int].1)));
+                }
+            }
             match place_named(names.as_slice(), name.as_str()) {
                 Some(at) => {
                     if matches!(names[at].1, Source::Events) && !matches!(source, Source::Events) {
                         names[at] = (name.clone(), source);
                     }
-                    proof! { lemma_same_sourced(had, names@); }
+                    proof! {
+                        lemma_same_sourced(had, names@);
+                        if no_stages(*self) && all_shaped(found@) && one_way(found@) {
+                            assert(is_sourced(had, name@));
+                            lemma_name_again(found@, n as int, had, names@, at as int, own);
+                        }
+                    }
                 }
                 None => {
                     names.push((name.clone(), source));
                     proof! {
                         lemma_one_sourced(had, names@.last());
                         assert(names@ =~= had.push(names@.last()));
+                        if no_stages(*self) && all_shaped(found@) && one_way(found@) {
+                            lemma_name_first(found@, n as int, had, names@.last());
+                        }
                     }
                 }
             }
@@ -701,6 +876,10 @@ impl Lowering<'_, '_> {
                 events,
                 names@.len() as int,
             ),
+            forall|query: Query|
+                #![trigger inputs_sourced(query, final(self).inputs@)]
+                inputs_sourced(query, old(self).inputs@) && names_sourced(query, names@)
+                    ==> inputs_sourced(query, final(self).inputs@),
     )]
     fn add_inputs(&mut self, names: &[(String, Source)], events: bool, at: ByteSpan) {
         let mut n = 0;
@@ -714,6 +893,10 @@ impl Lowering<'_, '_> {
                     events,
                     n as int,
                 ),
+                forall|query: Query|
+                    #![trigger inputs_sourced(query, self.inputs@)]
+                    inputs_sourced(query, old(self).inputs@) && names_sourced(query, names@)
+                        ==> inputs_sourced(query, self.inputs@),
             decreases names@.len() - n,
         ))]
         while n < names.len() {
@@ -725,9 +908,25 @@ impl Lowering<'_, '_> {
             );
             if first == events {
                 self.inputs
-                    .push(fields::Input::new(name.as_str(), source.clone(), at));
+                    .push(fields::Input::new(name.as_str(), copied(source), at));
             }
             proof! {
+                assert forall|query: Query| inputs_sourced(query, old(self).inputs@)
+                    && names_sourced(query, names@) implies #[trigger] inputs_sourced(
+                    query,
+                    self.inputs@,
+                ) by {
+                    assert(inputs_sourced(query, had));
+                    assert(comes_from(names@[n as int].1, from_of(query, Set::empty(), name@)));
+                    assert forall|i: int| 0 <= i < self.inputs@.len() implies comes_from(
+                        (#[trigger] self.inputs@[i]).source,
+                        from_of(query, Set::empty(), self.inputs@[i].var@),
+                    ) by {
+                        if i < had.len() {
+                            assert(self.inputs@[i] == had[i]);
+                        }
+                    }
+                }
                 if all_differ(names@) && are_added(old(self).inputs@, names@, events, 0) {
                     assert(first == events ==> self.inputs@.drop_last() =~= had);
                     lemma_one_added(had, self.inputs@, names@, events, n as int);
@@ -735,6 +934,21 @@ impl Lowering<'_, '_> {
             }
             n += 1;
         }
+    }
+}
+
+/// A source once more.
+#[verus_spec(r =>
+    ensures
+        forall|from: From| #[trigger] comes_from(r, from) == comes_from(*source, from),
+)]
+fn copied(source: &Source) -> Source {
+    match source {
+        Source::Events => Source::Events,
+        Source::Graph => Source::Graph,
+        Source::Detections => Source::Detections,
+        Source::Table(name) => Source::Table(name.clone()),
+        Source::Stage(name) => Source::Stage(name.clone()),
     }
 }
 

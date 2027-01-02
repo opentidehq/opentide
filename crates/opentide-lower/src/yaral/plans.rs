@@ -39,12 +39,15 @@ use vstd::prelude::*;
 use super::Placeholder;
 #[cfg(verus_keep_ghost)]
 use super::apart::{UpApart, is_up_apart, joins_apart, lemma_up_stands, stands_up};
+#[cfg(verus_only)]
+use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
 use super::carried::above;
 use super::carried::under;
 #[cfg(verus_keep_ghost)]
 use super::chained::{all_covered, all_put, is_chain, lines_of};
 use super::coded::or_else;
+use super::columns::spares_all;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, none_optional, reads};
 #[cfg(verus_keep_ghost)]
@@ -559,6 +562,20 @@ proof fn lemma_put_on(
 }
 
 } // verus!
+/// Whether a query says nothing after its `condition`.
+#[verus_spec(r =>
+    ensures
+        r == ends_there(*query),
+)]
+pub(super) fn says_nothing_after(query: &Query) -> bool {
+    query.dedup.is_empty()
+        && query.order.is_empty()
+        && query.limit.is_empty()
+        && query.select.is_empty()
+        && query.unselect.is_empty()
+        && query.export.is_empty()
+        && query.options.is_empty()
+}
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -1462,14 +1479,7 @@ impl Lowering<'_, '_> {
             !old(self).search && ends_there(*parts) ==> r@.len() == 0 && *final(self) == *old(self),
     )]
     fn steps_said(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
-        let ends = parts.dedup.is_empty()
-            && parts.order.is_empty()
-            && parts.limit.is_empty()
-            && parts.select.is_empty()
-            && parts.unselect.is_empty()
-            && parts.export.is_empty()
-            && parts.options.is_empty();
-        if ends && !self.search {
+        if says_nothing_after(parts) && !self.search {
             return Vec::new();
         }
         self.sections_said(parts, grouped)
@@ -1608,8 +1618,19 @@ impl Lowering<'_, '_> {
         let order = self.join_order(&events, window.as_ref());
         proof! { if plain { lemma_no_wheres(was, events, order@); } }
         let joins = self.chains(&events, order.as_slice());
-        proof_decl! { let ghost at_joins = *self; }
+        proof_decl! { let ghost chained = *self; }
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
+        // Neither happens to a query that was read from a text.
+        if self.optional.is_empty() && !self.lay_anew(parts) {
+            return whole_box("yaral.field", "a column that is no field of the query", at);
+        }
+        if !spares_all(self.inputs.as_slice()) {
+            return whole_box("yaral.field", "a field named as a column of the plan", at);
+        }
         let tail = self.steps_said(parts, grouped);
+        proof_decl! { let ghost at_joins = *self; }
         proof_decl! {
             let ghost chain = joins@[0]@[0]@;
             let ghost mut up: UpApart = arbitrary();
@@ -1626,6 +1647,9 @@ impl Lowering<'_, '_> {
         proof! {
             if plain {
                 assert(is_order(order@, was.inputs@.len() as int));
+                assert(is_chain(was, chained, events, order@, chain));
+                assert(grows(was, chained));
+                lemma_grows_on(was, chained, at_joins);
                 assert(is_chain(was, at_joins, events, order@, chain));
                 assert(grows(was, at_joins) && *self == at_joins && tail@.len() == 0);
                 assert forall|k: usize| k < was.inputs@.len() implies #[trigger] is_joined(chain, k) by {
@@ -1663,6 +1687,14 @@ impl Lowering<'_, '_> {
             if lacking {
                 up.apart = choose|apart: Apart| #[trigger] joined_apart_as(was, events, said.window, up.joins, plan.formal(), apart);
             }
+        }
+        // Nor is anything counted that no line asks for.
+        if self.optional.is_empty()
+            && !self.search
+            && !self.counts.is_empty()
+            && !self.may_count(parts)
+        {
+            return whole_box("yaral.count", "a count that the query does not ask for", at);
         }
         let (counted, counts) = self.taken_counts();
         proof! {

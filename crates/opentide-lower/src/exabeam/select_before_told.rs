@@ -6,6 +6,7 @@
 use opentide_exabeam::statements::{Selected, Shows, Stage, Statement};
 use opentide_semantics::demand::lemma_place;
 use opentide_semantics::env::{Scope, as_map};
+use opentide_semantics::formed::admits;
 use opentide_semantics::meaning::{World, visible};
 use opentide_semantics::value::{
     Record, Text, Value, below, column, in_order, lemma_one_is_settled, one, over,
@@ -98,7 +99,13 @@ pub proof fn lemma_column_set(of: Lower<'_, '_>, read: Term, from: Column)
     requires
         from.unsaid is None,
         from.other is None,
-        forall|w: World, at: Scope| #[trigger] worth(w, read, at, raw(w.env, from.means(), at.row)),
+        forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                read,
+                at,
+                raw(w.env, from.means(), at.row),
+            ),
     ensures
         is_set(of, read, want_column(from.name@)),
 {
@@ -385,7 +392,9 @@ pub proof fn lemma_by_apart(
         plain_names(out),
         forall|p: int| 0 <= p < set.len() ==> is_plain_read((#[trigger] set[p]).0@),
     ensures
-        by.unsaid is Some || by.other is None && is_plain_read(by.name),
+        by.unsaid is None,
+        by.other is None,
+        is_plain_read(by.name),
 {
     if exists|k: int|
         0 <= k < out.len() && meaning::lower((#[trigger] out[k]).name@) == meaning::lower(name)
@@ -424,7 +433,7 @@ pub proof fn lemma_by_apart(
                     other: None,
                 });
             assert(is_plain_read(out[k].name@));
-        } else if from.unsaid is None {
+        } else {
             let p = choose|p: int|
                 0 <= p < set.len() && (#[trigger] set[p]).0@ == by.name && wants[p] == read_want(
                     from,
@@ -993,10 +1002,8 @@ proof fn lemma_same_places(
         assert(sorts_by(of, out, order[m].0@, one_of, set, wants));
         lemma_by_apart(of, out, order[m].0@, one_of, set, wants);
         assert(sorts(by)[m] == one_of);
-        if one_of.unsaid is None {
-            lemma_plain_read(one_of.name);
-            lemma_same_column(after, after0, one_of.name, "$before"@);
-        }
+        lemma_plain_read(one_of.name);
+        lemma_same_column(after, after0, one_of.name, "$before"@);
     }
     assert(a =~= b);
 }

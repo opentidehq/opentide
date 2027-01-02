@@ -52,7 +52,7 @@ use super::later::reads_later;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, Named, before_name, body, field_among, field_of, field_of_event, holds, last_named,
-    looks_in, lower, open_name, pattern_of, source_at, starts, value_of,
+    looks_in, lower, open_name, pattern_of, source_at, starts, unsaid_value, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::stands;
@@ -421,8 +421,8 @@ pub open spec fn with_names(k: Known, columns: Seq<Selected>) -> Known {
 /// The other names that `AS` gives, which the filter of the same statement may not
 /// know: "no page says whether a WHERE may read a name that AS gives in the same
 /// statement, other than of RGX_EXTRACT". Read, the name of a field is that field; not
-/// read, it is what the row has under it. The name of a function of rows, or of a field
-/// that is open itself, has an answer of its own. A name that is a field of the rows is
+/// read, it is what the row has under it. Of the name of a function of rows, or of a field
+/// that is open itself, no page says what such a read gives. A name that is a field of the rows is
 /// that field.
 pub open spec fn early_names(k: Known, columns: Seq<Selected>) -> Seq<(Text, Named)>
     decreases columns.len(),
@@ -453,10 +453,7 @@ pub open spec fn early_name(k: Known, of: Selected) -> Named {
             other: Some((open_name("alias_in_where"@), alias)),
             ..from
         },
-        _ => Named {
-            unsaid: Some(open_name("alias_in_where"@) + ":"@ + lower(alias)),
-            ..field_of_event(alias)
-        },
+        _ => Named { unsaid: Some(lower(alias)), ..field_of_event(alias) },
     }
 }
 
@@ -713,8 +710,7 @@ pub open spec fn is_shown_key(
     }
 }
 
-/// The value of a group's field: of the one in its key that has this name; where no
-/// page says what a read of the field gives, what that is.
+/// The value of a group's field: of the one in its key that has this name.
 pub open spec fn key_value(
     s: Setting,
     k: Known,
@@ -725,12 +721,9 @@ pub open spec fn key_value(
     field: Named,
     v: Value,
 ) -> bool {
-    match field.unsaid {
-        Some(id) => v == one((s.env.opened)(id).value),
-        None => exists|j: int|
-            0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(field.name)
-                && is_shown_key(s, k, rows, members, keys, j, of[j], v),
-    }
+    exists|j: int|
+        0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(field.name)
+            && is_shown_key(s, k, rows, members, keys, j, of[j], v)
 }
 
 /// Whether a column of the result has this value in the row of a group.
@@ -844,9 +837,45 @@ pub open spec fn order_fields(of: Statement) -> Seq<(String, Option<bool>)> {
     }
 }
 
-/// What no page says of a field that a pipe does not hand on.
-pub open spec fn not_handed_on(s: Setting, name: Text, v: Value) -> bool {
-    v == one((s.env.opened)(open_name("not_selected"@) + ":"@ + lower(name)).value)
+/// Whether a read of a field that a group does not hand on may give this. No page says
+/// what it does: Exabeam is asked, with a row that has what the group is grouped by.
+pub open spec fn not_handed_on(
+    s: Setting,
+    k: Known,
+    rows: Seq<Row>,
+    members: Seq<int>,
+    keys: Seq<Named>,
+    of: Seq<Value>,
+    name: Text,
+    v: Value,
+) -> bool {
+    exists|row: Record|
+        has_key(s, k, rows, members, keys, of, row) && v == one(
+            #[trigger] unsaid_value(s.env, lower(name), row),
+        )
+}
+
+/// Whether a row has the value of each field that a group is grouped by.
+pub open spec fn has_key(
+    s: Setting,
+    k: Known,
+    rows: Seq<Row>,
+    members: Seq<int>,
+    keys: Seq<Named>,
+    of: Seq<Value>,
+    row: Record,
+) -> bool {
+    forall|j: int|
+        0 <= j < keys.len() ==> is_shown_key(
+            s,
+            k,
+            rows,
+            members,
+            keys,
+            j,
+            of[j],
+            one(column(Value::Map(row), (#[trigger] keys[j]).name)),
+        )
 }
 
 /// Whether a row is what a statement makes of one row that it reads: its columns, or
@@ -970,7 +999,7 @@ pub open spec fn is_made_of_group(
                         if is_among(keys, field) {
                             key_value(s, k, rows, members, keys, key, field, v)
                         } else {
-                            not_handed_on(s, fields[n].0@, v)
+                            not_handed_on(s, k, rows, members, keys, key, fields[n].0@, v)
                         },
                     after.place[n],
                 )

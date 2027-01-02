@@ -244,6 +244,8 @@ impl Lowering<'_, '_> {
                 let mut name = "%".to_owned();
                 name.push_str(table.as_str());
                 let input = self.input_named(name.as_str())?;
+                name.push('.');
+                name.push_str(column.as_str());
                 let step = fields::Step::Field {
                     name: column.clone(),
                     repeated: false,
@@ -254,7 +256,7 @@ impl Lowering<'_, '_> {
                     input,
                     fields::Path {
                         steps,
-                        zero: Zero::Open,
+                        zero: Zero::Open(name),
                         list: false,
                         open: vec![false],
                         timed: false,
@@ -532,6 +534,100 @@ pub(super) fn begins_ph(name: &str) -> bool {
     r
 }
 
+/// Whether a column is one of a window's.
+#[verus_spec(r =>
+    ensures
+        r == super::above::of_window(name@),
+)]
+fn begins_window(name: &str) -> bool {
+    proof! { reveal_strlit("$w"); }
+    let r = name.unicode_len() >= 2 && name.get_char(0) == '$' && name.get_char(1) == 'w';
+    proof! {
+        if r {
+            assert("$w"@ =~= name@.subrange(0, 2));
+        } else if "$w"@.is_prefix_of(name@) {
+            assert(name@.subrange(0, 2)[0] == name@[0]);
+            assert(name@.subrange(0, 2)[1] == name@[1]);
+        }
+    }
+    r
+}
+
+/// Whether no column that is set on an input has a name that the joined rows give a placeholder or
+/// a window.
+#[verus_spec(r =>
+    ensures
+        r && !(input.source is Stage) ==> forall|name: Text| #[trigger]
+            has(*input, name) ==> !super::joint::of_placeholder(name) && !super::above::of_window(name),
+)]
+fn spares(input: &fields::Input) -> bool {
+    let mut d = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            d <= input.depths@.len(),
+            forall|e: int, k: int| 0 <= e < d && 0 <= k < input.depths@[e].0@.len() ==> {
+                let name = (#[trigger] input.depths@[e].0@[k]).0@;
+                !super::joint::of_placeholder(name) && !super::above::of_window(name)
+            },
+        decreases input.depths@.len() - d,
+    ))]
+    while d < input.depths.len() {
+        let sets = &input.depths[d].0;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= sets@.len(),
+                forall|j: int| 0 <= j < k ==> {
+                    let name = (#[trigger] sets@[j]).0@;
+                    !super::joint::of_placeholder(name) && !super::above::of_window(name)
+                },
+            decreases sets@.len() - k,
+        ))]
+        while k < sets.len() {
+            let name = sets[k].0.as_str();
+            if begins_ph(name) || begins_window(name) {
+                return false;
+            }
+            k += 1;
+        }
+        d += 1;
+    }
+    true
+}
+
+/// The same of every input. The fields of a text never have such a name, which begins with a `$`:
+/// it takes a query that was not read from one.
+#[verus_spec(r =>
+    ensures
+        r ==> spares_names(inputs@),
+)]
+pub(super) fn spares_all(inputs: &[fields::Input]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+            spares_names(inputs@.take(i as int)),
+        decreases inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        if !spares(&inputs[i]) {
+            return false;
+        }
+        proof! {
+            assert forall|k: int, name: Text| 0 <= k < i + 1 && !(inputs@[k].source is Stage)
+                && #[trigger] has(inputs@[k], name) implies !super::joint::of_placeholder(name)
+                && !super::above::of_window(name) by {
+                if k < i {
+                    assert(inputs@.take(i as int)[k] == inputs@[k]);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(inputs@.take(i as int) =~= inputs@); }
+    true
+}
+
 /// Whether two texts are the same.
 #[verus_spec(r =>
     ensures
@@ -551,6 +647,14 @@ pub(super) fn epoch_seconds(time: Term) -> Term {
 }
 
 verus! {
+
+/// Whether no column that is set on one of some inputs has the name of a column that the joined rows
+/// give a placeholder or a window. Of a stage it says nothing, whose columns are not set here.
+pub(super) open spec fn spares_names(inputs: Seq<fields::Input>) -> bool {
+    forall|i: int, name: Text|
+        0 <= i < inputs.len() && !(inputs[i].source is Stage) && #[trigger] has(inputs[i], name)
+            ==> !super::joint::of_placeholder(name) && !super::above::of_window(name)
+}
 
 /// Whether a term of a draft is read as this one.
 pub(super) open spec fn reads(of: Term, x: means::Term) -> bool {

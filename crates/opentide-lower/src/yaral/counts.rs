@@ -479,7 +479,7 @@ pub open spec fn picks_one(ctx: Ctx, m: Member, var: Text) -> bool {
 }
 
 /// The event that a variable is asked of is the one it has.
-proof fn lemma_event_of(ctx: Ctx, vars: Seq<Text>, picks: Picks, var: Text)
+pub(super) proof fn lemma_event_of(ctx: Ctx, vars: Seq<Text>, picks: Picks, var: Text)
     requires
         vars.contains(var),
     ensures

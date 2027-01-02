@@ -16,6 +16,7 @@
 use opentide_semantics::json as formal;
 use opentide_yaral::reading::{Part, Query};
 use vstd::prelude::*;
+use vstd::std_specs::btree::btree_set_inv;
 
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::fed::Fed;
@@ -35,6 +36,7 @@ use super::paired::{spine, vars_of};
 use super::plans::zeros_put;
 use super::query::{Read, are_sorted, has_joins, read_by};
 use super::read_rows::Reads;
+use super::sourced::{inputs_sourced, sources_plain};
 use super::started::{
     are_found, asks_each, groups_first, is_new, joins_some, keys_said, lemma_joins_plainly,
     lemma_names_read, lemma_none_absent, lemma_starts, nothing_later, outcomes_said,
@@ -117,6 +119,7 @@ pub(super) open spec fn are_tied(
     &&& made.by == (made.keys.len() > 0)
     &&& made.grouped == !made.first.rows
     &&& made.first.optional@.len() == 0
+    &&& btree_set_inv(&made.first.optional)
     &&& made.first.defined.entries().len() == 0
     &&& steps.at[0] == made.first
     &&& proved_in(steps.at[0])
@@ -134,9 +137,17 @@ pub(super) open spec fn are_tied(
     &&& made_right(lines, query)
     &&& finds_inputs(lines.was, query)
     &&& lines.last == join.last
-    &&& zeros_put(made.last, query, lines.now, lines.last)
+    &&& zeros_put(
+        made.last,
+        query,
+        lines.now,
+        lines.last,
+    )
+    // Nothing is counted that no line may ask for.
+    &&& of.counted.len() > 0 ==> super::exists::may_count(join.l, query)
     &&& keys_said(made.last, query)
     &&& outcomes_said(made.last, query)
+    &&& sources_plain(query) ==> inputs_sourced(query, join.l.inputs@)
     &&& !made.last.search
     &&& made.last.profile == lines.l.profile
     &&& join.l.placeholders == lines.mid.placeholders
@@ -148,6 +159,8 @@ pub(super) open spec fn are_tied(
     &&& of.counts.len() == join.l.counts@.len()
     &&& made.grouped ==> of.counted.len() == of.counts.len()
     &&& grows(made.last, join.l)
+    &&& super::columns::spares_names(join.l.inputs@)
+    &&& super::relaid::laid_anew(join.l, query)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.then.session.source() == of.l.session.source()
     &&& of.then.session.large()
@@ -297,6 +310,22 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(made.last.inputs@[i].var == made.first.inputs@[i].var);
         assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
     }
+    assert(sources_plain(query) ==> inputs_sourced(query, join.l.inputs@)) by {
+        if sources_plain(query) {
+            assert(inputs_sourced(query, first.inputs@));
+            assert forall|i: int| 0 <= i < join.l.inputs@.len() implies super::fits::comes_from(
+                (#[trigger] join.l.inputs@[i]).source,
+                super::meaning::stages::reads::from_of(query, Set::empty(), join.l.inputs@[i].var@),
+            ) by {
+                assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
+                assert(made.last.inputs@[i].var == made.first.inputs@[i].var);
+                assert(made.last.inputs@[i].source == made.first.inputs@[i].source);
+                assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
+                assert(then.inputs@[i].source == first.inputs@[i].source);
+                assert(then.inputs@[i].var == first.inputs@[i].var);
+            }
+        }
+    }
     assert(are_named(lines, join, query)) by {
         assert(nothing_later(query) && query.setup@.len() == 0);
         assert(lines.was.inputs@.len() == lines.was.inputs.len());
@@ -312,9 +341,56 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     (steps, parts, lines, join)
 }
 
+/// The lowering that is left when the rows are joined has the placeholders that the lines of `events`
+/// gave, and the keys of `match`, whether or not a thing of `match` is tested.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_query_grown<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    read: Read<'p>,
+) -> (r: (Lowering<'a, 's>, Lowering<'a, 's>))
+    requires
+        is_plan_of(of, made, j, query),
+        has_joins(before, of, made, query, read),
+        joins_some(query),
+        asks_each(query),
+        is_new(before),
+        starts_plainly(query),
+        plain_lines(query),
+        ordinary_lines(query),
+        are_lines(made.first, query.outcome@, made.grouped),
+        lines_covered(query.condition@),
+    ensures
+        read_by(before, r.0, r.1, query, made.first, read),
+        of.l.placeholders == r.1.placeholders,
+        of.l.keys == made.first.keys,
+{
+    let n = query.outcome@.len() as int;
+    let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
+        read_by(before, first, then, query, made.first, read);
+    lemma_starts(before, first, then, query, made.first, read);
+    lemma_none_absent(before, first, then, query, made.first, read);
+    assert(proved_in(made.first));
+    let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    assert(made.last.optional == steps.at[n].optional);
+    lemma_before_on(made.first, steps.at[n], made.last);
+    assert(proved_in(made.last)) by {
+        assert(proved_in(steps.at[n]));
+    }
+    lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
+    let join = choose|join: Joining| #[trigger]
+        is_joined_up(of, join, made.last, read.events, query, made.window, made.grouped);
+    assert(widens(made.last, join.l));
+    (first, then)
+}
+
 /// Sorting the lines leaves the inputs' variables, the placeholders that were made and the
 /// variables that have a value.
-proof fn lemma_same_inputs(m: Lines, query: Query)
+pub(super) proof fn lemma_same_inputs(m: Lines, query: Query)
     requires
         made_right(m, query),
     ensures
@@ -358,7 +434,7 @@ pub(super) open spec fn fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: F
 }
 
 /// So it is what the lowering wrote for that input.
-proof fn lemma_fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed)
+pub(super) proof fn lemma_fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed)
     ensures
         fed_of(m, ctx, i, fed_with(m, l, ctx, i, f)),
 {

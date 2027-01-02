@@ -29,7 +29,7 @@ use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{Ctx, rows_of, source_of};
 use super::meaning::stages::groups::{
     Span, all_intervals, block, blocks, day, during, hop_edges, hop_origin, hop_step, hops,
-    intervals, keeps, meets, nanos, spans_of, tumbling_origin,
+    intervals, keeps, meets, nanos, spans_of, step_name, tumbling_origin,
 };
 use super::meaning::stages::reads::{once, variables};
 use super::windows::{block_start, bounded, grid, hop_rows, hop_starts, started};
@@ -77,7 +77,7 @@ pub(super) proof fn lemma_spread_has<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, 
 }
 
 /// Some things each once are the same things.
-proof fn lemma_once_has<T>(xs: Seq<T>, x: T)
+pub(super) proof fn lemma_once_has<T>(xs: Seq<T>, x: T)
     ensures
         once(xs).contains(x) <==> xs.contains(x),
     decreases xs.len(),
@@ -132,7 +132,7 @@ pub(super) open spec fn lies(env: Env, window: Window, l: Lie) -> bool {
     &&& window.seconds matches Some(s) && s > 0 && l.size == nanos(s as int)
     &&& if l.hop {
         &&& window.kind is Hop
-        &&& (env.opened)("yaral:hop_step"@).value == Value::Duration(l.step)
+        &&& (env.opened)(step_name(window.seconds->0 as int)).value == Value::Duration(l.step)
         &&& (env.opened)("yaral:hop_origin"@).value == Value::Time(l.origin)
         &&& 0 < l.step <= l.size
         &&& hop_edges(env) == (true, false)
@@ -213,7 +213,8 @@ proof fn lemma_on_grid(ctx: Ctx, window: Window, l: Lie, s: Span)
     let seconds = window.seconds->0 as int;
     let size = l.size;
     if l.hop {
-        let f = |at: (int, int)| hops(env, at.0, at.1, size, hop_step(env, size), hop_origin(env));
+        let f = |at: (int, int)|
+            hops(env, at.0, at.1, size, hop_step(env, window.seconds->0 as int), hop_origin(env));
         lemma_once_has(all.map_values(f).flatten(), s);
         assert(spread(all, f).contains(s));
         lemma_spread_has(all, f, s);
@@ -328,7 +329,14 @@ pub(super) proof fn lemma_own_spans(ctx: Ctx, window: Window, l: Lie, t: int, s:
         let k = choose|k: int| 0 <= k < own_starts(l, t).len() && own_starts(l, t)[k] == s.start;
         if l.hop {
             let f = |at: (int, int)|
-                hops(env, at.0, at.1, size, hop_step(env, size), hop_origin(env));
+                hops(
+                    env,
+                    at.0,
+                    at.1,
+                    size,
+                    hop_step(env, window.seconds->0 as int),
+                    hop_origin(env),
+                );
             let of = f(all[i]);
             lemma_div_is_ordered(t - size - l.origin, t - l.origin, l.step);
             assert(of[k + 1] == s);
