@@ -280,7 +280,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(368, &all);
+    at_least(369, &all);
 }
 
 #[test]
