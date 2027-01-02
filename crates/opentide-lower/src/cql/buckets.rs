@@ -100,9 +100,8 @@ impl Lowerer<'_> {
             Some(of.at(any, at))
         };
         let origin = match (width, zone) {
-            // Any clock starts these where UTC does.
-            (Some(width), _) if QUARTER % width == 0 => None,
-            (_, Some(None)) => return None,
+            // A fixed offset starts them at its own boundaries, which need not be
+            // UTC's: "+00:07" is a zone.
             (Some(width), Some(Some(offset))) if DAY % width == 0 => {
                 let origin = -offset.rem_euclid(width);
                 (origin != 0).then(|| {
@@ -110,6 +109,9 @@ impl Lowerer<'_> {
                     self.at(Term::constant(origin), at)
                 })
             }
+            // Any clock of the world starts these where UTC does.
+            (Some(width), _) if QUARTER % width == 0 => None,
+            (_, Some(None)) => return None,
             _ => any(self),
         };
         Some(Spans {
