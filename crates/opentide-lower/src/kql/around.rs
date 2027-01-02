@@ -62,19 +62,8 @@ pub(in crate::kql) proof fn lemma_type_alike(a: Asked, b: Asked, e: Expr)
                 None => {
                     assert(super::meaning::tables::grouped::first_type(a, e)
                         == super::meaning::tables::grouped::first_type(b, e)) by {
+                        reveal(first_type);
                         assert(member(a, Seq::empty()) == member(b, Seq::empty()));
-                        if c.args@.len() > 0 {
-                            if let Argument::Of(x) = c.args@[0] {
-                                assert(super::meaning::tables::grouped::first_type(a, e) == type_of(
-                                    member(a, Seq::empty()),
-                                    x,
-                                ));
-                                assert(super::meaning::tables::grouped::first_type(b, e) == type_of(
-                                    member(b, Seq::empty()),
-                                    x,
-                                ));
-                            }
-                        }
                     }
                     assert forall|i: int| 0 <= i < c.args@.len() implies #[trigger] argument_type(
                         a,
