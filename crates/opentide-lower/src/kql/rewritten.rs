@@ -18,7 +18,7 @@ use super::extended::{
     lemma_bare_each, lemma_named_so, lemma_one_fate, lemma_row_made, lemma_rows_allowed,
     lemma_stays, lemma_stop_allowed, lemma_taken, may_be_column, names_plain, typed_so, values_in,
 };
-use super::frame::{goes_with, had_room, known, means_term, walks_terms};
+use super::frame::{covered, goes_with, had_room, known, means_term, walks_terms};
 use super::meaning::tables::named::{
     is_made, is_named, item_row, items_at, items_of, made_at, made_names, same_but_named,
     same_but_nulls,
@@ -38,8 +38,9 @@ use super::staged::{
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
     lemma_asked_at, reads_table, runs, sees, stands, typed_split, walks_stage,
 };
-use super::tree::{Does, Gives, Item, Stage};
+use super::tree::{Does, Expr, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
+use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{each_pair, says_plan, says_term};
@@ -412,6 +413,7 @@ proof fn lemma_over_names(row: Record, names: Seq<Text>, values: Seq<Value>)
 }
 
 /// A row in which some columns stay, beside the one in which each is set to what it reads as.
+#[verifier::spinoff_prover]
 proof fn lemma_beside_all(
     row: Record,
     items: Seq<Item>,
@@ -949,6 +951,42 @@ proof fn lemma_rewrite_goes_on(
             assert(means_term(made[n], one, v, here, item_value(items[n])));
         }
     }
+}
+
+// ------------------------------------------------------------------ that it covers something
+/// `extend a = a` of a number is covered, over any table with no `string` column of which the
+/// query asks: what is asked of the items is not more than can be.
+proof fn check_a_column_given_to_itself_is_covered(q: Asked, t: Tabled, it: Item, e: Expr)
+    requires
+        it.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@) == name@
+            && !name@.contains('.') && found(t.columns, name@) == Some(Type::Long) && (e.says matches
+            Says::Name(one) && one.text@ == name@),
+        q.group is None,
+        forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str) || !q.names.contains(c),
+    ensures
+        covers_rewrite(q, t, seq![it]),
+        !super::extended::all_new(seq![it]),
+{
+    let of = seq![it];
+    let shape = on_row(q, t, Seq::empty());
+    assert forall|rows: Seq<Record>, i: int| 0 <= i < rows.len() implies #[trigger] covers_items(
+        at_row(q, t, rows, i),
+        shape,
+        of,
+    ) by {
+        let here = at_row(q, t, rows, i);
+        assert(item_value(it) == e);
+        assert(covered(here, e));
+        assert(type_of(here, e) == Type::Long && type_of(shape, e) == Type::Long);
+    }
+    let rows: Seq<Record> = seq![Seq::empty()];
+    assert(all_fit(q, t, rows)) by {
+        assert forall|i: int| 0 <= i < rows.len() implies fits_row(q, t, #[trigger] rows[i]) by {
+            assert(rows[i] =~= Seq::empty());
+        }
+    }
+    assert(covers_items(at_row(q, t, rows, 0), shape, of));
+    assert(!super::extended::is_new(of[0]));
 }
 
 } // verus!

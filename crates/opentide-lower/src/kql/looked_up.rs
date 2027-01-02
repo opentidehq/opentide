@@ -491,6 +491,29 @@ pub(in crate::kql) open spec fn is_either(r: Term, one: Term, other: Term) -> bo
             term_opens(of, why, one.formal(), other.formal()))
 }
 
+// ------------------------------------------------------------------ that it covers something
+/// `column_ifexists("a", 0)` is covered over a table that may have such a column.
+proof fn check_a_column_that_may_be_there_is_covered(q: Asked, of: Expr, c: Call, instead: Expr)
+    requires
+        of.says == Says::Call(c),
+        c.stands is Nothing,
+        c.name@ == "column_ifexists"@,
+        c.args@.len() == 2,
+        text_written(c.args@[0]) == Some("Actor"@),
+        c.args@[1] == Argument::Of(instead),
+        instead.says matches Says::Literal(literal) && literal.value matches Some((c, _))
+            && crate::told::value_in(c) is Some,
+        q.group is None,
+        q.open && found(q.columns, "Actor"@) is None,
+    ensures
+        covered(q, of),
+{
+    names!["Actor" "column_ifexists" "columnifexists" "ingestion_time"];
+    assert("Actor"@[0] == 'A');
+    assert(looks_up(c));
+    assert(covered(q, instead));
+}
+
 } // verus!
 /// Whether a function gives a column where there is one.
 #[verus_spec(r =>
