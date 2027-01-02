@@ -42,6 +42,8 @@ use super::flows::{
 };
 use super::headed::{count_of, limit_of, limited};
 #[cfg(verus_keep_ghost)]
+use super::held::Whole;
+#[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
@@ -184,7 +186,7 @@ pub(in crate::spl) proof fn lemma_number_text(t: Text)
 }
 
 /// How two such values stand by one key.
-proof fn lemma_one_key_order(a: Value, b: Value, down: bool, kind: Kind)
+pub(in crate::spl) proof fn lemma_one_key_order(a: Value, b: Value, down: bool, kind: Kind)
     requires
         counted(a),
         counted(b),
@@ -301,7 +303,7 @@ pub(in crate::spl) proof fn lemma_keys_read(
 }
 
 /// How two keys stand where a missing one comes last.
-spec fn one_stands(
+pub(in crate::spl) open spec fn one_stands(
     a: opentide_semantics::value::Key,
     b: opentide_semantics::value::Key,
     down: bool,
@@ -366,8 +368,8 @@ proof fn lemma_at_one_key(
     assert(counted(v) && counted(u)) by {
         reveal(keys_in_reach);
     }
-    lemma_field_known(g, me, cols, a, name);
-    lemma_field_known(g, me, cols, b, name);
+    lemma_field_known(g, me.whole(), cols, a, name);
+    lemma_field_known(g, me.whole(), cols, b, name);
     assert(!(v is List) && !(u is List)) by {
         reveal(counted);
     }
@@ -432,25 +434,26 @@ proof fn lemma_as_sort_says(
 }
 
 /// What a field holds is what its column does, of the kind that is known.
-proof fn lemma_field_known(g: Ground, me: Lowering, cols: Layout, row: Record, name: Text)
+pub(in crate::spl) proof fn lemma_field_known(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    row: Record,
+    name: Text,
+)
     requires
-        is_row(g, me.whole(), cols, row),
+        is_row(g, of, cols, row),
         cols.elements == Map::<Text, Text>::empty(),
     ensures
-        field_of(asks_of(g, me.whole()), cols, row, name) == one(cell(row, place_of(cols, name))),
-        one(field_of(asks_of(g, me.whole()), cols, row, name)) == field_of(
-            asks_of(g, me.whole()),
-            cols,
-            row,
-            name,
-        ),
+        field_of(asks_of(g, of), cols, row, name) == one(cell(row, place_of(cols, name))),
+        one(field_of(asks_of(g, of), cols, row, name)) == field_of(asks_of(g, of), cols, row, name),
         ({
-            let v = field_of(asks_of(g, me.whole()), cols, row, name);
+            let v = field_of(asks_of(g, of), cols, row, name);
             v is Missing || v is List || super::meaning::is_of(known_of(cols, name).kind, v)
         }),
 {
-    lemma_field_cell(asks_of(g, me.whole()), cols, row, name);
-    super::renamed::lemma_known_held(g, me.whole(), cols, row, name);
+    lemma_field_cell(asks_of(g, of), cols, row, name);
+    super::renamed::lemma_known_held(g, of, cols, row, name);
     let v = one(cell(row, place_of(cols, name)));
     if !(v is Missing) && !(v is List) {
         assert(opentide_semantics::value::listed(v)[0] == v);

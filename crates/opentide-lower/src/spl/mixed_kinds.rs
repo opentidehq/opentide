@@ -528,31 +528,27 @@ pub(in crate::spl) open spec fn kind_value(t: Text) -> Value {
 
 /// The kinds that `set` gathers of the texts of a column: each kind of a text there, and no other.
 /// `none` is what it says of a column without one.
-pub(in crate::spl) proof fn lemma_kinds_gathered(texts: Seq<Option<Text>>, none: Value)
+pub(in crate::spl) proof fn lemma_kinds_gathered(texts: Seq<Option<Text>>, none: Value, v: Value)
     requires
         none is Missing || none == Value::List(Seq::empty()),
-    ensures
         ({
             let read = present(texts.map_values(|t: Option<Text>| kind_of_field(t)));
-            let v = if read.len() == 0 {
+            v == if read.len() == 0 {
                 none
             } else {
                 Value::List(different(read))
-            };
-            &&& are_kinds(v)
-            &&& forall|kind: Text| #[trigger]
-                has_word(v, kind) <==> exists|i: int|
-                    0 <= i < texts.len() && (#[trigger] texts[i] matches Some(t) && kind_of(t)
-                        == Some(kind))
+            }
         }),
+    ensures
+        are_kinds(v),
+        forall|kind: Text| #[trigger]
+            has_word(v, kind) <==> exists|i: int|
+                0 <= i < texts.len() && (#[trigger] texts[i] matches Some(t) && kind_of(t) == Some(
+                    kind,
+                )),
 {
     let every = texts.map_values(|t: Option<Text>| kind_of_field(t));
     let read = present(every);
-    let v = if read.len() == 0 {
-        none
-    } else {
-        Value::List(different(read))
-    };
     let said = |x: Value| x is Str;
     assert forall|i: int| 0 <= i < read.len() implies #[trigger] read[i] is Str by {
         every.lemma_filter_contains_rev(|x: Value| !(x is Missing), read[i]);
@@ -615,7 +611,7 @@ pub(in crate::spl) open spec fn kind_of_field(t: Option<Text>) -> Value {
 }
 
 /// Of texts, the different ones are each of them, and no other.
-proof fn lemma_different_texts(items: Seq<Value>)
+pub(in crate::spl) proof fn lemma_different_texts(items: Seq<Value>)
     requires
         forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] is Str,
     ensures

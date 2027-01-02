@@ -102,7 +102,7 @@ pub(in crate::spl) proof fn lemma_decimal_once(a: nat, b: nat)
 }
 
 /// Such a name is the module's own, none that a search reads, and each place has its own.
-proof fn lemma_order_name(a: int, b: int)
+pub(in crate::spl) proof fn lemma_order_name(a: int, b: int)
     requires
         0 <= a,
         0 <= b,
