@@ -338,7 +338,10 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
                     mine.which,
                     reads_ty(q, t, mine),
                     kept_rows(turned.len(), told_ps(q, t, mine, turned)).len(),
-                    present_at(xs_of(q, t, mine, turned), kept_rows(turned.len(), told_ps(q, t, mine, turned))),
+                    present_at(
+                        xs_of(q, t, mine, turned),
+                        kept_rows(turned.len(), told_ps(q, t, mine, turned)),
+                    ),
                     mine.most,
                     vals[i],
                 )

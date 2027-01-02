@@ -14,8 +14,8 @@ use super::super::grouped::{
     Ask, Summing, aggregate_name, all_differ, argument_title, as_fates, ask_says, covers_sums,
     has_a_value, has_its_own, item_type, key_name, lemma_aggregate_at, lemma_asked_may_say,
     lemma_covered_said, lemma_flat_ok, lemma_gives_percentiles, lemma_key_names, lemma_key_types,
-    lemma_named_alone, lemma_own_name, lemma_types_given, lemma_types_go_on, own_name, reads_ty, result_type,
-    row_values, said, sum_columns, sum_names,
+    lemma_named_alone, lemma_own_name, lemma_types_given, lemma_types_go_on, own_name, reads_ty,
+    result_type, row_values, said, sum_columns, sum_names,
 };
 use super::super::meaning::tables::grouped::{
     agg_names, aggregate_at, aggregate_names, aggregate_types, aggregates_of, first_name,
@@ -57,14 +57,15 @@ proof fn lemma_once_map(r: Record)
             0 <= i < r.len() ==> as_map(r).contains_key((#[trigger] r[i]).0) && as_map(r)[r[i].0]
                 == r[i].1,
         forall|c: Text| #[trigger]
-            as_map(r).contains_key(c) ==> exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == c,
+            as_map(r).contains_key(c) ==> exists|i: int|
+                0 <= i < r.len() && (#[trigger] r[i]).0 == c,
     decreases r.len(),
 {
     if r.len() > 0 {
         let rest = r.drop_last();
         assert(names_once(rest)) by {
-            assert forall|i: int, j: int| 0 <= i < j < rest.len() implies (#[trigger] rest[i]).0 != (
-            #[trigger] rest[j]).0 by {
+            assert forall|i: int, j: int| 0 <= i < j < rest.len() implies (#[trigger] rest[i]).0
+                != (#[trigger] rest[j]).0 by {
                 assert(rest[i] == r[i] && rest[j] == r[j]);
             }
         }
@@ -289,7 +290,14 @@ proof fn lemma_types_around(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr)
 }
 
 /// The part of an expression has its name and its type.
-proof fn lemma_expression(q: Asked, t: Tabled, keys: Seq<Item>, g: Rounding, it: Item, part: Seq<int>)
+proof fn lemma_expression(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    g: Rounding,
+    it: Item,
+    part: Seq<int>,
+)
     requires
         tells_rounds(g),
         g.sums.keys == keys,
@@ -514,9 +522,8 @@ proof fn lemma_each_has(
 {
     reveal_with_fuel(ask_says, 1);
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, rows.len()) && (any_order(t) || order == super::super::meaning::tables::grouped::places(
-            rows.len(),
-        )) && {
+        is_order(order, rows.len()) && (any_order(t) || order
+            == super::super::meaning::tables::grouped::places(rows.len())) && {
             let turned = in_order_of(rows, order);
             &&& forall|i: int| 0 <= i < turned.len() ==> has_its_own(q, t, of, #[trigger] turned[i])
         };
@@ -559,9 +566,7 @@ proof fn lemma_at(
             k,
             xs,
             Ok::<Seq<Value>, Stop>(
-                parts[k].map_values(
-                    cell_of(g, row_values(keyed, groups[n], says[n]), vals[n]),
-                ),
+                parts[k].map_values(cell_of(g, row_values(keyed, groups[n], says[n]), vals[n])),
             ),
         ),
 {
@@ -585,6 +590,7 @@ proof fn lemma_at(
         assert(keyed[groups[n][0]].len() == first);
     }
     // A column of the group that is shown, and is asked, has what is said of it.
+
     assert forall|i: int| first <= i < shown(g) implies #[trigger] of(i) == says[n][i - first]
         && ask_says(q, t, members, g.sums.asks[i - first].said, says[n][i - first]) by {}
     if aggregate_name(it) is Some {
@@ -714,8 +720,7 @@ proof fn lemma_row(
         forall|i: int|
             0 <= i < sum_names(g.sums).len() ==> doubled(#[trigger] sum_names(g.sums)[i])
                 == sum_names(g.sums)[i],
-        forall|k: int|
-            0 <= k < g.sets.len() ==> doubled((#[trigger] g.sets[k]).0) == g.sets[k].0,
+        forall|k: int| 0 <= k < g.sets.len() ==> doubled((#[trigger] g.sets[k]).0) == g.sets[k].0,
     ensures
         summary_row(
             g.from.map_values(names_of(g)),
@@ -882,7 +887,8 @@ proof fn lemma_rows(
         says: Seq<Seq<Value>>,
         mid: Seq<Record>,
         vals: Seq<Seq<Value>>,
-    | #[trigger] rounds_so(q, t, g, rows, keyed, groups, says, mid, vals, out);
+    | #[trigger]
+        rounds_so(q, t, g, rows, keyed, groups, says, mid, vals, out);
     let ks = keyed.map_values(|of: Seq<Value>| as_fates(of));
     let none = Seq::<Fate<Value>>::empty();
     let xs = Seq::new(

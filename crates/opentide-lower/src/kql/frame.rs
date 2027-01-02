@@ -710,9 +710,8 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
         },
         Says::Name(name) => match found(q.columns, name.text@) {
             // Kusto refuses a column outside an aggregate, a key's too.
-            Some(ty) => q.group is None && doubled(name.text@) == name.text@ && (ty == Type::Str ==> q.names.contains(
-                name.text@,
-            )),
+            Some(ty) => q.group is None && doubled(name.text@) == name.text@ && (ty == Type::Str
+                ==> q.names.contains(name.text@)),
             None => match name.stands {
                 Stands::Let(one) => match one.of {
                     Of::Value(value) => covered(inside(q), value) && !is_test(value)
@@ -1349,15 +1348,12 @@ pub(in crate::kql) open spec fn walks_let(before: Kql, after: Kql, of: Expr, r: 
     forall|q: Asked, w: World, at: Scope|
         #![trigger asks(q, w, at), covered(q, of)]
         q.rows == before.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored
-            == Map::<Text, Text>::empty() && q.group is None && given_values(before.given@, q.given) && at_hand(
-            hand(before),
+            == Map::<Text, Text>::empty() && q.group is None && given_values(before.given@, q.given)
+            && at_hand(hand(before), unbound(q)) && asks(q, w, at) && covered(q, of) ==> goes_with(
             unbound(q),
-        ) && asks(q, w, at) && covered(q, of) ==> goes_with(unbound(q), before, after) && (ready(
-            q,
-            w,
             before,
             after,
-        ) ==> means(r, q, w, at, of))
+        ) && (ready(q, w, before, after) ==> means(r, q, w, at, of))
 }
 
 /// Whether a term is one that no other step takes for the whole row.
@@ -2955,12 +2951,15 @@ pub(in crate::kql) proof fn lemma_let_value(
         q.rows == k.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored == Map::<
             Text,
             Text,
-        >::empty() && q.group is None && given_values(k.given@, q.given) && at_hand(hand(k), unbound(q)) && asks(
-            q,
-            w,
-            at,
-        ) && covered(q, of) implies goes_with(unbound(q), k, after) && (ready(q, w, k, after)
-        ==> means(r, q, w, at, of)) by {
+        >::empty() && q.group is None && given_values(k.given@, q.given) && at_hand(
+            hand(k),
+            unbound(q),
+        ) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after) && (ready(
+        q,
+        w,
+        k,
+        after,
+    ) ==> means(r, q, w, at, of)) by {
         assert(q.columns =~= known(row0.columns@));
         assert(asked(entered, row0, q));
         assert(goes_with(unbound(q), entered, done));
@@ -3823,11 +3822,8 @@ pub(in crate::kql) proof fn lemma_a_standing(
     let list = row.stands->0@;
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(
-        unbound(q),
-        k,
-        after,
-    ) && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after)
+        && (ready(q, w, k, after) ==> means(r, q, w, at, of)) by {
         let ty = type_of(q, of);
         let name = stand_name(ty, c.at.start as nat);
         assert(as_map(q.row).dom().contains(name));

@@ -1478,8 +1478,31 @@ proof fn lemma_says(q: Asked, t: Tabled, ask: Said, rows: Seq<Record>, order: Se
     assert(turned.len() == rows.len());
 }
 
+/// Of no rows, the count is 0.
+pub(in crate::kql) proof fn lemma_counts_none(q: Asked, t: Tabled, of: Said)
+    requires
+        of.which is Rows,
+        of.value is None,
+        of.test is None,
+    ensures
+        ask_says(q, t, Seq::empty(), of, Value::Int(0)),
+{
+    let none = Seq::<Record>::empty();
+    let order = Seq::<int>::empty();
+    assert(places(0) =~= order);
+    assert(is_order(order, 0));
+    assert(in_order_of(none, order) =~= none);
+    assert(kept_rows(0, told_ps(q, t, of, none)).len() == 0);
+}
+
 /// What may be said of what an aggregate asks is what KQL may give of it.
-pub(super) proof fn lemma_asked_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, v: Value)
+pub(in crate::kql) proof fn lemma_asked_gives(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    rows: Seq<Record>,
+    v: Value,
+)
     requires
         said(e) is Some,
         ask_says(q, t, rows, said(e)->0, v),

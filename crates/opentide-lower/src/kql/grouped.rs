@@ -76,7 +76,10 @@ pub(in crate::kql) use ended::{
     Tail, ends_one, ends_so, lemma_ends_with, lemma_ends_without, rest_made,
 };
 use given::*;
-pub(in crate::kql) use given::{gives_of, lemma_gives_percentiles, lemma_said_of, told_ps, xs_of};
+pub(in crate::kql) use given::{
+    gives_of, lemma_asked_gives, lemma_counts_none, lemma_gives_percentiles, lemma_said_of,
+    told_ps, xs_of,
+};
 pub(in crate::kql) use rows::{
     as_fates, keys_one, lemma_aggregate_at, lemma_grouping, lemma_members, may_say, members_of,
     row_values,

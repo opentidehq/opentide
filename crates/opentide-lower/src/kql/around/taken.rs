@@ -10,12 +10,11 @@ use vstd::prelude::*;
 
 use super::super::extended::item_value;
 use super::super::grouped::{
-    Ask, Summing, aggregate_name, all_differ, is_asked, key_name, lemma_said_asked, said,
-    sum_names,
+    Ask, Summing, aggregate_name, all_differ, is_asked, key_name, lemma_said_asked, said, sum_names,
 };
-use super::super::meaning::own_function;
 use super::super::meaning::tables::grouped::{gives_several, is_aggregate, is_bare, percent_name};
 use super::super::meaning::tables::rows::number_text;
+use super::super::meaning::{own_function, shown as titled};
 use super::super::stands::{stand_name, type_number};
 use super::super::tabular::asks::Which;
 use super::super::tabular::less::{
@@ -154,10 +153,8 @@ pub(in crate::kql) open spec fn several_asks(it: Item) -> Option<Seq<Ask>> {
                         (c.args@.len() - 1) as nat,
                         |i: int|
                             Ask {
-                                name: "percentile_"@ + title_said(c)->0 + "_"@ + percent_name(
-                                    c,
-                                    i + 1,
-                                ),
+                                name: "percentile_"@ + titled(title_said(c)->0) + "_"@
+                                    + percent_name(c, i + 1),
                                 said: percentile_said(c, i)->0,
                             },
                     ),
@@ -310,12 +307,17 @@ pub(in crate::kql) open spec fn takes_around(keys: Seq<Item>, aggs: Seq<Item>) -
 pub(in crate::kql) open spec fn hidden_asks(calls: Seq<Expr>, types: Seq<Type>) -> Seq<Ask> {
     Seq::new(
         calls.len(),
-        |i: int| Ask { name: stand_name(types[i], start_of(calls[i]) as nat), said: said(calls[i])->0 },
+        |i: int|
+            Ask { name: stand_name(types[i], start_of(calls[i]) as nat), said: said(calls[i])->0 },
     )
 }
 
 /// What such a `summarize` is made of.
-pub(in crate::kql) open spec fn rounding(keys: Seq<Item>, aggs: Seq<Item>, types: Seq<Type>) -> Rounding {
+pub(in crate::kql) open spec fn rounding(
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    types: Seq<Type>,
+) -> Rounding {
     let asks = asks_to(aggs, aggs.len());
     let calls = hidden_to(aggs, aggs.len());
     Rounding {
@@ -391,10 +393,9 @@ pub(in crate::kql) proof fn lemma_codes(aggs: Seq<Item>, n: nat)
                 assert(codes_to(aggs, n)[i] == more[i - had.len()]);
             }
         }
-        assert forall|i: int, j: int| 0 <= i < j < codes_to(aggs, n).len() implies #[trigger] codes_to(
-            aggs,
-            n,
-        )[i] != #[trigger] codes_to(aggs, n)[j] by {
+        assert forall|i: int, j: int|
+            0 <= i < j < codes_to(aggs, n).len() implies #[trigger] codes_to(aggs, n)[i]
+            != #[trigger] codes_to(aggs, n)[j] by {
             if j < had.len() {
                 assert(had[i] != had[j]);
             } else if i < had.len() {
@@ -457,7 +458,8 @@ proof fn lemma_all_asked(aggs: Seq<Item>, n: nat)
     requires
         n <= aggs.len(),
     ensures
-        forall|i: int| 0 <= i < asks_to(aggs, n).len() ==> is_asked((#[trigger] asks_to(aggs, n)[i]).said),
+        forall|i: int|
+            0 <= i < asks_to(aggs, n).len() ==> is_asked((#[trigger] asks_to(aggs, n)[i]).said),
         all_hide(hidden_to(aggs, n)),
     decreases n,
 {
@@ -602,7 +604,10 @@ pub(in crate::kql) proof fn lemma_all_below(s: Stage, aggs: Seq<Item>, n: nat)
         forall|i: int| 0 <= i < n ==> is_taken(#[trigger] aggs[i]),
     ensures
         forall|i: int|
-            0 <= i < asks_to(aggs, n).len() ==> asks_within((#[trigger] asks_to(aggs, n)[i]).said, s),
+            0 <= i < asks_to(aggs, n).len() ==> asks_within(
+                (#[trigger] asks_to(aggs, n)[i]).said,
+                s,
+            ),
         forall|i: int|
             0 <= i < sets_to(aggs, n).len() ==> is_below((#[trigger] sets_to(aggs, n)[i]).1, s),
         forall|i: int|
@@ -771,7 +776,8 @@ pub(in crate::kql) proof fn lemma_tells(keys: Seq<Item>, aggs: Seq<Item>, types:
     }
     let f = place_of(keys.len() as int, asks.len() as int);
     let code = codes_to(aggs, aggs.len());
-    assert forall|i: int| 0 <= i < g.from.len() implies 0 <= #[trigger] g.from[i] < g.from.len() by {
+    assert forall|i: int| 0 <= i < g.from.len() implies 0 <= #[trigger] g.from[i]
+        < g.from.len() by {
         if i >= keys.len() {
             assert(g.from[i] == f(code[i - keys.len()]));
         }
@@ -884,7 +890,7 @@ proof fn lemma_part_several(keys: Seq<Item>, aggs: Seq<Item>, types: Seq<Type>, 
         &&& keys.len() <= #[trigger] part[i] < shown(g)
         &&& percentile_said(c, i) is Some
         &&& g.sums.asks[part[i] - keys.len()] == Ask {
-            name: "percentile_"@ + title_said(c)->0 + "_"@ + percent_name(c, i + 1),
+            name: "percentile_"@ + titled(title_said(c)->0) + "_"@ + percent_name(c, i + 1),
             said: percentile_said(c, i)->0,
         }
     } by {

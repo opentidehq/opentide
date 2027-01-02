@@ -111,7 +111,13 @@ pub(in crate::kql) proof fn lemma_asks_within(s: Stage, aggs: Seq<Item>, i: int)
 }
 
 /// And what a picked row is found by.
-pub(in crate::kql) proof fn lemma_picked_less(s: Stage, keys: Seq<Item>, aggs: Seq<Item>, at: int, i: int)
+pub(in crate::kql) proof fn lemma_picked_less(
+    s: Stage,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    at: int,
+    i: int,
+)
     requires
         are_items_of(keys, s),
         are_items_of(aggs, s),

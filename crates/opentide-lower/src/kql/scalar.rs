@@ -1054,6 +1054,10 @@ impl Kql<'_> {
             return r;
         }
         // An aggregate of a grouped row is read from the column that it stands as.
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
         if let Some(list) = row.stands {
             if is_aggregating(name) {
                 let r = match standing(list, call.at.start) {

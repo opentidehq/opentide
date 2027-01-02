@@ -17,15 +17,18 @@ use super::less;
 use crate::form::Term;
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
-use crate::kql::around::percentiles::percentile_said;
-#[cfg(verus_keep_ghost)]
 use crate::kql::around::given::exprs;
 #[cfg(verus_keep_ghost)]
-use crate::kql::around::rounds::{hidden_names, is_grouped_row, is_rounded, round_name, shown, title_said};
+use crate::kql::around::percentiles::percentile_said;
+#[cfg(verus_keep_ghost)]
+use crate::kql::around::rounds::{
+    hidden_names, is_grouped_row, is_rounded, round_name, shown, title_said,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::around::taken::*;
 #[cfg(verus_keep_ghost)]
 use crate::kql::around::walked::{lemma_cut_short, lemma_walks_around, types_made};
+use crate::kql::convert::shown as shown_name;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::item_value;
 #[cfg(verus_keep_ghost)]
@@ -47,6 +50,9 @@ use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Of, Says, Stage, Stand
 use crate::kql::types::{Columns, Table, Type};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+
+/// An expression around aggregates: its name, its value and the calls within it.
+type Around<'a> = (&'a String, &'a Expr, Vec<(String, Asks<'a>)>);
 
 verus! {
 
@@ -324,6 +330,10 @@ fn finds_calls<'a>(of: &'a Expr, found: &mut Vec<&'a Expr>) -> bool {
         r matches Some(asks) ==> are_asks(asks@, several_asks(*of)->0),
 )]
 #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
+#[expect(
+    clippy::question_mark,
+    reason = "the proof says why there is none where it is left"
+)]
 fn percentiles_of(of: &Item) -> Option<Vec<(String, Asks<'_>)>> {
     let Gives::Unnamed(value) = &of.gives else {
         return None;
@@ -340,6 +350,7 @@ fn percentiles_of(of: &Item) -> Option<Vec<(String, Asks<'_>)>> {
         return None;
     }
     let title = title_of(call)?;
+    let named = shown_name(title);
     let Some(read) = argument(call, 0) else {
         proof! { assert(percentile_said(*call, 0) is None); }
         return None;
@@ -352,10 +363,11 @@ fn percentiles_of(of: &Item) -> Option<Vec<(String, Asks<'_>)>> {
             call.args@.len() >= 2,
             call.name@ == "percentiles"@,
             title_said(*call) == Some(title@),
+            named@ == crate::kql::meaning::shown(title@),
             crate::kql::grouped::argument_at(*call, 0) == Some(*read),
             asks@.len() == i,
             forall|j: int| 0 <= j < i ==> percentile_said(*call, j) == Some((#[trigger] asks@[j]).1.said()),
-            forall|j: int| 0 <= j < i ==> (#[trigger] asks@[j]).0@ == "percentile_"@ + title@ + "_"@ + percent_name(*call, j + 1),
+            forall|j: int| 0 <= j < i ==> (#[trigger] asks@[j]).0@ == "percentile_"@ + crate::kql::meaning::shown(title@) + "_"@ + percent_name(*call, j + 1),
         decreases call.args@.len() - i,
     ))]
     while i < call.args.len() - 1 {
@@ -366,13 +378,13 @@ fn percentiles_of(of: &Item) -> Option<Vec<(String, Asks<'_>)>> {
         };
         let mut name = String::new();
         name.push_str("percentile_");
-        name.push_str(title);
+        name.push_str(&named);
         name.push('_');
         name.push_str(&percent_title(said, at));
         proof! {
             reveal_strlit("percentile_");
             reveal_strlit("_");
-            assert(name@ =~= "percentile_"@ + title@ + "_"@ + percent_name(*call, at as int));
+            assert(name@ =~= "percentile_"@ + crate::kql::meaning::shown(title@) + "_"@ + percent_name(*call, at as int));
         }
         let one = Asks {
             which: Which::Percentile,
@@ -400,7 +412,11 @@ fn percentiles_of(of: &Item) -> Option<Vec<(String, Asks<'_>)>> {
         r is Some == around_of(*of) is Some,
         r matches Some((name, value, calls)) ==> around_of(*of) == Some((name@, *value)) && are_calls(calls@, calls_in(*value)->0),
 )]
-fn expression_of(of: &Item) -> Option<(&String, &Expr, Vec<(String, Asks<'_>)>)> {
+#[expect(
+    clippy::question_mark,
+    reason = "the proof says why there is none where it is left"
+)]
+fn expression_of(of: &Item) -> Option<Around<'_>> {
     let Gives::Named(name, Some(value)) = &of.gives else {
         return None;
     };
@@ -542,6 +558,11 @@ fn stand_apart(hidden: &[(String, Asks<'_>)]) -> bool {
     ensures
         r is Some == takes_around(keys@, aggs@),
         r matches Some(taken) ==> taken.is_of(aggs@, aggs@.len()),
+)]
+#[expect(
+    clippy::question_mark,
+    clippy::too_many_lines,
+    reason = "the proof blocks are most of it, and say why there is none where it is left"
 )]
 pub(super) fn taken<'a>(keys: &[Item], aggs: &'a [Item]) -> Option<Taken<'a>> {
     let mut names: Vec<String> = Vec::new();
@@ -795,6 +816,10 @@ impl Kql<'_> {
         not(verus_keep_ghost),
         expect(unused_variables, reason = "only the contract reads the stage")
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one group and one map, with their proof between"
+    )]
     pub(super) fn around_rows(
         &mut self,
         table: Table,
@@ -807,7 +832,12 @@ impl Kql<'_> {
             let ghost was = table;
             let ghost (gives, hides) = (asks_to(aggs@, aggs@.len()), hidden_to(aggs@, aggs@.len()));
         }
-        let Taken { asks, sets, hidden, columns: places } = taken;
+        let Taken {
+            asks,
+            sets,
+            hidden,
+            columns: places,
+        } = taken;
         let marks = self.s.marks();
         let (first, count) = (asks.len(), hidden.len());
         let mut asks = asks;

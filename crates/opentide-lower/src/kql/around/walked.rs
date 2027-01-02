@@ -8,32 +8,39 @@ use vstd::prelude::*;
 
 use super::super::Kql;
 use super::super::extended::values_in;
-use super::super::frame::{goes_with, had_room, walks_terms};
+use super::super::frame::{covered, goes_with, had_room, walks_terms};
 use super::super::grouped::{
-    Made, Said, Summing, Tail, aggregate_name, all_suit, ask_type, asked_of, covers_sums, keys_so,
+    Made, Said, Summing, Tail, aggregate_name, all_suit, ask_says, ask_type, asked_of, counts,
+    covers_sums, covers_sums_row, keys_so, lemma_asked_gives, lemma_counts_is, lemma_counts_none,
     lemma_gives_wider, lemma_groups_go_on, lemma_sums, made_type, makes_groups, same_table,
     suits_made, sum_columns, sum_names, tells_groups, walks_calls,
 };
-use super::super::meaning::tables::grouped::{aggregates_of, keys_of};
+use super::super::meaning::tables::grouped::{aggregates_of, is_aggregate, keys_of, of_members};
 use super::super::meaning::tables::{on_row, unbound};
-use super::super::meaning::{Asked, Tabled};
+use super::super::meaning::{Asked, Tabled, type_of, value};
 use super::super::picked::alone::picks_alone;
 use super::super::picked::beside::picks_beside;
 use super::super::picked::{pick_of, picks_rows};
 use super::super::scalar::Row;
 use super::super::sourced::lemma_at_hand;
 use super::super::staged::{
-    after_stage, at_work, carries, covers_stage, reads_table, sees, stands, walks_stage,
+    after_stage, at_work, carries, covers_stage, fits_row, reads_table, sees, stands, walks_stage,
 };
-use super::super::tree::{Does, Item, Stage};
+use super::super::stands::stand_name;
+use super::super::tree::{Does, Expr, Gives, Item, Says, Stage};
 use super::super::types::{Table, Type};
 use super::given::{exprs, lemma_rounds};
+use super::lemma_bare_within;
 use super::rounds::*;
 use super::staged::lemma_rounds_of_stage;
 use super::taken::*;
+use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
+use crate::told::outcomes::just;
+use opentide_semantics::env::as_map;
 use opentide_semantics::json::Json;
 use opentide_semantics::meaning::World;
+use opentide_semantics::value::{Record, Text, Value};
 
 verus! {
 
@@ -371,6 +378,207 @@ proof fn lemma_carries_around(
     if after.s.large().len() == k.s.large().len() && had_room(k, after) && stands(k, from, q, t) {
         lemma_gives_wider(to.plan.formal(), after.s.named(), q, u, v);
     }
+}
+
+// ------------------------------------------------------------------ that a plain one is covered
+/// `summarize x = -count()` is covered, over any table with a row.
+proof fn check_minus_a_count_is_covered(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    e: Expr,
+    of: Expr,
+    row: Record,
+)
+    requires
+        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && aggs@.len() == 1
+            && aggs@[0].gives matches Gives::Named(name, Some(x)) && name@ == "x"@ && x == e,
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+        fits_row(q, t, row),
+    ensures
+        covers_stage(q, t, s),
+{
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    reveal_strlit("x");
+    lemma_counts_is(of);
+    check_takes(s, e, of);
+    assert forall|g: Rounding, parts: Seq<Seq<int>>| #[trigger]
+        is_rounding(keys, aggs, g, parts) implies covers_sums(q, t, g.sums) by {
+        check_sums(q, t, s, e, of, row, g, parts);
+    }
+    assert forall|g: Rounding, parts: Seq<Seq<int>>| #[trigger]
+        is_rounding(keys, aggs, g, parts) && types_right(q, t, g) implies covers_rounds(
+        q,
+        t,
+        g,
+    ) by {
+        check_sums(q, t, s, e, of, row, g, parts);
+        check_rounds(q, t, s, e, of, g, parts);
+    }
+    assert(covers_around(q, t, keys, aggs));
+}
+
+proof fn check_takes(s: Stage, e: Expr, of: Expr)
+    requires
+        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && aggs@.len() == 1
+            && aggs@[0].gives matches Gives::Named(name, Some(x)) && name@ == "x"@ && x == e,
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+    ensures
+        takes_around(keys_of(s), aggregates_of(s)),
+        hidden_to(aggregates_of(s), 1) == seq![of],
+{
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    reveal_strlit("x");
+    lemma_counts_is(of);
+    lemma_parts_below(e);
+    reveal_with_fuel(calls_to, 2);
+    reveal_with_fuel(hidden_to, 2);
+    reveal_with_fuel(asks_to, 2);
+    reveal_with_fuel(sets_to, 2);
+    lemma_bare_count();
+    assert(parts_of(e) == Some(seq![of]));
+    assert(calls_in(of) == Some(seq![of]));
+    assert(calls_in(e)->0 =~= seq![of]);
+    assert(hides(of));
+    assert(around_of(aggs[0]) == Some(("x"@, e)));
+    assert(hidden_to(aggs, 1) =~= seq![of]);
+    assert(shown_names(keys, aggs) =~= seq!["x"@]);
+}
+
+proof fn lemma_bare_count()
+    ensures
+        is_aggregate("count"@),
+{
+    letters!["count"];
+}
+
+proof fn check_sums(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    e: Expr,
+    of: Expr,
+    row: Record,
+    g: Rounding,
+    parts: Seq<Seq<int>>,
+)
+    requires
+        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && aggs@.len() == 1
+            && aggs@[0].gives matches Gives::Named(name, Some(x)) && name@ == "x"@ && x == e,
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+        fits_row(q, t, row),
+        is_rounding(keys_of(s), aggregates_of(s), g, parts),
+        hidden_to(aggregates_of(s), 1) == seq![of],
+    ensures
+        covers_sums(q, t, g.sums),
+        shown(g) == 0,
+        g.sums.asks.len() == 1,
+        g.sets =~= seq![("x"@, e)],
+{
+    lemma_counts_is(of);
+    let it = aggregates_of(s)[0];
+    assert(is_part(g, it, parts[0]));
+    assert(parts =~= seq![parts[0]]);
+    parts.lemma_flatten_one_element();
+    assert(g.from.len() == 1);
+    assert(shown(g) == 0);
+    assert(g.sums.asks[0].said == said(of)->0);
+    lemma_doubled_stand(g.list[0].1, g.list[0].0 as nat);
+    assert(sum_names(g.sums) =~= hidden_names(g));
+    assert(covers_sums_row(on_row(q, t, row), on_row(q, t, Seq::empty()), g.sums));
+}
+
+/// Nothing in the name of a hidden column is doubled.
+proof fn lemma_doubled_stand(ty: Type, start: nat)
+    ensures
+        doubled(stand_name(ty, start)) == stand_name(ty, start),
+{
+    reveal_strlit("agg");
+    assert(stand_name(ty, start)[0] == 'a');
+}
+
+/// The expression is covered at every row that holds the count.
+proof fn check_set(
+    q: Asked,
+    t: Tabled,
+    of: Expr,
+    e: Expr,
+    g: Rounding,
+    members: Seq<Record>,
+    row: Record,
+)
+    requires
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+        g.sets =~= seq![("x"@, e)],
+        g.sums.asks.len() == 1,
+        g.sums.asks[0].said == said(of)->0,
+        g.sums.asks[0].name == stand_name(Type::Long, start_of(of) as nat),
+        holds_asks(q, t, g, members, row),
+    ensures
+        covers_sets(q, t, g, members, row),
+{
+    let here = of_members(q, t, members, row);
+    let name = stand_name(Type::Long, start_of(of) as nat);
+    let v = as_map(row)[name];
+    lemma_counts_is(of);
+    lemma_bare_count();
+    assert(ask_says(q, t, members, g.sums.asks[0].said, v));
+    lemma_asked_gives(q, t, of, members, v);
+    lemma_bare_within(q, t, members, row, of, Ok(v));
+    assert(value(here, of) == just(Value::Int(members.len() as int)));
+    assert(type_of(here, of) == Type::Long);
+    assert(type_of(here, e) == Type::Long);
+    assert(covered(here, of));
+    assert(covered(here, e));
+}
+
+proof fn check_rounds(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    e: Expr,
+    of: Expr,
+    g: Rounding,
+    parts: Seq<Seq<int>>,
+)
+    requires
+        e.says matches Says::Minus(x) && *x == of,
+        counts(of),
+        is_rounding(keys_of(s), aggregates_of(s), g, parts),
+        aggregates_of(s).len() == 1,
+        hidden_to(aggregates_of(s), 1) == seq![of],
+        covers_sums(q, t, g.sums),
+        types_right(q, t, g),
+        shown(g) == 0,
+        g.sums.asks.len() == 1,
+        g.sets =~= seq![("x"@, e)],
+    ensures
+        covers_rounds(q, t, g),
+{
+    let ask = g.sums.asks[0];
+    lemma_counts_is(of);
+    lemma_bare_count();
+    let name = stand_name(g.list[0].1, g.list[0].0 as nat);
+    assert(sum_names(g.sums)[0] == hidden_names(g)[0]);
+    assert(ask.name == name);
+    assert(g.list[0].1 == Type::Long);
+    assert(doubled("x"@) == "x"@) by {
+        reveal_strlit("x");
+        reveal_with_fuel(doubled, 2);
+    }
+    assert forall|members: Seq<Record>, row: Record| #[trigger]
+        holds_asks(q, t, g, members, row) implies covers_sets(q, t, g, members, row) by {
+        check_set(q, t, of, e, g, members, row);
+    }
+    let none = Seq::<Record>::empty();
+    let one = seq![(name, Value::Int(0))];
+    lemma_counts_none(q, t, ask.said);
+    assert(as_map(one)[name] == Value::Int(0) && as_map(one).dom() =~= set![name]);
+    assert(holds_asks(q, t, g, none, one));
 }
 
 } // verus!
