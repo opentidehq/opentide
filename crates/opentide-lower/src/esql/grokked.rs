@@ -82,11 +82,29 @@ pub open spec fn library_text(name: Text) -> Option<Text> {
 /// is not read.
 pub open spec fn escaped(letter: char, in_class: bool) -> Option<Text> {
     if letter == 'w' {
-        Some(if in_class { "0-9A-Za-z_"@ } else { "[0-9A-Za-z_]"@ })
+        Some(
+            if in_class {
+                "0-9A-Za-z_"@
+            } else {
+                "[0-9A-Za-z_]"@
+            },
+        )
     } else if letter == 'd' {
-        Some(if in_class { "0-9"@ } else { "[0-9]"@ })
+        Some(
+            if in_class {
+                "0-9"@
+            } else {
+                "[0-9]"@
+            },
+        )
     } else if letter == 's' {
-        Some(if in_class { " \\t\\n\\x0b\\f\\r"@ } else { "[ \\t\\n\\x0b\\f\\r]"@ })
+        Some(
+            if in_class {
+                " \\t\\n\\x0b\\f\\r"@
+            } else {
+                "[ \\t\\n\\x0b\\f\\r]"@
+            },
+        )
     } else if letter == 'W' && !in_class {
         Some("[^0-9A-Za-z_]"@)
     } else if letter == 'D' && !in_class {
@@ -192,12 +210,7 @@ pub open spec fn is_new(groups: Seq<Named>, column: Text) -> bool {
 }
 
 /// A pattern with one more group: its text, and what closes it.
-pub open spec fn with_group(
-    s: Reading,
-    column: Text,
-    to: Option<Number>,
-    text: Text,
-) -> Reading {
+pub open spec fn with_group(s: Reading, column: Text, to: Option<Number>, text: Text) -> Reading {
     let inner = group_name(s.groups.len());
     Reading {
         pattern: s.pattern + "(?<"@ + inner + ">"@ + text,
@@ -264,7 +277,11 @@ pub open spec fn read_on(p: Text, s: Reading) -> Option<Reading>
     } else {
         read_on(
             p.skip(1),
-            Reading { pattern: s.pattern.push(p[0]), groups: s.groups, inside: opened(p[0], s.inside) },
+            Reading {
+                pattern: s.pattern.push(p[0]),
+                groups: s.groups,
+                inside: opened(p[0], s.inside),
+            },
         )
     }
 }
@@ -374,7 +391,7 @@ fn escape(out: &mut String, letter: char, in_class: bool) -> bool {
         ('W', false) => Some("[^0-9A-Za-z_]"),
         ('D', false) => Some("[^0-9]"),
         ('S', false) => Some("[^ \\t\\n\\x0b\\f\\r]"),
-        ('b' | 'B', true) | ('W' | 'D' | 'S', true) => return false,
+        ('b' | 'B' | 'W' | 'D' | 'S', true) => return false,
         ('b' | 'B' | 't' | 'n' | 'r' | 'f' | 'x', _) => None,
         ('a'..='z' | 'A'..='Z', _) => return false,
         _ => None,
@@ -571,10 +588,6 @@ fn open(out: &mut ReadGrok, column: String, to: Option<Number>) -> bool {
 
 /// A `GROK` pattern as one regular expression. `None` where it uses a pattern
 /// that [`library`] does not have, one name twice, or a group by its name.
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(clippy::too_many_lines, reason = "most of them are its proof")
-)]
 #[verus_verify]
 #[verus_spec(r =>
     ensures
