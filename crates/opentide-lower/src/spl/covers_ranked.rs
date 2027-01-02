@@ -417,6 +417,7 @@ proof fn lemma_a_share_by_rows(s: Searched, cols: Layout, of: Ranked)
     requires
         cols.elements == Map::<Text, Text>::empty(),
         of.by == seq!["u"@] && of.fields == seq!["h"@],
+        !super::meaning::known_of(cols, "u"@).list,
     ensures
         exists|rows: Seq<Record>| #[trigger]
             shares_fit(s, cols, of, rows) && rows.len() == 2 && cell(rows[0], column_of("u"@))
@@ -473,7 +474,11 @@ proof fn lemma_a_share_by_rows(s: Searched, cols: Layout, of: Ranked)
         assert(seq![a].drop_last() =~= Seq::<Record>::empty());
         assert(members(rows, cells, k, false).len() <= 2);
     }
-    assert(shares_fit(s, cols, of, rows));
+    assert(shares_fit(s, cols, of, rows)) by {
+        assert(of.by.len() == 1 && of.by[0] == "u"@);
+        super::opened_by::lemma_open_none(cols, of.by, rows, of.by.len());
+        assert(super::opened_by::all_open(cols, of.by, rows));
+    }
     assert(rows[0] == a && rows[1] == b);
 }
 

@@ -8,11 +8,14 @@
 //!
 //! What is proved: [`shared`] gives what the meaning's `ranking` asks for ([`lemma_shared`]).
 //!
-//! Left out of what is said, by name ([`is_shared`], [`are_single`]): a field of `by` that may
-//! hold a list (such a `by` keeps the lowering of `statistics.rs`, which opens it into rows), a
-//! `percentfield` with a `*`, and one that is `_time` or `_indextime` or that holds a time. The
+//! A field of `by` that may hold a list is opened into a row for each value first
+//! ([`super::opened_by`]).
+//!
+//! Left out of what is said, by name ([`is_shared`]): a `percentfield` with a `*`, and one that
+//! is `_time` or `_indextime` or that holds a time. The
 //! table is in reach where the count of each group times a hundred has 64 bits, and with a `by`
-//! where it has no more rows than can be counted (`staged::table_in_reach`).
+//! where its rows, opened, are no more than can be counted, and no field of `by` holds a list
+//! within a list (`staged::table_in_reach`).
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, as_map};
 #[cfg(verus_keep_ghost)]
@@ -739,7 +742,7 @@ proof fn lemma_number_keys(
 }
 
 /// Without elements a field stands under no other's column.
-proof fn lemma_plain_place(cols: Layout, name: Text, other: Text)
+pub(in crate::spl) proof fn lemma_plain_place(cols: Layout, name: Text, other: Text)
     requires
         cols.elements == Map::<Text, Text>::empty(),
         name != other,
@@ -1710,6 +1713,11 @@ proof fn lemma_one_few(
     hide(super::looked_said::are_there);
     let before = lemma_numbered(whole, cols, of, may, g, f);
     assert(shares_fit(asks_of(g, whole), cols, of, before.rows));
+    assert(of.by.len() > 0 ==> before.rows.len() <= most_values()) by {
+        reveal(shares_fit);
+        reveal(is_part);
+        super::opened_by::lemma_open_none(cols, of.by, before.rows, of.by.len());
+    }
     lemma_part_texts(asks_of(g, whole), cols, before, of, f);
     lemma_part_ready(asks_of(g, whole), f.cols, of, f.rows);
 }
@@ -3356,29 +3364,6 @@ pub(super) fn may_share(percent: &str, fields: &[String], table: &Table) -> bool
     while i < fields.len() {
         proof! { assert(texts_of(fields@)[i as int] == fields@[i as int]@); }
         if matches!(table.column(fields[i].as_str()).kind, Kind::Time) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Whether no field of `by` may hold a list.
-#[verus_spec(r =>
-    ensures
-        r == forall|i: int| 0 <= i < by@.len() ==> !(known_of(cols_of(*table), #[trigger] texts_of(by@)[i])).list,
-)]
-pub(super) fn are_single(by: &[String], table: &Table) -> bool {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= by@.len(),
-            forall|k: int| 0 <= k < i ==> !(known_of(cols_of(*table), #[trigger] texts_of(by@)[k])).list,
-        decreases by@.len() - i,
-    ))]
-    while i < by.len() {
-        proof! { assert(texts_of(by@)[i as int] == by@[i as int]@); }
-        if table.column(by[i].as_str()).list {
             return false;
         }
         i += 1;
