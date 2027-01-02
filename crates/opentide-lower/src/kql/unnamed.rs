@@ -138,7 +138,13 @@ proof fn lemma_declared(a: Asked, b: Asked, f: Function, k: nat)
 }
 
 /// A value that a call is given names what the call does.
-pub(in crate::kql) proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vstd::iset::ISet<Text>)
+pub(in crate::kql) proof fn lemma_given(
+    e: Expr,
+    c: Call,
+    i: int,
+    x: Expr,
+    n: vstd::iset::ISet<Text>,
+)
     requires
         writes(e, n),
         e.says == Says::Call(c),
@@ -177,12 +183,7 @@ proof fn lemma_argument_types(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<T
 }
 
 /// The first argument of an aggregate is asked of a row of no column, of either.
-pub(in crate::kql) proof fn lemma_first_type(
-    a: Asked,
-    b: Asked,
-    e: Expr,
-    n: vstd::iset::ISet<Text>,
-)
+pub(in crate::kql) proof fn lemma_first_type(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -307,7 +308,12 @@ pub(in crate::kql) proof fn lemma_constant(a: Asked, b: Asked, e: Expr, n: vstd:
     }
 }
 
-pub(in crate::kql) proof fn lemma_written_here(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
+pub(in crate::kql) proof fn lemma_written_here(
+    a: Asked,
+    b: Asked,
+    e: Expr,
+    n: vstd::iset::ISet<Text>,
+)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -490,7 +496,13 @@ proof fn lemma_by_box(a: Asked, b: Asked, name: Text, args: Seq<Comes>)
     assert(values::by_box(a, name, args) =~= values::by_box(b, name, args));
 }
 
-pub(in crate::kql) proof fn lemma_by_row(a: Asked, b: Asked, kind: Text, name: Text, args: Seq<Comes>)
+pub(in crate::kql) proof fn lemma_by_row(
+    a: Asked,
+    b: Asked,
+    kind: Text,
+    name: Text,
+    args: Seq<Comes>,
+)
     requires
         same_world(a, b),
     ensures

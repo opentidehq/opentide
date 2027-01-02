@@ -16,11 +16,11 @@ use super::super::datatable::{
     all_own, cell_gives, cells_set, lemma_reads_rows, lemma_row_fits, lemma_under_its_name,
     lemma_written_rows,
 };
+use super::super::frame::known;
 use super::super::meaning::tables::rows::exactly;
 use super::super::meaning::tables::{columns_of, named_apart};
 use super::super::meaning::{Asked, Tabled, kept_as};
 use super::super::staged::{all_fit, bare_rows, fits_row, gives, gives_so, runs, stood};
-use super::super::frame::known;
 use super::super::types::Type;
 use super::super::unnamed::rows_alike;
 use super::super::unnamed_stages::shapes_alike;
@@ -71,7 +71,9 @@ pub(in crate::kql) open spec fn one_of(
 
 /// The names of the columns.
 pub(in crate::kql) open spec fn names_in(columns: Seq<(String, Type)>) -> ISet<Text> {
-    ISet::new(|name: Text| exists|c: int| 0 <= c < columns.len() && (#[trigger] columns[c]).0@ == name)
+    ISet::new(
+        |name: Text| exists|c: int| 0 <= c < columns.len() && (#[trigger] columns[c]).0@ == name,
+    )
 }
 
 /// The row has each of the columns as the whole row does.
@@ -218,7 +220,12 @@ pub(in crate::kql) proof fn lemma_one_stands(
                 assert(read[r][c] == means_as::Term::Param(param_of(columns[c].0@)));
                 let here = at.part(9).part(r as nat).part(c as nat);
                 assert(here.params == params);
-                crate::told::fields::lemma_param_gives(w, param_of(columns[c].0@), here, values[r][c]);
+                crate::told::fields::lemma_param_gives(
+                    w,
+                    param_of(columns[c].0@),
+                    here,
+                    values[r][c],
+                );
                 reveal(opentide_semantics::meaning::term);
             }
             lemma_written_rows(w, p, at, columns, rows, values);
@@ -236,7 +243,12 @@ pub(in crate::kql) proof fn lemma_one_stands(
             assert(kept_as(t.stored, name) == name);
             lemma_column_there(row, name);
         }
-        lemma_row_fits(q, Tabled { columns: columns_of(columns), ..u }, columns, cells_of(columns, row));
+        lemma_row_fits(
+            q,
+            Tabled { columns: columns_of(columns), ..u },
+            columns,
+            cells_of(columns, row),
+        );
         assert(fits_row(q, u, part_of(columns, row)));
     }
 }

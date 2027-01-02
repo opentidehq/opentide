@@ -186,16 +186,6 @@ proof fn lemma_each_covered(
             of@,
         ),
 {
-    hide(after_stages);
-    hide(covers_stage);
-    hide(covers_applied_anew);
-    hide(is_passed);
-    hide(is_kind);
-    hide(expanded);
-    hide(one_of);
-    hide(well_listed);
-    hide(as_named);
-    hide(expansion);
     lemma_lists_named(q, t, s, cols, params);
     if let Does::Apply(_, of, _) = s.is {
         let some = expanded(q, one_of(t, cols, none_of_row(), params), expansion(s));

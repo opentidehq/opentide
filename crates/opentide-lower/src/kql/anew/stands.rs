@@ -31,19 +31,19 @@ use super::super::types::Type;
 use super::base::{lemma_found_once, one_of, passes};
 use super::listed::{lemma_plain_lists, plain_lists};
 use super::plan::{
-    back, given_row, given_to, held_of, is_hidden, lemma_hides_apart, lemma_passes_on, lemma_set_once,
-    one_back, passes_on, there,
+    back, given_row, given_to, held_of, is_hidden, lemma_hides_apart, lemma_passes_on,
+    lemma_set_once, one_back, passes_on, there,
 };
 use super::returned::{
-    covers_anew, ends_as, goes_first, hides_well, is_returned, lemma_all_applied, lemma_goes_before,
-    lemma_has_key, lemma_one_applied, reads,
+    covers_anew, ends_as, goes_first, hides_well, is_returned, lemma_all_applied,
+    lemma_goes_before, lemma_has_key, lemma_one_applied, reads,
 };
 use super::tight::keeps_to;
 use super::{hides, param_of};
 use crate::made::says_plan;
 use crate::told::applied::{
-    lemma_column_there, lemma_filter_in_order, lemma_less_map, lemma_merged_map, lemma_over_in_order,
-    lemma_over_map, less,
+    lemma_column_there, lemma_filter_in_order, lemma_less_map, lemma_merged_map,
+    lemma_over_in_order, lemma_over_map, less,
 };
 
 verus! {
@@ -61,12 +61,7 @@ pub(in crate::kql) open spec fn apart(columns: Seq<(Text, Type)>) -> bool {
 }
 
 /// What is found once columns are set: the last of its name, or what there was.
-proof fn lemma_sets_found(
-    columns: Seq<(Text, Type)>,
-    more: Seq<(Text, Type)>,
-    n: nat,
-    name: Text,
-)
+proof fn lemma_sets_found(columns: Seq<(Text, Type)>, more: Seq<(Text, Type)>, n: nat, name: Text)
     requires
         n <= more.len(),
         apart(more),
@@ -171,7 +166,9 @@ proof fn lemma_back_fits(
     assert forall|name: Text| #[trigger]
         found(u.columns, name) == Some(Type::Str) && q.names.contains(name) implies as_map(
         out,
-    ).contains_key(kept_as(u.stored, name)) && !(one(as_map(out)[kept_as(u.stored, name)]) is Missing) by {
+    ).contains_key(kept_as(u.stored, name)) && !(one(
+        as_map(out)[kept_as(u.stored, name)],
+    ) is Missing) by {
         lemma_applied_found(t, x, sub, name);
         assert(kept_as(u.stored, name) == name && kept_as(t.stored, name) == name && kept_as(
             sub.stored,
@@ -188,9 +185,10 @@ proof fn lemma_back_fits(
             assert(!list_key(t, x)(name)) by {
                 if list_key(t, x)(name) {
                     let k = choose|k: int|
-                        0 <= k < x.lists@.len() && (list_name(t, (#[trigger] x.lists@[k]).0) matches Some(
-                            of,
-                        ) && kept_as(t.stored, of) == name);
+                        0 <= k < x.lists@.len() && (list_name(
+                            t,
+                            (#[trigger] x.lists@[k]).0,
+                        ) matches Some(of) && kept_as(t.stored, of) == name);
                     assert(list_name(t, x.lists@[k].0) == Some(name));
                 }
             }
@@ -205,12 +203,7 @@ proof fn lemma_back_fits(
 }
 
 /// What is true of every row that each of some gives is true of all.
-proof fn lemma_each_fits(
-    q: Asked,
-    u: Tabled,
-    n: nat,
-    f: spec_fn(int) -> Fate<Seq<Record>>,
-)
+proof fn lemma_each_fits(q: Asked, u: Tabled, n: nat, f: spec_fn(int) -> Fate<Seq<Record>>)
     requires
         forall|i: int| 0 <= i < n ==> (#[trigger] f(i) matches Ok(made) ==> all_fit(q, u, made)),
     ensures
@@ -419,10 +412,10 @@ pub(in crate::kql) proof fn lemma_stands_anew(
             applied_columns(t, x, sub) == applied(q, t, s).columns || sub.columns != shape,
         forall|p: means_as::Plan| #[trigger]
             says_plan(to, p) ==> exists|a: means_as::Plan, b: means_as::Plan| #[trigger]
-                passes_on(p, a, b, texts_of(cols), gone) && says_plan(
-                    from,
-                    a,
-                ) && says_plan(inner, b),
+                passes_on(p, a, b, texts_of(cols), gone) && says_plan(from, a) && says_plan(
+                    inner,
+                    b,
+                ),
     ensures
         gives(to, named, q, applied(q, t, s)),
 {
@@ -450,7 +443,9 @@ pub(in crate::kql) proof fn lemma_stands_anew(
         }
         if let Ok(tuples) = table(w, a, first) {
             let rows = bare_rows(tuples);
-            assert forall|i: int| 0 <= i < tuples.len() implies in_order((#[trigger] tuples[i]).row) by {
+            assert forall|i: int| 0 <= i < tuples.len() implies in_order(
+                (#[trigger] tuples[i]).row,
+            ) by {
                 assert(rows[i] == tuples[i].row);
                 assert(fits_row(q, t, rows[i]));
                 reveal(fits_row);

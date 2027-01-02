@@ -22,9 +22,7 @@ use super::super::meaning::tables::{after, count_of, on_row};
 use super::super::meaning::{Asked, Tabled, value};
 use super::super::tree::{Does, Expand, Gives, Item, Says, Stage};
 use super::super::types::Type;
-use super::super::unnamed::{
-    lemma_by_row, lemma_converted, lemma_value, like_for, rows_alike,
-};
+use super::super::unnamed::{lemma_by_row, lemma_converted, lemma_value, like_for, rows_alike};
 use super::super::unnamed_stages::{
     lemma_each_paired, lemma_put, lemma_set_columns, paired, plain_item, shapes_alike, with_names,
 };
@@ -374,8 +372,9 @@ pub(in crate::kql) proof fn lemma_columns_pair(a: Tabled, b: Tabled, x: Expand, 
     lemma_listed_columns(a, x, n, len);
     lemma_listed_columns(b, x, n, len);
     let more = columns_typed(titles(x), kinds(x));
-    assert forall|name: Text| #[trigger] listed_names(x, n).contains(name) implies
-        super::super::meaning::found(c, name) == super::super::meaning::found(d, name) by {
+    assert forall|name: Text| #[trigger]
+        listed_names(x, n).contains(name) implies super::super::meaning::found(c, name)
+        == super::super::meaning::found(d, name) by {
         if !n.contains(name) {
             let i = choose|i: int| 0 <= i < titles(x).len() && #[trigger] titles(x)[i] == name;
             assert(more[i].0 == name);

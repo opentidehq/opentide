@@ -15,7 +15,8 @@ use super::super::meaning::{Asked, Tabled};
 use super::super::staged::{after_stage, after_stages};
 use super::super::tree::{Does, Stage};
 use super::super::unnamed_stages::{
-    grown_after, lemma_item_types, lemma_names, lemma_same_columns, plain_item, plain_stage, shapes_alike,
+    grown_after, lemma_item_types, lemma_names, lemma_same_columns, plain_item, plain_stage,
+    shapes_alike,
 };
 use super::parted::lemma_shapes_after;
 

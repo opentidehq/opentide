@@ -61,11 +61,8 @@ pub(in crate::kql) proof fn lemma_apply_each(
                 )
         },
     ensures
-        p matches means_as::Plan::Apply { input, params, plan, .. } && table(w, p, at) == match table(
-            w,
-            *input,
-            at.part(0),
-        ) {
+        p matches means_as::Plan::Apply { input, params, plan, .. } && table(w, p, at)
+            == match table(w, *input, at.part(0)) {
             Err(stop) => Err::<Tuples, Stop>(stop),
             Ok(rows) => each_row(
                 rows.len(),

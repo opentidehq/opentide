@@ -39,7 +39,8 @@ use super::sourced::lemma_knows_on;
 use super::spread::covers_expand;
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, lemma_beside_on, lemma_eased_at, may_name, moves_on, runs, sees, stands, stood, walks_stage, works,
+    gives, gives_so, lemma_beside_on, lemma_eased_at, may_name, moves_on, runs, sees, stands,
+    stood, walks_stage, works,
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
@@ -217,7 +218,11 @@ proof fn lemma_all_stay_here(r: Record, gone: spec_fn(Text) -> bool)
 }
 
 /// Of the columns whose names stay, a name is found as before.
-pub(in crate::kql) proof fn lemma_found_stays(columns: Seq<(Text, Type)>, name: Text, gone: spec_fn(Text) -> bool)
+pub(in crate::kql) proof fn lemma_found_stays(
+    columns: Seq<(Text, Type)>,
+    name: Text,
+    gone: spec_fn(Text) -> bool,
+)
     ensures
         found(columns.filter(stays_of(gone)), name) == if gone(name) {
             None
@@ -614,7 +619,11 @@ pub(in crate::kql) proof fn lemma_projected_step(
                         assert(stays_of(names_gone(gone)) =~= stays_of(went));
                     }
                 }
-                if had_room(before, after) && stands(before, mid, q, c) && may_name(before, after, c) {
+                if had_room(before, after) && stands(before, mid, q, c) && may_name(
+                    before,
+                    after,
+                    c,
+                ) {
                     assert(beside_asked(before, mid, q, w, c, e));
                     let set = choose|set: Seq<(String, Term)>| #[trigger]
                         sets_beside(after, mid, wide, set, q, c, items);

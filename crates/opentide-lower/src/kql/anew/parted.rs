@@ -34,11 +34,8 @@ verus! {
 
 // ------------------------------------------------------------------ outcomes one by one
 /// What is made of some outcomes is made of one of them.
-proof fn lemma_then_part(
-    may: Rows,
-    step: spec_fn(Seq<Record>) -> Rows,
-    f: Fate<Seq<Record>>,
-) -> (h: Fate<Seq<Record>>)
+proof fn lemma_then_part(may: Rows, step: spec_fn(Seq<Record>) -> Rows, f: Fate<Seq<Record>>) -> (h:
+    Fate<Seq<Record>>)
     requires
         then(may, step)(f),
     ensures
@@ -117,11 +114,7 @@ pub(in crate::kql) open spec fn cut(n: int) -> spec_fn(Seq<Record>) -> Rows {
 pub(in crate::kql) open spec fn how_many(name: Text) -> spec_fn(Seq<Record>) -> Rows {
     |rows: Seq<Record>|
         exactly(
-            Ok(
-                seq![
-                    set_value(Map::empty(), Seq::empty(), name, Value::Int(rows.len() as int)),
-                ],
-            ),
+            Ok(seq![set_value(Map::empty(), Seq::empty(), name, Value::Int(rows.len() as int))]),
         )
 }
 
@@ -426,7 +419,8 @@ pub(in crate::kql) proof fn lemma_comes_made(
     hide(items_come);
     reveal_with_fuel(made_at, 2);
     reveal_with_fuel(items_at, 1);
-    assert forall|vs: Seq<Fate<Value>>| #![trigger item_row(t, s, rows[i], vs)]
+    assert forall|vs: Seq<Fate<Value>>|
+        #![trigger item_row(t, s, rows[i], vs)]
         items_at(q, t, s, rows, i, vs) == items_come(at_row(q, t, rows, i), items_of(s), vs) by {
         lemma_items_come(q, t, s, rows, i, vs);
     }
@@ -474,12 +468,20 @@ proof fn lemma_same_made_at(q: Asked, t: Tabled, may: Rows, s: Stage, rows: Seq<
         let here = at_row(q, t, rows, i);
         if comes_made(here, u, s, rows[i], g) {
             let vs = choose|vs: Seq<Fate<Value>>|
-                items_come(here, items_of(s), vs) && is_made(s, g, #[trigger] item_row(u, s, rows[i], vs));
+                items_come(here, items_of(s), vs) && is_made(
+                    s,
+                    g,
+                    #[trigger] item_row(u, s, rows[i], vs),
+                );
             assert(is_made(s, g, item_row(t, s, rows[i], vs)));
         }
         if comes_made(here, t, s, rows[i], g) {
             let vs = choose|vs: Seq<Fate<Value>>|
-                items_come(here, items_of(s), vs) && is_made(s, g, #[trigger] item_row(t, s, rows[i], vs));
+                items_come(here, items_of(s), vs) && is_made(
+                    s,
+                    g,
+                    #[trigger] item_row(t, s, rows[i], vs),
+                );
             assert(is_made(s, g, item_row(u, s, rows[i], vs)));
         }
     }
@@ -613,8 +615,9 @@ proof fn lemma_after_items(q: Asked, t: Tabled, may: Rows, s: Stage, n: ISet<Tex
     lemma_same_made(q, t, may, s);
     lemma_item_types(q, u, t, s, n, items_of(s).len());
     assert(!gives_many(s)) by {
-        assert forall|k: int| 0 <= k < items_of(s).len() implies !((
-        #[trigger] items_of(s)[k]).gives is Several) by {
+        assert forall|k: int| 0 <= k < items_of(s).len() implies !((#[trigger] items_of(
+            s,
+        )[k]).gives is Several) by {
             assert(plain_item(items_of(s)[k], n));
         }
     }
@@ -707,12 +710,7 @@ proof fn lemma_one_more(
     lemma_stage(q, x, y, s, n);
     lemma_after_with(q, a, exactly(h), s, n);
     let e = choose|e: Fate<Seq<Record>>| #[trigger]
-        (after_stage(q, y, s).may)(e) && paired(
-            after_stage(q, x, s).stored,
-            grown(a, s, n),
-            f,
-            e,
-        );
+        (after_stage(q, y, s).may)(e) && paired(after_stage(q, x, s).stored, grown(a, s, n), f, e);
     assert(plain_stage(q, b, s, n)) by {
         assert(after(q, y) == after(q, b));
         assert(grown(y, s, n) == grown(b, s, n));
@@ -946,14 +944,7 @@ proof fn lemma_only_stops(
 }
 
 /// The stages make tables that differ in rows alone of two that do.
-proof fn lemma_same_but_rows(
-    q: Asked,
-    a: Tabled,
-    b: Tabled,
-    of: Seq<Stage>,
-    k: nat,
-    n: ISet<Text>,
-)
+proof fn lemma_same_but_rows(q: Asked, a: Tabled, b: Tabled, of: Seq<Stage>, k: nat, n: ISet<Text>)
     requires
         k <= of.len(),
         forall|i: int|

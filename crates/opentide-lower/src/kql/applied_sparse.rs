@@ -256,8 +256,8 @@ proof fn lemma_merged(t: Tabled, x: Expand, sub: Tabled, row: Record, made: Reco
         #![trigger as_map(out).contains_key(key)]
         #![trigger as_map(made).contains_key(key)]
         {
-            &&& as_map(made).contains_key(key) ==> as_map(out).contains_key(key)
-                && as_map(out)[key] == as_map(made)[key]
+            &&& as_map(made).contains_key(key) ==> as_map(out).contains_key(key) && as_map(out)[key]
+                == as_map(made)[key]
             &&& as_map(out).contains_key(key) && !as_map(made).contains_key(key) ==> as_map(
                 out,
             )[key] == Value::Missing && dotless(key)

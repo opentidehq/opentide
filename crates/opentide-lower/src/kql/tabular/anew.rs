@@ -18,7 +18,9 @@ use super::super::anew::listed::{title, titles};
 #[cfg(verus_keep_ghost)]
 use super::super::anew::read::{holds_each, sends_each};
 #[cfg(verus_keep_ghost)]
-use super::super::anew::walked::{lemma_anew_none, lemma_anew_not_expanded, lemma_anew_walked};
+use super::super::anew::walked::{
+    is_around, is_left, lemma_anew_none, lemma_anew_not_expanded, lemma_anew_walked,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::anew::{hides, param_of};
 #[cfg(verus_keep_ghost)]
@@ -36,9 +38,9 @@ use super::lists;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Plan, Term};
-use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
+use crate::session::is_among;
 
 /// The parameter that the value of a column is passed in as.
 // unproved(library): two texts as one
@@ -258,9 +260,7 @@ fn are_anew(stages: &[Stage]) -> bool {
     while i < stages.len() {
         let makes = match &stages[i].is {
             Does::Count(_) | Does::Project(_) | Does::Summarize(..) => true,
-            Does::Where(Some(_)) | Does::Take(..) | Does::Top(..) | Does::Extend(_) => {
-                false
-            }
+            Does::Where(Some(_)) | Does::Take(..) | Does::Top(..) | Does::Extend(_) => false,
             _ => {
                 proof! { assert(!super::super::anew::covered::is_kind(stages@[i as int])); }
                 return false;
@@ -474,6 +474,78 @@ fn with_made(mut table: Table, made: &Table) -> Table {
     table
 }
 
+/// What goes around the plan of a pipeline: the columns that are passed on, each set in a hidden
+/// column first, the parameters that they are, and the hidden columns, which go after it.
+#[verus_verify]
+struct Around {
+    /// The hidden columns.
+    set: Vec<(String, Term)>,
+    /// The parameters.
+    params: Vec<(String, Term)>,
+    /// The names of the hidden columns.
+    after: Vec<String>,
+}
+
+/// The table with what the pipeline makes of each row beside it.
+#[verus_verify]
+#[verus_spec(r =>
+    with
+        Ghost(cols): Ghost<Seq<(String, Type)>>,
+    requires
+        !table.open,
+        table.order@.len() == 0,
+        table.copies.keeps_none(),
+        holds_each(around.set@, cols),
+        sends_each(around.params@, cols),
+        around.after@.len() == cols.len(),
+        forall|c: int| 0 <= c < around.after@.len() ==> (#[trigger] around.after@[c])@ == hides(cols[c].0@),
+    ensures
+        exists|gone: Seq<String>, second: formal::Json, third: formal::Json| is_left(table, made, r, *of, gone)
+            && #[trigger] is_around(
+                table.plan.formal(), second, third, r.plan.formal(), made.plan.formal(), cols,
+                around.set@, around.params@, gone, around.after@,
+            ),
+)]
+fn put_around(table: Table, of: &Expand, made: Table, around: Around) -> Table {
+    proof_decl! { let ghost (from, made0, around0) = (table, made, around); }
+    let listed = titles_of(of);
+    let Table {
+        plan,
+        columns,
+        open,
+        order,
+        copies,
+        ..
+    } = table;
+    let Around { set, params, after } = around;
+    let columns = left_of(&columns, &listed, &made.columns);
+    let gone = given_up(listed, &made.columns);
+    proof_decl! { let ghost gone0 = gone@; }
+    let given = plan.replace(set, gone);
+    proof_decl! { let ghost second = given.formal(); }
+    let table = Table {
+        plan: given,
+        columns,
+        open,
+        order,
+        split: Vec::new(),
+        copies,
+    };
+    let table = with_made(table, &made);
+    let run = table.plan.apply(params, made.plan, false);
+    proof_decl! { let ghost third = run.formal(); }
+    let plan = run.without(after);
+    let r = Table { plan, ..table };
+    proof! {
+        assert(is_left(from, made0, r, *of, gone0));
+        assert(is_around(
+            from.plan.formal(), second, third, r.plan.formal(), made0.plan.formal(), cols,
+            around0.set@, around0.params@, gone0, around0.after@,
+        ));
+    }
+    r
+}
+
 #[verus_verify]
 impl Kql<'_> {
     /// Such an `mv-apply`. The table is given back where it is none that is shown.
@@ -509,8 +581,13 @@ impl Kql<'_> {
             proof! { lemma_anew_none(ordered, k, from, s); }
             return Err(table);
         };
-        if table.open || !table.order.is_empty() || !table.copies.is_clear() || !are_anew(stages)
-            || of.index.is_some() || of.limit.is_some() {
+        if table.open
+            || !table.order.is_empty()
+            || !table.copies.is_clear()
+            || !are_anew(stages)
+            || of.index.is_some()
+            || of.limit.is_some()
+        {
             proof! { lemma_anew_none(ordered, k, from, s); }
             return Err(table);
         }
@@ -545,38 +622,16 @@ impl Kql<'_> {
             self.s.too_large(at);
             return Ok(made);
         }
-        let listed = titles_of(of);
-        let Table {
-            plan,
-            columns,
-            open,
-            order,
-            split,
-            copies,
-        } = table;
-        let columns = left_of(&columns, &listed, &made.columns);
-        let gone = given_up(listed, &made.columns);
-        proof_decl! { let ghost gone0 = gone@; }
-        let given = plan.replace(set, gone);
-        proof_decl! { let ghost second = given.formal(); }
-        let table = Table {
-            plan: given,
-            columns,
-            open,
-            order,
-            split,
-            copies,
-        };
-        let table = with_made(table, &made);
-        let run = table.plan.apply(params, made.plan, false);
-        proof_decl! { let ghost third = run.formal(); }
-        let plan = run.without(after);
-        let split = Vec::new();
-        let r = Table {
-            plan,
-            split,
-            ..table
-        };
+        proof_decl! { let ghost of0 = *of; }
+        proof_with! { Ghost(names) }
+        let r = put_around(table, of, made, Around { set, params, after });
+        proof_decl! {
+            let ghost (gone0, second, third) = choose|gone: Seq<String>, second: formal::Json, third: formal::Json|
+                is_left(from, made0, r, of0, gone) && #[trigger] is_around(
+                    from.plan.formal(), second, third, r.plan.formal(), made0.plan.formal(), names,
+                    set0, params0, gone, after0,
+                );
+        }
         proof! {
             lemma_anew_walked(
                 ordered, k, from, first, k1, mid0, k2, made0, r, s, names, written0, cells0,

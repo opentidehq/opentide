@@ -14,13 +14,14 @@ use super::super::applied_sparse::plain_columns;
 use super::super::datatable::cells_set;
 use super::super::frame::known;
 use super::super::meaning::tables::expanded::{
-    applied, applied_stages, applies, apply_at, apply_rows, as_named, expand_rows, expanded, expands,
-    given_back, list_key, listed_columns, merged, outcomes, placed, stages_of, sub_table, well_listed,
+    applied, applied_stages, applies, apply_at, apply_rows, as_named, expand_rows, expanded,
+    expands, given_back, list_key, listed_columns, merged, outcomes, placed, stages_of, sub_table,
+    well_listed,
 };
+use super::super::meaning::tables::named_apart;
 use super::super::meaning::tables::rows::{
     alike, alike_rows, as_read, exactly, has_column, picks, read_as, row_by_row, then,
 };
-use super::super::meaning::tables::named_apart;
 use super::super::meaning::{Asked, Tabled};
 use super::super::staged::after_stages;
 use super::super::tree::{Does, Expand, Stage};
@@ -124,8 +125,10 @@ pub(in crate::kql) proof fn lemma_goes_before(columns: Seq<Text>, gone: Seq<Text
     lemma_over_in_order(kept, set);
     lemma_over_map(kept, set);
     let (a, b) = (less(wide, g), over(kept, set));
-    assert forall|name: Text| as_map(a).contains_key(name) == as_map(b).contains_key(name) && (
-    as_map(a).contains_key(name) ==> #[trigger] as_map(a)[name] == as_map(b)[name]) by {
+    assert forall|name: Text|
+        as_map(a).contains_key(name) == as_map(b).contains_key(name) && (as_map(a).contains_key(
+            name,
+        ) ==> #[trigger] as_map(a)[name] == as_map(b)[name]) by {
         if as_map(set).contains_key(name) {
             assert(is_hidden(columns, name));
             assert(!g(name));
@@ -182,7 +185,10 @@ proof fn lemma_part_keeps(columns: Seq<(String, Type)>, row: Record)
     let none: Record = Seq::empty();
     lemma_over_map(none, set);
     assert forall|name: Text| #[trigger]
-        as_map(part_of(columns, row)).contains_key(name) implies has_column(known(columns), name) by {
+        as_map(part_of(columns, row)).contains_key(name) implies has_column(
+        known(columns),
+        name,
+    ) by {
         assert(as_map(set).contains_key(name));
         lemma_has_key(set, name);
         let c = choose|c: int| 0 <= c < set.len() && (#[trigger] set[c]).0 == name;
@@ -246,10 +252,8 @@ pub(in crate::kql) open spec fn covers_anew(
     &&& named_apart(cols)
     &&& t.stored == Map::<Text, Text>::empty()
     &&& forall|c: int|
-        0 <= c < cols.len() ==> super::super::meaning::found(
-            t.columns,
-            (#[trigger] cols[c]).0@,
-        ) == Some(cols[c].1)
+        0 <= c < cols.len() ==> super::super::meaning::found(t.columns, (#[trigger] cols[c]).0@)
+            == Some(cols[c].1)
 }
 
 /// The rows of that table have only its columns.
@@ -356,12 +360,7 @@ proof fn lemma_each_returned(
         hides_well(t, x, sub, columns, row),
         all_keep(made, sub.columns),
         forall|name: Text| #[trigger] names.contains(name),
-        paired(
-            sub.stored,
-            names,
-            Ok::<Seq<Record>, Stop>(made),
-            Ok::<Seq<Record>, Stop>(want),
-        ),
+        paired(sub.stored, names, Ok::<Seq<Record>, Stop>(made), Ok::<Seq<Record>, Stop>(want)),
     ensures
         alike_rows(
             t.stored,
@@ -517,7 +516,13 @@ pub(in crate::kql) proof fn lemma_one_applied(
                 if let (Ok(made), Ok(want)) = (e, h) {
                     assert(made_of.stored == was.stored && made_of.open == was.open);
                     assert(all_keep(made, was.columns));
-                    assert(goes_first(t, x, made_of, gone) && hides_well(t, x, made_of, columns, row));
+                    assert(goes_first(t, x, made_of, gone) && hides_well(
+                        t,
+                        x,
+                        made_of,
+                        columns,
+                        row,
+                    ));
                     lemma_each_returned(t, x, made_of, columns, gone, row, made, want, names);
                 }
                 (sub, h, g)
@@ -595,11 +600,9 @@ proof fn lemma_one_allowed(
         reads(t.stored, g, f),
 {
     hide(reads);
-    let (sub, h, made) = choose|
-        sub: Fate<Seq<Record>>,
-        h: Fate<Seq<Record>>,
-        g: Fate<Seq<Record>>,
-    | #[trigger] applies(q, t, s, rows[i], sub, h, g) && reads(t.stored, g, f);
+    let (sub, h, made) = choose|sub: Fate<Seq<Record>>, h: Fate<Seq<Record>>, g: Fate<Seq<Record>>|
+     #[trigger]
+        applies(q, t, s, rows[i], sub, h, g) && reads(t.stored, g, f);
     assert(applies(q, t, s, rows[i], sub, h, made));
     assert(outcomes(sub, h));
     made
@@ -659,8 +662,7 @@ pub(in crate::kql) proof fn lemma_all_applied(
     hide(applied);
     hide(well_listed);
     let one = apply_at(q, t, s, rows);
-    let g = |i: int|
-        choose|g: Fate<Seq<Record>>| #[trigger] one(i, g) && reads(t.stored, g, f(i));
+    let g = |i: int| choose|g: Fate<Seq<Record>>| #[trigger] one(i, g) && reads(t.stored, g, f(i));
     assert forall|i: int| 0 <= i < rows.len() implies one(i, #[trigger] g(i)) && reads(
         t.stored,
         g(i),

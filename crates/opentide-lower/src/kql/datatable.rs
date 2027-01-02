@@ -497,7 +497,12 @@ pub(in crate::kql) proof fn lemma_found_among(columns: Seq<(Text, Type)>, name: 
 }
 
 /// A row of such cells has the texts that its `string` columns say.
-pub(in crate::kql) proof fn lemma_row_fits(q: Asked, t: Tabled, columns: Seq<(String, Type)>, values: Seq<Value>)
+pub(in crate::kql) proof fn lemma_row_fits(
+    q: Asked,
+    t: Tabled,
+    columns: Seq<(String, Type)>,
+    values: Seq<Value>,
+)
     requires
         named_apart(columns),
         all_own(columns),

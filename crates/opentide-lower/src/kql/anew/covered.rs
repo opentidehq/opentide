@@ -9,7 +9,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
-use crate::esql::value::doubled;
 use super::super::Kql;
 use super::super::applied_sparse::plain_columns;
 use super::super::applied_where::adds_only;
@@ -25,6 +24,7 @@ use super::base::{one_of, passes};
 use super::full::is_anew;
 use super::returned::{covers_anew, ends_as, hides_well};
 use super::stands::{apart, may_be_row, texts_of};
+use crate::esql::value::doubled;
 
 verus! {
 

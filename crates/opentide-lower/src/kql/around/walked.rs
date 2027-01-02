@@ -31,7 +31,8 @@ use super::super::picked::{pick_of, picks_rows};
 use super::super::scalar::Row;
 use super::super::sourced::lemma_at_hand;
 use super::super::staged::{
-    after_stage, at_work, carries, covers_stage, fits_row, may_name, reads_table, sees, stands, walks_stage,
+    after_stage, at_work, carries, covers_stage, fits_row, may_name, reads_table, sees, stands,
+    walks_stage,
 };
 use super::super::stands::stand_name;
 use super::super::tabular::asks::Which;

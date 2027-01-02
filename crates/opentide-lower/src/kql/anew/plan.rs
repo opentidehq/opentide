@@ -51,9 +51,7 @@ pub(in crate::kql) open spec fn passes_on(
             )
             &&& *given matches means_as::Plan::Map { input, set, keep: all, drop: out } && {
                 &&& *input == from && all is None && out.like.len() == 0 && out.names == gone
-                &&& set == columns.map_values(
-                    |c: Text| (hides(c), means_as::Term::Held(c, None)),
-                )
+                &&& set == columns.map_values(|c: Text| (hides(c), means_as::Term::Held(c, None)))
             }
         }
     }
@@ -77,7 +75,10 @@ pub(in crate::kql) open spec fn given_row(
 pub(in crate::kql) open spec fn given_to(columns: Seq<Text>, row: Record) -> Record {
     over(
         Seq::empty(),
-        Seq::new(columns.len(), |c: int| (param_of(columns[c]), column(Value::Map(row), columns[c]))),
+        Seq::new(
+            columns.len(),
+            |c: int| (param_of(columns[c]), column(Value::Map(row), columns[c])),
+        ),
     )
 }
 
@@ -234,9 +235,7 @@ proof fn lemma_given(
         table(w, p, at) == match table(w, from, at.part(0)) {
             Err(stop) => Err::<Tuples, Stop>(stop),
             Ok(rows) => Ok(
-                rows.map_values(
-                    |t: Tuple| Tuple { row: given_row(columns, gone, t.row), ..t },
-                ),
+                rows.map_values(|t: Tuple| Tuple { row: given_row(columns, gone, t.row), ..t }),
             ),
         },
 {
@@ -464,15 +463,12 @@ pub(in crate::kql) proof fn lemma_passes_on(
                 assert(bare[i] == row);
                 assert(wide[i].row == given_row(columns, gone, row));
                 assert(passed_in(params, values(wide[i].row)) == given_to(columns, row)) by {
-                    assert forall|c: int| 0 <= c < columns.len() implies values(
-                        wide[i].row,
-                    )[c] == column(Value::Map(row), columns[c]) by {
+                    assert forall|c: int| 0 <= c < columns.len() implies values(wide[i].row)[c]
+                        == column(Value::Map(row), columns[c]) by {
                         lemma_reads_back(columns, gone, row, c);
                     }
-                    assert(Seq::new(
-                        params.len(),
-                        |k: int| (params[k].0, values(wide[i].row)[k]),
-                    ) =~= Seq::new(
+                    assert(Seq::new(params.len(), |k: int| (params[k].0, values(wide[i].row)[k]))
+                        =~= Seq::new(
                         columns.len(),
                         |c: int| (param_of(columns[c]), column(Value::Map(row), columns[c])),
                     ));

@@ -2408,13 +2408,10 @@ pub(in crate::kql) proof fn lemma_kept_plan(
         );
     lemma_numbered_stage(q, t, x, y);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && stood(held_table(q, t, x), at) implies #[trigger] gives_so(
-        q,
-        held_table(q, t, x),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            held_table(q, t, x),
+            at,
+        ) implies #[trigger] gives_so(q, held_table(q, t, x), w, p, at) by {
         lemma_kept_here(
             q,
             t,

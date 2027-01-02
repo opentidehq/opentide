@@ -13,17 +13,20 @@ use super::super::types::Type;
 use super::plan::passes_on;
 use super::stands::texts_of;
 use super::{hides, param_of};
-use crate::pattern::views;
 use crate::cql::flow::maps::{lemma_drops, lemma_replaces};
 use crate::form::{Term, Value as _};
 use crate::made::nodes::{is_node, lemma_apply_says};
 use crate::made::{Reads as _, each, each_pair, says_plan, says_term};
+use crate::pattern::views;
 use crate::words::JoinKind;
 
 verus! {
 
 /// Whether these set the columns that hold what is passed on.
-pub(in crate::kql) open spec fn holds_each(set: Seq<(String, Term)>, cols: Seq<(String, Type)>) -> bool {
+pub(in crate::kql) open spec fn holds_each(
+    set: Seq<(String, Term)>,
+    cols: Seq<(String, Type)>,
+) -> bool {
     &&& set.len() == cols.len()
     &&& forall|c: int| 0 <= c < set.len() ==> (#[trigger] set[c]).0@ == hides(cols[c].0@)
     &&& forall|c: int, x: means_as::Term|
@@ -152,10 +155,10 @@ pub(in crate::kql) proof fn lemma_nodes_read(
     ensures
         forall|p: means_as::Plan| #[trigger]
             says_plan(to, p) ==> exists|a: means_as::Plan, b: means_as::Plan| #[trigger]
-                passes_on(p, a, b, texts_of(cols), views(gone)) && says_plan(
-                    from,
-                    a,
-                ) && says_plan(inner, b),
+                passes_on(p, a, b, texts_of(cols), views(gone)) && says_plan(from, a) && says_plan(
+                    inner,
+                    b,
+                ),
 {
     let columns = texts_of(cols);
     let names = views(gone);

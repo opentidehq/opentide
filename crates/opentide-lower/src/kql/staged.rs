@@ -817,12 +817,7 @@ pub(in crate::kql) open spec fn covers_applied_anew(q: Asked, t: Tabled, s: Stag
         #![trigger is_passed(q, t, s, cols, row, params), of@[i]]
         is_passed(q, t, s, cols, row, params) && 0 <= i < of@.len() ==> covers_stage(
             q,
-            after_stages(
-                q,
-                expanded(q, one_of(t, cols, row, params), expansion(s)),
-                of@,
-                i as nat,
-            ),
+            after_stages(q, expanded(q, one_of(t, cols, row, params), expansion(s)), of@, i as nat),
             of@[i],
         )
 }

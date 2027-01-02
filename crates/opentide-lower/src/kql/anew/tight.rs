@@ -15,8 +15,7 @@ use super::super::meaning::tables::expanded::{
 use super::super::meaning::tables::grouped::{self, gives_the_row, summary_row};
 use super::super::meaning::tables::named::{made_at, made_names, made_rows, put_items};
 use super::super::meaning::tables::rows::{
-    Rows, has_column, in_any_order, in_order_of, picks, reorders, row_by_row,
-    set_column, then,
+    Rows, has_column, in_any_order, in_order_of, picks, reorders, row_by_row, set_column, then,
 };
 use super::super::meaning::tables::shapes::{columns_typed, set_columns};
 use super::super::meaning::tables::{at_row, where_at, where_rows};
@@ -34,8 +33,7 @@ verus! {
 // ------------------------------------------------------------------ what is said
 /// Whether a row has no column but these.
 pub(in crate::kql) open spec fn keeps_to(row: Record, columns: Seq<(Text, Type)>) -> bool {
-    forall|name: Text| #[trigger]
-        as_map(row).contains_key(name) ==> has_column(columns, name)
+    forall|name: Text| #[trigger] as_map(row).contains_key(name) ==> has_column(columns, name)
 }
 
 /// Whether no row of some has another.
@@ -56,8 +54,10 @@ spec fn stays_tight(
     after: Seq<(Text, Type)>,
 ) -> bool {
     forall|rows: Seq<Record>, out: Seq<Record>|
-        all_keep(rows, columns) && #[trigger] step(rows)(Ok::<Seq<Record>, Stop>(out))
-            ==> all_keep(out, after)
+        all_keep(rows, columns) && #[trigger] step(rows)(Ok::<Seq<Record>, Stop>(out)) ==> all_keep(
+            out,
+            after,
+        )
 }
 
 // ------------------------------------------------------------------ of rows
@@ -260,11 +260,7 @@ proof fn lemma_items_keep(
     if 0 < n <= names.len() && n <= vs.len() {
         let m = (n - 1) as nat;
         lemma_items_keep(into, names, vs, m, columns);
-        lemma_with_map(
-            put_items(Map::empty(), into, names, vs, m),
-            names[n - 1],
-            vs[n - 1]->Ok_0,
-        );
+        lemma_with_map(put_items(Map::empty(), into, names, vs, m), names[n - 1], vs[n - 1]->Ok_0);
     }
 }
 
@@ -309,7 +305,10 @@ proof fn lemma_listed_keeps(
     if 0 < k <= x.lists@.len() {
         let m = (k - 1) as nat;
         lemma_listed_keeps(t, x, row, cs, j, m);
-        if let Some(name) = super::super::meaning::tables::expanded::list_name(t, x.lists@[m as int].0) {
+        if let Some(name) = super::super::meaning::tables::expanded::list_name(
+            t,
+            x.lists@[m as int].0,
+        ) {
             lemma_set_keeps(
                 listed_row(t, x, row, cs, j, m),
                 listed_columns(t, x, m),
@@ -346,12 +345,15 @@ pub(in crate::kql) proof fn lemma_tight_expanded(
     let after = expanded(q, t, s).columns;
     let step = expand_rows(q, t, s);
     assert forall|rows: Seq<Record>, out: Seq<Record>|
-        all_keep(rows, t.columns) && #[trigger] step(rows)(Ok::<Seq<Record>, Stop>(out)) implies
-        all_keep(out, after) by {
+        all_keep(rows, t.columns) && #[trigger] step(rows)(
+            Ok::<Seq<Record>, Stop>(out),
+        ) implies all_keep(out, after) by {
         let one = expand_at(q, t, s, rows);
         assert forall|k: int, more: Seq<Record>|
-            0 <= k < rows.len() && #[trigger] one(k, Ok::<Seq<Record>, Stop>(more)) implies
-            all_keep(more, after) by {
+            0 <= k < rows.len() && #[trigger] one(
+                k,
+                Ok::<Seq<Record>, Stop>(more),
+            ) implies all_keep(more, after) by {
             lemma_one_expands(q, t, s, x, n, rows[k], more);
         }
         lemma_by_row_keeps(rows.len(), one, out, after);
@@ -469,12 +471,15 @@ proof fn lemma_tight_items(q: Asked, t: Tabled, s: Stage, after: Seq<(Text, Type
     let step = made_rows(q, t, s);
     let names = made_names(t.columns, s);
     assert forall|rows: Seq<Record>, out: Seq<Record>|
-        all_keep(rows, t.columns) && #[trigger] step(rows)(Ok::<Seq<Record>, Stop>(out)) implies
-        all_keep(out, after) by {
+        all_keep(rows, t.columns) && #[trigger] step(rows)(
+            Ok::<Seq<Record>, Stop>(out),
+        ) implies all_keep(out, after) by {
         let one = made_at(q, t, s, rows);
         assert forall|k: int, more: Seq<Record>|
-            0 <= k < rows.len() && #[trigger] one(k, Ok::<Seq<Record>, Stop>(more)) implies
-            all_keep(more, after) by {
+            0 <= k < rows.len() && #[trigger] one(
+                k,
+                Ok::<Seq<Record>, Stop>(more),
+            ) implies all_keep(more, after) by {
             lemma_one_made_keeps(q, t, s, after, rows, k, more);
         }
         lemma_by_row_keeps(rows.len(), one, out, after);
@@ -554,11 +559,7 @@ proof fn lemma_tight_where(q: Asked, t: Tabled, s: Stage)
     requires
         s.is matches Does::Where(Some(_)),
     ensures
-        s.is matches Does::Where(Some(e)) && stays_tight(
-            where_rows(q, t, e),
-            t.columns,
-            t.columns,
-        ),
+        s.is matches Does::Where(Some(e)) && stays_tight(where_rows(q, t, e), t.columns, t.columns),
 {
     if let Does::Where(Some(e)) = s.is {
         let step = where_rows(q, t, e);
@@ -568,8 +569,10 @@ proof fn lemma_tight_where(q: Asked, t: Tabled, s: Stage)
             ) implies all_keep(out, t.columns) by {
             let one = where_at(q, t, e, rows);
             assert forall|k: int, more: Seq<Record>|
-                0 <= k < rows.len() && #[trigger] one(k, Ok::<Seq<Record>, Stop>(more)) implies
-                all_keep(more, t.columns) by {
+                0 <= k < rows.len() && #[trigger] one(
+                    k,
+                    Ok::<Seq<Record>, Stop>(more),
+                ) implies all_keep(more, t.columns) by {
                 assert(keeps_to(rows[k], t.columns));
             }
             lemma_by_row_keeps(rows.len(), one, out, t.columns);
@@ -593,8 +596,9 @@ proof fn lemma_tight_summary(q: Asked, t: Tabled, s: Stage, after: Seq<(Text, Ty
     let names = grouped::summary_names(t, s);
     let step = grouped::summaries(q, t, s, names);
     assert forall|rows: Seq<Record>, out: Seq<Record>|
-        all_keep(rows, t.columns) && #[trigger] step(rows)(Ok::<Seq<Record>, Stop>(out)) implies
-        all_keep(out, after) by {
+        all_keep(rows, t.columns) && #[trigger] step(rows)(
+            Ok::<Seq<Record>, Stop>(out),
+        ) implies all_keep(out, after) by {
         let f = Ok::<Seq<Record>, Stop>(out);
         let (ks, groups, xs, vs) = choose|
             ks: Seq<Seq<Fate<Value>>>,
@@ -636,8 +640,9 @@ proof fn lemma_tight_ordered(q: Asked, t: Tabled, s: Stage)
 {
     let step = ordered(q, t, s);
     assert forall|rows: Seq<Record>, out: Seq<Record>|
-        all_keep(rows, t.columns) && #[trigger] step(rows)(Ok::<Seq<Record>, Stop>(out)) implies
-        all_keep(out, t.columns) by {
+        all_keep(rows, t.columns) && #[trigger] step(rows)(
+            Ok::<Seq<Record>, Stop>(out),
+        ) implies all_keep(out, t.columns) by {
         let (fates, order) = choose|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
             super::super::meaning::tables::sorted_of(
                 super::super::meaning::tables::sorts_of(s),
