@@ -418,8 +418,8 @@ pub(super) fn known(table: Table, names: &[String]) -> Table {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => (forall|me: Lowering| #[trigger] carries(me, table, me, to)) && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
-                (of.does matches Does::Fill(Some(all)) && all@ == names@) ==> stage_said(me, table, me, to, *of, first),
+            Ok(to) => (forall|m: Lowering| #[trigger] carries(m, table, m, to)) && (me.speaks_spl() ==> forall|m: Lowering, first: bool| #![trigger stage_said(m, table, m, to, *of, first)]
+                (of.does matches Does::Fill(Some(all)) && all@ == names@) ==> stage_said(m, table, m, to, *of, first)),
             Err(from) => from == table && !told_fill(cols_of(table), *of, texts_of(names@)),
         },
 )]
@@ -833,18 +833,24 @@ proof fn lemma_made_cells(
 }
 
 /// Each column that is named is filled.
-pub(in crate::spl) proof fn lemma_every_named(cols: Layout, names: Seq<Text>, rows: Seq<Record>)
+pub(in crate::spl) proof fn lemma_every_named(
+    s: super::meaning::stages::Searched,
+    of: Stage,
+    cols: Layout,
+    names: Seq<Text>,
+    rows: Seq<Record>,
+)
     ensures
-        rows::columns_filled(cols, names, true, rows) == names,
+        rows::columns_filled(s, of, cols, names, true, rows) == names,
     decreases names.len(),
 {
     reveal(Seq::filter);
     if names.len() > 0 {
         let less = names.drop_last();
-        lemma_every_named(cols, less, rows);
+        lemma_every_named(s, of, cols, less, rows);
         assert(less.push(names.last()) =~= names);
     } else {
-        assert(rows::columns_filled(cols, names, true, rows) =~= names);
+        assert(rows::columns_filled(s, of, cols, names, true, rows) =~= names);
     }
 }
 
@@ -1119,7 +1125,7 @@ proof fn lemma_fill_command(
     if let Does::Fill(all) = of.does {
         assert(rows::texts_of(all->0@) =~= names);
         assert(all->0@.len() == names.len());
-        lemma_every_named(before.cols, names, before.rows);
+        lemma_every_named(s, of, before.cols, names, before.rows);
         let each = |row: Record| filled_all(before.cols, row, names, v);
         assert(same_rows(after.cols, after.rows, before.rows.map_values(each)));
         assert forall|i: int| 0 <= i < names.len() implies !starred(#[trigger] names[i]) && names[i]

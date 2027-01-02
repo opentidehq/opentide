@@ -3533,6 +3533,7 @@ pub(super) fn shared(me: &mut Lowering, of: &Stage, asks: &Asks, top: bool, tabl
     let counts = parting(asks, of);
     let stats = Stage {
         at: of.at.clone(),
+        starts: of.starts,
         name: "stats".to_owned(),
         given: Vec::new(),
         options: Vec::new(),

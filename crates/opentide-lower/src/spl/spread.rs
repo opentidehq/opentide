@@ -19,7 +19,7 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::cells::{is_plain_row, lemma_reads_itself};
+use super::cells::{is_plain_row, lemma_column_of, lemma_reads_itself};
 use super::expression::choose::or_else;
 use super::expression::is;
 #[cfg(verus_keep_ghost)]
@@ -30,7 +30,7 @@ use super::mapped::{lemma_maps, maps, no_names, sets};
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{at, expanded_missing};
+use super::meaning::stages::rows::at;
 #[cfg(verus_keep_ghost)]
 use super::plain::Does;
 use super::plain::Stage;
@@ -43,10 +43,13 @@ use super::spread_said::{
 };
 #[cfg(verus_keep_ghost)]
 use super::spread_told::{
-    by_its_place, lemma_counted_test, lemma_early, lemma_spread, most_of, spread_cols, told_spread,
+    by_its_place, lemma_early, lemma_spread, most_of, spread_cols, stays_open, told_spread,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said};
+use super::stays::text_of_a_column;
+#[cfg(verus_keep_ghost)]
+use super::stays::text_where;
 #[cfg(verus_keep_ghost)]
 use super::stopped::carries;
 use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
@@ -62,15 +65,10 @@ use crate::made::nodes::{aggregate_json, each_two, is_node};
 #[cfg(verus_keep_ghost)]
 use crate::made::{each, says, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::fields::lemma_open_term_taken;
-#[cfg(verus_keep_ghost)]
 use crate::told::plans::{ground, has_plans};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_text_worth, true_when, worth};
 use crate::words::{DropKeep, Maps};
-#[cfg(verus_keep_ghost)]
-use crate::worked::one_case;
-use crate::worked::only_where;
 
 /// The column that numbers the rows before an `mvexpand`.
 #[verus_verify]
@@ -116,7 +114,7 @@ pub(super) fn spread(
         // The event's own time is one value.
         table.with(|plan| plan.map(Vec::new()))
     } else {
-        opened(me, name, most, table)
+        opened(me, of.starts, name, most, table)
     };
     me.note(
         "megabytes of an mvexpand",
@@ -136,10 +134,10 @@ pub(super) fn spread(
 /// The rows of [`spread`], where the field is no time of the event.
 #[verus_spec(r =>
     ensures
-        forall|of: Stage| most_of(of) == Some(most as nat) ==> #[trigger] is_told(*me, table, r, of, name@),
+        forall|of: Stage| most_of(of) == Some(most as nat) && of.starts == starts ==> #[trigger] is_told(*me, table, r, of, name@),
         carries(*me, table, *me, r),
 )]
-fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
+fn opened(me: &Lowering<'_>, starts: u64, name: &str, most: u32, table: Table) -> Table {
     proof_decl! { let ghost from = table; }
     let field = own(name);
     let mut table = table;
@@ -178,7 +176,7 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     proof_decl! { let ghost test = within; }
     let plan = if most > 0 { plan.filter(within) } else { plan };
     proof_decl! { let ghost d = plan.formal(); }
-    let empty = left(&field);
+    let empty = left(me, starts, name);
     let read = read_column(&field);
     proof_decl! { let ghost (read_of, empty_of) = (read, empty); }
     let value = or_else(read, empty);
@@ -212,7 +210,7 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
         super::flows::lemma_goes_on_itself(*me);
         super::stopped::lemma_carries_rests(*me, from, *me, to);
         assert forall|of: Stage, first: bool| #![trigger stage_said(*me, from, *me, to, of, first)]
-            (of.does matches Does::Mvexpand(Some(n)) && n@ == name@) && most_of(of) == Some(most as nat)
+            (of.does matches Does::Mvexpand(Some(n)) && n@ == name@) && most_of(of) == Some(most as nat) && of.starts == starts
             implies stage_said(*me, from, *me, to, of, first) by {
             super::flows::lemma_goes_on_itself(*me);
             if told_spread(cols_of(from), of, name@) && from.order is By && me.speaks_spl() {
@@ -228,10 +226,10 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
                     lemma_early(w, here, test, place_of, last_of, most as nat);
                 }
                 assert forall|w: World, here: Scope| has_plans(w, names(*me)) && is_counted_row(here.row) implies
-                    #[trigger] worth(w, made, here, first_of(at(here.row, c), left_of(here.row, c))) by {
+                    #[trigger] worth(w, made, here, first_of(at(here.row, c), left_of(here.row, c, stays_open(starts, name@)(ground(w))))) by {
                     lemma_reads_itself(here.row, c);
                     assert(worth(w, read_of, here, at(here.row, c)));
-                    assert(worth(w, empty_of, here, left_of(here.row, c)));
+                    assert(worth(w, empty_of, here, left_of(here.row, c, stays_open(starts, name@)(ground(w)))));
                 }
                 assert(cols_of(to) =~= spread_cols(cols_of(from), name@));
                 lemma_spread(*me, from, to, of, first, name@, most as nat, a, b, d, test, made);
@@ -241,41 +239,40 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     to
 }
 
-/// What a row without the field has after an `mvexpand`: an empty text where another row has the
-/// field (Splunk 10.6.1; an empty text and a list of no value are values there), and else no value.
+/// What a row without the field has after an `mvexpand`: an empty text where the results have the
+/// field as a column (Splunk 10.6.1; an empty text and a list of no value are values there), and
+/// else no value.
 #[verus_spec(r =>
     ensures
-        forall|w: World, here: Scope| is_counted_row(here.row) ==> #[trigger] worth(w, r, here, left_of(here.row, place@)),
+        me.speaks_spl() ==> forall|w: World, here: Scope| is_counted_row(here.row) ==> #[trigger]
+            worth(w, r, here, left_of(here.row, column_of(name@), stays_open(starts, name@)(ground(w)))),
 )]
-fn left(place: &str) -> Term {
+fn left(me: &Lowering<'_>, starts: u64, name: &str) -> Term {
     // `_time` has no empty text to hold.
-    if place == "_time" {
+    if name == "_time" {
         let none = Term::constant(Constant::Missing);
         proof! {
+            reveal_strlit("_time");
             assert forall|w: World, here: Scope| is_counted_row(here.row) implies #[trigger]
-                worth(w, none, here, left_of(here.row, place@)) by {
+                worth(w, none, here, left_of(here.row, column_of(name@), stays_open(starts, name@)(ground(w)))) by {
                 lemma_constant_worth(w, Constant::Missing, none, here);
             }
         }
         return none;
     }
-    let count = read_column(HAVE);
-    let none = Term::constant(Constant::Int(0));
-    proof_decl! { let ghost (count_of, none_of) = (count, none); }
-    let some = is(count, Op::Gt, none);
-    let text = Term::text("");
-    proof_decl! { let ghost (test, empty) = (some, text); }
-    let r = only_where(some, text);
+    let r = text_of_a_column(me, "mvexpand", starts, name, HAVE, "");
     proof! {
         reveal_strlit("");
         assert(""@ =~= Seq::<char>::empty());
-        assert forall|w: World, here: Scope| is_counted_row(here.row) implies #[trigger]
-            worth(w, r, here, left_of(here.row, place@)) by {
-            let k = at(here.row, have_name())->Int_0;
-            lemma_constant_worth(w, Constant::Int(0), none_of, here);
-            lemma_counted_test(w, here, test, count_of, none_of, k, have_name());
-            lemma_text_worth(w, empty, here, Seq::empty());
-            assert(one_case(w, test, empty, here, k > 0, Value::Str(Seq::empty())));
+        if me.speaks_spl() {
+            assert forall|w: World, here: Scope| is_counted_row(here.row) implies #[trigger]
+                worth(w, r, here, left_of(here.row, column_of(name@), stays_open(starts, name@)(ground(w)))) by {
+                let stays = stays_open(starts, name@)(ground(w));
+                lemma_column_of("_time"@, name@);
+                super::cells::lemma_time_names();
+                assert(worth(w, r, here, text_where(here.row, have_name(), stays, ""@)));
+                assert(text_where(here.row, have_name(), stays, ""@) == left_of(here.row, column_of(name@), stays));
+            }
         }
     }
     r

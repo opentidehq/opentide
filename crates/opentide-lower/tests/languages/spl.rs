@@ -1088,3 +1088,20 @@ fn makemv_of_a_joined_list_is_a_box() {
         assert!(!boxed(query), "{query}");
     }
 }
+
+/// A `lookup` by the name of a definition is Splunk's to answer, since how it matches is in
+/// `transforms.conf`. It gives a row for each, in their order, and sets what it puts out (#6283).
+#[test]
+fn a_lookup_by_a_definition_is_a_box() {
+    let boxed = |of: &serde_json::Value| of.to_string().contains(r#""box":"lookup""#);
+    let file = last_node("index=a | lookup users.csv user OUTPUT dept");
+    assert!(!boxed(&file), "{file}");
+    let named = last_node("index=a | lookup users user OUTPUT dept AS d");
+    assert!(boxed(&named), "{named}");
+    assert_eq!(named["sets"], serde_json::json!(["d"]), "{named}");
+    // `head` goes by the keys of the `sort` before it, as it does behind no `lookup`.
+    let kept = last_node("index=a | sort 0 _time | lookup users user OUTPUT dept | head 1");
+    let bare = last_node("index=a | sort 0 _time | head 1");
+    assert!(bare["order"].is_array(), "{bare}");
+    assert_eq!(kept["order"], bare["order"], "{kept}");
+}

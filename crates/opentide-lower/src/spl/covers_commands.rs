@@ -19,7 +19,7 @@ use super::kept::told_columns;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::Searched;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{at, columns_filled, some_has};
+use super::meaning::stages::rows::{at, columns_filled, some_has, stays_name};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     eval_layout, eval_refused, eval_said, group_names, rename_items, unslashed,
@@ -164,7 +164,8 @@ proof fn check_fill(cols: Layout, of: Stage)
 }
 
 /// `fillnull`, where the search says that `a` and `b` are all there are: `b`, which no row
-/// has a value in, stays out, and the row without `a` gets its 0.
+/// has a value in, is filled only where the run says it is still a column, and the row without `a`
+/// gets its 0.
 #[verifier::spinoff_prover]
 proof fn check_fill_every(s: Searched, cols: Layout, of: Stage, row: Record, bare: Record)
     requires
@@ -183,7 +184,13 @@ proof fn check_fill_every(s: Searched, cols: Layout, of: Stage, row: Record, bar
         told_stage(cols, of),
         in_reach(s, cols, of, row),
         in_reach(s, cols, of, bare),
-        columns_filled(cols, seq!["a"@, "b"@], false, seq![row, bare]) == seq!["a"@],
+        columns_filled(s, of, cols, seq!["a"@, "b"@], false, seq![row, bare]) == if (s.env.opened)(
+            stays_name("fillnull"@, of.starts, "b"@),
+        ).nth == 1 {
+            seq!["a"@, "b"@]
+        } else {
+            seq!["a"@]
+        },
 {
     reveal(told_fill);
     reveal_strlit("a");
@@ -213,9 +220,13 @@ proof fn check_fill_every(s: Searched, cols: Layout, of: Stage, row: Record, bar
         lemma_reads_itself(row, column_of("b"@));
         lemma_reads_itself(bare, column_of("b"@));
     }
-    let there = |name: Text| some_has(rows, place_of(cols, name));
     let listed = seq!["a"@, "b"@];
-    assert(columns_filled(cols, listed, false, rows) =~= seq!["a"@]) by {
+    let only = (s.env.opened)(stays_name("fillnull"@, of.starts, "b"@)).nth != 1;
+    assert(columns_filled(s, of, cols, listed, false, rows) =~= if only {
+        seq!["a"@]
+    } else {
+        listed
+    }) by {
         reveal_with_fuel(Seq::filter, 3);
         assert(listed.drop_last() =~= seq!["a"@]);
         assert(seq!["a"@].drop_last() =~= Seq::<Text>::empty());

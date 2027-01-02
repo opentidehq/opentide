@@ -2438,6 +2438,7 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     let counts = counting(&asks, &of.at);
     let stats = Stage {
         at: of.at.clone(),
+        starts: of.starts,
         name: "stats".to_owned(),
         given: Vec::new(),
         options: Vec::new(),

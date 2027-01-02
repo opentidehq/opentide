@@ -116,3 +116,11 @@ reason = "Splunk cuts days and prints times in the time zone of the user the sea
 [[open]]
 name = "order"
 reason = "No page says in what order these rows come, and the stages before them give none."
+
+[[open]]
+name = "mvexpand"
+reason = "No row has a value in the field here. Once a row had one, Splunk keeps the field as a column, and `mvexpand` gives the rows an empty text; else they stay without a value (measured). What came before says it, and the order in which Splunk runs the stages."
+
+[[open]]
+name = "fillnull"
+reason = "No row has a value in the field here. Once a row had one, Splunk keeps the field as a column, and `fillnull` without fields fills it; else it does not (measured). What came before says it, and the order in which Splunk runs the stages."

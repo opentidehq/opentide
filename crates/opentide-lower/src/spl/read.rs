@@ -647,6 +647,7 @@ fn stage(of: &Node, first: bool, places: &Places<'_>) -> Stage {
     };
     Stage {
         at,
+        starts: u64::from(u32::from(of.text_range().start())),
         name,
         given,
         options,

@@ -10,7 +10,7 @@ use opentide_core::duration::decimal_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::as_map;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Table as Tuples, Tuple, is_order};
+use opentide_semantics::env::{Env, Scope, Table as Tuples, Tuple, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use super::cells::{
 };
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
-use super::expression::is;
+
 #[cfg(verus_keep_ghost)]
 use super::filled::{
     columns_of, is_every, is_filled, lemma_filled_cells, lemma_first_column, lemma_still_filled,
@@ -62,7 +62,7 @@ use super::meaning::stages::rows::at as at_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     self, at, columns_filled, fill_value, filled_all, known_names, options_in, same_row, same_rows,
-    some_has, starred, texts_written, with_text, writable,
+    some_has, starred, stays_name, texts_written, with_text, writable,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, command};
@@ -89,6 +89,9 @@ use super::spread_read::{
 use super::spread_told::lemma_counted_test;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said, told_stage};
+use super::stays::text_of_a_column;
+#[cfg(verus_keep_ghost)]
+use super::stays::text_where;
 #[cfg(verus_keep_ghost)]
 use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
@@ -100,7 +103,7 @@ use super::table::{Running, all_named, arrived_set, keys_of, reads};
 use crate::form::Chosen;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Term};
+use crate::form::{Agg, Aggregate, Frame, Keys, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{aggregate_json, is_node, lemma_frame, lemma_window_says};
 #[cfg(verus_keep_ghost)]
@@ -120,10 +123,10 @@ use crate::told::windows::frame_rows;
 #[cfg(verus_keep_ghost)]
 use crate::told::windows::{frames_by, is_over, is_said_at, lemma_window_whole, reads_over};
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_constant_worth, lemma_text_worth, tells, worth};
-use crate::worked::{first_there, only_where};
+use crate::told::{gives, second, tells, worth};
+use crate::worked::first_there;
 #[cfg(verus_keep_ghost)]
-use crate::worked::{one_case, two_worth};
+use crate::worked::two_worth;
 use opentide_core::duration::decimal_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
@@ -191,9 +194,20 @@ pub(in crate::spl) open spec fn is_counted(row: Record, k: int) -> bool {
     is_plain_row(row) && (at(row, have_at(k)) matches Value::Int(n) && n >= 0)
 }
 
-/// What stands in a column after the stage.
-pub(in crate::spl) open spec fn written(row: Record, k: int, c: Text, v: Text) -> Value {
-    if at(row, have_at(k))->Int_0 > 0 {
+/// Whether the run says that a field stays a column with no value in it.
+pub(in crate::spl) open spec fn stays_open(e: Env, starts: u64) -> spec_fn(Text) -> bool {
+    |name: Text| second(e, stays_name("fillnull"@, starts, name))
+}
+
+/// What stands in a column after the stage, which `stays` one with no value in it or does not.
+pub(in crate::spl) open spec fn written(
+    row: Record,
+    k: int,
+    c: Text,
+    v: Text,
+    stays: bool,
+) -> Value {
+    if at(row, have_at(k))->Int_0 > 0 || stays {
         or_text(at(row, c), v)
     } else {
         at(row, c)
@@ -214,10 +228,16 @@ pub(in crate::spl) open spec fn is_write(
     v: Text,
     cols: Layout,
     name: Text,
+    starts: u64,
 ) -> bool {
     &&& one.0@ == c
     &&& !meaning_time(cols, name) ==> forall|w: World, here: Scope|
-        is_counted(here.row, k) ==> #[trigger] worth(w, one.1, here, written(here.row, k, c, v))
+        is_counted(here.row, k) ==> #[trigger] worth(
+            w,
+            one.1,
+            here,
+            written(here.row, k, c, v, stays_open(w.env, starts)(name)),
+        )
 }
 
 /// The members of the node that counts.
@@ -284,16 +304,12 @@ fn copied(names: &[String]) -> Vec<String> {
     ensures
         match r {
             Ok(to) => (forall|m: Lowering| #[trigger] carries(m, table, m, to))
-                && ((options_in(*of, seq!["value"@]) ==> with@ == fill_value(*of)) ==> forall|m: Lowering, first: bool|
+                && (me.speaks_spl() && (options_in(*of, seq!["value"@]) ==> with@ == fill_value(*of)) ==> forall|m: Lowering, first: bool|
                     #![trigger stage_said(m, table, m, to, *of, first)]
                     (of.does matches Does::Fill(Some(all)) && all@.len() == 0)
                         ==> stage_said(m, table, m, to, *of, first)),
             Err(from) => from == table && !told_fill(cols_of(table), *of, Seq::empty()),
         },
-)]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "the contract reads the stage")
 )]
 #[cfg_attr(
     not(verus_keep_ghost),
@@ -361,7 +377,8 @@ pub(super) fn every(
             have@.len() == i,
             forall|k: int| 0 <= k < i ==> is_count(#[trigger] have@[k], k, column_of(all[k])),
             set@.len() == i,
-            forall|k: int| 0 <= k < i ==> is_write(#[trigger] set@[k], k, column_of(all[k]), with@, cols_of(named), all[k]),
+            forall|k: int| 0 <= k < i ==> (#[trigger] set@[k]).0@ == column_of(all[k]),
+            me.speaks_spl() ==> forall|k: int| 0 <= k < i ==> is_write(#[trigger] set@[k], k, column_of(all[k]), with@, cols_of(named), all[k], of.starts),
         decreases names@.len() - i,
     ))]
     while i < names.len() {
@@ -380,31 +397,19 @@ pub(super) fn every(
         let counted = read_column(&column);
         proof_decl! { let ghost counted_of = counted; }
         have.push(Aggregate::new(&count, Agg::Count(counted)));
-        let found = read_column(&count);
-        let none = Term::constant(Constant::Int(0));
-        proof_decl! { let ghost (found_of, none_of) = (found, none); }
-        let some = is(found, Op::Gt, none);
-        let text = Term::text(with);
-        proof_decl! { let ghost (test, text_of) = (some, text); }
-        let filled = only_where(some, text);
+        let filled = text_of_a_column(me, "fillnull", of.starts, name, &count, with);
         proof_decl! { let ghost (value_of, filled_of) = (value, filled); }
         let term = first_there(value, filled);
         proof! {
-            if !(meaning_time(cols_of(named), name@)) {
+            if me.speaks_spl() && !(meaning_time(cols_of(named), name@)) {
                 assert forall|w: World, here: Scope| is_counted(here.row, i as int) implies #[trigger]
-                    worth(w, term, here, written(here.row, i as int, column@, with@)) by {
-                    let k = cell(here.row, have_at(i as int));
+                    worth(w, term, here, written(here.row, i as int, column@, with@, stays_open(w.env, of.starts)(name@))) by {
                     let c = column@;
-                    lemma_have_at(i as int, i as int);
+                    let stays = stays_open(w.env, of.starts)(name@);
                     lemma_reads_itself(here.row, c);
-                    lemma_reads_itself(here.row, have_at(i as int));
                     assert(worth(w, value_of, here, at(here.row, c)));
-                    let n = at(here.row, have_at(i as int))->Int_0;
-                    lemma_constant_worth(w, Constant::Int(0), none_of, here);
-                    lemma_counted_test(w, here, test, found_of, none_of, n, have_at(i as int));
-                    lemma_text_worth(w, text_of, here, with@);
-                    assert(one_case(w, test, text_of, here, n > 0, Value::Str(with@)));
-                    let other = if n > 0 { Value::Str(with@) } else { Value::Missing };
+                    let other = text_where(here.row, have_at(i as int), stays, with@);
+                    assert(worth(w, filled_of, here, other));
                     assert(two_worth(w, value_of, filled_of, here, at(here.row, c), other));
                 }
             }
@@ -474,7 +479,7 @@ pub(super) fn every(
         }
         let cols = cols_of(from);
         assert forall|m: Lowering, first: bool| #![trigger stage_said(m, from, m, r, *of, first)]
-            (options_in(*of, seq!["value"@]) ==> with@ == fill_value(*of))
+            me.speaks_spl() && (options_in(*of, seq!["value"@]) ==> with@ == fill_value(*of))
                 && (of.does matches Does::Fill(Some(a)) && a@.len() == 0)
             implies stage_said(m, from, m, r, *of, first) by {
             lemma_goes_on_itself(m);
@@ -1355,36 +1360,51 @@ proof fn lemma_each_some(
 
 // ---- The table
 /// The row that the module makes of one with its counts.
-spec fn made_of(row: Record, set: Seq<(Text, formal::Json)>, names: Seq<Text>, v: Text) -> Record {
+spec fn made_of(
+    row: Record,
+    set: Seq<(Text, formal::Json)>,
+    names: Seq<Text>,
+    v: Text,
+    stay: spec_fn(Text) -> bool,
+) -> Record {
     made_row(
         row,
         set,
         None,
         no_names(),
-        Seq::new(names.len(), |k: int| written(row, k, column_of(names[k]), v)),
+        Seq::new(names.len(), |k: int| written(row, k, column_of(names[k]), v, stay(names[k]))),
     )
 }
 
 /// What stands in such a row.
 #[verifier::spinoff_prover]
-proof fn lemma_made_of(row: Record, set: Seq<(Text, formal::Json)>, names: Seq<Text>, v: Text)
+proof fn lemma_made_of(
+    row: Record,
+    set: Seq<(Text, formal::Json)>,
+    names: Seq<Text>,
+    v: Text,
+    stay: spec_fn(Text) -> bool,
+)
     requires
         is_plain_row(row),
         names.no_duplicates(),
         set.len() == names.len(),
         forall|k: int| 0 <= k < set.len() ==> (#[trigger] set[k]).0 == column_of(names[k]),
     ensures
-        is_plain_row(made_of(row, set, names, v)),
+        is_plain_row(made_of(row, set, names, v, stay)),
         forall|k: int|
             0 <= k < names.len() ==> cell(
-                made_of(row, set, names, v),
+                made_of(row, set, names, v, stay),
                 column_of(#[trigger] names[k]),
-            ) == written(row, k, column_of(names[k]), v),
+            ) == written(row, k, column_of(names[k]), v, stay(names[k])),
         forall|c: Text|
-            !columns_of(names).contains(c) ==> #[trigger] cell(made_of(row, set, names, v), c)
+            !columns_of(names).contains(c) ==> #[trigger] cell(made_of(row, set, names, v, stay), c)
                 == cell(row, c),
 {
-    let values = Seq::new(names.len(), |k: int| written(row, k, column_of(names[k]), v));
+    let values = Seq::new(
+        names.len(),
+        |k: int| written(row, k, column_of(names[k]), v, stay(names[k])),
+    );
     assert forall|a: int, b: int| 0 <= a < b < set.len() implies (#[trigger] set[a]).0 != (
     #[trigger] set[b]).0 by {
         lemma_column_of(names[a], names[b]);
@@ -1394,16 +1414,16 @@ proof fn lemma_made_of(row: Record, set: Seq<(Text, formal::Json)>, names: Seq<T
         lemma_reads_itself(row, column_of(names[k]));
         let x = cell(row, column_of(names[k]));
         lemma_one_twice(x);
-        assert(values[k] == written(row, k, column_of(names[k]), v));
-        if at(row, have_at(k))->Int_0 > 0 && one(x) is Missing {
+        assert(values[k] == written(row, k, column_of(names[k]), v, stay(names[k])));
+        if one(x) is Missing {
             assert(listed(Value::Str(v)) =~= seq![Value::Str(v)]);
         }
     }
     lemma_made_row(row, set, None, no_names(), values);
     lemma_all_stay();
-    let r = made_of(row, set, names, v);
+    let r = made_of(row, set, names, v, stay);
     assert forall|k: int| 0 <= k < names.len() implies cell(r, column_of(#[trigger] names[k]))
-        == written(row, k, column_of(names[k]), v) by {
+        == written(row, k, column_of(names[k]), v, stay(names[k])) by {
         assert(cell(r, set[k].0) == values[k]);
     }
     assert forall|c: Text| !columns_of(names).contains(c) implies #[trigger] cell(r, c) == cell(
@@ -1430,6 +1450,7 @@ proof fn lemma_one_made(
     row: Record,
     was: Record,
     all: Seq<Record>,
+    stay: spec_fn(Text) -> bool,
 )
     requires
         is_row(g, of, cols, row),
@@ -1448,14 +1469,14 @@ proof fn lemma_one_made(
                 some_has(all, column_of(names[k])),
             ),
     ensures
-        is_row(g, of, after, made_of(row, set, names, v)),
+        is_row(g, of, after, made_of(row, set, names, v, stay)),
 {
     hide(is_row);
-    let gets = Seq::new(names.len(), |k: int| at(row, have_at(k))->Int_0 > 0);
+    let gets = Seq::new(names.len(), |k: int| at(row, have_at(k))->Int_0 > 0 || stay(names[k]));
     lemma_each_some(g, of, cols, row, names, v, gets);
     let full = each_some(row, names, v, gets);
-    lemma_made_of(row, set, names, v);
-    let made = made_of(row, set, names, v);
+    lemma_made_of(row, set, names, v, stay);
+    let made = made_of(row, set, names, v, stay);
     assert(is_plain_row(full)) by {
         assert(is_row(g, of, after, full));
         reveal(is_row);
@@ -1467,7 +1488,7 @@ proof fn lemma_one_made(
                     0 <= k < columns_of(names).len() && columns_of(names)[k] == c;
                 assert(c == column_of(names[k]));
                 lemma_reads_itself(row, c);
-                assert(gets[k] == (at(row, have_at(k))->Int_0 > 0));
+                assert(gets[k] == (at(row, have_at(k))->Int_0 > 0 || stay(names[k])));
             }
         }
     }
@@ -1486,6 +1507,7 @@ proof fn lemma_one_same(
     was: Record,
     all: Seq<Record>,
     filled: Seq<Text>,
+    stay: spec_fn(Text) -> bool,
 )
     requires
         names.no_duplicates(),
@@ -1506,9 +1528,9 @@ proof fn lemma_one_same(
                 column_of(names[k]),
             ) is Missing),
         forall|n: Text| #[trigger]
-            filled.contains(n) <==> names.contains(n) && some_has(all, column_of(n)),
+            filled.contains(n) <==> names.contains(n) && (some_has(all, column_of(n)) || stay(n)),
     ensures
-        same_row(after, made_of(row, set, names, v), filled_all(cols, was, filled, v)),
+        same_row(after, made_of(row, set, names, v, stay), filled_all(cols, was, filled, v)),
 {
     assert forall|i: int| 0 <= i < filled.len() implies is_filled(cols, #[trigger] filled[i]) by {
         assert(filled.contains(filled[i]));
@@ -1516,8 +1538,8 @@ proof fn lemma_one_same(
         assert(is_filled(cols, names[k]));
     }
     lemma_filled_cells(cols, was, filled, v);
-    lemma_made_of(row, set, names, v);
-    let (r, out) = (made_of(row, set, names, v), filled_all(cols, was, filled, v));
+    lemma_made_of(row, set, names, v, stay);
+    let (r, out) = (made_of(row, set, names, v, stay), filled_all(cols, was, filled, v));
     assert(is_read("$time"@) && is_read("$arrived"@));
     assert forall|c: Text| #[trigger] is_read(c) implies (cell(r, c) is Missing <==> cell(
         out,
@@ -1532,7 +1554,7 @@ proof fn lemma_one_same(
             lemma_reads_itself(row, c);
             lemma_reads_itself(was, c);
             assert(has_count(row, k, some_has(all, column_of(name))));
-            let some = some_has(all, column_of(name));
+            let some = some_has(all, column_of(name)) || stay(name);
             assert(columns_of(filled).contains(c) <==> some) by {
                 if some {
                     assert(names.contains(name));
@@ -1604,6 +1626,7 @@ proof fn lemma_every(
                 v,
                 cols_of(from),
                 names[k],
+                of.starts,
             ),
         pins(from, pin) || pin == from && runs_by_none(from.order, lost),
         lost.len() == 2 * names.len(),
@@ -1675,6 +1698,7 @@ proof fn lemma_every_flow(
                 v,
                 cols_of(from),
                 names[k],
+                of.starts,
             ),
         pins(from, pin) || pin == from && runs_by_none(from.order, lost),
         lost.len() == 2 * names.len(),
@@ -1730,12 +1754,16 @@ proof fn lemma_every_flow(
     assert forall|k: int| 0 <= k < set.len() implies (#[trigger] set[k]).0 == column_of(
         names[k],
     ) by {
-        assert(is_write(made[k], k, column_of(names[k]), v, cols, names[k]));
+        assert(is_write(made[k], k, column_of(names[k]), v, cols, names[k], of.starts));
     }
     let terms = made.map_values(|one: (String, Term)| one.1);
     let values = |g: Ground, row: Record|
-        Seq::new(names.len(), |k: int| written(row, k, column_of(names[k]), v));
-    let row_of = |g: Ground, row: Record| made_of(row, set, names, v);
+        Seq::new(
+            names.len(),
+            |k: int|
+                written(row, k, column_of(names[k]), v, stays_open(g.env, of.starts)(names[k])),
+        );
+    let row_of = |g: Ground, row: Record| made_of(row, set, names, v, stays_open(g.env, of.starts));
     assert forall|w: World, here: Scope, i: int|
         has_plans(w, plans_of(me)) && is_row(ground(w), whole, cols, here.row) && is_among(
             counted,
@@ -1749,6 +1777,7 @@ proof fn lemma_every_flow(
         values(ground(w), here.row)[i],
     ) by {
         let g = ground(w);
+        let stay = stays_open(g.env, of.starts);
         let f = choose|f: Flow| #[trigger]
             counted(g, f) && f.cols == cols && f.rows.contains(here.row);
         let j = choose|j: int| 0 <= j < f.rows.len() && f.rows[j] == here.row;
@@ -1764,10 +1793,15 @@ proof fn lemma_every_flow(
         assert(counted_row(was.rows, places, was.rows[j], f.rows[j]));
         assert(has_count(here.row, i, some_has(was.rows, places[i])));
         assert(is_counted(here.row, i));
-        assert(is_write(made[i], i, column_of(names[i]), v, cols, names[i]));
+        assert(is_write(made[i], i, column_of(names[i]), v, cols, names[i], of.starts));
         assert(is_filled(cols, names[i]));
         assert(!meaning_time(cols, names[i]));
-        assert(worth(w, made[i].1, here, written(here.row, i, column_of(names[i]), v)));
+        assert(worth(
+            w,
+            made[i].1,
+            here,
+            written(here.row, i, column_of(names[i]), v, stay(names[i])),
+        ));
     }
     assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).1
         == terms[i].formal() by {}
@@ -1801,7 +1835,19 @@ proof fn lemma_every_flow(
             assert(has_count(row, k, some_has(was.rows, places[k])));
         }
         assert(is_plain_row(row));
-        lemma_one_made(g, whole, cols, after, names, v, set, row, was.rows[j], was.rows);
+        lemma_one_made(
+            g,
+            whole,
+            cols,
+            after,
+            names,
+            v,
+            set,
+            row,
+            was.rows[j],
+            was.rows,
+            stays_open(g.env, of.starts),
+        );
     }
     let more = given(whole, of, first, may);
     assert forall|g: Ground, f: Flow| #[trigger]
@@ -1829,10 +1875,8 @@ proof fn lemma_every_flow(
         }
         assert forall|filled: Seq<Text>, i: int|
             0 <= i < r.rows.len() && (forall|n: Text| #[trigger]
-                filled.contains(n) <==> names.contains(n) && some_has(
-                    was.rows,
-                    column_of(n),
-                )) implies same_row(
+                filled.contains(n) <==> names.contains(n) && (some_has(was.rows, column_of(n))
+                    || stays_open(g.env, of.starts)(n))) implies same_row(
             after,
             r.rows[i],
             #[trigger] filled_all(cols, was.rows[i], filled, v),
@@ -1858,7 +1902,18 @@ proof fn lemma_every_flow(
                 assert(names.contains(names[k]));
                 assert(cols.known.contains_key(names[k]));
             }
-            lemma_one_same(cols, after, names, v, set, f.rows[i], was.rows[i], was.rows, filled);
+            lemma_one_same(
+                cols,
+                after,
+                names,
+                v,
+                set,
+                f.rows[i],
+                was.rows[i],
+                was.rows,
+                filled,
+                stays_open(g.env, of.starts),
+            );
         }
         lemma_every_command(asks_of(g, whole), of, first, names, v, was, r);
         assert(may(g, was));
@@ -1877,7 +1932,7 @@ proof fn lemma_every_flow(
                 assert(is_plain_row(row)) by {
                     reveal(is_row);
                 }
-                lemma_made_of(row, set, names, v);
+                lemma_made_of(row, set, names, v, stays_open(g.env, of.starts));
                 lemma_reads_itself(row, n);
                 lemma_reads_itself(row_of(g, row), n);
             }
@@ -2039,8 +2094,8 @@ proof fn lemma_every_command(
         after.rows.len() == before.rows.len(),
         forall|filled: Seq<Text>, i: int|
             0 <= i < after.rows.len() && (forall|n: Text| #[trigger]
-                filled.contains(n) <==> names.contains(n) && some_has(before.rows, column_of(n)))
-                ==> same_row(
+                filled.contains(n) <==> names.contains(n) && (some_has(before.rows, column_of(n))
+                    || stays_open(s.env, of.starts)(n))) ==> same_row(
                 after.cols,
                 after.rows[i],
                 #[trigger] filled_all(before.cols, before.rows[i], filled, v),
@@ -2062,13 +2117,21 @@ proof fn lemma_every_command(
     }
     if let Does::Fill(a) = of.does {
         let listed = a->0;
-        let filled = columns_filled(cols, all, listed@.len() > 0, before.rows);
+        let filled = columns_filled(s, of, cols, all, listed@.len() > 0, before.rows);
         assert forall|n: Text| #[trigger]
-            filled.contains(n) <==> names.contains(n) && some_has(before.rows, column_of(n)) by {
+            filled.contains(n) <==> names.contains(n) && (some_has(before.rows, column_of(n))
+                || stays_open(s.env, of.starts)(n)) by {
             broadcast use vstd::seq_lib::group_filter_ensures;
 
             let there = |name: Text|
-                listed@.len() > 0 || some_has(before.rows, place_of(cols, name));
+                listed@.len() > 0 || rows::has_column(
+                    s,
+                    of,
+                    "fillnull"@,
+                    before.rows,
+                    place_of(cols, name),
+                    name,
+                );
             assert(filled =~= all.filter(there));
             if all.contains(n) {
                 assert(is_every(cols));
