@@ -100,7 +100,7 @@ use super::entire::own_in;
 #[cfg(verus_keep_ghost)]
 use super::expr::ready;
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, input_grows, lemma_fits_fewer, widens};
+use super::fits::{comes_from, fits, input_grows, lemma_fits_fewer, widens};
 #[cfg(verus_keep_ghost)]
 use super::group_row::{lemma_before_on, lemma_steps_before};
 #[cfg(verus_keep_ghost)]
@@ -114,7 +114,7 @@ use super::match_held::{is_valued, lists_names};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::events::{Ctx as Pages, asked_of};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::reads::match_by;
+use super::meaning::stages::reads::{from_of, match_by};
 #[cfg(verus_keep_ghost)]
 use super::ordinary::{Made as Lines, rows_fit};
 #[cfg(verus_keep_ghost)]
@@ -158,8 +158,7 @@ pub(super) open spec fn read_below<'a, 's>(
 }
 
 /// What is asked of the joined rows of several inputs. Of the world: that each row of an input
-/// fits what is asked of its event with all those columns (`ordinary::rows_fit`). Of the lowering:
-/// that no column of an input is named as that of a placeholder or of a window. Of each joined row:
+/// fits what is asked of its event with all those columns (`ordinary::rows_fit`). Of each joined row:
 /// the parts of `match` are ready and have a value.
 pub(super) open spec fn rows_read(
     f: Given,
@@ -173,7 +172,6 @@ pub(super) open spec fn rows_read(
     let feds = feds_made(lines, ctx, join, f.given);
     let (l, wide) = (Lowering { rows: false, ..made.first }, widest(made, join));
     let by = match_by(ctx.query);
-    &&& forall|i: int| 0 <= i < join.l.inputs@.len() ==> #[trigger] own_columns(wide, i)
     &&& forall|a: int|
         0 <= a < feds.len() ==> rows_fit(
             Lines { l: wide, ..lines },
@@ -953,7 +951,14 @@ pub(super) proof fn lemma_joined_matches(
             a,
         ));
         assert(super::fed::input_right(ctx, vars[a], one.reads));
-        assert(own_columns(wide, i));
+        assert(own_columns(wide, i)) by {
+            assert(comes_from(
+                join.l.inputs@[i].source,
+                from_of(ctx.query, Set::empty(), join.l.inputs@[i].var@),
+            ));
+            assert(!(join.l.inputs@[i].source is Stage));
+            assert(wide.inputs@[i] == join.l.inputs@[i]);
+        }
         assert(rows_fit(m, ctx, i, one.reads));
     }
     assert(super::above::inputs_given(m, ctx, join.chain, vars, feds, w));
