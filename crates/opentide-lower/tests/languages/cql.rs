@@ -1501,7 +1501,7 @@ fn a_number_is_one_with_a_bare_point_too() {
 fn a_default_that_is_a_number_bounds_an_order() {
     let made = module("x > ?{p=5}");
     assert!(made.contains("cql:parameter_default"), "{made}");
-    assert!(made.contains("cql:parameter_value"), "{made}");
+    assert!(made.contains(r#""box":"a parameter's value""#), "{made}");
     // A default that is no number leaves the number open.
     let open = module("x > ?{p=a}");
     assert!(!open.contains("cql:parameter_default"), "{open}");

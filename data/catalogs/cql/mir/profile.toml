@@ -114,10 +114,6 @@ name = "sort_missing"
 reason = "No page says where sort() puts a row whose field is missing."
 
 [[open]]
-name = "parameter_value"
-reason = "A parameter's value is given when the query runs."
-
-[[open]]
 name = "parameter_default"
 reason = "A saved search uses the parameter's default, and a query in the UI ignores it and uses `*`."
 

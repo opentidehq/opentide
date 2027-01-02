@@ -16049,9 +16049,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": "v"
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": "v"
     }
    }
   }
@@ -19478,9 +19479,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": "v"
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": "v"
     }
    }
   }
@@ -19506,9 +19508,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": null
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": null
     }
    }
   }
@@ -28136,9 +28139,10 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:parameter_value": {
-     "value": 0
+   "boxes": {
+    "a parameter's value": {
+     "cases": [],
+     "else": 0
     }
    }
   },
@@ -31783,6 +31787,46 @@
         1
        ],
        "gives": "bob"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "two parameters of one query have each its own value",
+  "query": "beta:param(parameter=a, as=x) | beta:param(parameter=b, as=y) | table([x, y])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "The value of a parameter is asked for by its name.",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "1",
+    "y": "2"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "a parameter's value": {
+     "cases": [
+      {
+       "args": [
+        "a"
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "b"
+       ],
+       "gives": "2"
       }
      ]
     }

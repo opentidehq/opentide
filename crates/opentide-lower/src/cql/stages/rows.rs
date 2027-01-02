@@ -11,6 +11,8 @@
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::cql::seen::parameter_said;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, joined, leading, unsigned};
@@ -263,9 +265,9 @@ pub open spec fn create_events(q: Asked, before: Events, raws: Seq<Text>, after:
 }
 
 /// "Reads the given parameter and assigns value to a field" (functions-beta-param).
-/// The value is the profile's open `parameter_value`.
-pub open spec fn beta_param(q: Asked, e: Event, to: Text) -> Event {
-    assign(q, e, to, (q.env.opened)("cql:parameter_value"@).value)
+/// The value is what the run has for the parameter of that name.
+pub open spec fn beta_param(q: Asked, e: Event, to: Text, parameter: Text) -> Event {
+    assign(q, e, to, parameter_said(q.env, parameter))
 }
 
 /// It "marks the live query ... as repeating" and "has no effect if used in a
@@ -1471,7 +1473,7 @@ mod sane {
         assert(!create_events(q, seq![none()], raws, Seq::empty()));
         assert(beta_repeating(q, seq![made], seq![made]));
         assert(!beta_repeating(q, seq![made], Seq::empty()));
-        assert(beta_param(q, none(), x())(x()) == (q.env.opened)("cql:parameter_value"@).value);
+        assert(beta_param(q, none(), x(), x())(x()) == parameter_said(q.env, x()));
     }
 
     spec fn at(t: char) -> Event {

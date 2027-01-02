@@ -913,8 +913,7 @@ impl Lowerer<'_> {
                     self.key(name, &flow.cols, at)
                 };
                 if folds.named_by_default.contains(name) {
-                    let other = Term::any(&self.profile.unknown("parameter_value"));
-                    let other = self.at(other, at);
+                    let other = self.asked_parameter(name, at);
                     let unknown = self.profile.unknown("parameter_default");
                     value = self.at(Term::open(&unknown, value, other), at);
                 }

@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-80 queries: 10 with neither, 40 with a box, 60 with an open value
+80 queries: 10 with neither, 42 with a box, 59 with an open value
     15  open cql:format_missing
     12  open cql:regex_case
     10  open cql:ignore_case
@@ -20,12 +20,12 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      4  box ipLocation (closed)
      4  box match row (unsupported)
      4  open cql:correlate_time
+     3  box a parameter's value (unsupported)
      3  box kvParse (unsupported)
      3  box round (unsupported)
      3  open cql:bucket_origin
      3  open cql:empty_aggregate
      3  open cql:empty_bucket
-     3  open cql:parameter_value
      3  open cql:round_half
      3  open cql:split_empty
      3  open cql:top_shown
