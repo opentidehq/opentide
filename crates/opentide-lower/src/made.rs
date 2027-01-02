@@ -35,12 +35,6 @@ use crate::form::From as Who;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Unknown, Value};
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 mod dressed;
 #[cfg(verus_keep_ghost)]
 pub mod nodes;
@@ -74,6 +68,11 @@ pub open spec fn says_function(j: formal::Json, f: means::Function) -> bool {
 #[verifier::opaque]
 pub open spec fn says_plan(j: formal::Json, p: means::Plan) -> bool {
     exists|deep: nat| (#[trigger] readers(deep).plan)(j) == Some(p)
+}
+
+/// Whether a value is read as some plan.
+pub open spec fn says_some(j: formal::Json) -> bool {
+    exists|p: means::Plan| #[trigger] says_plan(j, p)
 }
 
 /// An object with one member.
@@ -562,7 +561,7 @@ macro_rules! term_reads {
                 $($means)*,
         {
             letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
-                "box" "open" $($name)*];
+                "box" "open" "held" $($name)*];
             let of = seq![$(($key@, $($value)*)),+];
             let deep = lemma_read_term(formal::Json::Object(of), $x);
             lemma_absent(of);
@@ -589,6 +588,13 @@ term_reads! {
     lemma_field_of(name: Seq<char>, side: Seq<char>)
         ["field" (formal::Json::Str(name)), "of" (formal::Json::Str(side))] []
         |x| { x == means::Term::Field(name, Some(side)) };
+    /// A column as the row has it is read by its name.
+    lemma_held(name: Seq<char>) ["held" (formal::Json::Str(name))] ["of"]
+        |x| { x == means::Term::Held(name, None) };
+    /// One of another side by both names.
+    lemma_held_of(name: Seq<char>, side: Seq<char>)
+        ["held" (formal::Json::Str(name)), "of" (formal::Json::Str(side))] []
+        |x| { x == means::Term::Held(name, Some(side)) };
     /// A constant without a type is the value its JSON is.
     lemma_constant(of: formal::Json) ["const" (of)] ["type"]
         |x| { x == means::Term::Const(formal::value_of(of)) };
@@ -617,8 +623,11 @@ term_reads! {
     lemma_param(name: Seq<char>) ["param" (formal::Json::Str(name))] []
         |x| { x == means::Term::Param(name) };
     /// The whole row.
-    lemma_row() ["row" (formal::Json::Str("values"@))] ["values"]
+    lemma_row() ["row" (formal::Json::Str("values"@))] ["values" "columns"]
         |x| { x == means::Term::Row };
+    /// Each column of the row.
+    lemma_columns() ["row" (formal::Json::Str("columns"@))] ["values" "columns"]
+        |x| { x == means::Term::Columns };
     /// The run's time.
     lemma_now() ["run" (formal::Json::Str("now"@))] ["now" "start" "end"]
         |x| { x == means::Term::Now };
@@ -1797,6 +1806,23 @@ pub proof fn lemma_module(j: formal::Json, plans: Seq<(Seq<char>, formal::Json)>
         let i = choose|i: int|
             0 <= i < plans.len() && #[trigger] plans[i] == (name, member(plans, name)->0);
         assert((r.plan)(plans[i].1) is Some);
+    }
+}
+
+/// Of plans whose names differ, a module that has just them reads every one.
+pub proof fn lemma_each_read(m: means::Module, plans: Seq<(Seq<char>, formal::Json)>)
+    requires
+        module_says(m, plans),
+        forall|i: int, j: int|
+            0 <= i < j < plans.len() ==> (#[trigger] plans[i]).0 != (#[trigger] plans[j]).0,
+    ensures
+        forall|i: int| 0 <= i < plans.len() ==> says_some((#[trigger] plans[i]).1),
+{
+    assert forall|i: int| 0 <= i < plans.len() implies says_some((#[trigger] plans[i]).1) by {
+        let name = plans[i].0;
+        lemma_under(plans, name, i);
+        assert(m.plans.dom().contains(name));
+        assert(says_plan(plans[i].1, m.plans[name]));
     }
 }
 

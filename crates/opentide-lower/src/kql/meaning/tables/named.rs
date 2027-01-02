@@ -17,13 +17,15 @@ use super::super::super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, S
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::super::{Asked, Tabled, value};
+use super::super::{Asked, Tabled, shown, value};
 #[cfg(verus_keep_ghost)]
 use super::at_row;
 #[cfg(verus_keep_ghost)]
 use super::joined::numbered;
 #[cfg(verus_keep_ghost)]
 use super::rows::{Rows, has_column, number_text, row_by_row, set_value};
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes;
 #[cfg(verus_keep_ghost)]
@@ -133,7 +135,7 @@ pub(in crate::kql) open spec fn name_by(columns: Seq<(Text, Type)>, e: Expr) -> 
                 && c.args@.len() == 1) {
                 argument_name(columns, c, 0)
             } else if name == "ingestion_time"@ {
-                Some("$IngestionTime"@)
+                Some("$$IngestionTime"@)
             } else if name == "column_ifexists"@ || name == "columnifexists"@ {
                 match written_name(c) {
                     Some(x) => if has_column(columns, x) {
@@ -145,7 +147,7 @@ pub(in crate::kql) open spec fn name_by(columns: Seq<(Text, Type)>, e: Expr) -> 
                 }
             } else {
                 match (before_first_name(name), argument_name(columns, c, 0)) {
-                    (Some(p), Some(x)) => Some(p + "_"@ + x),
+                    (Some(p), Some(x)) => Some(p + "_"@ + shown(x)),
                     _ => None,
                 }
             }
@@ -156,12 +158,12 @@ pub(in crate::kql) open spec fn name_by(columns: Seq<(Text, Type)>, e: Expr) -> 
     }
 }
 
-/// The text that a call's first argument writes.
+/// The column whose name a call's first argument writes as a text.
 pub(in crate::kql) open spec fn written_name(c: Call) -> Option<Text> {
     if c.args@.len() > 0 {
         match c.args@[0] {
             Argument::Of(a) => match a.says {
-                Says::Literal(l) => Some(l.strings@),
+                Says::Literal(l) => Some(doubled(l.strings@)),
                 _ => None,
             },
             _ => None,

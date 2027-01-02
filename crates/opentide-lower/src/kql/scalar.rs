@@ -5,11 +5,16 @@
 //!
 //! Verus: pending #5243
 
+use std::rc::Rc;
+
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use super::among_rows::{lemma_in_rows, lemma_in_rows_unnamed, lemma_in_rows_unread};
 #[cfg(verus_keep_ghost)]
 use super::called::lemma_own_call;
 use super::convert::{self, custom, member, on_row, unset};
@@ -18,14 +23,15 @@ use super::element::at_index;
 use super::frame::{asks_type, bare_typeof, lemma_a_typed_extract, literal_of};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    covered, goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing,
-    is_part, is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
-    lemma_a_let, lemma_a_member, lemma_a_parameter, lemma_a_standing, lemma_a_timed_call,
-    lemma_a_word, lemma_an_element, lemma_as_term, lemma_as_test, lemma_chain, lemma_dynamic,
-    lemma_every, lemma_first_term, lemma_in_a_list, lemma_in_no_list, lemma_kept, lemma_let_value,
-    lemma_level, lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named,
-    lemma_negated, lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of,
-    lemma_placed, lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
+    covered, goes_on, in_rows, is_bool_of, is_column, is_converted, is_listing, is_literal_list,
+    is_nothing, is_part, is_rows, is_text_list, is_written_text, known, lemma_a_call,
+    lemma_a_choice, lemma_a_json_call, lemma_a_let, lemma_a_member, lemma_a_parameter,
+    lemma_a_standing, lemma_a_timed_call, lemma_a_word, lemma_an_element, lemma_as_term,
+    lemma_as_test, lemma_chain, lemma_dynamic, lemma_every, lemma_first_term, lemma_in_a_list,
+    lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
+    lemma_minus, lemma_minus_written, lemma_named, lemma_named_held, lemma_negated,
+    lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed,
+    lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
     lemma_untold_call, names_list, parts_of, reads_alike, signs_of, tells_compared, tells_listed,
     tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
@@ -34,22 +40,35 @@ use super::frame::{lemma_star_apart, lemma_star_placed, lemma_starred, star_read
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, found, own_function};
+use super::meaning::{Asked, found, loose, own_function};
 #[cfg(verus_keep_ghost)]
 use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
 use super::reparsed::{lemma_read, lemma_read_again, walks_json};
 #[cfg(verus_keep_ghost)]
 use super::rows::no_constant;
+#[cfg(verus_keep_ghost)]
+use super::scalars::{
+    lemma_goes_then, lemma_read_back, lemma_read_once, lemma_reads_first, lemma_scalar_arm,
+    lemma_table_walked, lemma_toscalar, lemma_toscalar_stageless, lemma_toscalar_unnamed,
+    lemma_toscalar_unread, reads_texts,
+};
+#[cfg(verus_keep_ghost)]
+use super::scalars::{names_it, reads_first};
 use super::searched::{self, TextOp};
 #[cfg(verus_keep_ghost)]
 use super::searched::{lemma_pattern_unsaid, text_says};
+#[cfg(verus_keep_ghost)]
+use super::sourced::walks_body;
 use super::stands::{is_aggregating, stand_name_of, standing};
+use super::tabular::cut::first_of;
 use super::texts::or_empty;
+#[cfg(verus_keep_ghost)]
+use super::texts_held::lemma_reads_texts;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type, type_in};
 #[cfg(verus_keep_ghost)]
-use super::worded::walks_word;
+use super::worded::{walks_typed, walks_word};
 #[cfg(verus_keep_ghost)]
 use super::wording::Wording;
 use super::{
@@ -59,7 +78,8 @@ use super::{
 use crate::form::Value as _;
 use crate::form::under;
 use crate::form::{
-    Aggregate, Argument as BoxArgument, Boxed, Constant, Duration, Keys, Predicate, Term, Via, Why,
+    Agg, Aggregate, Argument as BoxArgument, Boxed, Constant, Duration, Keys, Plan, Predicate,
+    Term, Via, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_json, listed, plainly};
@@ -95,6 +115,8 @@ pub(super) struct Row<'t> {
     /// In a `search`, where a text alone is looked for in the whole row: whether
     /// by exact case.
     pub(super) search: Option<bool>,
+    /// Which of the columns have their lists as they came, where that is known.
+    pub(super) copies: Option<&'t super::copies::Copies>,
     /// The aggregate calls that the row holds as columns ([`super::stands`]): of each, the
     /// byte it is written at and its type.
     pub(super) stands: Option<&'t [(usize, Type)]>,
@@ -120,6 +142,7 @@ impl<'t> Row<'t> {
             windows: None,
             aggregates: None,
             search: None,
+            copies: Some(&table.copies),
             stands: None,
         }
     }
@@ -136,6 +159,7 @@ impl<'t> Row<'t> {
             windows: None,
             aggregates: None,
             search: None,
+            copies: None,
             stands: None,
         }
     }
@@ -393,6 +417,35 @@ fn are_written_texts(of: &[(Term, Type)]) -> bool {
     true
 }
 
+/// What the numbers of a query stand for, once more.
+#[verus_spec(r =>
+    ensures
+        r@.len() == of@.len(),
+)]
+fn given_again(of: &[(usize, Held)]) -> Vec<(usize, Held)> {
+    let mut all = Vec::with_capacity(of.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all@.len() == i,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        all.push((
+            of[i].0,
+            match &of[i].1 {
+                Held::Value(term, ty) => Held::Value(term.held_again(), *ty),
+                Held::Rows(plan, columns, open, order) => {
+                    Held::Rows(plan.again(), columns.clone(), *open, order.clone())
+                }
+            },
+        ));
+        i += 1;
+    }
+    all
+}
+
 /// The test of a list, of any values.
 // unproved(pending #5243)
 #[verus_verify(external_body)]
@@ -574,6 +627,49 @@ fn names_a_list(name: &Name) -> bool {
     }
 }
 
+/// Whether it is `a in (T)` or `a !in (T)` of a table that [`holds_rows`].
+#[verus_spec(r =>
+    ensures
+        r == in_rows(*of, known(row.columns@)),
+)]
+fn looks_in_rows(of: &Expr, row: &Row<'_>) -> bool {
+    match &of.says {
+        Says::Among(written, _, Set::Table(table)) => {
+            (written.as_str() == "in" || written.as_str() == "!in") && holds_rows(table, row)
+        }
+        _ => false,
+    }
+}
+
+/// Whether what the grammar reads as a table has rows, by what the query writes alone: a
+/// pipeline with a stage, or the name of a `let` of a table where no column has it.
+#[verus_spec(r =>
+    ensures
+        r == is_rows(known(row.columns@), *of),
+)]
+fn holds_rows(of: &Tabular, row: &Row<'_>) -> bool {
+    if !of.stages.is_empty() {
+        return true;
+    }
+    match &of.source.is {
+        Primary::Named(name) => {
+            row.find(&name.text).is_none()
+                && match &name.stands {
+                    Stands::Let(one) => matches!(one.of, Of::Table(_)),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// The type that the values of a list are compared as, beside a value of a type.
+#[verus_verify(external_body)]
+// unproved(pending #5243): a member of another type
+fn looked_for(written: &str, left: Type) -> Option<Type> {
+    element_type(&membership_of(without_bang(written)), left)
+}
+
 /// The value that `not(…)` negates.
 #[verus_spec(r =>
     ensures
@@ -636,6 +732,50 @@ impl Kql<'_> {
         proof_decl! { let ghost was = made; }
         let r = made.into_term();
         proof! { lemma_as_term(*old(self), *old(row), *self, *row, *of, was, r); }
+        r
+    }
+
+    /// An expression as a term whose lists are asked for: a column that has them, of a loose
+    /// type, is read as the row has it (`held`), for a list of one in it is a list. With
+    /// `within`, the lists in its elements are asked for too.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.0.formal()),
+            walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 4nat,
+    )]
+    pub(super) fn stored(&mut self, of: &Expr, row: &mut Row<'_>, within: bool) -> (Term, Type) {
+        let Says::Name(name) = &of.says else {
+            return self.term(of, row);
+        };
+        let found = row.find(name.text.as_str());
+        // A name that a table nobody describes may have is a column of it.
+        let ty = match found {
+            Some(ty) => ty,
+            None if row.open && matches!(name.stands, Stands::Nothing) => undeclared(&name.text),
+            None => return self.term(of, row),
+        };
+        if self.is_too_much()
+            || self.level >= super::MOST_LEVELS
+            || !holds_lists(row, &name.text, ty, within)
+        {
+            return self.term(of, row);
+        }
+        let bare = Expressed::Value(Term::held(&name.text, row.side), ty);
+        proof! {
+            if found is Some {
+                lemma_named_held(*self, *row, *of, bare);
+            } else {
+                lemma_unlisted(*self, *row, *self, *of, bare);
+            }
+        }
+        proof_decl! { let ghost was = bare; }
+        let at = self.s.place(of.at);
+        let placed = bare.at(at, self.s.via());
+        proof! { lemma_placed(*old(self), *old(row), *self, *row, *of, was, placed); }
+        proof_decl! { let ghost kept = placed; }
+        let r = placed.into_term();
+        proof! { lemma_as_term(*old(self), *old(row), *self, *row, *of, kept, r); }
         r
     }
 
@@ -756,6 +896,7 @@ impl Kql<'_> {
             Says::Between(..) => self.ranged(of, row),
             Says::Chain(..) => self.chain(of, row),
             Says::Among(..) if lists_literals(of) => self.one_of(of, row),
+            Says::Among(..) if looks_in_rows(of, row) => self.in_table(of, row),
             Says::Among(..) => self.in_a_list(of, row),
             Says::Plus(operand) => {
                 let (term, ty) = self.term(operand, row);
@@ -792,6 +933,13 @@ impl Kql<'_> {
             Says::Star => {
                 let term = Term::row();
                 Expressed::Value(term, Type::Dyn)
+            }
+            Says::Scalar(_) => {
+                let made = self.toscalar(of, row);
+                proof_decl! { let ghost was = made; }
+                let r = as_part(made);
+                proof! { lemma_scalar_arm(k, row0, *self, *row, *of, was, r); }
+                r
             }
             _ => as_part(self.elsewhere(of, row)),
         }
@@ -936,7 +1084,7 @@ impl Kql<'_> {
             None
         };
         if let Some(timed) = timed {
-            let all = self.arguments(&call.args, row);
+            let all = self.arguments(name, &call.args, row);
             proof_decl! { let ghost made = all@; }
             let r = told_times::called(profile, timed, name, all);
             proof! { lemma_a_timed_call(k, row0, *self, *row, *of, *call, timed, made, r); }
@@ -958,12 +1106,8 @@ impl Kql<'_> {
             proof! {
                 let (inner, term) = choose|inner: Expressed, term: Term| {
                     &&& r == Expressed::Value(term, to)
-                    &&& walks_word(k, row0, *self, *row, Wording::Extract,
-                        values_of(call.args@).take(3), inner)
-                    &&& inner matches Expressed::Value(t, _) ==> {
-                        &&& no_constant(t.formal()) ==> no_constant(term.formal())
-                        &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
-                    }
+                    &&& walks_typed(k, row0, *self, *row, values_of(call.args@).take(3), to,
+                        inner, term)
                 };
                 lemma_a_typed_extract(k, row0, *self, *row, *of, *call, to, inner, term);
             }
@@ -990,7 +1134,7 @@ impl Kql<'_> {
             proof! { lemma_untold_call(k, row0, *self, *row, *of, *call, r); }
             return r;
         };
-        let all = self.arguments(&call.args, row);
+        let all = self.arguments(name, &call.args, row);
         proof_decl! { let ghost made = all@; }
         let r = told_calls::called(profile, way, name, all);
         proof! { lemma_a_call(k, row0, *self, *row, *of, *call, made, r); }
@@ -1004,7 +1148,7 @@ impl Kql<'_> {
         ensures
             plainly(r.0.formal()),
             walks_json(*old(self), *old(row), *final(self), *final(row), *of, r),
-        decreases *of, 4nat,
+        decreases *of, 5nat,
     )]
     pub(super) fn json_of(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
         proof_decl! { let ghost k = *self; let ghost row0 = *row; }
@@ -1019,7 +1163,11 @@ impl Kql<'_> {
             proof! { assert(walks_term(k, row0, *self, *row, *inner, made)); }
         }
         proof_decl! { let ghost k1 = *self; let ghost row1 = *row; }
-        let (term, ty) = self.term(of, row);
+        let (term, ty) = if row.find_dyn(of) {
+            self.stored(of, row, true)
+        } else {
+            self.term(of, row)
+        };
         proof_decl! { let ghost made = (term, ty); }
         let r = match ty {
             Type::Dyn => term,
@@ -1043,7 +1191,12 @@ impl Kql<'_> {
             walks_terms(*old(self), *old(row), *final(self), *final(row), values_of(of@), r@),
         decreases of@, 0nat,
     )]
-    pub(super) fn arguments(&mut self, of: &[Argument], row: &mut Row<'_>) -> Vec<(Term, Type)> {
+    pub(super) fn arguments(
+        &mut self,
+        name: &str,
+        of: &[Argument],
+        row: &mut Row<'_>,
+    ) -> Vec<(Term, Type)> {
         proof_decl! { let ghost k = *self; let ghost row0 = *row; let ghost parts = values_of(of@); }
         let mut all: Vec<(Term, Type)> = Vec::with_capacity(of.len());
         let mut i = 0;
@@ -1061,7 +1214,13 @@ impl Kql<'_> {
             proof_decl! { let ghost (k1, row1, made) = (*self, *row, all@); }
             proof! { assert(of@[i as int] is Of); }
             let one = match &of[i] {
-                Argument::Of(value) => self.term(value, row),
+                Argument::Of(value) => {
+                    if reads_stored(name, i) {
+                        self.stored(value, row, !looks(name, i))
+                    } else {
+                        self.term(value, row)
+                    }
+                }
                 // Every argument is a value.
                 _ => return all,
             };
@@ -1091,7 +1250,12 @@ impl Kql<'_> {
         let Says::Member(object, name) = &of.says else {
             return self.lost(of.at, "an expression");
         };
-        let (term, ty) = self.term(object, row);
+        // The member's own lists are asked for, which those of the object hold.
+        let (term, ty) = if row.find_dyn(object) {
+            self.stored(object, row, true)
+        } else {
+            self.term(object, row)
+        };
         proof_decl! { let ghost made = (term, ty); }
         let object_as_any = self.converted(term, ty, Type::Dyn);
         let text = Term::text(name);
@@ -1115,7 +1279,7 @@ impl Kql<'_> {
             return self.lost(of.at, "an expression");
         };
         proof_decl! { let ghost parts = seq![**object, **index]; }
-        let (term, ty) = self.term(object, row);
+        let (term, ty) = self.stored(object, row, true);
         proof_decl! {
             let ghost (k1, row1) = (*self, *row);
             let ghost one = (term, ty);
@@ -1231,6 +1395,7 @@ impl Kql<'_> {
         requires
             of.says is Among,
             !is_literal_list(*of),
+            !in_rows(*of, known(old(row).columns@)),
         ensures
             is_part(r),
             walks(*old(self), *old(row), *final(self), *final(row), *of, r),
@@ -1650,8 +1815,8 @@ fn type_asked(call: &Call) -> Option<Type> {
     let Says::Name(name) = &named.says else {
         return None;
     };
-    let to = Type::named(name.text.as_str());
-    if matches!(to, Type::Dyn | Type::Unknown) {
+    let to = Type::asked(name.text.as_str());
+    if matches!(to, Type::Unknown) {
         return None;
     }
     Some(to)
@@ -1697,7 +1862,7 @@ impl Kql<'_> {
             // Anywhere else nothing has a left or a right.
             Says::Side(..) => self.lost(of.at, "."),
             Says::Call(call) => self.call(call, row),
-            Says::Scalar(body) => self.toscalar(of.at, body, row),
+            Says::Scalar(_) => self.toscalar(of, row),
             Says::Star => Expressed::Value(Term::row(), Type::Dyn),
             // `read` sends the comparisons of `*` here.
             Says::Compare(written, lhs, rhs) => self.starred(of.at, written, lhs, rhs, row),
@@ -1831,9 +1996,14 @@ impl Kql<'_> {
             _ => self.term(one, row),
         }
     }
+}
 
+#[verus_verify]
+impl Kql<'_> {
     /// What the grammar reads as a table, as the value it is: a name of a `let`
     /// that is no table, or a call that gives none.
+    // unproved(pending #5243): a name or a call that the grammar reads as a table
+    #[verus_verify(external_body)]
     pub(super) fn value_of(&mut self, of: &Tabular, row: &mut Row<'_>) -> Option<(Term, Type)> {
         if !of.stages.is_empty() {
             return None;
@@ -1861,47 +2031,338 @@ impl Kql<'_> {
     }
 
     /// `toscalar(…)`.
-    fn toscalar(&mut self, at: ByteSpan, body: &Tabular, row: &mut Row<'_>) -> Expressed {
-        if let Some((term, ty)) = self.value_of(body, row) {
-            return Expressed::Value(term, ty);
+    #[verus_spec(r =>
+        requires
+            of.says is Scalar,
+        ensures
+            walks(*old(self), *row, *final(self), *row, *of, r),
+            of.says matches Says::Scalar(body) && is_rows(Seq::empty(), *body) ==> is_part(r),
+        decreases *of, 0nat,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the proof names the row around it")
+    )]
+    fn toscalar(&mut self, of: &Expr, row: &Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; }
+        let Says::Scalar(body) = &of.says else {
+            return self.lost(of.at, "toscalar");
+        };
+        // It is read once, before any row: no column of this one is in reach.
+        let mut none = Row::nothing();
+        proof! { assert(known(none.columns@) =~= Seq::empty()); }
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if !holds_rows(body, &none) {
+            if let Some((term, ty)) = self.value_of(body, &mut none) {
+                proof! {
+                    lemma_toscalar_stageless(k, *row, *self, *row, *of, Expressed::Value(term, ty));
+                }
+                return Expressed::Value(term, ty);
+            }
         }
-        let table = self.tabular(body);
-        match self.scalar(table) {
-            Some(value) => value,
-            None => self.lost(at, "toscalar"),
+        let Some(table) = self.table_read(body, of.at) else {
+            proof_decl! { let ghost mid = *self; }
+            let r = self.lost(of.at, "toscalar");
+            proof! {
+                if !is_rows(Seq::empty(), **body) {
+                    lemma_toscalar_stageless(k, *row, *self, *row, *of, r);
+                } else {
+                    lemma_toscalar_unread(k, mid, *self, *row, *of, r);
+                }
+            }
+            return r;
+        };
+        proof_decl! { let ghost (mid, read) = (*self, table); }
+        match self.scalar(table, of.at) {
+            Some(value) => {
+                proof! {
+                    if !is_rows(Seq::empty(), **body) {
+                        lemma_toscalar_stageless(k, *row, *self, *row, *of, value);
+                    } else {
+                        lemma_toscalar(k, mid, *self, *row, *of, read, value);
+                    }
+                }
+                value
+            }
+            None => {
+                proof_decl! { let ghost named = *self; }
+                let r = self.lost(of.at, "toscalar");
+                proof! {
+                    if !is_rows(Seq::empty(), **body) {
+                        lemma_toscalar_stageless(k, *row, *self, *row, *of, r);
+                    } else {
+                        lemma_goes_then(mid, named, *self);
+                        lemma_toscalar_unnamed(k, mid, *self, *row, *of, read, r);
+                    }
+                }
+                r
+            }
         }
     }
 
-    /// The name of a table where a value stands: its first column.
-    fn table_value(&mut self, of: &Name) -> Expressed {
-        let table = self.table_named(&of.text, of.at, &of.stands);
-        match self.scalar(table) {
-            Some(value) => value,
-            None => self.undefined(&of.text, of.at),
+    /// The table of a pipeline that an expression reads. Where a module has no room for it the
+    /// query is one box: then it is none, and the walk has what it had.
+    #[verus_spec(r =>
+        ensures
+            r is None ==> goes_on(*old(self), *final(self)) && final(self).s.large().len()
+                > old(self).s.large().len(),
+            r matches Some(t) ==> walks_body(*old(self), *final(self), t, *of),
+        decreases *of, 6nat,
+    )]
+    fn table_read(&mut self, of: &Tabular, at: ByteSpan) -> Option<Table> {
+        proof_decl! { let ghost before = *self; }
+        if !self.s.apart() {
+            self.s.too_large(at);
+            proof! { lemma_read_back(before, *self); }
+            return None;
         }
+        let kept = self.s.kept();
+        let (names, told, catalog, ordered, work) = (
+            Rc::clone(&self.names),
+            Rc::clone(&self.told),
+            Rc::clone(&self.catalog),
+            self.ordered,
+            self.work,
+        );
+        let mut given = given_again(&self.given);
+        std::mem::swap(&mut given, &mut self.given);
+        let large = self.s.take_large();
+        proof_decl! { let ghost clean = *self; }
+        let table = self.tabular(of);
+        proof_decl! { let ghost done = *self; }
+        let fits = self.s.marks() == 0 && !self.is_too_much();
+        self.s.again_large(large);
+        // What stands for the numbers stays, and the tables that an `as` in the body named come
+        // after it: the rest of the query may read them.
+        if fits && self.given.len() > given.len() {
+            let mut stood = self.given.split_off(given.len());
+            given.append(&mut stood);
+        }
+        self.given = given;
+        if self.names.len() > names.len() {
+            // A `let` made in the body may have columns of names that came with it, which the
+            // rest of the query does not write: it is made again where that reads it.
+            self.made = Vec::new();
+        }
+        self.names = names;
+        self.told = told;
+        self.catalog = catalog;
+        self.ordered = ordered;
+        if fits {
+            proof! { lemma_table_walked(before, clean, done, *self, table, *of); }
+            return Some(table);
+        }
+        self.s.put_back(kept);
+        self.made = Vec::new();
+        if self.work < work {
+            self.work = work;
+        }
+        self.s.too_large(at);
+        proof! { lemma_read_back(before, *self); }
+        None
+    }
+
+    /// Names a plan that a value is read from, which is evaluated once. None where the reader
+    /// of a module does not read it or one named before it, or where no name is left: the query
+    /// is one box then.
+    #[verus_spec(r =>
+        ensures
+            goes_on(*old(self), *final(self)),
+            r is None ==> final(self).s.large().len() > old(self).s.large().len(),
+            r matches Some(p) ==> names_it(*old(self), *final(self), plan.formal(), p.formal()),
+    )]
+    fn read_once(&mut self, word: &str, plan: Plan, at: ByteSpan) -> Option<Plan> {
+        proof_decl! { let ghost before = *self; }
+        let name = convert::numbered(word, self.number());
+        let name = self.free_name(name, at);
+        if self.is_taken(&name) || !self.s.reads(&plan) {
+            self.s.too_large(at);
+            proof! { lemma_read_back(before, *self); }
+            return None;
+        }
+        proof_decl! { let ghost of = plan.formal(); }
+        let r = self.s.plan(&name, plan, true);
+        proof! { lemma_read_once(before, *self, name@, of, r.formal()); }
+        Some(r)
+    }
+
+    /// `a in (T)` and `a !in (T)`: whether it is one of the values of the table's first column.
+    #[verus_spec(r =>
+        requires
+            in_rows(*of, known(old(row).columns@)),
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+    fn in_table(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost (k, row0) = (*self, *row); }
+        let Says::Among(written, lhs, Set::Table(body)) = &of.says else {
+            return self.lost(of.at, "in");
+        };
+        let written = written.as_str();
+        let left = self.term(lhs, row);
+        proof_decl! { let ghost (k1, l) = (*self, left); }
+        let at = body.at;
+        let Some(table) = self.table_read(body, at) else {
+            proof_decl! { let ghost mid = *self; }
+            let r = self.lost(of.at, written);
+            proof! {
+                lemma_goes_then(k1, mid, *self);
+                lemma_in_rows_unread(k, k1, *self, row0, *row, *of, l, r);
+            }
+            return r;
+        };
+        proof_decl! { let ghost (mid, read) = (*self, table); }
+        let texts = !table.columns.is_empty() && matches!(table.columns[0].1, Type::Str);
+        if !texts || !matches!(left.1, Type::Str) {
+            let r = self.in_column(left, table, written, at);
+            proof! { lemma_in_rows_unnamed(k, k1, mid, *self, row0, *row, *of, l, read, r); }
+            return r;
+        }
+        let Some(list) = self.texts_of(table, at) else {
+            proof_decl! { let ghost named = *self; }
+            let r = self.lost(of.at, written);
+            proof! {
+                lemma_goes_then(mid, named, *self);
+                lemma_in_rows_unnamed(k, k1, mid, *self, row0, *row, *of, l, read, r);
+            }
+            return r;
+        };
+        proof_decl! { let ghost x = list; }
+        let mut values = Vec::new();
+        values.push((list, Type::Dyn));
+        let r = compared::among(self.s.followed(), left, values, written);
+        proof! { lemma_in_rows(k, k1, mid, *self, row0, *row, *of, l, read, x, r); }
+        Expressed::Test(r)
+    }
+
+    /// The same of a column that is no `string`, or of another value.
+    #[verus_spec(r =>
+        ensures
+            is_part(r),
+            goes_on(*old(self), *final(self)),
+    )]
+    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+    fn in_column(
+        &mut self,
+        left: (Term, Type),
+        table: Table,
+        written: &str,
+        at: ByteSpan,
+    ) -> Expressed {
+        let to = looked_for(written, left.1);
+        let mut values = Vec::new();
+        values.push(self.column_as_list(table, to, at));
+        Expressed::Test(listed_any(self.s.followed(), left, values, written))
+    }
+
+    /// The texts of a table's first column, as one list: each once.
+    #[verus_spec(r =>
+        requires
+            table.columns@.len() > 0,
+            table.columns@[0].1 == Type::Str,
+        ensures
+            goes_on(*old(self), *final(self)),
+            r is None ==> final(self).s.large().len() > old(self).s.large().len(),
+            r matches Some(x) ==> reads_texts(*old(self), *final(self), table, x),
+    )]
+    fn texts_of(&mut self, table: Table, at: ByteSpan) -> Option<Term> {
+        proof_decl! { let ghost (before, was) = (*self, table); }
+        let name = table.columns[0].0.clone();
+        let mut aggs = Vec::new();
+        let field = Term::field(&name, None);
+        proof_decl! { let ghost of = field; }
+        aggs.push(Aggregate::new(&name, Agg::Set(field)));
+        proof_decl! { let ghost listed_aggs = aggs@; }
+        let plan = table.plan.group(Keys::None, aggs, OnEmpty::Row);
+        proof_decl! { let ghost grouped = plan.formal(); }
+        let plan = self.read_once("set", plan, at)?;
+        proof_decl! { let ghost by_name = plan.formal(); }
+        let x = Term::scalar(plan, &name);
+        proof! {
+            let input = was.plan.formal();
+            let agg = crate::made::nodes::aggregate_json(was.columns@[0].0@, Agg::Set(of));
+            let none = Seq::<(String, Term)>::empty();
+            assert(crate::made::each_pair(none)->List_0 =~= Seq::<opentide_semantics::json::Json>::empty());
+            assert(crate::made::each(listed_aggs)->List_0 =~= seq![agg]);
+            assert(seq![("input"@, input), ("keys"@, crate::made::each_pair(none))]
+                + Seq::<(Seq<char>, opentide_semantics::json::Json)>::empty()
+                + seq![("aggs"@, crate::made::each(listed_aggs))]
+                + seq![("on_empty"@, OnEmpty::Row.formal())]
+                =~= super::texts_held::set_of(input, agg));
+            lemma_reads_texts(before, *self, was, grouped, by_name, of, x);
+        }
+        Some(x)
     }
 
     /// The first column of a table's one row.
     /// `None` when nobody knows which that is.
-    pub(super) fn scalar(&mut self, table: Table) -> Option<Expressed> {
+    #[verus_spec(r =>
+        ensures
+            goes_on(*old(self), *final(self)),
+            r is None && table.columns@.len() > 0 ==> final(self).s.large().len() > old(
+                self,
+            ).s.large().len(),
+            r matches Some(v) ==> table.columns@.len() > 0 && is_part(v) && (table.order@.len() == 0
+                ==> reads_first(*old(self), *final(self), table, v)),
+    )]
+    pub(super) fn scalar(&mut self, table: Table, at: ByteSpan) -> Option<Expressed> {
         if table.columns.is_empty() {
             return None;
         }
+        proof_decl! { let ghost (before, was) = (*self, table); }
         let name = table.columns[0].0.clone();
         let ty = table.columns[0].1;
-        let plan = convert::numbered("scalar", self.number());
-        let plan = self.s.plan(&plan, table.plan, true);
+        // Of several rows an engine takes any: the first in their order is said.
+        // unproved(pending #5243): a table in an order, which no covered body has
+        let table = if table.order.is_empty() {
+            table
+        } else {
+            first_of(table, 1)
+        };
+        let plan = self.read_once("scalar", table.plan, at)?;
+        proof_decl! { let ghost by_name = plan.formal(); }
         let term = Term::scalar(plan, &name);
+        proof_decl! { let ghost alone = term; }
         // No row gives no value, and a string has one.
         let term = if matches!(ty, Type::Str) {
             or_empty(term)
         } else {
             term
         };
+        proof! {
+            if was.order@.len() == 0 {
+                lemma_reads_first(before, *self, was, by_name, alone, term, ty);
+            }
+        }
         Some(Expressed::Value(term, ty))
     }
+}
 
+impl Kql<'_> {
+    /// The name of a table where a value stands: its first column.
+    fn table_value(&mut self, of: &Name) -> Expressed {
+        let table = self.table_named(&of.text, of.at, &of.stands);
+        match self.scalar(table, of.at) {
+            Some(value) => value,
+            None => self.undefined(&of.text, of.at),
+        }
+    }
+}
+
+#[verus_verify]
+impl Kql<'_> {
     /// Every value of a table's first column, as one list.
+    #[verus_spec(r =>
+        ensures
+            goes_on(*old(self), *final(self)),
+    )]
+    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
     fn column_as_list(&mut self, table: Table, to: Option<Type>, at: ByteSpan) -> (Term, Type) {
         if table.columns.is_empty() {
             // No plan reads the table, so the box says what is in it.
@@ -1910,11 +2371,127 @@ impl Kql<'_> {
             return (of.at(self.s.place(at), self.s.via()), Type::Dyn);
         }
         let name = table.columns[0].0.clone();
-        let (of, ty) = convert::column(self.s.profile, &name, table.columns[0].1, to);
-        let of = convert::set_of(&name, of, ty);
-        let plan = table.plan.group(Keys::None, vec![of], OnEmpty::Row);
-        let plan_name = convert::numbered("set", self.number());
-        let plan = self.s.plan(&plan_name, plan, true);
+        let (of, ty) = convert::column(self.s.followed(), &name, table.columns[0].1, to);
+        let mut aggs = Vec::new();
+        aggs.push(convert::set_of(&name, of, ty));
+        let plan = table.plan.group(Keys::None, aggs, OnEmpty::Row);
+        let Some(plan) = self.read_once("set", plan, at) else {
+            let of = Term::boxed(Boxed::new("in", Why::Unsupported, self.whole_text(at)));
+            return (of.at(self.s.place(at), self.s.via()), Type::Dyn);
+        };
         (Term::scalar(plan, &name), Type::Dyn)
+    }
+}
+
+#[verus_verify]
+impl Row<'_> {
+    /// Whether an expression is the name of a `dynamic` column.
+    pub(super) fn find_dyn(&self, of: &Expr) -> bool {
+        matches!(&of.says, Says::Name(name) if matches!(self.find(&name.text), Some(Type::Dyn)))
+    }
+}
+
+/// Whether a function asks for the lists of the argument with this number, so that a column
+/// there is read as the row has it: one that it reads as a list, or puts in a list or a bag.
+// unproved(no-decision): which of two walks is taken, and each has the same contract
+#[verus_verify(external_body)]
+pub(super) fn reads_stored(name: &str, i: usize) -> bool {
+    matches!(
+        name,
+        "array_concat"
+            | "set_union"
+            | "strcat"
+            | "strcat_delim"
+            | "tostring"
+            | "bag_pack"
+            | "pack"
+            | "pack_dictionary"
+            | "pack_array"
+            | "coalesce"
+    ) || (i == 0
+        && matches!(
+            name,
+            "array_length"
+                | "arraylength"
+                | "array_index_of"
+                | "set_has_element"
+                | "array_slice"
+                | "strcat_array"
+                | "bag_keys"
+        ))
+}
+
+/// Whether a function only looks at the argument with this number: it gives on none of its
+/// elements, so the lists within them do not matter.
+// unproved(no-decision): what is asked of the copies, and each answer has the same contract
+#[verus_verify(external_body)]
+pub(super) fn looks(name: &str, i: usize) -> bool {
+    i == 0
+        && matches!(
+            name,
+            "array_length"
+                | "arraylength"
+                | "array_index_of"
+                | "set_has_element"
+                | "strcat_array"
+                | "bag_keys"
+        )
+}
+
+/// The type of a column that no table is known to have, by its name.
+// unproved(no-promise): nothing is asked of the type of such a column
+#[verus_verify(external_body)]
+fn undeclared(name: &str) -> Type {
+    custom(name)
+}
+
+/// Whether a column of a type is read as the row has it: a loose one whose lists are known.
+#[verus_spec(r =>
+    ensures
+        r ==> loose(ty),
+)]
+fn holds_lists(row: &Row<'_>, name: &str, ty: Type, within: bool) -> bool {
+    ty.is_loose() && lists_known(row, name, within)
+}
+
+/// Whether the column of a name has its lists as they came: `within` its elements too.
+// unproved(pending #5243): `Copies` claims nothing of which columns have their lists; the meaning
+// allows both readings of a column, so the cases hold this choice
+#[verus_verify(external_body)]
+fn lists_known(row: &Row<'_>, name: &str, within: bool) -> bool {
+    row.copies.is_some_and(|of| {
+        if within {
+            of.has_lists_within(name)
+        } else {
+            of.has_list(name)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{looks, reads_stored};
+
+    /// A function that only looks at a list asks nothing of the lists within it; one that
+    /// passes its elements on does.
+    #[test]
+    fn what_looks_at_a_list_asks_for_its_own_alone() {
+        for name in [
+            "array_length",
+            "bag_keys",
+            "strcat_array",
+            "set_has_element",
+        ] {
+            assert!(reads_stored(name, 0) && looks(name, 0) && !looks(name, 1));
+        }
+        for name in [
+            "array_concat",
+            "set_union",
+            "bag_pack",
+            "pack_array",
+            "tostring",
+        ] {
+            assert!(reads_stored(name, 0) && !looks(name, 0));
+        }
     }
 }

@@ -15,7 +15,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::Kql;
 #[cfg(verus_keep_ghost)]
-use super::frame::{asked, covered, goes_on, is_converted, means, ready, walks, walks_term};
+use super::frame::{
+    asked, covered, goes_on, is_converted, lemma_ready_at, means, ready, walks, walks_term,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{all_values, is_parse_json, parsed, reparsed as read_again};
 #[cfg(verus_keep_ghost)]
@@ -48,6 +50,11 @@ use crate::profile::Profile;
 use crate::told::outcomes::drafts::lemma_wider_worth_any;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, worth_any};
+
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 
 verus! {
 
@@ -108,9 +115,9 @@ pub(in crate::kql) closed spec fn walks_json(
     forall|q: Asked, w: World, at: Scope|
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> is_json_of(q, w, at, a, r)
+            &&& ready(q, w, before, after) ==> is_json_of(q, w, at, a, r)
         }
 }
 
@@ -173,12 +180,13 @@ pub(in crate::kql) proof fn lemma_read_again(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) implies goes_on(
+        asked(k, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) implies goes_with(
+        unbound(q),
         k,
         after,
-    ) && row1 == row0 && (ready(q, k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
+    ) && row1 == row0 && (ready(q, w, k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
         lemma_text_covered(q, a, x);
-        if ready(q, k, after) {
+        if ready(q, w, k, after) {
             let v = meaning::value(q, x);
             assert(means(Expressed::Value(made.0, made.1), q, w, at, x));
             assert(worth_any(w, made.0, at, v));
@@ -213,18 +221,19 @@ pub(in crate::kql) proof fn lemma_read(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) implies goes_on(
+        asked(k, row0, q) && asks(q, w, at) && covered(q, a) && is_read(q, a) implies goes_with(
+        unbound(q),
         k,
         after,
-    ) && row2 == row0 && (ready(q, k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
+    ) && row2 == row0 && (ready(q, w, k, after) ==> is_json_of(q, w, at, a, (r, Type::Dyn))) by {
         if !(k1 == k && row1 == row0) {
             let (x, one) = choose|x: Expr, one: (Term, Type)|
                 is_text_of(a, x) && #[trigger] walks_term(k, row0, k1, row1, x, one);
             lemma_text_covered(q, a, x);
         }
         assert(asked(k1, row1, q));
-        if ready(q, k, after) {
-            assert(ready(q, k1, after));
+        if ready(q, w, k, after) {
+            lemma_ready_at(q, w, k, k1, after);
             let v = meaning::value(q, a);
             assert(means(Expressed::Value(made.0, made.1), q, w, at, a));
             assert(worth_any(w, made.0, at, v));
@@ -325,9 +334,18 @@ pub(in crate::kql) proof fn lemma_a_reading(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
-        == row0 && (ready(q, k, after) ==> means(Expressed::Value(r.0, r.1), q, w, at, of)) by {
-        if ready(q, k, after) {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(
+        Expressed::Value(r.0, r.1),
+        q,
+        w,
+        at,
+        of,
+    )) by {
+        if ready(q, w, k, after) {
             lemma_means(q, of, c, a);
             let all = meaning::value(q, of);
             if worth_any(w, r.0, at, read_of(q, a)) {
@@ -396,6 +414,23 @@ pub(super) fn again(profile: &Profile, term: Term) -> Term {
 )]
 pub(super) fn read(profile: &Profile, term: Term) -> Term {
     one_by(profile, "function", "parse_json", term)
+}
+
+/// What `extract_json` follows its path in: of a text that a module does not read nothing, or what
+/// the engine is asked.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), worth_any(w, term, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, term, at, may)
+                ==> worth_any(w, r, at, by_row(q, "conversion"@, "string::json"@, seq![may])),
+)]
+pub(super) fn opened(profile: &Profile, term: Term) -> Term {
+    one_by(profile, "conversion", "string::json", term)
 }
 
 /// What a row that computes makes of one value.

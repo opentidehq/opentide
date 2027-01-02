@@ -7,6 +7,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+pub use opentide_s1ql::hunt::seen_to::{mentions, reads_window, some_mentions};
+#[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Flag, Piece, Set, Whole, Window};
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::reading::{Against, Part, Says};
@@ -88,36 +90,6 @@ pub open spec fn parse_is_box(pieces: Seq<Piece>) -> bool {
 }
 
 // ---- What an expression reads of the whole table
-/// Whether an expression reads a column that a command made, anywhere in it.
-pub open spec fn mentions(of: Part, name: Text) -> bool
-    decreases of, 1nat,
-{
-    match of.says {
-        Says::Column(column, _) => column@ == name,
-        Says::All(parts)
-        | Says::Any(parts)
-        | Says::Each(_, parts)
-        | Says::Call(_, _, parts) => some_mentions(parts@, name),
-        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => mentions(*of, name),
-        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => mentions(*a, name)
-            || mentions(*b, name),
-        Says::Choose(when, a, b) => mentions(*when, name) || mentions(*a, name) || mentions(
-            *b,
-            name,
-        ),
-        Says::Compare(of, _, Against::Part(with)) => mentions(*of, name) || mentions(*with, name),
-        Says::Compare(of, _, Against::List(_)) => mentions(*of, name),
-        _ => false,
-    }
-}
-
-/// Whether one of them does.
-pub open spec fn some_mentions(of: Seq<Part>, name: Text) -> bool
-    decreases of, 0nat,
-{
-    exists|i: int| 0 <= i < of.len() && mentions(#[trigger] of[i], name)
-}
-
 /// What an aggregate over the table gives of these values: a sum is 0 where there is none, and
 /// nulls are left out. The mean, the least and the greatest of no value are null. `None` where a
 /// value is a text: the profile says `NaN` of the aggregates of a `group`, and of these no page
@@ -287,11 +259,6 @@ pub open spec fn stepped(
     exists|which: Seq<int>| #[trigger] one_step(s, of, found, steps, t, from, to, which)
 }
 
-/// Whether a window comes after another: its expression reads the other's column.
-pub open spec fn reads_window(of: Seq<Window>, k: int, j: int) -> bool {
-    of[k].of matches Some(part) && mentions(part, of[j].column@)
-}
-
 /// Whether the tables go from `before` to `wide` one step at a time. `steps` says in which step each
 /// window is made: after those that its expression reads. A step may make none.
 pub open spec fn made_in(
@@ -408,7 +375,8 @@ pub open spec fn expands(sets: Seq<Set>, expand: Seq<String>) -> bool {
 }
 
 /// Whether the row at `a` gives a row for the element at `e`. Without `expand` each row gives one.
-/// Several expanded columns are read side by side, so there are as many as the longest has.
+/// Several expanded columns would be read side by side, as many as the longest has. No page says
+/// so, and the reader refuses a `let` with two `expand()`.
 pub open spec fn gives_row(
     s: Hunted,
     sets: Seq<Set>,
@@ -557,24 +525,37 @@ pub open spec fn rank_value(s: Hunted, kind: Option<Kind>, v: Value) -> Value {
     }
 }
 
+/// Where a null stands in an order that no page says: "null-order", and for a descending key
+/// "null-order-descending", so that a null may be the least or the greatest too.
+pub open spec fn null_place(s: Hunted, dir: Dir) -> Place {
+    if second(
+        s,
+        if dir is Desc {
+            "null-order-descending"@
+        } else {
+            "null-order"@
+        },
+    ) {
+        Place::Last
+    } else {
+        Place::First
+    }
+}
+
 /// How each key of a `sort` is ordered: "ascending unless a key has -", and "where it [a null]
-/// stands in a sort is open" (`null-order`: first, else last).
+/// stands in a sort is open" (`null_place`).
 pub open spec fn sort_ways(s: Hunted, keys: Seq<(Part, bool)>) -> Seq<(Dir, Place)> {
     Seq::new(
         keys.len(),
         |k: int|
-            (
-                if keys[k].1 {
+            {
+                let dir = if keys[k].1 {
                     Dir::Desc
                 } else {
                     Dir::Asc
-                },
-                if second(s, "null-order"@) {
-                    Place::Last
-                } else {
-                    Place::First
-                },
-            ),
+                };
+                (dir, null_place(s, dir))
+            },
     )
 }
 

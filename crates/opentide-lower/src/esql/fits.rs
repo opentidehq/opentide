@@ -8,12 +8,11 @@
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
 //! [`covered`]. Waiting are the calls of `fits_call::call_pending`, `LIKE` and
-//! `RLIKE` as `like_proof::like_waits` says, `IN` of a query, a list
-//! that holds more than plain values, casts, chains of operators with an
-//! `unsigned_long` operand, and a chain or `-x` of constants alone but `-` before a
-//! number that the lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but beside
-//! a column of a type that only the mapping says, which
-//! `matched_proof::agrees_matched` leaves out. An expression beside the aggregates
+//! `RLIKE` as `like_proof::like_waits` says, `IN` of a query or of a casing (but with
+//! texts that are not all one, [`cased_texts`]), a list that holds more than plain values,
+//! casts, and chains of operators with an `unsigned_long` operand. `:`, `MATCH`,
+//! `MATCH_PHRASE`, `KQL` and `QSTR` are proved but of what is no column beside a type that
+//! only the mapping says, which `matched_proof::agrees_matched` leaves out. An expression beside the aggregates
 //! of a `STATS` is not covered, nor is `*` or a map of options.
 //!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
@@ -154,7 +153,8 @@ pub(super) open spec fn keeps_all_but_carried(before: Lower<'_>, after: Lower<'_
 /// its place: the plans only grow. `x IN (FROM …)` lowers a query, which may push plans of
 /// its own.
 pub(super) open spec fn extends(before: Lower<'_>, after: Lower<'_>) -> bool {
-    before.s.named().is_prefix_of(after.s.named())
+    &&& before.s.named().is_prefix_of(after.s.named())
+    &&& after.names == before.names
 }
 
 /// A lowering step that changes nothing extends.
@@ -295,7 +295,7 @@ pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> boo
 
 // Walking an expression -------------------------------------------------------------
 /// Whether something holds of an expression and of every part of it.
-pub(super) open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
+pub open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
     decreases of,
 {
     &&& f(of)
@@ -2025,9 +2025,10 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
 ///   test of, but for `==` and `!=` of a casing of a column and a text ([`column_test`]). As any
 ///   other value the two are proved.
-/// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of
-///   a casing does, though `one_of` proves it by itself
-///   (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
+/// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait, nor does
+///   one of a casing and texts that are not all one (`TO_LOWER(s) IN ("a", "b")`,
+///   [`cased_texts`]): the engine computes the casing. Any other of a casing does, though
+///   `one_of` proves it by itself (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
 ///   refuses it.
 /// - A list that holds more than numbers, truth values and texts that the query
 ///   writes out: Elasticsearch's grammar takes no other, and `array` does not
@@ -2037,25 +2038,19 @@ pub(super) open spec fn agrees_compared_casing(
 ///   Elasticsearch refuses, waits too. One to a name that is no type
 ///   is left out already ([`agrees_cast`]).
 /// - A chain of operators with an `unsigned_long` operand
-///   ([`super::arithmetic_proof::waits_chain`]), and a chain or `-x` of constants
-///   alone (`row_free`) that is not `-` before a number: as a condition of a
-///   `WHERE` it would have to be shown no truth value ([`super::condition_proof`]'s
-///   `lemma_constant`).
+///   ([`super::arithmetic_proof::waits_chain`]).
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
         Says::Compare(_, left, right) => (meaning::is_casing(*left) || meaning::is_casing(*right))
             && !column_test(of),
-        Says::In(x, _, values) => meaning::is_casing(*x) || exists|i: int|
-            0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i]),
+        Says::In(x, _, values) => !cased_texts(of) && (meaning::is_casing(*x) || exists|i: int|
+            0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i])),
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(x, to) => !cast_converts(to@) || written_only(*x),
-        Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
-        Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s) && !refused(
-            seq!['-'] + s@,
-        )),
+        Says::Chain(..) => super::arithmetic_proof::waits_chain(of),
         _ => false,
     }
 }
@@ -2068,6 +2063,17 @@ pub(super) open spec fn column_test(of: Expr) -> bool {
     of.says matches Says::Compare(op, left, right) && (op is Eq || op is Ne) && ((
     meaning::cased_column(*left) is Some && meaning::text_literal(*right) is Some) || (
     meaning::cased_column(*right) is Some && meaning::text_literal(*left) is Some))
+}
+
+/// Whether an expression is an `IN` or a `NOT IN` of a casing and texts that the query writes, of
+/// which two differ: `TO_LOWER(s) IN ("a", "b")`. The engine makes no `==` of it, so it computes
+/// the casing and compares it with each, wherever the `IN` stands.
+pub(super) open spec fn cased_texts(of: Expr) -> bool {
+    of.says matches Says::In(x, _, values) && meaning::is_casing(*x) && values@.len() > 1 && (
+    forall|i: int| 0 <= i < values@.len() ==> meaning::text_literal(#[trigger] values@[i]) is Some)
+        && exists|i: int|
+        0 <= i < values@.len() && meaning::text_literal(#[trigger] values@[i])
+            != meaning::text_literal(values@[0])
 }
 
 /// Whether no part of an expression is such a test.
@@ -2153,6 +2159,7 @@ pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
                     e,
                 ) is Some ==> meaning::computed_equals(q, e) == meaning::holds(q, e)
                 &&& stands.several && e.says is Like ==> meaning::cased_test(e) is Some
+                &&& stands.several ==> !cased_texts(e)
             },
     )
 }
@@ -2169,8 +2176,9 @@ pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
         Says::Not(x) => steady_under(q, stands, *x),
         Says::Compare(op, left, right) => steady(q, stands, *left) && steady(q, stands, *right) && (
         stands.several ==> reads_alike(q, of, op, *left, *right)),
-        Says::In(x, _, values) => steady(q, stands, *x) && forall|i: int|
-            0 <= i < values@.len() ==> steady(q, stands, #[trigger] values@[i]),
+        Says::In(x, _, values) => steady(q, stands, *x) && (forall|i: int|
+            0 <= i < values@.len() ==> steady(q, stands, #[trigger] values@[i])) && (stands.several
+            ==> !cased_texts(of)),
         Says::InQuery(x, _, _) => steady(q, stands, *x),
         Says::InTuples(operands, _) => forall|i: int|
             0 <= i < operands@.len() ==> steady(q, stands, #[trigger] operands@[i]),

@@ -52,8 +52,8 @@ use super::plain::{Does, Expr, Pipeline, Says, Stage};
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    asks_no_list, first_within, later_within, lemma_no_list, lists_within, ready, stages_stop,
-    told_at, told_whole,
+    asks_no_list, first_within, later_within, lemma_no_list, lemma_no_stream, lists_within, ready,
+    stages_stop, streams, told_at, told_whole, untied_within,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground};
@@ -219,6 +219,7 @@ proof fn lemma_count_reached(
 proof fn lemma_stats_reached(s: Searched, cols: Layout, of: Stage, rows: Seq<Record>)
     requires
         is_stats(of),
+        !cols.known.contains_key("x"@),
     ensures
         forall|i: int| 0 <= i < rows.len() ==> in_reach(s, cols, of, #[trigger] rows[i]),
         table_in_reach(s, cols, of, rows),
@@ -228,6 +229,7 @@ proof fn lemma_stats_reached(s: Searched, cols: Layout, of: Stage, rows: Seq<Rec
     hide(all_ready);
     hide(super::staged::told_stage);
     hide(super::meaning::stages::statistics::asked);
+    hide(super::counted_hours::times_stand);
     if let Does::Counts(counts) = of.does {
         check_count(of_events(), of, counts.items@);
         assert("stats"@ != "eventstats"@) by {
@@ -237,6 +239,16 @@ proof fn lemma_stats_reached(s: Searched, cols: Layout, of: Stage, rows: Seq<Rec
         }
         let all = all_asked(counts.items@);
         lemma_count_reached(s, cols, texts_of(counts.by->0@), all, rows);
+        assert(super::counted_hours::times_stand(s, cols, texts_of(counts.by->0@), rows)) by {
+            reveal(super::counted_hours::times_stand);
+            assert("x"@ != "_time"@) by {
+                reveal_strlit("x");
+                reveal_strlit("_time");
+                assert("x"@.len() == 1 && "_time"@.len() == 5);
+            }
+            assert(texts_of(counts.by->0@) == seq!["x"@]);
+            assert(!(super::meaning::known_of(cols, "x"@).kind is Time));
+        }
         assert(stats_in_reach(s, cols, counts, rows));
     }
 }
@@ -247,6 +259,7 @@ proof fn lemma_chain_rows(s: Searched, of: Pipeline, n: nat, f: Flow)
     requires
         is_chain(of),
         0 < n < 4,
+        f.cols == cols_at(of, n),
     ensures
         forall|i: int|
             0 <= i < f.rows.len() ==> in_reach(
@@ -263,12 +276,14 @@ proof fn lemma_chain_rows(s: Searched, of: Pipeline, n: nat, f: Flow)
     hide(is_second);
     hide(is_eval);
     hide(is_stats);
+    hide(cols_at);
     let stage = of.stages@[n as int];
     if n == 1 {
         lemma_eval_reached(s, f.cols, stage, f.rows);
     } else if n == 2 {
         lemma_stage_reached(s, f.cols, stage, f.rows);
     } else {
+        lemma_its_cols(of);
         lemma_stats_reached(s, f.cols, stage, f.rows);
     }
 }
@@ -292,7 +307,10 @@ proof fn lemma_chain_later(g: Ground, whole: Whole, of: Pipeline)
     hide(is_stats);
     let s = asks_of(g, whole);
     assert forall|n: nat, f: Flow| #[trigger]
-        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) implies {
+        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) && f.cols == cols_at(
+            of,
+            n,
+        ) implies {
         &&& forall|i: int|
             0 <= i < f.rows.len() ==> in_reach(
                 s,
@@ -330,6 +348,29 @@ proof fn lemma_chain_no_list(g: Ground, whole: Whole, of: Pipeline)
     lemma_no_list(g, whole, of);
 }
 
+/// It has no `streamstats`.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_no_stream(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        is_chain(of),
+    ensures
+        untied_within(g, whole, of),
+{
+    hide(is_first);
+    hide(is_second);
+    hide(is_count);
+    assert("stats"@ != "streamstats"@) by {
+        reveal_strlit("stats");
+        reveal_strlit("streamstats");
+    }
+    assert forall|n: nat| 0 < n < of.stages@.len() implies !streams(
+        #[trigger] of.stages@[n as int],
+    ) by {
+        assert(n == 1 || n == 2 || n == 3);
+    }
+    lemma_no_stream(g, whole, of);
+}
+
 /// The run is within what every stage is proved for.
 #[verifier::spinoff_prover]
 proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
@@ -351,6 +392,7 @@ proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
     }
     lemma_chain_later(g, whole, of);
     lemma_chain_no_list(g, whole, of);
+    lemma_chain_no_stream(g, whole, of);
 }
 
 /// Some run meets what the theorem takes for granted of this search, for any module.

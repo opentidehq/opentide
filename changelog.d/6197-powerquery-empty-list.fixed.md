@@ -1,0 +1,1 @@
+- **PowerQuery's aggregates no longer take an empty list for a null** ([#6197](https://github.com/opentidehq/opentide/issues/6197)). `min_by` and `max_by` left out a row with an empty list, and `estimate_distinct` counted one twice. A column that a `group` names without an aggregate (`let x = 1 | group x by y`) is kept, and a name that begins with `$` is refused.

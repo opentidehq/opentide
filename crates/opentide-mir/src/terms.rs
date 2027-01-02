@@ -41,7 +41,7 @@ use crate::budget::deeper;
 use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{fits_arity, is_ready, left_of};
-use crate::columns::{column_of_row, columns, field_value, leaves};
+use crate::columns::{column_of_row, columns, each_value, field_value, held_value, leaves};
 use crate::family::both;
 #[cfg(verus_keep_ghost)]
 use crate::family::{
@@ -207,10 +207,11 @@ fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         if let Term::Open(open) = x {
             lemma_open_one(*w.env, open_term_of(*open));
         }
-        broadcast use {lemma_field, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
+        broadcast use {lemma_field, lemma_held, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
     }
     match x {
         Term::Field(name, of) => field(w, at, name.as_str(), of.as_ref()),
+        Term::Held(name, of) => held(w, at, name.as_str(), of.as_ref()),
         Term::Const(v) => Ok(again(v)),
         Term::Call(..) => call_of(w, x, at),
         Term::Choose(cases, otherwise) => match first_case(w, cases, at)? {
@@ -232,6 +233,7 @@ fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         Term::Param(name) => Ok(named(at.params, name.as_str())),
         Term::Element(name) => Ok(named(at.elements, name.as_str())),
         Term::Row => Ok(Value::List(leaves(&Value::Map(columns(at.row, false))))),
+        Term::Columns => Ok(Value::List(each_value(&columns(at.row, true)))),
         Term::Opaque(ask) => answer(w, ask, at),
         Term::Open(open) => open_term(w, open, at),
     }
@@ -370,6 +372,38 @@ fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result
     };
     find_column(w.budget, row, name)?;
     Ok(field_value(row, name))
+}
+
+/// "The value of the same column as the row has it."
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Ok(r) ==> value_of(r) == opentide_semantics::value::column(
+            Means::Map(
+                match of {
+                    None => record_of(*at.row),
+                    Some(side) => if sides_of(*at.of).contains_key(side@) {
+                        sides_of(*at.of)[side@]
+                    } else {
+                        Seq::empty()
+                    },
+                },
+            ),
+            name@,
+        ),
+)]
+fn held(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result<Value, Ended> {
+    let nothing: Vec<(String, Value)> = Vec::new();
+    proof! { assert(record_of(nothing) =~= Seq::empty()); }
+    let row = match of {
+        None => at.row,
+        Some(side) => match at.of.get(characters(side.as_str()).as_slice()) {
+            Some(row) => row,
+            None => &nothing,
+        },
+    };
+    find_column(w.budget, row, name)?;
+    Ok(held_value(row, name))
 }
 
 /// The value of an open one.

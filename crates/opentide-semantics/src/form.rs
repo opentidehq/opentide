@@ -1214,6 +1214,8 @@ pub open spec fn term_form(r: Readers, j: Json) -> Option<Term> {
     } else if has_key(j, "row"@) {
         if only(j, seq!["row"@]) && get(j, "row"@) == Some(Json::Str("values"@)) {
             Some(Term::Row)
+        } else if only(j, seq!["row"@]) && get(j, "row"@) == Some(Json::Str("columns"@)) {
+            Some(Term::Columns)
         } else {
             None
         }
@@ -1226,6 +1228,15 @@ pub open spec fn term_form(r: Readers, j: Json) -> Option<Term> {
             opaque(r, j),
         ) {
             (true, Some(call)) => Some(Term::Opaque(call)),
+            _ => None,
+        }
+    } else if has_key(j, "held"@) {
+        match (
+            only(j, seq!["held"@, "of"@]),
+            need(j, "held"@, |v: Json| a_name(v)),
+            maybe(j, "of"@, |v: Json| a_name(v)),
+        ) {
+            (true, Some(name), Some(of)) => Some(Term::Held(name, of)),
             _ => None,
         }
     } else {

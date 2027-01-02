@@ -1,29 +1,19 @@
-//! `join()`, `selfJoinFilter()`, `match()` and `defineTable()`.
+//! `selfJoin()`, `match()` and `defineTable()`.
 //!
 //! Verus: pending #5245
-
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, Duration, Frame, From, Keys, Limit, Op, Order, Plan,
-    Predicate, Reach, Term,
+    Agg, Aggregate, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
 };
-use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
-
-use crate::esql::value::stored;
+use crate::words::{Case, Dir, JoinKind, MissingKey, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
-use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
+use super::{Columns, Event, Flow, Lowerer, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
-
-/// The rows of a subquery `join()` reads unless told.
-const SUBQUERY_ROWS: u32 = 100_000;
-
-/// The most that it may be told to read: "Minimum 1", "Maximum 200000".
-const MOST_SUBQUERY_ROWS: u32 = 200_000;
 
 /// The keys `selfJoin()` keeps unless told.
 const KEYS: u32 = 20_000;
@@ -88,198 +78,10 @@ impl Lowerer<'_> {
         Some(names)
     }
 
-    /// The events a subquery reads: those of the time of the main query, or
-    /// from `start` to `end`, each so long before the end of the main query.
-    /// `None` for a time that is not a length.
-    fn subquery_source(&self, call: &Call) -> Option<Plan> {
-        let source = Plan::source(&[SOURCE.to_owned()]);
-        if call.get("start").is_none() && call.get("end").is_none() {
-            return Some(source);
-        }
-        let edge = |name: &str| {
-            let Some(arg) = call.get(name) else {
-                return Some(self.at(Term::edge(name == "start"), call.at));
-            };
-            let seconds = super::text::seconds(&arg.literal()?)?;
-            let end = self.at(Term::edge(false), arg.at);
-            let before = Term::constant(Constant::Duration(Duration::seconds(seconds)));
-            let before = self.at(before, arg.at);
-            Some(self.at(Term::call("subtract", vec![end, before]), arg.at))
-        };
-        Some(source.window_of(Reach::Between(edge("start")?, edge("end")?)))
-    }
-
-    /// A pipeline of its own over the events of a source.
-    fn inner(&mut self, pipeline: &Pipeline, source: Plan) -> Flow {
-        let source = self.at(source, pipeline.at);
-        let mut flow = Flow::new(source);
-        self.depth += 1;
-        self.pipeline(pipeline, &mut flow);
-        self.depth -= 1;
-        flow
-    }
-
-    /// `join()`, or `!join()`.
-    pub(super) fn join(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.joined(call, flow, at, None) {
-            self.box_call(call, flow, at);
-        }
-    }
-
-    /// Whether the join is one that is lowered.
-    pub(super) fn joined(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) -> bool {
-        if self.depth >= DEPTH / 4
-            || !call.only(&[
-                "query", "field", "key", "include", "mode", "max", "limit", "start", "end",
-            ])
-        {
-            return false;
-        }
-        let Some(source) = self.subquery_source(call) else {
-            return false;
-        };
-        let number = |parameter: &str, default: u32, most: u32| match call.get(parameter) {
-            None => Some(Limit::by(From::Default, default)),
-            Some(a) => count_up_to(&a.literal()?, most).map(Limit::stated),
-        };
-        let (Some(pipeline), Some(fields), Some(keys), Some(include), Some(max), Some(rows)) = (
-            call.get("query").and_then(subquery),
-            self.listed(call, "field"),
-            self.listed(call, "key"),
-            self.included(call),
-            number("max", 1, u32::MAX),
-            number("limit", SUBQUERY_ROWS, MOST_SUBQUERY_ROWS),
-        ) else {
-            return false;
-        };
-        let keys = if keys.is_empty() {
-            fields.clone()
-        } else {
-            keys
-        };
-        // A negated join keeps the events that find nothing, so the columns of
-        // `include` have no row to come from: the page's own example writes it,
-        // and what it asks is disregarded.
-        let include = if negated.is_some() {
-            Vec::new()
-        } else {
-            include
-        };
-        if fields.is_empty() || fields.len() != keys.len() {
-            return false;
-        }
-        let left = match call.literal("mode").as_deref() {
-            None if call.get("mode").is_none() => false,
-            Some("inner") => false,
-            Some("left") if negated.is_none() => true,
-            _ => return false,
-        };
-
-        let mut sub = self.inner(pipeline, source);
-        self.node(&mut sub, at, |plan| {
-            plan.keep(rows, Keys::None, Order::default())
-        });
-        let mut set = Vec::new();
-        let mut on = Vec::new();
-        let mut per = Vec::new();
-        for (i, (field, key)) in fields.iter().zip(&keys).enumerate() {
-            let column = format!("$k{i}");
-            set.push((column.clone(), self.text_key(key, &sub.cols, at)));
-            let main = self.text_key(field, &flow.cols, at);
-            on.push((main, self.at(Term::field(&column, None), at)));
-            per.push(self.at(Term::field(&column, None), at));
-        }
-        let mut columns = Vec::new();
-        for name in &include {
-            let (read, numeric) = self.read(name, &sub.cols, at);
-            let empty = self.at(Term::text(""), at);
-            let value = self.at(Term::call("coalesce", vec![read, empty]), at);
-            set.push((stored(name), value));
-            columns.push((name.clone(), numeric));
-        }
-        // A negated join is a `not` of the query: it is kept as one, over
-        // whether the left join found a row.
-        if negated.is_some() {
-            let hit = self.at(Term::constant(Constant::Bool(true)), at);
-            set.push(("$hit".to_owned(), hit));
-        }
-        self.closes(&sub.cols);
-        self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
-        let max = if negated.is_some() {
-            Limit::stated(1)
-        } else {
-            max
-        };
-        self.node(&mut sub, at, |plan| {
-            plan.keep(max, Keys::by(per, MissingKey::Drop), Order::default())
-        });
-        let left = left || negated.is_some();
-        self.join_to(flow, at, sub.plan, left, on, !columns.is_empty());
-        if let Some(written) = negated {
-            self.none_found(flow, at, call.at, written);
-        }
-        if left {
-            self.may_keep(&include, &flow.cols);
-        }
-        for (name, numeric) in columns {
-            flow.cols.set(&name, numeric);
-        }
-        true
-    }
-
-    /// The join of the rows with a subquery's, on its keys.
-    fn join_to(
-        &mut self,
-        flow: &mut Flow,
-        at: ByteSpan,
-        right: Plan,
-        left: bool,
-        on: Vec<(Term, Term)>,
-        adds: bool,
-    ) {
-        let kind = if left {
-            JoinKind::Left
-        } else {
-            JoinKind::Inner
-        };
-        // A left join gives every row of the main query.
-        let missing = if left {
-            MissingKey::Alone
-        } else {
-            MissingKey::Drop
-        };
-        self.node(flow, at, |plan| {
-            let node = Plan::join(kind, plan, right, Keys::by(on, missing));
-            if adds { node.clash(Clash::Right) } else { node }
-        });
-    }
-
-    /// `not` over whether a row was found: what `!join()` and `!match()` keep.
+    /// `not` over whether a row was found: what `!match()` keeps.
     fn none_found(&mut self, flow: &mut Flow, at: ByteSpan, call: ByteSpan, written: ByteSpan) {
         let not = self.no_hit(call, written);
         self.node(flow, at, |plan| plan.filter(not));
-    }
-
-    /// `selfJoinFilter()`: the events whose key has, for each clause, an event
-    /// that meets it. A negated one keeps the others.
-    pub(super) fn self_join_filter(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) {
-        if !call.only(&["field", "where", "prefilter"])
-            || !self.keys_filtered(call, flow, at, negated)
-        {
-            self.box_call(call, flow, at);
-        }
     }
 
     /// `selfJoin()`: the events that `selfJoinFilter()` passes, grouped by the
@@ -326,7 +128,7 @@ impl Lowerer<'_> {
         aggregate.args.push(("fields".to_owned(), fields.clone()));
         let mut folds = Folds::default();
         if self.fold_call(&aggregate, &flow.cols, &mut folds).is_none()
-            || !self.keys_filtered(call, flow, at, None)
+            || !self.keys_filtered(call, flow, at)
         {
             return false;
         }
@@ -342,15 +144,9 @@ impl Lowerer<'_> {
         true
     }
 
-    /// Keeps the events whose key meets every `where`, or the others. Whether
-    /// the clauses are ones that are lowered.
-    fn keys_filtered(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) -> bool {
+    /// Keeps the events whose key meets every `where`. Whether the clauses are ones that are
+    /// lowered.
+    fn keys_filtered(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let wheres = call.all("where");
         let pipelines: Option<Vec<&Pipeline>> = wheres.iter().map(subquery).collect();
         let (Some(fields), Some(prefilter), Some(pipelines)) = (
@@ -374,8 +170,7 @@ impl Lowerer<'_> {
         flow.plan = self.s.plan(&name, input, true);
         flow.plan = self.at(std::mem::replace(&mut flow.plan, Plan::named("")), at);
         let mut any = Vec::new();
-        let mut hits = Vec::new();
-        for (c, clause) in clauses.into_iter().enumerate() {
+        for clause in clauses {
             let mut side = Flow::new(self.at(Plan::named(&name), at));
             let mut all = Vec::new();
             for (test, step) in clause {
@@ -394,45 +189,17 @@ impl Lowerer<'_> {
                 set.push((format!("$k{i}"), read.again()));
                 on.push((read, self.at(Term::field(&format!("$k{i}"), None), at)));
             }
-            if negated.is_none() {
-                self.node(&mut side, at, |plan| plan.project(set, Vec::new()));
-                self.node(flow, at, |plan| {
-                    let keys = Keys::by(on, MissingKey::Drop);
-                    Plan::join(JoinKind::Semi, plan, side.plan, keys)
-                });
-                continue;
-            }
-            // Which clauses the key of an event meets, for the `not` over it.
-            let hit = format!("$hit{c}");
-            let yes = self.at(Term::constant(Constant::Bool(true)), at);
-            let pairs = Keys::by(set, MissingKey::Drop);
-            self.node(&mut side, at, |plan| {
-                plan.group(pairs, Vec::new(), OnEmpty::None)
+            self.node(&mut side, at, |plan| plan.project(set, Vec::new()));
+            self.node(flow, at, |plan| {
+                let keys = Keys::by(on, MissingKey::Drop);
+                Plan::join(JoinKind::Semi, plan, side.plan, keys)
             });
-            let keys = (0..fields.len()).map(|i| format!("$k{i}")).collect();
-            self.node(&mut side, at, |plan| {
-                plan.project(vec![(hit.clone(), yes)], keys)
-            });
-            self.join_to(flow, at, side.plan, true, on, false);
-            let hit = self.at(Term::field(&hit, None), call.at);
-            hits.push(self.at(Predicate::present(hit), call.at));
         }
         let test = match any.len() {
             1 => any.remove(0),
             _ => self.at(Predicate::some_of(any), at),
         };
-        if let Some(written) = negated {
-            if prefilter {
-                hits.push(test);
-            }
-            let all = match hits.len() {
-                1 => hits.remove(0),
-                _ => self.at(Predicate::all(hits), call.at),
-            };
-            let settled = self.at(Predicate::settle(all), call.at);
-            let not = self.at(Predicate::not(settled), written);
-            self.node(flow, at, |plan| plan.filter(not));
-        } else if prefilter {
+        if prefilter {
             self.node(flow, at, |plan| plan.filter(test));
         }
         let unknown = self.profile.unknown("false_positives");
@@ -442,43 +209,6 @@ impl Lowerer<'_> {
             "selfJoin() and selfJoinFilter() may take a key without a matching event for one that has it",
         );
         true
-    }
-
-    /// `defineTable()` with a window of its own: a table a later `match()` reads.
-    pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let name = call.literal("name");
-        let include = self
-            .included(call)
-            .filter(|i| !i.is_empty() && !has_dollar(i.iter()));
-        let pipeline = call.get("query").and_then(subquery);
-        let whole = include.iter().flatten().any(|column| column == "*");
-        let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
-            name,
-            include,
-            pipeline,
-            self.subquery_source(call),
-            call.only(&["query", "name", "include", "start", "end"])
-                && !whole
-                && self.depth < DEPTH / 4,
-        ) else {
-            self.shadow_table(call, at);
-            return self.box_call(call, flow, at);
-        };
-        let mut sub = self.inner(pipeline, source);
-        let set: Vec<(String, Term)> = include
-            .iter()
-            .map(|column| (column.clone(), self.read(column, &sub.cols, at).0))
-            .collect();
-        self.closes(&sub.cols);
-        self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
-        let table = Table {
-            plan: Some(sub.plan),
-            columns: Some(include),
-            at: self.s.place(at),
-        };
-        if let Some(old) = self.tables.insert(name, table) {
-            self.unread(&old);
-        }
     }
 }
 

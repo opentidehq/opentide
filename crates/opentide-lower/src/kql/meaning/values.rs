@@ -1,6 +1,8 @@
 //! Values of KQL: sets of outcomes, the profile's rows, conversions,
 //! comparisons, arithmetic and access into a `dynamic`.
 #[cfg(verus_keep_ghost)]
+use super::super::staged::in_window;
+
 use super::super::tree::Sign;
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
@@ -278,6 +280,7 @@ pub(in crate::kql) open spec fn asks(q: Asked, w: World, at: Scope) -> bool {
     &&& w.env == q.env
     &&& w.module.tokenizers == q.own
     &&& w.run.now == q.now
+    &&& in_window(w.run) == q.events
     &&& at == (Scope {
         row: q.row,
         of: Map::empty(),
@@ -362,20 +365,12 @@ pub(in crate::kql) open spec fn expressed(q: Asked, row: Rowed, args: Seq<Comes>
             )
 }
 
-/// An argument of a box: what it comes to, or that read as a truth value.
-pub(in crate::kql) open spec fn passed_on(may: Comes, as_: Comes) -> bool {
-    as_ == may || as_ == told_value(told_truth(may))
-}
-
 /// What a box of this name gives, which is asked of the arguments: whatever the
 /// environment answers for it. A module has one where nobody here says what the
 /// call gives, or where it has no room for what the row says. It is visible in
 /// the module and is never taken for an answer of KQL's.
 pub(in crate::kql) open spec fn by_box(q: Asked, name: Text, args: Seq<Comes>) -> Comes {
-    |f: Fate<Value>|
-        exists|terms: Seq<Comes>| #[trigger]
-            unknown_box(q.env, name, terms)(f) && terms.len() == args.len() && forall|i: int|
-                0 <= i < args.len() ==> passed_on(args[i], #[trigger] terms[i])
+    unknown_box(q.env, name, args)
 }
 
 /// The box of a function that gives a string: as it is, or "" where it is

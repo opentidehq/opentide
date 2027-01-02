@@ -1054,7 +1054,8 @@ impl Lowerer<'_> {
             .map(|name| (stored(name), self.key(name, &flow.cols, at)))
             .collect();
         if folded.is_none() && rest.is_none() {
-            self.top_counted(flow, at, pairs, &column, limit);
+            let [count, estimate, groups] = ["count", "estimate", "groups"].map(|n| self.name(n));
+            self.top_counted(flow, at, pairs, &column, limit, &count, &estimate, &groups);
         } else {
             let aggs = vec![self.at(aggregate.estimate(None), at)];
             self.node(flow, at, |plan| {

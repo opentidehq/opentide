@@ -19,8 +19,8 @@ use super::chosen_values::{
 };
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, goes_on, holds, is_part, means_term, ready, values_of, walks_term, walks_terms,
-    walks_test,
+    asked, covered, goes_on, holds, is_part, lemma_ready_at, means_term, ready, values_of,
+    walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{all_values, any_type};
@@ -136,6 +136,10 @@ fn parted(all: Vec<(Term, Type)>) -> (Vec<Term>, Vec<Type>) {
     (terms, types)
 }
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 /// Whether what is asked is asked of so many values.
@@ -182,9 +186,9 @@ pub(in crate::kql) open spec fn walks_cases(
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < r.len() ==> #[trigger] is_pair(q, of, i)) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> forall|i: int|
+            &&& ready(q, w, before, after) ==> forall|i: int|
                 0 <= i < r.len() ==> means_case(
                     #[trigger] r[i],
                     types[i],
@@ -225,8 +229,11 @@ proof fn lemma_one_more_case(
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && (forall|i: int|
-            0 <= i < all.len() ==> #[trigger] is_pair(q, of, i)) implies goes_on(k, k3) && row3
-        == row0 && (ready(q, k, k3) ==> forall|i: int|
+            0 <= i < all.len() ==> #[trigger] is_pair(q, of, i)) implies goes_with(
+        unbound(q),
+        k,
+        k3,
+    ) && row3 == row0 && (ready(q, w, k, k3) ==> forall|i: int|
         0 <= i < all.len() ==> means_case(
             #[trigger] all[i],
             kinds[i],
@@ -237,13 +244,14 @@ proof fn lemma_one_more_case(
             of[2 * i + 1],
         )) by {
         assert(is_pair(q, of, n));
-        assert(goes_on(k, k1) && row1 == row0);
+        assert(goes_with(unbound(q), k, k1) && row1 == row0);
         assert(asked(k1, row1, q));
-        assert(goes_on(k1, k2) && row2 == row1);
+        assert(goes_with(unbound(q), k1, k2) && row2 == row1);
         assert(asked(k2, row2, q));
-        assert(goes_on(k2, k3) && row3 == row2);
-        if ready(q, k, k3) {
-            assert(ready(q, k, k1) && ready(q, k1, k2) && ready(q, k2, k3));
+        assert(goes_with(unbound(q), k2, k3) && row3 == row2);
+        if ready(q, w, k, k3) {
+            lemma_ready_at(q, w, k, k1, k3);
+            lemma_ready_at(q, w, k1, k2, k3);
             assert forall|i: int| 0 <= i < all.len() implies means_case(
                 #[trigger] all[i],
                 kinds[i],
@@ -332,19 +340,13 @@ proof fn lemma_case_made(
             q,
             choice,
             of,
-        ) implies goes_on(k, k2) && row2 == row0 && (ready(q, k, k2) ==> made_choice(
-        Expressed::Value(r.0, r.1),
-        q,
-        w,
-        at,
-        choice,
-        of,
-    )) by {
+        ) implies goes_with(unbound(q), k, k2) && row2 == row0 && (ready(q, w, k, k2)
+        ==> made_choice(Expressed::Value(r.0, r.1), q, w, at, choice, of)) by {
         lemma_pairs(q, of);
         assert(asked(k1, row1, q));
         assert(covered(q, of.last()));
-        if ready(q, k, k2) {
-            assert(ready(q, k, k1) && ready(q, k1, k2));
+        if ready(q, w, k, k2) {
+            lemma_ready_at(q, w, k, k1, k2);
             lemma_case_worth(q, w, at, of, made, types, last, r);
         }
     }
@@ -461,15 +463,9 @@ proof fn lemma_coalesce_made(
             q,
             Choice::Coalesce,
             of,
-        ) implies goes_on(k, after) && row1 == row0 && (ready(q, k, after) ==> made_choice(
-        Expressed::Value(r.0, r.1),
-        q,
-        w,
-        at,
-        Choice::Coalesce,
-        of,
-    )) by {
-        if ready(q, k, after) {
+        ) implies goes_with(unbound(q), k, after) && row1 == row0 && (ready(q, w, k, after)
+        ==> made_choice(Expressed::Value(r.0, r.1), q, w, at, Choice::Coalesce, of)) by {
+        if ready(q, w, k, after) {
             assert forall|i: int| 0 <= i < of.len() implies means_term(
                 (#[trigger] terms[i], types[i]),
                 q,
@@ -585,9 +581,9 @@ pub(in crate::kql) open spec fn walks_choice(
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) && fits_choice(q, choice, of) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) ==> made_choice(r, q, w, at, choice, of)
+            &&& ready(q, w, before, after) ==> made_choice(r, q, w, at, choice, of)
         }
 }
 
@@ -668,7 +664,7 @@ impl Kql<'_> {
             };
             proof_decl! { let ghost (k2, row2) = (*self, *row); }
             let (then, ty) = match &args[i + 1] {
-                Argument::Of(of) => self.term(of, row),
+                Argument::Of(of) => self.stored(of, row, true),
                 _ => return (Term::constant(Constant::Missing), Type::Unknown),
             };
             cases.push((when, then));
@@ -681,7 +677,7 @@ impl Kql<'_> {
         proof_decl! { let ghost (k1, row1, made, kinds) = (*self, *row, cases@, types@); }
         proof! { assert(args@[i as int] is Of); }
         let (last, ty) = match &args[i] {
-            Argument::Of(of) => self.term(of, row),
+            Argument::Of(of) => self.stored(of, row, true),
             _ => return (Term::constant(Constant::Missing), Type::Unknown),
         };
         types.push(ty);
@@ -705,7 +701,7 @@ impl Kql<'_> {
     )]
     fn first_present(&mut self, args: &[Argument], row: &mut Row<'_>) -> (Term, Type) {
         proof_decl! { let ghost (k, row0) = (*self, *row); }
-        let all = self.arguments(args, row);
+        let all = self.arguments("coalesce", args, row);
         proof_decl! { let ghost made = all@; }
         let (terms, types) = parted(all);
         proof_decl! { let ghost was = terms@; }
@@ -730,10 +726,15 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             choice is Empty || choice is Null ==> walks_choice(*old(self), *old(row), *final(self), *final(row), choice, seq![*of], Expressed::Test(r)),
-        decreases *of, 4nat,
+        decreases *of, 5nat,
     )]
     fn asked_of(&mut self, choice: Choice, of: &Expr, row: &mut Row<'_>) -> Predicate {
-        let (term, ty) = self.term(of, row);
+        // A `dynamic` list of one empty text is no empty text, and so is a list of a null.
+        let (term, ty) = if matches!(choice, Choice::Null(_)) || row.find_dyn(of) {
+            self.stored(of, row, false)
+        } else {
+            self.term(of, row)
+        };
         let profile = self.s.followed();
         match choice {
             Choice::Empty(negated) => calls::is_empty(profile, term, ty, negated),

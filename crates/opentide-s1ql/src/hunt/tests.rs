@@ -1,5 +1,6 @@
 use opentide_parse::ast::AstNode;
 
+use super::seen_to::seen_to;
 use super::*;
 use crate::reading::{Against, Held, Literal, Part, Says, What};
 
@@ -37,6 +38,7 @@ fn say(of: &Part) -> String {
         }
         Says::Element(name) => format!("@{name}"),
         Says::Either(_, a, b) => format!("(either {} {})", say(a), say(b)),
+        Says::Choose(when, a, b) => format!("(if {} {} {})", say(when), say(a), say(b)),
         Says::Over(over, list, name, asked) => {
             format!("({over:?} {} {name} {})", say(list), say(asked))
         }
@@ -211,7 +213,7 @@ fn a_null_is_asked_for_where_sentinelone_accepts_it() {
     assert_eq!(lets("| let x = a == null"), "x=(not (Ne a null))");
     assert_eq!(events("a = null"), "(Eq a null)");
     let value = last("| filter (a == null ? 1 : 2) = 1");
-    assert!(value.contains("Not("), "{value}");
+    assert_eq!(value, "(Eq (if (not (Ne a null)) 1 2) 1)");
 }
 
 #[test]
@@ -246,43 +248,263 @@ fn a_let_may_read_what_it_has_just_assigned() {
         .collect();
     let query = format!("| let a0 = 1, {}", chain.join(", "));
     let made = lets(&query);
-    assert!(made.contains("a3=(Plus Other(Deep) Other(Deep))"), "{made}");
+    assert!(made.contains("a4=(Plus Other(Deep) Other(Deep))"), "{made}");
     assert!(made.len() < 20_000, "{}", made.len());
 }
 
+/// A `let` that reads what is of the whole table, which is assigned beside it, is said (#6135).
 #[test]
-fn what_is_of_the_whole_table_is_a_column_of_its_own() {
-    let stage = stage_of(
-        "| let a = percent_of_total(x), b = running_percent(x), c = overall_count()",
-        0,
-    );
-    let Does::Let(set, _) = &stage.does else {
-        panic!("{stage:?}");
-    };
-    assert_eq!(
-        sets(set),
-        "a=(Percent x ~$table0), b=(Percent ~$table1 ~$table2), c=~$table3:Number"
-    );
-    let windows: Vec<String> = stage
+fn a_let_may_read_what_it_assigns_of_the_whole_table() {
+    for query in [
+        "| let a = overall_avg(x), d = x - a",
+        "| let p = percent_of_total(x), d = p > 5",
+        "| let p = running_percent(x), d = p > 5",
+        "| let p = percent_of_total(x * y), d = p > 5",
+        "| let a = overall_avg(x), d = (x - a) / a * 100",
+    ] {
+        let made = lets(query);
+        assert!(!made.contains("Other"), "{made}");
+    }
+    // One more level around it is too many, and is said in a `let` of its own.
+    let deep = "| let a = overall_avg(x), d = abs((x - a) / 2)";
+    assert!(lets(deep).contains("Other(Deep)"), "{}", lets(deep));
+    let apart = "| let a = overall_avg(x) | let d = abs((x - a) / 2)";
+    assert!(!lets(apart).contains("Other"), "{}", lets(apart));
+}
+
+/// The columns of the whole table that a command reads.
+fn windows(stage: &Stage) -> Vec<String> {
+    stage
         .windows
         .iter()
         .map(|w| {
             let of = w.of.as_ref().map_or(String::new(), say);
             format!("{} {:?} {of} {}", w.column, w.gives, w.so_far)
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn what_is_of_the_whole_table_is_a_column_of_its_own() {
+    let stage = stage_of(
+        "| group n = count() by x | let a = percent_of_total(n), b = running_percent(n), \
+         c = overall_count(), d = overall_sum(n)",
+        1,
+    );
+    let Does::Let(set, _) = &stage.does else {
+        panic!("{stage:?}");
+    };
+    // No page says what a part of a total of 0 is: null, or what `/` gives.
     assert_eq!(
-        windows,
+        sets(set),
+        "a=(if (Eq ~$table0:Number 0) (either (Abs null) (Over ~n:Number ~$table0:Number)) \
+         (Percent ~n:Number ~$table0:Number)), \
+         b=(if (Eq ~$table2:Number 0) (either (Abs null) (Over ~$table1:Number ~$table2:Number)) \
+         (Percent ~$table1:Number ~$table2:Number)), \
+         c=~$table3:Number, d=~$table4:Number"
+    );
+    assert_eq!(
+        windows(&stage),
         [
-            "$table0 Sum x false",
-            "$table1 Sum x true",
-            "$table2 Sum x false",
+            "$table0 Sum ~n:Number false",
+            "$table1 Sum ~n:Number true",
+            "$table2 Sum ~n:Number false",
             "$table3 Count  false",
+            "$table4 Sum ~n:Number false",
         ]
     );
     // A `group` takes none.
     let grouped = stage_of("| group a = count() by b = overall_count()", 0);
     assert!(grouped.windows.is_empty(), "{grouped:?}");
+}
+
+/// No page says what an aggregate over the table makes of a text among its values, nor of no
+/// value at all (#6135).
+#[test]
+fn what_no_page_says_of_the_whole_table_is_open() {
+    let of_x = "(if (IsText x) 1 0)";
+    let reads = "(if (Eq (either 0 ~$table1:Number) 0)";
+    let nothing = "(if (not (Ne ~$table0";
+    for (query, value, columns) in [
+        (
+            "| let a = overall_sum(x)",
+            format!("{reads} ~$table0:Number (Number 'NaN'))"),
+            vec![
+                "$table0 Sum x false".to_owned(),
+                format!("$table1 Sum {of_x} false"),
+            ],
+        ),
+        (
+            "| let a = running_sum(x)",
+            format!("{reads} ~$table0:Number (Number 'NaN'))"),
+            vec![
+                "$table0 Sum x true".to_owned(),
+                format!("$table1 Sum {of_x} true"),
+            ],
+        ),
+        (
+            "| let a = overall_avg(x)",
+            format!(
+                "{reads} {nothing}:Number null)) (either (Abs null) (Number 'NaN')) \
+                 ~$table0:Number) (Number 'NaN'))"
+            ),
+            vec![
+                "$table0 Mean x false".to_owned(),
+                format!("$table1 Sum {of_x} false"),
+            ],
+        ),
+        (
+            "| let a = overall_max(x)",
+            format!(
+                "{reads} {nothing} null)) (either (Abs null) (Number 'NaN')) ~$table0) \
+                 (Number 'NaN'))"
+            ),
+            vec![
+                "$table0 Max x false".to_owned(),
+                format!("$table1 Sum {of_x} false"),
+            ],
+        ),
+        (
+            "| let a = overall_min(tgt.file.size)",
+            format!("{nothing}:Number null)) (either (Abs null) (Number 'NaN')) ~$table0:Number)"),
+            vec!["$table0 Min tgt.file.size false".to_owned()],
+        ),
+    ] {
+        assert_eq!(lets(query), format!("a={value}"), "{query}");
+        assert_eq!(windows(&stage_of(query, 0)), columns, "{query}");
+    }
+}
+
+/// How often a command asks whether a text is among the values of its windows.
+fn texts_asked(stage: &Stage) -> usize {
+    let windows = windows(stage);
+    windows.iter().filter(|w| w.contains("IsText")).count()
+}
+
+/// `NaN` is a text among the values, and what surely holds none is not asked for one (#6135).
+#[test]
+fn a_text_is_asked_for_where_one_may_be() {
+    let asked = |query: &str| {
+        let stages = hunt(query).stages;
+        let stage = stages.last().unwrap();
+        assert!(!matches!(stage.does, Does::Unread(_)), "{query}");
+        // A `running_min` or a `running_max` is what the lowering is not proved for.
+        for window in &stage.windows {
+            let extreme = matches!(window.gives, Whole::Min | Whole::Max);
+            assert!(!(extreme && window.so_far), "{query}: {window:?}");
+        }
+        texts_asked(stage)
+    };
+    for one in [
+        "| let a = overall_sum(x)",
+        "| let a = running_sum(x)",
+        "| let a = percent_of_total(x)",
+        "| let a = running_percent(x)",
+        "| let a = overall_sum(src.process.name)",
+        "| let a = overall_sum(number(x))",
+        "| let a = overall_max(tgt.file.size / 2)",
+        "| let n = number(x) | let a = overall_sum(n)",
+        "| let n = -tgt.file.size | let a = overall_sum(n)",
+        "| let n = min(tgt.file.size, number(x)) | let a = overall_sum(n)",
+        "| let n = a ? 1 : number(x) | let a = overall_sum(n)",
+        "| group n = sum(x) by k | let a = overall_sum(n)",
+        "| group n = avg(tgt.file.size) by k | let a = overall_sum(n)",
+        "| group n = max(tgt.file.size) by k | let a = overall_sum(n)",
+        "| top 5 n = min(tgt.file.size) by k | let a = overall_sum(n)",
+        "| let n = overall_sum(x) | let a = overall_sum(n)",
+        "| union (| let n = 1), (| let n = number(x)) | let a = overall_sum(n)",
+    ] {
+        assert_eq!(asked(one), 1, "{one}");
+    }
+    for none in [
+        "| let a = overall_count()",
+        "| let a = overall_sum(tgt.file.size)",
+        "| let a = overall_max(timestamp)",
+        "| let a = overall_sum(x == y ? 1 : -1)",
+        "| let a = overall_sum(min(tgt.file.size, 5))",
+        "| let a = overall_max(running_sum(tgt.file.size))",
+        "| let n = tgt.file.size | let a = overall_sum(n)",
+        "| group n = count() by k | let a = percent_of_total(n)",
+        "| group n = estimate_distinct(x) by k | let a = percent_of_total(n)",
+        "| group n = sum(tgt.file.size) by k | let a = running_percent(n)",
+        "| let n = overall_sum(tgt.file.size) | let a = overall_sum(n)",
+        "| group n = any(tgt.file.size) by k | let a = overall_sum(n)",
+        "| top 5 count() by k | let a = overall_sum(rank)",
+        "| union (| let n = 1), (| let n = 2) | let a = overall_sum(n)",
+    ] {
+        assert_eq!(asked(none), 0, "{none}");
+    }
+}
+
+/// The reference calls comparing a number and a text undefined: which of them a `sort` has
+/// first is open, and a null stays where the key itself puts it (#6135).
+#[test]
+fn a_sort_of_numbers_and_texts_is_open() {
+    let keys = |query: &str| {
+        let hunt = hunt(query);
+        let Does::Sort(keys) = &hunt.stages.last().unwrap().does else {
+            panic!("{query}");
+        };
+        keys.iter()
+            .map(|(key, descends)| format!("{}{}", if *descends { "-" } else { "" }, say(key)))
+            .collect::<Vec<_>>()
+    };
+    let first = "(either 0 (if (IsText a) 0 (if (not (Ne a null)) (Abs null) 1)))";
+    assert_eq!(keys("| sort a"), [first, "a"]);
+    assert_eq!(
+        keys("| sort -a, tgt.file.size"),
+        [
+            format!("-{first}"),
+            "-a".to_owned(),
+            "tgt.file.size".to_owned()
+        ]
+    );
+    for one in [
+        "| sort src.process.name",
+        "| group n = count() by a | sort -n",
+        "| sort lower(a)",
+        "| sort timestamp",
+    ] {
+        assert_eq!(keys(one).len(), 1, "{one}");
+    }
+    // The same is asked of the `NaN` that a calculation may give (#6157).
+    for (query, why) in [
+        ("| sort a", "order-of-texts"),
+        ("| sort -number(a)", "order-of-nan"),
+        ("| sort tgt.file.size / a", "order-of-nan"),
+        (
+            "| group n = count() by a | let p = percent_of_total(n) | sort -p",
+            "order-of-nan",
+        ),
+        ("| let r = running_sum(x) | sort -r", "order-of-nan"),
+    ] {
+        let hunt = hunt(query);
+        let Does::Sort(keys) = &hunt.stages.last().unwrap().does else {
+            panic!("{query}");
+        };
+        let asked: Vec<_> = keys.iter().map(|(key, _)| &key.says).collect();
+        assert!(
+            matches!(asked[..], [Says::Either(name, ..), _] if *name == why),
+            "{query}"
+        );
+    }
+    let wide = (0..6).fold("a".to_owned(), |of, _| format!("(a ? {of} : {of})"));
+    let long = format!("| sort {wide}");
+    assert_eq!(keys(&long)[0], "Other(Deep)");
+}
+
+/// No page says how the elements of two arrays are paired (#6135).
+#[test]
+fn two_expands_in_one_let_are_not_said() {
+    let query = "| let a = split(x, ',').expand(), b = split(y, ',').expand()";
+    let Does::Unread(of) = stage_of(query, 0).does else {
+        panic!("{query}");
+    };
+    assert_eq!((of.name, of.closed), ("expand", false));
+    let query = "| let a = split(x, ',').expand() | let b = split(y, ',').expand()";
+    for n in [0, 1] {
+        assert!(matches!(stage_of(query, n).does, Does::Let(_, expand) if expand.len() == 1));
+    }
 }
 
 #[test]
@@ -581,7 +803,7 @@ fn each_command_is_read() {
     let does = |query: &str| stage_of(query, 0).does;
     assert!(matches!(does("| columns a, b = c"), Does::Columns(set) if set.len() == 2));
     assert!(matches!(
-        does("| sort a, -b"),
+        does("| sort lower(a), -lower(b)"),
         Does::Sort(keys) if keys.iter().map(|key| key.1).eq([false, true])
     ));
     assert_eq!(does("| limit 1_000"), Does::Limit(Some(1000)));
@@ -1014,4 +1236,274 @@ fn a_top_of_no_group_is_unread() {
             closed: false
         })
     );
+}
+
+#[test]
+fn a_name_that_begins_with_a_dollar_is_no_column() {
+    // An escape writes it, and a module has columns of its own with such names.
+    check(
+        last,
+        &[
+            (r"| filter \$sort0 = 1", "(Eq Refused 1)"),
+            (
+                r"| group c = count() | filter \$table0 > c",
+                "(Gt Refused ~c:Number)",
+            ),
+            (r"| filter \$time = 1", "(Eq Refused 1)"),
+        ],
+    );
+    let boxed = |query: &str, n: usize| match stage_of(query, n).does {
+        Does::Unread(of) => of.name,
+        does => panic!("{query}: {does:?}"),
+    };
+    assert_eq!(boxed(r"| let \$sort0 = 1", 0), "let");
+    assert_eq!(boxed(r"| columns \$table1 = a", 0), "columns");
+    assert_eq!(
+        boxed(r"| group \$agg1 = count(), b = count() + 1 by c", 0),
+        "group"
+    );
+    assert_eq!(boxed(r"| group a = count() by \$met0 = c", 0), "group");
+    assert_eq!(boxed(r"| lookup \$lookup0 = a from t by b", 0), "lookup");
+    // Its rows are then a table of which nothing is known.
+    assert_eq!(last(r"| let \$sort0 = 1 | filter a = 1"), "(Eq ~a 1)");
+}
+
+#[test]
+fn a_group_keeps_a_column_that_it_names_without_an_aggregate() {
+    let Does::Group(group) = stage_of("| let x = 1 | group x, c = count() by y", 1).does else {
+        panic!("no group")
+    };
+    assert_eq!(group.names, ["y", "x", "c"]);
+    // It is read of the new table, where what was known of the old one's `x` is not.
+    assert_eq!(sets(&group.after), "x=~x");
+    assert_eq!(group.aggs.len(), 1);
+}
+
+/// "timestamp" in an aggregate is the event's time, and beside one the key.
+#[test]
+fn a_group_reads_its_keys_beside_its_aggregates() {
+    let of = |query| match stage_of(query, 0).does {
+        Does::Group(group) => group,
+        _ => panic!("no group"),
+    };
+    let group = of("| group late = timestamp - min(timestamp) by timestamp");
+    assert!(
+        sets(&group.after).contains("~timestamp"),
+        "{}",
+        sets(&group.after)
+    );
+    assert!(
+        !sets(&group.after).contains("$time"),
+        "{}",
+        sets(&group.after)
+    );
+    assert!(format!("{:?}", group.aggs[0].gives).contains("$time"));
+    let group = of("| group s = max(status) by status = timestamp");
+    assert!(!format!("{:?}", group.aggs[0].gives).contains("Time"));
+}
+
+/// "If not set, each row in the first query joins with the first row in the remaining queries".
+#[test]
+fn a_join_without_keys_takes_the_first_row() {
+    for (on, every) in [("", false), (" on k", true)] {
+        let query = format!("| sql join a = (s = 'a' | columns k), b = (s = 'b' | columns k){on}");
+        let Start::Join(join) = hunt(&query).start else {
+            panic!("no join")
+        };
+        assert_eq!(join.every, every, "{query}");
+    }
+}
+
+#[test]
+fn a_width_of_timebucket_is_told_from_what_is_none() {
+    for unit in ["1h", "h", " 5 minutes ", "30sec", "2 d", "9223372036s"] {
+        assert!(super::context::is_width(unit), "{unit}");
+    }
+    let none = [
+        "",
+        "5",
+        "0s",
+        "1w",
+        "-1h",
+        "1.5h",
+        "h1",
+        // The number, the seconds and the nanoseconds each past an `i64`.
+        "99999999999999999999s",
+        "9223372036854775807d",
+        "9223372037s",
+    ];
+    for unit in none {
+        assert!(!super::context::is_width(unit), "{unit}");
+    }
+}
+
+#[test]
+fn a_name_of_a_function_that_gives_a_list_is_told() {
+    for name in [
+        "array",
+        "array_from_json",
+        "array_agg",
+        "split",
+        "array_split",
+        "sort",
+        "map",
+    ] {
+        assert!(super::calls::gives_list(name), "{name}");
+    }
+    for name in ["array_len", "array_get", "count", "from_json", "agg", "len"] {
+        assert!(!super::calls::gives_list(name), "{name}");
+    }
+}
+
+#[test]
+fn a_name_of_an_aggregate_of_a_group_is_told() {
+    for name in [
+        "count",
+        "sum",
+        "avg",
+        "pct",
+        "p999",
+        "array_agg",
+        "min_by",
+        "hacklist",
+    ] {
+        assert!(super::calls::is_aggregate(name), "{name}");
+    }
+    for name in ["len", "array_sum", "overall_sum", "p75"] {
+        assert!(!super::calls::is_aggregate(name), "{name}");
+    }
+}
+
+/// Whether `read` gave the hunt it read, and not the one it gives of a hunt it does not see to.
+fn is_seen_to(of: &Hunt) -> bool {
+    let refused = matches!(&of.start, Start::Unread(unread, _) if unread.name == "query");
+    !refused && seen_to(of)
+}
+
+#[test]
+fn every_hunt_that_is_read_is_seen_to() {
+    for query in [
+        "| filter src.process.name = 'x'",
+        "a = 1 | filter #md5 = 'x'",
+        "| let a = src.process.name | let b = a | filter b = 'x'",
+        "| let a = 1, b = a",
+        "| filter a == null",
+        "| filter len(array_map(func(x) -> lower(x), a)) > 1",
+        "| filter match_all(a, func(x) -> match_any(x, func(y) -> y = 1))",
+        "| let a = split(x, ','), b = a.expand()",
+        "| let a = percent_of_total(x), b = running_percent(x), c = overall_count()",
+        "| let x = overall_sum(overall_max(a) + timestamp)",
+        "| filter overall_min(a) < overall_avg(a)",
+        "| group a = count() by b = overall_count()",
+        "| group a = sum(tgt.file.size), b = min(timestamp) by c, d",
+        "| group c = count() + 1, d = max(x) - min(x) by a",
+        "| group x = count(tgt.file.size = '1'), y = array_agg_distinct(a, 5) by b",
+        "| group count() by timestamp",
+        "| group timestamp = max(timestamp) by a",
+        "| let x = 1 | group x, c = count() by y",
+        "| top 3 count() by a",
+        "| top 3 count() by rank",
+        "| top 5 sum(x) by y",
+        "| top 5 max(x) by y, z",
+        "| sort a, -b | limit 5",
+        "| parse '$a$ $c=digits$' from x",
+        "| lookup n=name, level from t by id =:anycase src.process.user, key",
+        "| columns a, b = c | savelookup 'x'",
+        "| dataset 'd' | filter a = 1 | columns b",
+        "| join (s = 'a' | columns k), (s = 'b' | columns k) on k",
+        "| join a = (| columns k = 1), b = (| columns j = 2) on a.k = b.j",
+        "| sql outer join (| columns k = 1), (| group n = count() by k) on k",
+        "| union (a = 1 | let x = 2), (| columns timestamp = 3) | filter timestamp > x",
+        "a in (| group c = count() by a | sort -c | columns a)",
+        "| filter a in (| union (| columns b = 1), (| top 1 count() by b | columns b))",
+        "a = 1 | filter b in (c = 1 | nolimit | columns b)",
+        r"| filter \$sort0 = 1 | let \$table0 = 1",
+        "| transpose a | filter timestamp == null",
+    ] {
+        assert!(is_seen_to(&hunt(query)), "{query}");
+    }
+}
+
+#[test]
+fn a_hunt_that_the_reader_does_not_make_is_not_seen_to() {
+    let changed = |query: &str, change: fn(&mut Does, &mut Vec<Window>)| {
+        let mut made = hunt(query);
+        assert!(is_seen_to(&made), "{query}");
+        let stage = &mut made.stages[0];
+        change(&mut stage.does, &mut stage.windows);
+        assert!(!seen_to(&made), "{query}");
+    };
+    // A window that stands after the one that reads it.
+    changed("| let x = overall_sum(overall_max(a))", |_, windows| {
+        windows.reverse();
+    });
+    changed("| sort a", |does, _| {
+        let Does::Sort(keys) = does else {
+            panic!("{does:?}")
+        };
+        keys[0].0.says = Says::Field("$sort0".to_owned());
+    });
+    changed("| group c = count() + 1 by a", |does, _| {
+        let Does::Group(group) = does else {
+            panic!("{does:?}")
+        };
+        group.after.clear();
+    });
+    changed("| group c = count() by a", |does, _| {
+        let Does::Group(group) = does else {
+            panic!("{does:?}")
+        };
+        group.aggs.push(group.aggs[0].clone());
+    });
+    for query in ["| top 3 count() by a", "| top 3 min(x) by a"] {
+        changed(query, |does, _| {
+            let Does::Top(top) = does else {
+                panic!("{does:?}")
+            };
+            top.estimated = !top.estimated;
+        });
+    }
+}
+
+#[test]
+fn a_join_that_links_two_columns_of_a_query_is_refused() {
+    let joined = |on: &str| {
+        let query = format!("| join a = (| columns t, u), b = (| columns t, u) on {on}");
+        match hunt(&query).start {
+            Start::Join(_) => true,
+            Start::Unread(of, _) => {
+                assert_eq!((of.name, of.closed), ("join", true), "{query}");
+                false
+            }
+            start => panic!("{query}: {start:?}"),
+        }
+    };
+    assert!(!joined("a.t = b.u, a.t = b.t"));
+    assert!(!joined("a.t = b.u, b.u = a.u"));
+    assert!(!joined("t, a.t = b.u"));
+    assert!(joined("a.t = b.u, a.u = b.t"));
+    assert!(joined("t, u"));
+    assert!(joined("t, a.t = b.t"));
+}
+
+#[test]
+fn a_join_whose_columns_get_one_name_is_refused() {
+    let refused = |query: &str| match hunt(query).start {
+        Start::Join(_) => false,
+        Start::Unread(of, _) => {
+            assert_eq!((of.name, of.closed), ("join", true), "{query}");
+            true
+        }
+        start => panic!("{query}: {start:?}"),
+    };
+    // `x` of `a` becomes `a.x`, which `a` has, or the other query.
+    assert!(refused(
+        "| join a = (| columns k, x = 1, a.x = 2), b = (| columns k, x = 3) on k"
+    ));
+    assert!(refused(
+        "| join a = (| columns k, x = 1), b = (| columns k, x = 3, a.x = 2) on k"
+    ));
+    assert!(!refused(
+        "| join a = (| columns k, a.x = 1), b = (| columns k, x = 3) on k"
+    ));
 }

@@ -45,6 +45,10 @@ use crate::told::applied::{
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 use crate::told::{lemma_each, lemma_each_one};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -327,12 +331,14 @@ proof fn lemma_printed_gives(
             seq![("input"@, below.formal()), ("set"@, each_pair(set)), ("keep"@, each(keep))],
         ),
         says_plan(j, p),
+        super::frame::plans_said(after.s.named(), w),
         sees(q, w),
         bare(at),
         t == printed(q, s),
     ensures
         gives_so(q, t, w, p, at),
 {
+    super::sourced::lemma_at_hand(k, q);
     lemma_projects(j, below.formal(), set, keep, p);
     lemma_map_each(w, p, at);
     if let means_as::Plan::Map { input, set: says, keep: stay, drop } = p {
@@ -348,7 +354,7 @@ proof fn lemma_printed_gives(
         )(fates[i]) by {
             let there = here.part(i as nat);
             let from = beside(q, there.row);
-            lemma_given_here(k.given@, q.given, q, there.row);
+            lemma_given_here(k.given@, q.given, q, there.row, k.s.named());
             assert(known(none.columns@) =~= from.columns);
             assert(asked(k, none, from));
             assert(super::meaning::values::asks(from, w, there));
@@ -360,6 +366,7 @@ proof fn lemma_printed_gives(
             }
             assert(covers_anywhere(q, printed_value(of[i])));
             assert(values_printed(of)[i] == printed_value(of[i]));
+            assert(super::frame::ready(from, w, k, after));
             assert(super::frame::means_term(made[i], from, w, there, printed_value(of[i])));
             assert(says[i].0 == set[i].0@);
             assert(says_term(set[i].1.formal(), says[i].1));
@@ -483,7 +490,8 @@ proof fn lemma_printed(
         };
         let from = beside(q, here.row);
         assert(known(none.columns@) =~= from.columns);
-        lemma_given_here(k.given@, q.given, q, here.row);
+        lemma_given_here(k.given@, q.given, q, here.row, k.s.named());
+        super::sourced::lemma_at_hand(k, q);
         assert(asked(k, none, from));
         assert(super::meaning::values::asks(from, w, here));
         assert forall|n: int| 0 <= n < values_printed(of).len() implies covered(
@@ -492,15 +500,19 @@ proof fn lemma_printed(
         ) by {
             assert(covers_anywhere(q, printed_value(of[n])));
         }
-        assert(goes_on(k, after));
+        assert(goes_with(unbound(q), k, after));
+        super::sourced::lemma_knows_on(k, after, q);
+        let u = super::frame::lemma_run_with(q, w, after.s.named());
+        assert(super::meaning::values::asks(from, u, here));
         if after.work < super::MOST_WORK && after.s.large().len() == k.s.large().len() {
+            assert(super::frame::ready(from, u, k, after));
             let values = Seq::new(of.len(), |i: int| arbitrary());
             assert forall|i: int| 0 <= i < of.len() implies made[i].1 == type_of(
                 outside(q),
                 #[trigger] printed_value(of[i]),
             ) by {
                 assert(values_printed(of)[i] == printed_value(of[i]));
-                assert(super::frame::means_term(made[i], from, w, here, printed_value(of[i])));
+                assert(super::frame::means_term(made[i], from, u, here, printed_value(of[i])));
                 assert(covers_anywhere(q, printed_value(of[i])));
             }
             lemma_prints(q, s, of, values, of.len());

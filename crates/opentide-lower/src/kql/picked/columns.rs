@@ -23,11 +23,6 @@ use super::super::tree::{Argument, Call, Expr, Gives, Item, Says, Stage};
 use super::super::types::Type;
 use super::*;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The columns that are none of those picked by.

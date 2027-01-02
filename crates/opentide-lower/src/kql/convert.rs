@@ -14,6 +14,8 @@ use opentide_mir::{Kind as Is, Value as Held, cast, read_number as read_held};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::member as member_of;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
@@ -73,6 +75,8 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
 #[cfg(verus_keep_ghost)]
+use crate::made::{lemma_json, listed};
+#[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
 use crate::profile::{Given, Profile};
 use crate::texts::number::double;
@@ -109,6 +113,47 @@ pub(super) fn joined_name(one: &str, other: &str) -> String {
 )]
 pub(super) fn numbered(of: &str, number: usize) -> String {
     joined_name(of, &decimal_of(number as u64))
+}
+
+/// The name of a column as it stands in the name that Kusto makes of it, with the `$` that the
+/// query writes: of `$$y`, which is the column `$y`, `max_$y`.
+#[verus_spec(r =>
+    ensures
+        r@ == super::meaning::shown(name@),
+)]
+pub(super) fn shown(name: &str) -> String {
+    if !begins(name, "$$") {
+        proof! {
+            reveal_strlit("$$");
+            if name@.len() > 1 && name@[0] == '$' && name@[1] == '$' {
+                assert(name@.take(2) =~= "$$"@);
+            }
+        }
+        return name.to_owned();
+    }
+    proof! {
+        reveal_strlit("$$");
+        assert(name@.take(2)[0] == '$' && name@.take(2)[1] == '$');
+    }
+    let mut out = String::new();
+    let mut is_first = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == name@,
+            is_first == (it.index@ == 0),
+            out@ == if it.index@ == 0 { Seq::<char>::empty() } else { name@.subrange(1, it.index@ as int) },
+    ))]
+    for c in name.chars() {
+        if !is_first {
+            out.push(c);
+        }
+        is_first = false;
+        proof! {
+            assert(out@ =~= name@.subrange(1, it.index@ + 1));
+        }
+    }
+    proof! { assert(out@ =~= name@.skip(1)); }
+    out
 }
 
 /// Whether a text begins with another.
@@ -411,6 +456,7 @@ fn one_given(term: Term) -> Vec<Given> {
         from == to ==> r == term,
         no_constant(term.formal()) ==> no_constant(r.formal()),
         from == to || (from == Type::Int && to == Type::Long) ==> r == term,
+        to == Type::Dyn ==> r == term,
         forall|q: Asked, w: World, at: Scope, may: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, term, at, may)
                 ==> worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(term))),
@@ -1546,6 +1592,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 )]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
+        || under(term.draft(), "held").is_some()
         || under(term.draft(), "const").is_some()
         || under(term.draft(), "row").is_some()
 }
@@ -1584,6 +1631,7 @@ pub(super) fn member(of: Term, name: Term) -> Term {
 // unproved(pending #5243)
 /// A column as the values of a list: converted where its type is another than
 /// the tested value's. A null stays none, also as a text.
+#[verus_verify(external_body)]
 pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) -> (Term, Type) {
     let field = Term::field(name, None);
     let Some(to) = to.filter(|to| converts(ty, *to)) else {
@@ -1595,6 +1643,8 @@ pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) 
 }
 
 /// The aggregate that makes a list of a column's values.
+// unproved(pending #5243): a member of another type
+#[verus_verify(external_body)]
 pub(super) fn set_of(name: &str, of: Term, ty: Type) -> Aggregate {
     let of = Aggregate::new(name, Agg::Set(of));
     if ty.is_loose() {
@@ -1637,17 +1687,132 @@ pub(super) fn elements_of(of: Term) -> Term {
     Term::choose(vec![(is_list, of), (empty, none)], Some(entries))
 }
 
-// unproved(no-promise): a choice between two ways to ask for an element, each of which is proved to
-// give what the meaning allows (of a column that holds no list they may differ)
+verus! {
+
+/// The functions whose call gives a list as it is.
+pub(super) open spec fn keeps_lists(name: Text) -> bool {
+    name == "get"@ || name == "split"@ || name == "parse_json"@ || name == "list"@ || name
+        == "slice"@ || name == "capture"@
+}
+
+/// Whether a draft is a call of this function.
+pub(super) open spec fn is_call_of(of: formal::Json, name: Text) -> bool {
+    get(of, "call"@) matches Some(formal::Json::Str(called)) && called == name
+}
+
+/// The drafts that [`is_exact`] says yes to.
+pub(super) open spec fn exact(of: formal::Json) -> bool
+    decreases of,
+    via exact_ends
+{
+    match get(of, "choose"@) {
+        Some(cases) => cases is List && (forall|i: int|
+            0 <= i < cases->List_0.len() ==> (#[trigger] cases->List_0[i]) is List
+                && cases->List_0[i]->List_0.len() > 0 && exact(cases->List_0[i]->List_0.last()))
+            && match get(of, "else"@) {
+            Some(other) => exact(other),
+            None => true,
+        },
+        None => match get(of, "call"@) {
+            None => get(of, "held"@) is Some || get(of, "const"@) is Some || get(
+                of,
+                "box"@,
+            ) is Some,
+            Some(formal::Json::Str(name)) => keeps_lists(name) || (name == "coalesce"@ && match get(
+                of,
+                "args"@,
+            ) {
+                Some(formal::Json::List(args)) => (args.len() > 0 && is_call_of(
+                    args[0],
+                    "parse_json"@,
+                )) || forall|i: int| 0 <= i < args.len() ==> exact(#[trigger] args[i]),
+                _ => true,
+            }),
+            Some(_) => false,
+        },
+    }
+}
+
+#[via_fn]
+proof fn exact_ends(of: formal::Json) {
+    lemma_part_below(of, "else"@);
+    lemma_part_below(of, "choose"@);
+    lemma_part_below(of, "args"@);
+    if let Some(formal::Json::List(cases)) = get(of, "choose"@) {
+        assert forall|i: int|
+            0 <= i < cases.len() && (#[trigger] cases[i]) is List && cases[i]->List_0.len()
+                > 0 implies is_smaller_than(cases[i]->List_0.last(), of) by {
+            let case = cases[i]->List_0;
+            assert(is_smaller_than(cases[i], cases));
+            assert(is_smaller_than(case[case.len() - 1], case));
+        }
+    }
+    if let Some(formal::Json::List(args)) = get(of, "args"@) {
+        assert forall|i: int| 0 <= i < args.len() implies is_smaller_than(
+            #[trigger] args[i],
+            of,
+        ) by {
+            assert(is_smaller_than(args[i], args));
+        }
+    }
+}
+
+/// What an object has under a name is a part of it.
+proof fn lemma_part_below(of: formal::Json, name: Text)
+    ensures
+        get(of, name) matches Some(part) ==> is_smaller_than(part, of),
+{
+    if let formal::Json::Object(members) = of {
+        lemma_member_below(members, name);
+        if let Some(part) = get(of, name) {
+            let i = choose|i: int| 0 <= i < members.len() && (#[trigger] members[i]).1 == part;
+            assert(is_smaller_than(members, of));
+            assert(is_smaller_than(members[i], members));
+            assert(is_smaller_than(members[i].1, members[i]));
+        }
+    }
+}
+
+/// What is found under a name is one of the members.
+proof fn lemma_member_below(of: Seq<(Text, formal::Json)>, name: Text)
+    ensures
+        member_of(of, name) matches Some(part) ==> exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).1 == part,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        if of.last().0 == name {
+            assert(of[of.len() - 1] == of.last());
+        } else {
+            lemma_member_below(of.drop_last(), name);
+            if let Some(part) = member_of(of, name) {
+                let i = choose|i: int|
+                    0 <= i < of.drop_last().len() && (#[trigger] of.drop_last()[i]).1 == part;
+                assert(of[i] == of.drop_last()[i]);
+            }
+        }
+    }
+}
+
+} // verus!
+
 /// Whether a list of one is told from its element: what makes a list or takes a
-/// part of a value gives it as it is, and a column does not.
-#[verus_verify(external_body)]
+/// part of a value gives it as it is, and so does a column read as it stands
+/// ([`Term::held`]); a column read as a field does not.
+#[verus_spec(r =>
+    ensures
+        r == exact(json(*of)),
+    decreases json(*of), 1int,
+)]
 pub(super) fn is_exact(of: &Json) -> bool {
     if let Some(cases) = under(of, "choose") {
+        proof! { lemma_part_below(json(*of), "choose"@); }
         return cases_are_exact(cases) && else_is_exact(of);
     }
     let Some(name) = under(of, "call") else {
-        return under(of, "const").is_some() || under(of, "box").is_some();
+        return under(of, "held").is_some()
+            || under(of, "const").is_some()
+            || under(of, "box").is_some();
     };
     let Is::Str(name) = &name.kind else {
         return false;
@@ -1661,14 +1826,37 @@ pub(super) fn is_exact(of: &Json) -> bool {
     let Some(args) = under(of, "args") else {
         return true;
     };
-    let Is::List(args) = &args.kind else {
+    let Is::List(all) = &args.kind else {
         return true;
     };
+    proof_decl! { let ghost parts = listed(all@)->List_0; }
+    proof! {
+        lemma_json(*args);
+        lemma_part_below(json(*of), "args"@);
+        assert(json(*args) == formal::Json::List(parts));
+        assert forall|i: int| 0 <= i < all@.len() implies #[trigger] parts[i] == json(all@[i]) by {}
+    }
     // A text read as JSON, and itself where it is none: that is no list.
-    (!args.is_empty() && calls(&args[0], "parse_json")) || all_exact(args)
+    let read = !all.is_empty() && calls(&all[0], "parse_json");
+    let each = all_exact(all);
+    proof! {
+        if each {
+            assert forall|i: int| 0 <= i < parts.len() implies exact(#[trigger] parts[i]) by {
+                assert(exact(json(all@[i])));
+            }
+        } else {
+            let i = choose|i: int| 0 <= i < all@.len() && !exact(json(#[trigger] all@[i]));
+            assert(!exact(parts[i]));
+        }
+    }
+    read || each
 }
 
 /// Whether a call of this function gives a list as it is.
+#[verus_spec(r =>
+    ensures
+        r == keeps_lists(name@),
+)]
 fn gives_as_it_is(name: &str) -> bool {
     name == "get"
         || name == "split"
@@ -1679,16 +1867,56 @@ fn gives_as_it_is(name: &str) -> bool {
 }
 
 /// Whether what each case of a `choose` gives is exact.
+#[verus_spec(r =>
+    ensures
+        r == (json(*cases) is List && forall|i: int|
+            0 <= i < json(*cases)->List_0.len() ==> (#[trigger] json(*cases)->List_0[i]) is List
+                && json(*cases)->List_0[i]->List_0.len() > 0 && exact(
+                json(*cases)->List_0[i]->List_0.last(),
+            )),
+    decreases json(*cases), 0int,
+)]
 fn cases_are_exact(cases: &Json) -> bool {
-    let Is::List(cases) = &cases.kind else {
+    proof! { lemma_json(*cases); }
+    let Is::List(all) = &cases.kind else {
         return false;
     };
+    proof_decl! { let ghost parts = json(*cases)->List_0; }
+    proof! {
+        assert(parts.len() == all@.len());
+    }
     let mut i = 0;
-    while i < cases.len() {
-        let Is::List(case) = &cases[i].kind else {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            parts == json(*cases)->List_0,
+            json(*cases) == listed(all@),
+            parts.len() == all@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] parts[k]) is List && parts[k]->List_0.len()
+                > 0 && exact(parts[k]->List_0.last()),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        proof! {
+            assert(parts[i as int] == json(all@[i as int]));
+            lemma_json(all@[i as int]);
+        }
+        let Is::List(case) = &all[i].kind else {
+            proof! { assert(!(parts[i as int] is List)); }
             return false;
         };
-        if case.is_empty() || !is_exact(&case[case.len() - 1]) {
+        if case.is_empty() {
+            proof! { assert(parts[i as int]->List_0.len() == 0); }
+            return false;
+        }
+        proof! {
+            assert(parts[i as int]->List_0.last() == json(case@[case@.len() - 1]));
+            assert(is_smaller_than(parts, json(*cases)));
+            assert(is_smaller_than(parts[i as int], parts));
+            assert(is_smaller_than(parts[i as int]->List_0, parts[i as int]));
+            assert(is_smaller_than(parts[i as int]->List_0.last(), parts[i as int]->List_0));
+        }
+        if !is_exact(&case[case.len() - 1]) {
             return false;
         }
         i += 1;
@@ -1697,17 +1925,42 @@ fn cases_are_exact(cases: &Json) -> bool {
 }
 
 /// Whether what a `choose` gives where no case holds is exact.
+#[verus_spec(r =>
+    ensures
+        r == (get(json(*of), "else"@) matches Some(other) ==> exact(other)),
+    decreases json(*of), 0int,
+)]
 fn else_is_exact(of: &Json) -> bool {
     match under(of, "else") {
-        Some(other) => is_exact(other),
+        Some(other) => {
+            proof! { lemma_part_below(json(*of), "else"@); }
+            is_exact(other)
+        }
         None => true,
     }
 }
 
 /// Whether each of these is exact.
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < all@.len() ==> exact(json(#[trigger] all@[i])),
+    decreases listed(all@), 0int,
+)]
 fn all_exact(all: &[Json]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> exact(json(#[trigger] all@[k])),
+        decreases all@.len() - i
+    ))]
     while i < all.len() {
+        proof! {
+            let parts = listed(all@)->List_0;
+            assert(parts[i as int] == json(all@[i as int]));
+            assert(is_smaller_than(parts, listed(all@)));
+            assert(is_smaller_than(parts[i as int], parts));
+        }
         if !is_exact(&all[i]) {
             return false;
         }
@@ -1717,8 +1970,10 @@ fn all_exact(all: &[Json]) -> bool {
 }
 
 /// Whether a draft is a call of this function.
-// unproved(no-promise): see `is_exact`
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == is_call_of(json(*of), name@),
+)]
 pub(super) fn calls(of: &Json, name: &str) -> bool {
     match under(of, "call") {
         Some(called) => match &called.kind {

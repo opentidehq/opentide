@@ -32,7 +32,7 @@ use super::super::told::lemma_long_covered;
 
 use super::super::super::Kql;
 use super::super::super::extended::{item_value, values_in};
-use super::super::super::frame::{given_everywhere, goes_on, had_room, known, walks_terms};
+use super::super::super::frame::{given_everywhere, goes_with, had_room, known, walks_terms};
 use super::super::super::grouped::may_say;
 use super::super::super::grouped::{all_suit, lemma_after_is};
 use super::super::super::grouped::{
@@ -45,12 +45,13 @@ use super::super::super::meaning::tables::grouped::{
 };
 use super::super::super::meaning::tables::on_row;
 use super::super::super::meaning::tables::rows::then;
+use super::super::super::meaning::tables::unbound;
 use super::super::super::meaning::{Asked, Tabled};
 use super::super::super::narrowed::lemma_one_each;
 use super::super::super::scalar::Row;
 use super::super::super::sorted::lemma_stop_orders;
 use super::super::super::staged::{
-    after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
+    after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
     reads_table, runs, sees, stands, typed_split,
 };
 use super::super::super::tree::{Gives, Stage};
@@ -260,12 +261,13 @@ proof fn lemma_beside_go_on(
         walks_terms(k, row0, mid, row1, values_in(e), made),
         walks_calls(mid, rowb, after, row2, saids_of(values_in(others)), calls),
         reads_table(k, row0, q, t),
+        all_apart(k.s.named()),
         same_table(row0, rowb),
         sees(q, w),
         forall|j: int| 0 <= j < others.len() ==> aggregate_name(#[trigger] others[j]) is Some,
         exists|row: Record| #[trigger] is_seen(q, t, e, others, row),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         had_room(k, after) ==> all_suit(calls, saids_of(values_in(others))),
         had_room(k, after) ==> forall|n: int|
             0 <= n < others.len() ==> #[trigger] made_type(
@@ -283,6 +285,7 @@ proof fn lemma_beside_go_on(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k, row0, mid, row1, e, made, q, t, row, w, here);
+    crate::kql::staged::lemma_reads_on(k, mid, row0, rowb, q, t);
     lemma_calls_asked(on_row(q, t, row), on_row(q, t, Seq::empty()), values_in(others));
     lemma_calls_mean(
         mid,
@@ -295,6 +298,20 @@ proof fn lemma_beside_go_on(
         t,
         row,
         w,
+        here,
+    );
+    let v = crate::kql::frame::lemma_run_with(q, w, after.s.named());
+    lemma_calls_mean(
+        mid,
+        rowb,
+        after,
+        row2,
+        saids_of(values_in(others)),
+        calls,
+        q,
+        t,
+        row,
+        v,
         here,
     );
     if had_room(k, after) {
@@ -310,7 +327,7 @@ proof fn lemma_beside_go_on(
             assert(means_call(
                 calls[n],
                 on_row(q, t, row),
-                w,
+                v,
                 here,
                 what_asks(values_in(others)[n]),
             ));
@@ -322,7 +339,7 @@ proof fn lemma_beside_go_on(
                 calls[n],
                 on_row(q, t, row),
                 shape,
-                w,
+                v,
                 here,
                 what_asks(item_value(others[n])),
             );
@@ -383,14 +400,16 @@ proof fn lemma_beside_plan(
         had_room(k, after),
         gives(from.plan.formal(), k.s.named(), q, t),
         known(to.columns@) == after_stage(q, t, s).columns,
+        crate::kql::frame::extends(k.s.named(), after.s.named()),
     ensures
-        gives(to.plan.formal(), k.s.named(), q, after_stage(q, t, s)),
+        gives(to.plan.formal(), after.s.named(), q, after_stage(q, t, s)),
 {
     hide(after_stage);
+    crate::kql::staged::lemma_more_named(from.plan.formal(), k.s.named(), after.s.named(), q, t);
     reveal(gives);
     let u = after_stage(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && bare(
+        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && bare(
             at,
         ) implies #[trigger] gives_so(q, u, w, p, at) by {
         lemma_beside_kept(k, from, after, s, walked, to, q, t, w, p, at);
@@ -433,7 +452,7 @@ proof fn lemma_beside_goes(
         at_work(k, from, q, t),
         sees(q, w),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         had_room(k, after) ==> all_suit(
             walked.calls,
             saids_of(values_in(others_of(aggregates_of(s)))),
@@ -449,6 +468,7 @@ proof fn lemma_beside_goes(
     let (e, others) = (ends(keys, the_pick(aggs)), others_of(aggs));
     lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, the_pick(aggs));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(same_table(walked.row0, walked.rowb));
     lemma_beside_go_on(
@@ -534,7 +554,7 @@ proof fn lemma_beside_at_work(
 )
     requires
         at_work(k, from, q, t),
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         u.columns == known(to.columns@),
         u.open == to.open,
         u.stored == Map::<Text, Text>::empty(),
@@ -545,6 +565,7 @@ proof fn lemma_beside_at_work(
     ensures
         at_work(after, to, q, u),
 {
+    crate::kql::staged::lemma_at_work_on(k, after, from, q, t);
 }
 
 /// What is said of the step, from what the walk and the table made say.
@@ -558,9 +579,14 @@ proof fn lemma_beside_carried(
     u: Tabled,
 )
     requires
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         had_room(k, after) ==> at_work(after, to, q, u),
-        had_room(k, after) && stands(k, from, q, t) ==> gives(to.plan.formal(), k.s.named(), q, u),
+        had_room(k, after) && stands(k, from, q, t) ==> gives(
+            to.plan.formal(),
+            after.s.named(),
+            q,
+            u,
+        ),
     ensures
         carries(k, from, after, to, q, t, u),
 {

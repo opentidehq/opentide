@@ -245,13 +245,13 @@ proof fn lemma_parted(s: Searched, cols: Layout, of: Of, a: Seq<Record>, b: Seq<
 }
 
 /// An order with two of its rows in each other's place.
-spec fn swapped(found: Seq<int>, p: int, q: int) -> Seq<int> {
+pub(in crate::spl) open spec fn swapped(found: Seq<int>, p: int, q: int) -> Seq<int> {
     found.update(p, found[q]).update(q, found[p])
 }
 
 /// Where the two tie it is an order that the keys allow as well.
 #[verifier::spinoff_prover]
-proof fn lemma_swapped(
+pub(in crate::spl) proof fn lemma_swapped(
     table: Tuples,
     found: Seq<int>,
     ways: Seq<(Way, Lack)>,

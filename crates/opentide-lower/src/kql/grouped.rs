@@ -39,7 +39,9 @@ use super::meaning::tables::rows::{any_order, in_any_order, then};
 use super::meaning::tables::shapes::{shape_of, shape_step};
 use super::meaning::tables::step;
 use super::meaning::values::asks;
-use super::meaning::{self, Asked, Tabled, found, kept_as, own_function, test, type_of, value};
+use super::meaning::{
+    self, Asked, Tabled, found, kept_as, own_function, shown, test, type_of, value,
+};
 use super::projected::lemma_apart;
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
@@ -60,6 +62,8 @@ use crate::told::outcomes::{Comes, comes};
 use crate::told::windowed::ones;
 
 mod asked;
+#[cfg(verus_keep_ghost)]
+mod bins;
 mod ended;
 mod given;
 pub(in crate::kql) mod rows;
@@ -83,6 +87,10 @@ pub(in crate::kql) use told::{
     is_good, key_values, lemma_given, lemma_key_given, lemma_key_value, lemma_keys_mean,
 };
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ the names
@@ -187,9 +195,9 @@ pub(in crate::kql) open spec fn name_with(c: Call, of: Text) -> Text {
             "any_arg0"@
         }
     } else if c.name@ == "percentile"@ && c.args@.len() == 2 {
-        "percentile_"@ + of + "_"@ + percent_name(c, 1)
+        "percentile_"@ + shown(of) + "_"@ + percent_name(c, 1)
     } else {
-        result_prefix(c.name@) + of
+        result_prefix(c.name@) + shown(of)
     }
 }
 
@@ -1150,13 +1158,15 @@ proof fn lemma_groups_plan(
         from.order@.len() == 0 && all_suit(calls, asked_of(sg)),
         makes_groups(from, to, sg, by, made, calls, aggs, tail),
         gives(from.plan.formal(), k.s.named(), q, t),
+        super::frame::extends(k.s.named(), after.s.named()),
     ensures
-        gives(to.plan.formal(), k.s.named(), q, after_sums(q, t, sg)),
+        gives(to.plan.formal(), after.s.named(), q, after_sums(q, t, sg)),
 {
+    super::staged::lemma_more_named(from.plan.formal(), k.s.named(), after.s.named(), q, t);
     reveal(gives);
     let r = to.plan.formal();
     let u = after_sums(q, t, sg);
-    let named = k.s.named();
+    let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
@@ -1165,6 +1175,7 @@ proof fn lemma_groups_plan(
         p,
         at,
     ) by {
+        super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_groups_at(
             k,
             row0,
@@ -1225,11 +1236,14 @@ proof fn lemma_groups_at(
         makes_groups(from, to, sg, by, made, calls, aggs, tail),
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
+        super::frame::extends(k.s.named(), after.s.named()),
     ensures
         gives_so(q, after_sums(q, t, sg), w, p, at),
 {
+    super::staged::lemma_more_named(from.plan.formal(), k.s.named(), after.s.named(), q, t);
+    super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
     reveal(gives);
     let (j, g, r) = (from.plan.formal(), tail.group, to.plan.formal());
     lemma_texts_known(k, row0, mid, row1, rowb, after, row2, q, t, sg, made, calls, w);
@@ -1321,9 +1335,10 @@ proof fn lemma_groups_go_on(
         reads_table(k, row0, q, t),
         same_table(row0, rowb),
         covers_sums(q, t, sg),
+        super::staged::all_apart(k.s.named()),
         sees(q, w),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         had_room(k, after) ==> forall|n: int|
             0 <= n < made.len() ==> (#[trigger] made[n]).1 == type_of(
                 on_row(q, t, Seq::empty()),
@@ -1347,6 +1362,7 @@ proof fn lemma_groups_go_on(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k, row0, mid, row1, sg.keys, made, q, t, row, w, here);
+    super::staged::lemma_reads_on(k, mid, row0, rowb, q, t);
     assert forall|n: int| 0 <= n < asked_of(sg).len() implies covers_ask(
         on_row(q, t, row),
         shape,
@@ -1355,6 +1371,10 @@ proof fn lemma_groups_go_on(
         assert(sg.asks[n].said == asked_of(sg)[n]);
     }
     lemma_calls_mean(mid, rowb, after, row2, asked_of(sg), calls, q, t, row, w, here);
+    let v = super::frame::lemma_run_with(q, w, after.s.named());
+    lemma_keys_mean(k, row0, mid, row1, sg.keys, made, q, t, row, v, here);
+    lemma_calls_mean(mid, rowb, after, row2, asked_of(sg), calls, q, t, row, v, here);
+    super::frame::lemma_fewer_plans(mid.s.named(), after.s.named(), v);
     if had_room(k, after) {
         assert forall|n: int| 0 <= n < made.len() implies (#[trigger] made[n]).1 == type_of(
             shape,
@@ -1363,7 +1383,7 @@ proof fn lemma_groups_go_on(
             assert(super::frame::means_term(
                 made[n],
                 on_row(q, t, row),
-                w,
+                v,
                 here,
                 item_value(sg.keys[n]),
             ));
@@ -1375,9 +1395,9 @@ proof fn lemma_groups_go_on(
         ) && made_type(calls[n], asked_of(sg)[n]) == ask_type(shape, asked_of(sg)[n]) by {
             let e = asked_of(sg)[n];
             assert(sg.asks[n].said == e);
-            assert(means_call(calls[n], on_row(q, t, row), w, here, asked_of(sg)[n]));
+            assert(means_call(calls[n], on_row(q, t, row), v, here, asked_of(sg)[n]));
             assert(covers_ask(on_row(q, t, row), shape, asked_of(sg)[n]));
-            lemma_suits(calls[n], on_row(q, t, row), shape, w, here, e);
+            lemma_suits(calls[n], on_row(q, t, row), shape, v, here, e);
         }
     }
 }
@@ -1456,6 +1476,7 @@ pub(in crate::kql) proof fn lemma_sums_carry(
 {
     let (keys, items) = (sg.keys, asked_of(sg));
     let u = after_sums(q, t, sg);
+    super::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, row0, q, t));
     lemma_groups_go_on(k, row0, mid, row1, rowb, after, row2, sg, made, calls, q, w, t);
     if had_room(k, after) {
@@ -1472,6 +1493,7 @@ pub(in crate::kql) proof fn lemma_sums_carry(
                 }
             }
         }
+        super::staged::lemma_at_work_on(k, after, from, q, t);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
             lemma_groups_plan(

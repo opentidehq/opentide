@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use vstd::prelude::*;
 
 use super::printed::print_names;
-use super::{Item, TABLE};
+use super::{Item, SEARCHED};
+use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument as BoxArgument, Boxed, Constant, Plan, Term, Why};
@@ -46,14 +47,15 @@ use crate::kql::ranged::{
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::{
-    catalog_lists, catalog_says, first_kept, hunts, is_again, is_made_of, knows, lemma_begins,
-    lemma_let_table, lemma_not_covered, lemma_one_text, lemma_own_column, lemma_own_first,
-    lemma_own_named, lemma_read_again, lemma_reads_events, lemma_source_placed, lemma_table_named,
-    lemma_text_or_empty, lemma_workspace, names_of_query, reads_events, reads_kept, reads_made,
-    sets_kept, spelled_of, walks_let_table, walks_source, walks_tabular,
+    at_hand, catalog_lists, catalog_says, first_kept, hand, hunts, is_again, is_made_of, knows,
+    lemma_begins, lemma_hand_kept, lemma_let_table, lemma_not_covered, lemma_one_text,
+    lemma_own_column, lemma_own_first, lemma_own_named, lemma_read_again, lemma_reads_events,
+    lemma_source_placed, lemma_table_named, lemma_text_or_empty, lemma_workspace, names_of_query,
+    reads_events, reads_kept, reads_made, sets_kept, spelled_of, walks_let_table, walks_source,
+    walks_tabular,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::staged::{is_typed, typed_split};
+use crate::kql::staged::{is_typed, numbers_on, typed_split};
 use crate::kql::tree::{
     Argument, Body, Call, Expr, Gives, Name, Of, Primary, Says, Search, Source, Stands, Tabular,
 };
@@ -457,7 +459,41 @@ pub(super) fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
 }
 
-/// The names that the query writes, one after the other.
+/// The same names, in a set of their own.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        names_of_query(r) == names_of_query(*names),
+)]
+pub(super) fn same_names(names: &BTreeSet<String>) -> BTreeSet<String> {
+    names.clone()
+}
+
+/// Whether a name of the query is this one, or this one with a number after it.
+// unproved(library): a set of the standard library
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == exists|name: Seq<char>| #[trigger]
+            names_of_query(*names).contains(name) && numbers_on(of@, name),
+)]
+pub(super) fn any_numbers_on(names: &BTreeSet<String>, of: &str) -> bool {
+    names.iter().any(|name| is_numbered(of, name))
+}
+
+/// Whether a name is another one, or that one with a number after it.
+// unproved(library): the texts of the standard library
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == numbers_on(of@, name@),
+)]
+fn is_numbered(of: &str, name: &str) -> bool {
+    name.strip_prefix(of)
+        .is_some_and(|rest| rest.bytes().all(|one| one.is_ascii_digit()))
+}
+
+/// The names of a set, one after the other.
 // unproved(library): a set of the standard library
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -506,7 +542,7 @@ impl Kql<'_> {
             let r = self.events_known(&name.text, columns);
             proof! {
                 assert forall|q: Asked| #[trigger] knows(*self, q) implies workspace_columns(q, name.text@) == Some(known(given)) by {
-                    assert((q.catalog)(name.text@) == catalog_says(self.catalog, name.text@));
+                    assert((q.catalog)(name.text@) == catalog_says(*self.catalog, name.text@));
                 }
             }
             proof! { lemma_workspace(*old(self), *self, r, *of, name.text@, given); }
@@ -517,8 +553,8 @@ impl Kql<'_> {
             let r = self.events_partly(&name.text, &name.text, listed);
             proof! {
                 assert forall|q: Asked| #[trigger] knows(*old(self), q) implies workspace_columns(q, name.text@) == Some(known(r.columns@)) by {
-                    assert((q.catalog)(name.text@) == catalog_says(old(self).catalog, name.text@));
-                    assert((q.listed)(name.text@) == catalog_lists(old(self).catalog, name.text@));
+                    assert((q.catalog)(name.text@) == catalog_says(*old(self).catalog, name.text@));
+                    assert((q.listed)(name.text@) == catalog_lists(*old(self).catalog, name.text@));
                 }
                 lemma_workspace(*old(self), *self, r, *of, name.text@, r.columns@);
             }
@@ -707,9 +743,16 @@ impl Kql<'_> {
             table.split.clear();
         }
         self.s.leave();
+        proof_decl! { let ghost left = *self; }
         self.takes_all_of(table.plan.draft());
+        proof_decl! { let ghost taken = *self; }
         self.given.truncate(held);
         proof! {
+            assert(hand(left) == hand(done));
+            assert forall|u: Asked| at_hand(hand(done), u) implies #[trigger] at_hand(hand(*self), u) by {
+                assert(at_hand(hand(taken), u));
+                assert(hand(*self) == hand(taken));
+            }
             lemma_called_source(k, row, inner, begun, done, *self, bare, table, *of, **e, *call, *body);
         }
         Some(table)
@@ -761,6 +804,7 @@ impl Kql<'_> {
         let name = self.free_name(let_name(&one.name), at);
         table.plan = self.s.plan(&name, table.plan, false);
         proof! {
+            lemma_hand_kept(mid, *self);
             lemma_table_named(begun, mid, first, *self, table, name@, *value);
         }
         proof_decl! { let ghost done = *self; }
@@ -787,7 +831,10 @@ impl Kql<'_> {
         let name = self.free_name(once_name(number), at);
         table.plan = self.s.plan(&name, table.plan, true);
         table.split.clear();
-        proof! { lemma_table_named(*old(self), mid, first, *self, table, name@, *of); }
+        proof! {
+            lemma_hand_kept(mid, *self);
+            lemma_table_named(*old(self), mid, first, *self, table, name@, *of);
+        }
         table
     }
 
@@ -932,7 +979,7 @@ impl Kql<'_> {
     }
 
     /// The columns of such a table: those that the catalogue has, those that every table has,
-    /// and each that the query names with its type at its end.
+    /// and each that the query reads with its type at its end.
     #[verus_spec(r =>
         ensures
             forall|q: Asked| #[trigger] knows(*self, q) ==> known(r@) == part_columns(q, known(listed@)),
@@ -953,7 +1000,7 @@ impl Kql<'_> {
         proof! { lemma_own_named(*self, known(listed@), clock@, known(columns@)); }
         // The names differ from each other, so each is looked for only among the
         // columns from before them, not among all that they add.
-        let (names, before) = (spelled(&self.names), columns.len());
+        let (names, before) = (spelled(&self.told), columns.len());
         proof_decl! { let ghost (all, own) = (names@.map_values(|n: &String| n@), known(columns@)); }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -987,7 +1034,7 @@ impl Kql<'_> {
         ensures
             r == (Table { plan: r.plan, ..table }),
             puts_texts(
-                self.names,
+                *self.names,
                 table.plan.formal(),
                 known(table.columns@),
                 r.plan.formal(),
@@ -1001,7 +1048,7 @@ impl Kql<'_> {
                 i <= table.columns@.len(),
                 sets_kept(
                     set@,
-                    texts_among(names_of_query(self.names), known(table.columns@), i as nat),
+                    texts_among(names_of_query(*self.names), known(table.columns@), i as nat),
                 ),
             decreases table.columns@.len() - i,
         ))]
@@ -1163,9 +1210,9 @@ impl Kql<'_> {
         let found = self.searched_tables(&of.tables, operator, asks, at);
         let tag = || of.tag.clone().unwrap_or_else(|| "source_".to_owned());
         let found = if of.finds {
-            found.with_column(&tag(), Term::field(TABLE, None), Type::Str)
+            found.with_column(&tag(), Term::field(SEARCHED, None), Type::Str)
         } else {
-            found
+            Self::table_named_first(found, Term::field(SEARCHED, None))
         };
         let Some(columns) = of.gives.as_ref().filter(|columns| !columns.is_empty()) else {
             return found;
@@ -1245,9 +1292,10 @@ impl Kql<'_> {
     ) -> Table {
         match stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Rows(plan, columns, open)) => {
-                    Table::new(plan.again(), columns.clone(), *open)
-                }
+                Some(Held::Rows(plan, columns, open, order)) => Table {
+                    order: order.clone(),
+                    ..Table::new(plan.again(), columns.clone(), *open)
+                },
                 Some(Held::Value(term, _)) => {
                     let term = term.again();
                     Self::not_a_table(name, term)
@@ -1363,7 +1411,7 @@ impl Kql<'_> {
             _ => None,
         };
         match (name, first) {
-            ("table", Some(table)) => self.table_named(&table, at, of.reach.find(&table)),
+            ("table", Some(table)) => self.table_named(&table, at, of.reach.find(&stored(&table))),
             ("_GetWatchlist", Some(alias)) => {
                 // Its columns are the tenant's: any name here that is nothing else.
                 let columns: Vec<String> = self

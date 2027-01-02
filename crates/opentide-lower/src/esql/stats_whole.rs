@@ -1819,6 +1819,7 @@ impl Lower<'_> {
             final(self).env == old(self).env,
             final(self).text == old(self).text,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             final(self).aggs matches Some(a) && a.env == old(self).aggs->Some_0.env && a.only == only
                 && a.made@ == old(self).aggs->Some_0.made@,
     )]

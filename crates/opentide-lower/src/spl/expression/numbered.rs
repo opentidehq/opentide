@@ -643,6 +643,15 @@ proof fn lemma_last_steps(v: Value, by: int)
                 == real_value(k, by),
 {
     assert(one(v) == v);
+    assert(number(v) == Some(v));
+    assert(Of::Down.gives(v) == floor_of(v));
+    assert forall|k: int| #[trigger]
+        divide(Value::Int(k), Value::Int(by), opentide_semantics::words::Quotient::Real)
+            == real_value(k, by) by {
+        assert(one(Value::Int(k)) == Value::Int(k));
+        assert(one(Value::Int(by)) == Value::Int(by));
+        assert(fraction(Value::Int(by)).0 == by);
+    }
 }
 
 /// The steps one after the other.

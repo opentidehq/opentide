@@ -1627,7 +1627,7 @@ pub open spec fn moves(adds: bool, v: Value, by: Value) -> Value {
 }
 
 /// A sum or a difference of two values.
-proof fn lemma_call_moved(
+pub(crate) proof fn lemma_call_moved(
     e: Env,
     adds: bool,
     v: Value,

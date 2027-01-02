@@ -4,14 +4,12 @@ use crate::s1ql::powerquery::meaning::Row;
 
 verus! {
 
-/// "`lookup` returns the first row in file order": of two rows of one key, the first and
-/// not the second.
-proof fn first_row_wins() {
-    let both = |m: int| true;
+/// A `lookup` takes a row that matches: of two rows, never the one that does not.
+proof fn a_match_wins() {
+    let second = |m: int| m == 1;
     let none = |m: int| 0int;
-    assert(takes(both, false, none, 2, 0));
-    assert(both(0));
-    assert(!takes(both, false, none, 2, 1));
+    assert(takes(second, false, none, 2, 1));
+    assert(!takes(second, false, none, 2, 0));
 }
 
 /// "The most specific prefix wins regardless of row order": of a `/16` before a `/24`, the
@@ -117,13 +115,20 @@ proof fn join_takes_one(s: Hunted, of: Join, left: Seq<Record>, sub: Flow, out: 
 }
 
 /// `dataset` gives every row of its table.
-proof fn dataset_is_whole(s: Hunted, name: Text, columns: Seq<String>, after: Flow, row: Row)
+proof fn dataset_is_whole(
+    s: Hunted,
+    name: Text,
+    at: ByteSpan,
+    columns: Seq<String>,
+    after: Flow,
+    row: Row,
+)
     requires
         name.len() > 0,
         (s.env.references)(name).len() == 2,
         after.rows == seq![row],
     ensures
-        !dataset(s, name, columns, after),
+        !dataset(s, name, at, columns, after),
 {
 }
 

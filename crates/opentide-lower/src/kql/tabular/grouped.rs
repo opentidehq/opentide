@@ -2,16 +2,18 @@
 //! covered: the walk that is proved (#5243). What the proof is said of is in `kql::grouped`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use super::asks::{
     Asks, More, Which, after_of, asks_of, completed, gives_type, plainly_made, read_by, suits,
 };
 #[cfg(verus_keep_ghost)]
+use super::less;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Aggregate, Constant, Keys, Predicate, Term};
 use crate::kql::Kql;
+use crate::kql::convert::shown;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
 #[cfg(verus_keep_ghost)]
@@ -287,6 +289,7 @@ fn called(call: &Call, of: &str) -> String {
             unnamed.to_owned()
         };
     }
+    let of = &shown(of);
     let mut out = String::new();
     if name == "percentile" && call.args.len() == 2 {
         out.push_str("percentile_");
@@ -472,6 +475,7 @@ impl Kql<'_> {
             tells_groups(keys@, aggs@),
         ensures
             crate::kql::staged::walks_stage(*old(self), table, *final(self), r, *s),
+        decreases *s, 5nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -552,6 +556,7 @@ impl Kql<'_> {
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                less::are_items_of(keys@, *s),
                 i <= keys@.len(),
                 forall|j: int| 0 <= j < keys@.len() ==> key_name(#[trigger] keys@[j]) is Some,
                 by@.len() == i,
@@ -566,6 +571,7 @@ impl Kql<'_> {
             proof! { assert(key_name(keys@[i as int]) is Some); }
             if let Some((name, value)) = key_of(&keys[i]) {
                 proof_decl! { let ghost (k1, row1, sofar) = (*self, *row, made); }
+                proof! { less::lemma_item_less(*s, keys@, i as int); }
                 let (term, ty) = self.term(value, row);
                 proof! {
                     assert(values_in(keys@)[i as int] == *value);
@@ -767,6 +773,10 @@ impl Kql<'_> {
                     );
                     proof! { from = read; }
                     if gathers {
+                        // Its elements are read as one value each.
+                        if ty.is_loose() {
+                            more.top.push(name.clone());
+                        }
                         more.lists.push(name.clone());
                     }
                     let place = (self.s.place(one_asks.call.at), self.s.via());
@@ -837,7 +847,7 @@ impl Kql<'_> {
             let ghost (given, typed) = (by@, columns@);
             let ghost told = each_of@.map_values(|a: Aggregate| a.formal());
         }
-        let More { set, lists } = more;
+        let More { set, lists, top } = more;
         let plan = table
             .plan
             .group(Keys::by(by, MissingKey::Same), each_of, OnEmpty::Row);
@@ -857,7 +867,7 @@ impl Kql<'_> {
             decreases lists@.len() - i,
         ))]
         while i < lists.len() {
-            r.copies.says(&lists[i], true);
+            r.copies.says_listed(&lists[i], &top);
             i += 1;
         }
         proof! {

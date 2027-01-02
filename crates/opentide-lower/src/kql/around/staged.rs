@@ -7,23 +7,21 @@ use opentide_semantics::env::{Fate, Stop, as_map, is_order};
 use opentide_semantics::value::{Record, Text, Value, over, with};
 use vstd::prelude::*;
 
-use super::super::beside::without;
 use super::super::beside::lemma_without;
+use super::super::beside::without;
 use super::super::extended::item_value;
 use super::super::grouped::{
-    argument_title, lemma_own_name, own_name,
-    Ask, Summing, aggregate_name, all_differ, as_fates, ask_says, covers_sums, has_its_own,
-    item_type, key_name, lemma_aggregate_at, lemma_asked_may_say, lemma_covered_said,
-    lemma_flat_ok, lemma_gives_percentiles, lemma_key_names, lemma_key_types,
-    lemma_named_alone,
-    lemma_types_given, has_a_value, lemma_types_go_on, result_type, row_values, said, sum_columns, sum_names,
+    Ask, Summing, aggregate_name, all_differ, argument_title, as_fates, ask_says, covers_sums,
+    has_a_value, has_its_own, item_type, key_name, lemma_aggregate_at, lemma_asked_may_say,
+    lemma_covered_said, lemma_flat_ok, lemma_gives_percentiles, lemma_key_names, lemma_key_types,
+    lemma_named_alone, lemma_own_name, lemma_types_given, lemma_types_go_on, own_name, result_type,
+    row_values, said, sum_columns, sum_names,
 };
 use super::super::meaning::tables::grouped::{
-    first_name,
-    aggregate_at, aggregate_names, aggregate_types, aggregates_of, agg_names, gives_a_row,
-    gives_several, gives_the_row, is_bare, is_grouping, key_types, keys_at, keys_of, of_group,
-    of_members, percent_name, rows_at, rows_of, summaries, summary_names, summary_of, summary_row,
-    types_given,
+    agg_names, aggregate_at, aggregate_names, aggregate_types, aggregates_of, first_name,
+    gives_a_row, gives_several, gives_the_row, is_bare, is_grouping, key_types, keys_at, keys_of,
+    of_group, of_members, percent_name, rows_at, rows_of, summaries, summary_names, summary_of,
+    summary_row, types_given,
 };
 use super::super::meaning::tables::named::{apart, first_names, name_by};
 use super::super::meaning::tables::on_row;
@@ -38,8 +36,8 @@ use super::percentiles::{lemma_percentiles_given, lemma_percentiles_types, perce
 use super::rounds::*;
 use crate::esql::value::doubled;
 use crate::told::applied::{
-    less, lemma_less_map, lemma_one_map, lemma_over_in_order, lemma_over_map,
-    lemma_with_in_order, lemma_with_map,
+    lemma_less_map, lemma_one_map, lemma_over_in_order, lemma_over_map, lemma_with_in_order,
+    lemma_with_map, less,
 };
 
 verus! {

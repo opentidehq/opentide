@@ -26,7 +26,7 @@ use super::super::super::types::Type;
 use super::super::values::{anything, either};
 #[cfg(verus_keep_ghost)]
 use super::super::{
-    Asked, Members, Tabled, constant, found, kept_as, own_function, test, type_of, value,
+    Asked, Members, Tabled, constant, found, kept_as, own_function, shown, test, type_of, value,
 };
 #[cfg(verus_keep_ghost)]
 use super::named::{
@@ -858,7 +858,7 @@ pub(in crate::kql) open spec fn agg_names(t: Tabled, keys: Seq<Item>, c: Call) -
     if name == "percentiles"@ {
         Seq::new(
             (c.args@.len() - 1) as nat,
-            |i: int| "percentile_"@ + first_name(t, c) + "_"@ + percent_name(c, i + 1),
+            |i: int| "percentile_"@ + shown(first_name(t, c)) + "_"@ + percent_name(c, i + 1),
         )
     } else {
         let gets = gets_of(t, keys, c, c.args@.len());
@@ -884,20 +884,20 @@ pub(in crate::kql) open spec fn gets_name(t: Tabled, c: Call, get: Gets, m: int)
             Some(x) => if !older {
                 x
             } else if m == 0 {
-                most + x
+                most + shown(x)
             } else {
-                most + first_name(t, c) + "_"@ + x
+                most + shown(first_name(t, c)) + "_"@ + shown(x)
             },
             None => if m == 0 {
                 most
             } else {
-                most + first_name(t, c) + "_arg"@ + number_text(m as nat)
+                most + shown(first_name(t, c)) + "_arg"@ + number_text(m as nat)
             },
         }
     } else {
         match own {
             Some(x) => if name == "any"@ {
-                "any_"@ + x
+                "any_"@ + shown(x)
             } else {
                 x
             },
@@ -1156,15 +1156,15 @@ pub(in crate::kql) open spec fn one_name(t: Tabled, c: Call) -> Text {
         && named {
         of
     } else if name == "percentile"@ && c.args@.len() == 2 {
-        "percentile_"@ + of + "_"@ + percent_name(c, 1)
+        "percentile_"@ + shown(of) + "_"@ + percent_name(c, 1)
     } else if (name == "covariance"@ || name == "covariancep"@ || name == "covarianceif"@ || name
         == "covariancepif"@) && c.args@.len() > 1 {
-        name + "_"@ + of + "_"@ + match argument_name(t.columns, c, 1) {
-            Some(x) => x,
+        name + "_"@ + shown(of) + "_"@ + match argument_name(t.columns, c, 1) {
+            Some(x) => shown(x),
             None => Seq::empty(),
         }
     } else {
-        result_prefix(name) + of
+        result_prefix(name) + shown(of)
     }
 }
 

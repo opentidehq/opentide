@@ -1092,7 +1092,9 @@ pub uninterp spec fn unread_means(query: Text, before: Layout, at: ByteSpan, sta
 /// `count()`, `sum()` and the other aggregate functions, `stats()`, `groupBy()`,
 /// `top()`, `bucket()`, `timeChart()`, `array:union()`, `array:intersection()` and
 /// `appendAggregation()` as a stage. What has no reading here is [`unread_means`]. What
-/// the columns behind it are is the module's to say.
+/// the columns behind it are is the module's to say. The rows of `top()` stand in the order
+/// of their numbers, or in any where no later stage finds them in it, as those of `sort()`
+/// (`orders::in_any_order`).
 pub open spec fn aggregate_means(
     query: Text,
     before: Layout,
@@ -1108,7 +1110,12 @@ pub open spec fn aggregate_means(
         }
     } else {
         match called_reading(before, call.name@, args_of(call), call.stray, depth) {
-            Some(reading) => stage == alone(reading),
+            Some(reading) => if call.name@ == "top"@ {
+                exists|lost: bool|
+                    stage == #[trigger] super::orders::in_any_order(lost, alone(reading))
+            } else {
+                stage == alone(reading)
+            },
             None => unread_means(query, before, call.at, stage),
         }
     }

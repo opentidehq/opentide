@@ -1106,13 +1106,19 @@ part! {
             keys_of!(only, j, "row");
             return if says(of, "values") {
                 Ok(Term::Row)
+            } else if says(of, "columns") {
+                Ok(Term::Columns)
             } else {
-                Err(wrong(of, "`row` is values"))
+                Err(wrong(of, "`row` is values or columns"))
             };
         }
         if find(j, "box").is_some() {
             keys_of!(only, j, "box", "args", "why", "reads", "same_answer", "on_failure", "holds");
             return Ok(Term::Opaque(opaque(j, deep)?));
+        }
+        if let Some(of) = find(j, "held") {
+            keys_of!(only, j, "held", "of");
+            return Ok(Term::Held(name(of)?, may!(j, "of", v => name(v)?)));
         }
         Ok(Term::Open(open_term(j, deep)?))
     }

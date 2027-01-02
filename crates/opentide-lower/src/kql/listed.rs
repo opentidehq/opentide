@@ -234,12 +234,12 @@ pub(super) open spec fn unequal_shape() -> means::Test {
 }
 
 /// What the test of a value with each text alone gives.
-spec fn alone(e: Env, own: Map<Text, Text>, v: Value, vs: Seq<Value>) -> Seq<Said> {
+pub(super) open spec fn alone(e: Env, own: Map<Text, Text>, v: Value, vs: Seq<Value>) -> Seq<Said> {
     Seq::new(vs.len(), |i: int| test(e, own, equal_shape(), v, seq![vs[i]]))
 }
 
 /// A test of a value with one text.
-proof fn lemma_alone(e: Env, own: Map<Text, Text>, v: Value, s: Value)
+pub(super) proof fn lemma_alone(e: Env, own: Map<Text, Text>, v: Value, s: Value)
     requires
         s is Str,
         !(one(v) is List),
@@ -268,7 +268,7 @@ proof fn lemma_alone(e: Env, own: Map<Text, Text>, v: Value, s: Value)
 
 /// The test of a value with several texts is `any` of those with each, and the negated one is
 /// that negated.
-proof fn lemma_test_of_several(e: Env, own: Map<Text, Text>, v: Value, vs: Seq<Value>)
+pub(super) proof fn lemma_test_of_several(e: Env, own: Map<Text, Text>, v: Value, vs: Seq<Value>)
     requires
         vs.len() > 0,
         forall|i: int| 0 <= i < vs.len() ==> (#[trigger] vs[i]) is Str,

@@ -436,7 +436,7 @@ impl Kql<'_> {
                 c, kind, left.plan.formal(), right.plan.formal(), keys.0@, named, went,
             ));
             assert(is_abreast(
-                self.names, r.plan.formal(), kind, left.plan.formal(), right.plan.formal(), keys.0@,
+                *self.names, r.plan.formal(), kind, left.plan.formal(), right.plan.formal(), keys.0@,
                 named, went, known(r.columns@),
             ));
         }
@@ -530,7 +530,7 @@ impl Kql<'_> {
         // A column of two tables nobody knows the columns of, by the name it has
         // after a join.
         if left.open && right.open {
-            for name in &self.names {
+            for name in self.names.iter() {
                 if let Some(base) = name.strip_suffix('1')
                     && !base.is_empty()
                     && self.names.contains(base)

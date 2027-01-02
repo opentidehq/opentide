@@ -41,6 +41,7 @@ use super::query::Events;
 use super::sorting::{
     just_those, lemma_none_more, lemma_some_more, lemma_truth_later, lemma_value_later,
 };
+use super::variables::zeros_known;
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{Predicate, Term};
 
@@ -1098,6 +1099,7 @@ pub(super) open spec fn defined_by(
         steps.len() as int,
     ) && all_had(mid.placeholders.entries(), was.inputs@.len() as int)
     &&& absent_found(mid, by.said)
+    &&& was.placeholders.entries().len() == 0 ==> zeros_known(mid, sides)
     &&& writes(sides, steps, steps.len() as int, had, now, by)
     &&& steps_covered(mid, lines, sides, steps) ==> writes_told(
         mid,

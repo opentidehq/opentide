@@ -21,8 +21,9 @@ use super::extended::{item_value, lemma_found_set};
 use super::frame::covered;
 use super::meaning::tables::expanded::{
     as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
-    expanded_row, expands, expansion, list_name, list_values, listed_columns, listed_row, longest,
-    rows_expanded, typed_element, typed_somewhere, well_listed,
+    expanded_row, expands, expansion, is_unnamed, list_name, list_values, listed_columns,
+    listed_row, longest, names_once, own_name, placed, rows_expanded, typed_element,
+    typed_somewhere, well_listed,
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::{after, count_of, on_row};
@@ -83,14 +84,25 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
     }
 }
 
-/// Whether a list is such a value with a name, and the type that its elements are asked as is
-/// known.
+/// Whether the elements of a value are texts: those of a `split`.
+pub(in crate::kql) open spec fn gives_texts(e: Expr) -> bool {
+    e.says matches Says::Call(c) && c.stands is Nothing && c.name@ == "split"@
+}
+
+/// Whether a list is such a value.
+pub(in crate::kql) open spec fn is_of_texts(of: Item) -> bool {
+    of.gives matches Gives::Named(_, Some(e)) && gives_texts(e)
+}
+
+/// Whether a list is such a value with a name, and no element that is asked as a type may be a
+/// list: a list of one is none of the type (#6022), and the lowering tells one by the list that
+/// it keeps beside the elements, which is not proved yet.
 pub(in crate::kql) open spec fn is_computed(
     columns: Seq<(Text, Type)>,
     of: (Item, Option<Type>),
 ) -> bool {
     &&& of.0.gives matches Gives::Named(_, Some(e)) && !may_keep(columns, e)
-    &&& of.1 != Some(Type::Unknown)
+    &&& of.1 matches Some(to) ==> to == Type::Dyn || (to != Type::Unknown && is_of_texts(of.0))
 }
 
 /// Whether the first `n` lists are, no two of one name.
@@ -302,6 +314,26 @@ pub(in crate::kql) open spec fn covers_computed(q: Asked, t: Tabled, x: Expand) 
 }
 
 // ------------------------------------------------------------------ the names
+/// Computed lists, no two of one name, have each a name of its own.
+pub(in crate::kql) proof fn lemma_computed_once(
+    columns: Seq<(Text, Type)>,
+    there: Seq<(Text, Type)>,
+    x: Expand,
+)
+    requires
+        some_computed(columns, x, x.lists@.len()),
+    ensures
+        names_once(there, x),
+{
+    reveal(names_once);
+    assert forall|k: int| 0 <= k < x.lists@.len() implies !is_unnamed(
+        there,
+        (#[trigger] x.lists@[k]).0,
+    ) && own_name(there, x.lists@[k].0) == Some(name_of(x.lists@[k].0)) by {
+        assert(is_computed(columns, x.lists@[k]));
+    }
+}
+
 /// A module has such a name as it is, and two are one only where the lists' are.
 pub(in crate::kql) proof fn lemma_as_list(a: Text, b: Text)
     ensures
@@ -652,15 +684,7 @@ proof fn lemma_by_row_alike(a: Asked, b: Asked, kind: Text, name: Text, args: Se
                 name,
                 args,
             )(g) by {
-                let terms = choose|terms: Seq<Comes>| #[trigger]
-                    unknown_box(a.env, name, terms)(g) && terms.len() == args.len() && forall|
-                        i: int,
-                    |
-                        0 <= i < args.len() ==> meaning::values::passed_on(
-                            args[i],
-                            #[trigger] terms[i],
-                        );
-                assert(unknown_box(b.env, name, terms)(g));
+                assert(unknown_box(b.env, name, args)(g));
             }
             lemma_no_text_grows(made(a), made(b));
         }
@@ -700,6 +724,7 @@ proof fn lemma_one_computed(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         beside_it(q, t, x, y),
         in_order(row),
         holds_none(x, row),
@@ -836,6 +861,7 @@ proof fn lemma_so_expands(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         are_computed(t.columns, x),
         lists_come(q, t, x, row, vs),
         expansion(q, t, x, row, vs, cs, g),
@@ -864,6 +890,7 @@ proof fn lemma_some_outcome(
 ) -> (g: Fate<Seq<Record>>)
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         are_computed(t.columns, x),
         casts_go(q, t, x),
         values_covered(q, t, x, row),
@@ -1202,6 +1229,7 @@ pub(in crate::kql) proof fn lemma_computed(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -1367,6 +1395,7 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),

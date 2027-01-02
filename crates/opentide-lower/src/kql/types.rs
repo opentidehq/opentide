@@ -1,8 +1,13 @@
 //! KQL's types, proved to be what KQL's meaning says of them, and a table with
 //! what is known of its columns.
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
+use super::convert::lowercased;
 use super::copies::Copies;
 #[cfg(verus_keep_ghost)]
 use super::cut::orders_by;
@@ -67,6 +72,16 @@ impl Type {
         } else {
             Self::Unknown
         }
+    }
+
+    /// By its name in `typeof(…)`, which takes it in any letter case.
+    #[verus_spec(r =>
+        ensures
+            r == type_named(fold(Case::Ascii, name@)),
+    )]
+    pub(super) fn asked(name: &str) -> Self {
+        let lower = lowercased(name);
+        Self::named(&lower)
     }
 
     /// Its name in the rows of the profile that convert values.

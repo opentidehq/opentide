@@ -15,14 +15,17 @@ use vstd::prelude::*;
 
 use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{choice_named, is_call, is_column, is_literal, types_said, values_said};
-use super::frame::{asked, covered, goes_on, ready, values_of};
+use super::frame::{asked, covered, goes_on, is_converted, ready, settles_its_list, values_of};
+use super::json_path::reads_path;
+use super::list_slice::{is_a_slice, list_cut, one_list, told_apart};
 use super::meaning::calls::{
-    as_texts, builtin, builtin_type, delimiting, extracted, extracted_all, joined_all, joining,
-    odd_rewrite, replaced_pattern, split_text, substring, swapped_all, trimmed, typed_by,
+    as_texts, builtin, builtin_type, delimiting, extracted, extracted_all, extracted_dynamic,
+    joined_all, joining, odd_rewrite, path_said, path_steps, replaced_pattern, split_text,
+    substring, swapped_all, trimmed, typed_by,
 };
 use super::meaning::texts::text_of;
 use super::meaning::values::{as_written, asks, converted, mapped, of_all};
-use super::meaning::{self, Asked, constant};
+use super::meaning::{self, Asked, constant, loose};
 use super::own::is_counted;
 use super::parted::is_single;
 use super::rows::no_constant;
@@ -41,6 +44,11 @@ use crate::profile::RowsSay;
 use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::told::outcomes::{Comes, called, drawn, just, nothing_own, worth_any};
 use crate::told::{lemma_each, value_in};
+
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 
 verus! {
 
@@ -73,6 +81,10 @@ pub(in crate::kql) open spec fn word_named(name: Text, n: nat) -> Option<Wording
         Some(Wording::Extract)
     } else if n == 2 && (name == "extract_all"@ || name == "extractall"@) {
         Some(Wording::ExtractAll)
+    } else if n == 2 && (name == "extract_json"@ || name == "extractjson"@) {
+        Some(Wording::ExtractJson)
+    } else if n == 3 && name == "array_slice"@ {
+        Some(Wording::Slice)
     } else {
         None
     }
@@ -87,15 +99,19 @@ pub(in crate::kql) open spec fn takes_so_many(word: Wording, n: nat) -> bool {
         Wording::Part => n == 3,
         Wording::Trim(start, end) => n == 2 && (start || end),
         Wording::Substring => n == 2 || n == 3,
-        Wording::ReplaceString | Wording::ReplaceRegex | Wording::Replace | Wording::Extract => n
-            == 3,
-        Wording::ExtractAll => n == 2,
+        Wording::ReplaceString
+        | Wording::ReplaceRegex
+        | Wording::Replace
+        | Wording::Extract
+        | Wording::Held => n == 3,
+        Wording::ExtractAll | Wording::ExtractJson => n == 2,
+        Wording::Slice => n == 3,
     }
 }
 
 /// The type of what it makes.
 pub(in crate::kql) open spec fn word_type(word: Wording) -> Type {
-    if word is Split || word is Part || word is ExtractAll {
+    if word is Split || word is Part || word is ExtractAll || word is Held || word is Slice {
         Type::Dyn
     } else {
         Type::Str
@@ -197,7 +213,7 @@ pub(in crate::kql) open spec fn fits_word(
         Wording::Replace => texts(said[2]) && text(0) is Some && (text(1) matches Some(new)
             && !odd_rewrite(new)),
         Wording::Trim(..) => texts(said[1]) && (text(0) matches Some(what) && plain_pattern(what)),
-        Wording::Extract => {
+        Wording::Extract | Wording::Held => {
             &&& texts(said[2])
             &&& text(0) matches Some(pattern) && (the_number(types[1], consts[1]) matches Some(n)
                 && 0 <= n && reads_group(pattern, n))
@@ -208,6 +224,17 @@ pub(in crate::kql) open spec fn fits_word(
             &&& texts(said[1])
             &&& text(0) matches Some(pattern) && !flagged(pattern) && groups_counted(pattern)
                 == Some(1nat) && !may_skip(pattern)
+        },
+        Wording::ExtractJson => texts(said[1]) && (text(0) matches Some(path) && reads_path(path)),
+        // The list is read by the test that it is one, for its length and to cut it.
+        Wording::Slice => {
+            &&& loose(types[0])
+            &&& one_list(args[0])
+            &&& consts[0] is Some ==> told_apart(consts[0])
+            &&& the_number(types[1], consts[1]) matches Some(from) && (the_number(
+                types[2],
+                consts[2],
+            ) matches Some(to) && is_a_slice(from, to))
         },
     }
 }
@@ -245,7 +272,10 @@ pub(in crate::kql) open spec fn word_value(
         Wording::Replace => replaced_pattern(said[2], text(0), text(1)),
         Wording::Trim(start, end) => trimmed(trim_name(start, end), text(0), said[1]),
         Wording::Extract => extracted(said[2], text(0), number(1) as nat),
+        Wording::Held => extracted_dynamic(q, said[2], text(0), number(1) as nat),
         Wording::ExtractAll => extracted_all(said[1], text(0)),
+        Wording::ExtractJson => path_said(q, said[1], path_steps(text(0).drop_first())->0),
+        Wording::Slice => list_cut(args[0], types[0], consts[0] is Some, number(1), number(2)),
     }
 }
 
@@ -315,9 +345,9 @@ pub(in crate::kql) open spec fn walks_word(
         #![trigger asked(before, row0, q), asks(q, w, at)]
         asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) ==> {
-            &&& goes_on(before, after)
+            &&& goes_with(unbound(q), before, after)
             &&& row1 == row0
-            &&& ready(q, before, after) && fits_word(
+            &&& ready(q, w, before, after) && fits_word(
                 q,
                 word,
                 values_said(q, of),
@@ -334,6 +364,51 @@ pub(in crate::kql) open spec fn walks_word(
         }
 }
 
+/// What `extract(…, typeof(T))` makes of its first three values.
+pub(in crate::kql) open spec fn typed_word(to: Type) -> Wording {
+    if to == Type::Dyn {
+        Wording::Held
+    } else {
+        Wording::Extract
+    }
+}
+
+/// What it comes to.
+pub(in crate::kql) open spec fn typed_value(
+    q: Asked,
+    to: Type,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+) -> Comes {
+    let found = word_value(q, typed_word(to), args, types, consts);
+    if to == Type::Dyn {
+        found
+    } else {
+        converted(q, found, Type::Str, to)
+    }
+}
+
+/// What the walk of it promises: of the group, and of the term that is the group made a `T`.
+pub(in crate::kql) open spec fn walks_typed(
+    before: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Seq<Expr>,
+    to: Type,
+    inner: Expressed,
+    term: Term,
+) -> bool {
+    &&& walks_word(before, row0, after, row1, typed_word(to), of, inner)
+    &&& inner matches Expressed::Value(t, _) ==> if to == Type::Dyn {
+        term == t
+    } else {
+        &&& no_constant(t.formal()) ==> no_constant(term.formal())
+        &&& is_converted(before.s.follows().says().rows, t, Type::Str, to, term)
+    }
+}
+
 // ------------------------------------------------------------------ what KQL means by them
 /// What the functions here are called has no other meaning.
 proof fn lemma_apart(name: Text, n: nat)
@@ -347,9 +422,9 @@ proof fn lemma_apart(name: Text, n: nat)
         choice_named(name, n) is None,
         word_named(name, n) != Some(Wording::ExtractAll) ==> name != "extract_all"@ && name
             != "extractall"@,
+        word_named(name, n) != Some(Wording::Slice) ==> name != "array_slice"@,
         name != "abs"@ && name != "round"@ && name != "bag_pack"@ && name != "pack"@ && name
-            != "pack_dictionary"@ && name != "pack_array"@ && name != "range"@ && name
-            != "array_slice"@,
+            != "pack_dictionary"@ && name != "pack_array"@ && name != "range"@,
         name != "isnull"@ && name != "isnotnull"@ && name != "notnull"@ && name != "isempty"@
             && name != "isnotempty"@ && name != "notempty"@ && name != "not"@ && name != "iff"@
             && name != "iif"@ && name != "case"@ && name != "coalesce"@ && name != "now"@ && name
@@ -364,7 +439,8 @@ proof fn lemma_apart(name: Text, n: nat)
         "notnull" "isempty" "isnotempty" "notempty" "not" "iff" "iif" "case" "coalesce" "now"
         "ago" "ingestion_time" "bin" "floor" "column_ifexists" "columnifexists" "toscalar"
         "materialize" "strcat_delim" "strcat" "split" "substring" "replace_string"
-        "replace_regex" "replace" "trim" "trim_start" "trim_end" "extract"];
+        "replace_regex" "replace" "trim" "trim_start" "trim_end" "extract" "extract_json"
+        "extractjson"];
     assert(calls::is_named(calls::Known::Strcat, "strcat"@));
     assert(calls::is_named(calls::Known::StrcatDelim, "strcat_delim"@));
     assert(calls::is_named(calls::Known::Split, "split"@));
@@ -378,6 +454,16 @@ proof fn lemma_apart(name: Text, n: nat)
     assert(calls::is_named(calls::Known::Extract, "extract"@));
     assert(calls::is_named(calls::Known::ExtractAll, "extract_all"@));
     assert(calls::is_named(calls::Known::ExtractAll, "extractall"@));
+    assert(calls::is_named(calls::Known::ExtractJson, "extract_json"@));
+    assert(calls::is_named(calls::Known::ExtractJson, "extractjson"@));
+    assert(calls::is_named(calls::Known::ArraySlice, "array_slice"@));
+}
+
+/// The one name of a slice.
+pub(in crate::kql) proof fn lemma_slice_named(name: Text, n: nat)
+    ensures
+        word_named(name, n) == Some(Wording::Slice) ==> name == "array_slice"@,
+{
 }
 
 /// The names here are each their own.
@@ -452,7 +538,7 @@ proof fn lemma_word_type(
 )
     requires
         word_named(name, types.len()) == Some(word),
-        word is Extract ==> typed is None,
+        word is Extract || word is ExtractJson ==> typed is None,
     ensures
         builtin_type(q.rows, name, types, first, typed, q.columns) == word_type(word),
 {
@@ -476,7 +562,7 @@ spec fn is_said_so(
     &&& are_settled(args, consts)
     &&& types.len() == args.len()
     &&& consts.len() == args.len()
-    &&& word is Extract ==> typed is None
+    &&& word is Extract || word is ExtractJson ==> typed is None
 }
 
 /// Whether what is worded is what KQL means.
@@ -666,6 +752,51 @@ proof fn lemma_all_means(
     lemma_said(q, args, types, consts);
 }
 
+/// By `extract_json`.
+proof fn lemma_path_means(
+    q: Asked,
+    name: Text,
+    word: Wording,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        is_said_so(q, name, word, args, types, consts, written, typed),
+        word is ExtractJson,
+    ensures
+        means_word(q, name, word, args, types, consts, written, typed),
+{
+    lemma_apart(name, args.len());
+    lemma_names();
+    lemma_said(q, args, types, consts);
+}
+
+/// By `array_slice`.
+proof fn lemma_slice_means(
+    q: Asked,
+    name: Text,
+    word: Wording,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        is_said_so(q, name, word, args, types, consts, written, typed),
+        word is Slice,
+        written[0] ==> consts[0] is Some,
+    ensures
+        means_word(q, name, word, args, types, consts, written, typed),
+{
+    lemma_apart(name, args.len());
+    lemma_names();
+    lemma_said(q, args, types, consts);
+}
+
 /// What KQL means by such a call.
 pub(in crate::kql) proof fn lemma_word_means(
     q: Asked,
@@ -683,7 +814,8 @@ pub(in crate::kql) proof fn lemma_word_means(
         are_settled(args, consts),
         types.len() == args.len(),
         consts.len() == args.len(),
-        word is Extract ==> typed is None,
+        word is Extract || word is ExtractJson ==> typed is None,
+        word is Slice ==> (written[0] ==> consts[0] is Some),
     ensures
         !meaning::calls::is_parse_json(name),
         !meaning::calls::is_window(name),
@@ -744,7 +876,20 @@ pub(in crate::kql) proof fn lemma_word_means(
         ),
         Wording::Trim(..) => lemma_trim_means(q, name, word, args, types, consts, written, typed),
         Wording::Extract => lemma_extract_means(q, name, word, args, types, consts, written, typed),
+        // No name alone asks for it.
+        Wording::Held => {},
         Wording::ExtractAll => lemma_all_means(q, name, word, args, types, consts, written, typed),
+        Wording::ExtractJson => lemma_path_means(
+            q,
+            name,
+            word,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ),
+        Wording::Slice => lemma_slice_means(q, name, word, args, types, consts, written, typed),
     }
 }
 
@@ -828,7 +973,7 @@ pub(in crate::kql) proof fn lemma_gives_text(
 )
     requires
         !(word is Split) && !(word is Part) && !(word is Strcat) && !(word is Delimited) && !(
-        word is Extract) && !(word is ExtractAll),
+        word is Extract) && !(word is ExtractAll) && !(word is Held) && !(word is Slice),
     ensures
         gives_text(word_value(q, word, args, types, consts)),
 {
@@ -942,17 +1087,65 @@ proof fn lemma_is_covered(q: Asked, e: Expr, name: Text, of: Seq<Expr>)
         of.len() == 3 ==> !(of[2].says is Call),
         forall|i: int| 0 <= i < of.len() ==> covered(q, #[trigger] of[i]),
         is_worded(q, name, values_said(q, of), types_said(q, of), constants_said(q, of)),
+        name == "array_slice"@ ==> !meaning::written_here(q, of[0]),
     ensures
         covered(q, e),
 {
     if let Says::Call(c) = e.says {
         assert(values_of(c.args@) =~= of);
+        assert(c.args@[0] == Argument::Of(of[0]));
+        assert(settles_its_list(q, c));
         assert forall|i: int| 0 <= i < c.args@.len() implies (
         #[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a)) by {
             assert(covered(q, of[i]));
         }
         assert(typed_by(c.args@) is None);
     }
+}
+
+/// `array_slice(d, 0, 1)` of a `dynamic` that holds one list.
+proof fn check_slice(q: Asked, e: Expr, d: Expr, from: Expr, to: Expr)
+    requires
+        q.group is None,
+        is_column(q, d, Type::Dyn),
+        one_list(meaning::value(q, d)),
+        is_literal(from, Constant::Int(0), Type::Long),
+        is_literal(to, Constant::Int(1), Type::Long),
+        is_call(e, "array_slice"@, seq![d, from, to]),
+    ensures
+        covered(q, e),
+{
+    letters!["array_slice" "split" "substring" "extract" "replace" "replace_regex" "strcat"
+        "replace_string" "strcat_delim"];
+    let of = seq![d, from, to];
+    let (args, types, consts) = (values_said(q, of), types_said(q, of), constants_said(q, of));
+    assert(types[0] == Type::Dyn && args[0] == meaning::value(q, d));
+    assert(types[1] == Type::Long && consts[1] == Some(Value::Int(0)));
+    assert(types[2] == Type::Long && consts[2] == Some(Value::Int(1)));
+    lemma_is_covered(q, e, "array_slice"@, of);
+}
+
+/// `extract_json("$.a", s)` of a `string` that is there.
+proof fn check_path(q: Asked, e: Expr, path: Expr, s: Expr, a: Constant)
+    requires
+        q.group is None,
+        is_column(q, s, Type::Str),
+        texts(meaning::value(q, s)),
+        a matches Constant::Text(c) && c@ == seq!['$', '.', 'a'],
+        is_literal(path, a, Type::Str),
+        is_call(e, "extract_json"@, seq![path, s]),
+    ensures
+        covered(q, e),
+{
+    letters!["extract_json" "strcat" "split" "trim" "trim_start" "trim_end" "extract_all"
+        "extractall"];
+    let of = seq![path, s];
+    let (args, types, consts) = (values_said(q, of), types_said(q, of), constants_said(q, of));
+    assert(types[1] == Type::Str && consts[1] is None && args[1] == meaning::value(q, s));
+    assert(types[0] == Type::Str && consts[0] == value_in(a));
+    assert(texts(texts_said(q, args, types, consts)[1]));
+    super::json_path::lemma_reads_a_name();
+    lemma_is_covered(q, e, "extract_json"@, of);
 }
 
 /// `split(s, ",")` of a `string` that is there.

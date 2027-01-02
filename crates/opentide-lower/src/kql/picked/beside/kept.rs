@@ -190,9 +190,11 @@ pub(super) proof fn lemma_beside_typed(
         at_work(k, from, q, t),
         had_room(k, after),
         sees(q, w),
+        crate::kql::frame::plans_said(after.s.named(), w),
     ensures
         walked.calls.len() == others_of(aggregates_of(s)).len(),
         had_room(k, walked.mid),
+        crate::kql::frame::plans_said(walked.mid.s.named(), w),
         forall|n: int|
             0 <= n < walked.calls.len() ==> made_ty(#[trigger] walked.calls[n]) == read_type(
                 on_row(q, t, Seq::empty()),
@@ -204,6 +206,7 @@ pub(super) proof fn lemma_beside_typed(
     let shape = on_row(q, t, Seq::empty());
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, the_pick(aggs));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(same_table(walked.row0, walked.rowb));
     let row = choose|row: Record| #[trigger] super::told::is_seen(q, t, e, others, row);
@@ -215,6 +218,7 @@ pub(super) proof fn lemma_beside_typed(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k, walked.row0, walked.mid, walked.row1, e, walked.made, q, t, row, w, here);
+    crate::kql::staged::lemma_reads_on(k, walked.mid, walked.row0, walked.rowb, q, t);
     lemma_calls_asked(on_row(q, t, row), on_row(q, t, Seq::empty()), values_in(others));
     lemma_calls_mean(
         walked.mid,
@@ -230,6 +234,7 @@ pub(super) proof fn lemma_beside_typed(
         here,
     );
     assert(had_room(k, walked.mid));
+    crate::kql::frame::lemma_fewer_plans(walked.mid.s.named(), after.s.named(), w);
     assert forall|n: int| 0 <= n < walked.calls.len() implies made_ty(#[trigger] walked.calls[n])
         == read_type(shape, what_asks(item_value(others[n]))) by {
         let x = item_value(others[n]);
@@ -675,9 +680,91 @@ proof fn lemma_group_best(
     }
 }
 
+/// The sets that the picked rows come from are the groups of the rows in, where the window's rows
+/// are those rows by another order and fall into the same groups.
+#[verifier::spinoff_prover]
+proof fn lemma_homes_group(
+    t: Tabled,
+    all: Seq<Record>,
+    mid: Seq<Record>,
+    few: Seq<Text>,
+    members: Seq<Seq<int>>,
+    which: Seq<int>,
+    heaps: Seq<Seq<int>>,
+    chosen: Seq<int>,
+    homes: Seq<int>,
+)
+    requires
+        groups_rows(t, all, few, members),
+        groups_rows(t, mid, few, heaps),
+        which.len() == all.len(),
+        mid.len() == all.len(),
+        forall|i: int| 0 <= i < all.len() ==> #[trigger] which.contains(i),
+        forall|k: int|
+            #![trigger which[k]]
+            #![trigger mid[k]]
+            0 <= k < mid.len() ==> 0 <= which[k] < all.len() && cells_of(t, mid[k], few)
+                == cells_of(t, all[which[k]], few),
+        chosen.len() == heaps.len(),
+        homes.len() == chosen.len(),
+        forall|g: int| 0 <= g < chosen.len() ==> 0 <= #[trigger] chosen[g] < mid.len(),
+        forall|g: int|
+            0 <= g < homes.len() ==> 0 <= #[trigger] homes[g] < members.len()
+                && members[homes[g]].contains(which[chosen[g]]) && heaps[g].contains(chosen[g]),
+    ensures
+        groups_rows(t, all, few, Seq::new(homes.len(), |g: int| members[homes[g]])),
+{
+    let picks = Seq::new(chosen.len(), |g: int| which[chosen[g]]);
+    let sets = Seq::new(homes.len(), |g: int| members[homes[g]]);
+    assert forall|g: int| 0 <= g < chosen.len() implies {
+        &&& (#[trigger] sets[g]).len() > 0
+        &&& sets[g].contains(picks[g])
+        &&& 0 <= picks[g] < all.len()
+    } by {
+        assert(0 <= homes[g] < members.len());
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+    }
+    assert forall|g: int, k: int| 0 <= g < sets.len() && 0 <= k < sets[g].len() implies 0
+        <= #[trigger] sets[g][k] < all.len() by {
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+    }
+    assert forall|g: int, k: int, m: int|
+        0 <= g < sets.len() && 0 <= k < m < sets[g].len() implies #[trigger] sets[g][k]
+        < #[trigger] sets[g][m] && is_one_group(t, all[sets[g][k]], all[sets[g][m]], few) by {
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+    }
+    assert forall|g: int, h: int| 0 <= g < h < sets.len() implies !is_one_group(
+        t,
+        all[(#[trigger] sets[g])[0]],
+        all[(#[trigger] sets[h])[0]],
+        few,
+    ) by {
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+        assert(0 <= homes[h] < members.len() && 0 <= which[chosen[h]] < all.len());
+        lemma_in_one(t, all, few, members, homes[g], sets[g][0], picks[g]);
+        lemma_in_one(t, all, few, members, homes[h], sets[h][0], picks[h]);
+        if is_one_group(t, mid[chosen[g]], mid[chosen[h]], few) {
+            lemma_same_set(t, mid, few, heaps, g, h, chosen[g], chosen[h]);
+        }
+    }
+    assert forall|i: int| 0 <= i < all.len() implies #[trigger] in_a_group(sets, i) by {
+        assert(which.contains(i));
+        let k = choose|k: int| 0 <= k < which.len() && which[k] == i;
+        assert(in_a_group(heaps, k));
+        let g = choose|g: int| 0 <= g < heaps.len() && (#[trigger] heaps[g]).contains(k);
+        assert(0 <= homes[g] < members.len());
+        lemma_in_one(t, mid, few, heaps, g, k, chosen[g]);
+        assert(0 <= which[chosen[g]] < all.len());
+        assert(in_a_group(members, i));
+        let a = choose|a: int| 0 <= a < members.len() && (#[trigger] members[a]).contains(i);
+        assert(0 <= which[k] < all.len());
+        lemma_same_set(t, all, few, members, a, homes[g], i, picks[g]);
+        assert(sets[g].contains(i));
+    }
+}
+
 /// (K) The groups and picks over the window's rows are groups and picks over the rows in.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
 proof fn lemma_beside_groups(
     q: Asked,
     t: Tabled,
@@ -767,51 +854,22 @@ proof fn lemma_beside_groups(
     let picks = Seq::new(chosen.len(), |g: int| which[chosen[g]]);
     let sets = Seq::new(chosen.len(), |g: int| members[wit(chosen[g]).0]);
     let vals = Seq::new(chosen.len(), |g: int| wit(chosen[g]).1);
+    let homes = Seq::new(chosen.len(), |g: int| wit(chosen[g]).0);
     assert forall|g: int| 0 <= g < chosen.len() implies {
-        &&& (#[trigger] sets[g]).len() > 0
-        &&& sets[g].contains(picks[g])
-        &&& 0 <= picks[g] < all.len()
+        &&& 0 <= #[trigger] homes[g] < members.len()
+        &&& members[homes[g]].contains(which[chosen[g]])
         &&& heaps[g].contains(chosen[g])
     } by {
         assert(0 <= chosen[g] < mid.len());
         assert(0 <= which[chosen[g]] < all.len());
         assert(is_best(t, mid, heaps[g], chosen[g], greatest_of(pick), x_of(by, shown)));
     }
-    assert forall|g: int, k: int| 0 <= g < sets.len() && 0 <= k < sets[g].len() implies 0
-        <= #[trigger] sets[g][k] < all.len() by {
+    lemma_homes_group(t, all, mid, few, members, which, heaps, chosen, homes);
+    assert(sets =~= Seq::new(homes.len(), |g: int| members[homes[g]]));
+    assert forall|g: int| 0 <= g < chosen.len() implies (#[trigger] sets[g]).contains(picks[g]) && 0
+        <= picks[g] < all.len() by {
+        assert(0 <= homes[g] < members.len());
         assert(0 <= which[chosen[g]] < all.len());
-    }
-    assert forall|g: int, k: int, m: int|
-        0 <= g < sets.len() && 0 <= k < m < sets[g].len() implies #[trigger] sets[g][k]
-        < #[trigger] sets[g][m] && is_one_group(t, all[sets[g][k]], all[sets[g][m]], few) by {
-        assert(0 <= which[chosen[g]] < all.len());
-    }
-    assert forall|g: int, h: int| 0 <= g < h < sets.len() implies !is_one_group(
-        t,
-        all[(#[trigger] sets[g])[0]],
-        all[(#[trigger] sets[h])[0]],
-        few,
-    ) by {
-        assert(0 <= which[chosen[g]] < all.len());
-        assert(0 <= which[chosen[h]] < all.len());
-        lemma_in_one(t, all, few, members, wit(chosen[g]).0, sets[g][0], picks[g]);
-        lemma_in_one(t, all, few, members, wit(chosen[h]).0, sets[h][0], picks[h]);
-        if is_one_group(t, mid[chosen[g]], mid[chosen[h]], few) {
-            lemma_same_set(t, mid, few, heaps, g, h, chosen[g], chosen[h]);
-        }
-    }
-    assert forall|i: int| 0 <= i < all.len() implies #[trigger] in_a_group(sets, i) by {
-        assert(which.contains(i));
-        let k = choose|k: int| 0 <= k < which.len() && which[k] == i;
-        assert(in_a_group(heaps, k));
-        let g = choose|g: int| 0 <= g < heaps.len() && (#[trigger] heaps[g]).contains(k);
-        lemma_in_one(t, mid, few, heaps, g, k, chosen[g]);
-        assert(0 <= which[chosen[g]] < all.len());
-        assert(in_a_group(members, i));
-        let a = choose|a: int| 0 <= a < members.len() && (#[trigger] members[a]).contains(i);
-        assert(0 <= which[k] < all.len());
-        lemma_same_set(t, all, few, members, a, wit(chosen[g]).0, i, picks[g]);
-        assert(sets[g].contains(i));
     }
     assert(groups_rows(t, all, few, sets));
     assert forall|g: int| 0 <= g < sets.len() implies is_best(
@@ -922,7 +980,7 @@ proof fn lemma_beside_keep_at(
         at_work(k, from, q, t),
         all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
             window,
             from.plan.formal(),
@@ -944,7 +1002,7 @@ proof fn lemma_beside_keep_at(
             shown_of(the_pick(aggregates_of(s))).ordered,
         ),
         says_plan(kept, p1),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at1),
     ensures
         match table(w, p1, at1) {
@@ -969,6 +1027,7 @@ proof fn lemma_beside_keep_at(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, pick);
     assert(picked_values(keys, pick) == values_in(e));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(walked.made.len() == e.len());
     lemma_beside_typed(k, from, after, s, walked, to, q, t, w);
@@ -1115,10 +1174,10 @@ pub(super) proof fn lemma_beside_kept(
         at_work(k, from, q, t),
         all_suit(walked.calls, saids_of(values_in(others_of(aggregates_of(s))))),
         had_room(k, after),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         known(to.columns@) == after_stage(q, t, s).columns,
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
     ensures
         match table(w, p, at) {
@@ -1142,6 +1201,7 @@ pub(super) proof fn lemma_beside_kept(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, pick);
     assert(picked_values(keys, pick) == values_in(e));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(walked.made.len() == e.len());
     assert(walked.calls.len() == others_of(aggs).len());
