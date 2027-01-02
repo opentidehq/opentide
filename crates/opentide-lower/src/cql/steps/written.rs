@@ -63,14 +63,17 @@ pub(in crate::cql) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {
     decreases DEPTH - depth,
 )]
 pub(in crate::cql) fn without_parens(arg: &Arg, depth: usize) -> (&Arg, usize) {
-    if depth < DEPTH {
-        if let Given::Expr(x) = &arg.is {
-            if let Kind::Paren(inner) = &x.is {
-                return without_parens(inner, depth + 1);
-            }
-        }
+    let inner = match &arg.is {
+        Given::Expr(x) => match &x.is {
+            Kind::Paren(inner) => Some(inner),
+            _ => None,
+        },
+        _ => None,
+    };
+    match inner {
+        Some(inner) if depth < DEPTH => without_parens(inner, depth + 1),
+        _ => (arg, depth),
     }
-    (arg, depth)
 }
 
 /// The text an argument writes out.
