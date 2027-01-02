@@ -59,7 +59,7 @@ use crate::kql::meaning::{Asked, Tabled};
 use crate::kql::sorted::order_is_read;
 #[cfg(verus_keep_ghost)]
 use crate::kql::spread::{
-    are_lists, are_pairs, is_list, is_spread, lemma_lists_once, lemma_spread, list_of, makes,
+    are_pairs, are_plain_lists, is_list, is_spread, lemma_lists_once, lemma_spread, list_of, makes,
     name_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -159,8 +159,10 @@ pub(super) fn applied_column(
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some(pairs) ==> are_lists(known(table.columns@), *of) && are_pairs(pairs@, *of)
-            && of.index is None,
+        r matches Some(pairs) ==> are_plain_lists(known(table.columns@), *of) && are_pairs(
+            pairs@,
+            *of,
+        ) && of.index is None,
 )]
 pub(super) fn direct_column(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
     if of.lists.len() != 1 || of.lists[0].1.is_some() {
@@ -360,7 +362,7 @@ impl Kql<'_> {
     /// That expansion, by the walk of `mv-expand`.
     #[verus_spec(r =>
         requires
-            are_lists(known(table.columns@), *of),
+            are_plain_lists(known(table.columns@), *of),
             are_pairs(pairs@, *of),
             of.limit is None,
             of.index is None,

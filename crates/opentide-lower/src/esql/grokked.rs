@@ -206,8 +206,8 @@ pub open spec fn group_name(place: nat) -> Text {
 /// `%{WORD:name}`, of ASCII. It reads `%{WORD:a b}` as plain text, and `:` in `(?<a:n:int>…)`
 /// as it does in `%{…}`.
 pub open spec fn names_with(c: char) -> bool {
-    is_letter(c) || '0' <= c <= '9' || c == '_' || c == '-' || c == '.' || c == '@' || c == '['
-        || c == ']'
+    is_letter(c) || '0' <= c <= '9' || c == '_' || c == '-' || c == '.' || c == '@' || c == '[' || c
+        == ']'
 }
 
 /// Whether a column can be the next that a pattern sets: it has a name of characters that are

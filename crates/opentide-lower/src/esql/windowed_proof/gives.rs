@@ -63,10 +63,6 @@ use crate::told::groups::{counted, is_grouped, keys_by};
 use crate::told::rows::{set_on, within};
 use crate::words::{ListKey, MissingKey};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What is written ------------------------------------------------------------------------
@@ -813,7 +809,7 @@ proof fn lemma_mapped(
         assert(sets[picks.len() + n].0 == set[picks.len() + n].0@);
     }
     assert(gone.names =~= names) by {
-        assert forall|k: int| 0 <= k < names.len() implies #[trigger] gone.names[k] == names[k] by {
+        assert forall|k: int| 0 <= k < names.len() implies gone.names[k] == #[trigger] names[k] by {
             assert(name_in(made[k].formal()) == Some(drop[k]@));
             assert(name_in(made[k].formal()) == Some(aggs[k].name));
         }

@@ -239,8 +239,9 @@ pub(in crate::cql) proof fn lemma_pieces_flow(
         // What else is known of a row is of the query's columns alone.
         forall|g: Ground, row: Record, new: Record|
             #![trigger (s.also)(g, row), (s.also)(g, new)]
-            (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c))
-                ==> (s.also)(g, new),
+            (s.also)(g, row) && (forall|c: Text|
+                #![trigger own(c)]
+                !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (s.also)(g, new),
     ensures
         flows(j, names, with_pieces(s, array), behind(shuffled(may), each_by(as_it_was()))),
 {
@@ -326,7 +327,8 @@ pub(in crate::cql) proof fn lemma_pieces_flow(
             }
             assert((s.also)(g, new)) by {
                 assert((s.also)(g, row));
-                assert forall|c: Text| !own(c) implies value_at(new, c) == value_at(row, c) by {
+                assert forall|c: Text| #![trigger own(c)] !own(c) implies value_at(new, c)
+                    == value_at(row, c) by {
                     assert(c != pieces());
                 }
             }
@@ -413,6 +415,14 @@ pub(in crate::cql) open spec fn gone(array: Text) -> means::Naming {
     }
 }
 
+/// Whether every row that the nodes make of one keeps what else is known of a row of the
+/// stage behind them: an event that has an `@id` leaves pieces that have one.
+pub(in crate::cql) open spec fn carried(t: Shape, g: Ground, row: Record, array: Text) -> bool {
+    forall|new: Record, value: Value, at: Value, now: Value| #[trigger]
+        remade(row, new, array, value, at, now) && (value_at(row, "@id"@) is Missing || !(
+        now is Missing)) ==> (t.also)(g, new)
+}
+
 /// Whether the plan is the second `map` over the `expand` of the input.
 pub(in crate::cql) open spec fn says_remade(
     p: means::Plan,
@@ -486,8 +496,9 @@ proof fn lemma_starts(head: Text, c: Text)
                     assert(c.skip(1).take(rest.len() as int) =~= rest);
                 }
                 if c[0] == head[0] && c.skip(1).take(rest.len() as int) == rest {
-                    assert forall|i: int| 0 <= i < head.len() implies c.take(head.len() as int)[i]
-                        == head[i] by {
+                    assert forall|i: int| #![trigger head[i]] 0 <= i < head.len() implies c.take(
+                        head.len() as int,
+                    )[i] == head[i] by {
                         if i > 0 {
                             assert(c.skip(1).take(rest.len() as int)[i - 1] == rest[i - 1]);
                         }
@@ -767,7 +778,7 @@ proof fn lemma_made_rows(
         )[2],
         t.query == query,
         t.cols == split_cols(cols, array),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        carried(t, g, r.row, array),
         made == rows_of(r, o).map_values(
             |x: Tuple|
                 Tuple { row: set_on(x.row, set, None, gone(array), remakes(array)(x.row)), ..x },
@@ -899,7 +910,10 @@ proof fn lemma_made_rows(
             }
         }
         lemma_remade_sound(g, query, cols, r.row, new, array, value, at, now);
-        assert((t.also)(g, new));
+        assert((t.also)(g, new)) by {
+            assert(id == value_at(r.row, "@id"@));
+            assert(id is Missing || !(now is Missing));
+        }
     }
 }
 
@@ -934,7 +948,7 @@ proof fn lemma_run(
         )[2],
         t.query == query,
         t.cols == split_cols(cols, array),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        carried(t, g, r.row, array),
         made == rows_of(r, o).map_values(
             |x: Tuple|
                 Tuple { row: set_on(x.row, set, None, gone(array), remakes(array)(x.row)), ..x },
@@ -1177,9 +1191,13 @@ proof fn lemma_remade_flow(
         !s.cols.numbers.contains("@id"@),
         forall|i: int| 0 <= i < array.len() ==> array[i] != '*',
         forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !inside(array, name),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
         forall|g: Ground, row: Record| #[trigger]
-            (s.also)(g, row) ==> value_at(row, pieces()) == held_list(row, array),
+            (s.also)(g, row) ==> value_at(row, pieces()) == held_list(row, array) && carried(
+                t,
+                g,
+                row,
+                array,
+            ),
         forall|w: World, p: means::Plan| #[trigger]
             says_plan(j, p) && #[trigger] has_plans(w, names) ==> says_remade(p, input, array)
                 && gives_remade(w, p, array),
@@ -1231,9 +1249,13 @@ proof fn lemma_mapped_plan(
         !s.cols.numbers.contains("@id"@),
         forall|i: int| 0 <= i < array.len() ==> array[i] != '*',
         forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !inside(array, name),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
         forall|g: Ground, row: Record| #[trigger]
-            (s.also)(g, row) ==> value_at(row, pieces()) == held_list(row, array),
+            (s.also)(g, row) ==> value_at(row, pieces()) == held_list(row, array) && carried(
+                t,
+                g,
+                row,
+                array,
+            ),
     ensures
         expands_mapped(w, p, input, s, t, listed_does(array, named), values),
 {
@@ -1461,9 +1483,44 @@ proof fn lemma_run_alike(array: Text, x: Event, y: Event, run: Events, named: sp
     }
 }
 
+/// `split()` behind a stage that leaves each event as it is, is `split()` of the events.
+pub(in crate::cql) proof fn lemma_freshened(
+    g: Ground,
+    may: spec_fn(Ground, Events) -> bool,
+    array: Text,
+    named: spec_fn(Text) -> bool,
+    after: Events,
+)
+    requires
+        behind(
+            behind(may, each_by(as_it_was())),
+            on_named(in_any_order(split_lists(array)), named),
+        )(g, after),
+        array.len() > 0,
+        array != "_index"@,
+        array[0] != '@',
+    ensures
+        behind(may, on_named(in_any_order(split_lists(array)), named))(g, after),
+{
+    let first = behind(may, each_by(as_it_was()));
+    let loose = behind(shuffled(may), each_by(as_it_was()));
+    let stage = on_named(in_any_order(split_lists(array)), named);
+    let (b, made) = choose|b: Events, made: Events| #[trigger]
+        first(g, b) && #[trigger] stage(g, b, made) && all_alike(made, after);
+    let (b0, m0) = choose|b0: Events, m0: Events| #[trigger]
+        may(g, b0) && #[trigger] each_by(as_it_was())(g, b0, m0) && all_alike(m0, b);
+    let order = Seq::new(b0.len(), |i: int| i);
+    assert(is_order(order, b0.len()));
+    assert(arranged(b0, order) =~= b0);
+    assert(shuffled(may)(g, b0));
+    assert(loose(g, b));
+    assert(behind(loose, stage)(g, after));
+    lemma_order_absorbed(g, may, array, named, after);
+}
+
 /// `split()` behind a flow that only took the events in another order is `split()` behind
 /// the flow as it was.
-proof fn lemma_order_absorbed(
+pub(in crate::cql) proof fn lemma_order_absorbed(
     g: Ground,
     may: spec_fn(Ground, Events) -> bool,
     array: Text,
@@ -1546,7 +1603,11 @@ pub(in crate::cql) proof fn lemma_pieces_flow_of(
         flows(input, names, s, may),
         array.len() > 0,
         array[0] != '$',
-        forall|g: Ground, row: Record| #[trigger] (s.also)(g, row),
+        forall|g: Ground, row: Record, new: Record|
+            #![trigger (s.also)(g, row), (s.also)(g, new)]
+            (s.also)(g, row) && (forall|c: Text|
+                #![trigger own(c)]
+                !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (s.also)(g, new),
         exists|of: Seq<(String, crate::form::Term)>|
             #![trigger of.len()]
             of.len() == 1 && of[0].0@ == pieces() && (forall|p: means::Plan| #[trigger]
@@ -1595,7 +1656,7 @@ pub(in crate::cql) proof fn lemma_split_column(
         !s.cols.numbers.contains("@id"@),
         forall|i: int| 0 <= i < array.len() ==> array[i] != '*',
         forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !inside(array, name),
-        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        forall|g: Ground, row: Record| #[trigger] (s.also)(g, row) ==> carried(t, g, row, array),
         forall|w: World, p: means::Plan| #[trigger]
             says_plan(j, p) && #[trigger] has_plans(w, names) ==> says_remade(p, input, array)
                 && gives_remade(w, p, array),

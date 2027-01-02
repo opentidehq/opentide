@@ -338,11 +338,9 @@ pub(crate) open spec fn places_all(of: Seq<Expr>, n: nat, seen: Seq<usize>) -> O
 }
 
 /// The same of the first `n` parts of a chain after the first.
-pub(crate) open spec fn places_rest(
-    of: Seq<(Sign, Expr)>,
-    n: nat,
-    seen: Seq<usize>,
-) -> Option<Seq<usize>>
+pub(crate) open spec fn places_rest(of: Seq<(Sign, Expr)>, n: nat, seen: Seq<usize>) -> Option<
+    Seq<usize>,
+>
     decreases of, n,
 {
     if n == 0 || n > of.len() {
@@ -434,7 +432,8 @@ pub(crate) proof fn lemma_value_cast(name: Text)
         "keyword" "string" "date" "datetime" "geo_point" "geo_shape" "cartesian_point"
         "cartesian_shape"];
     assert("dateperiod"@.len() == 10 && "timeduration"@.len() == 12);
-    assert("bool"@.len() == 4 && "boolean"@.len() == 7 && "int"@.len() == 3 && "integer"@.len() == 7);
+    assert("bool"@.len() == 4 && "boolean"@.len() == 7 && "int"@.len() == 3 && "integer"@.len()
+        == 7);
     assert("keyword"@.len() == 7 && "string"@.len() == 6 && "date"@.len() == 4);
     assert("datetime"@.len() == 8 && "geo_point"@.len() == 9 && "geo_shape"@.len() == 9);
     assert("cartesian_point"@.len() == 15 && "cartesian_shape"@.len() == 15);

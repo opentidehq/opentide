@@ -87,6 +87,8 @@ mod grouped;
 mod hidden;
 mod json_path;
 #[cfg(verus_keep_ghost)]
+mod kept;
+#[cfg(verus_keep_ghost)]
 mod keyed_stage;
 mod kinds;
 #[cfg(verus_keep_ghost)]

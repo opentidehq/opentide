@@ -69,7 +69,7 @@ mod counted_shares;
 #[cfg(verus_keep_ghost)]
 mod counted_spreads;
 #[cfg(verus_keep_ghost)]
-mod counted_sums;
+pub(crate) mod counted_sums;
 #[cfg(verus_keep_ghost)]
 mod counted_table;
 mod counted_tests;

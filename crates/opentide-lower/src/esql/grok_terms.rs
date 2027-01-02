@@ -469,11 +469,11 @@ fn found(of: &Term, one: bool, pattern: &str, inner: &str) -> Term {
 }
 
 // The number of a text -----------------------------------------------------------------------------
-/// What [`number_of`] promises: the number that a type makes of the element, which is a text,
-/// and whether the type takes it.
 #[cfg(verus_keep_ghost)]
 verus! {
 
+/// What [`number_of`] promises: the number that a type makes of the element, which is a text,
+/// and whether the type takes it.
 spec fn numbers(r: (Term, Predicate), to: Number) -> bool {
     &&& plainly(r.0.formal())
     &&& forall|w: World, at: Scope, n: nat, s: Text|

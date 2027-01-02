@@ -276,6 +276,8 @@ proof fn lemma_sits(j: Json, at: Text)
                     == Some(leaf.1) && !nests(leaf.1) by {
                     if path.len() == 0 {
                         assert((at + tail).len() > at.len());
+                        assert(joined(at, path) == at);
+                        assert(false);
                     } else {
                         let rest = path.drop_first();
                         let next = member_path(at, path[0]);
@@ -295,6 +297,10 @@ proof fn lemma_sits(j: Json, at: Text)
                             }
                         }
                         lemma_chosen(members, path[0], i);
+                        assert(walk(members[i].1, rest) == Some(leaf.1) && !nests(leaf.1));
+                        assert(is_member(members, path[0], i));
+                        assert((choose|c: int| #[trigger] is_member(members, path[0], c)) == i);
+                        assert(walk(j, path) == walk(members[i].1, rest));
                     }
                 }
             }
@@ -385,7 +391,7 @@ proof fn lemma_after_name(at: Text, path: Seq<Text>)
 }
 
 /// The member that a name chooses is the one that has it.
-proof fn lemma_chosen(members: Seq<(Text, Json)>, name: Text, i: int)
+pub(super) proof fn lemma_chosen(members: Seq<(Text, Json)>, name: Text, i: int)
     requires
         parses(Json::Object(members)),
         is_member(members, name, i),
