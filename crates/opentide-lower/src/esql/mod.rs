@@ -4,7 +4,7 @@
 //! It reads [`opentide_esql::reading`], plain data. The query's text gives the names of
 //! boxes and of unnamed columns, and says whether two parts are written the same.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 mod among;
 #[cfg(verus_keep_ghost)]
@@ -42,6 +42,7 @@ mod condition_proof;
 mod dates;
 #[cfg(verus_keep_ghost)]
 mod dates_proof;
+mod dedup;
 mod evaluated;
 #[cfg(verus_keep_ghost)]
 mod evaluated_proof;
@@ -62,6 +63,8 @@ mod forked;
 #[cfg(verus_keep_ghost)]
 mod forked_proof;
 #[cfg(verus_keep_ghost)]
+mod inline_proof;
+#[cfg(verus_keep_ghost)]
 mod keyed_proof;
 #[cfg(verus_keep_ghost)]
 mod known_proof;
@@ -81,6 +84,8 @@ mod matched_proof;
 #[cfg(verus_keep_ghost)]
 mod meaning;
 #[cfg(verus_keep_ghost)]
+mod meant_proof;
+#[cfg(verus_keep_ghost)]
 mod metadata_proof;
 #[cfg(verus_keep_ghost)]
 mod named_proof;
@@ -95,6 +100,7 @@ mod outline;
 mod paired;
 #[cfg(verus_keep_ghost)]
 mod renamed_proof;
+mod result;
 mod rounded;
 mod same;
 mod settled;
@@ -141,18 +147,22 @@ mod unsorted_proof;
 pub(crate) mod value;
 mod whole;
 mod widened;
+#[cfg(verus_keep_ghost)]
+mod windowed_proof;
 
 use std::sync::LazyLock;
 
-use opentide_esql::reading::{self, Does};
+use opentide_esql::reading::{self, Does, Query};
 use vstd::prelude::*;
 
-use self::expr::{Env, Lower};
-use self::value::stored;
-use crate::form::{Argument, Boxed, From, Limit, Plan, Term, Why, under};
+use self::expr::{Columns, Env, Lower};
+#[cfg(verus_keep_ghost)]
+use self::result::{Drafted, says_query, tree_of};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{From, Limit, Plan, under};
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::BoxRows;
 
 /// How many rows a query gives that states no `LIMIT`.
 #[verus_verify]
@@ -178,7 +188,10 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// The profile of the language.
+// unproved(library): std reads a profile when it is first asked for
 #[must_use]
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r.says().language == "esql"@)]
 pub fn profile() -> &'static Profile {
     &PROFILE
 }
@@ -200,31 +213,51 @@ pub struct Context {
 /// # Errors
 ///
 /// When it does not parse, or is no query.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        // It refuses only a text that does not parse or has no query, or says `Long`: of a text
+        // that is too long, or where not even a box of the whole text can be sealed
+        // (`session::whole`), which nothing here rules out.
+        r matches Err(why) ==> tree_of(source@) is None || tree_of(source@) == Some(None::<Query>)
+            || why is Long,
+        tree_of(source@) is None || tree_of(source@) == Some(None::<Query>) ==> r is Err,
+        tree_of(source@) matches Some(Some(of)) ==> {
+            &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
+            &&& r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> exists|d: Drafted<'_>| #[trigger]
+                says_query(it.module@, source@, context, of, d)
+        },
+)]
 pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
-    let query = match reading::read(source) {
-        Err(unread) => return Err(Refused::Syntax(Some(unread.at), unread.says)),
-        Ok(None) => return Err(Refused::Empty),
-        Ok(Some(query)) => query,
+    let Some(query) = parsed(source)? else {
+        return Err(Refused::Empty);
     };
     if source.len() > i32::MAX as usize {
         return Err(Refused::Long);
     }
     let mut s = Session::new(profile(), source);
     outline::told(&mut s, source, &query);
-    let ecs = match query.main.steps.first().map(|step| &step.does) {
-        Some(Does::From(of)) if of.subqueries.is_empty() => {
-            opentide_ecs::indices_are_ecs(&of.indices)
+    let ecs = if query.main.steps.is_empty() {
+        false
+    } else {
+        match &query.main.steps[0].does {
+            Does::From(of) => of.subqueries.is_empty() && sources::holds_ecs(&of.indices),
+            _ => false,
         }
-        _ => false,
+    };
+    let asked = match context.limit {
+        Some(most) => most,
+        None => DEFAULT_ROWS,
     };
     let mut lower = Lower {
         s,
         text: source,
         names: &query.names,
         env: Env {
+            columns: Columns(Vec::new()),
+            open: false,
             ecs,
-            ..Env::default()
+            clock: false,
+            series: false,
         },
         aggs: None,
         named: 0,
@@ -232,40 +265,50 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         carried: Vec::new(),
         // No more than any query gives: a `SORT` that is left out for a greater cut than the one
         // at the end would be lost.
-        last_cut: context.limit.unwrap_or(DEFAULT_ROWS).min(MOST_ROWS),
+        last_cut: if asked < MOST_ROWS { asked } else { MOST_ROWS },
     };
+    proof_decl! { let ghost first = lower; }
     let main = lower.whole(&query, context);
-    // The result has these under the query's own names.
-    let mut shown: Vec<(String, Term)> = Vec::new();
-    for (name, column) in lower.env.columns.list() {
-        if column.stored != stored(name) {
-            shown.push((stored(name), Term::field(&column.stored, None)));
-        }
+    proof_decl! {
+        let ghost now = lower;
+        let ghost rows = main.formal();
     }
-    shown.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    let main = if shown.is_empty() {
-        main
-    } else {
-        main.map(shown)
-    };
-    // A setting changes what the whole query means.
-    let main = query.settings.iter().fold(main, |main, set| {
-        let args = vec![Argument::Of(Term::text(&lower.of(*set)))];
-        Plan::boxed(
-            Boxed::new("SET", Why::Unsupported, args),
-            vec![main],
-            BoxRows::Any,
-        )
-        .at(*set, &[])
-    });
+    // The result has these under the query's own names.
+    let main = lower.named_result(main);
+    proof_decl! { let ghost named = main.formal(); }
+    // The text is that of the whole query, in every part of it.
+    lower.text = source;
+    let main = lower.settings(main, query.settings.as_slice());
+    proof_decl! { let ghost node = main.formal(); }
     if lower.narrow {
         lower.s.bound(
             "integer",
-            Limit::by(From::Engine, i32::MAX.unsigned_abs()),
+            Limit::by(From::Engine, i32::MAX as u32),
             "Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64.",
         );
     }
-    lower.s.finish_boxing(main)
+    let r = lower.s.finish_boxing(main);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+            let d = Drafted { first, now, rows, named, node };
+            assert(says_query(r->Ok_0.module@, source@, context, query, d));
+        }
+    }
+    r
+}
+
+/// The tree of a text: `None` where it has no query.
+// unproved(library): `opentide_esql::reading` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(query) => tree_of(source@) == Some(query),
+            Err(_) => tree_of(source@) is None,
+        },
+)]
+fn parsed(source: &str) -> Result<Option<Query>, Refused> {
+    reading::read(source).map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))
 }
 
 // unproved(no-promise): what it says of the place decides only which of two plans that

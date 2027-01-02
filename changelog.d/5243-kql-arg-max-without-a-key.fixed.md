@@ -1,0 +1,1 @@
+- **An explained KQL `summarize arg_max(x, *)` without `by` gives the columns of one row** ([#5243](https://github.com/opentidehq/opentide/issues/5243)). Where several rows had the greatest `x`, each column could come from another of them. It picks one row first, and reads every column of that one, also for `arg_min` and `take_any`.

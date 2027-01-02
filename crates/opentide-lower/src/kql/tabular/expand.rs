@@ -538,12 +538,8 @@ impl Kql<'_> {
             let param = format!("row::{name}");
             cells.push(Term::param(&param));
             let field = Term::field(name, None);
-            // Only a column whose list some stage makes rows of is read otherwise.
-            let (term, held) = if table.copies.wants(name) {
-                held::with_lists(field, &table.copies)
-            } else {
-                (field, false)
-            };
+            // A column of lists comes back from the pipeline as it stood.
+            let (term, held) = held::with_lists(field, &table.copies);
             if held {
                 read.push(param.clone());
                 whole.push(name);
@@ -595,6 +591,13 @@ impl Kql<'_> {
         let rows = rows.with(|plan| each_kept(plan, expand, number.as_deref(), &kept, then));
         let made = self.stages(stages, rows, self.ordered);
         let made = Self::unordered(made);
+        // An `apply` gives the row's value where the plan's is missing, and here null is the value.
+        for (name, _) in &made.columns {
+            let may_be = table.open || table.find(name).is_some();
+            if may_be && !gone.contains(name) {
+                gone.push(name.clone());
+            }
+        }
         table.columns.retain(|(n, _)| !gone.contains(n));
         // The row's own columns stay, but for the lists': the inner ones hide
         // those of the same name.

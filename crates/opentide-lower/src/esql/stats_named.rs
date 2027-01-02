@@ -5,7 +5,7 @@
 //!
 //! [`Lower::stats`] lowers the fields that nothing shadows, which are those
 //! [`stages::query`](super::stages) reads of a `STATS` (`last_named`, `given_fields`).
-mod inline;
+pub(super) mod inline;
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Field, Stats};

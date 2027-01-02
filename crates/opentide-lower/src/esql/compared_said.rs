@@ -184,12 +184,9 @@ pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
             a,
             s,
         )
-        // An IPv4 text beside a value that may hold addresses is equal to the address
-        // as IPv6 too, which the lowering asks for: it is left out of the proof.
-        &&& op is Eq || op is Ne ==> (at matches Some(s) ==> ipv4_text(s) ==> !(tb is Ip
-            || tb is Unknown))
-        &&& op is Eq || op is Ne ==> (bt matches Some(s) ==> ipv4_text(s) ==> !(ta is Ip
-            || ta is Unknown))
+        // What std reads as an IPv4 address the engine reads as no date.
+        &&& at matches Some(s) ==> ipv4_text(s) ==> !meaning::finer(s)
+        &&& bt matches Some(s) ==> ipv4_text(s) ==> !meaning::finer(s)
         &&& !(op is Eq || op is Ne) ==> order_meets(
             q,
             a,
@@ -1056,9 +1053,26 @@ pub(super) open spec fn ipv4_alt(first: Val, second: Val) -> bool {
     (first.ty is Ip || first.ty is Unknown) && (text_of(second) matches Some(s) && ipv4_text(s))
 }
 
-/// The same of either operand being the first.
-pub(super) open spec fn ipv4_pair(a: Val, b: Val) -> bool {
-    ipv4_alt(a, b) || ipv4_alt(b, a)
+/// Whether an address is one of IPv6 that an IPv4 one maps to.
+pub(super) open spec fn mapped_address(a: Value) -> bool {
+    a matches Value::Ip(true, n) && 0xffff_0000_0000 <= n <= 0xffff_ffff_ffff
+}
+
+/// Whether a value of the lowering is the mapped address `a`, wherever it stands.
+pub(super) open spec fn maps_to(of: Val, a: Value) -> bool {
+    &&& mapped_address(a)
+    &&& forall|w: World, at: Scope| #[trigger] held(w, at, of, a)
+}
+
+/// Whether the others that `equal` is given are an IPv4 text beside an address or a
+/// value of no known type, and then the mapped address of it.
+pub(super) open spec fn also_mapped(of: Val, values: Seq<Val>) -> bool {
+    &&& values.len() == 2
+    &&& of.ty is Ip || of.ty is Unknown
+    &&& text_of(of) is None
+    &&& text_of(values[0]) matches Some(s) && !meaning::finer(s)
+    &&& text_of(values[1]) is None && !(values[1].ty is Vector)
+    &&& exists|a: Value| #[trigger] maps_to(values[1], a)
 }
 
 /// What `equal` and `negated_if` made of two operands: `r_eq` is the equality of
@@ -1085,8 +1099,12 @@ pub(super) open spec fn equal_made(
     } else {
         rv
     }
-    &&& text_of(first) is Some ==> text_of(second) is Some
-    &&& forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+    &&& text_of(first) is Some ==> text_of(
+        second,
+    ) is Some
+    // What is asked of a text beside its mapped address too takes these of the two.
+    &&& (ipv4_alt(first, second) ==> text_of(first) is None && !meaning::finer(text_of(second)->0))
+        ==> forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
         #![trigger stays_truth(w, r_eq, at, equal_truth(q, first, seq![second], v, vs))]
         asked(q, w) && held(w, at, first, v) && held_each(w, at, seq![second], vs) && equal_premise(
             q,
@@ -1131,7 +1149,7 @@ pub(super) proof fn lemma_truth_equal(
         stands.several == whole.several,
         gives_expr(l1, lv, left, stands),
         gives_expr(l2, rv, right, stands),
-        !ipv4_pair(lv, rv) ==> finished(lv, rv, op, r),
+        finished(lv, rv, op, r),
         reads_no_casing(op, left, right, whole.several, whole.under_not),
     ensures
         truth_of(before, r, expr, whole),
@@ -1193,7 +1211,7 @@ proof fn lemma_truth_equal_at(
         stands.several == whole.several,
         gives_expr(l1, lv, left, stands),
         gives_expr(l2, rv, right, stands),
-        !ipv4_pair(lv, rv) ==> finished(lv, rv, op, r),
+        finished(lv, rv, op, r),
         reads_no_casing(op, left, right, whole.several, whole.under_not),
         fits(before, q, w, at),
         covered(q, whole.choosing, expr),
@@ -1208,7 +1226,6 @@ proof fn lemma_truth_equal_at(
     reveal(agrees_compared);
     lemma_text_value(q, left);
     lemma_text_value(q, right);
-    assert(!ipv4_pair(lv, rv));
     let (r_eq, swap, first, second) = choose|r_eq: Predicate, swap: bool, first: Val, second: Val|
      #[trigger]
         equal_made(lv, rv, op, r, r_eq, swap, first, second);
@@ -1219,6 +1236,9 @@ proof fn lemma_truth_equal_at(
         (a, b)
     };
     lemma_equal_premise(q, expr, op, left, right, lv, rv, first, second, swap);
+    assert(ipv4_alt(first, second) ==> text_of(first) is None && !meaning::finer(
+        text_of(second)->0,
+    ));
     assert(asked(q, w));
     assert(held(w, at, lv, a));
     assert(held(w, at, rv, b));
