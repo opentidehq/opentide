@@ -40,6 +40,7 @@ license-files = [
     "data/catalogs/sigma/LICENSE-DRL-1.1.md",
     "data/catalogs/sigma/NOTICE",
     "data/catalogs/tz/NOTICE",
+    "data/catalogs/unicode/LICENSE.txt",
     "data/catalogs/yara/LICENSE-BSD-3-Clause-libyara.txt",
     "data/catalogs/yara/LICENSE-BSD-3-Clause-YARA-X.txt",
     "data/catalogs/yara/NOTICE",

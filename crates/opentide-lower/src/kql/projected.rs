@@ -53,6 +53,10 @@ use crate::told::applied::{
 use crate::told::outcomes;
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -1760,12 +1764,14 @@ proof fn lemma_project(
             "map"@,
             seq![("input"@, j), ("set"@, each_pair(set)), ("keep"@, each_name(stay))],
         ),
+        super::frame::extends(k.s.named(), after.s.named()),
     ensures
-        gives(r, k.s.named(), q, after_stage(q, t, s)),
+        gives(r, after.s.named(), q, after_stage(q, t, s)),
 {
+    super::staged::lemma_more_named(j, k.s.named(), after.s.named(), q, t);
     reveal(gives);
     let more = after_stage(q, t, s);
-    let named = k.s.named();
+    let named = after.s.named();
     let items = items_of(s);
     let shape = on_row(q, t, Seq::empty());
     assert forall|w: World, p: means_as::Plan, at: Scope|
@@ -1776,6 +1782,7 @@ proof fn lemma_project(
         p,
         at,
     ) by {
+        super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_projects(r, j, set, stay, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
             assert(gives_so(q, t, w, *input, at.part(0)));
@@ -1841,8 +1848,9 @@ proof fn lemma_project_goes_on(
         reads_table(k, row0, q, t),
         covers_project(q, t, items_of(s)),
         sees(q, w),
+        super::staged::all_apart(k.s.named()),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row0,
         had_room(k, after) ==> forall|n: int|
             0 <= n < made.len() ==> (#[trigger] made[n]).1 == type_of(
@@ -1869,12 +1877,15 @@ proof fn lemma_project_goes_on(
     };
     assert(asks(one, w, here));
     lemma_all_mean(k, row0, after, row1, items, made, one, shape, w, here);
+    let v = super::frame::lemma_run_with(q, w, after.s.named());
+    assert(asks(one, v, here));
+    lemma_all_mean(k, row0, after, row1, items, made, one, shape, v, here);
     if had_room(k, after) {
         assert forall|n: int| 0 <= n < made.len() implies (#[trigger] made[n]).1 == type_of(
             shape,
             item_value(items[n]),
         ) by {
-            assert(means_term(made[n], one, w, here, item_value(items[n])));
+            assert(means_term(made[n], one, v, here, item_value(items[n])));
         }
     }
 }
@@ -1947,13 +1958,14 @@ proof fn lemma_projected_work(
                 on_row(q, t, Seq::empty()),
                 item_value(items_of(s)[n]),
             ),
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         is_alone(from, to, set, stay, columns),
         at_work(k, from, q, t),
     ensures
         at_work(after, to, q, after_stage(q, t, s)),
 {
     lemma_typed_columns(q, t, s, columns, made);
+    super::staged::lemma_at_work_on(k, after, from, q, t);
 }
 
 /// A walk of the row of a table reads its rows.
@@ -1970,12 +1982,13 @@ proof fn lemma_reads_from(k: Kql, from: Table, row0: Row, q: Asked, t: Tabled)
         from.copies.keeps_none(),
         from.order@.len() == 0,
 {
+    super::sourced::lemma_at_hand(k, q);
 }
 
 /// What is left to say of a step that goes on.
 proof fn lemma_carried(k: Kql, from: Table, after: Kql, to: Table, q: Asked, t: Tabled, u: Tabled)
     requires
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
     ensures
         (had_room(k, after) ==> at_work(after, to, q, u) && (stands(k, from, q, t) ==> stands(
             after,
@@ -2007,7 +2020,7 @@ proof fn lemma_projected_stands(
         s.is is Project,
         walks_terms(k, row0, after, row1, values_in(items_of(s)), made),
         reads_table(k, row0, q, t),
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         had_room(k, after),
         covers_project(q, t, items_of(s)),
         stands(k, from, q, t),

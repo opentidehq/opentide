@@ -119,7 +119,7 @@ proof fn lemma_same_key(t: Told, cols: Columns, keys: Seq<Expr>, names: Seq<Text
 }
 
 /// What a column of a row may hold, each of a row without the columns of a `SORT` does.
-proof fn lemma_flat_left(row: Record)
+pub(super) proof fn lemma_flat_left(row: Record)
     requires
         flat_row(row),
     ensures

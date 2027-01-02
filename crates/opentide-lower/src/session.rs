@@ -28,9 +28,9 @@ use crate::form::{
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     cut_members, cuts_of, each, each_its_name, lemma_absent, lemma_after, lemma_cuts_names,
-    lemma_form_is_object, lemma_json, lemma_module, lemma_module_alert, lemma_module_cuts,
-    lemma_module_names, lemma_module_once, lemma_there, listed, members_of, module_says,
-    nodes::is_node, written,
+    lemma_each_read, lemma_form_is_object, lemma_json, lemma_module, lemma_module_alert,
+    lemma_module_cuts, lemma_module_names, lemma_module_once, lemma_there, listed, members_of,
+    module_says, nodes::is_node, says_some, written,
 };
 use crate::mend::mended;
 #[cfg(verus_keep_ghost)]
@@ -173,6 +173,29 @@ pub struct Session<'q> {
     parts: usize,
     large: Vec<ByteSpan>,
 }
+
+/// The plans that had names at some time, and the profile followed ([`Session::kept`]).
+#[verus_verify]
+pub(crate) struct Kept {
+    plans: Vec<(String, Json)>,
+    profile: &'static Profile,
+}
+
+verus! {
+
+impl Kept {
+    /// The plans, as the definition has them.
+    pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
+        members_of(self.plans@)
+    }
+
+    /// The profile.
+    pub closed spec fn follows(self) -> &'static Profile {
+        self.profile
+    }
+}
+
+} // verus!
 
 /// The expansions a [`Session::step_out`] set aside.
 #[verus_verify]
@@ -445,6 +468,94 @@ impl Session<'_> {
             i += 1;
         }
         false
+    }
+
+    /// The plans that have names so far, once more, with the profile.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.named() == self.named(),
+            r.follows() == self.follows(),
+    )]
+    pub(crate) fn kept(&self) -> Kept {
+        Kept {
+            plans: copied_plans(&self.plans),
+            profile: self.profile,
+        }
+    }
+
+    /// Has the plans with names that it had then.
+    #[verus_spec(
+        ensures
+            final(self).named() == kept.named(),
+            final(self).follows() == kept.follows(),
+            final(self).large() == old(self).large(),
+    )]
+    pub(crate) fn put_back(&mut self, kept: Kept) {
+        self.plans = kept.plans;
+        self.profile = kept.profile;
+    }
+
+    /// Whether no two plans have one name, and none has the query's own.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r ==> !is_named(self.named(), "main"@),
+            r ==> forall|i: int, j: int|
+                0 <= i < j < self.named().len() ==> (#[trigger] self.named()[i]).0 != (
+                    #[trigger] self.named()[j]).0,
+    )]
+    pub(crate) fn apart(&self) -> bool {
+        !self.has_plan("main") && told_apart(&self.plans)
+    }
+
+    /// Whether the module's reader reads this plan and each that has a name so far.
+    /// It reads them as one module, with this one last, so it says no too where they
+    /// are not one: where a name comes twice, say.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r ==> says_some(plan.formal()),
+            r ==> forall|i: int|
+                0 <= i < self.named().len() ==> says_some((#[trigger] self.named()[i]).1),
+    )]
+    pub fn reads(&self, plan: &Plan) -> bool {
+        let mut all = copied_plans(&self.plans);
+        proof_decl! { let ghost before = all@; }
+        proof_decl! { let ghost read = self.named().push(("main"@, plan.formal())); }
+        all.push(("main".to_owned(), copy(plan.draft())));
+        proof! {
+            assert(members_of(all@) =~= members_of(before).push(("main"@, plan.formal())));
+        }
+        if !told_apart(&all) {
+            return false;
+        }
+        let mut more = Vec::new();
+        if !self.tokenizers.is_empty() {
+            more.push(("tokenizers", patterns(&self.tokenizers)));
+        }
+        proof! {
+            reveal_strlit("plans");
+            reveal_strlit("alert");
+            reveal_strlit("tokenizers");
+        }
+        let draft = assembled(self.profile, all, more);
+        match Checked::of(draft) {
+            Ok(_it) => {
+                proof! {
+                    lemma_module(_it.form(), read, _it@);
+                    lemma_each_read(_it@, read);
+                    assert(read[self.named().len() as int].1 == plan.formal());
+                    assert forall|i: int| 0 <= i < self.named().len() implies says_some(
+                        (#[trigger] self.named()[i]).1,
+                    ) by {
+                        assert(read[i] == self.named()[i]);
+                    }
+                }
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// The plans that have a name, as they are drafted.
@@ -1079,6 +1190,71 @@ const fn no_rule() -> Json {
     }
 }
 
+/// Plans with their names, once more.
+#[verus_spec(r =>
+    ensures
+        members_of(r@) == members_of(of@),
+)]
+fn copied_plans(of: &[(String, Json)]) -> Vec<(String, Json)> {
+    let mut all: Vec<(String, Json)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            members_of(all@) == members_of(of@).take(i as int),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let one = (of[i].0.as_str().to_owned(), copy(&of[i].1));
+        proof_decl! { let ghost before = all@; }
+        proof! { assert((one.0@, json(one.1)) == members_of(of@)[i as int]); }
+        all.push(one);
+        proof! {
+            assert(members_of(all@) =~= members_of(before).push(members_of(of@)[i as int]));
+            assert(members_of(of@).take(i + 1) =~= members_of(of@).take(i as int).push(
+                members_of(of@)[i as int],
+            ));
+        }
+        i += 1;
+    }
+    proof! { assert(members_of(of@).take(i as int) =~= members_of(of@)); }
+    all
+}
+
+/// Whether no name comes twice.
+#[verus_spec(r =>
+    ensures
+        r ==> forall|i: int, j: int|
+            0 <= i < j < of@.len() ==> (#[trigger] members_of(of@)[i]).0 != (
+            #[trigger] members_of(of@)[j]).0,
+)]
+fn told_apart(of: &[(String, Json)]) -> bool {
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= of@.len(),
+            forall|a: int, b: int| 0 <= a < b < j ==> (#[trigger] of@[a]).0@ != (#[trigger] of@[b]).0@,
+        decreases of@.len() - j,
+    ))]
+    while j < of.len() {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j < of@.len(),
+                forall|a: int| 0 <= a < i ==> (#[trigger] of@[a]).0@ != of@[j as int].0@,
+            decreases j - i,
+        ))]
+        while i < j {
+            if of[i].0.as_str() == of[j].0.as_str() {
+                return false;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    true
+}
+
 #[verus_spec(r => ensures json(r) == each(of@))]
 fn names(of: &[String]) -> Json {
     let mut all = Vec::with_capacity(of.len());
@@ -1294,6 +1470,29 @@ mod tests {
             ]),
             "a plan is not named: main"
         );
+    }
+
+    /// Plans are read as one module: a reference to one that has no name is not, and nor
+    /// are two plans of one name.
+    #[test]
+    fn plans_are_read_with_those_that_have_names() {
+        let profile = crate::datadog::profile().unwrap();
+        let mut s = Session::new(profile, "");
+        let language = profile.language().to_owned();
+        let one = || {
+            let of = Boxed::new(
+                &language,
+                Why::Unsupported,
+                vec![Argument::Of(crate::form::Term::text("x"))],
+            );
+            Plan::boxed(of, Vec::new(), BoxRows::Any).at(ByteSpan::new(0, 0), &[])
+        };
+        assert!(s.reads(&one()));
+        assert!(!s.reads(&Plan::named("a")));
+        let a = s.plan("a", one(), false);
+        assert!(s.reads(&a));
+        s.plan("a", one(), false);
+        assert!(!s.reads(&one()));
     }
 
     /// A name is declared once, with the pattern that it was first given.

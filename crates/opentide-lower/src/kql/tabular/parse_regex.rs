@@ -14,7 +14,6 @@
 //!   no other. A `string` column whose group takes no part is `""`, and the row stays.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use super::parse::{are_apart, marked, tested, with_columns};
@@ -324,6 +323,7 @@ impl Kql<'_> {
             of.regex || of.flags@.len() > 0,
         ensures
             walks_parse(*old(self), table, *final(self), r, *of),
+        decreases *of, 6nat,
     )]
     pub(super) fn parsed_by_regex(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
         proof_decl! { let ghost (k, from) = (*self, table); }
@@ -368,6 +368,7 @@ impl Kql<'_> {
                 ).len() as int] == regex_count(of.parts@, i as nat) + 1,
         ensures
             walks_regex(*old(self), table, *final(self), r, *of),
+        decreases *of, 5nat,
     )]
     fn parsed_by_pattern(
         &mut self,
@@ -380,6 +381,7 @@ impl Kql<'_> {
         proof_decl! { let ghost (k, from) = (*self, table); }
         let mut row = Row::of(&table);
         proof_decl! { let ghost row0 = row; }
+        proof! { assert(super::less::is_part(of.of->0, of.of)); }
         let made = self.term(column, &mut row);
         proof_decl! { let ghost (row1, was) = (row, made); }
         let (term, ty) = made;
@@ -1086,7 +1088,6 @@ proof fn lemma_back(s: Text, of: spec_fn(char) -> bool)
 }
 
 } // verus!
-
 #[cfg(test)]
 mod tests {
     use super::{Written, pattern};

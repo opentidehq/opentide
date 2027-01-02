@@ -580,7 +580,7 @@ pub(super) proof fn lemma_beside_completed(
         at_work(k, from, q, t),
         all_suit(walked.calls, others_of(aggregates_of(s))),
         had_room(k, after),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
             window,
             from.plan.formal(),
@@ -589,7 +589,7 @@ pub(super) proof fn lemma_beside_completed(
         ),
         is_completed(node, window, walked.set),
         says_plan(node, p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
     ensures
         match table(w, p, at) {

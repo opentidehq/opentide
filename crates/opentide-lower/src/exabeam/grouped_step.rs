@@ -394,7 +394,6 @@ pub(super) proof fn lemma_key_read(
     assert(keeps_entry(of, out, e));
     let by = results::read_by(q, columns[first]);
     assert(named[e].1 == out[e].from.means());
-    assert(by.unsaid is None);
     let other = choose|other: int|
         0 <= other < keys.len() && lower((#[trigger] keys[other]).name) == lower(by.name)
             && named[e].1 == (Named {

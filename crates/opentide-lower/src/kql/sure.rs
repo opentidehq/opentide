@@ -678,6 +678,7 @@ pub(in crate::kql) proof fn lemma_name_column(parts: Seq<Piece>, n: int, k: int)
 }
 
 /// Where sure, what a `map` makes of a row is what KQL says of its text.
+#[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_row_made(
     q: Asked,
     t: Tabled,

@@ -171,6 +171,10 @@ pub(super) ghost struct Asked {
     pub(super) told: vstd::set::Set<Text>,
     /// The table that each `let` of one stands for, by where the query writes it.
     pub(super) lets: Map<int, Tabular>,
+    /// The bodies of a `toscalar` or an `in (T)` that the reader of the theorem has shown to be
+    /// covered, with what the numbers of `Stands::Given` stand for where each is read. No
+    /// meaning looks at it ([`super::sourced::sound`]).
+    pub(super) reads: spec_fn(Map<nat, Bound>, Tabular) -> bool,
 }
 
 /// One row of a side of a `join`, with what is known of its columns.
