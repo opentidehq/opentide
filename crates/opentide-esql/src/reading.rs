@@ -1140,8 +1140,6 @@ struct NullTest {
     all_say: (bool, bool),
     /// The nearest `AND` or `OR` around it, in [`Logic`]s.
     logic: usize,
-    /// How many `NOT`s are around it.
-    nots: usize,
     /// For how many it counts: beside `NOT (NOT n IS NULL)` or a constant two tests have no rule.
     counts: usize,
 }
@@ -1174,7 +1172,7 @@ impl NullTest {
     }
 
     /// Whether the two have to hold together: what is nearest around both is an `AND`, or an `OR`
-    /// with an odd number of `NOT`s around the one, which is as good as an `AND`.
+    /// with an odd number of `NOT`s around it, which is as good as an `AND`.
     fn meets(&self, other: &Self, all: &[Logic]) -> bool {
         let (mut one, mut two) = (self.logic, other.logic);
         while one != two {
@@ -1188,8 +1186,7 @@ impl NullTest {
                 two = right.around;
             }
         }
-        all.get(one)
-            .is_none_or(|of| of.is_and || (self.nots - of.nots) % 2 == 1)
+        all.get(one).is_none_or(|of| of.is_and || of.nots % 2 == 1)
     }
 }
 
@@ -3677,7 +3674,6 @@ impl Reader<'_> {
                         says: (is_value, near % 2 == 1),
                         all_say: (is_value, nots % 2 == 1),
                         logic: around,
-                        nots,
                         counts: if is_twice { 2 } else { counts },
                     });
                 }
@@ -3798,8 +3794,14 @@ impl Reader<'_> {
                 let read = before.iter().map(|(of, _)| (*of, true));
                 self.ask(&read.chain([(of, false)]).collect::<Vec<_>>());
             }
-            let read = own.iter().map(|of| (of, true));
-            self.ask(&before.iter().copied().chain(read).collect::<Vec<_>>());
+            // Those before by the text up to the aggregates where these have one answer, which is
+            // theirs, and by their own where they have several.
+            let last = own.last().filter(|last| {
+                let mut all = own.iter();
+                all.all(|of| self.said(of) == self.said(last))
+            });
+            let last = last.map(|of| (of, true));
+            self.ask(&before.iter().copied().chain(last).collect::<Vec<_>>());
         }
     }
 

@@ -2024,6 +2024,7 @@ fn a_condition_with_many_null_tests_in_two_spellings_is_not_read() {
         "FROM t | WHERE n IS NOT NULL AND (n IS NOT NULL OR t) AND (n IS NOT NULL OR m == 1)",
         "FROM t | WHERE n IS NOT NULL | WHERE n IS NOT NULL | WHERE n IS NOT NULL AND t",
         "FROM t | WHERE (n IS NULL AND t) OR (NOT n IS NULL AND m == 1) OR (n IS NOT NULL AND m > 1)",
+        "FROM t | WHERE (n IS NOT NULL AND m > 1) OR (NOT n IS NULL AND m == 1) OR (n IS NULL AND t)",
         "FROM t | WHERE CASE(n IS NOT NULL, t, l) AND CASE(t, n IS NOT NULL, l) AND NOT n IS NULL",
         "FROM t | WHERE n IS NOT NULL AND NOT n IS NULL AND NOT m IS NULL",
         "FROM t | WHERE n IS NOT NULL | STATS c = COUNT(*) WHERE NOT n IS NULL BY k",
@@ -2040,8 +2041,8 @@ fn a_condition_with_many_null_tests_in_two_spellings_is_not_read() {
     }
 }
 
-/// Each aggregate that shares a part with the `WHERE` before it is asked by a text of its own: two
-/// have two answers.
+/// Each aggregate that shares a part with the `WHERE` before it is asked by a text of its own, and
+/// so is the `WHERE`: they have different answers.
 #[test]
 fn aggregates_that_are_asked_are_asked_apart() {
     let query = "FROM t | WHERE (n IS NOT NULL) | STATS c = COUNT(*) WHERE (NOT n IS NULL) AND t, \
@@ -2052,7 +2053,9 @@ fn aggregates_that_are_asked_are_asked_apart() {
         let end = query.find(text).unwrap_or_default() + text.len();
         read.contains(&format!("{:?}", opentide_core::ByteSpan::new(start, end)))
     };
-    assert!(asked("NULL) AND t") && asked("AND m == 1"), "{read}");
+    for text in ["NOT NULL)", "NULL) AND t", "AND m == 1"] {
+        assert!(asked(text), "{text}: {read}");
+    }
 }
 
 /// A subquery stays in the query when a side beside it is asked of Elasticsearch.
