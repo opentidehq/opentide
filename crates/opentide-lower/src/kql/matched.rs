@@ -179,6 +179,7 @@ pub(in crate::kql) open spec fn matched(
         may: in_any_order(join_rows(q.names, t, u, pairs, false, kind)),
         given: u.given,
         untold: t.untold || u.untold,
+        sorted: false,
     }
 }
 

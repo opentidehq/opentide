@@ -223,6 +223,12 @@ pub(super) ghost struct Tabled {
     /// `* has` or `search` looks in that column and `distinct *` counts it, so none of them is
     /// covered after it ([`super::found_alone::looks_by_name`]).
     pub(super) untold: bool,
+    /// Whether a `sort` or a `top` put its rows in an order and nothing took it since. "If the
+    /// input to the `summarize` operator isn't sorted, the order of elements in the resulting
+    /// array is undefined", and of `take` "there is no guarantee which records are returned,
+    /// unless the source data is sorted". Stages that go row by row keep it: "many tabular
+    /// operators serialize output whenever the input is already serialized".
+    pub(super) sorted: bool,
 }
 
 /// What an expression is asked of where no row is.

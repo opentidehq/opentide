@@ -529,6 +529,7 @@ pub(in crate::kql) open spec fn unioned(
         may: in_any_order(union_rows(q.names, all, known, inner, tags)),
         given: last_given(q, all),
         untold: exists|i: int| 0 <= i < all.len() && (#[trigger] all[i]).untold,
+        sorted: false,
     };
     if tags matches Some((column_name, _)) && (has_column(columns, column_name) || !in_none(
         columns_in(all),
@@ -1113,6 +1114,7 @@ pub(in crate::kql) open spec fn joined(q: Asked, before: Tabled, s: Stage) -> Ta
                         ),
                         given: right.given,
                         untold: before.untold || right.untold,
+                        sorted: false,
                     }
                 },
                 // Kusto refuses an `on` that pairs other than by equality.

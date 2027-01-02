@@ -22,7 +22,7 @@ use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
 
 use super::Kql;
-pub(in crate::kql) use super::meaning::tables::rows::any_order;
+pub(in crate::kql) use super::meaning::tables::rows::{any_order, reads_freely};
 use super::meaning::tables::rows::{exactly, in_any_order, in_order_of, reorders, with_rows};
 use super::meaning::tables::{after, count_of, sampled, taken};
 use super::meaning::{Asked, Tabled, constant};
@@ -70,7 +70,7 @@ pub(in crate::kql) open spec fn keeps_so_many(n: Option<Expr>) -> bool {
 /// Whether the proof covers a `take`, a `limit` or a `sample` of this table.
 pub(in crate::kql) open spec fn covers_take(t: Tabled, word: Text, n: Option<Expr>) -> bool {
     &&& keeps_so_many(n)
-    &&& word == "sample"@ || any_order(t)
+    &&& word == "sample"@ || reads_freely(t)
 }
 
 /// The number that the query writes is the count that the meaning reads.
@@ -307,12 +307,18 @@ pub(in crate::kql) proof fn lemma_cut(
         lemma_written_count(after(q, t), e);
         assert(count_of(after(q, t), n) == Some(many));
         let mixed = with_rows(t, in_any_order(t.may));
-        let of = if word == "sample"@ {
+        let free = word == "sample"@ || !t.sorted;
+        let of = if free {
             mixed
         } else {
             t
         };
-        let u = taken(of, many);
+        let cut = taken(of, many);
+        let u = if free {
+            Tabled { sorted: false, ..cut }
+        } else {
+            cut
+        };
         assert(after_stage(q, t, s) == u);
         assert(at_work(k, to, q, u));
         if stands(k, from, q, t) {
@@ -330,6 +336,13 @@ pub(in crate::kql) proof fn lemma_cut(
                 assert(reorders(t.may, g, order, Ok(in_order_of(rows, order))));
             }
             lemma_cut_plan(q, t, of, many as u32, k.s.named(), from, to);
+            assert(gives(to.plan.formal(), k.s.named(), q, cut));
+            assert forall|w: World, p: means_as::Plan, at: Scope|
+                says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && bare(
+                    at,
+                ) implies #[trigger] gives_so(q, u, w, p, at) by {
+                assert(gives_so(q, cut, w, p, at));
+            }
         }
     }
 }
