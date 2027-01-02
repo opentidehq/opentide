@@ -338,20 +338,25 @@ pub(in crate::spl) open spec fn spread_from(
     c: Text,
     most: nat,
     may: spec_fn(Ground, Flow) -> bool,
+    stays: spec_fn(Ground) -> bool,
 ) -> spec_fn(Ground, Tuples) -> bool {
     |g: Ground, rows: Tuples|
         exists|was: Flow| #[trigger]
             may(g, was) && was.cols == cols && rows_in(g, of, was) && {
                 let out = rows.map_values(|t: Tuple| t.row);
-                in_line(out, 1) && are_alike(out, spread_said_of(was.rows, c, most))
+                in_line(out, 1) && are_alike(out, spread_said_of(was.rows, c, most, stays(g)))
             }
 }
 
-/// The rows that each of some rows gives, one after the other.
-pub(in crate::spl) open spec fn spread_said_of(rows: Seq<Record>, c: Text, most: nat) -> Seq<
-    Record,
-> {
-    let other = expanded_missing(some_has(rows, c), c);
+/// The rows that each of some rows gives, one after the other, where the field `stays` a column
+/// with no value in it or does not.
+pub(in crate::spl) open spec fn spread_said_of(
+    rows: Seq<Record>,
+    c: Text,
+    most: nat,
+    stays: bool,
+) -> Seq<Record> {
+    let other = expanded_missing(some_has(rows, c) || stays, c);
     rows.map_values(|row: Record| given_by(row, c, most, other)).flatten()
 }
 
@@ -696,6 +701,7 @@ pub(in crate::spl) proof fn lemma_nodes_give(
     most: nat,
     test: Predicate,
     value: Term,
+    stays: spec_fn(Ground) -> bool,
 )
     requires
         order_known(all, order, values),
@@ -722,14 +728,14 @@ pub(in crate::spl) proof fn lemma_nodes_give(
                 w,
                 value,
                 here,
-                or_else(at_of(here.row, c), left_of(here.row, c)),
+                or_else(at_of(here.row, c), left_of(here.row, c, stays(ground(w)))),
             ),
         is_read(c),
         forall|g: Ground, f: Flow, i: int|
             #![trigger may(g, f), f.rows[i]]
             may(g, f) && f.cols == cols && 0 <= i < f.rows.len() ==> opens(f.rows[i], c),
     ensures
-        table_of(j, all, spread_from(of, cols, c, most, may)),
+        table_of(j, all, spread_from(of, cols, c, most, may, stays)),
 {
     hide(opens);
     hide(given_by);
@@ -737,7 +743,7 @@ pub(in crate::spl) proof fn lemma_nodes_give(
     hide(is_early);
     hide(in_line);
     reveal(table_of);
-    let next = spread_from(of, cols, c, most, may);
+    let next = spread_from(of, cols, c, most, may, stays);
     assert forall|w: World, p: means::Plan, at: Scope|
         has_plans(w, all) && #[trigger] says_plan(j, p) implies (#[trigger] gives_table(
         w,
@@ -770,7 +776,8 @@ pub(in crate::spl) proof fn lemma_nodes_give(
             below.part(0),
         );
         let some = some_has(was.rows, c);
-        let v = expanded_missing(some, c);
+        let stay = stays(g);
+        let v = expanded_missing(some || stay, c);
         assert(is_flat(one(v))) by {
             assert(listed(v) =~= seq![v]);
         }
@@ -801,7 +808,7 @@ pub(in crate::spl) proof fn lemma_nodes_give(
         }
         assert(gives_table(w, cut, under) == Ok::<Tuples, opentide_semantics::env::Stop>(there));
         let set = p->Map_set;
-        let worths = |row: Record| seq![or_else(at_of(row, c), left_of(row, c))];
+        let worths = |row: Record| seq![or_else(at_of(row, c), left_of(row, c, stay))];
         let good = |row: Record| is_counted_row(row) && have_said(row, some);
         assert forall|here: Scope, k: int|
             within(here, at) && good(here.row) && 0 <= k < set.len() implies #[trigger] gives(
@@ -810,7 +817,7 @@ pub(in crate::spl) proof fn lemma_nodes_give(
             here,
             worths(here.row)[k],
         ) by {
-            assert(worth(w, value, here, or_else(at_of(here.row, c), left_of(here.row, c))));
+            assert(worth(w, value, here, or_else(at_of(here.row, c), left_of(here.row, c, stay))));
         }
         assert forall|i: int| 0 <= i < there.len() implies good((#[trigger] there[i]).row) by {
             lemma_kept_among(opened, is_early(most), i);
@@ -826,7 +833,7 @@ pub(in crate::spl) proof fn lemma_nodes_give(
                 let row = there[i].row;
                 reveal(filled);
                 assert(good(row));
-                assert(left_of(row, c) == v);
+                assert(left_of(row, c, stay) == v);
                 assert(Seq::new(1, |k: int| (pairs[k].0, worths(row)[k])) =~= Seq::new(
                     set.len(),
                     |k: int| (set[k].0, worths(row)[k]),
@@ -838,7 +845,7 @@ pub(in crate::spl) proof fn lemma_nodes_give(
         lemma_alike_follow(
             got.map_values(|t: Tuple| t.row),
             counted.map_values(|row: Record| given_by(row, c, most, v)).flatten(),
-            spread_said_of(was.rows, c, most),
+            spread_said_of(was.rows, c, most, stay),
         );
         assert(may(g, was) && was.cols == cols);
         assert(next(g, got));
@@ -850,9 +857,10 @@ pub(in crate::spl) open spec fn is_counted_row(row: Record) -> bool {
     is_plain_row(row) && (at_of(row, have_name()) matches Value::Int(k) && k >= 0)
 }
 
-/// What a row without the field gets, by what the row says of the others.
-pub(in crate::spl) open spec fn left_of(row: Record, c: Text) -> Value {
-    expanded_missing(at_of(row, have_name())->Int_0 > 0, c)
+/// What a row without the field gets, by what the row says of the others, and by whether the field
+/// `stays` a column with no value in it.
+pub(in crate::spl) open spec fn left_of(row: Record, c: Text, stays: bool) -> Value {
+    expanded_missing(at_of(row, have_name())->Int_0 > 0 || stays, c)
 }
 
 /// With no limit every row stays.

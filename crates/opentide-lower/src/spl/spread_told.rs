@@ -27,8 +27,8 @@ use super::flows::{
 use super::held::{Whole, is_flat};
 use super::mapped::{maps, no_names};
 use super::meaning::stages::rows::{
-    at, expanded, expanded_column, expanded_missing, mvexpand_command, option, options_in, put,
-    same_row, same_rows, some_has, whole,
+    at, expanded, expanded_column, expanded_missing, has_column, mvexpand_command, option,
+    options_in, put, same_row, same_rows, some_has, stays_name, whole,
 };
 use super::meaning::stages::{Flow, Searched, command, on_row};
 use super::meaning::{self, Layout, can_hold, column_of, is_of, known_of, may_have, place_of};
@@ -52,7 +52,7 @@ use crate::made::nodes::is_node;
 use crate::made::{says, says_plan};
 use crate::tested::asking;
 use crate::told::plans::{Ground, ground, has_plans, lemma_table_less, table_of};
-use crate::told::{true_when, worth};
+use crate::told::{second, true_when, worth};
 use opentide_semantics::algebra::values::lemma_two_to;
 use opentide_semantics::test::compare;
 
@@ -82,6 +82,11 @@ pub(in crate::spl) open spec fn told_spread(cols: Layout, of: Stage, name: Text)
 #[verifier::opaque]
 pub(in crate::spl) open spec fn spread_in_reach(name: Text, row: Record) -> bool {
     opens(row, column_of(name))
+}
+
+/// Whether the run says that the field stays a column with no value in it.
+pub(in crate::spl) open spec fn stays_open(starts: u64, name: Text) -> spec_fn(Ground) -> bool {
+    |g: Ground| second(g.env, stays_name("mvexpand"@, starts, name))
 }
 
 // ---- The test of the limit
@@ -474,7 +479,10 @@ proof fn lemma_allowed(
         cols.elements == Map::<Text, Text>::empty(),
         reached(me.whole(), cols, of, may),
         by_its_place(order),
-        spread_from(me.whole(), cols, column_of(name), most, may)(g, rows),
+        spread_from(me.whole(), cols, column_of(name), most, may, stays_open(of.starts, name))(
+            g,
+            rows,
+        ),
     ensures
         flowing(
             g,
@@ -493,16 +501,18 @@ proof fn lemma_allowed(
     reveal(told_spread);
     let (whole, c, to) = (me.whole(), column_of(name), spread_cols(cols, name));
     let s = asks_of(g, whole);
+    let stay = stays_open(of.starts, name)(g);
     let out = rows.map_values(|t: Tuple| t.row);
     let was = choose|was: Flow| #[trigger]
         may(g, was) && was.cols == cols && rows_in(g, whole, was) && in_line(out, 1) && are_alike(
             out,
-            spread_said_of(was.rows, c, most),
+            spread_said_of(was.rows, c, most, stay),
         );
-    let some = some_has(was.rows, c);
+    let some = some_has(was.rows, c) || stay;
+    assert(some == has_column(s, of, "mvexpand"@, was.rows, c, name));
     let f = |row: Record| given_by(row, c, most, expanded_missing(some, c));
     let pieces = was.rows.map_values(f);
-    assert(spread_said_of(was.rows, c, most) == pieces.flatten());
+    assert(spread_said_of(was.rows, c, most, stay) == pieces.flatten());
     let like = |row: Record| is_like(g, whole, to, row);
     assert forall|j: int| 0 <= j < was.rows.len() implies #[trigger] pieces[j] == expanded(
         some,
@@ -612,7 +622,10 @@ pub(in crate::spl) proof fn lemma_spread(
                 w,
                 value,
                 here,
-                or_else(at(here.row, column_of(name)), left_of(here.row, column_of(name))),
+                or_else(
+                    at(here.row, column_of(name)),
+                    left_of(here.row, column_of(name), stays_open(of.starts, name)(ground(w))),
+                ),
             ),
         cols_of(to) == spread_cols(cols_of(from), name),
         by_its_place(to.order),
@@ -659,10 +672,11 @@ pub(in crate::spl) proof fn lemma_spread(
             most,
             test,
             value,
+            stays_open(of.starts, name),
         );
         let more = given(whole, of, first, may);
         let (one_way, next) = (
-            spread_from(whole, cols, c, most, may),
+            spread_from(whole, cols, c, most, may, stays_open(of.starts, name)),
             as_told(whole, cols_of(to), to.order, by_place(), more),
         );
         assert forall|g: Ground, rows: Tuples| #[trigger] one_way(g, rows) implies next(

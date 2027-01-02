@@ -444,7 +444,8 @@ impl Lowering<'_> {
                 after.clock = Clock::Column;
             }
         }
-        if name != "spath" && name != "iplocation" {
+        // These keep the order of the rows (Splunk 10.6.1).
+        if !matches!(name, "spath" | "iplocation" | "lookup") {
             after.order = Running::Unknown;
         }
         after
@@ -476,6 +477,15 @@ impl Lowering<'_> {
                 });
                 option("output").or(path).map(|n| vec![n])
             }
+            "lookup" => match &of.does {
+                Does::Lookup(Some(asks)) if !asks.outputs.is_empty() => Some(
+                    asks.outputs
+                        .iter()
+                        .map(|(_, field)| field.clone())
+                        .collect(),
+                ),
+                _ => None,
+            },
             "makemv" => match &of.does {
                 Does::Makemv(makemv) => makemv.field.clone().map(|n| vec![n]),
                 _ => None,

@@ -146,7 +146,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Er
 of = "command"
 names = ["fillnull"]
 gives = "each"
-code = "`coalesce` of the fields named, or of all where the search says which there are; without names, only a column that some row has a value in is filled"
+code = "`coalesce` of the fields named, or of all where the search says which there are; without names, a column that some row has a value in is filled, and one that no row has one in now is open"
 status = "measured"
 source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays; `eval a="", b=null() | fillnull` gives no `b`, and `fillnull a b` gives it'
 
@@ -208,9 +208,9 @@ source = 'Splunk 10.6.1: `nomv a` of a, b → `a\nb`'
 [[row]]
 of = "command"
 names = ["mvexpand"]
-code = "`expand`; a row without the field stays, with `\"\"` where another row has a value in it. Splunk looks at a batch of rows where the events are, and opentide at all of them"
+code = "`expand`; a row without the field stays, with `\"\"` where another row has a value in it, and open where none has. Splunk takes the rows a batch at a time, and opentide all at once"
 status = "measured"
-source = 'Splunk 10.6.1: a row without the field stays, with `""` where another row has it; of 213,320 events of which 8 have it, 206,227 get `""` and 7,093 stay without'
+source = 'Splunk 10.6.1: a row without the field stays, with `""` where another row has it; with one value at row 30,000 of 230,086 events, the rows up to 29,297 stay without and all after them get `""`'
 
 [[row]]
 of = "command"

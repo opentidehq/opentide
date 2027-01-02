@@ -1,1 +1,1 @@
-- **SPL's `lookup` by the name of a definition** is asked of Splunk ([#6283](https://github.com/opentidehq/opentide/issues/6283)). Its columns held the values of every row of the lookup, or of none, whatever the event had.
+- **SPL's `lookup` by the name of a definition** is asked of Splunk ([#6283](https://github.com/opentidehq/opentide/issues/6283)). Its columns held the values of every row of the lookup, or of none, whatever the event had. The rows keep their order.

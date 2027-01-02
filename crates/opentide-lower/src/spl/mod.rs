@@ -202,6 +202,7 @@ mod staged;
 mod stages;
 mod started;
 mod statistics;
+mod stays;
 #[cfg(verus_keep_ghost)]
 mod stopped;
 mod table;

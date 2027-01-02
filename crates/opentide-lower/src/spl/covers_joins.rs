@@ -15,7 +15,7 @@ use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::joined::{Joining, is_file, joining, pair, woven as is_woven};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{at, expanded, put, some_has};
+use super::meaning::stages::rows::{at, expanded, has_column, put};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, Searched};
 #[cfg(verus_keep_ghost)]
@@ -266,10 +266,18 @@ proof fn check_mvexpand(
         in_reach(s, cols, of, row),
         in_reach(s, cols, of, bare),
         // The two differ: the row without the field gets an empty text beside the other.
-        expanded(some_has(seq![row, bare], column_of("user"@)), column_of("user"@), 0, bare)
-            =~= seq![put(bare, column_of("user"@), Value::Str(Seq::empty()))],
-        expanded(some_has(seq![row, bare], column_of("user"@)), column_of("user"@), 0, row).len()
-            == 2,
+        expanded(
+            has_column(s, of, "mvexpand"@, seq![row, bare], column_of("user"@), "user"@),
+            column_of("user"@),
+            0,
+            bare,
+        ) =~= seq![put(bare, column_of("user"@), Value::Str(Seq::empty()))],
+        expanded(
+            has_column(s, of, "mvexpand"@, seq![row, bare], column_of("user"@), "user"@),
+            column_of("user"@),
+            0,
+            row,
+        ).len() == 2,
 {
     reveal(told_spread);
     reveal(spread_in_reach);

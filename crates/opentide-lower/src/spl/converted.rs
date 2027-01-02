@@ -268,11 +268,11 @@ pub(in crate::spl) open spec fn read_next(
     )
 }
 
-/// Whether the zone is one that the lowering writes as SPL's, and what an `mvexpand` leaves open
-/// one of SPL's profile.
+/// Whether the zone is one that the lowering writes as SPL's, and what an `mvexpand` or a
+/// `fillnull` leaves open one of SPL's profile.
 pub(in crate::spl) open spec fn writes_the_zone(me: Lowering, of: Stage) -> bool {
     &&& of.does is Convert ==> says_zone(me)
-    &&& of.does is Mvexpand ==> me.speaks_spl()
+    &&& of.does is Mvexpand || of.does is Fill ==> me.speaks_spl()
 }
 
 /// Whether it knows the zone, or opens it as SPL's profile says.

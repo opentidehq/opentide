@@ -3455,6 +3455,7 @@
     "says": "measured",
     "source": "Splunk 10.6.1",
     "events": [],
+    "environment": {"open": {"spl:fillnull:38:b": 0}},
     "rows": [
       {"a": ""}
     ]
@@ -3477,6 +3478,7 @@
     "says": "measured",
     "source": "Splunk 10.6.1",
     "events": [],
+    "environment": {"open": {"spl:fillnull:95:w": 0}},
     "rows": [
       {"n": "1", "u": "p"},
       {"n": "2", "u": "0"}
@@ -11801,6 +11803,7 @@
     "says": "measured",
     "source": "Splunk 10.6.1",
     "events": [],
+    "environment": {"open": {"spl:mvexpand:120:b": 0}},
     "rows": [
       {"n": "1", "ea": "has", "eb": "null"},
       {"n": "2", "ea": "has", "eb": "null"},
@@ -11814,6 +11817,7 @@
     "says": "measured",
     "source": "Splunk 10.6.1",
     "events": [],
+    "environment": {"open": {"spl:mvexpand:85:a": 0}},
     "rows": [
       {"n": "1", "ea": "null", "eb": "has"},
       {"n": "2", "ea": "null", "eb": "has"},
@@ -11865,6 +11869,7 @@
     "says": "measured",
     "source": "Splunk 10.6.1",
     "events": [],
+    "environment": {"open": {"spl:fillnull:85:a": 0}},
     "rows": [
       {"n": "1", "ea": "null", "eb": "has"},
       {"n": "2", "ea": "null", "eb": "has"},
@@ -11963,6 +11968,82 @@
       {"i": "1", "m": 6.172839450617284e+23},
       {"i": "2", "m": 1e+307},
       {"i": "3", "m": -2e+30}
+    ]
+  },
+  {
+    "name": "fillnull: the rows with a value are gone",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=1,\"x\",null()) | stats values(a) as v by n | where n>1 | fillnull | table n v",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "command::stats", "aggregate::values", "command::where", "command::fillnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "environment": {"open": {"spl:fillnull:125:v": 1}},
+    "rows": [
+      {"n": "2", "v": "0"},
+      {"n": "3", "v": "0"}
+    ]
+  },
+  {
+    "name": "mvexpand: the rows with a value are gone",
+    "query": "| makeresults | eval n=split(\"1,2,3\",\",\") | mvexpand n | eval a=if(n=1,\"x\",null()) | stats values(a) as v by n | where n>1 | mvexpand v | eval e=if(isnull(v),\"null\",\"has\") | table n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "command::stats", "aggregate::values", "command::where", "eval::isnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "environment": {"open": {"spl:mvexpand:125:v": 1}},
+    "rows": [
+      {"n": "2", "e": "has"},
+      {"n": "3", "e": "has"}
+    ]
+  },
+  {
+    "name": "fillnull: a field that is set to null",
+    "query": "| makeresults | eval n=split(\"1,2\",\",\") | mvexpand n | eval a=1 | eval a=null() | fillnull | table n a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::null", "command::table", "command::fillnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "environment": {"open": {"spl:fillnull:82:a": 1}},
+    "rows": [
+      {"n": "1", "a": "0"},
+      {"n": "2", "a": "0"}
+    ]
+  },
+  {
+    "name": "mvexpand: a field that is set to null",
+    "query": "| makeresults | eval n=split(\"1,2\",\",\") | mvexpand n | eval a=1 | eval a=null() | mvexpand a | eval e=if(isnull(a),\"null\",\"has\") | table n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "eval::isnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "environment": {"open": {"spl:mvexpand:82:a": 1}},
+    "rows": [
+      {"n": "1", "e": "has"},
+      {"n": "2", "e": "has"}
+    ]
+  },
+  {
+    "name": "mvexpand: a field that was taken out and is set to null",
+    "query": "| makeresults | eval n=split(\"1,2\",\",\") | mvexpand n | eval a=1 | fields - a | eval a=null() | mvexpand a | eval e=if(isnull(a),\"null\",\"has\") | table n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "eval::isnull", "command::fields"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "environment": {"open": {"spl:mvexpand:95:a": 0}},
+    "rows": [
+      {"n": "1", "e": "null"},
+      {"n": "2", "e": "null"}
+    ]
+  },
+  {
+    "name": "fillnull: the rows stay in the order of the field that it fills",
+    "query": "| makeresults | eval n=split(\"3,1,2\",\",\") | mvexpand n | eval a=if(n=1,\"5\",null()) | sort - a | fillnull value=9 | head 1 | table n a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "eval::null", "command::table", "command::sort", "command::fillnull", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"n": "1", "a": "5"}
     ]
   }
 ]
