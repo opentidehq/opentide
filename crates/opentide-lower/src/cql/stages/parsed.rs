@@ -848,28 +848,66 @@ pub open spec fn uncounted_null(j: Json, name: Text) -> bool
     }
 }
 
-/// Whether nothing is said of what a name gets: two leaves are written to it, so that no
-/// page says which of the two stays and a text that names a member twice is the vendor's;
-/// or `handleNull` gives a text to its `null`, in an object with more members than a whole
-/// number counts ([`uncounted_null`]).
-pub open spec fn left_open(j: Json, prefix: Text, nulls: rows::Nulls, name: Text) -> bool {
-    ||| named_twice(json_leaves(j, Seq::empty()), prefix, name)
-    ||| !(nulls is Discard) && under(prefix, name) && uncounted_null(
-        j,
-        name.skip(prefix.len() as int),
-    )
+/// Whether `handleNull` gives a text to a `null` of this name in an object with more
+/// members than a whole number counts ([`uncounted_null`]): nothing is said of what the
+/// name gets.
+pub open spec fn null_unsaid(j: Json, prefix: Text, nulls: rows::Nulls, name: Text) -> bool {
+    !(nulls is Discard) && under(prefix, name) && uncounted_null(j, name.skip(prefix.len() as int))
 }
 
-/// An event that is `made` in every name but those that are left open ([`left_open`]).
-pub open spec fn but_open(
+/// Whether the name gets no value of its own from the event of all the leaves: two leaves
+/// are written to it, so that no page says which of the two stays and a text that names a
+/// member twice is the vendor's; or nothing is said of its `null` ([`null_unsaid`]).
+pub open spec fn left_open(j: Json, prefix: Text, nulls: rows::Nulls, name: Text) -> bool {
+    named_twice(json_leaves(j, Seq::empty()), prefix, name) || null_unsaid(j, prefix, nulls, name)
+}
+
+/// Whether the event has in a name what the `i`th leaf alone writes there.
+pub open spec fn one_leaf_left(
     e: Event,
-    made: Event,
-    j: Json,
+    x: Event,
+    leaves: Seq<(Text, Json)>,
+    values: Seq<Value>,
     prefix: Text,
     nulls: rows::Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+    name: Text,
+    i: int,
 ) -> bool {
-    forall|name: Text|
+    &&& 0 <= i < leaves.len()
+    &&& prefix + leaves[i].0 == name
+    &&& e(name) == rows::assigned(
+        x,
+        name,
+        json_put(x, name, leaves[i].1, values[i], nulls, exclude_empty, replaces),
+    )(name)
+}
+
+/// An event that is the event of all the leaves in every name but those that are left open
+/// ([`left_open`]). A name that two leaves are written to has what one of them writes.
+pub open spec fn but_open(
+    e: Event,
+    x: Event,
+    j: Json,
+    values: Seq<Value>,
+    prefix: Text,
+    nulls: rows::Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+) -> bool {
+    let leaves = json_leaves(j, Seq::empty());
+    let made = json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces);
+    &&& forall|name: Text|
         name.len() > 0 && !left_open(j, prefix, nulls, name) ==> #[trigger] e(name) == made(name)
+    &&& forall|name: Text|
+        name.len() > 0 && #[trigger] named_twice(leaves, prefix, name) && !null_unsaid(
+            j,
+            prefix,
+            nulls,
+            name,
+        ) ==> exists|i: int| #[trigger]
+            one_leaf_left(e, x, leaves, values, prefix, nulls, exclude_empty, replaces, name, i)
 }
 
 /// The arguments of `parseJson([exclude], [excludeEmpty], [field], [handleNull],
@@ -911,6 +949,26 @@ pub open spec fn json_args(call: Call) -> Option<(Text, Text, rows::Nulls, bool)
     }
 }
 
+/// Whether the event is what the leaves of a JSON value leave, each written as `values`
+/// has it ([`json_written`], [`but_open`]).
+pub open spec fn leaves_written(
+    run: Env,
+    e: Event,
+    x: Event,
+    j: Json,
+    values: Seq<Value>,
+    prefix: Text,
+    nulls: rows::Nulls,
+    exclude_empty: bool,
+    replaces: bool,
+) -> bool {
+    let leaves = json_leaves(j, Seq::empty());
+    &&& values.len() == leaves.len()
+    &&& forall|i: int|
+        0 <= i < leaves.len() ==> json_written((#[trigger] leaves[i]).1, values[i], run)
+    &&& but_open(e, x, j, values, prefix, nulls, exclude_empty, replaces)
+}
+
 /// Whether a member of the whole object has an empty name. The members under it would
 /// be named as members of the whole object are ([`member_path`]), and no page says what
 /// `parseJson()` writes for it.
@@ -950,33 +1008,18 @@ pub open spec fn json_gives(
                     Some(j) => if parses(j) && (j is Object || j is List) && nameless(j) {
                         outside_or_none(x, y, prefix)
                     } else if parses(j) && (j is Object || j is List) {
-                        let leaves = json_leaves(j, Seq::empty());
-                        y matches Some(e) && exists|values: Seq<Value>|
-                            #![trigger json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)]
-                            {
-                                &&& values.len() == leaves.len()
-                                &&& forall|i: int|
-                                    0 <= i < leaves.len() ==> json_written(
-                                        (#[trigger] leaves[i]).1,
-                                        values[i],
-                                        g.env,
-                                    )
-                                &&& but_open(
-                                    e,
-                                    json_event(
-                                        x,
-                                        leaves,
-                                        values,
-                                        prefix,
-                                        nulls,
-                                        exclude_empty,
-                                        replaces,
-                                    ),
-                                    j,
-                                    prefix,
-                                    nulls,
-                                )
-                            }
+                        y matches Some(e) && exists|values: Seq<Value>| #[trigger]
+                            leaves_written(
+                                g.env,
+                                e,
+                                x,
+                                j,
+                                values,
+                                prefix,
+                                nulls,
+                                exclude_empty,
+                                replaces,
+                            )
                     } else {
                         vendors_or_none(x, y, None)
                     },

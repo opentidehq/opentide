@@ -42,7 +42,7 @@ use super::chain::{closed, lemma_behind_closed};
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
-use super::json_prefixed::lemma_json_outside;
+use super::json_prefixed::{lemma_json_outside, lemma_made_open};
 #[cfg(verus_keep_ghost)]
 use super::json_written::{lemma_read_written, written_of};
 #[cfg(verus_keep_ghost)]
@@ -453,6 +453,20 @@ proof fn lemma_event_allowed(
                 let written = |leaf: Json| written_of(leaf, g.env);
                 let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
                 let y = json_event(x, leaves, values, prefix, nulls, exclude_empty, false);
+                lemma_made_open(x, j, values, prefix, nulls, exclude_empty, false);
+                assert(super::super::stages::parsed::leaves_written(
+                    g.env,
+                    y,
+                    x,
+                    j,
+                    values,
+                    prefix,
+                    nulls,
+                    exclude_empty,
+                    false,
+                ));
+                assert(Some(y)->Some_0 == y);
+                assert(read_json(text_of(x(from)))->Some_0 == j);
                 assert(gives(g, x, Some(y)));
                 assert forall|name: Text| name.len() > 0 && #[trigger] named(name) implies y(name)
                     == x(name) by {

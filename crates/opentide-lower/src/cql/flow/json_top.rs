@@ -25,12 +25,14 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
     element_path, element_runs, json_event, json_gives, json_leaves, json_put, json_written,
-    member_leaves, member_path, member_runs, unsaid_leaf,
+    leaves_written, member_leaves, member_path, member_runs, unsaid_leaf,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{Nulls, assign_all, json_value};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, text_of, there};
+#[cfg(verus_keep_ghost)]
+use super::json_prefixed::lemma_made_open;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::read_json;
 
@@ -351,14 +353,17 @@ pub proof fn lemma_json_top(
             ),
     );
     assert(y == assign_all(x, to));
-    assert(json_gives(field, prefix, nulls, exclude_empty, replaces)(g, x, Some(y))) by {
-        assert(leaves == member_leaves(members, Seq::empty()));
-        assert forall|m: int| 0 <= m < leaves.len() implies json_written(
-            (#[trigger] leaves[m]).1,
-            values[m],
-            g.env,
-        ) by {}
-    }
+    lemma_made_open(x, Json::Object(members), values, prefix, nulls, exclude_empty, replaces);
+    assert(leaves == member_leaves(members, Seq::empty()));
+    assert forall|m: int| 0 <= m < leaves.len() implies json_written(
+        (#[trigger] leaves[m]).1,
+        values[m],
+        g.env,
+    ) by {}
+    assert(leaves_written(g.env, y, x, j, values, prefix, nulls, exclude_empty, replaces));
+    assert(Some(y)->Some_0 == y);
+    assert(read_json(text_of(x(field)))->Some_0 == j);
+    assert(json_gives(field, prefix, nulls, exclude_empty, replaces)(g, x, Some(y)));
     assert forall|name: Text| #[trigger] plain_name(name) implies y(name) == top_field(
         x,
         members,
