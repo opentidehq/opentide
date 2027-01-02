@@ -69,7 +69,7 @@ use super::stats_proof::tops::{is_top_of, top_count, top_falls, tops};
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, flags, gathers, given_type,
     is_percent, is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name,
-    p_of, ranks, reads_one, shown, splits, stats_ready, stats_row_ok, type_added, type_ranked,
+    p_of, ranks, reads_one, shown, sorts, splits, stats_ready, stats_row_ok, type_added, type_ranked,
     value_of, varies,
 };
 #[cfg(verus_keep_ghost)]
@@ -249,9 +249,10 @@ pub(super) open spec fn reads_end(
         ) && says_term(by.formal(), a.order->Some_0->Set_0[0].by)
 }
 
-/// Whether a call is a `MIN` or a `MAX` of a type that only the mapping says, over these rows.
+/// Whether a call is a `MIN`, a `MAX` or a `TOP` of a type that only the mapping says, over these
+/// rows.
 pub(super) open spec fn is_open(rows: Aggs, c: Call) -> bool {
-    &&& reads_one(c) && ranks(c)
+    &&& reads_one(c) && sorts(c)
     &&& typed(cols_of(rows.env), c.args@[0]) && type_of(cols_of(rows.env), c.args@[0]) is Unknown
 }
 
@@ -1530,7 +1531,7 @@ pub(super) proof fn lemma_list_reads(
         h.t.text == l.text@,
         0 <= i < stats.gives@.len(),
         stats_ready(h.t, cols_of(l.aggs->Some_0.env), stats),
-        ranks(call_in(stats.gives@[i].value)),
+        sorts(call_in(stats.gives@[i].value)),
         written_list(l, of, only, call_in(stats.gives@[i].value), plain()),
         says_aggregate(of, a),
         only is None <==> stats.gives@[i].only is None,
@@ -2534,12 +2535,18 @@ impl Lower<'_> {
                 tops(c) && count as int == top_count(c) && falls == top_falls(c)
                     && of.ty == type_of(cols_of(old(self).aggs->Some_0.env), c.args@[0])
                     && is_ready(*old(self).aggs->Some_0, c) && of_rows(*old(self), rows)
-                    && gives_expr(rows, of, c.args@[0], stands)
+                    && gives_expr(rows, *of, c.args@[0], stands)
+                    ==> adds_call(*old(self), *final(self), r, c, stands),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_open(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && of.ty == type_of(cols_of(old(self).aggs->Some_0.env), c.args@[0])
+                    && is_open(*old(self).aggs->Some_0, c) && of_rows(*old(self), rows)
+                    && gives_expr(rows, *of, c.args@[0], stands)
                     ==> adds_call(*old(self), *final(self), r, c, stands),
     )]
     fn top_of_rows(
         &mut self,
-        of: Val,
+        of: &Val,
         count: u32,
         falls: bool,
         at: ByteSpan,
@@ -2548,7 +2555,7 @@ impl Lower<'_> {
         let _ = stands;
         proof_decl! {
             let ghost start = *self;
-            let ghost read_as = of;
+            let ghost read_as = *of;
         }
         proof! {
             reveal_strlit("each");
@@ -2567,7 +2574,7 @@ impl Lower<'_> {
         proof_decl! { let ghost order_as = order; }
         proof! { assert(order_up(order_as, falls)); }
         let ty = of.ty;
-        let agg = Agg::List(of.term);
+        let agg = Agg::List(of.term.again());
         let name = self.next_name();
         proof! { lemma_written(name@, agg); }
         let made = Aggregate::new(&name, agg)
@@ -2586,10 +2593,13 @@ impl Lower<'_> {
             let (a, b) = (start.aggs->Some_0.made@, self.aggs->Some_0.made@);
             lemma_apart_more(a, b, name@);
             let x = read_as.term.formal();
-            assert forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
+            assert forall|c: Call, rows: Lower<'_>|
+                #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
+                #![trigger is_open(*start.aggs->Some_0, c), of_rows(start, rows)]
                 tops(c) && count as int == top_count(c) && falls == top_falls(c)
                     && of.ty == type_of(cols_of(start.aggs->Some_0.env), c.args@[0])
-                    && is_ready(*start.aggs->Some_0, c) && of_rows(start, rows)
+                    && (is_ready(*start.aggs->Some_0, c) || is_open(*start.aggs->Some_0, c))
+                    && of_rows(start, rows)
                     && gives_expr(rows, read_as, c.args@[0], stands)
                     implies adds_call(start, *self, r, c, stands) by {
                 lemma_ends_apart(c);
@@ -2604,6 +2614,136 @@ impl Lower<'_> {
             }
         }
         r
+    }
+
+    /// A `TOP` of a value whose type only the mapping says: the first by the values' own order,
+    /// or what the engine says of all of them, where it is an address or a version.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            of.ty is Unknown,
+            why.name() == mapping_of(of),
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_open(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && is_open(*old(self).aggs->Some_0, c)
+                    && of_rows(*old(self), rows) && gives_expr(rows, of, c.args@[0], stands)
+                    ==> adds_wide(*old(self), *final(self), r, c, stands),
+    )]
+    fn top_open(
+        &mut self,
+        of: Val,
+        (count, falls): (u32, bool),
+        why: &Unknown,
+        at: ByteSpan,
+        outer: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        proof_decl! {
+            let ghost start = *self;
+            let ghost read_as = of;
+        }
+        proof! {
+            reveal_strlit("each");
+            letters!["count" "min" "max" "distinct" "values" "set" "missing" "list" "name" "agg" "of" "elements" "at"
+                "via" "written" "where" "skip_missing" "empty" "order" "estimate" "max" "count_distinct"];
+        }
+        let own = self.top_of_rows(&of, count, falls, at, stands);
+        proof_decl! { let ghost first = *self; }
+        let all = self.next_name();
+        let listed = Agg::List(of.term);
+        proof! { lemma_written(all@, listed); }
+        let list = Aggregate::new(&all, listed)
+            .with("elements", "each")
+            .at(self.s.place(outer), &[]);
+        let values = self.add(&all, list);
+        let order = if falls { "desc" } else { "asc" };
+        let asked = Boxed::new(
+            "TOP",
+            Why::Unsupported,
+            vec![
+                Argument::Of(values),
+                Argument::Of(Term::constant(Constant::Int(i64::from(count)))),
+                Argument::Of(Term::text(order)),
+            ],
+        );
+        let r = Val {
+            term: Term::open(why, own.term, Term::boxed(asked)),
+            ty: Ty::Unknown,
+            one: own.one,
+        };
+        proof! {
+            let (a, b, d) = (start.aggs->Some_0.made@, first.aggs->Some_0.made@, self.aggs->Some_0.made@);
+            let n = a.len() as int;
+            lemma_apart_more(b, d, all@);
+            let x = read_as.term.formal();
+            assert forall|c: Call, rows: Lower<'_>| #![trigger is_open(*start.aggs->Some_0, c), of_rows(start, rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && is_open(*start.aggs->Some_0, c)
+                    && of_rows(start, rows) && gives_expr(rows, read_as, c.args@[0], stands)
+                    implies adds_wide(start, *self, r, c, stands) by {
+                lemma_ends_apart(c);
+                assert(adds_call(start, first, own, c, stands));
+                let name = column_in(own.term)->Some_0;
+                assert(d.take(n) =~= a) by {
+                    assert(d.take(b.len() as int).take(n) =~= d.take(n));
+                }
+                assert(d[n] == b[n]) by {
+                    assert(d.take(b.len() as int)[n] == d[n]);
+                }
+                assert(b.last() == b[n] && d.last() == d[n + 1]);
+                assert(written_call(start, d[n].formal(), name, start.aggs->Some_0.only, c, stands));
+                assert(is_list(d[n + 1].formal(), x));
+                assert(written_list(start, d[n + 1].formal(), start.aggs->Some_0.only, c, stands));
+                assert(rows.aggs is None && typed(cols_of(rows.env), c.args@[0]));
+                assert(why.name() == order_name(cols_of(rows.env), c.args@[0]));
+                assert(takes_name(r.term.formal(), c, name, open_id(*start.aggs->Some_0, c)));
+                assert(aggs_grow(start, *self, 2));
+            }
+        }
+        r
+    }
+
+    /// `MIN`, `MAX` or `TOP` of a value whose type only the mapping says.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            args@.len() > 0,
+            function@ == "min"@ || function@ == "max"@ || function@ == "top"@,
+            of.ty is Unknown,
+            why.name() == mapping_of(of),
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_open(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                c.name@ == function@ && c.args@ == args@ && is_open(*old(self).aggs->Some_0, c)
+                    && of_rows(*old(self), rows) && gives_expr(rows, of, c.args@[0], stands)
+                    ==> adds_wide(*old(self), *final(self), r, c, stands),
+    )]
+    fn sorted_open(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        of: Val,
+        why: &Unknown,
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        proof! {
+            letters!["min" "max" "top"];
+            assert("min"@[0] == 'm' && "max"@[0] == 'm' && "top"@[0] == 't');
+        }
+        if function != "top" {
+            return self.extreme_of(function, of, why, at, args[0].outer, stands);
+        }
+        match top_args(args) {
+            Some(taken) => self.top_open(of, taken, why, at, args[0].outer, stands),
+            None => self.otherwise(function, args, Some(of), at, stands),
+        }
     }
 
     /// The same for the arguments of the call, and the value of the first.
@@ -2833,9 +2973,9 @@ impl Lower<'_> {
         let set = function == "values";
         let present = function == "present";
         let flag = present || function == "absent";
-        if read && (least || function == "max") {
+        if read && (least || function == "max" || function == "top") {
             if let Rank::Open(why) = self.rank(&of) {
-                let r = self.extreme_of(function, of, &why, at, args[0].outer, stands);
+                let r = self.sorted_open(function, args, of, &why, at, stands);
                 proof! {
                     assert forall|c: Call| c.name@ == function@ && c.args@ == args@ && start.aggs is Some
                         && (is_ready(*start.aggs->Some_0, c) || #[trigger] is_open(*start.aggs->Some_0, c))
@@ -2880,7 +3020,7 @@ impl Lower<'_> {
         }
         if read && function == "top" && matches!(self.rank(&of), Rank::Own) {
             if let Some((count, falls)) = top_args(args) {
-                let r = self.top_of_rows(of, count, falls, at, stands);
+                let r = self.top_of_rows(&of, count, falls, at, stands);
                 proof! {
                     assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
                         c.name@ == function@ && c.args@ == args@ && start.aggs is Some

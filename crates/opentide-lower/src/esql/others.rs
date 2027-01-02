@@ -32,6 +32,7 @@ use super::expr_proof::lemma_same_state;
 use super::fits::{cols_of, extends, keeps, lemma_extends_refl, lemma_extends_trans};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{source_at, upper};
+use super::grokked::{Number, read_grok};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, turned};
@@ -41,7 +42,7 @@ use super::staged::{How, gives, then};
 use super::stages::{Flow, set_names};
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
-use super::value::{Ty, grok, stored};
+use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why};
@@ -311,8 +312,7 @@ impl Lower<'_> {
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     pub(super) fn grok(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
-        let pattern = self.string(&command.pattern).unwrap_or_default();
-        let Some(read) = grok(&pattern) else {
+        let Some(read) = self.string(&command.pattern).and_then(|p| read_grok(&p)) else {
             return self.grok_boxed(plan, at, command);
         };
         let of = self.value(&command.of, Stands::default());
@@ -339,7 +339,7 @@ impl Lower<'_> {
                     } else {
                         each
                     };
-                    (term, if to == "int" { Ty::Int } else { Ty::Double })
+                    (term, if to == Number::Int { Ty::Int } else { Ty::Double })
                 }
             };
             let term = if of.one { term } else { stats_list(term, ty) };
@@ -783,9 +783,9 @@ impl Lower<'_> {
 /// makes one.
 // unproved(pending #5242)
 #[verus_verify(external)]
-fn number_of(to: &str) -> (Term, Predicate) {
+fn number_of(to: Number) -> (Term, Predicate) {
     let cast = |to: &str| Term::call("cast", vec![Term::element("v")]).with("to", to);
-    if to == "int" {
+    if to == Number::Int {
         let number = cast("int").with("fraction", "missing");
         // `Integer.parseInt`: `5.0` and `1e3` are none.
         let digits = Predicate::test(

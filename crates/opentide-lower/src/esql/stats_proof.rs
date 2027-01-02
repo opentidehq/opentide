@@ -86,6 +86,11 @@ pub(super) open spec fn ranks(c: Call) -> bool {
     c.name@ == "min"@ || c.name@ == "max"@
 }
 
+/// Whether an aggregate depends on how its values are ordered: `MIN`, `MAX` or `TOP`.
+pub(super) open spec fn sorts(c: Call) -> bool {
+    ranks(c) || tops(c)
+}
+
 /// Whether an aggregate is a `WEIGHTED_AVG` by a constant, which leaves the mean.
 pub(super) open spec fn weighed(c: Call) -> bool {
     c.name@ == "weighted_avg"@ && c.args@.len() == 2 && super::stages::is_folded(c.args@[1])
@@ -317,11 +322,11 @@ pub(super) open spec fn order_name(cols: Columns, x: Expr) -> Text {
     }
 }
 
-/// Whether the mapping says a type of its own order for what each `MIN` and `MAX` reads,
+/// Whether the mapping says a type of its own order for what each `MIN`, `MAX` and `TOP` reads,
 /// where only the mapping says the type: no address and no version.
 pub(super) open spec fn orders_ok(t: Told, cols: Columns, of: Stats) -> bool {
     forall|i: int|
-        0 <= i < of.gives@.len() && ranks(call_in((#[trigger] of.gives@[i]).value)) && type_of(
+        0 <= i < of.gives@.len() && sorts(call_in((#[trigger] of.gives@[i]).value)) && type_of(
             cols,
             call_in(of.gives@[i].value).args@[0],
         ) is Unknown ==> {
@@ -384,8 +389,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
             || ty is Summary)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
-        &&& ranks(call_in(f.value)) ==> type_orders(ty)
-        &&& tops(call_in(f.value)) ==> type_ranked(ty)
+        &&& sorts(call_in(f.value)) ==> type_orders(ty)
         &&& adds(call_in(f.value)) || varies(call_in(f.value)) || splits(call_in(f.value))
             ==> type_added(
             ty,

@@ -792,7 +792,7 @@ fn name_of(place: usize) -> String {
         final(out)@ == old(out)@ + decimal(number as nat),
     decreases number,
 )]
-fn push_digits(out: &mut String, number: usize) {
+pub(super) fn push_digits(out: &mut String, number: usize) {
     if number >= 10 {
         push_digits(out, number / 10);
     }
