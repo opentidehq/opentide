@@ -420,7 +420,7 @@ proof fn lemma_kept_row(g: Ground, query: Text, cols: Layout, row: Record, names
     reveal_strlit("$time");
     reveal_strlit("$arrived");
     reveal_strlit("$id");
-    assert forall|c: Text| c.len() > 0 && c[0] == '$' implies !names.contains(c) by {
+    assert forall|c: Text| c.len() > 0 && c[0] == '$' implies !#[trigger] names.contains(c) by {
         if names.contains(c) {
             let i = names.index_of(c);
             assert(names[i] == c);

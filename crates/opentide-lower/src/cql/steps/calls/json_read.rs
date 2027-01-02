@@ -1615,7 +1615,7 @@ fn cuts_of(parts: &[String]) -> Vec<Vec<String>> {
             assert(tail[0] == parts@[at as int]@);
             assert(paths_of(more@) =~= cuts(tail)) by {
                 assert(cuts(tail).len() == 2 * rest.len());
-                assert forall|i: int| 0 <= i < cuts(tail).len() implies paths_of(more@)[i] == cuts(tail)[i] by {
+                assert forall|i: int| 0 <= i < cuts(tail).len() implies paths_of(more@)[i] == #[trigger] cuts(tail)[i] by {
                     assert(paths_of(more@)[i] == cut_at(parts@[at as int]@, rest, i));
                 }
             }

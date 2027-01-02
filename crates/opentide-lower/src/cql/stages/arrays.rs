@@ -521,7 +521,8 @@ pub open spec fn eval_element(
 }
 
 /// What `array:eval()` makes of one event: "Evaluates the function argument on all values
-/// in the array" "overwriting the array"; "The output array is always compacted"
+/// in the array" and, without `asArray`, "overwriting the input array"; "The output array is
+/// always compacted"
 /// (functions-array-eval). The page is silent on a field named as the output array
 /// ([`but_for_the_name`]). An array held as fields with more elements than are read is
 /// LogScale's ([`filtered_as_a_whole`]). The page is also silent on how many elements an

@@ -506,7 +506,8 @@ pub(crate) proof fn lemma_items_sorted(
     }
     lemma_sorted_order(items, stand, row);
     let out = sorted(items, stand);
-    assert forall|i: int, j: int| 0 <= i < j < turn.len() implies out[i].row != out[j].row by {
+    assert forall|i: int, j: int| 0 <= i < j < turn.len() implies (#[trigger] out[i]).row != (
+    #[trigger] out[j]).row by {
         assert(row(out[i]) != row(out[j]));
     }
     assert forall|k: int| 0 <= k < out.len() implies #[trigger] out[k] == item_of(

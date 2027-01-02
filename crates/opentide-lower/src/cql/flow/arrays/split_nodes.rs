@@ -1602,8 +1602,9 @@ pub(in crate::cql) proof fn lemma_pieces_flow_of(
         array[0] != '$',
         forall|g: Ground, row: Record, new: Record|
             #![trigger (s.also)(g, row), (s.also)(g, new)]
-            (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c))
-                ==> (s.also)(g, new),
+            (s.also)(g, row) && (forall|c: Text|
+                #![trigger own(c)]
+                !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (s.also)(g, new),
         exists|of: Seq<(String, crate::form::Term)>|
             #![trigger of.len()]
             of.len() == 1 && of[0].0@ == pieces() && (forall|p: means::Plan| #[trigger]

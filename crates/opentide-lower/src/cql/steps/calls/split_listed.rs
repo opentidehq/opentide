@@ -1248,7 +1248,7 @@ impl Lowerer<'_> {
             assert(flow.cols.kept().0 =~= present.remove(array).remove("_index"@));
             assert forall|g: Ground, row: Record, new: Record|
                 #![trigger (s.also)(g, row), (s.also)(g, new)]
-                (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c))
+                (s.also)(g, row) && (forall|c: Text| #![trigger own(c)] !own(c) ==> value_at(new, c) == value_at(row, c))
                     implies (s.also)(g, new) by {
                 assert(all_there(present, row));
                 assert forall|name: Text| #[trigger] present.contains(name) implies !(value_at(
