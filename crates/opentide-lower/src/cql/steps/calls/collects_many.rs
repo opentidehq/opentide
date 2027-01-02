@@ -299,6 +299,7 @@ proof fn lemma_remade_many(
     }
 }
 
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_many_collected_flows(
     grouped: formal::Json,
     placed: formal::Json,
@@ -593,6 +594,7 @@ proof fn lemma_made_turns(column: Column)
 }
 
 /// The nodes of a `groupBy()` with several `collect()` or `sum()`, said of its columns.
+#[verifier::spinoff_prover]
 proof fn lemma_lists_flows(
     grouped: formal::Json,
     placed: formal::Json,

@@ -119,6 +119,7 @@ proof fn lemma_whole_number(n: int)
 }
 
 /// `slice` of a list from a place on.
+#[verifier::spinoff_prover]
 pub(in crate::cql) proof fn lemma_slice_from(e: Env, v: Value, from: int)
     requires
         !(v is Missing),
@@ -382,6 +383,7 @@ proof fn lemma_indices_of_column(q: Asked, array: Seq<char>, v: Value)
 /// The same from a place on of a list that is one column: a part of it, cut at its gap.
 /// The part may be all that is behind the place where no number of a module's counts the
 /// places asked for.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_part_of_column(
     q: Asked,
     array: Seq<char>,

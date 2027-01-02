@@ -1,17 +1,17 @@
 //! A whole query: what its module gives is what LogScale would give.
 //!
-//! What is said ([`answers`]): the plan `main` of the module gives a table in every run, and its
+//! What is said (`answers`): the plan `main` of the module gives a table in every run, and its
 //! rows are, in some order, events that the query's own stages give, one after another, of the
-//! events of the search ([`searched`]). The stages are those that the text is read as
-//! ([`read_as`]), and each means what its page says, or is a box, which gives what LogScale
+//! events of the search (`searched`). The stages are those that the text is read as
+//! (`read_as`), and each means what its page says, or is a box, which gives what LogScale
 //! answered to it (`stages::read::boxes`). Which of a stage's meanings holds, and which stages
 //! are boxes, is one choice for the module, not one for each run.
 //!
-//! What is taken for granted of a run ([`runs`]): the environment answers as the module asks of
+//! What is taken for granted of a run (`runs`): the environment answers as the module asks of
 //! it, LogScale's answers are values of LogScale's (`flow::vendors`), the events and the files
 //! hold what a field may hold (`flow::logged_fields`, `flow::text_files`), and as many references
 //! are followed as there are plans. Each module has such a run with any such event
-//! ([`lemma_some_run`]), so the theorem is not about nothing.
+//! (`lemma_some_run`), so the theorem is not about nothing.
 //!
 //! Left out, by name:
 //! - a module that is not the one drafted (`Lowered::as_drafted`), and one with a pattern that a
@@ -21,8 +21,11 @@
 //! - that a search without an aggregate shows its newest 200 events: a filter alert takes them
 //!   all, and the module says so as a bound;
 //! - that an order is kept until a stage reads it: what is said of `sort()` and `top()` lets their
-//!   rows stand in any order, so a module that forgot the order of `sort(a)` before `head(1)`,
-//!   and gave any row, would meet this. The lowering makes such a `head()` a box;
+//!   rows stand in any order, so a module that forgot an order before a stage that goes by it, as
+//!   `accumulate()` and `neighbor()` do, would meet this. `head()` and `tail()` go by the time;
+//! - two events whose values are the same under other names, where LogScale is asked of values
+//!   alone: a group of a free-text search behind a stage that changed the event, and `split()` of
+//!   an array with more elements than are read, get one answer for both;
 //! - which call a box is of: a box under any name meets any stage, so nothing says that the
 //!   answer that stands there is the one to the stage as it is written (`is_box`);
 //! - which fields a later stage reads (`read_later`, which no proof defines): a stage that makes

@@ -12,8 +12,8 @@
 //! field parameter"; without `mode`, `ignoreCase`, `nrows` and `strict` a cell is compared
 //! "using exact string matching", one row is used, and the function "selects only the
 //! events that match a key in the file" (functions-match). An `include` that names no
-//! column adds none. Every other form, a name that the query gives a table of its own, are
-//! left to `join_entry`. Rows that a `sort()` put in order stay in it.
+//! column adds none. Every other form is left to `join_entry`, and so is a name that
+//! the query gives a table of its own. Rows that a `sort()` put in order stay in it.
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::keyed_test::{How, folding, mode_of};

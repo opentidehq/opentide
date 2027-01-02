@@ -117,7 +117,7 @@ fn implied(call: &Call) -> Option<(String, String)> {
 }
 
 /// Whether a key that the event has already keeps its value.
-// unproved(library): it claims nothing
+// unproved(library): it compares a `String` with a text, and claims nothing
 #[verus_verify(external_body)]
 fn keeps_keys(call: &Call) -> bool {
     call.name == "kvParse" && call.flag("override", false) != Some(true)

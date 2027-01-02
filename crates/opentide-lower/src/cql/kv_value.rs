@@ -557,6 +557,7 @@ impl Lowerer<'_> {
 
     /// What `kvParse()` gives for one key of a text, open where the text is
     /// not of the forms that leave no doubt.
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         requires
             pairs.groups == 3 || pairs.groups == 4,

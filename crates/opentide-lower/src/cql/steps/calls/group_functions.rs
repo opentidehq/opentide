@@ -268,6 +268,7 @@ pub(super) proof fn lemma_functions_read(
 }
 
 /// What the rows of a `group` by these fields with these functions answer.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_functions_answer(
     cols: Layout,
     depth: nat,
@@ -390,6 +391,7 @@ pub(super) open spec fn stats_around(arg: Arg, list: Arg) -> bool {
 
 /// `stats([…])` as the one function of `groupBy()` gives what its list gives: of one
 /// function, `stats()` may give that function's rows.
+#[verifier::spinoff_prover]
 proof fn lemma_stats_within(cols: Layout, function: Arg, list: Arg, depth: nat)
     requires
         stats_around(function, list),
@@ -480,6 +482,7 @@ proof fn lemma_stats_within(cols: Layout, function: Arg, list: Arg, depth: nat)
 }
 
 /// What `function=` gives, whether the list stands there or in a `stats()`.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_read_of(
     cols: Layout,
     args: Seq<(Text, Arg)>,

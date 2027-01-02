@@ -497,6 +497,7 @@ spec fn case_values(e: Env, of: Value, keys: Seq<Text>, v: Value) -> Seq<Value> 
     ]
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_rest_cases(
     w: World,
     s: Scope,
@@ -772,6 +773,7 @@ pub(super) open spec fn along(
 }
 
 /// The choice of the cases of a path is worth what is read along it, in every row.
+#[verifier::spinoff_prover]
 proof fn lemma_value_there(
     names: crate::told::plans::Names,
     keys: Seq<Text>,
@@ -948,6 +950,7 @@ proof fn lemma_first_two(a: bool, b: bool, holds: Seq<bool>, values: Seq<Value>)
     reveal_with_fuel(chosen_of, 3);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_member_value(
     w: World,
     s: Scope,
@@ -1148,6 +1151,7 @@ spec fn with_blank_value(values: Seq<Value>, ex: bool) -> Seq<Value> {
 }
 
 /// The first case that holds reads the value, with or without the case of an empty text.
+#[verifier::spinoff_prover]
 proof fn lemma_choice_read(w: World, u: Value, off: bool, ex: bool, v: Value)
     requires
         one_string(v),
@@ -1319,6 +1323,7 @@ spec fn had_there(
 }
 
 /// The column's term is worth what the column says, in every row.
+#[verifier::spinoff_prover]
 proof fn lemma_field_there(
     ex: bool,
     names: crate::told::plans::Names,
@@ -1424,6 +1429,7 @@ proof fn lemma_field_there(
 
 /// In one row, what the terms of the paths give and then the field is what the column
 /// says.
+#[verifier::spinoff_prover]
 proof fn lemma_field_here(
     ex: bool,
     w: World,
@@ -1506,6 +1512,7 @@ pub(super) open spec fn marks_as(mark: Option<&str>, nulls: Nulls) -> bool {
 }
 
 /// The term of the one path of a column is what is found along it.
+#[verifier::spinoff_prover]
 proof fn lemma_one_column(
     names: crate::told::plans::Names,
     made: Term,
@@ -1558,6 +1565,7 @@ proof fn lemma_one_column(
 }
 
 /// The terms of the paths of a column, and of their `null` cases, are what is found.
+#[verifier::spinoff_prover]
 proof fn lemma_many_columns(
     names: crate::told::plans::Names,
     reads: Seq<Term>,
@@ -1632,6 +1640,7 @@ proof fn lemma_many_columns(
 }
 
 /// For one path, what is found is what the choice of it is worth.
+#[verifier::spinoff_prover]
 proof fn lemma_found_of_one(
     e: Env,
     of: Value,
@@ -1667,6 +1676,7 @@ proof fn lemma_found_of_one(
 }
 
 /// The first of what is read along the paths and what the event had.
+#[verifier::spinoff_prover]
 proof fn lemma_member_field(
     ex: bool,
     w: World,
@@ -1791,6 +1801,7 @@ proof fn lemma_member_field(
 }
 
 /// None of what the terms of a column are worth is a list.
+#[verifier::spinoff_prover]
 proof fn lemma_said_flat(
     e: Env,
     of: Value,

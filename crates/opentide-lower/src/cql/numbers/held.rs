@@ -416,6 +416,7 @@ proof fn lemma_named(r: Term, name: Text, args: Seq<Term>, f: means::Function)
 }
 
 /// What these functions give.
+#[verifier::spinoff_prover]
 proof fn lemma_gives(e: Env, f: means::Function, values: Seq<Value>, v: Value)
     requires
         forall|i: int|

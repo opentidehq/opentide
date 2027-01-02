@@ -217,7 +217,7 @@ fn files_read(reads: wide::Kept) -> Option<wide::Files> {
 /// A CQL query as a module. A call of a saved search that `definitions` has is
 /// read as the stages of that search.
 ///
-/// Its module gives what the query's stages give ([`whole::answers`]), as far as
+/// Its module gives what the query's stages give (`whole::answers`), as far as
 /// `pending_holds` stands for what is true.
 ///
 /// # Errors
