@@ -235,11 +235,7 @@ pub(super) fn row_of<'p>(
 // that KQL refuses, and it comes to what the row's expression gives of nothing.
 #[verus_verify]
 fn splices(name: &str) -> bool {
-    name == "min_of"
-        || name == "max_of"
-        || name == "array_concat"
-        || name == "array_concat::made"
-        || name == "set_union"
+    name == "min_of" || name == "max_of" || name == "array_concat" || name == "set_union"
 }
 
 /// Whether those of the arguments that are constants are written as a module can

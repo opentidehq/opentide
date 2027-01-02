@@ -822,15 +822,6 @@ source = "Asked: null where every argument is null. What else is no list counts 
 
 [[row]]
 of = "function"
-names = ["array_concat::made"]
-takes = ["dynamic"]
-gives = "dynamic"
-term = '{"choose": [[{"some": {"call": "list", "args": [{"args": 0}]}, "as": "each", "where": {"some": {"call": "slice", "args": [{"element": "each"}, {"const": 0}]}, "as": "one", "where": {"not": {"present": {"element": "one"}, "empty_list": true}}}}, {"call": "get", "args": [{"call": "list_map", "args": [{"call": "list", "args": [{"call": "list", "args": [{"args": 0}]}]}], "as": "lists", "do": {"call": "parse_json", "args": [{"call": "replace", "args": [{"call": "join", "args": [{"call": "list_map", "args": [{"call": "list_filter", "args": [{"element": "lists"}], "as": "each", "where": {"test": {"call": "size", "args": [{"call": "slice", "args": [{"element": "each"}, {"const": 0}]}]}, "op": "gt", "values": [{"const": 0}], "missing": false}}], "as": "each", "do": {"call": "to_json", "args": [{"call": "slice", "args": [{"element": "each"}, {"const": 0}]}]}}, {"const": "\u0001"}]}, {"const": "\\]\\x01\\["}, {"const": ","}], "dialect": "re2", "case": "exact"}]}}, {"const": 0}]}]], "else": {"call": "list_concat", "args": [{"args": 0}]}}'
-status = "measured"
-source = "Asked: a null counts as `[]` where an argument is itself a call of `array_concat` or `set_union`. https://learn.microsoft.com/kusto/query/array-concat-function"
-
-[[row]]
-of = "function"
 names = ["array_index_of::2"]
 takes = ["dynamic", "any"]
 gives = "long"

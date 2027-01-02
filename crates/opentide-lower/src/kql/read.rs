@@ -25,7 +25,7 @@ use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Sa
 use super::types::Type;
 use super::{literal, outline};
 use crate::esql::value::stored;
-use crate::form::Constant;
+use crate::form::{Constant, list};
 use crate::seal::Connective;
 use crate::session::{Refused, Session};
 
@@ -47,6 +47,7 @@ pub(super) fn query(
         return Err(Refused::Empty);
     };
     outline::draw(session, &file);
+    let profile = session.profile;
     let reader = |listed: LetLists| Reader {
         source,
         catalog,
@@ -56,7 +57,7 @@ pub(super) fn query(
         named: BTreeSet::new(),
         listed,
         read: LetLists::new(),
-        lost: LostLets::new(catalog),
+        lost: LostLets::new(catalog, profile),
         lets: tree::Lets::default(),
     };
     let (query, read) = reader(LetLists::new()).file(&file, last)?;
@@ -1514,26 +1515,29 @@ fn called_by(source: &tree::Source, stages: &mut [tree::Stage]) -> Called {
 /// Gives `array_concat` and `set_union` the lists that such a call among their arguments is given,
 /// in place of it: that nests less, and gives the same. A union of a union is one union, and so is
 /// one of lists put together. Only a null is told apart: `array_concat` counts one that such a call
-/// gives as `[]`, so the call that had one has another name.
+/// gives as `[]`, so the call that had one is given a `[]` too, and is never null.
 // unproved(pending #5243): how the query is read
 fn put_together(call: &mut tree::Call) {
     let puts = |of: &tree::Call| {
         matches!(of.stands, Stands::Nothing)
-            && matches!(
-                of.name.as_str(),
-                "array_concat" | "array_concat::made" | "set_union"
-            )
+            && matches!(of.name.as_str(), "array_concat" | "set_union")
     };
-    let has = |of: &tree::Argument| match of {
-        tree::Argument::Of(of) => matches!(&of.says, Says::Call(inner) if puts(inner)),
-        _ => false,
+    let inner = |of: &tree::Argument| match of {
+        tree::Argument::Of(of) => match &of.says {
+            Says::Call(inner) if puts(inner) => Some(of.at),
+            _ => None,
+        },
+        _ => None,
     };
-    if !puts(call) || !call.args.iter().any(has) {
+    if !puts(call) {
         return;
     }
+    let Some(at) = call.args.iter().find_map(inner) else {
+        return;
+    };
     let is_union = call.name == "set_union";
     let plain = |of: &tree::Call| {
-        (is_union || of.name != "set_union")
+        (is_union || of.name == "array_concat")
             && !of.args.is_empty()
             && (of.args.iter()).all(|one| matches!(one, tree::Argument::Of(_)))
     };
@@ -1547,9 +1551,26 @@ fn put_together(call: &mut tree::Call) {
             one => all.push(one),
         }
     }
+    if !is_union && !all.iter().any(is_empty_list) {
+        all.push(tree::Argument::Of(tree::Expr {
+            at,
+            outer: at,
+            says: Says::Dynamic(Constant::Json(list(Vec::new()))),
+        }));
+    }
     call.args = all;
-    if !is_union {
-        call.name = String::from("array_concat::made");
+}
+
+/// Whether an argument is written as a list of nothing.
+fn is_empty_list(of: &tree::Argument) -> bool {
+    match of {
+        tree::Argument::Of(of) => match &of.says {
+            Says::Dynamic(Constant::Json(value)) => {
+                matches!(&value.kind, opentide_mir::Kind::List(all) if all.is_empty())
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 
