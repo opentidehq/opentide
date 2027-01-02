@@ -965,7 +965,7 @@ readFile("m.csv") | a=1 | table([a, b])
 readFile(["m.csv","n.csv"], include=[a, b])
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"at":[0,43],"inputs":[{"at":[0,43],"columns":["a","b"],"name":"m.csv","node":"reference"},{"at":[0,43],"columns":["a","b"],"name":"n.csv","node":"reference"}],"node":"union"},"keep":["a","b"],"node":"map","set":[]}},"profile":"cql/1"}
 
-## readFile gives no more rows than its limit
+## readFile with a limit is asked of LogScale, whose rows are the answer
 readFile("m.csv", include=a, limit=2) | count()
 {"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[40,47],"name":"_count"}],"at":[40,47],"input":{"args":[{"row":true},{"at":[0,37],"const":"readFile(\"m.csv\", include=a, limit=2)"},{"at":[0,37],"field":"$time"},{"at":[0,37],"field":"$arrived"},{"at":[0,37],"field":"$id"},["file",{"at":[9,16],"const":"m.csv"}],["include",{"at":[26,27],"const":"a"}],["limit",{"at":[35,36],"const":2}]],"at":[0,37],"box":"readFile","inputs":[{"name":"events","node":"source"}],"node":"box","rows":"any","why":"unsupported"},"keys":[],"node":"group","on_empty":{"id":"cql:empty_aggregate","open":["row","none"],"reason":"No page says whether an aggregate of no events gives a row or none."}}},"profile":"cql/1"}
 

@@ -11184,7 +11184,7 @@
   ]
  },
  {
-  "name": "readFile gives no more rows than its limit",
+  "name": "readFile with a limit is asked of LogScale, whose rows are the answer",
   "query": "readFile(\"m.csv\", include=a, limit=2) | count()",
   "covers": [
    "function::readFile"
