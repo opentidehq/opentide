@@ -190,6 +190,21 @@ fn numbered(plan: Plan, place: &str, most: Option<i64>, kept: &[(String, String)
     plan.map(made.collect())
 }
 
+/// Whether a stage is a `summarize` of all its rows with an aggregate of every column, as
+/// `arg_max(x, *)`, or a `mv-apply` with one in it.
+// unproved(pending #5243)
+fn takes_every_column(stage: &Stage) -> bool {
+    let (aggregates, keys) = match &stage.is {
+        Does::Summarize(aggregates, keys) => (aggregates, keys),
+        Does::Apply(_, inner, _) => return inner.iter().any(takes_every_column),
+        _ => return false,
+    };
+    let is_star = |item: &tree::Item| {
+        (item.call()).is_some_and(|(call, _)| call.args.iter().any(tree::Argument::is_star))
+    };
+    keys.is_empty() && aggregates.iter().any(is_star)
+}
+
 impl Kql<'_> {
     /// `mv-expand`.
     pub(super) fn expanded_rows(&mut self, table: Table, of: &Expand, at: ByteSpan) -> Table {
@@ -520,6 +535,13 @@ impl Kql<'_> {
             columns.push((made.name.clone(), Type::Dyn));
             lists.push((made.name, to));
         }
+        // A `*` over no elements gives null for each column of the row too.
+        let all: Vec<String> = if stages.iter().any(takes_every_column) {
+            table.columns.iter().map(|(name, _)| name.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        let is_written = |name: &str| written.iter().any(|one| one.text == name);
         let mentioned: Vec<&str> = written
             .iter()
             .filter(|one| {
@@ -529,6 +551,11 @@ impl Kql<'_> {
                         && self.catalog.function(&one.text).is_none())
             })
             .map(|one| one.text.as_str())
+            .chain(
+                all.iter()
+                    .map(String::as_str)
+                    .filter(|name| !is_written(name)),
+            )
             .filter(|name| !columns.iter().any(|(n, _)| n == name))
             .collect();
         // The columns of the row that the pipeline has with their lists.
@@ -538,12 +565,8 @@ impl Kql<'_> {
             let param = format!("row::{name}");
             cells.push(Term::param(&param));
             let field = Term::field(name, None);
-            // Only a column whose list some stage makes rows of is read otherwise.
-            let (term, held) = if table.copies.wants(name) {
-                held::with_lists(field, &table.copies)
-            } else {
-                (field, false)
-            };
+            // A column of lists comes back from the pipeline as it stood.
+            let (term, held) = held::with_lists(field, &table.copies);
             if held {
                 read.push(param.clone());
                 whole.push(name);
@@ -595,6 +618,13 @@ impl Kql<'_> {
         let rows = rows.with(|plan| each_kept(plan, expand, number.as_deref(), &kept, then));
         let made = self.stages(stages, rows, self.ordered);
         let made = Self::unordered(made);
+        // An `apply` gives the row's value where the plan's is missing, and here null is the value.
+        for (name, _) in &made.columns {
+            let may_be = table.open || table.find(name).is_some();
+            if may_be && !gone.contains(name) {
+                gone.push(name.clone());
+            }
+        }
         table.columns.retain(|(n, _)| !gone.contains(n));
         // The row's own columns stay, but for the lists': the inner ones hide
         // those of the same name.

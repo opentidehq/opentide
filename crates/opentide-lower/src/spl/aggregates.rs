@@ -1,7 +1,7 @@
 //! The functions of `stats` and its kin.
 
 use super::Lowering;
-use super::counted_amounts::amounts;
+use super::counted_amounts::{amounts, one_amount};
 use super::expression::{Made, Val, is};
 use super::plain::{Aggregation, Item, Reads};
 use super::table::{Column, Kind, Table, element, number, whole};
@@ -30,6 +30,20 @@ impl Aggregates {
         self.all.push(of.over(Aggregate::new(&name, agg)));
         self.hidden.push(name.clone());
         Term::field(&name, None)
+    }
+
+    /// Whether one of them reads a column that one of them makes.
+    // unproved(pending #5244): `beside::reads_as_came` is what is proved of it
+    pub(super) fn reads_back(&self, table: &Table) -> bool {
+        let mut reads = Vec::new();
+        for one in &self.all {
+            super::stages::fields_of(one.draft(), &mut reads);
+        }
+        let mut made = Vec::new();
+        for (name, _) in &self.columns {
+            super::stages::fields_of(table.read(name).draft(), &mut made);
+        }
+        made.iter().any(|name| reads.contains(name))
     }
 
     /// How many rows meet a test.
@@ -150,15 +164,20 @@ fn same(item: &Item) -> String {
     format!("{word}({of})")
 }
 
-/// A number that is written in decimals: its digits after the point, and its power where that has
-/// no plus.
-const DECIMAL: &str = r"^[+-]?(?:\d+\.?|\.(?=\d))(\d*)(?:[eE](?:\+\d+|(-?\d+)))?\z";
+/// A number that is written in decimals, with the blanks beside it: what it has after the point, with
+/// the blanks that follow, and its power where that has no plus and nothing but spaces and tabs behind
+/// it.
+const DECIMAL: &str = r"^[\t-\r ]*[+-]?(?:\d+|(?=\.\d))(?:\.(\d*[\t-\r ]*))?(?:[eE](?:\+\d+|(-?\d+)[\t ]*\z|-?\d+))?[\t-\r ]*\z";
 
 /// Whether one of some values is a number that `median` takes for one with a fraction: it has more
-/// digits after the point than its power moves it by. Splunk passes over a power with a plus.
+/// places after the point than its power moves it by. Splunk passes over a power with a plus, and one
+/// with a line feed, a carriage return, a vertical tab or a form feed behind it, counts
+/// a blank behind the digits as one of them, and asks this of a number with a blank beside it too,
+/// which is not among those that the median is of.
 ///
-/// Measured on Splunk 10.6.1, of 127 texts: `1e1`, `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and
-/// `2.0`, `20e-1`, `1.00e1` and `1.0e+1` are not.
+/// Measured on Splunk 10.6.1, of some 180 texts: `1e1`, `2.`, `1.0e1`, `.5e1`, `1.00e2` and ` 1` are
+/// whole, and `2.0`, `20e-1`, `1.00e1`, `1.0e+1`, ` 1.5` and `1. ` are not. A number that is too large
+/// for a double is none: `1.5e+400`.
 // unproved(pending #5244): it goes by a pattern.
 fn fractional(of: Term) -> Predicate {
     let part = |group: u32| {
@@ -169,9 +188,15 @@ fn fractional(of: Term) -> Predicate {
             .with("case", Case::Exact)
             .with("group", group)
     };
-    let digits = Term::call("length", vec![part(1)]).with("unit", TextUnit::Char);
+    let places = Term::call("length", vec![part(1)]).with("unit", TextUnit::Char);
+    let places = Term::call("coalesce", vec![places, whole(0)]);
     let power = Term::call("coalesce", vec![number(part(2)), whole(0)]);
-    Predicate::some(of, "it", is(digits, Op::Gt, power))
+    let counts = Predicate::present(number(one_amount(Term::element("it"))));
+    Predicate::some(
+        of,
+        "it",
+        Predicate::all(vec![is(places, Op::Gt, power), counts]),
+    )
 }
 
 impl Lowering<'_> {

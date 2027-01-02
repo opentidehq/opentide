@@ -988,7 +988,16 @@ proof fn lemma_chart_carried(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     assert(me.elements() == Map::<Text, Text>::empty());
-    super::stopped::lemma_carries_over(was, from, me, to);
+    super::counted::lemma_groups_rest(
+        me,
+        from,
+        sorted,
+        chart_by(counts),
+        all_asked(counts.items@),
+        keys,
+        terms,
+    );
+    super::stopped::lemma_carries_rests(was, from, me, to);
 }
 
 } // verus!

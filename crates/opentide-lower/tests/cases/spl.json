@@ -10547,7 +10547,7 @@
   },
   {
     "name": "streamstats: a time keeps the old time where there is none before it",
-    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\") | streamstats current=f max(_time) as _time by u | eval x=_time | table n u x",
+    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\"), k=_time | streamstats current=f max(k) as _time by u | eval x=_time | table n u x",
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::mvexpand", "eval::relative_time", "command::table", "command::streamstats", "aggregate::max"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
@@ -11536,6 +11536,267 @@
       {"i": "7", "m": 4.5},
       {"i": "8", "m": 40.5},
       {"i": "9", "m": 10.5}
+    ]
+  },
+  {
+    "name": "sort: a number with a power and a text behind it beside the same number",
+    "query": "| makeresults | eval t=split(\"10|1.0e1 x|9|11\",\"|\") | mvexpand t | table t | sort t | streamstats count as z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::sort", "command::streamstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"t": "9", "z": 1},
+      {"t": "1.0e1 x", "z": 2},
+      {"t": "10", "z": 3},
+      {"t": "11", "z": 4}
+    ]
+  },
+  {
+    "name": "sort: the same in the other direction",
+    "query": "| makeresults | eval t=split(\"10|1.0e1 x|9|11\",\"|\") | mvexpand t | table t | sort - t | streamstats count as z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::sort", "command::streamstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"t": "11", "z": 1},
+      {"t": "10", "z": 2},
+      {"t": "1.0e1 x", "z": 3},
+      {"t": "9", "z": 4}
+    ]
+  },
+  {
+    "name": "sort: numbers and what starts with them",
+    "query": "| makeresults | eval t=split(\"10 a|10|100|1.0e1 x|9 z|9|b\",\"|\") | mvexpand t | table t | sort t | streamstats count as z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::sort", "command::streamstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"t": "9", "z": 1},
+      {"t": "9 z", "z": 2},
+      {"t": "1.0e1 x", "z": 3},
+      {"t": "10", "z": 4},
+      {"t": "10 a", "z": 5},
+      {"t": "100", "z": 6},
+      {"t": "b", "z": 7}
+    ]
+  },
+  {
+    "name": "sort: a zero with a minus that a text follows",
+    "query": "| makeresults | eval t=split(\"/|-:|-00x5|3\",\"|\") | mvexpand t | table t | sort t | streamstats count as z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::sort", "command::streamstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"boxes": {"sort of mixed values": {"cases": [{"args": ["-00x5"], "gives": 0}, {"args": ["-:"], "gives": 1}, {"args": ["/"], "gives": 2}, {"args": ["3"], "gives": 3}]}}},
+    "events": [],
+    "rows": [
+      {"t": "-00x5", "z": 1},
+      {"t": "-:", "z": 2},
+      {"t": "/", "z": 3},
+      {"t": "3", "z": 4}
+    ]
+  },
+  {
+    "name": "dedup: sortby a number with a power and a text behind it",
+    "query": "| makeresults | eval t=split(\"10|1.0e1 x|9|11\",\"|\") | mvexpand t | table t | eval k=if(t=\"9\",1,2) | dedup k sortby t | table k, t",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "eval::if", "command::dedup", "option::dedup:sortby"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"k": 1, "t": "9"},
+      {"k": 2, "t": "1.0e1 x"}
+    ]
+  },
+  {
+    "name": "chart: the rows by a number with a power and a text behind it",
+    "query": "| makeresults | eval t=split(\"10|1.0e1 x|9|11\",\"|\") | mvexpand t | table t | chart count by t | streamstats count as z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::chart", "aggregate::count", "option::chart:by", "command::streamstats"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"t": "9", "count": 1, "z": 1},
+      {"t": "1.0e1 x", "count": 1, "z": 2},
+      {"t": "10", "count": 1, "z": 3},
+      {"t": "11", "count": 1, "z": 4}
+    ]
+  },
+  {
+    "name": "stats: median asks a number with a blank beside it for its fraction",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6,7,8\",\",\") | mvexpand i | eval a=case(i=1,split(\"1,2, 1.5\",\",\"),i=2,split(\"1,2, 1\",\",\"),i=3,split(\"1,2,1. \",\",\"),i=4,split(\"1,2,1 \",\",\"),i=5,split(\"1,2, 1.0e1 \",\",\"),i=6,split(\"1,2,1.5e+400\",\",\"),i=7,split(\"1,2, 1e-1\",\",\"),i=8,split(\"1,2, 1.5x\",\",\")) | stats median(a) as m by i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::stats", "option::stats:by", "aggregate::median"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "m": 1.5},
+      {"i": "2", "m": 2},
+      {"i": "3", "m": 1.5},
+      {"i": "4", "m": 2},
+      {"i": "5", "m": 2},
+      {"i": "6", "m": 2},
+      {"i": "7", "m": 1.5},
+      {"i": "8", "m": 2}
+    ]
+  },
+  {
+    "name": "stats: a vertical tab and a form feed are blanks beside a number",
+    "query": "| makeresults | eval n=mvappend(\"1\",\"2\",urldecode(\"%0B5\"),urldecode(\"5%0C\"),urldecode(\"%1C5\")) | stats sum(n) as s perc50(n) as p median(n) as m",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::mvappend", "eval::urldecode", "command::stats", "aggregate::sum", "aggregate::perc", "aggregate::median"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"s": 13, "p": 1.5, "m": 2}
+    ]
+  },
+  {
+    "name": "sort: two whole numbers that are one double, beside a number with a text behind it",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,\"9007199254740993\",i=2,\"9007199254740992\",i=3,\"20 a\",i=4,\"20\") | sort 0 - a, i | streamstats count as z | table z, i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::streamstats", "aggregate::count", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "i": "2"},
+      {"z": 2, "i": "1"},
+      {"z": 3, "i": "3"},
+      {"z": 4, "i": "4"}
+    ]
+  },
+  {
+    "name": "dedup: sortby two whole numbers that are one double",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5,6\",\",\") | mvexpand i | eval a=case(i=1,\"9007199254740993\",i=2,\"9007199254740992\",i=3,\"0020.5.1\",i=4,\"20\",i=5,\"20e0/2\",i=6,\"21\") | eval k=if(i<3,1,2) | dedup k sortby +a, +i | table k, i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "eval::if", "command::dedup", "option::dedup:sortby", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"k": 2, "i": "4"},
+      {"k": 1, "i": "1"}
+    ]
+  },
+  {
+    "name": "stats: median reads no power with a line end behind it",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,mvappend(\"1\",\"2\",urldecode(\"1e-1%0A\")),i=2,mvappend(\"1\",\"2\",urldecode(\"1.5e1%0D\")),i=3,mvappend(\"1\",\"2\",urldecode(\"1e-1%09\")),i=4,mvappend(\"1\",\"2\",urldecode(\"1.5%0A\"))) | stats median(a) as m by i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "eval::mvappend", "eval::urldecode", "command::stats", "option::stats:by", "aggregate::median"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "m": 2},
+      {"i": "2", "m": 1.5},
+      {"i": "3", "m": 1.5},
+      {"i": "4", "m": 1.5}
+    ]
+  },
+  {
+    "name": "multisearch: a copy of the time in each of three searches",
+    "query": "| multisearch [search index=main id=1 | eval t=_time] [search index=main id=2 | eval t=_time] [search index=main id=3 | eval t=_time] | eval u=t-1 | where u>1767225600 | table id, u",
+    "covers": ["command::multisearch", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "3", "u": "2026-01-01T00:00:02Z"},
+      {"id": "2", "u": "2026-01-01T00:00:01Z"}
+    ]
+  },
+  {
+    "name": "multisearch: a copy of the time in two of three searches",
+    "query": "| multisearch [search index=main id=1 | eval t=_time] [search index=main id=2 | eval t=_time] [search index=main id=3] | eval u=t-1 | table id, u",
+    "covers": ["command::multisearch", "command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2", "u": 1767225601.0},
+      {"id": "1", "u": 1767225600.0}
+    ]
+  },
+  {
+    "name": "append: a copy of the time beside a table that has _indextime",
+    "query": "index=main id=1 | eval t=_time | table id, t, _indextime | append [search index=main id=2 | eval t=_time-3600] | eval u=t-id | table id, t, u",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "t": "2026-01-01T00:00:01Z", "u": "2026-01-01T00:00:00Z"},
+      {"id": "2", "t": "2025-12-31T23:00:02Z", "u": "2025-12-31T23:00:00Z"}
+    ]
+  },
+  {
+    "name": "append: a renamed time beside a text of the same name",
+    "query": "index=main id=1 | rename _time as t | append [search index=main id=2 | eval t=\"x\"] | eval u=t-1 | table id, t, u",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::rename"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "t": 1767225601.0, "u": 1767225600.0},
+      {"id": "2", "t": "x"}
+    ]
+  },
+  {
+    "name": "append: a row of `stats` has no arrival time",
+    "query": "index=main id=1 | append [search index=main | stats count] | eval z=if(isnull(_indextime), \"none\", \"some\") | table id, count, z",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::stats"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "z": "some"},
+      {"count": 4, "z": "none"}
+    ]
+  },
+  {
+    "name": "stats: the range of each, beside a count",
+    "query": "index=main | stats range(n) as r, count as c, range(m) as q by h",
+    "covers": ["command::search", "command::stats", "aggregate::range", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `spread_over` of the meaning says: the greatest number less the least, and nothing of no number",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "n": "1", "m": "7"}},
+      {"fields": {"index": "main", "h": "x", "n": " 5"}},
+      {"fields": {"index": "main", "h": "x", "n": "a"}},
+      {"fields": {"index": "main", "h": "x", "n": "-2.5"}},
+      {"fields": {"index": "main", "h": "y", "n": ["3", "10"]}},
+      {"fields": {"index": "main", "h": "z", "n": "a"}}
+    ],
+    "rows": [
+      {"h": "x", "r": 7.5, "c": 4, "q": 0.0},
+      {"h": "y", "r": 7.0, "c": 1},
+      {"h": "z", "c": 1}
     ]
   }
 ]

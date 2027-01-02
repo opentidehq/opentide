@@ -1518,6 +1518,9 @@ pub(in crate::kql) proof fn lemma_groups(
         if super::picked::covers_picked(q, t, keys, items) {
             super::picked::lemma_told_picks_none(keys, items);
         }
+        if super::picked::alone::covers_alone(q, t, keys, items) {
+            super::picked::alone::lemma_told_alone_none(keys, items);
+        }
         if super::picked::beside::covers_beside(q, t, keys, items) {
             super::picked::beside::lemma_told_beside_none(keys, items);
         }

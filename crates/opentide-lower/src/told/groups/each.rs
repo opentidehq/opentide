@@ -11,7 +11,7 @@ pub mod beside;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{
-    AggregateOf, Item, aggregate, aggregated, items_of, own_scope,
+    AggregateOf, Item, aggregate, aggregated, allows, items_of, own_scope,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
@@ -89,7 +89,8 @@ pub open spec fn is_exactly(
             exists|order: Seq<int>| #[trigger]
                 is_order(order, read_of(a.each, rows, members, value).len()) && {
                     let every = order.map_values(|i: int| read_of(a.each, rows, members, value)[i]);
-                    v == aggregated(e, a, every, present(every))
+                    &&& is_arranged(a) ==> in_turn(every, is_falling(a))
+                    &&& v == aggregated(e, a, every, present(every))
                 }
         },
     }
@@ -109,6 +110,50 @@ pub open spec fn is_ranked(a: means::Aggregate) -> bool {
             Place::Last
         },
     )
+}
+
+/// Whether an aggregate lists the values that it reads in the order of the values themselves,
+/// the missing ones last.
+pub open spec fn is_arranged(a: means::Aggregate) -> bool {
+    &&& a.agg is List && a.of is Some && a.estimate is None
+    &&& a.order matches Some(means::Choice::Set(by)) && by.len() == 1 && by[0].dir is Set
+        && by[0].missing == means::Choice::Set(Place::Last)
+}
+
+/// Whether it lists the greatest first.
+pub open spec fn is_falling(a: means::Aggregate) -> bool {
+    a.order->Some_0->Set_0[0].dir == means::Choice::Set(Dir::Desc)
+}
+
+/// How two values stand in such an order.
+pub open spec fn stand(falling: bool) -> spec_fn(Value, Value) -> Order {
+    |a: Value, b: Value|
+        match (key(a) is Missing, key(b) is Missing) {
+            (true, true) => Order::Tied,
+            (true, false) => Order::After,
+            (false, true) => Order::Before,
+            (false, false) => if falling {
+                turned(keys(key(a), key(b)))
+            } else {
+                keys(key(a), key(b))
+            },
+        }
+}
+
+/// Whether some values are in such an order.
+pub open spec fn in_turn(values: Seq<Value>, falling: bool) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < values.len() ==> !(stand(falling)(
+            #[trigger] values[i],
+            #[trigger] values[j],
+        ) is After)
+}
+
+/// Whether the order of such an aggregate reads each value itself.
+pub open spec fn sorts_itself(w: World, a: means::Aggregate, at: Scope) -> bool {
+    forall|here: Scope, j: nat, x: Value|
+        #![trigger here.element(j, "value"@, x)]
+        within(here, at) ==> gives(w, a.order->Some_0->Set_0[0].by, here.element(j, "value"@, x), x)
 }
 
 /// What such an aggregate reads of a row: what it gives of it, and what the row is ordered
@@ -209,7 +254,8 @@ pub open spec fn reads_as(
     only: Option<spec_fn(Record) -> bool>,
     good: spec_fn(Record) -> bool,
 ) -> bool {
-    &&& is_loose(a) || is_ranked(a) && value is Some && ranks_as(w, a, at, value->Some_0, good)
+    &&& is_loose(a) || is_arranged(a) && sorts_itself(w, a, at) || is_ranked(a) && value is Some
+        && ranks_as(w, a, at, value->Some_0, good)
     &&& a.of is None <==> value is None
     &&& a.condition is None <==> only is None
     &&& a.of is None ==> a.agg is Count
@@ -372,6 +418,236 @@ proof fn lemma_row_items(
     assert(all.take(values.len() as int) =~= all);
     assert(row_items(made, rows, row, here) == each_row(values.len(), f));
     assert(all.map_values(|i: Item| i.value) =~= values);
+}
+
+/// The same of one that lists its values in their own order: each has its place in it.
+#[verifier::spinoff_prover]
+proof fn lemma_row_arranged(
+    w: World,
+    a: means::Aggregate,
+    rows: Table,
+    row: int,
+    here: Scope,
+    v: Value,
+)
+    requires
+        is_arranged(a),
+        sorts_itself(w, a, here),
+        a.of matches Some(x) && gives(w, x, here.on(row as nat, rows[row].row), v),
+    ensures
+        row_items(agg(w, a), rows, row, here) == Ok::<Seq<Item>, Stop>(
+            elements_of(a.each, v).map_values(|x: Value| itself(x, row)),
+        ),
+{
+    reveal(agg);
+    reveal(gives);
+    reveal(opentide_semantics::meaning::ordering);
+    reveal(opentide_semantics::meaning::by);
+    let made = agg(w, a);
+    let there = here.on(row as nat, rows[row].row);
+    assert(alike(there.part(0), there));
+    assert(made.of is Some && (made.of->Some_0)(there.part(0)) == Ok::<Value, Stop>(v));
+    let order = made.order->Some_0;
+    assert(order.len() == 1);
+    let values = elements_of(a.each, v);
+    let all = values.map_values(|x: Value| itself(x, row));
+    let f = |j: int|
+        match made.order {
+            None => Ok(seq![Item { value: values[j], row, place: Seq::empty() }]),
+            Some(order) => match place_of(order, there.element(j as nat, "value"@, values[j])) {
+                Err(stop) => Err(stop),
+                Ok(place) => Ok(seq![Item { value: values[j], row, place }]),
+            },
+        };
+    assert forall|j: int| 0 <= j < values.len() implies #[trigger] f(j) == Ok::<Seq<Item>, Stop>(
+        seq![all[j]],
+    ) by {
+        let x = values[j];
+        let under = there.element(j as nat, "value"@, x);
+        assert(within(there, here));
+        assert(alike(under.part(0), under));
+        let reads = order.map_values(|b: By| b.term);
+        assert(reads.len() == 1);
+        assert((reads[0])(under.part(0)) == Ok::<Value, Stop>(x));
+        reveal_with_fuel(each_row, 2);
+        reveal_with_fuel(each, 2);
+        let read = opentide_semantics::keys::read_all(reads, under);
+        assert(read matches Ok(vs) && vs =~= seq![x]);
+        assert(place_of(order, under) matches Ok(place) && place =~= seq![key(x)]);
+        assert(f(j)->Ok_0 =~= seq![all[j]]);
+    }
+    super::super::lemma_each_one(values.len(), f, all);
+    assert(all.take(values.len() as int) =~= all);
+    assert(row_items(made, rows, row, here) == each_row(values.len(), f));
+}
+
+/// A value of a row, in its own order.
+pub open spec fn itself(x: Value, row: int) -> Item {
+    Item { value: x, row, place: seq![key(x)] }
+}
+
+/// Items in an order that reads only their values are their values in that order.
+proof fn lemma_sorted_mapped<T>(
+    items: Seq<T>,
+    by: spec_fn(T, T) -> Order,
+    of: spec_fn(Value, Value) -> Order,
+    value: spec_fn(T) -> Value,
+)
+    requires
+        forall|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < items.len() ==> by(
+                #[trigger] items[i],
+                #[trigger] items[j],
+            ) == of(value(items[i]), value(items[j])),
+    ensures
+        sorted(items, by).map_values(value) == sorted(items.map_values(value), of),
+        sorted(items, by).len() == items.len(),
+        forall|k: int| 0 <= k < items.len() ==> items.contains(#[trigger] sorted(items, by)[k]),
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        let (less, x) = (items.drop_last(), items.last());
+        lemma_sorted_mapped(less, by, of, value);
+        assert(items.map_values(value).drop_last() =~= less.map_values(value));
+        let had = sorted(less, by);
+        assert forall|k: int| 0 <= k < had.len() implies by(#[trigger] had[k], x) == of(
+            value(had[k]),
+            value(x),
+        ) by {
+            assert(less.contains(had[k]));
+            let i = less.index_of(had[k]);
+            assert(items[i] == had[k] && items[items.len() - 1] == x);
+        }
+        lemma_placed_mapped(had, x, by, of, value);
+        assert forall|k: int| 0 <= k < items.len() implies items.contains(
+            #[trigger] sorted(items, by)[k],
+        ) by {
+            let one = sorted(items, by)[k];
+            if one == x {
+                assert(items[items.len() - 1] == one);
+            } else {
+                assert(had.contains(one));
+                let m = had.index_of(one);
+                assert(less.contains(had[m]));
+                let i = less.index_of(one);
+                assert(items[i] == one);
+            }
+        }
+    } else {
+        assert(items.map_values(value) =~= Seq::empty());
+        assert(sorted(items, by).map_values(value) =~= Seq::empty());
+    }
+}
+
+/// The same of one more item.
+proof fn lemma_placed_mapped<T>(
+    items: Seq<T>,
+    x: T,
+    by: spec_fn(T, T) -> Order,
+    of: spec_fn(Value, Value) -> Order,
+    value: spec_fn(T) -> Value,
+)
+    requires
+        forall|k: int|
+            0 <= k < items.len() ==> by(#[trigger] items[k], x) == of(value(items[k]), value(x)),
+    ensures
+        opentide_semantics::function::placed(items, x, by).map_values(value)
+            == opentide_semantics::function::placed(items.map_values(value), value(x), of),
+        opentide_semantics::function::placed(items, x, by).len() == items.len() + 1,
+        forall|k: int|
+            0 <= k <= items.len() ==> (#[trigger] opentide_semantics::function::placed(
+                items,
+                x,
+                by,
+            )[k]) == x || items.contains(opentide_semantics::function::placed(items, x, by)[k]),
+    decreases items.len(),
+{
+    let all = opentide_semantics::function::placed(items, x, by);
+    if items.len() > 0 && by(items.last(), x) is After {
+        let less = items.drop_last();
+        lemma_placed_mapped(less, x, by, of, value);
+        assert(items.map_values(value).drop_last() =~= less.map_values(value));
+        let inner = opentide_semantics::function::placed(less, x, by);
+        assert(all == inner.push(items.last()));
+        assert(all.map_values(value) =~= inner.map_values(value).push(value(items.last())));
+        assert forall|k: int| 0 <= k <= items.len() implies (#[trigger] all[k]) == x
+            || items.contains(all[k]) by {
+            if k < items.len() {
+                assert(all[k] == inner[k]);
+                if inner[k] != x {
+                    let i = less.index_of(inner[k]);
+                    assert(items[i] == all[k]);
+                }
+            } else {
+                assert(all[k] == items[items.len() - 1]);
+            }
+        }
+    } else {
+        assert(all == items.push(x));
+        assert(all.map_values(value) =~= items.map_values(value).push(value(x)));
+        assert forall|k: int| 0 <= k <= items.len() implies (#[trigger] all[k]) == x
+            || items.contains(all[k]) by {
+            if k < items.len() {
+                assert(all[k] == items[k]);
+            }
+        }
+    }
+}
+
+/// Some values, sorted, are those values in an order, and stand in it.
+proof fn lemma_sorted_in_turn(values: Seq<Value>, falling: bool) -> (order: Seq<int>)
+    ensures
+        is_order(order, values.len()),
+        sorted(values, stand(falling)) == order.map_values(|i: int| values[i]),
+        in_turn(sorted(values, stand(falling)), falling),
+{
+    let by = stand(falling);
+    let pairs = Seq::new(values.len(), |i: int| (i, values[i]));
+    let cmp = |a: (int, Value), b: (int, Value)| by(a.1, b.1);
+    let of = |a: (int, Value)| a.0;
+    assert forall|a: (int, Value), b: (int, Value)| #[trigger] cmp(b, a) == turned(cmp(a, b)) by {
+        super::super::rows::lemma_key_turn(key(a.1), key(b.1));
+    }
+    assert forall|a: (int, Value), b: (int, Value), c: (int, Value)|
+        !(#[trigger] cmp(a, b) is After) && !(#[trigger] cmp(b, c) is After) implies !(cmp(
+        a,
+        c,
+    ) is After) by {
+        super::super::rows::lemma_key_chain(key(a.1), key(b.1), key(c.1));
+        super::super::rows::lemma_key_turn(key(a.1), key(b.1));
+        super::super::rows::lemma_key_turn(key(b.1), key(c.1));
+        super::super::rows::lemma_key_turn(key(a.1), key(c.1));
+    }
+    lemma_sorted_order(pairs, cmp, of);
+    let all = sorted(pairs, cmp);
+    lemma_sorted_mapped(pairs, cmp, by, |a: (int, Value)| a.1);
+    assert(pairs.map_values(|a: (int, Value)| a.1) =~= values);
+    let order = all.map_values(|a: (int, Value)| a.0);
+    assert forall|k: int| 0 <= k < all.len() implies 0 <= (#[trigger] all[k]).0 < values.len()
+        && all[k].1 == values[all[k].0] by {
+        assert(pairs.contains(all[k]));
+        let i = pairs.index_of(all[k]);
+        assert(pairs[i] == all[k]);
+    }
+    assert(order.no_duplicates()) by {
+        assert forall|i: int, j: int|
+            0 <= i < order.len() && 0 <= j < order.len() && i != j implies order[i] != order[j] by {
+            if i < j {
+                assert(of(all[i]) != of(all[j]));
+            } else {
+                assert(of(all[j]) != of(all[i]));
+            }
+        }
+    }
+    let out = sorted(values, by);
+    assert(out =~= order.map_values(|i: int| values[i]));
+    assert forall|i: int, j: int| 0 <= i < j < out.len() implies !(by(
+        #[trigger] out[i],
+        #[trigger] out[j],
+    ) is After) by {
+        assert(!(cmp(all[i], all[j]) is After));
+    }
+    order
 }
 
 /// One item, in the order of its one key, comes after another exactly when the other is
@@ -572,7 +848,7 @@ proof fn lemma_exact_ranked(
             pairs_of(table, members, value),
             a.agg is Last,
             aggregated(w.env, a, every, present(every)),
-        ),
+        ) && every == values_as(w, a, table, members, turn, own.site, value),
 {
     let made = agg(w, a);
     let last = a.agg is Last;
@@ -658,7 +934,261 @@ proof fn lemma_exact_ranked(
     }
 }
 
-/// An aggregate over some rows says what [`is_told`] asks of those that it reads.
+/// The values that an aggregate reads of some rows, in the order that the engine reads them:
+/// for the `first` or the `last` in the order of one term, where `turn` is the place of the
+/// node's one order of its rows; else in one that it picks for the aggregate, at `site`.
+pub open spec fn values_as(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    site: Site,
+    value: spec_fn(Record) -> Value,
+) -> Seq<Value> {
+    if is_ranked(a) {
+        let rows = as_ordered(picked(w.env, turn, table.len()), members);
+        let pairs = pairs_of(table, rows, value);
+        let by = agg(w, a).order->Some_0;
+        sorted(
+            Seq::new(
+                rows.len(),
+                |k: int|
+                    Item { value: one(pairs[k].0), row: rows[k], place: seq![key(pairs[k].1)] },
+            ),
+            |x: Item, y: Item| places(by, x.place, y.place, by.len()),
+        ).map_values(|i: Item| i.value)
+    } else {
+        let values = read_of(a.each, table, members, value);
+        let every = picked(w.env, site, values.len()).map_values(|i: int| values[i]);
+        if is_arranged(a) {
+            sorted(every, stand(is_falling(a)))
+        } else {
+            every
+        }
+    }
+}
+
+/// What an aggregate over some rows is: [`is_told`] with what the engine picks. Of the place
+/// where it is read, only the order that is picked there and the estimate that is made there
+/// count.
+pub open spec fn aggregate_as(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    site: Site,
+    value: Option<spec_fn(Record) -> Value>,
+) -> Value {
+    let (every, v, many) = match value {
+        None => (Seq::<Value>::empty(), Value::Int(members.len() as int), members.len()),
+        Some(value) => {
+            let every = values_as(w, a, table, members, turn, site, value);
+            (every, aggregated(w.env, a, every, present(every)), present(every).len())
+        },
+    };
+    match a.estimate {
+        None => v,
+        Some(said) => {
+            let given = (w.env.estimates)(site, v);
+            if allows(w.env, a, said, present(every), v, many, given) {
+                given
+            } else {
+                v
+            }
+        },
+    }
+}
+
+/// An aggregate with nothing to read has no items.
+proof fn lemma_no_items(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    own: Scope,
+)
+    requires
+        a.of is None,
+        a.order is None,
+    ensures
+        opentide_semantics::aggregate::values_in_turn(w.env, agg(w, a), table, members, turn, own)
+            == Ok::<Seq<Value>, Stop>(Seq::empty()),
+{
+    reveal(agg);
+    let made = agg(w, a);
+    assert(made.of is None && made.order is None);
+    assert forall|rows: Seq<int>| #[trigger]
+        items_of(made, table, rows, own) == Ok::<Seq<Item>, Stop>(Seq::empty()) by {
+        let f = |k: int| row_items(made, table, rows[k], own);
+        lemma_nothing_each(rows.len(), f);
+        broadcast use lemma_same_rows;
+
+        assert(items_of(made, table, rows, own) =~= each_row(rows.len(), f));
+    }
+    let none = Seq::<Item>::empty();
+    assert(shuffled(w.env, own.site, none) =~= none);
+    assert(none.map_values(|i: Item| i.value) =~= Seq::<Value>::empty());
+}
+
+/// Nothing of each row is nothing.
+proof fn lemma_nothing_each(n: nat, f: spec_fn(int) -> Fate<Seq<Item>>)
+    requires
+        forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<Item>, Stop>(Seq::empty()),
+    ensures
+        each_row(n, f) == Ok::<Seq<Item>, Stop>(Seq::empty()),
+    decreases n,
+{
+    if n > 0 {
+        lemma_nothing_each((n - 1) as nat, f);
+        assert(f(n - 1) == Ok::<Seq<Item>, Stop>(Seq::empty()));
+        assert(Seq::<Item>::empty() + Seq::<Item>::empty() =~= Seq::<Item>::empty());
+    }
+}
+
+/// The places of the items of an aggregate that lists its values in their own order.
+proof fn lemma_items_arranged(f: spec_fn(int) -> Fate<Seq<Item>>, n: nat)
+    requires
+        forall|k: int|
+            0 <= k < n ==> (#[trigger] f(k) matches Ok(items) && forall|i: int|
+                0 <= i < items.len() ==> (#[trigger] items[i]).place == seq![key(items[i].value)]),
+    ensures
+        each_row(n, f) matches Ok(items) && forall|i: int|
+            0 <= i < items.len() ==> (#[trigger] items[i]).place == seq![key(items[i].value)],
+    decreases n,
+{
+    if n > 0 {
+        let k = (n - 1) as nat;
+        lemma_items_arranged(f, k);
+        assert(f(k as int) is Ok);
+        let (before, more) = (each_row(k, f)->Ok_0, f(k as int)->Ok_0);
+        assert forall|i: int| 0 <= i < (before + more).len() implies (#[trigger] (before
+            + more)[i]).place == seq![key((before + more)[i].value)] by {
+            if i >= before.len() {
+                assert((before + more)[i] == more[i - before.len()]);
+            }
+        }
+    }
+}
+
+/// What an aggregate that lists its values in their own order gives of some rows.
+#[verifier::spinoff_prover]
+proof fn lemma_exact_arranged(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    own: Scope,
+    value: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        is_arranged(a),
+        a.of matches Some(x) && forall|here: Scope|
+            #![trigger within(here, own)]
+            within(here, own) && good(here.row) ==> gives(w, x, here, value(here.row)),
+        sorts_itself(w, a, own),
+        are_rows(members, table.len()),
+        forall|i: int| 0 <= i < table.len() ==> good(#[trigger] table[i].row),
+    ensures
+        opentide_semantics::aggregate::values_in_turn(
+            w.env,
+            agg(w, a),
+            table,
+            members,
+            turn,
+            own,
+        ) matches Ok(every) && is_exactly(
+            w.env,
+            a,
+            table,
+            members,
+            Some(value),
+            aggregated(w.env, a, every, present(every)),
+        ) && every == values_as(w, a, table, members, turn, own.site, value),
+{
+    let made = agg(w, a);
+    let f = |k: int| row_items(made, table, members[k], own);
+    assert forall|k: int| 0 <= k < members.len() implies (#[trigger] f(k) matches Ok(items)
+        && items.map_values(|i: Item| i.value) == elements_of(a.each, value(table[members[k]].row))
+        && forall|i: int|
+        0 <= i < items.len() ==> (#[trigger] items[i]).place == seq![key(items[i].value)]) by {
+        let there = own.on(members[k] as nat, table[members[k]].row);
+        assert(within(there, own));
+        assert(0 <= members[k] < table.len());
+        assert(good(there.row));
+        let v = value(table[members[k]].row);
+        lemma_row_arranged(w, a, table, members[k], own, v);
+        let items = f(k)->Ok_0;
+        assert(items.map_values(|i: Item| i.value) =~= elements_of(a.each, v));
+    }
+    lemma_items_each(f, a.each, table, members, value, members.len());
+    lemma_items_arranged(f, members.len());
+    assert(members.take(members.len() as int) =~= members);
+    reveal(agg);
+    assert(items_of(made, table, members, own) == each_row(members.len(), f)) by {
+        broadcast use lemma_same_rows;
+
+        assert(items_of(made, table, members, own) =~= each_row(members.len(), f));
+    }
+    let items = items_of(made, table, members, own)->Ok_0;
+    let values = read_of(a.each, table, members, value);
+    let order = picked(w.env, own.site, items.len());
+    assert(is_order(order, values.len())) by {
+        assert(is_order(Seq::new(items.len(), |i: int| i), items.len()));
+    }
+    let mixed = shuffled(w.env, own.site, items);
+    let first = order.map_values(|i: int| values[i]);
+    assert forall|k: int| 0 <= k < order.len() implies #[trigger] first[k]
+        == items[order[k]].value by {
+        assert(items.map_values(|i: Item| i.value)[order[k]] == items[order[k]].value);
+    }
+    assert(first =~= mixed.map_values(|i: Item| i.value));
+    reveal(opentide_semantics::meaning::ordering);
+    reveal(opentide_semantics::meaning::by);
+    let by = made.order->Some_0;
+    let falling = is_falling(a);
+    assert(by.len() == 1 && by[0].missing is Last && (by[0].dir is Desc <==> falling));
+    let cmp = |x: Item, y: Item| places(by, x.place, y.place, by.len());
+    assert forall|i: int, j: int| 0 <= i < mixed.len() && 0 <= j < mixed.len() implies cmp(
+        #[trigger] mixed[i],
+        #[trigger] mixed[j],
+    ) == stand(falling)(mixed[i].value, mixed[j].value) by {
+        let (x, y) = (items[order[i]], items[order[j]]);
+        assert(x.place == seq![key(x.value)] && y.place == seq![key(y.value)]);
+        reveal_with_fuel(places, 2);
+    }
+    lemma_sorted_mapped(mixed, cmp, stand(falling), |i: Item| i.value);
+    let every = sorted(mixed, cmp).map_values(|i: Item| i.value);
+    assert(every == sorted(first, stand(falling)));
+    let again = lemma_sorted_in_turn(first, falling);
+    let whole = again.map_values(|i: int| order[i]);
+    assert(every =~= whole.map_values(|i: int| values[i])) by {
+        assert forall|k: int| 0 <= k < again.len() implies #[trigger] every[k]
+            == values[whole[k]] by {
+            assert(first[again[k]] == values[order[again[k]]]);
+        }
+    }
+    assert(is_order(whole, values.len())) by {
+        assert forall|i: int, j: int| 0 <= i < j < whole.len() implies #[trigger] whole[i]
+            != #[trigger] whole[j] by {
+            let (p, q) = (again[i], again[j]);
+            assert(p != q);
+            if p < q {
+                assert(order[p] != order[q]);
+            } else {
+                assert(order[q] != order[p]);
+            }
+        }
+    }
+    assert(every =~= whole.map_values(|i: int| read_of(a.each, table, members, value)[i]));
+}
+
+/// An aggregate over some rows says what [`is_told`] asks of those that it reads, and it is
+/// [`aggregate_as`].
 #[verifier::spinoff_prover]
 proof fn lemma_aggregate_each(
     w: World,
@@ -683,6 +1213,14 @@ proof fn lemma_aggregate_each(
             counted(table, members, only),
             value,
             v,
+        ) && v == aggregate_as(
+            w,
+            a,
+            table,
+            counted(table, members, only),
+            turn,
+            own_scope(a, here).site,
+            value,
         ),
 {
     reveal(agg);
@@ -738,6 +1276,31 @@ proof fn lemma_aggregate_each(
             assert(within(there, here));
         }
         lemma_exact_ranked(w, a, table, read_rows, turn, own, read, good);
+    } else if is_arranged(a) {
+        let read = value->Some_0;
+        assert(sorts_itself(w, a, own)) by {
+            assert forall|there: Scope, j: nat, x: Value|
+                #![trigger there.element(j, "value"@, x)]
+                within(there, own) implies gives(
+                w,
+                a.order->Some_0->Set_0[0].by,
+                there.element(j, "value"@, x),
+                x,
+            ) by {
+                assert(within(there, here));
+            }
+        }
+        assert forall|there: Scope|
+            #![trigger within(there, own)]
+            within(there, own) && good(there.row) implies gives(
+            w,
+            a.of->Some_0,
+            there,
+            read(there.row),
+        ) by {
+            assert(within(there, here));
+        }
+        lemma_exact_arranged(w, a, table, read_rows, turn, own, read, good);
     } else if a.of is Some {
         assert(made.order is None);
         let read = value->Some_0;
@@ -773,6 +1336,7 @@ proof fn lemma_aggregate_each(
             assert(items.map_values(|i: Item| i.value)[order[k]] == items[order[k]].value);
         }
         assert(every =~= shuffled(w.env, own.site, items).map_values(|i: Item| i.value));
+        assert(every == values_as(w, a, table, read_rows, turn, own.site, read));
         assert(is_exactly(
             w.env,
             a,
@@ -783,6 +1347,9 @@ proof fn lemma_aggregate_each(
         ));
     }
     assert(whole matches Ok((v, _)) && is_exactly(w.env, a, table, read_rows, value, v));
+    if a.of is None {
+        lemma_no_items(w, a, table, read_rows, turn, own);
+    }
 }
 
 /// What each aggregate of a `group` says of some of its rows.

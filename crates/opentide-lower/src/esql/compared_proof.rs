@@ -2,6 +2,7 @@
 //! and that it is what `meaning` says of them.
 
 #[cfg(verus_keep_ghost)]
+use super::compared_said::mapped_address;
 use crate::form::{Argument, Boxed};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Constant, Op, Predicate, Term, Value as _};
@@ -491,6 +492,38 @@ pub(super) proof fn lemma_meet(q: Asked, w: World, a: Value, b: Value)
             assert((meaning::mapped(p, n) == meaning::mapped(r, m)) == (p == r && n == m));
         },
         _ => {},
+    }
+}
+
+/// One more test, of an address in the form that no value is held in, changes no answer.
+pub(super) proof fn lemma_mapped_dropped(w: World, v: Value, xs: Seq<Value>, a: Value)
+    requires
+        plain_address(v),
+        mapped_address(a),
+        xs.len() > 0,
+    ensures
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, xs.push(a)) == compared_any(
+            w.env,
+            w.module.tokenizers,
+            means::Op::Eq,
+            v,
+            xs,
+        ),
+{
+    let f = compared_to(w.env, w.module.tokenizers, means::Op::Eq, v);
+    let before = xs.map_values(f);
+    assert(xs.push(a).map_values(f) =~= before.push(f(a)));
+    lemma_eq_scalar(w, v, a);
+    lemma_one_twice(v);
+    assert(before[0] == f(xs[0]));
+    assert(before.contains(before[0]));
+    assert forall|t: Truth| #[trigger]
+        before.push(f(a)).contains(t) <==> before.contains(t) || t == f(a) by {
+        if before.contains(t) {
+            let i = choose|i: int| 0 <= i < before.len() && before[i] == t;
+            assert(before.push(f(a))[i] == t);
+        }
+        assert(before.push(f(a))[before.len() as int] == f(a));
     }
 }
 

@@ -1,6 +1,6 @@
 //! `FROM`, `ROW`, `TS` and the subqueries of `FROM`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 //!
 //! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
 //! `stages::from_command` and `stages::row_command`: see `sources_proof`.
@@ -563,7 +563,7 @@ impl Lower<'_> {
 /// Whether the documents of these indices are of ECS.
 // unproved(library): the patterns of ECS's indices are data of another crate
 #[verus_verify(external_body)]
-fn holds_ecs(indices: &[String]) -> bool {
+pub(super) fn holds_ecs(indices: &[String]) -> bool {
     !indices.is_empty() && opentide_ecs::indices_are_ecs(indices)
 }
 
