@@ -23,6 +23,8 @@ use super::flow::tables::{holds_told, lemma_told_still};
 #[verus_verify]
 pub(super) struct Tables {
     all: Vec<(String, Table)>,
+    /// Those that another of their name took the place of.
+    replaced: Vec<Table>,
 }
 
 verus! {
@@ -50,7 +52,8 @@ impl Tables {
 
     /// Whether each of them gives what the pages say.
     pub(super) open(super) spec fn fit(self, of: Names) -> bool {
-        forall|i: int| 0 <= i < self.entries().len() ==> entry_fits(#[trigger] self.entries()[i], of)
+        forall|i: int|
+            0 <= i < self.entries().len() ==> entry_fits(#[trigger] self.entries()[i], of)
     }
 
     /// Whether one of them has this name.
@@ -94,7 +97,10 @@ impl Tables {
             r.entries().len() == 0,
     )]
     pub(super) fn new() -> Self {
-        Self { all: Vec::new() }
+        Self {
+            all: Vec::new(),
+            replaced: Vec::new(),
+        }
     }
 
     /// Where the table of this name is.
@@ -151,17 +157,18 @@ impl Tables {
         }
     }
 
-    /// Keeps a table, in the place of the one that had its name.
+    /// Keeps a table, in the place of the one that had its name, which no stage finds any more.
     #[verus_spec(r =>
         ensures
             forall|of: Names| #[trigger] old(self).fit(of) && entry_fits((name, table), of) ==> final(self).fit(of),
     )]
-    pub(super) fn insert(&mut self, name: String, table: Table) -> Option<Table> {
+    pub(super) fn insert(&mut self, name: String, table: Table) {
         proof_decl! { let ghost (was, one) = (self.all@, (name, table)); }
         match self.place(name.as_str()) {
             Some(i) => {
                 let (_, before) = self.all.remove(i);
                 self.all.insert(i, (name, table));
+                self.replaced.push(before);
                 proof! {
                     assert(self.all@ =~= was.update(i as int, one));
                     assert forall|of: Names| #[trigger] old(self).fit(of) && entry_fits(one, of) implies self.fit(of) by {
@@ -172,7 +179,6 @@ impl Tables {
                         }
                     }
                 }
-                Some(before)
             }
             None => {
                 self.all.push((name, table));
@@ -185,7 +191,6 @@ impl Tables {
                         }
                     }
                 }
-                None
             }
         }
     }
@@ -229,11 +234,14 @@ impl Tables {
         plan
     }
 
-    /// The tables, in the order of their names.
+    /// The tables: those whose place another took, then the others in the order of their names.
     // unproved(library): `sort_by` and an iterator; it claims nothing
     #[verus_verify(external_body)]
     pub(super) fn into_all(mut self) -> Vec<Table> {
         self.all.sort_by(|a, b| a.0.cmp(&b.0));
-        self.all.into_iter().map(|one| one.1).collect()
+        self.replaced
+            .into_iter()
+            .chain(self.all.into_iter().map(|one| one.1))
+            .collect()
     }
 }

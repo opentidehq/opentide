@@ -31713,7 +31713,7 @@
    "function::match"
   ],
   "says": "hand",
-  "source": "our reading: a table is for \"other functions within the primary query\", and comes before it (https://library.humio.com/crowdstrike-query-language/functions-definetable.html); no page says whether a saved search is within it, so the stage is the vendor's",
+  "source": "our reading: a saved search may define the tables that \"main queries\" read (https://library.humio.com/crowdstrike-query-language/query-joins-methods-adhoc-tables.html, \"Ad-hoc Tables Optimization\"); no page says that it may read one of the query that calls it, so the stage is the vendor's",
   "events": [
    {
     "fields": {
@@ -31767,7 +31767,7 @@
   ]
  },
  {
-  "name": "a stage that reads a table of a saved search is the vendor's",
+  "name": "a table that a saved search defines is one of the query's",
   "query": "$made() | match(file=\"roles\", field=u, include=role) | table([role])",
   "with": {
    "saved_searches": {
@@ -31779,7 +31779,7 @@
    "function::match"
   ],
   "says": "hand",
-  "source": "our reading: a table is for \"other functions within the primary query\", and comes before it (https://library.humio.com/crowdstrike-query-language/functions-definetable.html); no page says whether the table of a saved search is one of the query, so the stage is the vendor's",
+  "source": "\"it is recommended to define them using the defineTable() function within a saved query. You can then reference this saved query in multiple main queries\" (https://library.humio.com/crowdstrike-query-language/query-joins-methods-adhoc-tables.html, \"Ad-hoc Tables Optimization\")",
   "events": [
    {
     "fields": {
@@ -31809,26 +31809,117 @@
       "role": "guest"
      }
     ]
-   },
-   "boxes": {
-    "match": {
-     "else": [
-      {
-       "role": "one"
-      },
-      {
-       "role": "two"
-      }
-     ]
-    }
    }
   },
   "rows": [
    {
-    "role": "one"
+    "role": "admin"
    },
    {
-    "role": "two"
+    "role": "admin"
+   }
+  ]
+ },
+ {
+  "name": "a saved search of defineTable() alone makes its tables and passes the events on",
+  "query": "$tables() | t=use | match(file=\"roles\", field=u, include=role) | table([role])",
+  "with": {
+   "saved_searches": {
+    "tables": "defineTable(query={t=def}, name=\"roles\", include=[u, role])"
+   }
+  },
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "hand",
+  "source": "\"it is recommended to define them using the defineTable() function within a saved query. You can then reference this saved query in multiple main queries\" (https://library.humio.com/crowdstrike-query-language/query-joins-methods-adhoc-tables.html, \"Ad-hoc Tables Optimization\")",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "roles": [
+     {
+      "u": "amy",
+      "role": "guest"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "role": "admin"
+   }
+  ]
+ },
+ {
+  "name": "a table of a saved search that a called saved search calls is one of the query's",
+  "query": "$outer() | match(file=\"roles\", field=u, include=role) | table([role])",
+  "with": {
+   "saved_searches": {
+    "tables": "defineTable(query={t=def}, name=\"roles\", include=[u, role])",
+    "outer": "$tables() | t=use"
+   }
+  },
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "hand",
+  "source": "\"it is recommended to define them using the defineTable() function within a saved query. You can then reference this saved query in multiple main queries\" (https://library.humio.com/crowdstrike-query-language/query-joins-methods-adhoc-tables.html, \"Ad-hoc Tables Optimization\")",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "roles": [
+     {
+      "u": "amy",
+      "role": "guest"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "role": "admin"
    }
   ]
  },

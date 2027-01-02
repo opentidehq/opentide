@@ -59,6 +59,8 @@ use super::columns::{
 };
 #[cfg(verus_keep_ghost)]
 use super::orders::counted;
+#[cfg(verus_keep_ghost)]
+use super::saved::saved_search;
 
 #[cfg(verus_keep_ghost)]
 use super::super::arrays::in_any_order;
@@ -805,29 +807,64 @@ pub open spec fn defines(step: Step, name: Text) -> bool {
     ) matches Some(arg) && spelled(arg) == Some(name))
 }
 
-/// The last of some stages that defines the table `name`.
-pub open spec fn last_defining(steps: Seq<Step>, name: Text) -> Option<Call>
-    decreases steps.len(),
+/// A `defineTable()` that a stage of a query may read the table of.
+pub ghost struct Defined {
+    /// The text it stands in: the query's, or that of a saved search.
+    pub query: Text,
+    /// The call.
+    pub call: Call,
+    /// How many saved searches, each called by the one before, that text is in.
+    pub within: nat,
+}
+
+/// The `defineTable()` of the table `name` that a stage of a text is, or that the saved
+/// search has which the stage calls, where that is no more than [`DEPTH`] deep.
+pub open spec fn defined_by(query: Text, step: Step, name: Text, within: nat) -> Option<Defined>
+    decreases room(within), 0nat,
+{
+    if defines(step, name) {
+        match step.is {
+            Written::Call(call) => Some(Defined { query, call, within }),
+            _ => None,
+        }
+    } else if step.is is Saved && within < DEPTH {
+        match saved_search(query, step.at) {
+            Some((text, body)) => last_defining(text, body.steps@, name, within + 1),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// The last `defineTable()` of the table `name` that some stages of a text have.
+pub open spec fn last_defining(query: Text, steps: Seq<Step>, name: Text, within: nat) -> Option<
+    Defined,
+>
+    decreases room(within), 1 + steps.len(),
 {
     if steps.len() == 0 {
         None
-    } else if defines(steps.last(), name) {
-        match steps.last().is {
-            Written::Call(call) => Some(call),
-            _ => None,
-        }
     } else {
-        last_defining(steps.drop_last(), name)
+        match defined_by(query, steps.last(), name, within) {
+            Some(one) => Some(one),
+            None => last_defining(query, steps.drop_last(), name, within),
+        }
     }
 }
 
 /// The call of `defineTable()` that names this table in the query, where it has one:
 /// the name is "Used to reference the table in other functions within the primary
 /// query", and the function "Must Come Before Main query" (functions-definetable). So
-/// it is one of the query's own stages, not one of a subquery or of a saved search.
+/// it is one of the query's own stages, and not one of a subquery. Or it is one of the
+/// stages of a saved search that is a stage of the query: "To use the same ad-hoc table
+/// across multiple queries, it is recommended to define them using the defineTable()
+/// function within a saved query. You can then reference this saved query in multiple
+/// main queries" (query-joins-methods-adhoc-tables). No page says the same of a saved
+/// search that reads a table of the query which calls it.
 /// Of two with one name it is the last: the page does not say which counts.
-pub open spec fn defined_table(query: Text, name: Text) -> Option<Call> {
-    last_defining(read_as(query).steps@, name)
+pub open spec fn defined_table(query: Text, name: Text) -> Option<Defined> {
+    last_defining(query, read_as(query).steps@, name, 0)
 }
 
 /// The rows a file or a table may have, in a run.
@@ -909,13 +946,18 @@ pub open spec fn table_rows(source_may: May, sub: Stage, include: Include) -> Ro
 }
 
 /// What a name of a file or a table stands for: the table the query defines by that
-/// name, else the lookup file. "In case of ad-hoc tables, you can alternatively use
+/// name, each saved search around its call one level deeper, else the lookup file. "In case of ad-hoc tables, you can alternatively use
 /// table as an alias of the file parameter" (functions-match, functions-readfile).
 pub open spec fn named_rows(query: Text, name: Text, depth: nat, rows: Rows) -> bool
     decreases room(depth), 2nat, 0nat, 1nat,
 {
     match defined_table(query, name) {
-        Some(call) => call.name@ == "defineTable"@ && defined_says(query, call, depth, rows),
+        Some(one) => one.call.name@ == "defineTable"@ && defined_says(
+            one.query,
+            one.call,
+            depth + one.within,
+            rows,
+        ),
         None => rows == file_rows(name),
     }
 }

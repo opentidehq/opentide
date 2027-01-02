@@ -4,100 +4,116 @@
 //! among the query's own stages names it (`defined_table`), so the pages read the name as
 //! a file's. Where it says that it is a table's, it is the one of the only stage that does.
 //!
-//! Two texts can define one name, the query and a saved search it calls, and one text can
-//! do so twice. "Used to reference the table in other functions within the primary query"
-//! (functions-definetable) does not say which of them a stage then reads, so the stage is
-//! left to the vendor.
+//! A table of a saved search that a stage before calls is one of the query's: "it is
+//! recommended to define them using the defineTable() function within a saved query. You can
+//! then reference this saved query in multiple main queries"
+//! (query-joins-methods-adhoc-tables). Two forms no page decides, and the stage that reads the
+//! name is left to the vendor: two `defineTable()` of one name, in one text or in two, and a
+//! saved search that reads a table of the query which calls it.
 
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_cql::reading::Call;
 use opentide_cql::reading::{Stage as Written, Step};
 use vstd::prelude::*;
 
-use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Plan, Why};
 #[cfg(verus_keep_ghost)]
 use crate::session::refers;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::has_all;
 
-use super::Lowerer;
 #[cfg(verus_keep_ghost)]
 use super::kept_tables::table_plan;
 use super::read_written;
+use super::saved::Calls;
 #[cfg(verus_keep_ghost)]
-use super::stages::read::joins::{defined_table, defines, last_defining};
+use super::stages::read::joins::{Defined, defined_by, defined_table, defines, last_defining};
 use super::steps::written::{given, text_written};
+use super::{DEPTH, Lowerer};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
 verus! {
 
-/// No stage of these defines the table, so none is the last that does.
-proof fn lemma_none_defines(steps: Seq<Step>, name: Text)
+/// No stage of these has a definition of the table, so there is no last one.
+proof fn lemma_none_defines(query: Text, steps: Seq<Step>, name: Text, within: nat)
     requires
-        forall|i: int| 0 <= i < steps.len() ==> !defines(#[trigger] steps[i], name),
+        forall|i: int|
+            0 <= i < steps.len() ==> defined_by(query, #[trigger] steps[i], name, within) is None,
     ensures
-        last_defining(steps, name) is None,
+        last_defining(query, steps, name, within) is None,
     decreases steps.len(),
 {
     if steps.len() > 0 {
-        assert(!defines(steps[steps.len() - 1], name));
-        assert forall|i: int| 0 <= i < steps.drop_last().len() implies !defines(
-            #[trigger] steps.drop_last()[i],
+        let before = steps.drop_last();
+        assert(defined_by(query, steps[steps.len() - 1], name, within) is None);
+        assert forall|i: int| 0 <= i < before.len() implies defined_by(
+            query,
+            #[trigger] before[i],
             name,
-        ) by {
-            assert(steps.drop_last()[i] == steps[i]);
+            within,
+        ) is None by {
+            assert(before[i] == steps[i]);
         }
-        lemma_none_defines(steps.drop_last(), name);
+        lemma_none_defines(query, before, name, within);
     }
 }
 
-/// The call that a stage is, where it is one.
-spec fn called(step: Step) -> Option<Call> {
-    match step.is {
-        Written::Call(call) => Some(call),
-        _ => None,
-    }
-}
-
-/// The only stage of these that defines the table is the last that does.
-proof fn lemma_one_defines(steps: Seq<Step>, name: Text, at: int)
+/// The only stage of these that has one has the last.
+proof fn lemma_one_defines(query: Text, steps: Seq<Step>, name: Text, within: nat, at: int)
     requires
         0 <= at < steps.len(),
-        defines(steps[at], name),
-        forall|i: int| 0 <= i < steps.len() && i != at ==> !defines(#[trigger] steps[i], name),
+        defined_by(query, steps[at], name, within) is Some,
+        forall|i: int|
+            0 <= i < steps.len() && i != at ==> defined_by(
+                query,
+                #[trigger] steps[i],
+                name,
+                within,
+            ) is None,
     ensures
-        last_defining(steps, name) == called(steps[at]),
+        last_defining(query, steps, name, within) == defined_by(query, steps[at], name, within),
     decreases steps.len(),
 {
     if at != steps.len() - 1 {
         let before = steps.drop_last();
-        assert(!defines(steps[steps.len() - 1], name));
+        assert(defined_by(query, steps[steps.len() - 1], name, within) is None);
         assert(before[at] == steps[at]);
-        assert forall|i: int| 0 <= i < before.len() && i != at implies !defines(
+        assert forall|i: int| 0 <= i < before.len() && i != at implies defined_by(
+            query,
             #[trigger] before[i],
             name,
-        ) by {
+            within,
+        ) is None by {
             assert(before[i] == steps[i]);
         }
-        lemma_one_defines(before, name, at);
+        lemma_one_defines(query, before, name, within, at);
+    }
+}
+
+/// Whether what is said of a name is what the meaning has for it: nothing for a file, and
+/// the call at that place for a table.
+spec fn said_right(said: Said, is: Option<Defined>) -> bool {
+    match said {
+        Said::File => is is None,
+        Said::Table(_, at) => is matches Some(one) && one.call.at == at,
+        Said::Unclear => true,
     }
 }
 
 } // verus!
 
-/// What the stages of a text say a name is, that `match()` or `readFile()` reads.
+/// What the stages of a text, and of the saved searches that they call, say a name is that
+/// `match()` or `readFile()` reads.
 #[verus_verify]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Said {
     /// None of them defines a table of this name.
     File,
-    /// One of them does, which stands here.
-    Table(ByteSpan),
-    /// More than one does, or the text has no reading.
+    /// One of them does, which stands here: in which text, and where in it.
+    Table(usize, ByteSpan),
+    /// More than one does, or not all of them are known.
     Unclear,
 }
 
@@ -139,53 +155,107 @@ impl Lowerer<'_> {
     /// What the query's own stages say this name is.
     #[verus_spec(r =>
         ensures
-            r is File ==> defined_table(self.query@, name@) is None,
-            r matches Said::Table(at) ==> (defined_table(self.query@, name@) matches Some(call) && call.at == at),
+            said_right(r, defined_table(self.query@, name@)),
     )]
     fn said_of(&self, name: &str) -> Said {
         let Some(pipeline) = read_written(self.query) else {
             return Said::Unclear;
         };
+        self.said_in(
+            (self.query, self.calls, self.base),
+            &pipeline.steps,
+            name,
+            0,
+        )
+    }
+
+    /// The same of some stages of a text, with its calls and what tells its places from
+    /// another's.
+    #[verus_spec(r =>
+        requires
+            within <= DEPTH / 2,
+        ensures
+            said_right(r, last_defining(of.0@, steps@, name@, within as nat)),
+        decreases DEPTH / 2 - within, 1int,
+    )]
+    fn said_in(
+        &self,
+        of: (&str, &Calls, usize),
+        steps: &[Step],
+        name: &str,
+        within: usize,
+    ) -> Said {
+        proof_decl! { let ghost query = of.0@; }
         let mut found = Said::File;
         proof_decl! { let ghost mut one: int = 0; }
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                next <= pipeline.steps@.len(),
+                within <= DEPTH / 2,
+                query == of.0@,
+                next <= steps@.len(),
                 !(found is Unclear),
-                found is File ==> forall|i: int| 0 <= i < next ==> !defines(#[trigger] pipeline.steps@[i], name@),
-                found matches Said::Table(at) ==> {
+                found is File ==> forall|i: int| 0 <= i < next ==> defined_by(query, #[trigger] steps@[i], name@, within as nat) is None,
+                found is Table ==> {
                     &&& 0 <= one < next
-                    &&& defines(pipeline.steps@[one], name@)
-                    &&& called(pipeline.steps@[one]) matches Some(call) && call.at == at
-                    &&& forall|i: int| 0 <= i < next && i != one ==> !defines(#[trigger] pipeline.steps@[i], name@)
+                    &&& said_right(found, defined_by(query, steps@[one], name@, within as nat))
+                    &&& forall|i: int| 0 <= i < next && i != one ==> defined_by(query, #[trigger] steps@[i], name@, within as nat) is None
                 },
-            decreases pipeline.steps@.len() - next,
+            decreases steps@.len() - next,
         ))]
-        while next < pipeline.steps.len() {
-            let step = &pipeline.steps[next];
-            if names_table(step, name) {
-                if let (Said::File, Written::Call(call)) = (found, &step.is) {
-                    found = Said::Table(call.at);
+        while next < steps.len() {
+            match (found, self.said_by(of, &steps[next], name, within)) {
+                (_, Said::File) => {}
+                (Said::File, Said::Table(base, at)) => {
+                    found = Said::Table(base, at);
                     proof! { one = next as int; }
-                } else {
-                    return Said::Unclear;
                 }
+                _ => return Said::Unclear,
             }
             next += 1;
         }
         proof! {
             if found is File {
-                lemma_none_defines(pipeline.steps@, name@);
+                lemma_none_defines(query, steps@, name@, within as nat);
             } else {
-                lemma_one_defines(pipeline.steps@, name@, one);
+                lemma_one_defines(query, steps@, name@, within as nat, one);
             }
         }
         found
     }
 
-    /// Whether a stage of the query is a `defineTable()` of this name. It says
-    /// yes too where the query has no reading.
+    /// The same of one stage.
+    #[verus_spec(r =>
+        requires
+            within <= DEPTH / 2,
+        ensures
+            said_right(r, defined_by(of.0@, *step, name@, within as nat)),
+        decreases DEPTH / 2 - within, 0int,
+    )]
+    fn said_by(&self, of: (&str, &Calls, usize), step: &Step, name: &str, within: usize) -> Said {
+        let (query, calls, base) = of;
+        if names_table(step, name) {
+            return match &step.is {
+                Written::Call(call) => Said::Table(base, call.at),
+                _ => Said::Unclear,
+            };
+        }
+        if !matches!(step.is, Written::Saved) {
+            return Said::File;
+        }
+        if within >= DEPTH / 2 {
+            return Said::Unclear;
+        }
+        match self.expansion(query, calls, step.at) {
+            Ok(one) => self.said_in((one.text, one.calls, one.base), one.steps, name, within + 1),
+            // The context has no search of that name, which is then a box of its own.
+            Err(Why::Unresolved) => Said::File,
+            Err(_) => Said::Unclear,
+        }
+    }
+
+    /// Whether a stage of the query, or of a saved search that it calls, is a `defineTable()`
+    /// of this name. It says yes too where not all of them are known.
     #[verus_spec(r =>
         ensures
             !r ==> defined_table(self.query@, name@) is None,
@@ -194,9 +264,9 @@ impl Lowerer<'_> {
         !matches!(self.said_of(name), Said::File)
     }
 
-    /// What a name is that a stage reads: a table only where the one stage of this text that
-    /// defines it made the table that the lowering has, and a file only where no stage of any
-    /// text before this one defined a table of the name.
+    /// What a name is that a stage reads: a table only where the one stage that defines it, of
+    /// this text or of a saved search that it calls, made the table that the lowering has, and
+    /// a file only where no stage of any text before this one defined a table of the name.
     #[verus_spec(r =>
         ensures
             r is File ==> defined_table(self.query@, name@) is None,
@@ -205,8 +275,8 @@ impl Lowerer<'_> {
     pub(super) fn table_named(&self, name: &str) -> Named {
         match (self.said_of(name), self.table_made(name)) {
             (Said::File, None) => Named::File,
-            (Said::Table(at), Some((base, made)))
-                if base == self.base && made.start == at.start =>
+            (Said::Table(text, at), Some((base, made)))
+                if base == text && made.start == at.start =>
             {
                 Named::Table
             }
