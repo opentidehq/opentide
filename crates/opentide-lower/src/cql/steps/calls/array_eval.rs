@@ -267,6 +267,7 @@ spec fn x_array() -> Text {
 
 /// A row with the values that the function writes is what the meaning asks behind the one
 /// before, where the array is read whole.
+#[verifier::spinoff_prover]
 proof fn lemma_values_written(
     g: Ground,
     query: Text,
@@ -284,6 +285,7 @@ proof fn lemma_values_written(
 )
     requires
         sound(g, query, cols, row),
+        to == array,
         rows::reads(event_of(g, query, cols, row), array, items),
         items.len() <= i64::MAX,
         flat_items(items),
@@ -381,6 +383,7 @@ proof fn lemma_values_written(
         }
     }
     assert(rows::array_eval(rows_asked(g), x, array, var, body, to, wrote)) by {
+        assert(!rows::stays(rows_asked(g), array, to));
         assert(rows::reads(x, array, items));
     }
     assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
@@ -404,6 +407,7 @@ proof fn lemma_eval_gives(
 )
     requires
         sound(g, query, cols, row),
+        to == array,
         vendors(g),
         array.len() > 0,
         cols.lists.contains(list_column(array)) || !cols.lists.contains(list_column(to)),
@@ -1029,7 +1033,7 @@ impl Lowerer<'_> {
         };
         if self.depth >= DEPTH - 1
             || name.as_str().unicode_len() == 0
-            || !flow.cols.lists.contains(&name) && flow.cols.lists.contains(&to)
+            || name != to
             || flow.cols.taken(&var)
         {
             return false;

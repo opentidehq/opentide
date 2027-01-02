@@ -324,6 +324,41 @@ pub(super) proof fn lemma_element_read(
     }
 }
 
+/// An event with parts written to an array, which is alike one where no element past them
+/// stays, is that one but for the name of the array.
+#[verifier::spinoff_prover]
+proof fn lemma_in_place(x: Event, parted: Event, y: Event, to: Text, kept: Seq<Value>)
+    requires
+        alike(parted, y),
+        parts_written(x, parted, to, kept),
+        forall|name: Text|
+            name.len() > 0 && name != to + seq!['[', ']'] ==> #[trigger] y(name) == written(
+                x,
+                to,
+                0,
+                kept,
+                false,
+            )(name),
+    ensures
+        but_for_the_name(written(x, to, 0, kept, false), parted, to),
+{
+    let wrote = written(x, to, 0, kept, false);
+    let whole = to + seq!['[', ']'];
+    let stays = choose|stays: bool|
+        forall|n: Text|
+            n != whole ==> #[trigger] parted(n) == (#[trigger] written(x, to, 0, kept, stays))(n);
+    assert forall|name: Text| name != whole implies #[trigger] parted(name) == wrote(name) by {
+        if name.len() > 0 {
+            assert(parted(name) == y(name));
+        } else {
+            assert forall|i: nat| name != #[trigger] nth(to, i) by {
+                lemma_element_name(to, i);
+            }
+            assert(parted(name) == written(x, to, 0, kept, stays)(name));
+        }
+    }
+}
+
 /// A row with the kept ones of the values read is what the meaning asks behind the one
 /// before, where the array is not one with more elements than are read.
 proof fn lemma_kept_written(
@@ -342,6 +377,7 @@ proof fn lemma_kept_written(
 )
     requires
         sound(g, query, cols, row),
+        to == array,
         rows::reads(event_of(g, query, cols, row), array, items),
         items.len() <= i64::MAX,
         flat_items(items),
@@ -382,16 +418,9 @@ proof fn lemma_kept_written(
     let does = filter_does(query, cols, depth, array, var, to, function, at);
     let parted = choose|parted: Event| #[trigger]
         parts_written(x, parted, to, kept) && alike(parted, y);
-    let stays = choose|stays: bool|
-        forall|name: Text|
-            name != to + seq!['[', ']'] ==> #[trigger] parted(name) == (#[trigger] written(
-                x,
-                to,
-                0,
-                kept,
-                stays,
-            ))(name);
-    let wrote = written(x, to, 0, kept, stays);
+    // In place, none of the old elements stays.
+    let wrote = written(x, to, 0, kept, false);
+    lemma_in_place(x, parted, y, to, kept);
     let e = |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1);
     assert(passing_of(x, items, var, e) =~= kept) by {
         assert((|v: Value| e(set(x, var, v))) =~= hold) by {
@@ -422,6 +451,7 @@ proof fn lemma_filter_gives(
 )
     requires
         sound(g, query, cols, row),
+        to == array,
         cols.lists.contains(list_column(array)),
         list_set(
             row,
@@ -666,6 +696,7 @@ proof fn lemma_fields_gives(
 )
     requires
         sound(g, query, cols, row),
+        to == array,
         vendors(g),
         array.len() > 0,
         !cols.lists.contains(list_column(array)),
@@ -874,7 +905,11 @@ impl Lowerer<'_> {
         let Some((name, var, to, function)) = filter_asked(call) else {
             return false;
         };
-        if self.depth >= DEPTH - 1 || !flow.cols.lists.contains(&name) || flow.cols.taken(&var) {
+        if self.depth >= DEPTH - 1
+            || name != to
+            || !flow.cols.lists.contains(&name)
+            || flow.cols.taken(&var)
+        {
             return false;
         }
         proof_decl! { let ghost (place, cols) = (self.place(flow.cols), flow.cols); }
@@ -1163,6 +1198,7 @@ impl Lowerer<'_> {
         };
         if self.depth >= DEPTH - 1
             || name.as_str().unicode_len() == 0
+            || name != to
             || flow.cols.lists.contains(&name)
             || flow.cols.lists.contains(&to)
             || flow.cols.taken(&var)

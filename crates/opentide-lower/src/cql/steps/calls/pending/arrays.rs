@@ -178,11 +178,11 @@ impl Lowerer<'_> {
         self.reduce_all(call, flow, at);
     }
 
-    /// `array:filter()`, `array:eval()` and `array:append()`: `array:append()` of an array
-    /// held as fields is proved ([`Lowerer::append_fields`]), and `array:append()` and
-    /// `array:filter()` of an array that is one column ([`Lowerer::append_listed`],
-    /// [`Lowerer::filter_listed`]); the rest is
-    /// [`Lowerer::array_step_other`]'s.
+    /// `array:filter()`, `array:eval()` and `array:append()`. Proved are `array:append()` of
+    /// an array held as fields ([`Lowerer::append_fields`]) or as one column
+    /// ([`Lowerer::append_listed`]), `array:filter()` in place, with a `var`
+    /// ([`Lowerer::filter_listed`], [`Lowerer::filter_fields`]), and `array:eval()` in place
+    /// ([`Lowerer::eval_array`]). The rest is [`Lowerer::array_step_other`]'s.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -210,12 +210,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Stated and not proved yet: `array:eval()`, and `array:filter()` and `array:append()`
-    /// where [`Lowerer::filter_listed`], [`Lowerer::append_fields`] and
-    /// [`Lowerer::append_listed`] do not take them.
-    ///
-    /// `array:filter()` of an array held as fields is not said by its meaning where the
-    /// array has more elements than the module reads: the plan filters those it reads.
+    /// Stated and not proved yet: `array:filter()` and `array:eval()` into another array than
+    /// the one read, and what else the proved functions of [`Lowerer::array_step_entry`] do
+    /// not take. Of an array held as fields with more elements than the module reads, the
+    /// plan asks LogScale.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
