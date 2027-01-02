@@ -1461,6 +1461,41 @@ proof fn lemma_run_alike(array: Text, x: Event, y: Event, run: Events, named: sp
     }
 }
 
+/// `split()` behind a stage that leaves each event as it is, is `split()` of the events.
+pub(in crate::cql) proof fn lemma_freshened(
+    g: Ground,
+    may: spec_fn(Ground, Events) -> bool,
+    array: Text,
+    named: spec_fn(Text) -> bool,
+    after: Events,
+)
+    requires
+        behind(
+            behind(may, each_by(as_it_was())),
+            on_named(in_any_order(split_lists(array)), named),
+        )(g, after),
+        array.len() > 0,
+        array != "_index"@,
+        array[0] != '@',
+    ensures
+        behind(may, on_named(in_any_order(split_lists(array)), named))(g, after),
+{
+    let first = behind(may, each_by(as_it_was()));
+    let loose = behind(shuffled(may), each_by(as_it_was()));
+    let stage = on_named(in_any_order(split_lists(array)), named);
+    let (b, made) = choose|b: Events, made: Events| #[trigger]
+        first(g, b) && #[trigger] stage(g, b, made) && all_alike(made, after);
+    let (b0, m0) = choose|b0: Events, m0: Events| #[trigger]
+        may(g, b0) && #[trigger] each_by(as_it_was())(g, b0, m0) && all_alike(m0, b);
+    let order = Seq::new(b0.len(), |i: int| i);
+    assert(is_order(order, b0.len()));
+    assert(arranged(b0, order) =~= b0);
+    assert(shuffled(may)(g, b0));
+    assert(loose(g, b));
+    assert(behind(loose, stage)(g, after));
+    lemma_order_absorbed(g, may, array, named, after);
+}
+
 /// `split()` behind a flow that only took the events in another order is `split()` behind
 /// the flow as it was.
 proof fn lemma_order_absorbed(

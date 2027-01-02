@@ -156,7 +156,14 @@ spec fn evals(
 }
 
 /// Whether what the function writes for each element is one string.
-spec fn one_strings_made(q: Asked, array: Text, var: Text, to: Text, expr: Expr, depth: nat) -> bool {
+spec fn one_strings_made(
+    q: Asked,
+    array: Text,
+    var: Text,
+    to: Text,
+    expr: Expr,
+    depth: nat,
+) -> bool {
     forall|u: Value| one_string(u) ==> one_string(#[trigger] made_of(q, var, to, expr, depth)(u))
 }
 
@@ -298,13 +305,7 @@ proof fn lemma_values_written(
                     items.filter(
                         passes(asked(g, query, cols, row), var, tests, depth + 1),
                     ).map_values(
-                        made_of(
-                            asked(g, query, cols, row),
-                            var,
-                            to,
-                            *assignment.value,
-                            depth + 1,
-                        ),
+                        made_of(asked(g, query, cols, row), var, to, *assignment.value, depth + 1),
                     ),
                 ),
             ),
@@ -346,8 +347,8 @@ proof fn lemma_values_written(
     assert(out == items.map_values(each).filter(keep));
     items.lemma_filter_len(hold);
     all.lemma_filter_len(keep);
-    assert forall|i: int| 0 <= i < out.len() implies !(#[trigger] out[i] is Map) && !(out[i] is List)
-        && !(out[i] is Missing) by {
+    assert forall|i: int| 0 <= i < out.len() implies !(#[trigger] out[i] is Map) && !(
+    out[i] is List) && !(out[i] is Missing) by {
         assert(all.filter(keep).contains(out[i]));
         all.lemma_filter_contains_rev(keep, out[i]);
         all.lemma_filter_pred(keep, i);
@@ -512,7 +513,8 @@ proof fn lemma_eval_gives(
                 lemma_digits_decimal(i);
             }
             assert forall|i: int| 0 <= i < items.len() implies there(#[trigger] items[i])
-                && items[i] == x(nth(array, i as nat)) && !(items[i] is Map) && !(items[i] is List) by {
+                && items[i] == x(nth(array, i as nat)) && !(items[i] is Map) && !(
+            items[i] is List) by {
                 assert(there(o(nth(array, i as nat))));
                 lemma_digits_decimal(i as nat);
                 assert(cols.elements == Map::<Text, Text>::empty());
