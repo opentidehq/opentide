@@ -168,7 +168,7 @@ pub(in crate::cql) open spec fn elements_of(q: Asked, array: Text) -> Seq<Value>
 }
 
 /// The elements of the list that a column holds: none where it holds nothing.
-pub(super) open spec fn held(raw: Value) -> Seq<Value> {
+pub(in crate::cql) open spec fn held(raw: Value) -> Seq<Value> {
     if raw is Missing {
         Seq::empty()
     } else {
@@ -177,7 +177,7 @@ pub(super) open spec fn held(raw: Value) -> Seq<Value> {
 }
 
 /// The elements of the column of a row, as it reads.
-pub(super) proof fn lemma_column_reads(
+pub(in crate::cql) proof fn lemma_column_reads(
     g: Ground,
     query: Text,
     cols: Layout,
