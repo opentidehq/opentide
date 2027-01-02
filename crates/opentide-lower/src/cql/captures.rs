@@ -70,6 +70,8 @@ use crate::words::{Depends, Dialect, OnFailure, Repeats};
 
 use super::filter::{Cond, RAW};
 #[cfg(verus_keep_ghost)]
+use super::flow;
+#[cfg(verus_keep_ghost)]
 use super::flow::bridge::{lemma_fit_sees, lemma_worth_there};
 #[cfg(verus_keep_ghost)]
 use super::flow::columns::settled;
@@ -98,12 +100,25 @@ use super::patterns::{open_case, reads, two_cases};
 use super::seen::{Place, lemma_answer_one_string, lemma_field_seen, lemma_seen, one_string};
 #[cfg(verus_keep_ghost)]
 use super::stages::read::filters::Captures;
+#[cfg(verus_keep_ghost)]
+use super::steps::calls::json_read::lemma_flat_answer;
 use super::steps::given;
 use super::{Columns, Event, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::{lemma_columns_of, lemma_event_kept};
+#[cfg(verus_keep_ghost)]
+use crate::told::{argument_gives, lemma_box_gives};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 
 verus! {
+
+/// Whether an argument of a box has this value: a named term's, or the whole row.
+pub(super) open spec fn told_value(w: World, of: Argument, s: Scope, v: Value) -> bool {
+    (of matches Argument::Named(_, t) && worth(w, t, s, v)) || (of is Row && v == Value::Map(
+        visible(s.row),
+    ))
+}
 
 // ---- What is said of the columns
 /// Whether a term has a value, one that a field may hold, wherever a row is seen.
@@ -577,15 +592,18 @@ impl Lowerer<'_> {
         r
     }
 
-    /// What one of its groups takes.
+    /// What a group takes by LogScale's word.
     #[verus_spec(r =>
         with Ghost(pattern): Ghost<Text>, Ghost(flags): Ghost<Text>
         requires
             reads(*re, pattern, flags),
         ensures
-            has_there(self.place(*cols), r, |q: Asked| free_group(q, pattern, flags, group as nat)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                worth(w, r, s, said_group(q, pattern, flags, group as nat))
+                && one_string(said_group(q, pattern, flags, group as nat)),
     )]
-    fn free_capture(&self, re: &Regexp, group: u32, cols: &Columns, at: ByteSpan) -> Term {
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn said_free_group(&self, re: &Regexp, group: u32, cols: &Columns, at: ByteSpan) -> Term {
         let raw_term = self.read(RAW, cols, at).0;
         let expression = term(&self.s, Term::text(&re.pattern), at);
         let loose = Term::constant(Constant::Bool(re.insensitive));
@@ -604,7 +622,7 @@ impl Lowerer<'_> {
             searched,
         ];
         proof_decl! { let ghost asked_ = args@; }
-        let elsewhere = self.asked_box("a free-text group", args, at);
+        let elsewhere = self.asked_of_event("a free-text group", args, at);
         proof_decl! { let ghost other = elsewhere; }
         proof! {
             lemma_event_kept(*cols);
@@ -627,12 +645,31 @@ impl Lowerer<'_> {
                 lemma_constant_worth(w, Constant::Int(group as i64), bare_number, s);
                 assert(worth(w, l_, s, values[2]));
                 assert(worth(w, n_, s, values[3]));
-                assert forall|i: int| #![trigger asked_[i]] 0 <= i < asked_.len() implies
-                    ((asked_[i] matches Argument::Named(_, x) && worth(w, x, s, values[i]))
-                        || (asked_[i] is Row && values[i] == Value::Map(visible(s.row)))) by {}
+                assert(told_value(w, asked_[0], s, values[0]));
+                assert(told_value(w, asked_[1], s, values[1]));
+                assert(told_value(w, asked_[2], s, values[2]));
+                assert(told_value(w, asked_[3], s, values[3]));
+                assert(told_value(w, o_, s, values[4]));
                 assert(worth(w, other, s, one(answer(w.env, "a free-text group"@, values))));
             }
         }
+        elsewhere
+    }
+
+    /// What one of its groups takes.
+    #[verus_spec(r =>
+        with Ghost(pattern): Ghost<Text>, Ghost(flags): Ghost<Text>
+        requires
+            reads(*re, pattern, flags),
+        ensures
+            has_there(self.place(*cols), r, |q: Asked| free_group(q, pattern, flags, group as nat)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn free_capture(&self, re: &Regexp, group: u32, cols: &Columns, at: ByteSpan) -> Term {
+        proof_with! { Ghost(pattern), Ghost(flags) }
+        let elsewhere = self.said_free_group(re, group, cols, at);
+        proof_decl! { let ghost other = elsewhere; }
+        proof! { lemma_columns_of(cols.made.of(), RAW@); }
         if matches!(cols.event, Event::Lost)
             || cols.made.contains(RAW)
             || cols.element(RAW).is_some()
@@ -679,12 +716,65 @@ impl Lowerer<'_> {
         r
     }
 
+    /// A call that LogScale answers from the values of its arguments, which may be the
+    /// whole row.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, values: Seq<Value>|
+                #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
+                (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
+                    && values.len() == args@.len() && args@.len() > 0 && (forall|i: int|
+                    #![trigger args@[i]]
+                    0 <= i < args@.len() ==> told_value(w, args@[i], s, values[i])) ==> worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
+                    one(answer(w.env, name@, values)),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn asked_of_event(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
+        proof_decl! { let ghost given = args@; }
+        let mut of = Boxed::new(name, Why::Unsupported, args);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        proof_decl! { let ghost asked = of; }
+        let made = Term::boxed(of);
+        let r = term(&self.s, made, at);
+        proof! {
+            super::lemma_plans_vendors(*self);
+            assert forall|w: World, s: Scope, values: Seq<Value>|
+                #![trigger worth(w, r, s, one(answer(w.env, name@, values)))]
+                (has_plans(w, self.plans()) || admits(w.module, w.env) && crate::cql::seen::vendors(w.env))
+                    && values.len() == given.len() && given.len() > 0 && (forall|i: int|
+                    #![trigger given[i]]
+                    0 <= i < given.len() ==> told_value(w, given[i], s, values[i])) implies worth(w, r, s, one(answer(w.env, name@, values))) && one_string(
+                one(answer(w.env, name@, values)),
+            ) by {
+                if has_plans(w, self.plans()) {
+                    assert((self.plans().given)(ground(w)));
+                    assert(flow::vendors(ground(w)));
+                }
+                let v = answer(w.env, name@, values);
+                lemma_flat_answer(w.env, name@, values);
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, v) by {
+                    assert(says_term(made.formal(), x));
+                    let call = x->Opaque_0;
+                    assert(box_says(asked, call));
+                    assert forall|i: int| 0 <= i < values.len() implies argument_gives(w, #[trigger] call.args[i], s, values[i]) by {
+                        assert(argument_says(asked.args@[i], call.args[i]));
+                        assert(asked.args@[i] == given[i]);
+                    }
+                    lemma_box_gives(w, call, s, values);
+                }
+            }
+        }
+        r
+    }
+
     /// The event a search that names no field is asked about.
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
-                (r matches Argument::Named(_, t) && worth(w, t, s, named_event(q)))
-                    || (r is Row && named_event(q) == Value::Map(visible(s.row))),
+                told_value(w, r, s, named_event(q)),
     )]
     fn searched_argument(&self, cols: &Columns, at: ByteSpan) -> Argument {
         proof! { lemma_event_kept(*cols); }

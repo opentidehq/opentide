@@ -23,7 +23,7 @@ mod included;
 mod joined_all;
 mod joined_args;
 mod joined_nodes;
-mod json_read;
+pub(in crate::cql) mod json_read;
 pub(in crate::cql) mod json_step;
 mod kv_step;
 mod latest;
