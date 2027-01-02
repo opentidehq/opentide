@@ -397,7 +397,7 @@ pub(in crate::spl) proof fn lemma_sorting_keyed(t: Text)
 }
 
 /// A number that a text writes, below 2^53 in size, has its key as a `real`.
-proof fn lemma_real_keeps(x: Text)
+pub(in crate::spl) proof fn lemma_real_keeps(x: Text)
     requires
         opentide_semantics::text::read_number(x) matches Some(v) && key(v) matches Key::Number(n)
             && -0x20_0000_0000_0000 * two_to(1074) < n < 0x20_0000_0000_0000 * two_to(1074),

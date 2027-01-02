@@ -23,6 +23,8 @@ use super::expression::texted::lemma_read;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::octets;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{hex_value, is_hex, sort_number};
 #[cfg(verus_keep_ghost)]
 use super::mixed_hex::{
@@ -31,6 +33,16 @@ use super::mixed_hex::{
     plain_function, pow16, sorting_worth,
 };
 #[cfg(verus_keep_ghost)]
+use super::mixed_hex::{lemma_constant_text, lemma_number_part};
+#[cfg(verus_keep_ghost)]
+use super::mixed_kinds::{
+    kind_value, lemma_all_of, lemma_any_of, lemma_before_text, lemma_kind_patterns,
+    lemma_missing_found, lemma_not_long, lemma_present_of, lemma_size_test, lemma_start_sized,
+    lemma_words_test, signed_name, started_name,
+};
+#[cfg(verus_keep_ghost)]
+use super::mixed_said::lemma_chosen;
+#[cfg(verus_keep_ghost)]
 use super::mixed_said::{
     address_worth, lemma_address, lemma_part_gives, lemma_part_read, part_call, part_value,
     sortable,
@@ -38,17 +50,27 @@ use super::mixed_said::{
 #[cfg(verus_keep_ghost)]
 use super::stages::NUMBER;
 #[cfg(verus_keep_ghost)]
+use super::text_kinds::spelled;
+#[cfg(verus_keep_ghost)]
 use super::text_shapes::in_double;
 #[cfg(verus_keep_ghost)]
 use super::text_shapes::rest;
 #[cfg(verus_keep_ghost)]
+use super::text_shapes::{
+    all_digits, alone, decimal_start, found_by, huge, is_long as is_long_of, marked, plain,
+};
+#[cfg(verus_keep_ghost)]
 use crate::called::made_call;
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_constant_worth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::between;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::unsigned;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Order, texts};
 
 use super::pins::pinned;
 use super::plain::{Dedup, Sort, SortKey, Stage};
@@ -114,6 +136,7 @@ pub(in crate::spl) const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
 pub(in crate::spl) const LONG_HEX: &str = r"^[\t-\r ]*[+-]?0[xX]0*[1-9a-fA-F][0-9a-fA-F]{13}";
 
 /// The least whole number beside which another is the same double: 2^53.
+#[verus_verify]
 pub(super) const LEAST_LONG: i64 = 0x20_0000_0000_0000;
 
 /// Digits and nothing else.
@@ -463,15 +486,373 @@ fn sorting_number(of: &Term) -> Term {
     r
 }
 
-/// Whether the number that a text starts with is so large that a double has others as the same one.
-// unproved(pending #5244)
+/// A text the query writes, worth it.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Str(text@)),
+)]
+fn word(text: &str) -> Term {
+    let r = Term::text(text);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Str(text@)) by {
+            lemma_constant_text(w, at, r, text@);
+        }
+    }
+    r
+}
+
+/// No value.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Missing),
+)]
+fn nothing() -> Term {
+    let r = Term::constant(Constant::Missing);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Missing) by {
+            lemma_constant_worth(w, Constant::Missing, r, at);
+        }
+    }
+    r
+}
+
+/// Whether a pattern finds something in a text.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, u: Value| #[trigger] worth(w, *of, at, u)
+            ==> true_when(w, r, at, one_found(u, pattern@)),
+)]
+fn has(of: &Term, pattern: &str) -> Predicate {
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let r = matches(copy, pattern);
+    proof! {
+        assert forall|w: World, at: Scope, u: Value| #[trigger] worth(w, *of, at, u)
+            implies true_when(w, r, at, one_found(u, pattern@)) by {
+            assert(worth(w, own, at, u));
+        }
+    }
+    r
+}
+
+/// Whether the number that a text starts with is from [`LEAST_LONG`] in size, on one side: of a
+/// text that a double holds, it is not.
+#[verus_spec(r =>
+    requires
+        (op == Op::Ge && n == LEAST_LONG) || (op == Op::Le && n == -LEAST_LONG),
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> true_when(w, r, at, false),
+)]
+fn size_test(of: &Term, op: Op, n: i64) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(part_value); hide(in_double); hide(one_found); hide(as_kind); } };
+    let copy = of.again();
+    proof_decl! { let ghost read = copy; }
+    let start = numbered(copy, 1);
+    proof_decl! { let ghost started = start; }
+    let other = number(start);
+    proof_decl! { let ghost decimal = other; }
+    let bound = whole(n);
+    proof_decl! { let ghost given = bound; }
+    let r = is(other, op, bound);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies true_when(w, r, at, false) by {
+            let (first, u) = (part_value(NUMBER@, 1, v), as_kind(part_value(NUMBER@, 1, v), Cast::Real, None));
+            assert(worth(w, started, at, first)) by {
+                reveal(crate::told::worth);
+                assert(worth(w, read, at, v));
+            }
+            assert(worth(w, decimal, at, u));
+            assert(worth(w, given, at, Value::Int(n as int)));
+            lemma_start_sized(v);
+            lemma_size_test(w, at, r, decimal, op, given, u, n as int);
+        }
+    }
+    r
+}
+
+/// Whether the number that a text starts with is so large that a double has others as the same one:
+/// of a text that a double holds, it is not.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> true_when(w, r, at, v matches Value::Str(t) && is_long_of(t)),
+)]
 fn is_long(of: &Term) -> Predicate {
-    let than = |op: Op, n: i64| is(number(numbered(of.again(), 1)), op, whole(n));
-    Predicate::some_of(vec![
-        than(Op::Ge, LEAST_LONG),
-        than(Op::Le, -LEAST_LONG),
-        matches(of.again(), LONG_HEX),
-    ])
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let more = size_test(of, Op::Ge, LEAST_LONG);
+    let less = size_test(of, Op::Le, -LEAST_LONG);
+    let hexed = has(of, LONG_HEX);
+    proof_decl! { let ghost given = seq![more, less, hexed]; }
+    let tests = vec![more, less, hexed];
+    proof! { assert(tests@ =~= given); }
+    let r = Predicate::some_of(tests);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies true_when(w, r, at, v matches Value::Str(t) && is_long_of(t)) by {
+            if let Value::Str(t) = v {
+                lemma_kind_patterns(t);
+                lemma_not_long(t);
+            } else {
+                lemma_missing_found(LONG_HEX@);
+            }
+            assert(!one_found(v, LONG_HEX@));
+            let hold = seq![false, false, false];
+            assert forall|i: int| 0 <= i < 3 implies true_when(w, #[trigger] given[i], at, hold[i]) by {
+                assert(i == 0 || i == 1 || i == 2);
+            }
+            lemma_any_of(w, at, r, given, hold);
+        }
+    }
+    r
+}
+
+/// `long` of a long one, and else `short`: of a text that a double holds, `short`.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> worth(w, r, at, Value::Str(short@)),
+)]
+fn gone_on(of: &Term, short: &str, long: &str) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(is_long_of); } };
+    let (test, then, other) = (is_long(of), word(long), word(short));
+    proof_decl! { let ghost given = seq![(test, then)]; let ghost last = other; let ghost asked = test; }
+    let cases = vec![(test, then)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(other));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies worth(w, r, at, Value::Str(short@)) by {
+            let holds = seq![v matches Value::Str(t) && is_long_of(t)];
+            assert(true_when(w, asked, at, holds[0]));
+            assert(!holds[0]) by {
+                if let Value::Str(t) = v {
+                    lemma_not_long(t);
+                    reveal(is_long_of);
+                }
+            }
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            assert(worth(w, last, at, Value::Str(short@)));
+            lemma_chosen(w, at, r, given, Some(last), 1, holds, Value::Str(short@));
+        }
+    }
+    r
+}
+
+/// The kind of a number with a mark before it.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            ==> worth(w, r, at, Value::Str(signed_name(t))),
+)]
+fn signed_kind(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (test, then) = (has(of, ALONE), word("signed"));
+    let other = gone_on(of, "signed started", "signed long started");
+    proof_decl! { let ghost given = seq![(test, then)]; let ghost last = other; let ghost (asked, said) = (test, then); }
+    let cases = vec![(test, then)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(other));
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            implies worth(w, r, at, Value::Str(signed_name(t))) by {
+            lemma_kind_patterns(t);
+            let holds = seq![alone(t)];
+            assert(true_when(w, asked, at, one_found(Value::Str(t), ALONE@)));
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            assert(worth(w, said, at, Value::Str("signed"@)));
+            assert(worth(w, last, at, Value::Str("signed started"@)));
+            lemma_chosen(w, at, r, given, Some(last), if alone(t) { 0 } else { 1 }, holds, Value::Str(signed_name(t)));
+        }
+    }
+    r
+}
+
+/// One word where a pattern finds the text, and else another.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, u: Value| #[trigger] worth(w, *of, at, u)
+            ==> worth(w, r, at, Value::Str(if one_found(u, pattern@) { found@ } else { other@ })),
+)]
+fn either_word(of: &Term, pattern: &str, found: &str, other: &str) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(one_found); } };
+    let (test, then, last) = (has(of, pattern), word(found), word(other));
+    proof_decl! { let ghost given = seq![(test, then)]; let ghost (asked, said, rest) = (test, then, last); }
+    let cases = vec![(test, then)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(last));
+    proof! {
+        assert forall|w: World, at: Scope, u: Value| #[trigger] worth(w, *of, at, u)
+            implies worth(w, r, at, Value::Str(if one_found(u, pattern@) { found@ } else { other@ })) by {
+            let holds = seq![one_found(u, pattern@)];
+            assert(true_when(w, asked, at, holds[0]));
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            assert(worth(w, said, at, Value::Str(found@)));
+            assert(worth(w, rest, at, Value::Str(other@)));
+            lemma_chosen(w, at, r, given, Some(rest), if one_found(u, pattern@) { 0 } else { 1 }, holds,
+                Value::Str(if one_found(u, pattern@) { found@ } else { other@ }));
+        }
+    }
+    r
+}
+
+/// The kind of a text that starts with a number.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            ==> worth(w, r, at, Value::Str(started_name(t))),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn started_kind(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (marks, signed) = (has(of, SIGNED), signed_kind(of));
+    let (alone_too, huge_too) = (has(of, ALONE), has(of, HUGE));
+    proof_decl! { let ghost both = seq![alone_too, huge_too]; }
+    let two = vec![alone_too, huge_too];
+    proof! { assert(two@ =~= both); }
+    let (large, large_word) = (Predicate::all(two), word("huge"));
+    let (number_alone, number_word) = (has(of, ALONE), word("number"));
+    let other = gone_on(of, "started", "long started");
+    proof_decl! {
+        let ghost given = seq![(marks, signed), (large, large_word), (number_alone, number_word)];
+        let ghost last = other;
+        let ghost (t0, t1, t2) = (marks, large, number_alone);
+        let ghost (v0, v1, v2) = (signed, large_word, number_word);
+    }
+    let cases = vec![
+        (marks, signed),
+        (large, large_word),
+        (number_alone, number_word),
+    ];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(other));
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            implies worth(w, r, at, Value::Str(started_name(t))) by {
+            lemma_kind_patterns(t);
+            let u = Value::Str(t);
+            let pair = seq![alone(t), huge(t)];
+            assert(true_when(w, both[0], at, one_found(u, ALONE@)));
+            assert(true_when(w, both[1], at, one_found(u, HUGE@)));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] both[i], at, pair[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_all_of(w, at, t1, both, pair);
+            let large_holds = forall|i: int| 0 <= i < pair.len() ==> pair[i];
+            assert(large_holds == (alone(t) && huge(t))) by {
+                if large_holds {
+                    assert(pair[0] && pair[1]);
+                }
+            }
+            let holds = seq![marked(t), alone(t) && huge(t), alone(t)];
+            assert(true_when(w, t0, at, one_found(u, SIGNED@)));
+            assert(true_when(w, t2, at, one_found(u, ALONE@)));
+            assert forall|i: int| 0 <= i < 3 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {
+                assert(i == 0 || i == 1 || i == 2);
+            }
+            assert(worth(w, v0, at, Value::Str(signed_name(t))));
+            assert(worth(w, v1, at, Value::Str("huge"@)));
+            assert(worth(w, v2, at, Value::Str("number"@)));
+            assert(worth(w, last, at, Value::Str("started"@)));
+            let k: int = if marked(t) { 0 } else if alone(t) && huge(t) { 1 } else if alone(t) { 2 } else { 3 };
+            lemma_chosen(w, at, r, given, Some(last), k, holds, Value::Str(started_name(t)));
+        }
+    }
+    r
+}
+
+/// Whether a text is one of the [`SPELLED`].
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
+            ==> true_when(w, r, at, spelled(t)),
+)]
+fn is_spelled(of: &Term) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); } };
+    let (w0, w1, w2) = (word("inf"), word("INF"), word("Inf"));
+    let (w3, w4) = (word("Infinity"), word("INFINITY"));
+    proof_decl! { let ghost given = seq![w0, w1, w2, w3, w4]; }
+    let words = vec![w0, w1, w2, w3, w4];
+    proof! { assert(words@ =~= given); }
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let before = Predicate::test(copy, Op::Eq(None), words, Truth::False);
+    proof_decl! { let ghost first = before; }
+    let r = before.with("case", Case::Exact);
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
+            implies true_when(w, r, at, spelled(t)) by {
+            let texts = seq!["inf"@, "INF"@, "Inf"@, "Infinity"@, "INFINITY"@];
+            assert(worth(w, own, at, Value::Str(t))) by {
+                reveal(crate::told::worth);
+            }
+            assert forall|i: int| 0 <= i < 5 implies worth(w, #[trigger] given[i], at, Value::Str(texts[i])) by {
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+            }
+            lemma_words_test(w, at, first, r, own, given, texts, t);
+            assert((exists|j: int| 0 <= j < texts.len() && t == #[trigger] texts[j]) == spelled(t)) by {
+                if spelled(t) {
+                    assert(t == texts[0] || t == texts[1] || t == texts[2] || t == texts[3] || t == texts[4]);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// Whether a text stands before the digits.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
+            ==> true_when(w, r, at, texts(t, "0"@) is Before),
+)]
+fn is_early(of: &Term) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); } };
+    let (copy, zero) = (of.again(), word("0"));
+    proof_decl! { let ghost own = copy; let ghost given = zero; }
+    let asked = is(copy, Op::Lt, zero);
+    proof_decl! { let ghost before = asked; }
+    let r = asked.with("case", Case::Exact);
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
+            implies true_when(w, r, at, texts(t, "0"@) is Before) by {
+            assert(worth(w, own, at, Value::Str(t))) by {
+                reveal(crate::told::worth);
+            }
+            assert(worth(w, given, at, Value::Str("0"@)));
+            lemma_before_text(w, at, before, r, own, given, t, "0"@);
+        }
+    }
+    r
+}
+
+/// Whether a text starts with a number.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
+            ==> true_when(w, r, at, decimal_start(t) is Some),
+)]
+fn starts_number(of: &Term) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); hide(part_value); } };
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let start = numbered(copy, 1);
+    proof_decl! { let ghost started = start; }
+    let r = Predicate::present(start);
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
+            implies true_when(w, r, at, decimal_start(t) is Some) by {
+            let first = part_value(NUMBER@, 1, Value::Str(t));
+            assert(worth(w, own, at, Value::Str(t))) by {
+                reveal(crate::told::worth);
+            }
+            assert(worth(w, started, at, first));
+            lemma_number_part(t);
+            lemma_present_of(w, at, r, started, first);
+        }
+    }
+    r
 }
 
 /// What kind of text one is, by what it goes together with. None of one that goes with all.
@@ -486,45 +867,106 @@ fn is_long(of: &Term) -> Predicate {
 /// - `signed`: a number that starts with a blank, a plus or a point; `signed started` one that goes on;
 /// - `unread`: one that is not read here ([`UNREAD`]), which goes with none;
 /// - `early`: what starts with no number and stands before the digits, `-`, `/a`, `(none)`.
-// unproved(pending #5244): it goes by patterns.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            ==> worth(w, r, at, kind_value(t)),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn kind(of: &Term) -> Term {
-    let has = |pattern: &str| matches(of.again(), pattern);
-    let a = |word: &str| Term::text(word);
-    let digits = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
-    let goes_on =
-        |short: &str, long: &str| Term::choose(vec![(is_long(of), a(long))], Some(a(short)));
-    let signed = Term::choose(
-        vec![(has(ALONE), a("signed"))],
-        Some(goes_on("signed started", "signed long started")),
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (plain_one, long_one) = (has(of, PLAIN), is_long(of));
+    proof_decl! { let ghost both = seq![plain_one, long_one]; }
+    let two = vec![plain_one, long_one];
+    proof! { assert(two@ =~= both); }
+    let (t0, v0) = (Predicate::all(two), word("long"));
+    let (t1, v1) = (has(of, DIGITS), either_word(of, PLAIN, "whole", "number"));
+    let (t2, v2) = (has(of, PLAIN), nothing());
+    let (t3, v3) = (has(of, UNREAD), word("unread"));
+    let (t4, v4) = (has(of, MISSPELLED), word("unread"));
+    let (t5, v5) = (is_spelled(of), of.again());
+    let (t6, v6) = (
+        has(of, ADDRESS),
+        either_word(of, PADDED, "padded address", "address"),
     );
-    let words = SPELLED.iter().map(|word| a(word)).collect();
-    let spelled =
-        Predicate::test(of.again(), Op::Eq(None), words, Truth::False).with("case", Case::Exact);
-    let whole = Term::choose(vec![(has(PLAIN), a("whole"))], Some(a("number")));
-    let padded = vec![(has(PADDED), a("padded address"))];
-    let address = Term::choose(padded, Some(a("address")));
-    let started = Term::choose(
-        vec![
-            (has(SIGNED), signed),
-            (Predicate::all(vec![has(ALONE), has(HUGE)]), a("huge")),
-            (has(ALONE), a("number")),
-        ],
-        Some(goes_on("started", "long started")),
-    );
-    Term::choose(
-        vec![
-            (Predicate::all(vec![has(PLAIN), is_long(of)]), a("long")),
-            (has(DIGITS), whole),
-            (has(PLAIN), Term::constant(Constant::Missing)),
-            (has(UNREAD), a("unread")),
-            (has(MISSPELLED), a("unread")),
-            (spelled, of.again()),
-            (has(ADDRESS), address),
-            (Predicate::present(numbered(of.again(), 1)), started),
-            (digits, a("early")),
-        ],
-        None,
-    )
+    let (t7, v7) = (starts_number(of), started_kind(of));
+    let (t8, v8) = (is_early(of), word("early"));
+    proof_decl! {
+        let ghost tests = seq![t0, t1, t2, t3, t4, t5, t6, t7, t8];
+        let ghost values = seq![v0, v1, v2, v3, v4, v5, v6, v7, v8];
+        let ghost given = seq![(t0, v0), (t1, v1), (t2, v2), (t3, v3), (t4, v4), (t5, v5), (t6, v6), (t7, v7), (t8, v8)];
+    }
+    let cases = vec![
+        (t0, v0),
+        (t1, v1),
+        (t2, v2),
+        (t3, v3),
+        (t4, v4),
+        (t5, v5),
+        (t6, v6),
+        (t7, v7),
+        (t8, v8),
+    ];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            implies worth(w, r, at, kind_value(t)) by {
+            let u = Value::Str(t);
+            lemma_kind_patterns(t);
+            lemma_not_long(t);
+            let holds = seq![false, all_digits(t), plain(t), found_by(UNREAD@, t), found_by(MISSPELLED@, t),
+                spelled(t), octets(t) is Some, decimal_start(t) is Some, texts(t, "0"@) is Before];
+            assert(true_when(w, tests[0], at, holds[0])) by {
+                let pair = seq![plain(t), false];
+                assert(true_when(w, both[0], at, one_found(u, PLAIN@)));
+                assert(true_when(w, both[1], at, false));
+                assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] both[i], at, pair[i]) by {
+                    assert(i == 0 || i == 1);
+                }
+                lemma_all_of(w, at, tests[0], both, pair);
+                assert(!(forall|i: int| 0 <= i < pair.len() ==> pair[i])) by {
+                    assert(!pair[1]);
+                }
+            }
+            assert(true_when(w, tests[1], at, one_found(u, DIGITS@)));
+            assert(true_when(w, tests[2], at, one_found(u, PLAIN@)));
+            assert(true_when(w, tests[3], at, one_found(u, UNREAD@)));
+            assert(true_when(w, tests[4], at, one_found(u, MISSPELLED@)));
+            assert(true_when(w, tests[5], at, spelled(t)));
+            assert(true_when(w, tests[6], at, one_found(u, ADDRESS@)));
+            assert(true_when(w, tests[7], at, holds[7]));
+            assert(true_when(w, tests[8], at, holds[8]));
+            assert forall|i: int| 0 <= i < 9 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {
+                assert(given[i].0 == tests[i]);
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8);
+            }
+            let k: int = if holds[1] { 1 } else if holds[2] { 2 } else if holds[3] { 3 } else if holds[4] { 4 }
+                else if holds[5] { 5 } else if holds[6] { 6 } else if holds[7] { 7 } else if holds[8] { 8 } else { 9 };
+            if k == 1 {
+                assert(worth(w, values[1], at, Value::Str(if one_found(u, PLAIN@) { "whole"@ } else { "number"@ })));
+            } else if k == 2 {
+                assert(worth(w, values[2], at, Value::Missing));
+            } else if k == 3 {
+                assert(worth(w, values[3], at, Value::Str("unread"@)));
+            } else if k == 4 {
+                assert(worth(w, values[4], at, Value::Str("unread"@)));
+            } else if k == 5 {
+                assert(worth(w, values[5], at, u)) by {
+                    reveal(crate::told::worth);
+                }
+            } else if k == 6 {
+                assert(worth(w, values[6], at, Value::Str(if one_found(u, PADDED@) { "padded address"@ } else { "address"@ })));
+            } else if k == 7 {
+                assert(worth(w, values[7], at, Value::Str(started_name(t))));
+            } else if k == 8 {
+                assert(worth(w, values[8], at, Value::Str("early"@)));
+            }
+            assert(k < 9 ==> worth(w, given[k].1, at, kind_value(t)));
+            lemma_chosen(w, at, r, given, None, k, holds, kind_value(t));
+        }
+    }
+    r
 }
 
 /// Whether a column has one of these [`kind`]s.
