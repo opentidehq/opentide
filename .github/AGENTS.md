@@ -280,7 +280,7 @@ To turn it on, in the `development` ruleset:
 
 1. Tick **Require merge queue**, with merge method **Squash and merge**.
 2. **Build concurrency** 1 to start; group size 1 to 5; wait time 5 minutes.
-3. **Status check timeout** 30 minutes, above a gate that starts with cold caches.
+3. **Status check timeout** 60 minutes, above a gate that starts with cold caches.
 4. Leave **Require status checks to pass** as it is, and save.
 
 A pull request is queued with **Merge when ready**. The queue removes it when its group fails. A release

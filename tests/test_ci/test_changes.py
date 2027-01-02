@@ -859,10 +859,11 @@ def test_the_workspaces_proofs_are_each_in_one_job(monkeypatch: pytest.MonkeyPat
 
 
 #: What a proof job may take by the plan's reckoning: the 45-minute limit of ci.yml's `verify`,
-#: less 15 minutes: a third for the slower runners, and the rest for what is not proving. A job spends 2 to 3 minutes besides proving (checking out, restoring Verus and
-#: the build, compiling the driver and the crates' code: 146 s of the 974 s of the job that proved
-#: `opentide-lower` alone, #5776), and a crate's time varies by a third from run to run
-#: (opentide-mir: 425 to 793 s at the same solver work).
+#: less 15 minutes: a third for the slower runners, and the rest for what is not proving. A job
+#: spends 2 to 3 minutes besides proving (checking out, restoring Verus and the build, compiling
+#: the driver and the crates' code: 146 s of the 974 s of the job that proved `opentide-lower`
+#: alone, #5776), and a crate's time varies by a third from run to run (opentide-mir: 425 to 793 s
+#: at the same solver work).
 PROOF_JOB_SECONDS = 1800.0
 
 
@@ -907,10 +908,12 @@ def test_no_proof_job_of_the_workspace_passes_its_time_while_the_language_proofs
     """The real pin and times (#5769, #5717 hit the limit when the table said that
     `opentide-lower` took 69 s: it took 885 s, in a job with 19 other crates, and 1230 s a day
     later, alone). The language proofs of the open pull requests add 200 to 400 s to the part
-    that holds their language. No job takes more than a proof job may.
+    that holds the rest of their language (ES|QL, CQL, KQL, SPL and YARA-L). No job takes more than
+    a proof job may.
     When this fails, the table has grown past what the parts hold: move modules between the
     parts of xtask/verus.toml, or add one, before raising PROOF_JOB_SECONDS."""
-    seconds = {**TIMES, "opentide-lower:1": TIMES["opentide-lower:1"] + growth}
+    growing = [f"opentide-lower:{part}" for part in (1, 3, 4, 5, 6)]
+    seconds = {**TIMES, **{part: TIMES[part] + growth for part in growing}}
     monkeypatch.setattr(changes, "VERIFIED", PINNED)
     monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
     shards = changes.proof_shards(PINNED)

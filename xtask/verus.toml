@@ -308,7 +308,7 @@ unverified = [
 # what the evaluator does step by step (`told`) left it.
 # The theorem of a whole ES|QL query and the rest of its commands took 26 minutes together with its `STATS`, which has a
 # part of its own (#5242). Both take some of what is left of `esql`, which has to have room to grow.
-# `spl` took 29 minutes and `kql` 25, fifteen of them before the first module, and a job has 45 since then: the order of
+# `spl` took 29 minutes and `kql` 25, up to fifteen of them before the first module, and a job has 45 since then: the order of
 # two texts, the shares of `top` and what the theorem of a whole search covers, and KQL's tables that call others, print
 # or end an `mv-apply` in a `project`, have parts of their own (#5237).
 opentide-lower = [
