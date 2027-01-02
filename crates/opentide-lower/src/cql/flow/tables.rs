@@ -83,11 +83,17 @@ pub open spec fn gives_rows(j: formal::Json, names: Names, rows: Rows) -> bool {
 /// and how deep, the rows that the pages say it has, and the plan that gives them, with the
 /// plans that had a name then.
 pub ghost struct Told {
+    /// The text that the call is in.
     pub query: Text,
+    /// The `defineTable()` call.
     pub call: Call,
+    /// How deep that text is among the saved searches.
     pub depth: nat,
+    /// The rows that the pages say the table has.
     pub rows: Rows,
+    /// The plans that had a name when the table was made.
     pub names: Names,
+    /// The plan that gives the rows.
     pub plan: formal::Json,
 }
 
