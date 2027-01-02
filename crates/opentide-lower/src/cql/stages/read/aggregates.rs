@@ -719,13 +719,38 @@ pub open spec fn called_reading(
 
 /// What `function` is given: a function or a list of them, combined "using the rules
 /// described for stats()"; "count(as=_count)" where it is not given (functions-groupby,
-/// -stats, -bucket, -timechart).
+/// -stats, -bucket, -timechart). Parentheses around it say nothing of their own, as around
+/// one function ([`item_reading`]): `function=([count(), sum(a)])` is the list.
 pub open spec fn function_read(cols: Layout, args: Seq<(Text, Arg)>, depth: nat) -> Option<Reading>
     decreases room(depth), 2nat,
 {
     match argument(args, "function"@) {
         None => count_read(Seq::empty(), false),
-        Some(arg) => list_reading(cols, items_of(arg), depth),
+        Some(arg) => {
+            let (bare, inner) = unparened(arg, depth);
+            if inner >= depth {
+                list_reading(cols, items_of(bare), inner)
+            } else {
+                None
+            }
+        },
+    }
+}
+
+/// What stands inside the parentheses around an argument, and the depth it is read at.
+pub open spec fn unparened(arg: Arg, depth: nat) -> (Arg, nat)
+    decreases room(depth),
+{
+    match arg.is {
+        Given::Expr(x) => match x.is {
+            Kind::Paren(inner) => if depth < DEPTH {
+                unparened(*inner, depth + 1)
+            } else {
+                (arg, depth)
+            },
+            _ => (arg, depth),
+        },
+        _ => (arg, depth),
     }
 }
 

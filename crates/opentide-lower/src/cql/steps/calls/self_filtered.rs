@@ -18,6 +18,8 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 use super::super::super::DEPTH;
 use super::joined_all::all_named;
+#[cfg(verus_keep_ghost)]
+use super::joined_args::apart_from_join;
 use super::joined_args::order_apart;
 use super::tables::in_braces;
 #[allow(clippy::wildcard_imports)]
@@ -27,6 +29,8 @@ use crate::form::{Keys, Limit, Order, Plan, Predicate, Term};
 use crate::placed;
 use crate::words::{JoinKind, MissingKey};
 use crate::worked::only_where;
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::Pipeline;
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::asks::true_there;
@@ -112,7 +116,7 @@ use opentide_semantics::words::{KeepTies, ListKey, MissingKey as Missing, PastKe
 verus! {
 
 /// The most clauses that are lowered.
-const CLAUSES: usize = 16;
+pub(super) const CLAUSES: usize = 16;
 
 /// The most filters of one clause that have a node each: more of them nest too deep for a
 /// module, and are one filter.
@@ -122,6 +126,57 @@ const STEPS: usize = 13;
 #[cfg(verus_keep_ghost)]
 pub(super) open spec fn clause_tests_of(clauses: Seq<Seq<Test>>) -> Seq<Test> {
     clauses.map_values(|of: Seq<Test>| met_all(of))
+}
+
+/// The stage of each clause with these conditions.
+#[cfg(verus_keep_ghost)]
+pub(super) open spec fn stages_of(query: Text, cols: Layout, says: Seq<Seq<Test>>) -> Seq<Stage> {
+    Seq::new(says.len(), |i: int| piped(passes(query, cols, says[i])))
+}
+
+/// [`clauses_read`], of some tests and pipelines.
+#[cfg(verus_keep_ghost)]
+pub(super) open spec fn some_clauses_read(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    written: Arg,
+    clauses: Seq<Vec<(Predicate, ByteSpan)>>,
+) -> bool {
+    exists|says: Seq<Seq<Test>>, pipelines: Seq<Pipeline>| #[trigger]
+        clauses_read(names, query, cols, depth, written, clauses, says, pipelines)
+}
+
+/// Whether these are the tests of the clauses that `where` writes: each is a pipeline of
+/// filters, and there are no more than are lowered.
+#[cfg(verus_keep_ghost)]
+pub(super) open spec fn clauses_read(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    written: Arg,
+    clauses: Seq<Vec<(Predicate, ByteSpan)>>,
+    says: Seq<Seq<Test>>,
+    pipelines: Seq<Pipeline>,
+) -> bool {
+    &&& 0 < clauses.len() <= CLAUSES
+    &&& items_of(written).len() == clauses.len()
+    &&& says.len() == clauses.len()
+    &&& pipelines.len() == clauses.len()
+    &&& forall|i: int|
+        0 <= i < clauses.len() ==> braced(items_of(written)[i]) == Some(#[trigger] pipelines[i])
+    &&& forall|i: int|
+        0 <= i < clauses.len() ==> clause_read(
+            names,
+            query,
+            cols,
+            (depth + 1) as nat,
+            pipelines[i].steps@,
+            clauses[i]@,
+            #[trigger] says[i],
+        )
 }
 
 } // verus!
@@ -199,7 +254,6 @@ impl Lowerer<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn self_filtered(
         &mut self,
         call: &Call,
@@ -237,23 +291,71 @@ impl Lowerer<'_> {
         let Some(written) = given(call, "where") else {
             return false;
         };
+        let read = self.read_clauses(written, &flow.cols);
+        let Some(clauses) = read else {
+            return false;
+        };
+        proof_decl! {
+            let ghost (says, pipelines) = choose|says: Seq<Seq<Test>>, pipelines: Seq<Pipeline>|
+                #[trigger] clauses_read(had, query, cols, depth, *written, clauses@, says, pipelines);
+        }
+        proof! { lemma_items_once(args, "where"@, *written); }
+        #[expect(clippy::manual_map, reason = "what Verus reads")]
+        let marked = match negated {
+            Some(written_not) => Some((call.at, written_not)),
+            None => None,
+        };
+        proof_with! { Ghost(*written), Ghost(says), Ghost(pipelines) }
+        self.by_clauses(&fields, &clauses, prefilter, marked, flow, at);
+        proof! {
+            let names = texts_of(fields@);
+            let stages = stages_of(query, cols, says);
+            let stage = keys_filtered(stages, names, prefilter, negated is Some);
+            lemma_says_filtered(query, cols, *call, depth, negated is Some, names, prefilter, pipelines, stages);
+            reveal_with_fuel(join_means, 2);
+            reveal_with_fuel(join_not_means, 2);
+            assert(flow.may() == behind(was, stage));
+        }
+        true
+    }
+
+    /// The tests of each clause that `where` writes; none where one is not read.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH - 1,
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            r matches Some(clauses) ==> some_clauses_read(old(self).plans(), old(self).query@,
+                cols.layout(), old(self).depth as nat, *written, clauses@),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn read_clauses(
+        &mut self,
+        written: &Arg,
+        cols: &Columns,
+    ) -> Option<Vec<Vec<(Predicate, ByteSpan)>>> {
+        proof_decl! {
+            let ghost (query, depth, had) = (self.query@, self.depth as nat, self.plans());
+            let ghost layout = cols.layout();
+        }
         let items = items_in(written);
         let count = match items {
             Some(all) => all.len(),
             None => 1,
         };
         if count == 0 || count > CLAUSES {
-            return false;
+            return None;
         }
         proof_decl! {
             let ghost all = items_of(*written);
             let ghost mut says: Seq<Seq<Test>> = Seq::empty();
             let ghost mut pipelines: Seq<opentide_cql::reading::Pipeline> = Seq::empty();
         }
-        proof! {
-            lemma_items_once(args, "where"@, *written);
-            assert(all.len() == count);
-        }
+        proof! { assert(all.len() == count); }
         let mut clauses: Vec<Vec<(Predicate, ByteSpan)>> = Vec::new();
         let mut c = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -271,12 +373,12 @@ impl Lowerer<'_> {
                 self.depth as nat == depth,
                 depth + 1 < DEPTH,
                 self.plans() == had,
-                flow.cols.layout() == cols,
+                cols.layout() == layout,
                 clauses@.len() == c,
                 says.len() == c,
                 pipelines.len() == c,
                 forall|i: int| 0 <= i < c ==> braced(all[i]) == Some(#[trigger] pipelines[i]),
-                forall|i: int| 0 <= i < c ==> clause_read(had, query, cols, (depth + 1) as nat,
+                forall|i: int| 0 <= i < c ==> clause_read(had, query, layout, (depth + 1) as nat,
                     pipelines[i].steps@, clauses@[i]@, #[trigger] says[i]),
             decreases count - c,
         ))]
@@ -286,17 +388,13 @@ impl Lowerer<'_> {
                 None => written,
             };
             proof! { assert(*item == all[c as int]); }
-            let Some(pipeline) = in_braces(item) else {
-                return false;
-            };
+            let pipeline = in_braces(item)?;
             self.depth += 1;
-            let tests = self.clause_tests(pipeline, &flow.cols);
+            let tests = self.clause_tests(pipeline, cols);
             self.depth -= 1;
-            let Some(tests) = tests else {
-                return false;
-            };
+            let tests = tests?;
             proof! {
-                let one = choose|one: Seq<Test>| #[trigger] clause_read(had, query, cols, (depth + 1) as nat,
+                let one = choose|one: Seq<Test>| #[trigger] clause_read(had, query, layout, (depth + 1) as nat,
                     pipeline.steps@, tests@, one);
                 says = says.push(one);
                 pipelines = pipelines.push(*pipeline);
@@ -305,11 +403,62 @@ impl Lowerer<'_> {
             c += 1;
         }
 
+        proof! {
+            assert(clauses_read(had, query, layout, depth, *written, clauses@, says, pipelines));
+            assert(some_clauses_read(had, query, layout, depth, *written, clauses@));
+        }
+        Some(clauses)
+    }
+
+    /// The nodes that keep the events of the keys that meet every clause, or with
+    /// `marked`, the places of the call and of the `!`, all the others.
+    #[verus_spec(
+        with Ghost(written): Ghost<Arg>, Ghost(says): Ghost<Seq<Seq<Test>>>,
+            Ghost(pipelines): Ghost<Seq<Pipeline>>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            old(self).depth < DEPTH - 1,
+            0 < fields@.len() < u32::MAX,
+            forall|i: int| 0 <= i < fields@.len() ==> (#[trigger] fields@[i])@.len() > 0,
+            marked is Some ==> apart_from_join(way_columns(old(flow).cols.kept().1)),
+            clauses_read(old(self).plans(), old(self).query@, old(flow).cols.layout(),
+                old(self).depth as nat, written, clauses@, says, pipelines),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            final(flow).cols == old(flow).cols,
+            inners(old(self).query@, old(flow).cols.layout(), pipelines, old(self).depth as nat,
+                stages_of(old(self).query@, old(flow).cols.layout(), says)),
+            final(flow).may() == behind(old(flow).may(), keys_filtered(
+                stages_of(old(self).query@, old(flow).cols.layout(), says), texts_of(fields@),
+                prefilter, marked is Some)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    pub(super) fn by_clauses(
+        &mut self,
+        fields: &[String],
+        clauses: &[Vec<(Predicate, ByteSpan)>],
+        prefilter: bool,
+        marked: Option<(ByteSpan, ByteSpan)>,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) {
+        proof_decl! {
+            let ghost (query, depth, cols) = (self.query@, self.depth as nat, flow.cols.layout());
+            let ghost (was, had) = (flow.may(), self.plans());
+        }
         proof_decl! {
             let ghost names = texts_of(fields@);
             let ghost shape = flow.shape(query);
             let ghost main = flow.plan.formal();
-            let ghost s = if negated is Some { unmarked(shape) } else { shape };
+            let ghost s = if marked is Some { unmarked(shape) } else { shape };
         }
         proof! {
             lemma_by_keys(flow.cols.kept().1, false);
@@ -324,7 +473,7 @@ impl Lowerer<'_> {
         let mut input = std::mem::replace(&mut flow.plan, Plan::named(""));
         // The marks of a stage before go before the events get their name, so that the
         // keys of this call are the only rows with one.
-        if negated.is_some() {
+        if marked.is_some() {
             input = self.without_mark(input, at);
             proof! {
                 let (present, ways) = (flow.cols.kept().0, flow.cols.kept().1);
@@ -424,7 +573,7 @@ impl Lowerer<'_> {
             }
             proof_with! { Ghost(j_base), Ghost(j_plan), Ghost(j_side), Ghost(s), Ghost(was),
             Ghost(all_met(s, names, tests.take(c as int))), Ghost(and_test(every, s, met_all(one))) }
-            let joined = self.kept_by_key(plan, side, &fields, &flow.cols, at);
+            let joined = self.kept_by_key(plan, side, fields, &flow.cols, at);
             proof! {
                 let more = tests.take(c + 1);
                 assert(more.drop_last() =~= tests.take(c as int));
@@ -465,7 +614,7 @@ impl Lowerer<'_> {
         }
 
         // The negated call keeps the events whose key no event that passes has.
-        if let Some(written_not) = negated {
+        if let Some((call_at, written_not)) = marked {
             let first = base.again();
             let left = placed::plan(&self.s, first, at);
             proof_decl! {
@@ -477,11 +626,11 @@ impl Lowerer<'_> {
             let joined = self.dropped_by_key(
                 left,
                 plan,
-                &fields,
+                fields,
                 condition,
                 &flow.cols,
                 at,
-                (call.at, written_not),
+                (call_at, written_not),
             );
             proof! {
                 let keeps = no_mate(s, names, side_keeps, test);
@@ -499,16 +648,16 @@ impl Lowerer<'_> {
         );
         proof! {
             assert(self.plans() == now);
-            let stages = Seq::new(says.len(), |i: int| piped(passes(query, cols, says[i])));
+            let stages = stages_of(query, cols, says);
             assert(tests.len() == says.len());
             assert forall|i: int| 0 <= i < says.len() implies (#[trigger] tests[i]) == met_all(says[i])
                 && stages[i] == piped(passes(s.query, s.cols, says[i])) by {}
-            assert(sieves(j_plan, j_base, now, sieved(s, names, tests, prefilter, negated is Some)));
-            lemma_filtered_by_keys(r, j_plan, j_base, now, s, was, stages, names, says, tests, prefilter, negated is Some);
-            let stage = keys_filtered(stages, names, prefilter, negated is Some);
+            assert(sieves(j_plan, j_base, now, sieved(s, names, tests, prefilter, marked is Some)));
+            lemma_filtered_by_keys(r, j_plan, j_base, now, s, was, stages, names, says, tests, prefilter, marked is Some);
+            let stage = keys_filtered(stages, names, prefilter, marked is Some);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
-            if negated is Some {
+            if marked is Some {
                 lemma_with_marks(r, now, shape, flow.said@);
             }
             assert forall|i: int| 0 <= i < pipelines.len() implies inner(query, cols, pipelines[i], depth, #[trigger] stages[i]) by {
@@ -516,12 +665,8 @@ impl Lowerer<'_> {
                 lemma_inner(query, cols, pipelines[i], depth, says[i]);
             }
             assert(inners(query, cols, pipelines, depth, stages));
-            lemma_says_filtered(query, cols, *call, depth, negated is Some, names, prefilter, pipelines, stages);
-            reveal_with_fuel(join_means, 2);
-            reveal_with_fuel(join_not_means, 2);
             assert(flow.may() == behind(was, stage));
         }
-        true
     }
 
     /// The test of each step of a clause that is a pipeline of filters, and its place;
@@ -1458,7 +1603,7 @@ proof fn lemma_one_more(s: Shape, says: Seq<Test>, i: int)
 }
 
 /// A pipeline of filters means one of the stages that its tests say.
-proof fn lemma_inner(
+pub(super) proof fn lemma_inner(
     query: Text,
     cols: Layout,
     pipeline: opentide_cql::reading::Pipeline,
