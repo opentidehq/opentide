@@ -874,6 +874,10 @@ impl Lowerer<'_> {
                 array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of its lines are its proof")
+    )]
     pub(super) fn split_listed(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let Some(field) = split_field(call) else {
             return false;

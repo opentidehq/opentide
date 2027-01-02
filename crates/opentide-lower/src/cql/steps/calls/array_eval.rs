@@ -545,6 +545,10 @@ proof fn lemma_eval_gives(
 
 } // verus!
 
+/// The array of an `array:eval()`, the variable of its function, the array that it writes,
+/// the stages of the function, how many of them filter and the assignment at their end.
+type EvalAsked<'a> = (String, String, String, &'a [Step], usize, &'a Assignment);
+
 /// The array, the name of an element, the output array, the stages of the function, how many
 /// of them are tests and the value of its assignment, of a call of this form.
 #[verus_spec(r =>
@@ -553,7 +557,7 @@ proof fn lemma_eval_gives(
             (array@, var@, to@, steps@.take(count as int), *assignment),
         ) && var@.len() > 0 && count < steps@.len(),
 )]
-fn eval_asked(call: &Call) -> Option<(String, String, String, &[Step], usize, &Assignment)> {
+fn eval_asked(call: &Call) -> Option<EvalAsked<'_>> {
     let parameters = ["array", "asArray", "function", "var"];
     if call.stray || !each_once(call, &parameters) {
         return None;
@@ -666,6 +670,10 @@ impl Lowerer<'_> {
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of its lines are its proof")
+    )]
     fn eval_made(
         &mut self,
         (var, to): (&str, &str),
@@ -714,7 +722,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost kept_g = kept; }
         let in_place = var == to;
         proof_decl! { let ghost mut made_term: Term = arbitrary(); }
-        let make = if in_place {
+        let written = if in_place {
             let element = self.element_term(var, at);
             proof_decl! { let ghost element_g = element; }
             let args = vec![each_value, element];
@@ -735,10 +743,11 @@ impl Lowerer<'_> {
         } else {
             each_value
         };
-        proof_decl! { let ghost make_g = make; }
-        let made = mapped(kept, var, make);
+        proof_decl! { let ghost written_g = written; }
+        let made = mapped(kept, var, written);
         proof_decl! { let ghost mapped_g = made; }
-        let made = term(&self.s, made, at);
+        // The node of the assignment stands at the assignment's own place.
+        let made = term(&self.s, made, steps[count].at);
         proof! {
             let (query, layout) = (self.query@, cols.layout());
             let depth = old(self).depth as nat + 1;
@@ -820,7 +829,7 @@ impl Lowerer<'_> {
                 assert(items_of_value(before) == left);
                 assert forall|i: int| 0 <= i < left.len() implies worth(
                     w,
-                    make_g,
+                    written_g,
                     s.element(0, var@, #[trigger] left[i]),
                     make_of(left[i]),
                 ) by {
@@ -836,7 +845,7 @@ impl Lowerer<'_> {
                         assert(worth(w, made_term, here, u));
                     }
                 }
-                lemma_mapped_worth(w, mapped_g, kept_g, var@, make_g, s, before, make_of);
+                lemma_mapped_worth(w, mapped_g, kept_g, var@, written_g, s, before, make_of);
                 let out = Value::List(present(left.map_values(make_of)));
                 assert(over_each(before, make_of) == out);
             }

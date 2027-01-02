@@ -3247,6 +3247,29 @@
   ]
  },
  {
+  "name": "array:eval of a list made by splitString writes another list",
+  "query": "parts := splitString(field=a, by=\",\") | array:eval(\"parts[]\", asArray=\"b[]\", var=p, function={p != \"y\" | b := upper(p)}) | select([\"b[0]\", \"b[1]\", \"b[2]\"])",
+  "covers": [
+   "function::splitString",
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x,y,z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "X",
+    "b[1]": "Z"
+   }
+  ]
+ },
+ {
   "name": "a split string split into events",
   "query": "parts := splitString(field=a, by=\",\") | split(parts) | parts=y",
   "covers": [

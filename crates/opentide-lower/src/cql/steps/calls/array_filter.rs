@@ -1059,9 +1059,7 @@ impl Lowerer<'_> {
         self.depth += 1;
         let test = self.element_filter(function, var, cols);
         self.depth -= 1;
-        let Some(test) = test else {
-            return None;
-        };
+        let test = test?;
         proof_decl! { let ghost passes = test; }
         let settled = Predicate::settle(test);
         proof_decl! { let ghost made = settled; }
@@ -1234,6 +1232,10 @@ impl Lowerer<'_> {
             final(flow).may() == behind(old(flow).may(), each_by(does)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of its lines are its proof")
+    )]
     pub(super) fn list_node(
         &self,
         flow: &mut Flow,
