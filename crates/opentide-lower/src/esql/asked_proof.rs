@@ -1356,7 +1356,8 @@ pub(super) open spec fn other_step(t: Told, at: ByteSpan, of: Other) -> spec_fn(
 
 /// Whether a command is one that sets columns the query names, row by row.
 pub(super) open spec fn sets_columns(of: Other) -> bool {
-    &&& of.kind is Dissect || of.kind is Enrich
+    &&& of.kind is Dissect || of.kind is Enrich || of.kind is IpLocation || of.kind is UriParts
+        || of.kind is RegisteredDomain || of.kind is UserAgent
     &&& of.sets is Some
     &&& readable(of.parts@)
 }

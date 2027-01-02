@@ -258,49 +258,6 @@ const NOWHERE: Stands = Stands {
     under_not: false,
 };
 
-/// The columns that `IP_LOCATION`, without options, sets under its target.
-const PLACE: &[&str] = &[
-    "country_iso_code",
-    "country_name",
-    "continent_name",
-    "region_iso_code",
-    "region_name",
-    "city_name",
-    "location",
-];
-
-/// The columns that `URI_PARTS` sets under its target.
-const URI: &[&str] = &[
-    "domain",
-    "fragment",
-    "path",
-    "extension",
-    "port",
-    "query",
-    "scheme",
-    "user_info",
-    "username",
-    "password",
-];
-
-/// The columns that `REGISTERED_DOMAIN` sets under its target.
-const DOMAIN: &[&str] = &[
-    "domain",
-    "registered_domain",
-    "top_level_domain",
-    "subdomain",
-];
-
-/// The columns that `USER_AGENT`, without options, sets under its target.
-const AGENT: &[&str] = &[
-    "name",
-    "version",
-    "os.name",
-    "os.version",
-    "os.full",
-    "device.name",
-];
-
 #[verus_verify]
 impl Lower<'_> {
     /// `GROK` with one pattern that no module can write: the engine is asked, row by row.
@@ -526,37 +483,6 @@ impl Lower<'_> {
         r
     }
 
-    /// The columns that a command sets which `stages` says otherwise.
-    // unproved(pending #5242): `IP_LOCATION`, `URI_PARTS`, `REGISTERED_DOMAIN` and
-    // `USER_AGENT` set columns under their target that `stages` leaves to the engine, and
-    // `COMPLETION` and `CHANGE_POINT` one of a type that it says (`steps::is_sayable`).
-    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
-    fn other_sets(of: &Other) -> Option<Vec<String>> {
-        let under_target = |columns: &[&str]| {
-            let target = of.target.as_ref()?;
-            Some(
-                columns
-                    .iter()
-                    .map(|c| format!("{target}.{c}"))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        match of.kind {
-            Command::IpLocation if !of.has_options => under_target(PLACE),
-            Command::UriParts => under_target(URI),
-            Command::RegisteredDomain => under_target(DOMAIN),
-            Command::UserAgent if !of.has_options => under_target(AGENT),
-            Command::Completion => match (of.is_assigned, &of.target) {
-                (true, target) => target.clone().map(|t| vec![t]),
-                (false, _) => Some(vec!["completion".to_owned()]),
-            },
-            Command::ChangePoint if !of.has_as => {
-                Some(vec!["type".to_owned(), "pvalue".to_owned()])
-            }
-            _ => None,
-        }
-    }
-
     /// Nothing is known of the columns or the order after a command that is not read.
     #[verus_spec(
         ensures
@@ -641,9 +567,8 @@ impl Lower<'_> {
             let ghost cols = cols_of(self.env);
         }
         let sets = match of.kind {
-            Command::Enrich | Command::Dissect => of.sets.clone(),
             Command::Sample => Some(Vec::new()),
-            _ => Self::other_sets(of),
+            _ => of.sets.clone(),
         };
         proof_decl! { let ghost set = sets; }
         let rows = match of.kind {

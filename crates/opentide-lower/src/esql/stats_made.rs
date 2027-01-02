@@ -42,7 +42,7 @@ use vstd::prelude::*;
 use super::evaluated_proof::plain;
 #[cfg(verus_keep_ghost)]
 use super::expr::Aggs;
-use super::expr::{Lower, Rank, Stands};
+use super::expr::{Lower, Rank, Stands, uppercase};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     cols_of, column_in, const_of, extends, fits_64, gives_expr, int_of, keeps, mapping_of, proved,
@@ -80,7 +80,7 @@ use super::stats_proof::{
 use super::texts_proof::lemma_two_to;
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
-use super::value::{Ty, Val, stored};
+use super::value::{Ty, Val};
 use crate::eql::value::decimal;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -3252,15 +3252,64 @@ impl Lower<'_> {
         self.read_each(function, args, at, stands)
     }
 
-    /// An aggregate that is not proved: the engine is asked with the values of its arguments
-    /// ([`Lower::collected`], pending #5242).
-    #[verus_verify(external_body)]
+    /// An aggregate that no node stands for: the engine is asked, with the values of each
+    /// argument over the rows, and with what an option says.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
     fn otherwise(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
-        self.collected(function, args, stands)
+        proof_decl! { let ghost start = *self; }
+        let mut of = Vec::with_capacity(args.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= args@.len(),
+                keeps(start, *self),
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            let given = self.given_to(&args[i], stands);
+            of.push(given);
+            i += 1;
+        }
+        Val {
+            term: Term::boxed(Boxed::new(&uppercase(function), Why::Unsupported, of)),
+            ty: Ty::Unknown,
+            one: false,
+        }
+    }
+
+    /// What the engine is given of an argument of an aggregate that it is asked of: the values
+    /// of the rows, a constant, or what the query writes of an option.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn given_to(&mut self, of: &Expr, stands: Stands) -> Argument {
+        if matches!(of.says, Says::Options | Says::Star) {
+            return Argument::Of(Term::text(&self.of(of.at)));
+        }
+        if self.aggs.is_none() {
+            let value = self.value(of, stands);
+            return Argument::Of(value.term);
+        }
+        let value = self.value_of_rows(of, stands);
+        if value.literal() {
+            return Argument::Of(value.term);
+        }
+        let name = self.next_name();
+        let listed = Agg::List(value.term);
+        proof! { lemma_written(name@, listed); }
+        let mut list = Aggregate::new(&name, listed);
+        // Each value of a list is one, but a vector is one as a whole.
+        if !matches!(value.ty, Ty::Vector) {
+            list = list.with("elements", "each");
+        }
+        let list = list.at(self.s.place(of.outer), &[]);
+        Argument::Of(self.add(&name, list))
     }
 }
 
@@ -3401,18 +3450,4 @@ fn all_folded(of: &[Expr]) -> bool {
         i += 1;
     }
     true
-}
-
-/// Whether a key is anything but a column under its own name.
-#[verus_verify]
-#[verus_spec(r =>
-    ensures
-        r == (column_in(key.term) != Some(doubled(name@))),
-)]
-pub(super) fn is_computed(name: &str, key: &Val) -> bool {
-    let own = stored(name);
-    match key.column() {
-        Some(column) => column != own.as_str(),
-        None => true,
-    }
 }

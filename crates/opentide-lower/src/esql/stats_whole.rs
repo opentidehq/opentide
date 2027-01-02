@@ -2189,7 +2189,7 @@ impl Lower<'_> {
             return None;
         }
         if self.aggs.is_some() || !self.is_one_node(stats) {
-            return self.stats_otherwise(plan, stats, at);
+            return None;
         }
         proof_decl! {
             let ghost start = *self;
@@ -2353,18 +2353,6 @@ impl Lower<'_> {
             assert(dressed(r.formal(), three) && dressed(two, one));
         }
         r
-    }
-
-    /// A `STATS` that is not one node over the rows as they are.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).text@ == old(self).text@,
-            extends(*old(self), *final(self)),
-            old(self).aggs is None ==> final(self).aggs is None,
-    )]
-    fn stats_otherwise(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
-        self.stats_so(plan, stats, at)
     }
 }
 
