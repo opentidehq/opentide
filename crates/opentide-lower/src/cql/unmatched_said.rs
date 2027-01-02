@@ -697,7 +697,9 @@ proof fn lemma_taken_len(
     }
     at.unique_seq_to_set();
     assert(at.to_set().subset_of(met)) by {
-        assert forall|j: int| at.to_set().contains(j) implies met.contains(j) by {
+        assert forall|j: int|
+            #![trigger met.contains(j)]
+            at.to_set().contains(j) implies met.contains(j) by {
             let i = choose|i: int| 0 <= i < at.len() && at[i] == j;
             assert(0 <= at[i] < n && meets(at[i]));
         }
@@ -705,7 +707,9 @@ proof fn lemma_taken_len(
     lemma_len_subset(at.to_set(), met);
     if at.len() < most {
         assert(met.subset_of(at.to_set())) by {
-            assert forall|j: int| met.contains(j) implies at.to_set().contains(j) by {
+            assert forall|j: int|
+                #![trigger met.contains(j)]
+                met.contains(j) implies at.to_set().contains(j) by {
                 assert(0 <= j < n && meets(j));
                 assert(at.contains(j));
             }
