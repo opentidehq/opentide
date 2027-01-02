@@ -9,7 +9,7 @@
 //! rows in an order of their own, are left to `join_entry`.
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{How, folding};
+use super::super::super::keyed_test::{mode_of, How, folding};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
@@ -428,7 +428,7 @@ proof fn lemma_lookup(
             ),
         keys_all(h, cond, columns),
         keyed(fields, columns),
-        h.mode is Exact,
+        !(h.mode is Glob),
         none.len() == 0,
         all_worth(names, s.query, s.cols, keys, fields),
     ensures
@@ -533,8 +533,7 @@ spec fn is_matched(
     &&& keyed(fields, columns)
     &&& file.len() > 0
     &&& defined_table(query, file) is None
-    &&& h.mode is Exact
-    &&& super::usual_words::string_mode(args_of(call))
+    &&& super::usual_words::mode_said(args_of(call), h.mode)
     &&& switch(args_of(call), "ignoreCase"@, false) == Some(h.ignore)
     &&& switch(args_of(call), "strict"@, true) == Some(true)
 }
@@ -566,6 +565,7 @@ proof fn lemma_says_matched(
         ),
 {
     reveal(is_matched);
+    reveal(super::usual_words::mode_said);
     reveal(super::usual_words::string_mode);
     let args = args_of(call);
     let four = matched_parameters();
@@ -574,6 +574,11 @@ proof fn lemma_says_matched(
     reveal_strlit("column");
     reveal_strlit("table");
     reveal_strlit("mode");
+    reveal_strlit("string");
+    reveal_strlit("cidr");
+    assert("cidr"@ != "string"@) by {
+        assert("cidr"@.len() != "string"@.len());
+    }
     reveal_strlit("glob");
     reveal_strlit("ignoreCase");
     reveal_strlit("include");
@@ -646,17 +651,17 @@ impl Lowerer<'_> {
     /// The file, the fields and the columns of a `match()` of the form of this module.
     #[verus_spec(r =>
         ensures
-            r matches Some((file, fields, columns, ignore)) ==> fields@.len() == columns@.len() > 0
+            r matches Some((file, fields, columns, cidr, ignore)) ==> fields@.len() == columns@.len() > 0
                 && cols.kept().1 =~= Seq::empty()
                 && keyed(texts_of(fields@), texts_of(columns@))
-                && is_matched(How { mode: Mode::Exact, ignore: ignore }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
+                && is_matched(How { mode: mode_of(cidr), ignore: ignore }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn matched_asked<'a>(
         &self,
         call: &'a Call,
         cols: &super::super::super::Columns,
-    ) -> Option<(&'a String, Vec<String>, Vec<String>, bool)> {
+    ) -> Option<(&'a String, Vec<String>, Vec<String>, bool, bool)> {
         let parameters = [
             "file",
             "field",
@@ -676,7 +681,7 @@ impl Lowerer<'_> {
         if !switched(call, "strict", true)? {
             return None;
         }
-        let ignore = super::usual_words::string_mode_written(call)?;
+        let (cidr, ignore) = super::usual_words::mode_written(call)?;
         let file_arg = given(call, "file")?;
         let file = text_written(file_arg)?;
         if given(call, "field").is_none() || given(call, "include").is_none() {
@@ -711,7 +716,7 @@ impl Lowerer<'_> {
                 assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
             }
         }
-        Some((file, fields, columns, ignore))
+        Some((file, fields, columns, cidr, ignore))
     }
 
     /// `match()` of the form of this module. Whether the call is of it; where it is not, the
@@ -737,19 +742,19 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let Some((file, fields, columns, ignore)) = self.matched_asked(call, &flow.cols) else {
+        let Some((file, fields, columns, cidr, ignore)) = self.matched_asked(call, &flow.cols) else {
             return false;
         };
 
         proof_decl! { let ghost input = flow.plan.formal(); }
         let main = std::mem::replace(&mut flow.plan, Plan::named(""));
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, ignore, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, cidr, ignore, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_decl! { let ghost h = How { mode: Mode::Exact, ignore: ignore }; }
+        proof_decl! { let ghost h = How { mode: mode_of(cidr), ignore: ignore }; }
         proof_with! { Ghost(h), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }

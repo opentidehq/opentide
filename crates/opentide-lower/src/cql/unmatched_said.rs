@@ -1,5 +1,5 @@
 //! What the nodes of `!match()` give is what the pages say of it, over a file by
-//! one key or several in exact mode.
+//! one key or several, in exact or cidr mode.
 //!
 //! What is proved: the events that no row of the file meets, by the text of
 //! their field ([`unmatched`]), are what `match_table_not` asks of the file's
@@ -29,7 +29,7 @@ use super::stages::joins::meets_cell;
 #[cfg(verus_keep_ghost)]
 use super::stages::joins::{
     Include, Lookup, Mode, enriched, file_row, found, match_event, match_table, match_table_not,
-    preferred, row_meets,
+    preferred, prefix_length, row_meets,
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::read::columns::rows_asked;
@@ -65,7 +65,7 @@ pub open spec fn unmatched(
 proof fn lemma_row_met(h: How, q: Asked, file: Seq<Record>, t: Lookup, e: Event, j: int)
     requires
         t.fields.len() == t.columns.len(),
-        h.mode is Exact,
+        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < t.columns.len() ==> (#[trigger] t.columns[k]).len() > 0,
@@ -203,7 +203,7 @@ pub proof fn lemma_unmatched_said(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        h.mode is Exact,
+        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
@@ -285,7 +285,7 @@ pub proof fn lemma_unmatched_stage(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        h.mode is Exact,
+        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
@@ -348,11 +348,37 @@ proof fn lemma_last_meeting(meets: spec_fn(int) -> bool, n: nat) -> (j: int)
     }
 }
 
+/// Of the numbers that are met, one that no other is narrower than.
+proof fn lemma_narrowest(meets: spec_fn(int) -> bool, narrow: spec_fn(int) -> nat, n: nat) -> (j:
+    int)
+    requires
+        exists|k: int| 0 <= k < n && #[trigger] meets(k),
+    ensures
+        0 <= j < n,
+        meets(j),
+        forall|k: int| 0 <= k < n && #[trigger] meets(k) ==> narrow(k) <= narrow(j),
+    decreases n,
+{
+    if exists|k: int| 0 <= k < n - 1 && #[trigger] meets(k) {
+        let before = lemma_narrowest(meets, narrow, (n - 1) as nat);
+        if meets(n - 1) && narrow(n - 1) > narrow(before) {
+            n - 1
+        } else {
+            before
+        }
+    } else {
+        let k = choose|k: int| 0 <= k < n && #[trigger] meets(k);
+        assert(meets(k));
+        assert(k == n - 1);
+        n - 1
+    }
+}
+
 /// What strict `match()` with an empty `include` makes of one event: the event itself
 /// where a row of the file meets it, and else nothing.
 proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_one: bool)
     requires
-        t.mode is Exact,
+        !(t.mode is Glob),
         t.include matches Include::Only(names) && names.len() == 0,
         t.nrows == 1,
         t.strict,
@@ -375,15 +401,25 @@ proof fn lemma_one_filtered(q: Asked, rows: Events, t: Lookup, e: Event, found_o
     if found_one {
         let some = choose|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]);
         assert(meets(some));
-        let last = lemma_last_meeting(meets, rows.len());
+        let column = t.columns[0];
+        let narrow = |j: int| prefix_length(rows[j](column));
+        let last = if t.mode is Exact {
+            lemma_last_meeting(meets, rows.len())
+        } else {
+            lemma_narrowest(meets, narrow, rows.len())
+        };
         let at = seq![last];
         assert forall|j: int|
             0 <= j < rows.len() && #[trigger] meets(j) && !at.contains(j) implies !better(
             j,
             last,
         ) by {
-            if j > last {
-                assert(!meets(j));
+            if t.mode is Exact {
+                if j > last {
+                    assert(!meets(j));
+                }
+            } else {
+                assert(narrow(j) <= narrow(last));
             }
         }
         assert(at[0] == last);
@@ -417,7 +453,7 @@ pub proof fn lemma_matched_stage(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        h.mode is Exact,
+        !(h.mode is Glob),
         t.mode == h.mode,
         t.ignore_case == h.ignore,
         t.include matches Include::Only(names) && names.len() == 0,

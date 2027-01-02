@@ -29494,5 +29494,55 @@
  "rows": [
   {"_count": 1}
  ]
+},
+{
+ "name": "match in mode cidr keeps once the events whose address a subnet of the file holds",
+ "query": "match(file=\"nets.csv\", field=ip, column=net, mode=cidr, include=[]) | count()",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"ip": "10.1.2.3"}},
+  {"fields": {"ip": "192.168.1.1"}},
+  {"fields": {"ip": "example"}}
+ ],
+ "environment": {
+  "references": {
+   "nets.csv": [
+    {"net": "10.0.0.0/8"},
+    {"net": "10.1.0.0/16"}
+   ]
+  }
+ },
+ "rows": [
+  {"_count": 1}
+ ]
+},
+{
+ "name": "a negated match in mode cidr drops the events whose address a subnet of the file holds",
+ "query": "!match(file=\"nets.csv\", field=ip, column=net, mode=cidr) | count()",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"ip": "10.1.2.3"}},
+  {"fields": {"ip": "192.168.1.1"}},
+  {"fields": {"ip": "example"}}
+ ],
+ "environment": {
+  "references": {
+   "nets.csv": [
+    {"net": "10.0.0.0/8"},
+    {"net": "10.1.0.0/16"}
+   ]
+  }
+ },
+ "rows": [
+  {"_count": 2}
+ ]
 }
 ]

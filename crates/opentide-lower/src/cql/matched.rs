@@ -1,4 +1,4 @@
-//! The nodes of `match()` with an empty `include` over a file, by one key in exact mode.
+//! The nodes of `match()` with an empty `include` over a file, by its keys, in exact or cidr mode.
 //!
 //! What is proved: an inner `apply` whose plan keeps one of the rows of a reference that
 //! `exact_key` takes, and no column of it, gives exactly the input's rows that a row of the

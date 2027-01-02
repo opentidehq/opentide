@@ -341,7 +341,10 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Predicate {
         // The usual form, which is proved against what the pages say of it.
-        if !matches!(mode, "cidr" | "glob") {
+        if mode == "cidr" {
+            return self.cidr_key(param, column, at);
+        }
+        if mode != "glob" {
             return if ignore {
                 self.folded_key(param, column, at)
             } else {
@@ -350,16 +353,12 @@ impl Lowerer<'_> {
         }
         let given = self.at(Term::param(param), at);
         let held = self.at(Term::field(column, None), at);
-        let test = match mode {
-            "cidr" => Predicate::test(given, Op::Cidr, vec![held], Truth::False),
-            // Of the modes that get here, the other one.
-            _ => text_test(
-                given,
-                Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
-                vec![held],
-                Truth::False,
-            ),
-        };
+        let test = text_test(
+            given,
+            Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
+            vec![held],
+            Truth::False,
+        );
         self.at(test, at)
     }
 

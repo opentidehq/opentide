@@ -7,7 +7,7 @@
 //! a filter and does not perform any transformation" (functions-match). Every other form, a name that the query gives a table
 //! of its own, and rows in an order of their own, are left to `negated_entry`.
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{How, folding};
+use super::super::super::keyed_test::{mode_of, How, folding};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
@@ -675,7 +675,7 @@ proof fn lemma_lookup(
             ),
         keeps_unmet(r),
         keys_all(h, cond, columns),
-        h.mode is Exact,
+        !(h.mode is Glob),
         keyed(fields, columns),
         all_worth(names, s.query, s.cols, keys, fields),
     ensures
@@ -776,8 +776,7 @@ proof fn lemma_says_unmatched(
         keyed(fields, columns),
         file.len() > 0,
         defined_table(query, file) is None,
-        h.mode is Exact,
-        super::usual_words::string_mode(args_of(call)),
+        super::usual_words::mode_said(args_of(call), h.mode),
         switch(args_of(call), "ignoreCase"@, false) == Some(h.ignore),
         switch(args_of(call), "strict"@, true) == Some(true),
     ensures
@@ -790,6 +789,7 @@ proof fn lemma_says_unmatched(
             after,
         ),
 {
+    reveal(super::usual_words::mode_said);
     reveal(super::usual_words::string_mode);
     let args = args_of(call);
     let three = unmatched_parameters();
@@ -798,6 +798,11 @@ proof fn lemma_says_unmatched(
     reveal_strlit("column");
     reveal_strlit("table");
     reveal_strlit("mode");
+    reveal_strlit("string");
+    reveal_strlit("cidr");
+    assert("cidr"@ != "string"@) by {
+        assert("cidr"@.len() != "string"@.len());
+    }
     reveal_strlit("glob");
     reveal_strlit("ignoreCase");
     reveal_strlit("include");
@@ -1240,7 +1245,7 @@ impl Lowerer<'_> {
         {
             return false;
         }
-        let Some(ignore) = super::usual_words::string_mode_written(call) else {
+        let Some((cidr, ignore)) = super::usual_words::mode_written(call) else {
             return false;
         };
         let Some(true) = switched(call, "strict", true) else {
@@ -1284,12 +1289,12 @@ impl Lowerer<'_> {
         let main = self.without_mark(main, at);
         proof_decl! { let ghost input = main.formal(); }
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, ignore, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, cidr, ignore, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_decl! { let ghost h = How { mode: Mode::Exact, ignore: ignore }; }
+        proof_decl! { let ghost h = How { mode: mode_of(cidr), ignore: ignore }; }
         proof_with! { Ghost(h), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }

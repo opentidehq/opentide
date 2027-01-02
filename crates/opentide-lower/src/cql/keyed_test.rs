@@ -50,8 +50,9 @@ use super::stages::joins::{Mode, meets_cell};
 use crate::form::Value as _;
 use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{says, says_term};
+use crate::made::{op_says, says, says_term};
 use crate::placed;
+use crate::tested::{How as Put, tested};
 #[cfg(verus_keep_ghost)]
 use crate::tested::{asking, lemma_made_so_tells, made_so, passes};
 #[cfg(verus_keep_ghost)]
@@ -166,6 +167,15 @@ pub open spec fn passed_to(w: World, s: Scope, param: Text, v: Value) -> bool {
 pub ghost struct How {
     pub mode: Mode,
     pub ignore: bool,
+}
+
+/// The two modes that the steps lower: "string" and "cidr".
+pub open spec fn mode_of(cidr: bool) -> Mode {
+    if cidr {
+        Mode::Cidr
+    } else {
+        Mode::Exact
+    }
 }
 
 /// `match()` without either parameter.
@@ -397,6 +407,192 @@ proof fn lemma_folded_tested(
         }
     }
 }
+
+// ---- A key in `mode=cidr`
+/// An address passes the test of a network exactly when it meets the cell in that mode.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+proof fn lemma_cidr_passes(
+    e: Env,
+    own: Map<Text, Text>,
+    case: Folding,
+    how: Put,
+    v: Value,
+    cell: Value,
+    folded: Folding,
+)
+    requires
+        !how.all,
+        how.every is None,
+        how.converted is None,
+        !how.negated,
+        how.missing == Truth::False,
+        one_string(v),
+        one_string(cell),
+    ensures
+        passes(e, own, means::Op::Cidr, case, how, v, seq![cell]) == meets_cell(
+            Mode::Cidr,
+            folded,
+            v,
+            cell,
+        ),
+{
+    hide(opentide_semantics::test::in_network);
+    lemma_one_passes(e, own, means::Op::Cidr, case, how, v, cell);
+    lemma_one_is_settled(cell);
+    lemma_one_is_settled(v);
+    assert(one(v) == v && one(cell) == cell);
+    assert(v is Missing || cell is Missing ==> !(opentide_semantics::test::in_network(
+        v,
+        cell,
+    ) is True)) by {
+        reveal(opentide_semantics::test::in_network);
+    }
+}
+
+/// An address and a network, both one string, pass the test exactly when the value meets
+/// the cell.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+proof fn lemma_cidr_tested(
+    r: Predicate,
+    test: Predicate,
+    of: Term,
+    value: Term,
+    all: Seq<Term>,
+    how: Put,
+    param: Text,
+    name: Text,
+)
+    requires
+        !how.all,
+        how.every is None,
+        how.converted is None,
+        !how.negated,
+        how.missing == Truth::False,
+        forall|p: means::Predicate| #[trigger]
+            says(test.formal(), p) ==> made_so(p, of, Op::Cidr, all, how),
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(test.formal(), p),
+        all == seq![value],
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Param(param),
+        forall|x: means::Term| #[trigger]
+            says_term(value.formal(), x) ==> x == means::Term::Field(name, None),
+    ensures
+        forall|ignore: bool| #[trigger] keys_as(How { mode: Mode::Cidr, ignore }, r, param, name),
+{
+    hide(meets_cell);
+    assert forall|ignore: bool| #[trigger]
+        keys_as(How { mode: Mode::Cidr, ignore }, r, param, name) by {
+        reveal(keys_as);
+        let h = How { mode: Mode::Cidr, ignore };
+        assert forall|w: World, s: Scope, v: Value|
+            #![trigger passed_to(w, s, param, v)]
+            passed_to(w, s, param, v) && one_string(v) && one_string(
+                cell_of(s.row, name),
+            ) implies true_when(
+            w,
+            r,
+            s,
+            meets_cell(h.mode, folding(h, w.env), v, cell_of(s.row, name)),
+        ) by {
+            let cell = cell_of(s.row, name);
+            let holds = meets_cell(h.mode, folding(h, w.env), v, cell);
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                w,
+                p,
+                s,
+                holds,
+            ) by {
+                assert(says(test.formal(), p));
+                assert forall|x: means::Term| #[trigger] says_term(value.formal(), x) implies gives(
+                    w,
+                    x,
+                    s,
+                    cell,
+                ) by {
+                    lemma_plain_gives(w, x, s, cell);
+                }
+                assert(worth(w, value, s, cell));
+                assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+                    w,
+                    x,
+                    s,
+                    v,
+                ) by {
+                    lemma_param_gives(w, param, s, v);
+                }
+                assert(worth(w, of, s, v));
+                let list = seq![cell];
+                assert forall|i: int| 0 <= i < all.len() implies worth(
+                    w,
+                    #[trigger] all[i],
+                    s,
+                    list[i],
+                ) by {}
+                lemma_made_so_tells(w, p, of, Op::Cidr, all, how, s, v, list);
+                let t = p->Test_0;
+                assert(t.op == means::Op::Cidr) by {
+                    assert(op_says(Op::Cidr, t.op));
+                }
+                lemma_cidr_passes(
+                    w.env,
+                    w.module.tokenizers,
+                    taken(w.env, t.case),
+                    how,
+                    v,
+                    cell,
+                    folding(h, w.env),
+                );
+            }
+        }
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// Whether the value passed in is an address inside the network that the column holds.
+    #[verus_spec(r =>
+        ensures
+            forall|ignore: bool| #[trigger] keys_as(How { mode: Mode::Cidr, ignore }, r, param@, name@),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn cidr_key(&self, param: &str, name: &str, at: ByteSpan) -> Predicate {
+        let made = Term::param(param);
+        proof_decl! { let ghost param_made = made; }
+        let given = placed::term(&self.s, made, at);
+        let made = Term::field(name, None);
+        proof_decl! { let ghost field_made = made; }
+        let held = placed::term(&self.s, made, at);
+        proof_decl! { let ghost (tested_term, value) = (given, held); }
+        let values = vec![held];
+        proof_decl! { let ghost all = values@; }
+        let how = Put {
+            all: false,
+            every: None,
+            converted: None,
+            negated: false,
+            missing: Truth::False,
+        };
+        let test = tested(given, Op::Cidr, values, how);
+        proof_decl! { let ghost tested_so = test; }
+        let r = placed::put(&self.s, test, at);
+        proof! {
+            assert(all =~= seq![value]);
+            assert forall|x: means::Term| #[trigger] says_term(tested_term.formal(), x) implies x == means::Term::Param(param@) by {
+                assert(says_term(param_made.formal(), x));
+            }
+            assert forall|x: means::Term| #[trigger] says_term(value.formal(), x) implies x == means::Term::Field(name@, None) by {
+                assert(says_term(field_made.formal(), x));
+            }
+            lemma_cidr_tested(r, tested_so, tested_term, value, all, how, param@, name@);
+        }
+        r
+    }
+}
+
+verus! {
+
 
 } // verus!
 

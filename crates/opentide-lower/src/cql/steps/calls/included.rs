@@ -65,7 +65,7 @@ use super::super::super::keyed_all::{
     keys_all, lemma_all_passed, lemma_every_key, lemma_one_key, lemma_rows_met, meets_all, param,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{cell_of, folding, keys_alike};
+use super::super::super::keyed_test::{cell_of, folding, keys_alike, mode_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::lemma_plans_files;
 #[cfg(verus_keep_ghost)]
@@ -3806,7 +3806,7 @@ impl Lowerer<'_> {
                     ),
             forall|i: int|
                 0 <= i < fields@.len() ==> keys_as(
-                    How { mode: Mode::Exact, ignore: ignore },
+                    How { mode: mode_of(cidr), ignore: ignore },
                     #[trigger] r.1@[i],
                     param(i),
                     columns@[i]@,
@@ -3818,6 +3818,7 @@ impl Lowerer<'_> {
         fields: &[String],
         columns: &[String],
         cols: &super::super::super::Columns,
+        cidr: bool,
         ignore: bool,
         at: ByteSpan,
     ) -> (Vec<(String, Term)>, Vec<Predicate>) {
@@ -3847,7 +3848,7 @@ impl Lowerer<'_> {
                         ),
                 forall|k: int|
                     0 <= k < i ==> keys_as(
-                        How { mode: Mode::Exact, ignore: ignore },
+                        How { mode: mode_of(cidr), ignore: ignore },
                         #[trigger] tests@[k],
                         param(k),
                         columns@[k]@,
@@ -3857,7 +3858,9 @@ impl Lowerer<'_> {
         while i < fields.len() {
             let (key, _) = self.read(fields[i].as_str(), cols, at);
             let name = key_name(i);
-            let test = if ignore {
+            let test = if cidr {
+                self.cidr_key(name.as_str(), columns[i].as_str(), at)
+            } else if ignore {
                 self.folded_key(name.as_str(), columns[i].as_str(), at)
             } else {
                 self.exact_key(name.as_str(), columns[i].as_str(), at)
@@ -4023,7 +4026,7 @@ impl Lowerer<'_> {
         let main = placed::plan(&self.s, main, at);
         proof_decl! { let ghost j_clear = main.formal(); }
 
-        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, of.ignore, at);
+        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, false, of.ignore, at);
         proof_decl! {
             let ghost (fields, columns) = (texts_of(of.field@), texts_of(of.column@));
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
