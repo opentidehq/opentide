@@ -1194,7 +1194,8 @@ pub open spec fn rest_row(
 ) -> bool {
     &&& exists|i: int|
         0 <= i < fields.len() && row(#[trigger] fields[i]) == Value::Str(label) && forall|f: Text|
-            #[trigger] there(row(f)) && f != name ==> f == fields[i]
+         #[trigger]
+            there(row(f)) && f != name ==> f == fields[i]
     &&& key(row(name)) == key(n)
 }
 
