@@ -647,6 +647,30 @@ pub(super) open spec fn held_items(q: Asked, array: Text) -> Seq<Value> {
 }
 
 /// What the list column of the output array holds of an array held as fields: LogScale's
+/// The same into another list column, where what that holds past the kept ones may stay.
+spec fn fields_into(
+    q: Asked,
+    array: Text,
+    var: Text,
+    function: Arg,
+    depth: nat,
+    at: ByteSpan,
+    to: Text,
+) -> Value {
+    if first_from(of_asked(q), array, 0) == 17 {
+        unsaid_value(q, "array:filter"@, at)
+    } else {
+        let k = held_items(q, array).filter(holds_for(q, var, function, depth));
+        Value::List(
+            if crate::told::second(q.env, "cql:eval_target"@) || k.len() > i64::MAX {
+                k
+            } else {
+                merged(k, elements_of(q, to))
+            },
+        )
+    }
+}
+
 /// answer where the array has more elements than are read.
 spec fn fields_kept(
     q: Asked,
@@ -818,6 +842,125 @@ pub(super) proof fn lemma_asked_written(
     }
     assert(filtered_as_a_whole(x, made, to, v));
     assert(alike(made, y));
+}
+
+/// An array that is held as fields, filtered into another list column.
+#[verifier::spinoff_prover]
+proof fn lemma_fields_into(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    depth: nat,
+    array: Text,
+    var: Text,
+    to: Text,
+    function: Arg,
+    at: ByteSpan,
+)
+    requires
+        sound(g, query, cols, row),
+        to != array,
+        vendors(g),
+        array.len() > 0,
+        !cols.lists.contains(list_column(array)),
+        cols.lists.contains(list_column(to)),
+        list_set(
+            row,
+            new,
+            to,
+            fields_into(asked(g, query, cols, row), array, var, function, depth + 1, at, to),
+        ),
+    ensures
+        sound(g, query, list_in(cols, to), new),
+        exists|made: Event| #[trigger]
+            filter_does(query, cols, depth, array, var, to, function, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, to), new)),
+{
+    let q = asked(g, query, cols, row);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, list_in(cols, to), new);
+    let o = of_asked(q);
+    let n = first_from(o, array, 0);
+    lemma_first_from(o, array, 0);
+    lemma_longer(g, query, cols, row, array, array);
+    assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
+    let does = filter_does(query, cols, depth, array, var, to, function, at);
+    if n == 17 {
+        let v = unsaid_value(q, "array:filter"@, at);
+        reveal_with_fuel(opentide_semantics::value::one, 3);
+        assert(!(v is List) && !(v is Map));
+        lemma_asked_written(g, query, cols, row, new, to, v);
+        let made = choose|made: Event| #[trigger]
+            filtered_as_a_whole(x, made, to, v) && alike(made, y);
+        assert(does(g, x, made));
+    } else {
+        let items = held_items(q, array);
+        assert forall|i: nat| i <= 16 implies x(#[trigger] nth(array, i)) == field(
+            q,
+            nth(array, i),
+        ) by {
+            lemma_digits_decimal(i);
+        }
+        assert forall|i: int| 0 <= i < items.len() implies there(#[trigger] items[i]) && items[i]
+            == x(nth(array, i as nat)) && !(items[i] is Map) && !(items[i] is List) by {
+            assert(there(o(nth(array, i as nat))));
+            lemma_digits_decimal(i as nat);
+            assert(cols.elements == Map::<Text, Text>::empty());
+            super::super::super::columns::lemma_field_one_string(q, nth(array, i as nat));
+        }
+        assert(!there(x(nth(array, items.len())))) by {
+            assert(!there(o(nth(array, n))));
+        }
+        assert(rows::reads(x, array, items));
+        let hold = holds_for(q, var, function, depth + 1);
+        let kept = items.filter(hold);
+        assert(flat_items(items));
+        lemma_filtered_flat(items, hold);
+        items.lemma_filter_len(hold);
+        assert(kept.len() <= i64::MAX);
+        lemma_column_reads(g, query, cols, row, to);
+        let stays = rows::stays(rows_asked(g), array, to);
+        assert(stays == !crate::told::second(q.env, "cql:eval_target"@));
+        if stays && unnumbered(x, to) {
+            let old = elements_of(q, to);
+            let all = merged(kept, old);
+            assert(flat_items(all)) by {
+                assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Map) && !(
+                all[i] is List) && !(all[i] is Missing) by {
+                    if i >= kept.len() {
+                        assert(all[i] == old[old.len() - (all.len() - i)]);
+                    } else {
+                        assert(all[i] == kept[i]);
+                    }
+                }
+            }
+            lemma_still_sound(g, query, cols, row, new, to, Value::List(all));
+            assert(does(g, x, y));
+        } else {
+            lemma_into_list(g, query, cols, row, new, to, kept, stays);
+            let wrote = written(x, to, 0, kept, stays);
+            let parted = choose|made: Event| #[trigger]
+                but_for_the_name(wrote, made, to) && alike(made, y);
+            let e = |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1);
+            assert(passing_of(x, items, var, e) =~= kept) by {
+                assert((|v: Value| e(set(x, var, v))) =~= hold) by {
+                    assert forall|v: Value| #[trigger] e(set(x, var, v)) == hold(v) by {
+                        assert(set(x, var, v)(var) == v);
+                    }
+                }
+            }
+            assert(rows::array_filter(rows_asked(g), x, array, var, e, to, wrote)) by {
+                assert(rows::reads(x, array, items));
+            }
+            assert(but_for_the_name(wrote, parted, to));
+            assert(does(g, x, parted));
+        }
+    }
 }
 
 /// The event of such a row is what the meaning asks behind the one before.
@@ -1505,6 +1648,7 @@ impl Lowerer<'_> {
             name@.len() > 0,
             !cols.layout().lists.contains(list_column(name@)),
             var@.len() > 0,
+            over matches Some(to) ==> cols.layout().lists.contains(list_column(to@)),
             forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
                 ==> cols.layout().elements[other] != var@,
         ensures
@@ -1519,14 +1663,25 @@ impl Lowerer<'_> {
                     w,
                     value,
                     s,
-                    fields_kept(
-                        asked(ground(w), old(self).query@, cols.layout(), s.row),
-                        name@,
-                        var@,
-                        *function,
-                        old(self).depth as nat + 1,
-                        call_at,
-                    ),
+                    match over {
+                        None => fields_kept(
+                            asked(ground(w), old(self).query@, cols.layout(), s.row),
+                            name@,
+                            var@,
+                            *function,
+                            old(self).depth as nat + 1,
+                            call_at,
+                        ),
+                        Some(to) => fields_into(
+                            asked(ground(w), old(self).query@, cols.layout(), s.row),
+                            name@,
+                            var@,
+                            *function,
+                            old(self).depth as nat + 1,
+                            call_at,
+                            to@,
+                        ),
+                    },
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -1534,6 +1689,7 @@ impl Lowerer<'_> {
         &mut self,
         (name, var, function): (&str, &str, &Arg),
         cols: &crate::cql::Columns,
+        over: Option<&str>,
         call_at: ByteSpan,
         at: ByteSpan,
     ) -> Option<Term> {
@@ -1552,6 +1708,11 @@ impl Lowerer<'_> {
         let kept = filtered(list, var, settled);
         proof_decl! { let ghost called = kept; }
         let kept = term(&self.s, kept, at);
+        proof_decl! { let ghost alone = kept; }
+        let kept = match over {
+            Some(to) => self.merged_over(kept, to, cols, at),
+            None => kept,
+        };
         let first = self.first_missing(name, cols, at);
         let past = self.whole(i64::from(ELEMENTS + 1), at);
         proof_decl! { let ghost (counted, bound_to) = (first, past); }
@@ -1567,7 +1728,10 @@ impl Lowerer<'_> {
             reveal(compares_to);
             assert forall|w: World, s: Scope| #[trigger] place.sees(asked(ground(w), query, layout, s.row), w, s)
                 && sound(ground(w), query, layout, s.row)
-                implies worth(w, value, s, fields_kept(asked(ground(w), query, layout, s.row), name@, var@, *function, depth + 1, call_at)) by {
+                implies worth(w, value, s, match over {
+                    None => fields_kept(asked(ground(w), query, layout, s.row), name@, var@, *function, depth + 1, call_at),
+                    Some(to) => fields_into(asked(ground(w), query, layout, s.row), name@, var@, *function, depth + 1, call_at, to@),
+                }) by {
                 let g = ground(w);
                 let q = asked(g, query, layout, s.row);
                 let o = of_asked(q);
@@ -1608,7 +1772,18 @@ impl Lowerer<'_> {
                 }
                 lemma_kept_worth(w, called, source, var@, settled, s, v, hold);
                 assert(worth(w, called, s, Value::List(items.filter(hold))));
-                assert(worth(w, kept, s, Value::List(items.filter(hold))));
+                assert(worth(w, alone, s, Value::List(items.filter(hold))));
+                if let Some(to) = over {
+                    assert(q.env == w.env);
+                    assert(flat_items(items)) by {
+                        lemma_gap(items, 0);
+                        assert forall|i: int| 0 <= i < items.len() implies !(#[trigger] items[i] is Map)
+                            && !(items[i] is List) && !(items[i] is Missing) by {
+                            assert(one_string(items[i]));
+                        }
+                    }
+                    lemma_filtered_flat(items, hold);
+                }
                 if n <= 16 {
                     assert forall|other: Text| one_string(#[trigger] field(q, other)) by {
                         lemma_field_seen(place, q, w, s, other);
@@ -1646,9 +1821,9 @@ impl Lowerer<'_> {
         };
         if self.depth >= DEPTH - 1
             || name.as_str().unicode_len() == 0
-            || name != to
             || flow.cols.lists.contains(&name)
-            || flow.cols.lists.contains(&to)
+            || name != to && !flow.cols.lists.contains(&to)
+            || name == to && flow.cols.lists.contains(&to)
             || flow.cols.taken(&var)
         {
             return false;
@@ -1658,13 +1833,18 @@ impl Lowerer<'_> {
             lemma_list_columns_of(flow.cols.lists.of(), to@);
         }
         proof_decl! { let ghost (place, cols) = (self.place(flow.cols), flow.cols); }
-        let value = self.fields_value((&name, &var, function), &flow.cols, call.at, at);
+        let over = if name != to { Some(to.as_str()) } else { None };
+        let value = self.fields_value((&name, &var, function), &flow.cols, over, call.at, at);
         let Some(value) = value else {
             return false;
         };
         proof_decl! {
             let ghost (query, layout, depth) = (self.query@, flow.cols.layout(), old(self).depth as nat);
-            let ghost says: spec_fn(Asked) -> Value = |q: Asked| fields_kept(q, name@, var@, *function, depth + 1, call.at);
+            let ghost says: spec_fn(Asked) -> Value = |q: Asked| if name@ == to@ {
+                fields_kept(q, name@, var@, *function, depth + 1, call.at)
+            } else {
+                fields_into(q, name@, var@, *function, depth + 1, call.at, to@)
+            };
             let ghost does = filter_does(query, layout, depth, name@, var@, to@, *function, call.at);
         }
         proof! {
@@ -1676,7 +1856,11 @@ impl Lowerer<'_> {
                         made,
                         event_of(g, query, list_in(layout, to@), new),
                     ) by {
-                lemma_fields_gives(g, query, layout, row, new, depth, name@, var@, to@, *function, call.at);
+                if name@ == to@ {
+                    lemma_fields_gives(g, query, layout, row, new, depth, name@, var@, to@, *function, call.at);
+                } else {
+                    lemma_fields_into(g, query, layout, row, new, depth, name@, var@, to@, *function, call.at);
+                }
             }
         }
         proof_with! { Ghost(says), Ghost(does) }
