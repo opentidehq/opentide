@@ -23,12 +23,32 @@ use super::expression::texted::lemma_read;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{hex_value, is_hex, sort_number};
+#[cfg(verus_keep_ghost)]
+use super::mixed_hex::{
+    digit_table, hex_digits_of, lemma_char_worth, lemma_hex_value, lemma_place, lemma_plain_read,
+    lemma_signed, lemma_sorting, lemma_substring_read, lemma_weights, place_value, place_worth,
+    plain_function, pow16, sorting_worth,
+};
+#[cfg(verus_keep_ghost)]
 use super::mixed_said::{
     address_worth, lemma_address, lemma_part_gives, lemma_part_read, part_call, part_value,
     sortable,
 };
 #[cfg(verus_keep_ghost)]
+use super::stages::NUMBER;
+#[cfg(verus_keep_ghost)]
 use super::text_shapes::in_double;
+#[cfg(verus_keep_ghost)]
+use super::text_shapes::rest;
+#[cfg(verus_keep_ghost)]
+use crate::called::made_call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::between;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::unsigned;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 
 use super::pins::pinned;
 use super::plain::{Dedup, Sort, SortKey, Stage};
@@ -38,7 +58,7 @@ use super::table::{Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, Why, search};
 #[cfg(verus_keep_ghost)]
 use crate::called::bare;
-use crate::called::plain_call;
+use crate::called::{in_ascii_case, plain_call};
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_arguments_give, lemma_calls};
 #[cfg(verus_keep_ghost)]
@@ -144,7 +164,26 @@ pub(in crate::spl) const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+
 fn part(of: &Term, pattern: &str, group: u32) -> Term {
     let copy = of.again();
     proof_decl! { let ghost own = copy; }
-    let args = vec![copy];
+    let r = part_of(copy, pattern, group);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            implies worth(w, r, at, part_value(pattern@, group as nat, v)) by {
+            assert(worth(w, own, at, v));
+        }
+    }
+    r
+}
+
+/// The same of a term that is read once.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && (v is Str || v is Missing)
+            ==> worth(w, r, at, part_value(pattern@, group as nat, v)),
+)]
+pub(super) fn part_of(of: Term, pattern: &str, group: u32) -> Term {
+    proof_decl! { let ghost own = of; }
+    let args = vec![of];
     proof! { assert(args@ =~= seq![own]); }
     let first = Term::call("capture", args);
     proof_decl! { let ghost t0 = first; }
@@ -160,9 +199,8 @@ fn part(of: &Term, pattern: &str, group: u32) -> Term {
         lemma_calls("capture"@, each(seq![own]));
         lemma_part_read(r.formal(), pattern@, group);
         lemma_read(r.formal(), "capture"@, each(seq![own]), false, part_call(pattern@, group as nat));
-        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && (v is Str || v is Missing)
             implies worth(w, r, at, part_value(pattern@, group as nat, v)) by {
-            assert(worth(w, own, at, v));
             let u = part_value(pattern@, group as nat, v);
             assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, u) by {
                 lemma_arguments_give(w, seq![own], x->Call_1, at, seq![v]);
@@ -173,14 +211,183 @@ fn part(of: &Term, pattern: &str, group: u32) -> Term {
     r
 }
 
-/// The number that a text starts with, as `sort` reads it: `0x1A` is 26, of which the last 64 digits
-/// count. None of a [`HUGE`] one.
+/// A call of a function that is written without options.
+#[verus_spec(r =>
+    requires
+        plain_function(name@) is Some,
+    ensures
+        plainly(r.formal()),
+        made_call(r, plain_function(name@)->0, args@),
+)]
+fn called(name: &str, args: Vec<Term>) -> Term {
+    proof_decl! { let ghost given = args@; }
+    let r = Term::call(name, args);
+    proof! {
+        lemma_plain_read(r.formal(), name@, each(given));
+    }
+    r
+}
+
+/// The character at a place of a text.
+#[verus_spec(r =>
+    requires
+        0 <= place < 64,
+    ensures
+        forall|w: World, at: Scope, s: Text| #[trigger] worth(w, *of, at, Value::Str(s))
+            ==> worth(w, r, at, Value::Str(between(s, TextUnit::Char, place as int, place + 1))),
+)]
+fn char_at(of: &Term, place: i64) -> Term {
+    let (copy, from, one) = (of.again(), whole(place), whole(1));
+    proof_decl! { let ghost given = seq![copy, from, one]; }
+    let args = vec![copy, from, one];
+    proof! { assert(args@ =~= given); }
+    let first = Term::call("substring", args);
+    proof_decl! { let ghost before = first; }
+    let r = first.with("unit", TextUnit::Char);
+    proof! {
+        lemma_substring_read(before, r, given);
+        assert forall|w: World, at: Scope, s: Text| #[trigger] worth(w, *of, at, Value::Str(s))
+            implies worth(w, r, at, Value::Str(between(s, TextUnit::Char, place as int, place + 1))) by {
+            assert(worth(w, given[0], at, Value::Str(s)));
+            lemma_char_worth(w, at, r, given, s, place as int);
+        }
+    }
+    r
+}
+
+/// What the digit at a place of the turned digits adds to the number.
+#[verus_spec(r =>
+    requires
+        0 <= place < 14,
+        weight == pow16(place as nat),
+    ensures
+        place_worth(r, *digits, place as int),
+)]
+fn hex_place(digits: &Term, place: i64, weight: i64) -> Term {
+    // Before the first digit there is none.
+    let table = Term::text("0123456789abcdef");
+    proof_decl! { let ghost table_term = table; }
+    let character = char_at(digits, place);
+    proof_decl! { let ghost character_term = character; }
+    let args = vec![table, character];
+    proof_decl! { let ghost places = args@; }
+    proof! {
+        reveal_strlit("index_of");
+        reveal_strlit("coalesce");
+        reveal_strlit("multiply");
+        reveal_strlit("list_sum");
+        reveal_strlit("reverse");
+    }
+    let digit = called("index_of", args);
+    proof_decl! { let ghost found = digit; }
+    let args = vec![digit, whole(0)];
+    proof_decl! { let ghost counted = args@; }
+    let digit = called("coalesce", args);
+    proof_decl! { let ghost counts = digit; }
+    let args = vec![digit, whole(weight)];
+    proof_decl! { let ghost weighed = args@; }
+    let r = called("multiply", args);
+    proof! {
+        assert(places =~= seq![table_term, character_term]);
+        assert(counted[0] == found && counted.len() == 2);
+        assert(weighed[0] == counts && weighed.len() == 2);
+        assert forall|w: World, at: Scope, s: Text| #[trigger] worth(w, *digits, at, Value::Str(s))
+            implies worth(w, r, at, Value::Int(place_value(s, place as int))) by {
+            assert(worth(w, character_term, at, Value::Str(between(s, TextUnit::Char, place as int, place + 1))));
+            lemma_place(w, at, table_term, places, found, counted, counts, weighed, r, s, place as int, weight as int);
+        }
+    }
+    r
+}
+
+/// The number that hexadecimal digits write, the digits taken from the last: the first `14` of
+/// them are all of a number that a double holds.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            && is_hex(unsigned(rest(t))) ==> worth(w, r, at, Value::Int(hex_value(hex_digits_of(t)) as int)),
+)]
+fn hex_number(of: &Term) -> Term {
+    let digits = part(of, HEX, 2);
+    proof_decl! { let ghost held = digits; }
+    let lower = in_ascii_case(digits, false);
+    proof_decl! { let ghost lowered = lower; }
+    proof! { reveal_strlit("reverse"); reveal_strlit("list_sum"); reveal_strlit("multiply"); reveal_strlit("list"); }
+    let args = vec![lower];
+    proof_decl! { let ghost turn = args@; }
+    let digits = called("reverse", args);
+    let mut places = Vec::new();
+    let (mut place, mut weight) = (0_i64, 1_i64);
+    proof! { assert(pow16(0) == 1); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= place <= 14,
+            weight == pow16(place as nat),
+            places@.len() == place,
+            forall|i: int| 0 <= i < place ==> place_worth(#[trigger] places@[i], digits, i),
+        decreases 14 - place,
+    ))]
+    while place < 14 {
+        proof! { lemma_weights(place as nat); }
+        places.push(hex_place(&digits, place, weight));
+        proof! { assert(pow16((place + 1) as nat) == 16 * pow16(place as nat)); }
+        place += 1;
+        weight *= 16;
+    }
+    proof_decl! { let ghost given = places@; }
+    proof! { assert(bare("list"@) == Some(means::Function::List)) by { reveal_strlit("split"); reveal_strlit("join"); reveal_strlit("size"); } }
+    let listed = plain_call("list", places);
+    proof_decl! { let ghost all = listed; }
+    let args = vec![listed];
+    proof_decl! { let ghost summed = args@; }
+    let r = called("list_sum", args);
+    proof! {
+        assert(turn =~= seq![lowered]);
+        assert(summed =~= seq![all]);
+        lemma_hex_value(*of, held, lowered, turn, digits, given, all, summed, r);
+    }
+    r
+}
+
+/// That number with the sign before it.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            && is_hex(unsigned(rest(t))) ==> worth(w, r, at, (sort_number(t)->0).0),
+)]
+fn signed_hex(of: &Term) -> Term {
+    let value = hex_number(of);
+    proof_decl! { let ghost size = value; }
+    let sign = part(of, HEX, 1);
+    proof_decl! { let ghost held = sign; }
+    let dash = Term::text("-");
+    proof_decl! { let ghost given = dash; }
+    let asked = is(sign, Op::Eq(None), dash);
+    proof_decl! { let ghost before = asked; }
+    let minus = asked.with("case", Case::Exact);
+    proof_decl! { let ghost test = minus; }
+    let (one, again) = (whole(-1), value.again());
+    proof_decl! { let ghost both = seq![one, again]; }
+    let args = vec![one, again];
+    proof! { assert(args@ =~= both); reveal_strlit("multiply"); reveal_strlit("list_sum"); reveal_strlit("reverse"); reveal_strlit("index_of"); reveal_strlit("coalesce"); }
+    let negated = called("multiply", args);
+    proof_decl! { let ghost turned = negated; }
+    let cases = vec![(minus, negated)];
+    proof_decl! { let ghost given_cases = cases@; }
+    let r = Term::choose(cases, Some(value));
+    proof! {
+        assert(given_cases =~= seq![(test, turned)]);
+        lemma_signed(*of, size, held, given, before, test, both, turned, given_cases, r);
+    }
+    r
+}
+
+/// The same of a number that a double has others for: by doubles, of which the last 64 count.
 // unproved(pending #5244)
-fn sorting_number(of: &Term) -> Term {
-    let digits = Term::call(
-        "reverse",
-        vec![Term::call("lower", vec![part(of, HEX, 2)]).with("case", "ascii")],
-    );
+#[verus_spec]
+fn long_hex_number(of: &Term) -> Term {
+    let lower = Term::call("lower", vec![part(of, HEX, 2)]).with("case", "ascii");
+    let digits = Term::call("reverse", vec![lower]);
     let digit = Term::call(
         "index_of",
         vec![
@@ -195,26 +402,65 @@ fn sorting_number(of: &Term) -> Term {
         "pow",
         vec![Term::constant(Constant::Real(16.0)), Term::element("at")],
     );
-    let places = Term::call("list", (0..64).map(whole).collect());
+    let mut all = Vec::new();
+    let mut place = 0_i64;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= place <= 64,
+        decreases 64 - place,
+    ))]
+    while place < 64 {
+        all.push(whole(place));
+        place += 1;
+    }
+    let places = Term::call("list", all);
     let digits = Term::call("list_map", vec![places])
         .with("as", "at")
         .with("do", Term::call("multiply", vec![digit, weight]));
-    let minus = is(part(of, HEX, 1), Op::Eq(None), Term::text("-")).with("case", Case::Exact);
-    let value = Term::call("list_sum", vec![digits]);
-    let value = Term::choose(
-        vec![(
-            minus,
-            Term::call("multiply", vec![whole(-1), value.again()]),
-        )],
-        Some(value),
-    );
-    Term::choose(
-        vec![
-            (matches(of.again(), HUGE), Term::constant(Constant::Missing)),
-            (matches(of.again(), HEX), value),
-        ],
-        Some(number(numbered(of.again(), 1))),
-    )
+    Term::call("list_sum", vec![digits])
+}
+
+/// The number that a text starts with, as `sort` reads it: `0x1A` is 26. None of a [`HUGE`] one.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> worth(w, r, at, sorting_worth(v)),
+)]
+fn sorting_number(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(part_value); hide(in_double); hide(sorting_worth); hide(one_found); hide(as_kind); } };
+    let long = long_hex_number(of);
+    let value = signed_hex(of);
+    proof_decl! { let ghost signed = value; }
+    let (first, second, third) = (of.again(), of.again(), of.again());
+    let copy = of.again();
+    proof_decl! { let ghost read = copy; }
+    let start = numbered(copy, 1);
+    proof_decl! { let ghost started = start; }
+    let other = number(start);
+    proof_decl! { let ghost decimal = other; let ghost copies = seq![first, second, third]; }
+    let huge = matches(first, HUGE);
+    let longer = matches(second, LONG_HEX);
+    let hexed = matches(third, HEX);
+    let missing = Term::constant(Constant::Missing);
+    proof_decl! { let ghost tests = seq![huge, longer, hexed]; let ghost values = seq![missing, long, value]; }
+    let cases = vec![(huge, missing), (longer, long), (hexed, value)];
+    proof_decl! { let ghost given = cases@; }
+    let r = Term::choose(cases, Some(other));
+    proof! {
+        assert(given =~= seq![(tests[0], values[0]), (tests[1], values[1]), (tests[2], values[2])]);
+        assert(values[2] == signed);
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            && is_hex(unsigned(rest(t))) implies worth(w, values[2], at, (sort_number(t)->0).0) by {
+            assert(worth(w, signed, at, (sort_number(t)->0).0));
+        }
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            implies worth(w, started, at, part_value(NUMBER@, 1, v)) by {
+            reveal(crate::told::worth);
+            assert(worth(w, read, at, v));
+        }
+        lemma_sorting(*of, copies, tests, values, given, started, decimal, r);
+    }
+    r
 }
 
 /// Whether the number that a text starts with is so large that a double has others as the same one.

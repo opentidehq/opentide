@@ -17,6 +17,8 @@ use super::filed::filed_so;
 use super::flows::{cols_of, lemma_aside_goes_on};
 #[cfg(verus_keep_ghost)]
 use super::flows::{flows, lemma_goes_on_itself};
+#[cfg(verus_keep_ghost)]
+use super::mixed_said::part_value;
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
@@ -31,11 +33,23 @@ use super::table::{Clock, Column, Kind, Running, Table, own};
 use super::tallied::{spanned_so, tallied_so};
 use super::unioned::union;
 use super::{Lowering, Made, plan};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Plan, Predicate, Term,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 use crate::profile::Lowers;
-use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::{BoxRows, OnEmpty, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
@@ -999,12 +1013,14 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 pub(in crate::spl) const NUMBER: &str = r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
 /// The part of a text that [`NUMBER`] finds, or its group.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && (v is Str || v is Missing)
+            ==> worth(w, r, at, part_value(NUMBER@, group as nat, v)),
+)]
 pub(super) fn numbered(of: Term, group: u32) -> Term {
-    Term::call("capture", vec![of])
-        .with("pattern", NUMBER)
-        .with("dialect", Dialect::Pcre)
-        .with("case", Case::Exact)
-        .with("group", group)
+    super::mixed::part_of(of, NUMBER, group)
 }
 
 /// `num` of `convert`: of each value the number it starts with, as it is written.

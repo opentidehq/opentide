@@ -2,9 +2,15 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::compared::{lemma_asked, tested_as};
+#[cfg(verus_keep_ghost)]
+use super::compared::{lemma_passes_one, one_holds, plainly as plainly_how};
+#[cfg(verus_keep_ghost)]
 use super::expression::captured::{had, lemma_all_present};
 #[cfg(verus_keep_ghost)]
 use super::expression::finds::{is_found, one_found};
+#[cfg(verus_keep_ghost)]
+use super::expression::{asks, base_test};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::lists::finds;
 #[cfg(verus_keep_ghost)]
@@ -26,6 +32,8 @@ use crate::called::{comes_out, lemma_call_worth, lemma_has_text, lemma_one_again
 #[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
+use crate::form::Op;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Term};
@@ -34,13 +42,25 @@ use crate::made::Reads as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{cases_say, says, says_term};
 #[cfg(verus_keep_ghost)]
+use crate::made::{compares, lemma_test_cased};
+#[cfg(verus_keep_ghost)]
+use crate::made::{put_in, put_later};
+#[cfg(verus_keep_ghost)]
+use crate::tested::asking;
+#[cfg(verus_keep_ghost)]
+use crate::tested::{lemma_made_so_tells, made_so};
+#[cfg(verus_keep_ghost)]
 use crate::told::algebra::lemma_choose_gives;
 #[cfg(verus_keep_ghost)]
 use crate::told::many::lemma_call_gives;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, tells, true_when, worth};
+use crate::told::tells;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, true_when, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::Kind;
+#[cfg(verus_keep_ghost)]
+use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::words::{Case, Dialect};
 #[cfg(verus_keep_ghost)]
@@ -65,6 +85,8 @@ use opentide_semantics::module::CaptureGroup;
 use opentide_semantics::number::nearest;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::pattern::fresh;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::Asks;
 #[cfg(verus_keep_ghost)]
@@ -304,30 +326,30 @@ pub(in crate::spl) proof fn lemma_one_text_found(t: Text, p: Text)
 }
 
 // ---- The witnesses
-/// Where the first point of a text is, from a place on.
-proof fn lemma_dot(s: Text, from: nat)
+/// Where a character first stands in a text, from a place on.
+pub(in crate::spl) proof fn lemma_find_char(s: Text, c: char, from: nat)
     requires
         from <= s.len(),
     ensures
-        match find(s, seq!['.'], from) {
-            Some(k) => from <= k < s.len() && s[k as int] == '.' && forall|i: int|
-                from <= i < k ==> #[trigger] s[i] != '.',
-            None => forall|i: int| from <= i < s.len() ==> #[trigger] s[i] != '.',
+        match find(s, seq![c], from) {
+            Some(k) => from <= k < s.len() && s[k as int] == c && forall|i: int|
+                from <= i < k ==> #[trigger] s[i] != c,
+            None => forall|i: int| from <= i < s.len() ==> #[trigger] s[i] != c,
         },
     decreases s.len() - from,
 {
-    let dot = seq!['.'];
+    let one_of = seq![c];
     if from < s.len() {
-        assert(starts(s.skip(from as int), dot) <==> s[from as int] == '.') by {
+        assert(starts(s.skip(from as int), one_of) <==> s[from as int] == c) by {
             assert(s.skip(from as int).take(1) =~= seq![s[from as int]]);
             assert(seq![s[from as int]][0] == s[from as int]);
         }
-        if s[from as int] != '.' {
-            lemma_dot(s, from + 1);
+        if s[from as int] != c {
+            lemma_find_char(s, c, from + 1);
         }
     } else {
         assert(s.skip(from as int).len() == 0);
-        assert(find(s, dot, from + 1) is None);
+        assert(find(s, one_of, from + 1) is None);
     }
 }
 
@@ -347,23 +369,23 @@ proof fn check_address()
     let (a, b, c, d) = (seq!['1', '0'], seq!['2'], seq!['0'], seq!['1']);
     let (u, v, x) = (seq!['2', '.', '0', '.', '1'], seq!['0', '.', '1'], d);
     assert(split(x, dot) =~= seq![d]) by {
-        lemma_dot(x, 0);
+        lemma_find_char(x, '.', 0);
         assert(x[0] == '1');
     }
     assert(split(v, dot) =~= seq![c, d]) by {
-        lemma_dot(v, 0);
+        lemma_find_char(v, '.', 0);
         assert(v[0] == '0' && v[1] == '.');
         assert(v.take(1) =~= c);
         assert(v.skip(2) =~= x);
     }
     assert(split(u, dot) =~= seq![b, c, d]) by {
-        lemma_dot(u, 0);
+        lemma_find_char(u, '.', 0);
         assert(u[0] == '2' && u[1] == '.');
         assert(u.take(1) =~= b);
         assert(u.skip(2) =~= v);
     }
     assert(split(t, dot) =~= seq![a, b, c, d]) by {
-        lemma_dot(t, 0);
+        lemma_find_char(t, '.', 0);
         assert(t[0] == '1' && t[1] == '0' && t[2] == '.');
         assert(t.take(2) =~= a);
         assert(t.skip(3) =~= u);
@@ -383,7 +405,7 @@ pub(in crate::spl) proof fn lemma_list_called(
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
     requires
-        forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Real,
+        forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Real || values[i] is Int,
     ensures
         call(e, means::Function::List, values, false, inner) == Ok::<Value, Stop>(
             Value::List(values),
@@ -393,7 +415,7 @@ pub(in crate::spl) proof fn lemma_list_called(
     reveal(function);
     let own = values.map_values(|v: Value| one(v));
     assert forall|i: int| 0 <= i < values.len() implies #[trigger] own[i] == values[i] by {
-        assert(values[i] is Real);
+        assert(values[i] is Real || values[i] is Int);
     }
     assert(own =~= values);
     lemma_all_present(values);
@@ -612,6 +634,138 @@ pub(in crate::spl) proof fn lemma_address(
         }
         lemma_address_chosen(w, at, given, listed, test, cases, r, v);
     }
+}
+
+// ---- The tests of texts
+/// `is` of two texts with `case` exact holds where they are the same.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_equal_text(
+    w: World,
+    at: Scope,
+    before: Predicate,
+    r: Predicate,
+    of: Term,
+    given: Term,
+    s: Text,
+    t: Text,
+)
+    requires
+        asks(before.formal(), of.formal(), Op::Eq(None), given.formal()),
+        put_in(before.formal(), "case"@, Case::Exact.formal(), r.formal()),
+        worth(w, of, at, Value::Str(s)),
+        worth(w, given, at, Value::Str(t)),
+    ensures
+        true_when(w, r, at, s == t),
+{
+    lemma_asked(before.formal(), of.formal(), Op::Eq(None), given.formal());
+    let (u, b) = (Value::Str(s), Value::Str(t));
+    lemma_cased_test(w, at, before.formal(), r, of, Op::Eq(None), given, means::Op::Eq, u, b);
+    assert(one(u) == u);
+    let all = listed(u);
+    assert(all =~= seq![u]);
+    let asked = asking(means::Op::Eq, Case::Exact, None);
+    lemma_same_text(w.env, w.module.tokenizers, s, t);
+    assert((compare(w.env, w.module.tokenizers, asked, all[0], b) is True) == (s == t));
+}
+
+/// A test that `is` made, with `case` exact put in it, holds when a value of the tested meets the
+/// given one.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_cased_test(
+    w: World,
+    at: Scope,
+    before: formal::Json,
+    r: Predicate,
+    of: Term,
+    op: Op,
+    given: Term,
+    means_op: means::Op,
+    u: Value,
+    b: Value,
+)
+    requires
+        op == Op::Eq(None) || op == Op::Lt,
+        op == Op::Eq(None) ==> means_op == means::Op::Eq,
+        op == Op::Lt ==> means_op == means::Op::Lt,
+        tested_as(before, base_test(of.formal(), op, given.formal()), None, false),
+        put_in(before, "case"@, Case::Exact.formal(), r.formal()),
+        worth(w, of, at, u),
+        worth(w, given, at, b),
+        !(b is List),
+        !(b is Missing),
+    ensures
+        true_when(
+            w,
+            r,
+            at,
+            exists|i: int|
+                0 <= i < listed(one(u)).len() && compare(
+                    w.env,
+                    w.module.tokenizers,
+                    asking(means_op, Case::Exact, None),
+                    #[trigger] listed(one(u))[i],
+                    b,
+                ) is True,
+        ),
+{
+    letters!["case" "match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing"];
+    let base = base_test(of.formal(), op, given.formal());
+    let values = super::expression::one_value(given.formal());
+    let how = plainly_how(None, false);
+    let holds = one_holds(w.env, w.module.tokenizers, means_op, Case::Exact, None, false, u, b);
+    assert(compares(base, of.formal(), op, values, Truth::False.formal())) by {
+        assert(op.says() =~= Seq::<(Seq<char>, formal::Json)>::empty());
+    }
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        holds,
+    ) by {
+        assert forall|k: Seq<char>| !put_later(k) && k != "case"@ implies #[trigger] get(
+            r.formal(),
+            k,
+        ) == get(base, k) by {
+            assert(get(before, k) == get(base, k));
+        }
+        assert(get(r.formal(), "match"@) == get(before, "match"@));
+        assert(get(r.formal(), "as"@) == get(before, "as"@));
+        assert(get(r.formal(), "elements"@) == get(before, "elements"@));
+        assert(get(r.formal(), "negated"@) == get(before, "negated"@));
+        assert(get(r.formal(), "both_missing"@) == get(before, "both_missing"@));
+        lemma_test_cased(
+            base,
+            r.formal(),
+            of.formal(),
+            op,
+            values,
+            Truth::False.formal(),
+            Case::Exact.formal(),
+            p,
+        );
+        Truth::False.lemma_reads();
+        Case::Exact.lemma_reads();
+        let t = p->Test_0;
+        assert(values->List_0[0] == given.formal());
+        assert(t.values.len() == 1 && says_term(given.formal(), t.values[0]));
+        assert(made_so(p, of, op, seq![given], how));
+        lemma_made_so_tells(w, p, of, op, seq![given], how, at, u, seq![b]);
+        lemma_passes_one(w.env, w.module.tokenizers, means_op, Case::Exact, None, false, u, b);
+    }
+}
+
+proof fn lemma_same_text(e: Env, own: Map<Text, Text>, s: Text, t: Text)
+    ensures
+        (compare(
+            e,
+            own,
+            asking(means::Op::Eq, Case::Exact, None),
+            Value::Str(s),
+            Value::Str(t),
+        ) is True) == (s == t),
+{
+    assert(one(Value::Str(s)) == Value::Str(s));
+    assert(one(Value::Str(t)) == Value::Str(t));
 }
 
 } // verus!
