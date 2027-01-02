@@ -331,7 +331,7 @@ proof fn lemma_placeholder_line(
 
 /// A column that has what one line of a placeholder gives has what the events hold.
 #[verifier::spinoff_prover]
-proof fn lemma_placeholder_held(
+pub(super) proof fn lemma_placeholder_held(
     ctx: Pages,
     w: World,
     p: Picks,
@@ -386,7 +386,7 @@ proof fn lemma_placeholder_held(
 
 /// A joined row is of picks that meet the section, one event of each variable.
 #[verifier::spinoff_prover]
-proof fn lemma_row_picks(ctx: Pages, vars: Seq<Text>, span: Option<Span>, m: Member)
+pub(super) proof fn lemma_row_picks(ctx: Pages, vars: Seq<Text>, span: Option<Span>, m: Member)
     requires
         plain_query(ctx),
         may_lack(ctx.query) == Set::<Text>::empty(),
@@ -422,7 +422,7 @@ proof fn lemma_row_picks(ctx: Pages, vars: Seq<Text>, span: Option<Span>, m: Mem
 
 /// The picks of a joined row are given a value by each line, as those of each window are.
 #[verifier::spinoff_prover]
-proof fn lemma_row_given(ctx: Pages, asked: Matched, vars: Seq<Text>, span: Option<Span>, p: Picks)
+pub(super) proof fn lemma_row_given(ctx: Pages, asked: Matched, vars: Seq<Text>, span: Option<Span>, p: Picks)
     requires
         window_of(ctx.query) == Some(asked),
         spans(ctx).contains(span),

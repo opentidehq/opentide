@@ -533,7 +533,7 @@ proof fn lemma_held_reads(a: Record, b: Record, name: Text)
 }
 
 /// The placeholders' columns set over a row leave the others.
-proof fn lemma_held_over(row: Record, set: Record)
+pub(super) proof fn lemma_held_over(row: Record, set: Record)
     requires
         forall|i: int| 0 <= i < set.len() ==> of_held((#[trigger] set[i]).0),
     ensures
@@ -743,7 +743,7 @@ proof fn lemma_own_seen(
 }
 
 /// The columns that an input gives its placeholders, as a record of each event.
-proof fn lemma_bound_set(m: Made, ctx: Pages, i: int, f: Fed, b: Bound)
+pub(super) proof fn lemma_bound_set(m: Made, ctx: Pages, i: int, f: Fed, b: Bound)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),

@@ -830,7 +830,7 @@ proof fn lemma_window_reads(a: Record, b: Record, name: Text, most: nat)
 }
 
 /// So a row under a window reads as it did.
-proof fn lemma_under_window(lie: Option<Lie>, start: int, low: Tuple, name: Text)
+pub(super) proof fn lemma_under_window(lie: Option<Lie>, start: int, low: Tuple, name: Text)
     requires
         !of_window(name),
     ensures
