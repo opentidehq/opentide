@@ -86,6 +86,8 @@ proof fn lemma_assigned_some(x: Event, to: Seq<(Text, Value)>, name: Text) -> (k
         0 <= k < to.len(),
         to[k].0 == name,
         assign_all(x, to)(name) == assigned(x, name, to[k].1)(name),
+        to[k].1 is Missing ==> forall|i: int|
+            0 <= i < to.len() && (#[trigger] to[i]).0 == name ==> to[i].1 is Missing,
     decreases to.len(),
 {
     let last = to.len() - 1;
@@ -96,6 +98,16 @@ proof fn lemma_assigned_some(x: Event, to: Seq<(Text, Value)>, name: Text) -> (k
     } else if exists|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0 == name {
         let k = lemma_assigned_some(x, rest, name);
         assert(rest[k] == to[k]);
+        assert(to[k].1 is Missing ==> forall|i: int|
+            0 <= i < to.len() && (#[trigger] to[i]).0 == name ==> to[i].1 is Missing) by {
+            if to[k].1 is Missing {
+                assert forall|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name implies to[i].1 is Missing by {
+                    if i < last {
+                        assert(rest[i] == to[i]);
+                    }
+                }
+            }
+        }
         k
     } else {
         let i = choose|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name;
@@ -105,6 +117,11 @@ proof fn lemma_assigned_some(x: Event, to: Seq<(Text, Value)>, name: Text) -> (k
             }
         }
         lemma_assigned(x, rest, name, Value::Missing);
+        assert forall|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name implies i == last by {
+            if i < last {
+                assert(rest[i] == to[i]);
+            }
+        }
         last
     }
 }
@@ -203,6 +220,33 @@ pub proof fn lemma_made_leaf(
         #[trigger] leaves[b]).0 == name;
     assert(to[a].0 == name);
     let k = lemma_assigned_some(x, to, name);
+    assert(to[k].1 == json_put(x, name, leaves[k].1, values[k], nulls, exclude_empty, replaces));
+    assert(json_put(x, name, leaves[k].1, values[k], nulls, exclude_empty, replaces) is Missing
+        ==> forall|i: int|
+        0 <= i < leaves.len() && prefix + (#[trigger] leaves[i]).0 == name ==> json_put(
+            x,
+            name,
+            leaves[i].1,
+            values[i],
+            nulls,
+            exclude_empty,
+            replaces,
+        ) is Missing) by {
+        if to[k].1 is Missing {
+            assert forall|i: int|
+                0 <= i < leaves.len() && prefix + (#[trigger] leaves[i]).0 == name implies json_put(
+                x,
+                name,
+                leaves[i].1,
+                values[i],
+                nulls,
+                exclude_empty,
+                replaces,
+            ) is Missing by {
+                assert(to[i].0 == name);
+            }
+        }
+    }
     assert(one_leaf_left(made, x, leaves, values, prefix, nulls, exclude_empty, replaces, name, k));
 }
 

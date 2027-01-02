@@ -862,7 +862,9 @@ pub open spec fn left_open(j: Json, prefix: Text, nulls: rows::Nulls, name: Text
     named_twice(json_leaves(j, Seq::empty()), prefix, name) || null_unsaid(j, prefix, nulls, name)
 }
 
-/// Whether the event has in a name what the `i`th leaf alone writes there.
+/// Whether the event has in a name what the `i`th leaf alone writes there. A leaf that
+/// writes nothing there, a `null` with `handleNull=discard` or an empty text with
+/// `excludeEmpty=true`, is that leaf only where no leaf of the name writes anything.
 pub open spec fn one_leaf_left(
     e: Event,
     x: Event,
@@ -882,6 +884,17 @@ pub open spec fn one_leaf_left(
         name,
         json_put(x, name, leaves[i].1, values[i], nulls, exclude_empty, replaces),
     )(name)
+    &&& json_put(x, name, leaves[i].1, values[i], nulls, exclude_empty, replaces) is Missing
+        ==> forall|k: int|
+        0 <= k < leaves.len() && prefix + (#[trigger] leaves[k]).0 == name ==> json_put(
+            x,
+            name,
+            leaves[k].1,
+            values[k],
+            nulls,
+            exclude_empty,
+            replaces,
+        ) is Missing
 }
 
 /// An event that is the event of all the leaves in every name but those that are left open

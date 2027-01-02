@@ -29954,5 +29954,49 @@
     "b": "9007199254740993"
    }
   ]
+ },
+ {
+  "name": "parseJson gives a name its value and not the null that another member writes to it",
+  "query": "parseJson(handleNull=discard) | select([a.b])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "Two members are written to `a.b`: a null that is discarded writes nothing, so the other one stays.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\":{\"b\":null},\"a.b\":1}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a.b": "1"
+   }
+  ]
+ },
+ {
+  "name": "parseJson gives the empty text for a null though it drops empty texts",
+  "query": "parseJson(handleNull=empty, excludeEmpty=true) | select([a, c])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\":null,\"c\":\"\"}",
+     "c": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "",
+    "c": "old"
+   }
+  ]
  }
 ]

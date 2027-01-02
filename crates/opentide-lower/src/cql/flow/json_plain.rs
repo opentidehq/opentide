@@ -943,6 +943,37 @@ proof fn lemma_set_twice(
     lemma_leaves_parse(j, Seq::empty());
     lemma_blank_put(g.env, x, name, leaves[m].1, ex, nulls);
     assert(values[m] == read_value(g.env, value_of(leaves[m].1)));
+    let first = first_of(found_of(g.env, object_value(x(from)), cuts(parts[k]), ex, nulls));
+    assert(json_put(x, name, leaves[m].1, values[m], nulls, ex, false) == first);
+    assert(first is Missing ==> forall|i: int|
+        0 <= i < leaves.len() && prefix + (#[trigger] leaves[i]).0 == name ==> json_put(
+            x,
+            name,
+            leaves[i].1,
+            values[i],
+            nulls,
+            ex,
+            false,
+        ) is Missing) by {
+        if first is Missing {
+            assert forall|i: int|
+                0 <= i < leaves.len() && prefix + (#[trigger] leaves[i]).0 == name implies json_put(
+                x,
+                name,
+                leaves[i].1,
+                values[i],
+                nulls,
+                ex,
+                false,
+            ) is Missing by {
+                assert((prefix + leaves[i].0).skip(prefix.len() as int) =~= leaves[i].0);
+                let n = lemma_found_some(g.env, x, from, j, rest, parts[k], i, ex, nulls);
+                assert(n == i);
+                lemma_blank_put(g.env, x, name, leaves[i].1, ex, nulls);
+                assert(values[i] == read_value(g.env, value_of(leaves[i].1)));
+            }
+        }
+    }
     assert(one_leaf_left(
         x_set(x, name, set_by(from, parts, to, ex, nulls)(g, x)(name)),
         x,
@@ -986,6 +1017,7 @@ proof fn lemma_found_some(
     ensures
         0 <= m < json_leaves(j, Seq::empty()).len(),
         json_leaves(j, Seq::empty())[m].0 == rest,
+        first_of(found_of(e, object_value(x(from)), cuts(parts), ex, nulls)) is Missing ==> m == i0,
         first_of(found_of(e, object_value(x(from)), cuts(parts), ex, nulls)) == written_of(
             e,
             json_leaves(j, Seq::empty())[m].1,
