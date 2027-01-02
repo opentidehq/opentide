@@ -4,9 +4,9 @@
 //! What is proved: where [`covered`] holds, `=` with a regular expression is true
 //! exactly when it is found in the value's text, and `!=` exactly when it is not.
 //!
-//! Verus: pending #5246
-
+//! Verus: proved in #5246
 use opentide_core::ByteSpan;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, taken};
 #[cfg(verus_keep_ghost)]
@@ -413,29 +413,113 @@ pub(super) fn patterns_of(part: &Part) -> Option<Vec<String>> {
     }
 }
 
-/// How many capture groups a RE2 pattern has.
-// unproved(pending #5246): it claims nothing, and counts the groups of a pattern that the
-// evaluator does not read
-#[verus_verify(external_body)]
+verus! {
+
+/// Whether the group that a `(` opens captures, by what follows it from `i`: every one
+/// that no `?` follows, and of those after a `?` the named ones, `(?<` and `(?P<`.
+pub(super) open spec fn captures_at(t: Seq<char>, i: int) -> bool {
+    ||| !(i < t.len() && t[i] == '?')
+    ||| i + 1 < t.len() && t[i + 1] == '<'
+    ||| i + 2 < t.len() && t[i + 1] == 'P' && t[i + 2] == '<'
+}
+
+/// How many groups of a RE2 text capture, from `i` on, `class` where a class is open: a
+/// `\` takes the character after it, `[` opens a class and `]` closes it, and a `(`
+/// outside a class counts where it captures ([`captures_at`]).
+pub(super) open spec fn groups_from(t: Seq<char>, i: int, class: bool) -> nat
+    decreases t.len() + 1 - i,
+{
+    if i < 0 || i >= t.len() {
+        0
+    } else if t[i] == '\\' {
+        groups_from(t, i + 2, class)
+    } else if t[i] == '[' {
+        groups_from(t, i + 1, true)
+    } else if t[i] == ']' {
+        groups_from(t, i + 1, false)
+    } else {
+        (if t[i] == '(' && !class && captures_at(t, i + 1) {
+            1nat
+        } else {
+            0nat
+        }) + groups_from(t, i + 1, class)
+    }
+}
+
+} // verus!
+/// How many capture groups a RE2 pattern has, counted in its text ([`groups_from`]): for
+/// a pattern that the evaluator does not read.
+#[verus_spec(r =>
+    ensures
+        r == groups_from(pattern@, 0, false),
+)]
 pub(super) fn groups(pattern: &str) -> usize {
-    let mut chars = pattern.chars().peekable();
-    let (mut count, mut class) = (0, false);
-    while let Some(c) = chars.next() {
-        match c {
+    let all = characters(pattern);
+    let (mut i, mut count, mut class) = (0, 0, false);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == pattern@,
+            i <= all@.len(),
+            count <= i,
+            count + groups_from(all@, i as int, class) == groups_from(all@, 0, false),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        match all[i] {
             '\\' => {
-                chars.next();
+                proof! {
+                    if i + 1 >= all@.len() {
+                        assert(groups_from(all@, i + 2, class) == 0);
+                    }
+                }
+                if i + 1 < all.len() {
+                    i += 1;
+                }
             }
             '[' => class = true,
             ']' => class = false,
             '(' if !class => {
                 // `(?:`, `(?i)` capture nothing; `(?P<name>` and `(?<name>` do.
-                let rest: String = chars.clone().take(3).collect();
-                if !rest.starts_with('?') || rest == "?P<" || rest.starts_with("?<") {
+                let at = i + 1;
+                let captures = !(at < all.len() && all[at] == '?')
+                    || (at + 1 < all.len() && all[at + 1] == '<')
+                    || (at + 1 < all.len()
+                        && all[at + 1] == 'P'
+                        && at + 2 < all.len()
+                        && all[at + 2] == '<');
+                if captures {
                     count += 1;
                 }
             }
             _ => {}
         }
+        i += 1;
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::captures::groups_in;
+    use super::groups;
+
+    /// The count is the evaluator's where it reads the pattern.
+    #[test]
+    fn the_groups_counted_are_those_the_evaluator_reads() {
+        for pattern in [
+            "a",
+            "(a)",
+            "(a)(b(c))",
+            "(?:a)(b)",
+            "(?i)(a)",
+            "(?P<name>a)",
+            "(?<name>a)",
+            r"\((a)\)",
+            r"a\\(b)",
+            "[(](a)",
+            r"[\]](a)",
+        ] {
+            assert_eq!(Some(groups(pattern)), groups_in(pattern, true), "{pattern}");
+        }
+    }
 }

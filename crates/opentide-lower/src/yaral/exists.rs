@@ -10,7 +10,7 @@
 //! condition which asks for an event holds of no window without events
 //! ([`denies_none`], [`may_hold_of_none`]). Which inputs the condition needs is not.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::{lemma_same_readable, readable, readable_one, simple};
@@ -641,7 +641,7 @@ impl Lowering<'_, '_> {
     /// Whether a side of a comparison is `0`, written so.
     #[verus_spec(r =>
         ensures
-            r == ((side.is matches Kind::Int(n) && n == 0) && old(self.session).written_at(side.at)
+            r == ((side.is matches Kind::Int(n) && n == 0) && self.session.written_at(side.at)
                 == "0"@),
     )]
     fn is_written_zero(&self, side: &Part) -> bool {
@@ -1018,6 +1018,10 @@ impl Lowering<'_, '_> {
                 r,
                 read_term(*self, input as int, "$id"@, ctx),
             ),
+            input < self.inputs@.len() && !has_own(self.inputs@[input as int].source) ==> reads(
+                r,
+                read_term(*self, input as int, ROW@, ctx),
+            ),
     )]
     pub(super) fn there(&self, input: usize, ctx: Ctx) -> Term {
         let own = input < self.inputs.len()
@@ -1138,7 +1142,7 @@ impl Lowering<'_, '_> {
     fn some_there(&mut self, name: &str, at: ByteSpan) -> Predicate {
         let count = self.count_of(name, at, Ctx::Grouped);
         proof_decl! { let ghost told = count; }
-        let r = above_zero(self.session, count, zero(), at);
+        let r = above_zero(&self.session, count, zero(), at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*self, Ctx::Grouped, q, w, s), exists_named(q, name@)]

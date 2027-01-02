@@ -396,7 +396,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost same = again; }
         let count = size(again);
         proof_decl! { let ghost counted = count; }
-        let some = above_zero(self.session, count, zero(), at);
+        let some = above_zero(&self.session, count, zero(), at);
         proof_decl! { let ghost is_some = some; }
         let zero = match zero_term(of, self.profile) {
             Some(zero) => zero,
@@ -434,7 +434,7 @@ impl Lowering<'_, '_> {
             #![trigger at_each(w, body, s, xs, hold), over_all(every, xs, hold)]
             are_items(xs) && worth(w, list, s, listing(xs)) && at_each(w, body, s, xs, hold) ==> true_when(w, r, s, over_all(every, xs, hold)),
 )]
-fn over(list: Term, body: Predicate, every: bool) -> Predicate {
+pub(super) fn over(list: Term, body: Predicate, every: bool) -> Predicate {
     proof_decl! { let ghost (found, test) = (list, body); }
     let r = if every {
         Predicate::every(list, "$m1", body)
@@ -473,7 +473,7 @@ fn over(list: Term, body: Predicate, every: bool) -> Predicate {
 verus! {
 
 /// Whether a test tells of each element of a list, as `$m1`, what `hold` says.
-spec fn at_each(
+pub(super) open spec fn at_each(
     w: World,
     test: Predicate,
     s: Scope,
@@ -505,7 +505,11 @@ pub(super) open spec fn lists_in(steps: Seq<Said>) -> nat
 }
 
 /// Whether all of a list are so, or one is.
-spec fn over_all(every: bool, xs: Seq<Value>, hold: spec_fn(Value) -> bool) -> bool {
+pub(super) open spec fn over_all(
+    every: bool,
+    xs: Seq<Value>,
+    hold: spec_fn(Value) -> bool,
+) -> bool {
     if every {
         forall|i: int| 0 <= i < xs.len() ==> hold(#[trigger] xs[i])
     } else {
@@ -613,7 +617,12 @@ pub(super) proof fn lemma_same_list(
 }
 
 /// Of two predicates, the first is taken where the environment does not take the second.
-proof fn lemma_first_tells(w: World, open: means::Open<means::Predicate>, at: Scope, one: bool)
+pub(super) proof fn lemma_first_tells(
+    w: World,
+    open: means::Open<means::Predicate>,
+    at: Scope,
+    one: bool,
+)
     requires
         open.candidates matches Some(of) && of.len() == 2 && tells(w, of[0], at, one),
         !second(w.env, open.id),
@@ -626,7 +635,7 @@ proof fn lemma_first_tells(w: World, open: means::Open<means::Predicate>, at: Sc
 }
 
 /// What a comparison says of each value that its `any` or `all` takes.
-spec fn at_one(q: Asked, part: Part, depth: nat) -> spec_fn(Value) -> bool {
+pub(super) open spec fn at_one(q: Asked, part: Part, depth: nat) -> spec_fn(Value) -> bool {
     |v: Value| atom(q, part, depth, Some(v))
 }
 
@@ -671,7 +680,7 @@ proof fn lemma_one_element(
 
 /// The test that is made with an element says at each element what the meaning does.
 #[verifier::spinoff_prover]
-proof fn lemma_each_element(
+pub(super) proof fn lemma_each_element(
     was: Lowering,
     under: Lowering,
     tested: Lowering,
@@ -725,7 +734,7 @@ proof fn lemma_each_element(
 }
 
 /// The meaning of `any` or `all` of a field in a comparison: that of each element.
-proof fn lemma_each_holds(q: Asked, part: Part, depth: nat)
+pub(super) proof fn lemma_each_holds(q: Asked, part: Part, depth: nat)
     requires
         of_each(part),
         depth < depth_limit(),
