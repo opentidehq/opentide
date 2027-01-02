@@ -941,10 +941,12 @@ impl Lowering<'_, '_> {
 )]
 fn in_order(was: &Input, all: &[&Part]) -> Vec<usize> {
     let mut order: Vec<usize> = Vec::new();
+    let names = names_of(was.var.as_str(), all);
     let mut d = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             d <= was.depths@.len(),
+            names@.len() == all@.len(),
             forall|n: int| 0 <= n < order@.len() ==> #[trigger] order@[n] < all@.len(),
         decreases was.depths@.len() - d,
     ))]
@@ -954,11 +956,12 @@ fn in_order(was: &Input, all: &[&Part]) -> Vec<usize> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 j <= columns@.len(),
+                names@.len() == all@.len(),
                 forall|n: int| 0 <= n < order@.len() ==> #[trigger] order@[n] < all@.len(),
             decreases columns@.len() - j,
         ))]
         while j < columns.len() {
-            if let Some(k) = part_of(was.var.as_str(), columns[j].0.as_str(), all) {
+            if let Some(k) = part_of(columns[j].0.as_str(), names.as_slice()) {
                 order.push(k);
             }
             j += 1;
@@ -987,32 +990,54 @@ fn in_order(was: &Input, all: &[&Part]) -> Vec<usize> {
     order
 }
 
-/// The place of the first of some parts that is a field of a variable with a column of this name: its
-/// own, or that of an element of it.
+/// The columns that each of some parts may have, where it is a field of a variable: its own, and that
+/// of an element of it.
 #[verus_spec(r =>
     ensures
-        r matches Some(k) ==> k < all@.len(),
+        r@.len() == all@.len(),
 )]
-fn part_of(var: &str, column: &str, all: &[&Part]) -> Option<usize> {
+fn names_of(var: &str, all: &[&Part]) -> Vec<Option<(String, String)>> {
+    let mut names = Vec::new();
     let mut k = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= all@.len(),
+            names@.len() == k,
         decreases all@.len() - k,
     ))]
     while k < all.len() {
-        match &all[k].is {
+        names.push(match &all[k].is {
             Kind::Field(path) if path.of.as_str() == var => {
                 let (root, raw) = fields::root_in(&Source::Events, path.steps.as_slice());
                 let typed = fields::walk(root, raw);
                 let name = fields::written(typed.steps.as_slice());
-                if name.as_str() == column
-                    || fields::glued("$element.", name.as_str(), "").as_str() == column
-                {
-                    return Some(k);
-                }
+                let element = fields::glued("$element.", name.as_str(), "");
+                Some((name, element))
             }
-            _ => {}
+            _ => None,
+        });
+        k += 1;
+    }
+    names
+}
+
+/// The place of the first of some parts that may have a column of this name ([`names_of`]).
+#[verus_spec(r =>
+    ensures
+        r matches Some(k) ==> k < names@.len(),
+)]
+fn part_of(column: &str, names: &[Option<(String, String)>]) -> Option<usize> {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= names@.len(),
+        decreases names@.len() - k,
+    ))]
+    while k < names.len() {
+        if let Some((name, element)) = &names[k] {
+            if name.as_str() == column || element.as_str() == column {
+                return Some(k);
+            }
         }
         k += 1;
     }

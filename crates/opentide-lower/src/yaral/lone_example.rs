@@ -2,7 +2,8 @@
 //!
 //! `lone_answers::lemma_lone_answers` holds of a text that is read as the rule of
 //! `yaral::lone_rule`, for each run that gives it what it asks. A theorem that asks what nothing
-//! meets says nothing, so here is such a query ([`lone`]), as the reader makes one, and such a run
+//! meets says nothing, so here is such a query ([`lone`]), as the reader makes one but that
+//! several parts are at one place, and such a run
 //! ([`lemma_some_run`]). The run has one row with the three fields, stored four times, and its
 //! environment answers each open value and each box. The pages give a detection for it
 //! ([`gives_some`]): the four rows are one group, of which `$n` is 4.
@@ -35,7 +36,8 @@ use super::meaning::stages::groups::{
     match_value, match_values, meets, passes_zero,
 };
 use super::meaning::stages::outcomes::{
-    argument, assign_all, assignment, calls_of, column as agg_column, counted, is_total, totals_fit,
+    argument, assign_all, assignment, calls_of, column as agg_column, counted, is_called_at,
+    is_total, totals_fit,
 };
 use super::meaning::stages::reads::{
     Use, all_uses, crossed, parts_of, reached_by, reading_parts, table_var,
@@ -1662,30 +1664,13 @@ proof fn lemma_gives(
 }
 
 // ---- The detection
-/// Whether no value of `totals` stands at a place where `outcome` has no aggregate.
-pub(super) open spec fn at_aggregates(query: Query, totals: Seq<Map<ByteSpan, Value>>) -> bool {
-    forall|n: int, at: ByteSpan|
-        0 <= n < totals.len() && #[trigger] totals[n].contains_key(at) ==> exists|i: int|
-            0 <= i < calls_of(query).len() && (#[trigger] calls_of(query)[i]).0 == at
-}
-
-/// Whether the pages give a detection. There are groups of the query, with a value for each
-/// aggregate, of which one meets the condition, and it is so of all such groups and values whose
-/// values stand at aggregates alone. [`are_met`] lets a value stand at any other place too, where
-/// it would be read instead of the part of the query that is written there.
+/// Whether the pages give a detection: there are groups of the query, with a value that the pages
+/// allow for each aggregate, and whichever these are, one of the groups meets the condition.
 pub(super) open spec fn gives_some(ctx: Pages) -> bool {
     &&& exists|groups: Seq<Group>, totals: Seq<Map<ByteSpan, Value>>| #[trigger]
-        are_met(ctx, groups, totals) && at_aggregates(ctx.query, totals) && met_by(
-            ctx,
-            groups,
-            totals,
-        ).len() > 0
+        are_met(ctx, groups, totals)
     &&& forall|groups: Seq<Group>, totals: Seq<Map<ByteSpan, Value>>| #[trigger]
-        are_met(ctx, groups, totals) && at_aggregates(ctx.query, totals) ==> met_by(
-            ctx,
-            groups,
-            totals,
-        ).len() > 0
+        are_met(ctx, groups, totals) ==> met_by(ctx, groups, totals).len() > 0
 }
 
 /// What the pages are besides their events: a rule's, with no stage, by an environment that takes
@@ -2531,7 +2516,6 @@ proof fn lemma_each_gives(
         asked.seconds == Some(300i64),
         ctx.base.env == the_env(m),
         are_met(ctx, groups, totals),
-        at_aggregates(ctx.query, totals),
     ensures
         met_by(ctx, groups, totals).len() > 0,
 {
@@ -2585,6 +2569,9 @@ proof fn lemma_each_gives(
     assert(totals_fit(ctx, groups[n].members, totals[n]));
     let count = part_in(query.outcome@[0]);
     assert forall|at: ByteSpan| #[trigger] totals[n].contains_key(at) implies at == count.at by {
+        assert(is_called_at(query, at)) by {
+            reveal(totals_fit);
+        }
         let i = choose|i: int|
             0 <= i < calls_of(query).len() && (#[trigger] calls_of(query)[i]).0 == at;
         assert(i == 0);
@@ -2695,6 +2682,12 @@ proof fn lemma_gives_some(
         ) && is_total(ctx, members, calls_of(query)[i].1, one_total[calls_of(query)[i].0]) by {
             assert(i == 0);
         }
+        assert forall|at: ByteSpan| #[trigger] one_total.contains_key(at) implies is_called_at(
+            query,
+            at,
+        ) by {
+            assert(calls_of(query)[0].0 == at);
+        }
     }
     assert(are_met(ctx, groups, totals)) by {
         assert forall|n: int| 0 <= n < groups.len() implies totals_fit(
@@ -2705,30 +2698,8 @@ proof fn lemma_gives_some(
             assert(n == 0);
         }
     }
-    assert(is_lone_rule(query, host, kind, id)) by {
-        reveal(is_example);
-    }
-    lemma_group_met(ctx, g, one_total, host, kind, id);
-    assert(at_aggregates(query, totals)) by {
-        assert forall|n: int, at: ByteSpan|
-            0 <= n < totals.len() && #[trigger] totals[n].contains_key(at) implies exists|i: int|
-            0 <= i < calls_of(query).len() && (#[trigger] calls_of(query)[i]).0 == at by {
-            assert(calls_of(query)[0].0 == at);
-        }
-    }
-    let found = found_by(ctx, groups, totals);
-    let met = |f: Found| condition_met(f.asked, query.condition@);
-    assert(found[0] == found_of(ctx, g, one_total));
-    assert(found.contains(found[0]));
-    found.lemma_filter_contains(met, 0);
-    assert(met_by(ctx, groups, totals) == found.filter(met));
-    assert(met_by(ctx, groups, totals).len() > 0);
     assert forall|some: Seq<Group>, values: Seq<Map<ByteSpan, Value>>| #[trigger]
-        are_met(ctx, some, values) && at_aggregates(query, values) implies met_by(
-        ctx,
-        some,
-        values,
-    ).len() > 0 by {
+        are_met(ctx, some, values) implies met_by(ctx, some, values).len() > 0 by {
         lemma_each_gives(ctx, m, asked, host, kind, id, some, values);
     }
 }
