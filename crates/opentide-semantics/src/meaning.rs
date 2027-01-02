@@ -58,6 +58,11 @@ pub open spec fn visible(row: Record) -> Record {
     row.filter(|c: (Text, Value)| !own(c.0) && !(c.1 is Missing))
 }
 
+/// The values of some columns, each as it is.
+pub open spec fn each_value(of: Record) -> Seq<Value> {
+    Seq::new(of.len(), |i: int| of[i].1)
+}
+
 /// What a box answers, failing only as its signature says.
 #[verifier::opaque_outside_module]
 pub open spec fn reply(e: Env, ask: Ask) -> Reply {
@@ -84,6 +89,18 @@ pub open spec fn term(w: World, x: Term, at: Scope) -> Fate<Value>
                 },
             };
             Ok(one(column(Value::Map(row), name)))
+        },
+        // "The value of the same column as the row has it."
+        Term::Held(name, of) => {
+            let row = match of {
+                None => at.row,
+                Some(side) => if at.of.contains_key(side) {
+                    at.of[side]
+                } else {
+                    Seq::empty()
+                },
+            };
+            Ok(column(Value::Map(row), name))
         },
         Term::Const(v) => Ok(v),
         Term::Call(f, args, each_element) => {
@@ -192,6 +209,9 @@ pub open spec fn term(w: World, x: Term, at: Scope) -> Fate<Value>
         Term::Row => Ok(
             Value::List(leaves(Value::Map(at.row.filter(|c: (Text, Value)| !own(c.0))))),
         ),
+        // "A list with the value of each of the row's columns as the row has
+        // it. A column that is `missing` has no element, nor has one of `$`."
+        Term::Columns => Ok(Value::List(each_value(visible(at.row)))),
         Term::Opaque(ask) => match arguments(w, ask.args, at) {
             Err(stop) => Err(stop),
             Ok(args) => match reply(

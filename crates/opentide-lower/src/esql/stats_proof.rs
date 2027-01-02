@@ -49,7 +49,7 @@ use super::stats_values::{
     lemma_values_arranged,
 };
 use super::value::{Ty, doubled};
-use crate::told::applied::{lemma_keys, lemma_with_in_order, lemma_with_map};
+use crate::told::applied::{lemma_keys, lemma_over_in_order, lemma_with_in_order, lemma_with_map};
 use crate::told::gives as term_gives;
 use crate::told::groups::each::{
     are_groups, is_exactly, is_ranked, is_row_each, is_told, lemma_group_each, lemma_key_parts,
@@ -495,7 +495,12 @@ pub(super) open spec fn stats_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) ->
                 after.rows,
                 bare.rows,
                 titles(t, of.by@),
-            ) && tidy_flow(after)
+            ) && tidy_flow(after) && named_in_order(after.rows)
+}
+
+/// Whether the names of each row stand in order, each once.
+pub(super) open spec fn named_in_order(rows: Table) -> bool {
+    forall|i: int| 0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)
 }
 
 /// A record without a name.
@@ -2440,6 +2445,7 @@ pub(super) proof fn lemma_table_said(
                     gives_of[g],
                 )
                 &&& tidy_row(stats_cols(t, cols, of), out[g].row)
+                &&& in_order(out[g].row)
             },
     ensures
         stats_step(t, of)(
@@ -2451,6 +2457,7 @@ pub(super) proof fn lemma_table_said(
     hide(rendered);
     hide(bared);
     hide(tidy_row);
+    hide(in_order);
     let bare = Seq::new(
         groups.len(),
         |g: int| Tuple { row: row_said(t, of, groups[g].values, gives_of[g]), ..out[g] },
@@ -2486,6 +2493,11 @@ pub(super) proof fn lemma_table_said(
             after.cols,
             (#[trigger] out[g]).row,
         ) by {
+            assert(out[g].behind == behind(those(rows, groups[g].rows)));
+        }
+    }
+    assert(named_in_order(out)) by {
+        assert forall|g: int| 0 <= g < out.len() implies in_order((#[trigger] out[g]).row) by {
             assert(out[g].behind == behind(those(rows, groups[g].rows)));
         }
     }
@@ -2577,6 +2589,7 @@ proof fn lemma_group_is(
         bared(row.row) == row_said(t, of, keys_written(g.values), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
         tidy_row(stats_cols(t, cols, of), row.row),
+        in_order(row.row),
 {
     hide(stats_ready);
     hide(estimates_ok);
@@ -2679,6 +2692,7 @@ pub(super) proof fn lemma_group_row(
         bared(row.row) == row_said(t, of, keys_written(g.values), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
         tidy_row(stats_cols(t, cols, of), row.row),
+        in_order(row.row),
 {
     hide(stats_ready);
     hide(field_is);
@@ -2736,6 +2750,8 @@ pub(super) proof fn lemma_group_row(
             assert(is_plain(g.values[i]));
         }
     }
+    lemma_over_in_order(Seq::empty(), keys);
+    lemma_over_in_order(over(Seq::empty(), keys), more);
     lemma_tidy_group(t, cols, of, keys, more);
     values
 }
@@ -2937,6 +2953,7 @@ pub(super) proof fn lemma_stats_table(
         &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), gives_of[g])
         &&& singles_hold(asked(t, stats_cols(t, cols, of), out[g].row))
         &&& tidy_row(stats_cols(t, cols, of), out[g].row)
+        &&& in_order(out[g].row)
     } by {
         let group = groups[g];
         assert(is_row_each(w.env, rows, names, aggs, reads, onlys, group, out[g]));

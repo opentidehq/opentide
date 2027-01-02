@@ -56,8 +56,8 @@ impl Lowerer<'_> {
         } else if name == "parseJson" {
             self.json_entry(call, flow, at);
             proof! {
-                let s = choose|s: Stage| (json_means(*call, s) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
-                if json_means(*call, s) {
+                let s = choose|s: Stage| (json_means(query, *call, s) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
+                if json_means(query, *call, s) {
                     assert(parse_means(query, before, *call, depth, s, flow.cols.layout()));
                 }
             }
@@ -87,7 +87,29 @@ impl Lowerer<'_> {
         self.parse_csv(call, flow, at)
     }
 
-    /// Stated and not proved yet: `kvParse()`. Whether it is lowered; if not, the flow is as it was.
+    /// `kvParse()`: whether it is lowered; if not, the flow is as it was. With the
+    /// defaults, `as=` or `prefix=`, `field=` and `override=` it is proved
+    /// ([`Lowerer::kv_step`]).
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow))
+                && exists|s: Stage|
+                    #[trigger] kv_means(old(self).query@, *call, s) && final(flow).may() == behind(old(flow).may(), s),
+    )]
+    fn kv_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        self.kv_step(call, flow, at) || self.kv_other(call, flow, at)
+    }
+
+    /// Stated and not proved yet: `kvParse()` without its defaults, or where the proved
+    /// way does not take it.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
@@ -104,11 +126,33 @@ impl Lowerer<'_> {
                 && exists|s: Stage|
                     #[trigger] kv_means(old(self).query@, *call, s) && final(flow).may() == behind(old(flow).may(), s),
     )]
-    fn kv_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+    fn kv_other(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         self.kv_parse(call, flow, at)
     }
 
-    /// Stated and not proved yet: `parseJson()`, which is its box where it is not lowered.
+    /// `parseJson()`: it is lowered, or is its box. Where no later stage reads a column under
+    /// the prefix it is proved ([`Lowerer::json_step`]).
+    #[verus_spec(
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage|
+                (json_means(old(self).query@, *call, s) || is_box(s)) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    fn json_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if !self.json_step(call, flow, at) {
+            self.json_other(call, flow, at);
+        }
+    }
+
+    /// Stated and not proved yet: `parseJson()` where [`Lowerer::json_step`] does not take it.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -123,9 +167,9 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|s: Stage|
-                (json_means(*call, s) || is_box(s)) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                (json_means(old(self).query@, *call, s) || is_box(s)) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    fn json_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    fn json_other(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         self.parse_json(call, flow, at);
     }
 }

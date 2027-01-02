@@ -29,9 +29,9 @@ use super::flows::{
     mapped_by, neat, neat_key, nth_name, put_in_order, puts_beside, rank_of, starts, ways_of,
 };
 use super::flows::{after_knows, does_so, lemma_then, made_at, orders};
-use super::meaning::rows::rank_value;
+use super::meaning::rows::{null_place, rank_value};
 use super::meaning::{
-    Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, second, seen,
+    Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, seen,
 };
 use crate::called::{
     lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
@@ -461,11 +461,6 @@ pub proof fn lemma_map_beside(
 }
 
 // ---- What a key of an order is
-/// The words by which a `lower` is read, and what a text is called.
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The lowering of letters that an environment takes (`case-mapping`).
 pub open spec fn lowering(w: World) -> means::Function {
     means::Function::Lower {
@@ -487,7 +482,7 @@ pub proof fn lemma_ranked(s: Hunted, w: World, kind: Option<Kind>, v: Value)
     ensures
         rank_value(s, kind, v) == core(w.env, lowering(w), seq![v]),
 {
-    spelled!("powerquery" ":" "case-mapping" "powerquery:case-mapping");
+    letters!("powerquery" ":" "case-mapping" "powerquery:case-mapping");
     assert("powerquery"@ + ":"@ + "case-mapping"@ =~= "powerquery:case-mapping"@);
 }
 
@@ -523,7 +518,7 @@ pub proof fn lemma_lowered(
         at,
         core(w.env, lowering(w), seq![v]),
     ) by {
-        spelled!("lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const");
+        letters!("lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const");
         lemma_dressed_term(r.formal(), bare, x);
         let args = each(seq![of]);
         let option = open_json(
@@ -611,7 +606,7 @@ pub proof fn lemma_is_text(
     ensures
         true_when(w, text, at, v is Str),
 {
-    spelled!("missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map" "type_of");
+    letters!("missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map" "type_of");
     assert forall|p: means::Predicate| #[trigger] says(text.formal(), p) implies tells(
         w,
         p,
@@ -739,26 +734,16 @@ pub proof fn lemma_either(
 }
 
 // ---- An order over keys
-/// How keys are ordered where where a null stands is open (`null-order`: first, else last).
+/// How keys are ordered where where a null stands is open (`null_place`).
 pub open spec fn asked_ways(s: Hunted, keys: Seq<(Term, Dir)>) -> Seq<(Dir, Place)> {
-    Seq::new(
-        keys.len(),
-        |k: int|
-            (
-                keys[k].1,
-                if second(s, "null-order"@) {
-                    Place::Last
-                } else {
-                    Place::First
-                },
-            ),
-    )
+    Seq::new(keys.len(), |k: int| (keys[k].1, null_place(s, keys[k].1)))
 }
 
 /// An order whose null has one of two places is read as an environment takes it.
 pub proof fn lemma_open_order(
     order: Order,
-    why: Unknown,
+    up: Unknown,
+    down: Unknown,
     keys: Seq<(Term, Dir)>,
     s: Hunted,
     e: Env,
@@ -769,17 +754,24 @@ pub proof fn lemma_open_order(
         forall|k: int|
             0 <= k < keys.len() ==> (#[trigger] order.0@[k]).1.formal() == keys[k].1.formal()
                 && order.0@[k].2.formal() == open_json(
-                why,
+                if keys[k].1 is Desc {
+                    down
+                } else {
+                    up
+                },
                 formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
             ),
-        why.name() == "powerquery:null-order"@,
+        up.name() == "powerquery:null-order"@,
+        down.name() == "powerquery:null-order-descending"@,
         s.env == e,
         says_order(order.formal(), o),
     ensures
         o matches means::Choice::Set(ks) && directions(e, ks) == asked_ways(s, keys),
 {
-    spelled!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
-    assert("powerquery:"@ + "null-order"@ =~= why.name());
+    letters!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
+    letters!("null-order-descending" "powerquery:null-order-descending");
+    assert("powerquery:"@ + "null-order"@ =~= up.name());
+    assert("powerquery:"@ + "null-order-descending"@ =~= down.name());
     lemma_order(order, o);
     let ks = o->Set_0;
     assert forall|k: int| 0 <= k < ks.len() implies #[trigger] directions(e, ks)[k] == asked_ways(
@@ -787,6 +779,11 @@ pub proof fn lemma_open_order(
         keys,
     )[k] by {
         let one = order.0@[k];
+        let why = if keys[k].1 is Desc {
+            down
+        } else {
+            up
+        };
         lemma_order_key(one, ks[k]);
         keys[k].1.lemma_reads();
         Place::First.lemma_reads();
@@ -1308,6 +1305,75 @@ pub open spec fn firsts(of: Hunting, known: Knows, n: nat) -> spec_fn(
         )
 }
 
+/// Whether an order of the rows of a table goes by what they stand by.
+pub open spec fn turned_so(s: Hunted, k: Knows, rows: Tuples, turn: Seq<int>) -> bool {
+    &&& is_order(turn, rows.len())
+    &&& is_sorted(rows, turn, ways_of(s, k), |row: Record| rank_of(s, k, row))
+}
+
+/// Whether `out` is the first `n` rows of a table in such an order, as they are.
+pub open spec fn takes_first(s: Hunted, k: Knows, rows: Tuples, n: nat, out: Tuples) -> bool {
+    exists|turn: Seq<int>| #[trigger] turned_so(s, k, rows, turn) && out == first_in(rows, turn, n)
+}
+
+/// The same of what a plan gives.
+pub open spec fn firsts_as_they_are(of: Hunting, k: Knows, n: nat) -> spec_fn(
+    World,
+    Seq<Value>,
+    Tuples,
+    Tuples,
+) -> bool {
+    |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+        takes_first(hunted(ground(w), of), k, rows, n, out)
+}
+
+/// A `keep` with no keys keeps those rows as they are.
+#[verifier::spinoff_prover]
+pub proof fn lemma_keep_as_they_are(
+    j: formal::Json,
+    from: formal::Json,
+    names: Names,
+    terms: Seq<Term>,
+    of: Hunting,
+    k: Knows,
+    count: formal::Json,
+    n: nat,
+    order: Order,
+)
+    requires
+        is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, from),
+                ("n"@, count),
+                ("per"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+        forall|c: means::Choice<nat>| #[trigger]
+            form::count(count) == Some(c) ==> c == means::Choice::Set(n),
+        orders(order, names, of, k),
+    ensures
+        makes(j, from, names, terms, firsts_as_they_are(of, k, n)),
+{
+    reveal(makes);
+    assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
+        carries(w, names) && super::flows::plain(at) && says_plan(j, p) && super::flows::found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, firsts_as_they_are(of, k, n)) by {
+        lemma_keeps_first(j, from, names, of, k, count, n, order, w, p, at);
+        let input = *p->Keep_input;
+        assert(says_plan(from, input) && super::flows::plain(at.part(0)) && gives_table(
+            w,
+            input,
+            at.part(0),
+        ) == gives_table(w, input, at.part(0)));
+    }
+}
+
 /// A `keep` with no keys, in the order of a table, keeps its first rows.
 #[verifier::spinoff_prover]
 pub proof fn lemma_keep_first(
@@ -1400,9 +1466,9 @@ proof fn lemma_keeps_first(
             flow_of(hunted(ground(w), of), k, rows),
             n,
             flow_of(hunted(ground(w), of), k, out),
-        ))),
+        ) && takes_first(hunted(ground(w), of), k, rows, n, out))),
 {
-    spelled!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
+    letters!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
     let members = seq![
         ("input"@, from),
         ("n"@, count),
@@ -1467,6 +1533,7 @@ proof fn lemma_keeps_first(
                 }
             }
             assert(same_rows(g.rows, super::meaning::taken(f.rows, turn, n)));
+            assert(turned_so(s, k, rows, turn));
         }
     }
 }
@@ -1868,7 +1935,7 @@ pub proof fn lemma_union(after: Seq<String>, first: Seq<String>, given: Seq<Stri
         first.map_values(|n: String| n@).to_set(),
     );
     let c = given.map_values(|n: String| n@).to_set();
-    assert forall|t: Text| a.contains(t) <==> b.union(c).contains(t) by {
+    assert forall|t: Text| #[trigger] a.contains(t) <==> b.union(c).contains(t) by {
         lemma_named(after, t);
         lemma_named(first, t);
         lemma_named(given, t);

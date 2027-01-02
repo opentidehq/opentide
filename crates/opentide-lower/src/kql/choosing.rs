@@ -664,7 +664,7 @@ impl Kql<'_> {
             };
             proof_decl! { let ghost (k2, row2) = (*self, *row); }
             let (then, ty) = match &args[i + 1] {
-                Argument::Of(of) => self.term(of, row),
+                Argument::Of(of) => self.stored(of, row, true),
                 _ => return (Term::constant(Constant::Missing), Type::Unknown),
             };
             cases.push((when, then));
@@ -677,7 +677,7 @@ impl Kql<'_> {
         proof_decl! { let ghost (k1, row1, made, kinds) = (*self, *row, cases@, types@); }
         proof! { assert(args@[i as int] is Of); }
         let (last, ty) = match &args[i] {
-            Argument::Of(of) => self.term(of, row),
+            Argument::Of(of) => self.stored(of, row, true),
             _ => return (Term::constant(Constant::Missing), Type::Unknown),
         };
         types.push(ty);
@@ -701,7 +701,7 @@ impl Kql<'_> {
     )]
     fn first_present(&mut self, args: &[Argument], row: &mut Row<'_>) -> (Term, Type) {
         proof_decl! { let ghost (k, row0) = (*self, *row); }
-        let all = self.arguments(args, row);
+        let all = self.arguments("coalesce", args, row);
         proof_decl! { let ghost made = all@; }
         let (terms, types) = parted(all);
         proof_decl! { let ghost was = terms@; }
@@ -726,10 +726,15 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             choice is Empty || choice is Null ==> walks_choice(*old(self), *old(row), *final(self), *final(row), choice, seq![*of], Expressed::Test(r)),
-        decreases *of, 4nat,
+        decreases *of, 5nat,
     )]
     fn asked_of(&mut self, choice: Choice, of: &Expr, row: &mut Row<'_>) -> Predicate {
-        let (term, ty) = self.term(of, row);
+        // A `dynamic` list of one empty text is no empty text, and so is a list of a null.
+        let (term, ty) = if matches!(choice, Choice::Null(_)) || row.find_dyn(of) {
+            self.stored(of, row, false)
+        } else {
+            self.term(of, row)
+        };
         let profile = self.s.followed();
         match choice {
             Choice::Empty(negated) => calls::is_empty(profile, term, ty, negated),

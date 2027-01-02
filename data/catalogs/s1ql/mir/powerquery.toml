@@ -36,7 +36,31 @@ source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5d
 
 [[open]]
 name = "null-order"
-reason = "No page says whether a null stands before or after the values of a sort."
+reason = "No page says whether a null stands before or after the values of an ascending sort."
+
+[[open]]
+name = "null-order-descending"
+reason = "No page says whether a null stands before or after the values of a descending sort."
+
+[[open]]
+name = "order-of-texts"
+reason = "No page says whether numbers or texts come first where a sort reads both."
+
+[[open]]
+name = "order-of-nan"
+reason = "No page says whether the NaN and the Infinity of a calculation come after or before the numbers of a sort."
+
+[[open]]
+name = "window-of-text"
+reason = "No page says what an overall_ or running_ function gives where one of its values is a text or NaN: NaN, or what it gives of the rest (overall_min and overall_max compare the text with them)."
+
+[[open]]
+name = "window-of-nothing"
+reason = "No page says whether overall_avg, overall_min and overall_max of no value are null or NaN."
+
+[[open]]
+name = "percent-of-zero"
+reason = "No page says whether percent_of_total and running_percent of a total of 0 are null, or Infinity as what / gives of a 0."
 
 [[open]]
 name = "same-command-name"
@@ -68,7 +92,7 @@ reason = "The page says extract_matches gives null where nothing matches, and it
 
 [[open]]
 name = "lookup-key-type"
-reason = "A table of a CSV file holds texts, and no page says whether a number of an event matches the text of its digits."
+reason = "No page says whether a number matches the text of its digits, as where a table of a CSV file holds texts."
 
 [[open]]
 name = "wildcard-key-case"
@@ -102,7 +126,7 @@ source = "https://app.scalyr.com/help/power-queries#columns"
 [[row]]
 of = "command"
 names = ["let"]
-code = "a map that adds its columns; an expand() at the top of one gives a row for each element"
+code = "a map that adds its columns; an expand() at the top of one gives a row for each element; two of them are a box, as no page says how their elements are paired"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#let"
 
@@ -116,7 +140,7 @@ source = "https://app.scalyr.com/help/power-queries#group"
 [[row]]
 of = "command"
 names = ["sort"]
-code = "the order of the table, which limit and top read; texts in lower case; a direction after a key, which SentinelOne refuses, is a box"
+code = "the order of the table, which limit and top read; texts in lower case, and before or after the numbers, which is open; a direction after a key, which SentinelOne refuses, is a box"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#sort"
 
@@ -319,14 +343,14 @@ source = "https://app.scalyr.com/help/power-queries#timestampfx"
 [[row]]
 of = "window"
 names = ["running_sum", "running_count", "running_percent"]
-code = "a window from the first row to each, in the order of the table"
+code = "a window from the first row to each, in the order of the table; of a text, and of a total of 0, what it gives is open"
 status = "documented"
 source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
 
 [[row]]
 of = "window"
 names = ["overall_sum", "overall_count", "overall_min", "overall_max", "overall_avg", "overall_mean", "overall_average", "percent_of_total"]
-code = "a window over the whole table"
+code = "a window over the whole table; of a text, of no value, and of a total of 0, what it gives is open"
 status = "documented"
 source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
 

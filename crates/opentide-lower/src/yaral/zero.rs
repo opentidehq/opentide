@@ -7,11 +7,17 @@
 //! value is its first one where that says that it is unspecified; the list of an entity's type
 //! starts with `ASSET`, which is no zero value, and there the filter leaves out a missing one alone.
 //!
-//! What is not proved: that the placeholder's zero value is the one of the type that the meaning
-//! gives it, which `zero_is` asks for. `variables::zeros_from` says that `kinds_of` takes it from
-//! a field assigned to the placeholder; the meaning takes the type of one line. Nor is it said of a
-//! whole message, for which the lowering writes no filter, and of a field that the catalogue has no
-//! type of.
+//! Also the steps to it from what `zero_filters` put on the inputs (`plans::zeros_put`): each
+//! filter behind those that an input had is a placeholder's ([`lemma_filter_is_zeros`]), a
+//! placeholder with a zero value to compare with has one ([`lemma_zeros_filtered`]), and it is true
+//! just where the row's value is no zero value ([`lemma_put_zero_true`]). It reads the column of
+//! that placeholder and of no other ([`zero_name`]), so each names its own
+//! ([`lemma_filter_names`]) and each such placeholder is named ([`lemma_zero_is_named`]).
+//!
+//! That the placeholder's zero value is the one of the type that the meaning gives it, which
+//! `zero_is` asks for, is proved in `yaral::zeroed`, where the query and its events are as
+//! `zeroed::zeros_plain` and `zeroed::zeros_typed` say. It is not said of a whole message, for
+//! which the lowering writes no filter, nor of a field that the catalogue has no type of.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::get;
@@ -23,18 +29,26 @@ use opentide_semantics::spelled::{lemma_pred, nth_term};
 use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 use opentide_semantics::text::fold;
 use opentide_semantics::truth::any;
-use opentide_semantics::value::{Text, Value, lemma_one_is_settled, one, scaled, two_to};
-use opentide_yaral::reading::Sign;
+use opentide_semantics::value::{
+    Text, Value, column, key, lemma_one_is_settled, one, scaled, two_to,
+};
+use opentide_yaral::reading::{Query, Sign};
 use vstd::prelude::*;
 
 use super::Lowering;
+use super::carried::lemma_field_gives;
 use super::compare::{lemma_one_compared, single};
 use super::fields::Zero;
+use super::linked::agree;
 use super::meaning::asked::Typing;
 use super::meaning::equal;
 use super::meaning::stages::data::is_zero;
 use super::own::{zero_is, zero_value};
-use super::plans::{is_by_engine, is_filter_of, is_other_than};
+use super::plans::{
+    has_zero_filter, is_by_engine, is_filter_of, is_other_than, is_zero_filter, put_on, zeros_kept,
+    zeros_put,
+};
+use super::query::Events;
 use crate::form::{Chosen as _, Value as _};
 use crate::form::{Op, Predicate, Term};
 
@@ -126,6 +140,30 @@ proof fn lemma_zero_key(w: World, v: Value, zero: Zero, of: Typing)
             assert(0int * unit == 0) by (nonlinear_arith);
         },
         _ => {},
+    }
+}
+
+/// Two values of one type that are one key are the same, unless the type is a double: 0.0 and
+/// -0.0 are one key. Of no type does a value hold others.
+pub(super) proof fn lemma_agree_same(a: Value, b: Value, of: Typing)
+    requires
+        agree(a, b),
+        is_typed(a, of),
+        is_typed(b, of),
+        !(of is Real),
+        !(a is Missing),
+        !(b is Missing),
+    ensures
+        a == b,
+{
+    lemma_two_to(1074);
+    let unit = two_to(1074) as int;
+    if a is Int && b is Int {
+        let (m, n) = (a->Int_0 as int, b->Int_0 as int);
+        assert(m * unit == n * unit ==> m == n) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
     }
 }
 
@@ -350,6 +388,335 @@ pub(super) proof fn lemma_zero_filter(
             }
         }
     }
+}
+
+/// Each filter that `zero_filters` put on an input, behind those that the input had, is that of a
+/// placeholder of `match`, and it stands on that input.
+pub(super) proof fn lemma_filter_is_zeros(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    k: int,
+    g: int,
+)
+    requires
+        zeros_put(l, query, was, is),
+        0 <= k < was.filters@.len() <= usize::MAX,
+        was.filters@[k]@.len() <= g < is.filters@[k]@.len(),
+    ensures
+        exists|name: Text, filter: (Vec<usize>, Predicate)|
+            #![trigger is_zero_filter(l, name, filter)]
+            l.keys.has(name) && is_zero_filter(l, name, filter) && filter.0@.contains(k as usize)
+                && is.filters@[k]@[g].formal() == filter.1.formal(),
+{
+    let (keys, by, tests) = choose|
+        keys: Seq<String>,
+        by: Seq<int>,
+        tests: Seq<(Vec<usize>, Predicate)>,
+    | #[trigger]
+        super::plans::zero_filters_of(l, query, keys, by, tests) && put_on(
+            was,
+            is,
+            tests,
+            tests.len() as int,
+        );
+    let said = is.filters@[k]@[g];
+    assert(super::plans::is_put(tests, tests.len() as int, k, said));
+    let j = choose|j: int|
+        0 <= j < tests.len() && (#[trigger] tests[j]).0@.contains(k as usize) && said.formal()
+            == tests[j].1.formal();
+    assert(0 <= by[j] < keys.len());
+    let name = keys[by[j]]@;
+    assert(l.keys.has(name));
+    assert(is_zero_filter(l, name, tests[j]));
+}
+
+/// A placeholder of `match` that has a zero value to compare with has its filter on one of the
+/// inputs that give it, where zero values are left out.
+pub(super) proof fn lemma_zeros_filtered(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    name: Text,
+)
+    requires
+        zeros_put(l, query, was, is),
+        query.matched@.len() > 0,
+        !l.search,
+        !zeros_kept(query),
+        l.keys.has(name),
+        has_zero_filter(l, name),
+        l.placeholders.at(name)->Some_0.inputs@.len() > 0,
+        forall|k: usize| #[trigger]
+            l.placeholders.at(name)->Some_0.inputs@.contains(k) ==> k < was.filters@.len(),
+    ensures
+        exists|k: usize, g: int, filter: (Vec<usize>, Predicate)|
+            #![trigger is.filters@[k as int]@[g], is_zero_filter(l, name, filter)]
+            l.placeholders.at(name)->Some_0.inputs@.contains(k) && was.filters@[k as int]@.len()
+                <= g < is.filters@[k as int]@.len() && is_zero_filter(l, name, filter)
+                && is.filters@[k as int]@[g].formal() == filter.1.formal(),
+{
+    let (keys, by, tests) = choose|
+        keys: Seq<String>,
+        by: Seq<int>,
+        tests: Seq<(Vec<usize>, Predicate)>,
+    | #[trigger]
+        super::plans::zero_filters_of(l, query, keys, by, tests) && put_on(
+            was,
+            is,
+            tests,
+            tests.len() as int,
+        );
+    let n = choose|n: int| 0 <= n < keys.len() && (#[trigger] keys[n])@ == name;
+    assert(has_zero_filter(l, keys[n]@));
+    assert(by.contains(n));
+    let j = choose|j: int| 0 <= j < by.len() && by[j] == n;
+    assert(is_zero_filter(l, keys[by[j]]@, tests[j]));
+    let filter = tests[j];
+    let k = filter.0@[0];
+    assert(filter.0@.contains(k));
+    assert(tests[j].0@.contains((k as int) as usize));
+    assert(super::plans::has_filter(
+        is.filters@[k as int]@,
+        was.filters@[k as int]@.len() as int,
+        filter.1,
+    ));
+    let g = choose|g: int|
+        was.filters@[k as int]@.len() <= g < is.filters@[k as int]@.len() && (
+        #[trigger] is.filters@[k as int]@[g]).formal() == filter.1.formal();
+}
+
+/// So a filter that `zero_filters` put for a placeholder is true on a
+/// row just where what the row has there is no zero value of the type of its zero value.
+pub(super) proof fn lemma_put_zero_true(
+    l: Lowering,
+    name: Text,
+    of: Typing,
+    filter: (Vec<usize>, Predicate),
+    said: Predicate,
+    w: World,
+    at: Scope,
+    v: Value,
+)
+    requires
+        is_zero_filter(l, name, filter),
+        said.formal() == filter.1.formal(),
+        l.profile.says().language == "yaral"@,
+        ({
+            let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
+            zero_is(zero, of) && !(zero is Message) && !(zero is Open)
+        }),
+        is_typed(v, of),
+        v == one(column(Value::Map(at.row), "$ph."@ + name)),
+    ensures
+        true_when(w, said, at, !is_zero(v, of)),
+{
+    let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
+    let (bare, term, unmarked) = choose|bare: Term, term: Term, unmarked: Predicate|
+        #![trigger is_filter_of(l, name, zero, bare, term, unmarked, filter.1)]
+        is_filter_of(l, name, zero, bare, term, unmarked, filter.1);
+    lemma_field_gives(w, term, "$ph."@ + name, at);
+    lemma_zero_filter(l, name, zero, of, bare, term, unmarked, filter.1, w, at, v);
+}
+
+/// The field that a test of a zero value reads: that of `present`, or of the test itself.
+pub(super) closed spec fn tested_field(j: formal::Json) -> Option<formal::Json> {
+    match get(j, "present"@) {
+        Some(of) => get(of, "field"@),
+        None => match get(j, "test"@) {
+            Some(of) => get(of, "field"@),
+            None => None,
+        },
+    }
+}
+
+/// Whether a test of a zero value reads the column of a placeholder.
+pub(super) closed spec fn names_column(said: Predicate, name: Text) -> bool {
+    tested_field(said.formal()) == Some(formal::Json::Str("$ph."@ + name))
+}
+
+/// The placeholder whose column a filter of a zero value reads.
+pub(super) open spec fn zero_name(said: Predicate) -> Text {
+    choose|name: Text| #[trigger] names_column(said, name)
+}
+
+/// The column that a test that a column has a value reads.
+#[verifier::spinoff_prover]
+proof fn lemma_there_named(
+    l: Lowering,
+    name: Text,
+    zero: Zero,
+    bare: Term,
+    column: Term,
+    unmarked: Predicate,
+    test: Predicate,
+)
+    requires
+        is_filter_of(l, name, zero, bare, column, unmarked, test),
+        zero is EnumOpen,
+    ensures
+        get(test.formal(), "present"@) == Some(column.formal()),
+{
+    letters!["present" "at" "via" "written"];
+    crate::made::lemma_one("present"@, column.formal());
+    assert(get(test.formal(), "present"@) == get(unmarked.formal(), "present"@));
+}
+
+/// The column that a comparison with a zero value reads.
+#[verifier::spinoff_prover]
+proof fn lemma_other_named(
+    l: Lowering,
+    name: Text,
+    zero: Zero,
+    bare: Term,
+    column: Term,
+    unmarked: Predicate,
+    test: Predicate,
+)
+    requires
+        is_filter_of(l, name, zero, bare, column, unmarked, test),
+        !(zero is EnumOpen),
+    ensures
+        get(test.formal(), "present"@) is None,
+        get(test.formal(), "test"@) == Some(column.formal()),
+{
+    letters!["present" "test" "op" "values" "missing" "at" "via" "written" "from" "negated"];
+    let marked = choose|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, test);
+    let compared = choose|compared: Predicate| #[trigger]
+        is_other_than(l, zero, column, compared, unmarked);
+    let (j, m, u, c) = (test.formal(), marked.formal(), unmarked.formal(), compared.formal());
+    assert(get(c, "present"@) is None && get(c, "test"@) == Some(column.formal()) && c is Object)
+        by {
+        reveal_with_fuel(opentide_semantics::canonical::member, 8);
+    }
+    assert(get(u, "present"@) == get(c, "present"@) && get(u, "test"@) == get(c, "test"@));
+    assert(get(m, "present"@) == get(u, "present"@) && get(m, "test"@) == get(u, "test"@));
+    assert(get(j, "present"@) == get(m, "present"@) && get(j, "test"@) == get(m, "test"@));
+}
+
+/// So a filter that `zero_filters` put for a placeholder names that one and no other.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_zero_named(
+    l: Lowering,
+    name: Text,
+    filter: (Vec<usize>, Predicate),
+    said: Predicate,
+)
+    requires
+        is_zero_filter(l, name, filter),
+        said.formal() == filter.1.formal(),
+    ensures
+        zero_name(said) == name,
+{
+    letters!["field" "at" "via" "written"];
+    let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
+    let (bare, column, unmarked) = choose|bare: Term, column: Term, unmarked: Predicate| #[trigger]
+        is_filter_of(l, name, zero, bare, column, unmarked, filter.1);
+    assert(get(column.formal(), "field"@) == get(bare.formal(), "field"@));
+    if zero is EnumOpen {
+        lemma_there_named(l, name, zero, bare, column, unmarked, filter.1);
+    } else {
+        lemma_other_named(l, name, zero, bare, column, unmarked, filter.1);
+    }
+    assert(names_column(said, name));
+    let other = zero_name(said);
+    assert(names_column(said, other));
+    let (a, b) = ("$ph."@ + name, "$ph."@ + other);
+    assert(a == b);
+    assert(name =~= a.subrange("$ph."@.len() as int, a.len() as int));
+    assert(other =~= b.subrange("$ph."@.len() as int, b.len() as int));
+}
+
+/// So each filter behind those that an input had names its placeholder, which is one of `match`
+/// whose filter it is.
+pub(super) proof fn lemma_filter_names(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    k: int,
+    g: int,
+)
+    requires
+        zeros_put(l, query, was, is),
+        0 <= k < was.filters@.len() <= usize::MAX,
+        was.filters@[k]@.len() <= g < is.filters@[k]@.len(),
+    ensures
+        l.keys.has(zero_name(is.filters@[k]@[g])),
+        has_zero_filter(l, zero_name(is.filters@[k]@[g])),
+        l.placeholders.at(zero_name(is.filters@[k]@[g]))->Some_0.inputs@.contains(k as usize),
+{
+    lemma_filter_is_zeros(l, query, was, is, k, g);
+    let said = is.filters@[k]@[g];
+    let (name, filter) = choose|name: Text, filter: (Vec<usize>, Predicate)|
+        #![trigger is_zero_filter(l, name, filter)]
+        l.keys.has(name) && is_zero_filter(l, name, filter) && filter.0@.contains(k as usize)
+            && said.formal() == filter.1.formal();
+    lemma_zero_named(l, name, filter, said);
+}
+
+/// And each placeholder that has a zero value to compare with is named by one of them.
+pub(super) proof fn lemma_zero_is_named(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    name: Text,
+)
+    requires
+        zeros_put(l, query, was, is),
+        query.matched@.len() > 0,
+        !l.search,
+        !zeros_kept(query),
+        l.keys.has(name),
+        has_zero_filter(l, name),
+        l.placeholders.at(name)->Some_0.inputs@.len() > 0,
+        forall|k: usize| #[trigger]
+            l.placeholders.at(name)->Some_0.inputs@.contains(k) ==> k < was.filters@.len(),
+    ensures
+        exists|k: int, g: int|
+            #![trigger is.filters@[k]@[g]]
+            0 <= k < was.filters@.len() && was.filters@[k]@.len() <= g < is.filters@[k]@.len()
+                && zero_name(is.filters@[k]@[g]) == name,
+{
+    lemma_zeros_filtered(l, query, was, is, name);
+    let (k, g, filter) = choose|k: usize, g: int, filter: (Vec<usize>, Predicate)|
+        #![trigger is.filters@[k as int]@[g], is_zero_filter(l, name, filter)]
+        l.placeholders.at(name)->Some_0.inputs@.contains(k) && was.filters@[k as int]@.len() <= g
+            < is.filters@[k as int]@.len() && is_zero_filter(l, name, filter)
+            && is.filters@[k as int]@[g].formal() == filter.1.formal();
+    lemma_zero_named(l, name, filter, is.filters@[k as int]@[g]);
+    assert(zero_name(is.filters@[k as int]@[g]) == name);
+}
+
+/// Two values that are one key, neither a list, are zero values of a type or not alike.
+pub(super) proof fn lemma_agree_zero(a: Value, b: Value, of: Typing)
+    requires
+        agree(a, b),
+        !(a is List),
+        !(b is List),
+    ensures
+        is_zero(a, of) == is_zero(b, of),
+{
+    lemma_two_to(1074);
+    let unit = two_to(1074) as int;
+    assert forall|n: int| (#[trigger] (n * unit) == 0 <==> n == 0) by {
+        assert(n * unit == 0 <==> n == 0) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+    }
+    assert(0int * unit == 0) by (nonlinear_arith);
+    lemma_scaled_zero(0);
+    if let Value::Real(bits) = a {
+        lemma_scaled_zero(bits);
+    }
+    if let Value::Real(bits) = b {
+        lemma_scaled_zero(bits);
+    }
+    reveal_with_fuel(opentide_semantics::value::key, 2);
 }
 
 } // verus!

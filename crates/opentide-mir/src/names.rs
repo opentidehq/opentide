@@ -60,7 +60,7 @@ pub(crate) fn named_by(of: Part<'_>) -> Option<Name<'_>> {
         Part::Term(of) => match of {
             Term::Param(name) => Some(Name::Param(name)),
             Term::Element(name) => Some(Name::Element(name)),
-            Term::Field(_, Some(side)) => Some(Name::Side(side)),
+            Term::Field(_, Some(side)) | Term::Held(_, Some(side)) => Some(Name::Side(side)),
             _ => None,
         },
         _ => None,

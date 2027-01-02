@@ -4,7 +4,9 @@
 //! It holds no answer about KQL: what is here is what the text says, with the
 //! parentheses gone, the chains of one connective in one list, and each name with
 //! the definition that `read` found for it. A name may still be a column: only the
-//! rows it is read in say so, and a column comes first.
+//! rows it is read in say so, and a column comes first. So each that may be one is written as a
+//! module has a column of it: one that begins with `$` has a second one before it. The name of
+//! a function, a member, a table of the workspace or an `as` is as the query writes it.
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -27,14 +29,14 @@ pub(super) struct Query {
     /// Every name the query writes, and `take`, `limit` and `scan` where it
     /// has those words.
     pub(super) names: BTreeSet<String>,
+    /// Those that an `mv-expand` or an `mv-apply` makes and that nothing reads before: they say
+    /// of no table that it has such a column.
+    pub(super) made: BTreeSet<String>,
     /// The queries before the last.
     pub(super) before: Vec<ByteSpan>,
     /// Every `let` and query parameter, those in functions too, each after the
-    /// ones it reads.
-    #[expect(
-        dead_code,
-        reason = "it is held so that no chain of `let`s is dropped by recursion"
-    )]
+    /// ones it reads. It is held so that no chain of `let`s is dropped by
+    /// recursion.
     pub(super) lets: Lets,
 }
 
@@ -591,8 +593,8 @@ pub(super) enum Does {
     Project(Vec<Item>),
     /// `project-away` and, where it says so, `project-keep`.
     Fewer(bool, Vec<Column>),
-    /// `project-reorder`.
-    Reorder,
+    /// `project-reorder`: the columns that come first, and the order that is written after each.
+    Reorder(Vec<Column>, Vec<Option<Ranks>>),
     /// `project-rename`: each new name with the old.
     Rename(Vec<(String, String)>),
     /// `count`, with the name of its column.
@@ -630,6 +632,9 @@ pub(super) enum Does {
     Search(bool, Option<Expr>, Called),
     /// `invoke`.
     Invoke(Call),
+    /// A stage of our own at the end of a table whose reader is outside it: the
+    /// columns whose lists that reader makes rows of. It changes no row.
+    Listed(Vec<String>),
     /// One that no module says: its name, and which rows of its input it keeps.
     Unread(String, Keeps),
 }
@@ -686,6 +691,16 @@ pub(super) enum Column {
     Like(String),
 }
 
+/// The order that `project-reorder` has the columns of a pattern in.
+#[derive(Clone, Copy)]
+#[verus_verify]
+pub(super) struct Ranks {
+    /// `desc`, and not `asc`.
+    pub(super) down: bool,
+    /// `granny-asc` and `granny-desc`: a run of digits is a number.
+    pub(super) numbers: bool,
+}
+
 /// What rows are sorted by.
 #[verus_verify]
 pub(super) struct Sort {
@@ -723,6 +738,12 @@ pub(super) struct Expand {
     pub(super) limit: Option<Expr>,
     /// Whether a list may be a column that is a copy of another, whose own list is then read.
     pub(super) copied: bool,
+    /// The columns whose lists the stages after this one make rows of, by each name they
+    /// have on the way there: an element of such a name keeps its list.
+    pub(super) later: Vec<String>,
+    /// The columns that the query shows the rows to have, by reading them before the stage or in
+    /// its lists ([`super::shown`]).
+    pub(super) shown: BTreeSet<String>,
 }
 
 /// `parse` and `parse-where`.

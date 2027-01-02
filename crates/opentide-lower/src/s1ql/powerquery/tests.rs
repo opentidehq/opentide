@@ -78,7 +78,7 @@ fn events(query: &str, stages: Vec<Stage>) -> Hunt {
 fn made(query: &str, hunt: &Hunt) -> Lowered {
     let mut session = Session::new(search_profile().unwrap(), query);
     let plan = super::plan(&mut session, query, hunt);
-    let lowered = session.finish_boxing(plan).unwrap();
+    let lowered = session.finish_boxing(plan.0).unwrap();
     assert_eq!(lowered.gave_up, None, "{query}");
     assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
     assert!(lowered.as_drafted, "{query}");
@@ -146,13 +146,13 @@ fn columns_are_the_ones_named() {
 
 #[test]
 fn a_sort_is_over_columns_that_columns_keeps() {
-    let q = "| sort src.process.name, -zz | columns b = x | limit 5";
+    let q = "| sort src.process.name, -tgt.file.size | columns b = x | limit 5";
     let sort = vec![
         (field(q, "src.process.name"), false),
-        (field(q, "zz"), true),
+        (field(q, "tgt.file.size"), true),
     ];
     let stages = vec![
-        stage(q, "sort src.process.name, -zz", Does::Sort(sort)),
+        stage(q, "sort src.process.name, -tgt.file.size", Does::Sort(sort)),
         stage(
             q,
             "columns b = x",
@@ -419,13 +419,16 @@ fn a_join_puts_queries_together_on_their_keys() {
 
 #[test]
 fn a_window_is_below_the_command_that_reads_it() {
-    let q = "| sort zz | let a = running_sum(x), b = overall_count()";
+    let q = "| sort src.process.name | let a = running_sum(tgt.file.size), b = overall_count()";
     let mut let_stage = stage(
         q,
-        "let a = running_sum(x), b = overall_count()",
+        "let a = running_sum(tgt.file.size), b = overall_count()",
         Does::Let(
             vec![
-                set("a", part(q, "running_sum(x)", window_column("$table0"))),
+                set(
+                    "a",
+                    part(q, "running_sum(tgt.file.size)", window_column("$table0")),
+                ),
                 set("b", part(q, "overall_count()", window_column("$table1"))),
             ],
             Vec::new(),
@@ -436,7 +439,7 @@ fn a_window_is_below_the_command_that_reads_it() {
             column: "$table0".to_owned(),
             name: "running_sum".to_owned(),
             gives: Whole::Sum,
-            of: Some(field(q, "x")),
+            of: Some(field(q, "tgt.file.size")),
             so_far: true,
         },
         Window {
@@ -447,8 +450,8 @@ fn a_window_is_below_the_command_that_reads_it() {
             so_far: false,
         },
     ];
-    let sort = Does::Sort(vec![(field(q, "zz"), false)]);
-    let stages = vec![stage(q, "sort zz", sort), let_stage];
+    let sort = Does::Sort(vec![(field(q, "src.process.name"), false)]);
+    let stages = vec![stage(q, "sort src.process.name", sort), let_stage];
     same(q, &events(q, stages));
 }
 
@@ -550,7 +553,7 @@ fn a_large_value_is_a_column_that_a_command_reads() {
         let parsed = opentide_parse::ast::AstNode::cast(root).unwrap();
         let hunt = opentide_s1ql::hunt::read(&parsed).unwrap();
         let plan = super::plan(&mut session, &query, &hunt);
-        let made = session.finish_boxing(plan).unwrap().module.write();
+        let made = session.finish_boxing(plan.0).unwrap().module.write();
         for n in 0..4 {
             if made.contains(&format!("\"$value{n}\"")) {
                 names.push(n);
@@ -647,6 +650,19 @@ fn a_nolimit_lifts_the_most_rows_and_groups() {
     }
 }
 
+/// "PowerQuery results are limited to 100,000 rows", also those that an `expand` makes of fewer.
+#[test]
+fn an_expand_after_a_limit_gives_no_more_than_the_most_rows() {
+    let spread = "let e = array_expand(t)";
+    let most = |query: &str| lowered(query).contains("100000");
+    assert!(most(&format!("| limit 5 | {spread}")));
+    assert!(!most(&format!("| nolimit | limit 5 | {spread}")));
+    // One before the `limit` is within it, and one without a `limit` gives the first 1,000.
+    assert!(!most(&format!("| {spread} | limit 5")));
+    assert!(!most(&format!("| {spread}")));
+    assert!(lowered(&format!("| {spread}")).contains("1000"));
+}
+
 /// `oldest` and `newest` read the time of an event, which these tables no longer have.
 #[test]
 fn an_oldest_of_a_table_without_the_time_is_a_box() {
@@ -660,4 +676,109 @@ fn an_oldest_of_a_table_without_the_time_is_a_box() {
         assert_eq!(boxes(&query), ["oldest", "newest"], "{query}");
     }
     assert!(boxes("| let m = n | group o = oldest(n)").is_empty());
+}
+
+/// The page's patterns have no escape and the definition's glob reads one, so each `\` of a
+/// `=:wildcard` key's pattern is doubled; what is no text is left as it is.
+#[test]
+fn a_backslash_of_a_lookup_pattern_is_itself() {
+    let made = lowered("| lookup c from t by a =:wildcard x");
+    for part in [
+        r#""call":"type_of""#,
+        r#""call":"split""#,
+        r#""call":"join""#,
+        r#""const":"\\\\""#,
+        r#""call":"coalesce""#,
+    ] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}
+
+/// A `lookup` writes the columns it takes in columns of its own first, which keep what they
+/// hold where a row finds none: they start as null, so that a second one does not read the
+/// values of the first.
+#[test]
+fn a_second_lookup_does_not_keep_the_values_of_the_first() {
+    let made = lowered("| lookup c from t by a = x | lookup d from u by b = y");
+    assert_eq!(made.matches(r#""const":null"#).count(), 2, "{made}");
+}
+
+/// A table that `savelookup` saved holds numbers, so an `=` key asks whether a number matches
+/// the text of its digits also where the event's value is known to be a text.
+#[test]
+fn an_equals_key_of_a_text_has_the_open_test() {
+    let made = lowered("| lookup c from t by a = lower(x)");
+    for part in ["lookup-key-type", r#""as":"string""#] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}
+
+/// A query of a `join` or a `union` gives the columns that its list says and no others, also of
+/// a table that a command made.
+#[test]
+fn a_query_of_a_union_gives_only_its_columns() {
+    let q = "| union (| columns a), (| columns b)";
+    let mut first = branch(q, "| columns a", "a");
+    let Does::Columns(sets) = &mut first.hunt.stages[0].does else {
+        panic!("a `columns`");
+    };
+    sets.push(set("more", field(q, "b")));
+    let hunt = Hunt {
+        at: ByteSpan::new(0, q.len()),
+        start: Start::Union(
+            span(q, "union (| columns a), (| columns b)"),
+            vec![first, branch(q, "| columns b", "b")],
+        ),
+        unlimited: true,
+        stages: Vec::new(),
+    };
+    let plans = plans(&made(q, &hunt));
+    let union = &plans["main"];
+    assert_eq!(union["node"], "union", "{plans}");
+    let one = &union["inputs"][0];
+    assert_eq!(one["keep"], serde_json::json!([]), "{plans}");
+    assert_eq!(one["set"].as_array().map(Vec::len), Some(1), "{plans}");
+    assert_eq!(one["set"][0][0], "a", "{plans}");
+}
+
+/// No page says what a `join` does with a key that a query does not give, with more keys for
+/// one query than for another, or with a column without a name.
+#[test]
+fn a_join_whose_queries_do_not_give_its_keys_is_a_box() {
+    let q = "| join (| columns a), (| columns  a) on a";
+    for (keys, name, boxed) in [
+        (vec!["a"], "c", false),
+        (vec!["z"], "c", true),
+        (vec!["a", "a"], "c", true),
+        (vec!["a"], "$a", true),
+        (vec!["a"], "", true),
+    ] {
+        let mut second = branch(q, "| columns  a", "a");
+        second.columns.push(Given {
+            from: "a".to_owned(),
+            name: name.to_owned(),
+            counted: false,
+        });
+        let hunt = Hunt {
+            at: ByteSpan::new(0, q.len()),
+            start: Start::Join(Join {
+                at: span(q, q.trim_start_matches("| ")),
+                keeps: Keeps::None,
+                every: false,
+                queries: vec![branch(q, "| columns a", "a"), second],
+                on: vec![
+                    vec!["a".to_owned()],
+                    keys.iter().map(|key| (*key).to_owned()).collect(),
+                ],
+            }),
+            unlimited: false,
+            stages: Vec::new(),
+        };
+        let plans = plans(&made(q, &hunt)).to_string();
+        assert_eq!(
+            plans.contains(r#""box":"#),
+            boxed,
+            "{keys:?} {name}: {plans}"
+        );
+    }
 }

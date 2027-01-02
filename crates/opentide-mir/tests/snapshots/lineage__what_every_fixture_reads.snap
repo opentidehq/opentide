@@ -161,6 +161,9 @@ alerts-of-a-rule
 angles
   reads events: no column
   decides events: no column
+any-column-of-the-row
+  reads events: every column, the whole row
+  decides events: no column, the whole row
 any-value-of-the-row
   reads events: every column, the whole row
   decides events: no column, the whole row
@@ -293,6 +296,9 @@ expand
 expand-entries
   reads events: every column, the whole row
   decides events: every column, the whole row
+expand-missing-beside-empty
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 expand-parallel
   reads events: every column, the whole row
   decides events: every column, the whole row
@@ -386,6 +392,12 @@ group-two-keys-every
 hash
   reads events: no column
   decides events: no column
+held-copy-and-side
+  reads a: d k; b: copy e k plain
+  decides a: d k; b: copy e k plain
+held-list-of-one
+  reads events: d m m.k
+  decides events: d m m.k
 hop
   reads events: $time
   decides events: $time

@@ -26,14 +26,17 @@ pub open spec fn first_of(t: Text, c: char) -> nat
     }
 }
 
+/// Whether a character is a digit, `0` to `9`.
 pub open spec fn is_digit(c: char) -> bool {
     '0' <= c <= '9'
 }
 
+/// Whether a character is an octal digit, `0` to `7`.
 pub open spec fn is_octal(c: char) -> bool {
     '0' <= c <= '7'
 }
 
+/// Whether a character is a hexadecimal digit, its letters in either case.
 pub open spec fn is_hex(c: char) -> bool {
     is_digit(c) || 'a' <= c <= 'f' || 'A' <= c <= 'F'
 }
@@ -139,6 +142,7 @@ pub open spec fn name_end(t: Text) -> Option<nat>
     }
 }
 
+/// A length with `by` more characters before it; none where there is no length.
 pub open spec fn longer(by: nat, of: Option<nat>) -> Option<nat> {
     match of {
         Some(n) => Some(by + n),
