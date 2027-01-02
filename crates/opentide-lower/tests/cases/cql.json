@@ -30218,5 +30218,121 @@
     "cql:eval_target": 1
    }
   }
+ },
+ {
+  "name": "elements of a list past those array:filter of fields writes stay",
+  "query": "splitString(field=t, by=\",\", as=b) | array:filter(\"z[]\", var=v, function={v=/^a/}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1",
+    "c": "y",
+    "e": "w"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:filter of fields writes are gone",
+  "query": "splitString(field=t, by=\",\", as=b) | array:filter(\"z[]\", var=v, function={v=/^a/}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:eval of fields writes stay",
+  "query": "splitString(field=t, by=\",\", as=b) | array:eval(\"z[]\", var=v, function={v=/^a/ | b := v}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1",
+    "c": "y",
+    "e": "w"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:eval of fields writes are gone",
+  "query": "splitString(field=t, by=\",\", as=b) | array:eval(\"z[]\", var=v, function={v=/^a/ | b := v}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
  }
 ]
