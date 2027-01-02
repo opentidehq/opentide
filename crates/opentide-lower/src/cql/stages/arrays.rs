@@ -397,7 +397,8 @@ pub open spec fn filter_does(
                 && unnumbered(x, to)
             ||| exists|q: meaning::Asked| #[trigger]
                 row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
-                rows::stays(rows_asked(g), array, to) && longer_than_read(cols, x, to, to)) {
+                rows::stays(rows_asked(g), array, to) && (longer_than_read(cols, x, to, to)
+                || behind_gap(cols, x, to))) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -550,7 +551,8 @@ pub open spec fn eval_does(
                 && unnumbered(x, to)
             ||| exists|q: meaning::Asked| #[trigger]
                 row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
-                rows::stays(rows_asked(g), array, to) && longer_than_read(cols, x, to, to)) {
+                rows::stays(rows_asked(g), array, to) && (longer_than_read(cols, x, to, to)
+                || behind_gap(cols, x, to))) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -607,6 +609,15 @@ pub open spec fn longer_than_read(cols: Layout, x: Event, array: Text, to: Text)
     &&& !cols.lists.contains(list_column(array))
     &&& !cols.lists.contains(list_column(to))
     &&& forall|i: nat| i <= ELEMENTS ==> there(x(#[trigger] nth(array, i)))
+}
+
+/// Whether an array that is held as fields has an element behind a missing one, among
+/// those a module reads. A list holds no such gap, so where the old elements of an array
+/// written to stay, what the function makes of it is LogScale's too.
+pub open spec fn behind_gap(cols: Layout, x: Event, array: Text) -> bool {
+    &&& !cols.lists.contains(list_column(array))
+    &&& exists|k: nat|
+        k < ELEMENTS && !there(x(#[trigger] nth(array, k))) && there(x(nth(array, k + 1)))
 }
 
 /// What is said of such an event: element `k` of the array written, for each place that

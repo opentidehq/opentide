@@ -30720,6 +30720,44 @@
   ]
  },
  {
+   "name": "old elements behind a missing one that may stay are LogScale's",
+   "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | a := b[0] | z := b[2] | select([a, z])",
+   "covers": [
+     "function::array:filter"
+   ],
+   "says": "hand",
+   "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+   "events": [
+     {
+       "fields": {
+         "q[0]": "x",
+         "b[0]": "was",
+         "b[2]": "far"
+       }
+     }
+   ],
+   "rows": [
+     {
+       "a": "x",
+       "z": "far"
+     }
+   ],
+   "environment": {
+     "open": {
+       "cql:eval_target": 0
+     },
+     "boxes": {
+       "array:filter": {
+         "else": [
+           "x",
+           null,
+           "far"
+         ]
+       }
+     }
+   }
+ },
+ {
   "name": "old elements past those read that may stay are LogScale's",
   "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | a := b[0] | z := b[16] | select([a, z])",
   "covers": [

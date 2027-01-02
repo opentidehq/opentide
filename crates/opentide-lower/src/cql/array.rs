@@ -202,6 +202,29 @@ impl Lowerer<'_> {
         Some((longer, asked))
     }
 
+    /// For an array written to that is fields, where its old elements may stay: whether
+    /// some would be lost, being past those that are read ([`Lowerer::asked_if_longer`]) or
+    /// behind a missing one, which a list can't hold, and what LogScale makes of the call then.
+    fn asked_where_lost(
+        &mut self,
+        call: &Call,
+        name: &str,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Option<(Predicate, Term)> {
+        let (longer, asked) = self.asked_if_longer(call, name, cols, at)?;
+        let mut lost = vec![longer];
+        for k in 1..=ELEMENTS {
+            let before = self.read(&format!("{name}[{}]", k - 1), cols, at).0;
+            let before = self.at(Predicate::present(before), at);
+            let missing = self.at(Predicate::not(before), at);
+            let value = self.read(&format!("{name}[{k}]"), cols, at).0;
+            let there = self.at(Predicate::present(value), at);
+            lost.push(self.at(Predicate::all(vec![missing, there]), at));
+        }
+        Some((self.at(Predicate::some_of(lost), at), asked))
+    }
+
     /// `array:filter()`, `array:eval()` and `array:append()`.
     pub(super) fn array_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         if call.name == "array:append"
@@ -230,7 +253,7 @@ impl Lowerer<'_> {
             let asked = self.asked_if_longer(call, &of, &flow.cols, at);
             if of != name {
                 // Another array than the one it reads may have elements already.
-                let stays = self.asked_if_longer(call, &name, &flow.cols, at);
+                let stays = self.asked_where_lost(call, &name, &flow.cols, at);
                 let gone = Some(("eval_target", stays));
                 return self.write_over(flow, &name, list, (gone, asked), at);
             }
