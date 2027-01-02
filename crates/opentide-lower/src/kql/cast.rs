@@ -67,13 +67,17 @@ pub(in crate::kql) proof fn lemma_casts_in_alone(x: Expand, y: Expand, k: nat)
     }
 }
 
-/// Whether a term makes the element under a name what the type asks of it. The name reads a list
-/// of one as its element, so it is said of what that comes to.
+/// Whether a term makes the element that stands under a name what the type asks of it. It reads
+/// the column as it stands, so a list of one is a list to it.
 pub(in crate::kql) open spec fn casts(rows: RowsSay, of: Term, name: Text, to: Type) -> bool {
     forall|q: Asked, w: World, at: Scope, el: Value|
         #![trigger asks(q, w, at), typed_element(q, to, el)]
-        q.rows == rows && asks(q, w, at) && column(Value::Map(at.row), name) == el && one(el) == el
-            ==> worth_any(w, of, at, typed_element(q, to, el))
+        q.rows == rows && asks(q, w, at) && column(Value::Map(at.row), name) == el ==> worth_any(
+            w,
+            of,
+            at,
+            typed_element(q, to, el),
+        )
 }
 
 /// Whether these are the terms of those of the first `n` lists whose elements are asked as a
@@ -124,13 +128,12 @@ pub(in crate::kql) proof fn lemma_held(field: Term, name: Text, w: World, at: Sc
     }
 }
 
-/// The same of a column as it stands, where that is no list of one.
+/// The same of a column as it stands.
 proof fn lemma_as_held(field: Term, name: Text, w: World, at: Scope, el: Value)
     requires
         forall|x: means_as::Term| #[trigger]
             says_term(field.formal(), x) ==> x == means_as::Term::Held(name, None),
         column(Value::Map(at.row), name) == el,
-        one(el) == el,
     ensures
         worth_any(w, field, at, just(el)),
 {
@@ -176,7 +179,7 @@ pub(in crate::kql) proof fn lemma_cast_row(
 {
     assert forall|q: Asked, w: World, at: Scope, el: Value|
         #![trigger asks(q, w, at), typed_element(q, to, el)]
-        q.rows == rows && asks(q, w, at) && column(Value::Map(at.row), name) == el && one(el)
+        q.rows == rows && asks(q, w, at) && column(Value::Map(at.row), name)
             == el implies worth_any(w, r, at, typed_element(q, to, el)) by {
         lemma_as_held(field, name, w, at, el);
         let args = seq![just(el)];
@@ -208,7 +211,7 @@ pub(in crate::kql) proof fn lemma_cast_text(rows: RowsSay, field: Term, r: Term,
 {
     assert forall|q: Asked, w: World, at: Scope, el: Value|
         #![trigger asks(q, w, at), typed_element(q, Type::Str, el)]
-        q.rows == rows && asks(q, w, at) && column(Value::Map(at.row), name) == el && one(el)
+        q.rows == rows && asks(q, w, at) && column(Value::Map(at.row), name)
             == el implies worth_any(w, r, at, typed_element(q, Type::Str, el)) by {
         lemma_as_held(field, name, w, at, el);
     }
@@ -446,7 +449,7 @@ proof fn lemma_same_stop(
 }
 
 /// The last of the first `k` lists of a name.
-spec fn which(x: Expand, k: nat, c: Text) -> Option<int>
+pub(in crate::kql) open spec fn which(x: Expand, k: nat, c: Text) -> Option<int>
     decreases k,
 {
     if k == 0 {
@@ -458,7 +461,7 @@ spec fn which(x: Expand, k: nat, c: Text) -> Option<int>
     }
 }
 
-proof fn lemma_which(x: Expand, k: nat, c: Text)
+pub(in crate::kql) proof fn lemma_which(x: Expand, k: nat, c: Text)
     ensures
         match which(x, k, c) {
             Some(i) => 0 <= i < k && name_of(x.lists@[i].0) == c,
@@ -494,7 +497,7 @@ pub(in crate::kql) open spec fn index_apart(x: Expand) -> bool {
 }
 
 /// What a row with its first `k` lists set has under each name.
-proof fn lemma_listed_map(
+pub(in crate::kql) proof fn lemma_listed_map(
     t: Tabled,
     x: Expand,
     row: Record,
