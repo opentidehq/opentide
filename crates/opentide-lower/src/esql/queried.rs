@@ -280,6 +280,10 @@ impl Lower<'_> {
         } else {
             only_one(&self.env.columns)
         };
+        proof! {
+            assert forall|name: Text| #[trigger] only_column(cols_of(self.env), name) implies
+                only_name(self.env.columns, name) by {}
+        }
         if let Some(column) = only {
             return Term::field(&column.stored, None);
         }
