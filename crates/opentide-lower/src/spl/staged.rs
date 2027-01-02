@@ -69,6 +69,7 @@ use super::meaning::Layout;
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
 use super::meaning::stages::statistics::{all_asked, ranked};
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
+use super::mixed_told::{goes_together, sort_in_reach, told_any_sort};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::ranked::told_top;
 use super::ranked_share_said::shares_fit;
@@ -76,7 +77,6 @@ use super::regexed::told_regex;
 use super::renamed::told_rename;
 use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
 use super::searched::{search_in_reach, told_search};
-use super::sorted::{keys_in_reach, told_sort};
 use super::spread_told::{spread_in_reach, told_spread};
 use super::table::{Running, Table};
 use super::turned::{tells_unread, turns};
@@ -102,7 +102,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Rex(Some(pattern)) => told_rex(cols, of, pattern@),
         Does::Head(cut) => (of.name@ == "head"@ || of.name@ == "tail"@) && told_cut(of, cut),
         Does::Dedup(dedup) => told_dedup(cols, of, dedup),
-        Does::Sort(sort) => told_sort(cols, of, sort),
+        Does::Sort(sort) => told_any_sort(cols, of, sort),
         Does::Makemv(makemv) => told_makemv(cols, of, makemv),
         Does::Nomv(field) => told_nomv(cols, of, field),
         Does::Convert(words) => told_convert(cols, of, words@),
@@ -146,7 +146,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Eval(Some(parts)) => eval_in_reach(s, cols, parts@, row),
         Does::Rex(Some(pattern)) => rex_in_reach(s, cols, of, pattern@, row),
         Does::Dedup(dedup) => dedup_in_reach(s, cols, dedup, row),
-        Does::Sort(sort) => keys_in_reach(s, cols, sort.keys@, row),
+        Does::Sort(sort) => sort_in_reach(s, cols, sort, row),
         Does::Makemv(makemv) => split_in_reach(s, cols, makemv, row),
         Does::Nomv(field) => nomv_in_reach(s, cols, field, row),
         Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
@@ -174,6 +174,7 @@ pub(in crate::spl) open spec fn table_in_reach(
     }
     &&& of.does matches Does::Top(words) ==> (ranked(of, words@) matches Some(asks)
         ==> asks.has_percent ==> shares_fit(s, cols, asks, rows))
+    &&& of.does matches Does::Sort(sort) ==> goes_together(s, cols, sort, rows)
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage

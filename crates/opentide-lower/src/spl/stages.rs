@@ -151,7 +151,12 @@ impl Lowering<'_> {
                             },
                         };
                     }
-                    Err(table) => Err(table),
+                    Err(table) => {
+                        match super::mixed::sorted(self.session.profile(), of, sort, table) {
+                            Ok(made) => return made,
+                            Err(table) => Err(table),
+                        }
+                    }
                 }
             }
             Does::Counts(counts) => match super::counted::counted(self, of, counts, table) {
@@ -339,12 +344,6 @@ impl Lowering<'_> {
         #[cfg(test)]
         super::untold::note("stage", name);
         let table = match &of.does {
-            Does::Sort(sort) => {
-                match super::mixed::sorted(self.session.profile(), of, sort, table) {
-                    Ok(made) => return made,
-                    Err(table) => table,
-                }
-            }
             Does::Dedup(dedup) => match super::mixed::deduped(self, of, dedup, table) {
                 Ok(table) => return table.into(),
                 Err(table) => table,

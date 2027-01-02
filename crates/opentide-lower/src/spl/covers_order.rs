@@ -25,6 +25,8 @@ use super::meaning::stages::rows::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{column_of, known_of};
 #[cfg(verus_keep_ghost)]
+use super::mixed_told::{sort_in_reach, told_any_sort};
+#[cfg(verus_keep_ghost)]
 use super::plain::{Does, Makemv, Sort, Stage, Word, WordKind};
 #[cfg(verus_keep_ghost)]
 use super::revalued::{
@@ -32,7 +34,7 @@ use super::revalued::{
     told_nomv,
 };
 #[cfg(verus_keep_ghost)]
-use super::sorted::{keys_in_reach, told_key, told_sort};
+use super::sorted::{keys_in_reach, told_key};
 #[cfg(verus_keep_ghost)]
 use super::staged::{in_reach, runs_for, stands, told_stage};
 #[cfg(verus_keep_ghost)]
@@ -137,8 +139,8 @@ proof fn check_sort(s: Searched, cols: Layout, of: Stage, sort: Sort, order: Run
         stands(of, false),
         in_reach(s, cols, of, row),
 {
-    reveal(told_sort);
-    reveal(keys_in_reach);
+    reveal(told_any_sort);
+    reveal(sort_in_reach);
     check_no_number(of, sort);
     let keys = sort.keys@;
     assert(told_key(cols, keys[0]));

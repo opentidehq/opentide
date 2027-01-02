@@ -15,7 +15,7 @@ use super::expression::lines::lines;
 #[cfg(verus_keep_ghost)]
 use super::extracted_said::lemma_field_cell;
 #[cfg(verus_keep_ghost)]
-use super::flows::{asks_of, cols_of, flows, is_row, names};
+use super::flows::{as_told, asks_of, cols_of, flows, is_row, names, order_known};
 #[cfg(verus_keep_ghost)]
 use super::held::{Whole, is_flat};
 #[cfg(verus_keep_ghost)]
@@ -32,26 +32,36 @@ use super::meaning::terms::text_of;
 use super::meaning::{Layout, can_hold, is_of, known_of, place_of};
 #[cfg(verus_keep_ghost)]
 use super::mixed_flows::{
-    Beside, beside, lemma_beside_mapped, lemma_look_names, lemma_unordered, set_to, stands_beside,
-    text_at,
+    beside, lemma_beside_mapped, lemma_look_names, lemma_unordered, set_to, stands_beside, text_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::mixed_gathered::{
-    gives_kinds, has_texts, is_gathering, lemma_gathered_flow, text_held, texts_fit,
+    gives_kinds, has_texts, is_gathering, kind_held, kinds_held, lemma_gathered_flow, text_held,
+    texts_fit,
 };
 #[cfg(verus_keep_ghost)]
-use super::mixed_order::{all_in_reach, as_said, key_in_reach, looked, start, text_in};
+use super::mixed_keys::natural_worth;
+#[cfg(verus_keep_ghost)]
+use super::mixed_kinds::{are_kinds, has_word};
+#[cfg(verus_keep_ghost)]
+use super::mixed_order::{
+    all_in_reach, as_said, key_in_reach, looked, looks_before, start, text_in, width,
+};
 #[cfg(verus_keep_ghost)]
 use super::mixed_run::{
-    all_said, keys_fit, lemma_kept_keys, lemma_keys_sort, lemma_look_of, look_fields, reads_kept,
-    sorted_ones,
+    all_said, kept_at, key_beside, key_fits, key_said, keys_fit, lemma_kept_keys, lemma_keys_sort,
+    lemma_look_of, look_fields, reads_kept, sorted_ones, terms_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::mixed_said::sortable;
 #[cfg(verus_keep_ghost)]
 use super::pins::{is_held, is_read, lemma_places_read, order_name, row_alike};
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_known_held;
 #[cfg(verus_keep_ghost)]
 use super::table::{Column, Running, Table};
+#[cfg(verus_keep_ghost)]
+use super::text_kinds::{circles, goes_on};
 #[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
@@ -61,7 +71,7 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, ground, has_plans};
+use crate::told::plans::{Ground, ground, has_plans, table_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
@@ -349,7 +359,7 @@ pub(in crate::spl) proof fn lemma_through(
         cols_of(to) == cols_of(from),
         to.order matches Running::By(all) && all@ == held,
     ensures
-        flows(me, to, sorted_ones(me.whole(), cols_of(from), by, may)),
+        kept_rows(me, from, to, by, may),
 {
     hide(cols_of);
     hide(all_said);
@@ -410,6 +420,264 @@ pub(in crate::spl) open spec fn goes_through(
         None,
         no_names(),
     )
+}
+
+// ---- One key
+/// Whether a term gives the kind of the text of this number.
+pub(in crate::spl) open spec fn gives_kind(term: Term, l: int) -> bool {
+    forall|w: World, here: Scope|
+        is_plain_row(here.row) && sortable(text_held(here.row, l)) ==> #[trigger] worth(
+            w,
+            term,
+            here,
+            kind_held(here.row, l),
+        )
+}
+
+/// Terms of which each does.
+pub(in crate::spl) proof fn lemma_gives_kinds(kinds: Seq<Term>)
+    requires
+        forall|l: int| 0 <= l < kinds.len() ==> gives_kind(#[trigger] kinds[l], l),
+    ensures
+        gives_kinds(kinds),
+{
+    assert forall|w: World, here: Scope, k: int|
+        0 <= k < kinds.len() && is_plain_row(here.row) && sortable(
+            text_held(here.row, k),
+        ) implies #[trigger] worth(w, kinds[k], here, kind_held(here.row, k)) by {
+        assert(gives_kind(kinds[k], k));
+    }
+}
+
+/// Whether what a row has under this number is what the keys of a text are said of.
+pub(in crate::spl) open spec fn look_fits(l: int, row: Record) -> bool {
+    &&& sortable(text_held(row, l))
+    &&& are_kinds(kinds_held(row, l))
+    &&& !(kinds_held(row, l) is Missing)
+    &&& !circles(|kind: Text| has_word(kinds_held(row, l), kind))
+}
+
+/// What the keys of a text are worth.
+pub(in crate::spl) open spec fn look_worth(l: int, row: Record) -> Seq<Value> {
+    natural_worth(text_held(row, l), goes_on(|kind: Text| has_word(kinds_held(row, l), kind)))
+}
+
+/// What the keys by this field are worth, where its look has this number.
+pub(in crate::spl) open spec fn named_worth(cols: Layout, name: Text, l: int, row: Record) -> Seq<
+    Value,
+> {
+    if looked(cols, name) {
+        look_worth(l, row)
+    } else {
+        seq![one(cell(row, place_of(cols, name)))]
+    }
+}
+
+/// Whether the terms of a key by this field are worth what it is, where its look has this number.
+pub(in crate::spl) open spec fn named_said(
+    cols: Layout,
+    name: Text,
+    l: int,
+    of: Seq<Term>,
+) -> bool {
+    &&& of.len() == width(cols, name)
+    &&& forall|w: World, here: Scope, c: int|
+        0 <= c < of.len() && is_plain_row(here.row) && (looked(cols, name) ==> look_fits(
+            l,
+            here.row,
+        )) ==> #[trigger] worth(w, of[c], here, named_worth(cols, name, l, here.row)[c])
+}
+
+/// A key starts behind those before it.
+proof fn lemma_start_before(cols: Layout, by: Seq<(Text, bool)>, k: nat, n: nat)
+    requires
+        k < n <= by.len(),
+    ensures
+        start(cols, by, k) + width(cols, by[k as int].0) <= start(cols, by, n),
+    decreases n,
+{
+    if k < n - 1 {
+        lemma_start_before(cols, by, k, (n - 1) as nat);
+    }
+}
+
+/// Where there are keys, they have terms.
+pub(in crate::spl) proof fn lemma_some_start(cols: Layout, by: Seq<(Text, bool)>, n: nat)
+    requires
+        0 < n <= by.len(),
+    ensures
+        start(cols, by, n) > 0,
+{
+}
+
+/// With the terms of the next key behind them, the keys are said of one more.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_next_key(
+    cols: Layout,
+    by: Seq<(Text, bool)>,
+    keys: Seq<(Term, bool)>,
+    more: Seq<(Term, bool)>,
+    n: nat,
+)
+    requires
+        n < by.len(),
+        keys.len() == start(cols, by, n),
+        all_said(cols, by, keys, n),
+        named_said(
+            cols,
+            by[n as int].0,
+            looks_before(cols, by, n) as int,
+            more.map_values(|k: (Term, bool)| k.0),
+        ),
+        forall|c: int| 0 <= c < more.len() ==> (#[trigger] more[c]).1 == by[n as int].1,
+    ensures
+        (keys + more).len() == start(cols, by, n + 1),
+        all_said(cols, by, keys + more, n + 1),
+{
+    hide(natural_worth);
+    hide(has_word);
+    hide(are_kinds);
+    hide(circles);
+    hide(goes_on);
+    hide(sortable);
+    hide(looked);
+    hide(worth);
+    let all = keys + more;
+    let of = more.map_values(|k: (Term, bool)| k.0);
+    assert(of.len() == more.len());
+    assert forall|k: int| 0 <= k < n + 1 implies #[trigger] key_said(
+        cols,
+        by,
+        k,
+        terms_of(cols, by, all, k),
+    ) by {
+        if k < n {
+            lemma_start_before(cols, by, k as nat, n);
+            assert(terms_of(cols, by, all, k) =~= terms_of(cols, by, keys, k));
+            assert(key_said(cols, by, k, terms_of(cols, by, keys, k)));
+        } else {
+            let last = terms_of(cols, by, all, k);
+            assert(last =~= more);
+            assert forall|w: World, here: Scope, c: int|
+                0 <= c < last.len() && is_plain_row(here.row) && key_fits(
+                    cols,
+                    by,
+                    here.row,
+                    k,
+                ) implies #[trigger] worth(
+                w,
+                last[c].0,
+                here,
+                key_beside(cols, by, here.row, k)[c],
+            ) by {
+                assert(of[c] == last[c].0);
+                assert(worth(
+                    w,
+                    of[c],
+                    here,
+                    named_worth(cols, by[k].0, looks_before(cols, by, n) as int, here.row)[c],
+                ));
+            }
+        }
+    }
+}
+
+// ---- From one table to the other
+/// Whether a table is another in the order of these keys, by these terms and through these tables.
+pub(in crate::spl) open spec fn is_through(
+    from: Table,
+    to: Table,
+    by: Seq<(Text, bool)>,
+    texts: Table,
+    gathered: Table,
+    kept: Table,
+    wrote: Seq<Term>,
+    kinds: Seq<Term>,
+    keys: Seq<(Term, bool)>,
+    held: Seq<(Term, bool)>,
+) -> bool {
+    &&& are_looks(cols_of(from), by, wrote, kinds)
+    &&& all_said(cols_of(from), by, keys, by.len())
+    &&& keys.len() == start(cols_of(from), by, by.len())
+    &&& reads_kept(keys, held)
+    &&& goes_through(from, texts, gathered, kept, wrote, kinds, keys)
+    &&& to.plan == kept.plan
+    &&& cols_of(to) == cols_of(from)
+    &&& to.order matches Running::By(all) && all@ == held
+}
+
+/// The same, by some.
+pub(in crate::spl) open spec fn sorted_through(
+    from: Table,
+    to: Table,
+    by: Seq<(Text, bool)>,
+) -> bool {
+    exists|
+        texts: Table,
+        gathered: Table,
+        kept: Table,
+        wrote: Seq<Term>,
+        kinds: Seq<Term>,
+        keys: Seq<(Term, bool)>,
+        held: Seq<(Term, bool)>,
+    | #[trigger]
+        is_through(from, to, by, texts, gathered, kept, wrote, kinds, keys, held)
+}
+
+/// What is said of its rows.
+pub(in crate::spl) open spec fn kept_rows(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    by: Seq<(Text, bool)>,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> bool {
+    let n = start(cols_of(from), by, by.len());
+    let more = sorted_ones(me.whole(), cols_of(from), by, may);
+    &&& flows(me, to, more)
+    &&& order_known(names(me), to.order, kept_at(n))
+    &&& table_of(
+        to.plan.formal(),
+        names(me),
+        as_told(me.whole(), cols_of(to), to.order, kept_at(n), more),
+    )
+}
+
+/// Its rows are those of the table, sorted.
+pub(in crate::spl) proof fn lemma_sorted_through(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    may: spec_fn(Ground, Flow) -> bool,
+    by: Seq<(Text, bool)>,
+)
+    requires
+        flows(me, from, may),
+        cols_of(from).elements == Map::<Text, Text>::empty(),
+        keys_fit(me.whole(), cols_of(from), by, may),
+        sorted_through(from, to, by),
+    ensures
+        cols_of(to) == cols_of(from),
+        kept_rows(me, from, to, by, may),
+{
+    hide(cols_of);
+    hide(all_said);
+    hide(reads_kept);
+    hide(keys_fit);
+    hide(are_looks);
+    hide(goes_through);
+    hide(kept_rows);
+    let (texts, gathered, kept, wrote, kinds, keys, held) = choose|
+        texts: Table,
+        gathered: Table,
+        kept: Table,
+        wrote: Seq<Term>,
+        kinds: Seq<Term>,
+        keys: Seq<(Term, bool)>,
+        held: Seq<(Term, bool)>,
+    | #[trigger]
+        is_through(from, to, by, texts, gathered, kept, wrote, kinds, keys, held);
+    lemma_through(me, from, texts, gathered, kept, to, may, by, wrote, kinds, keys, held);
 }
 
 } // verus!

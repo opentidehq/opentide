@@ -537,6 +537,19 @@ pub(super) fn pinned(table: Table, lost: &[String]) -> Table {
     if !reads_one(keys.as_slice(), lost) {
         return table;
     }
+    pin_all(table)
+}
+
+/// The same whatever columns change.
+#[verus_spec(r =>
+    ensures
+        table.order is By ==> pins(table, r),
+        !(table.order is By) ==> r == table,
+)]
+pub(super) fn pin_all(table: Table) -> Table {
+    let Running::By(keys) = &table.order else {
+        return table;
+    };
     let mut set: Vec<(String, Term)> = Vec::new();
     let mut held: Vec<(Term, bool)> = Vec::new();
     let mut i = 0;

@@ -10,6 +10,10 @@
 //!
 //! Left out, and told by nothing: a number that a double has as another (`0.1e309`, `5e-400`).
 //!
+//! What is proved: `sort` by such fields where it keeps a number of rows ([`sorted`]), of the columns
+//! whose texts go together ([`mixed_told`](super::mixed_told)). Of `sort 0`, of `num()`, `str()` and
+//! `ip()`, and of `dedup` and `chart`, nothing is promised.
+//!
 //! Measured on Splunk 10.6.1, of each two of 40 texts and of some 34,000 pairs more, both ways. The
 //! columns in `tests/cases/spl.json` are of those.
 
@@ -87,22 +91,79 @@ use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, texts};
 
-use super::pins::pinned;
+#[cfg(verus_keep_ghost)]
+use super::cells::{cell, is_plain_row, lemma_reads_itself};
+#[cfg(verus_keep_ghost)]
+use super::expression::lines::lines;
+#[cfg(verus_keep_ghost)]
+use super::filled_all::window_fields;
+#[cfg(verus_keep_ghost)]
+use super::firsts::keeps;
+#[cfg(verus_keep_ghost)]
+use super::flows::{cols_of, lemma_goes_on_itself};
+#[cfg(verus_keep_ghost)]
+use super::mapped::{lemma_maps, maps, no_names, sets};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{sign_before, sort_keys as sort_keys_said};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, place_of};
+#[cfg(verus_keep_ghost)]
+use super::mixed_flows::{kinds_at, text_at};
+#[cfg(verus_keep_ghost)]
+use super::mixed_gathered::{is_gathering, kind_held, kinds_held, lemma_gathering, text_held};
+#[cfg(verus_keep_ghost)]
+use super::mixed_order::{looked, start};
+#[cfg(verus_keep_ghost)]
+use super::mixed_run::{all_said, lemma_look_count, look_fields, reads_kept};
+#[cfg(verus_keep_ghost)]
+use super::mixed_stage::{
+    gives_kind, is_through, lemma_gives_kinds, lemma_next_key, lemma_some_start, look_fits,
+    look_worth, named_said, says_text, sorted_through, text_kept, text_set,
+};
+#[cfg(verus_keep_ghost)]
+use super::mixed_told::{
+    is_auto, lemma_some_looked, lemma_texts_first, lemma_told_keys_any, told_any_sort,
+};
+use super::pins::pin_all;
+#[cfg(verus_keep_ghost)]
+use super::pins::pins;
+#[cfg(verus_keep_ghost)]
+use super::plain::Does;
 use super::plain::{Dedup, Sort, SortKey, Stage};
+use super::search::any_order;
 use super::sorted::MOST_SORTED;
+#[cfg(verus_keep_ghost)]
+use super::sorted::told_sort;
+#[cfg(verus_keep_ghost)]
+use super::staged::stage_said;
 use super::stages::numbered;
+#[cfg(verus_keep_ghost)]
+use super::stopped::{
+    carries, lemma_carries_first, lemma_carries_placed, lemma_carries_rests, lemma_node_rests,
+    lemma_rests_over, lemma_rests_through, rests,
+};
+use super::table::read_column;
 use super::table::{Kind, Running, Table, number, own, whole};
-use super::{Lowering, Made, Why, search};
+#[cfg(verus_keep_ghost)]
+use super::table::{keys_of, runs_by};
+use super::{Lowering, Made, Why};
 #[cfg(verus_keep_ghost)]
 use crate::called::bare;
 use crate::called::{in_ascii_case, plain_call};
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_arguments_give, lemma_calls};
+use crate::cast::as_a;
 #[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Chosen, Order as By, Plan};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{aggregate_json, is_node};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
 use crate::made::{each, plainly, says_term};
 use crate::profile::Profile;
@@ -111,19 +172,25 @@ use crate::texts::number::double;
 use crate::told::true_when;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
-#[cfg(verus_keep_ghost)]
 use crate::words::Kind as Cast;
 use crate::words::{
     Case, Depends, Dialect, MissingKey as Lacking, OnFailure, Repeats, TextUnit, Truth,
 };
+use opentide_core::duration::decimal_of;
+#[cfg(verus_keep_ghost)]
+use opentide_core::duration::decimal_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, one};
 
 /// A text that is a number and nothing else.
 #[verus_verify]
@@ -140,6 +207,7 @@ pub(in crate::spl) const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
 
 /// An address as `sort ip(…)` takes one: of four numbers or of six, each with a plus or none, and
 /// blanks before the first. Splunk 10.6.1: one of five, seven or eight is a text to it.
+#[verus_verify]
 const ADDRESS_OF_IP: &str =
     r"^[\t-\r ]*\+?(\d+)\.\+?(\d+)\.\+?(\d+)\.\+?(\d+)(?:\.\+?(\d+)\.\+?(\d+))?\z";
 
@@ -781,6 +849,7 @@ fn started_kind(of: &Term) -> Term {
     ensures
         forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
             ==> true_when(w, r, at, spelled(t)),
+        forall|w: World, at: Scope| #[trigger] worth(w, *of, at, Value::Missing) ==> true_when(w, r, at, false),
 )]
 fn is_spelled(of: &Term) -> Predicate {
     verus_exec_expr! { { hide(crate::told::worth); } };
@@ -811,6 +880,16 @@ fn is_spelled(of: &Term) -> Predicate {
                     assert(Value::Str(t) == Value::Str(texts[j]));
                 }
             }
+        }
+        assert forall|w: World, at: Scope| #[trigger] worth(w, *of, at, Value::Missing) implies true_when(w, r, at, false) by {
+            let texts = seq!["inf"@, "INF"@, "Inf"@, "Infinity"@, "INFINITY"@];
+            assert(worth(w, own, at, Value::Missing)) by {
+                reveal(crate::told::worth);
+            }
+            assert forall|i: int| 0 <= i < 5 implies worth(w, #[trigger] given[i], at, Value::Str(texts[i])) by {
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+            }
+            lemma_words_test(w, at, first, r, own, given, texts, Value::Missing);
         }
     }
     r
@@ -891,6 +970,7 @@ fn starts_number(of: &Term) -> Predicate {
     ensures
         forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
             ==> worth(w, r, at, kind_value(t)),
+        forall|w: World, at: Scope| #[trigger] worth(w, *of, at, Value::Missing) ==> worth(w, r, at, Value::Missing),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn kind(of: &Term) -> Term {
@@ -984,6 +1064,40 @@ fn kind(of: &Term) -> Term {
             }
             assert(k < 9 ==> worth(w, given[k].1, at, kind_value(t)));
             lemma_chosen(w, at, r, given, None, k, holds, kind_value(t));
+        }
+        assert forall|w: World, at: Scope| #[trigger] worth(w, *of, at, Value::Missing) implies worth(w, r, at, Value::Missing) by {
+            let u = Value::Missing;
+            let holds = Seq::new(9, |i: int| false);
+            lemma_missing_found(PLAIN@);
+            lemma_missing_found(DIGITS@);
+            lemma_missing_found(UNREAD@);
+            lemma_missing_found(MISSPELLED@);
+            lemma_missing_found(ADDRESS@);
+            assert(true_when(w, tests[0], at, false)) by {
+                let pair = seq![false, false];
+                assert(true_when(w, both[0], at, one_found(u, PLAIN@)));
+                assert(true_when(w, both[1], at, false));
+                assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] both[i], at, pair[i]) by {
+                    assert(i == 0 || i == 1);
+                }
+                lemma_all_of(w, at, tests[0], both, pair);
+                assert(!(forall|i: int| 0 <= i < pair.len() ==> pair[i])) by {
+                    assert(!pair[1]);
+                }
+            }
+            assert(true_when(w, tests[1], at, one_found(u, DIGITS@)));
+            assert(true_when(w, tests[2], at, one_found(u, PLAIN@)));
+            assert(true_when(w, tests[3], at, one_found(u, UNREAD@)));
+            assert(true_when(w, tests[4], at, one_found(u, MISSPELLED@)));
+            assert(true_when(w, tests[5], at, false));
+            assert(true_when(w, tests[6], at, one_found(u, ADDRESS@)));
+            assert(true_when(w, tests[7], at, false));
+            assert(true_when(w, tests[8], at, false));
+            assert forall|i: int| 0 <= i < 9 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {
+                assert(given[i].0 == tests[i]);
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8);
+            }
+            lemma_chosen(w, at, r, given, None, 9, holds, u);
         }
     }
     r
@@ -1594,8 +1708,9 @@ fn natural_text(of: &Term, more: Predicate) -> Term {
         forall|w: World, at: Scope, v: Value, b: bool| #[trigger] worth(w, *of, at, v) && sortable(v)
             && true_when(w, mixed, at, false) && #[trigger] true_when(w, more, at, b) && known_at(w, more, at)
             ==> forall|i: int| 0 <= i < 4 ==> worth(w, #[trigger] r@[i], at, natural_worth(v, b)[i]),
+        r@.len() == 4,
 )]
-fn natural(of: &Term, mixed: Predicate, more: Predicate) -> [Term; 4] {
+fn natural(of: &Term, mixed: Predicate, more: Predicate) -> Vec<Term> {
     verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(known_at); } };
     proof_decl! { let ghost (unmixed, gone) = (mixed, more); }
     let place = natural_place(of, mixed);
@@ -1603,7 +1718,7 @@ fn natural(of: &Term, mixed: Predicate, more: Predicate) -> [Term; 4] {
     let address = address(of);
     let text = natural_text(of, more);
     proof_decl! { let ghost given = seq![place, size, address, text]; }
-    let r = [place, size, address, text];
+    let r = vec![place, size, address, text];
     proof! {
         assert(r@ =~= given);
         assert forall|w: World, at: Scope, v: Value, b: bool| #[trigger] worth(w, *of, at, v) && sortable(v)
@@ -1842,12 +1957,13 @@ fn numeric_text(of: &Term) -> Term {
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
             && !one_found(v, UNREAD@)
             ==> forall|i: int| 0 <= i < 3 ==> worth(w, #[trigger] r@[i], at, num_worth(v)[i]),
+        r@.len() == 3,
 )]
-fn numeric(of: &Term) -> [Term; 3] {
+fn numeric(of: &Term) -> Vec<Term> {
     verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
     let (place, size, text) = (numeric_place(of), numeric_size(of), numeric_text(of));
     proof_decl! { let ghost given = seq![place, size, text]; }
-    let r = [place, size, text];
+    let r = vec![place, size, text];
     proof! {
         assert(r@ =~= given);
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
@@ -1863,18 +1979,38 @@ fn numeric(of: &Term) -> [Term; 3] {
 
 /// The keys of `sort ip(…)`: the addresses by their numbers, of which the shorter of two that begin
 /// alike is first, and then the others by the text.
-// unproved(pending #5244)
-fn by_address(of: &Term) -> [Term; 2] {
-    let is_one = || matches(of.again(), ADDRESS_OF_IP);
-    let numbers = |upto: u32| {
-        let all = (1..=upto).map(|group| number(part(of, ADDRESS_OF_IP, group)));
-        Term::call("list", all.collect())
-    };
+///
+/// Nothing is promised of what they are worth (#5244).
+#[verus_verify]
+fn by_address(of: &Term) -> Vec<Term> {
     let six = Predicate::present(part(of, ADDRESS_OF_IP, 5));
-    let all = Term::choose(vec![(six, numbers(6)), (is_one(), numbers(4))], None);
+    let (long, short) = (numbers_of(of, 6), numbers_of(of, 4));
+    let cases = vec![(six, long), (has(of, ADDRESS_OF_IP), short)];
+    let all = Term::choose(cases, None);
     let none = Term::constant(Constant::Missing);
-    let text = Term::choose(vec![(is_one(), none)], Some(of.again()));
-    [all, text]
+    let text = Term::choose(vec![(has(of, ADDRESS_OF_IP), none)], Some(of.again()));
+    vec![all, text]
+}
+
+/// The first numbers of an address, as a list.
+#[verus_spec(
+    requires
+        upto < 10,
+)]
+fn numbers_of(of: &Term, upto: u32) -> Term {
+    let mut all: Vec<Term> = Vec::new();
+    let mut group = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            upto < 10,
+            1 <= group <= upto + 1,
+        decreases upto + 1 - group,
+    ))]
+    while group <= upto {
+        all.push(number(part(of, ADDRESS_OF_IP, group)));
+        group += 1;
+    }
+    Term::call("list", all)
 }
 
 /// The four keys of a text in a column of these kinds. Where the kinds are a list of words with no
@@ -1887,8 +2023,9 @@ fn by_address(of: &Term) -> [Term; 2] {
             && !circles(|word: Text| has_word(k, word))
             ==> forall|i: int| 0 <= i < 4 ==> worth(w, #[trigger] r@[i], at,
                 natural_worth(v, goes_on_by(|word: Text| has_word(k, word)))[i]),
+        r@.len() == 4,
 )]
-fn keys_of_text(of: &Term, kinds: &Term) -> [Term; 4] {
+fn keys_of_text(of: &Term, kinds: &Term) -> Vec<Term> {
     verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(known_at); hide(has_word); } };
     let (mixed, more) = (mixes(kinds), goes_on(kinds));
     proof_decl! { let ghost (unmixed, gone) = (mixed, more); }
@@ -1908,105 +2045,523 @@ fn keys_of_text(of: &Term, kinds: &Term) -> [Term; 4] {
 }
 
 /// A column that is looked at as a whole before it is put in order.
+#[verus_verify]
 struct Look {
     /// The name that its text gets, and the text.
     text: (String, Term),
-    /// The name of the kinds of texts it has.
-    kinds: String,
-    /// What gathers them.
+    /// What gathers the kinds of texts it has, under a name of the same number.
     agg: Aggregate,
 }
 
-impl Look {
-    /// A look at a value as a text, by its number among those of a stage, and the keys that go by it.
-    // unproved(pending #5244)
-    fn of(at: usize, of: Term) -> (Self, [Term; 4]) {
-        let (name, kinds) = (format!("$text{at}"), format!("$kinds{at}"));
-        let (text, had) = (Term::field(&name, None), Term::field(&kinds, None));
-        let look = Self {
-            agg: Aggregate::new(&kinds, Agg::Set(kind(&text))),
-            text: (name, Term::call("cast", vec![of]).with("to", "string")),
-            kinds,
-        };
-        (look, keys_of_text(&text, &had))
+verus! {
+
+/// Whether a look is at this field, with this number among those of a stage.
+spec fn looks_at(look: Look, cols: Layout, name: Text, l: int) -> bool {
+    &&& look.text.0@ == text_at(l)
+    &&& says_text(cols, name, look.text.1)
+    &&& gathers_kind(look.agg, l)
+}
+
+/// Whether an aggregate gathers the kinds of the texts of this number.
+spec fn gathers_kind(agg: Aggregate, l: int) -> bool {
+    exists|term: Term| #[trigger]
+        gives_kind(term, l) && agg.formal() == aggregate_json(kinds_at(l), Agg::Set(term))
+}
+
+/// Whether these are the keys of a sort, and the looks at its fields.
+spec fn keys_told(
+    cols: Layout,
+    by: Seq<(Text, bool)>,
+    keys: Seq<(Term, bool)>,
+    looks: Seq<Look>,
+    n: nat,
+) -> bool {
+    &&& keys.len() == start(cols, by, n)
+    &&& all_said(cols, by, keys, n)
+    &&& looks.len() == look_fields(cols, by, n).len()
+    &&& forall|l: int|
+        0 <= l < looks.len() ==> looks_at(#[trigger] looks[l], cols, look_fields(cols, by, n)[l], l)
+}
+
+} // verus!
+
+/// A name of the module's own with a number behind it.
+#[verus_spec(r => ensures r@ == first@ + decimal_text(at as nat))]
+fn numbered_name(first: &str, at: usize) -> String {
+    let mut name = first.to_owned();
+    name.push_str(&decimal_of(at as u64));
+    name
+}
+
+/// A look at a value as a text, by its number among those of a stage, and the keys that go by it.
+#[verus_spec(r =>
+    ensures
+        r.0.text.0@ == text_at(at as int),
+        forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v)
+            ==> worth(w, r.0.text.1, here, as_kind(v, Cast::Str, None)),
+        gathers_kind(r.0.agg, at as int),
+        r.1@.len() == 4,
+        forall|w: World, here: Scope, c: int| 0 <= c < 4 && is_plain_row(here.row) && look_fits(at as int, here.row)
+            ==> #[trigger] worth(w, r.1@[c], here, look_worth(at as int, here.row)[c]),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn look_of(at: usize, of: Term) -> (Look, Vec<Term>) {
+    verus_exec_expr! { { hide(crate::told::worth); hide(in_double); hide(as_kind); hide(natural_worth); hide(has_word); hide(circles); hide(goes_on_by); } };
+    let (name, kinds) = (numbered_name("$text", at), numbered_name("$kinds", at));
+    let (text, had) = (read_column(&name), read_column(&kinds));
+    let kind_of = kind(&text);
+    proof_decl! { let ghost (term, l) = (kind_of, at as int); }
+    let agg = Aggregate::new(&kinds, Agg::Set(kind_of));
+    let keys = keys_of_text(&text, &had);
+    proof! {
+        assert(gives_kind(term, l)) by {
+            assert forall|w: World, here: Scope| is_plain_row(here.row) && sortable(text_held(here.row, l))
+                implies #[trigger] worth(w, term, here, kind_held(here.row, l)) by {
+                lemma_reads_itself(here.row, text_at(l));
+                assert(worth(w, text, here, text_held(here.row, l)));
+            }
+        }
+        assert forall|w: World, here: Scope, c: int| 0 <= c < 4 && is_plain_row(here.row) && look_fits(l, here.row)
+            implies #[trigger] worth(w, keys@[c], here, look_worth(l, here.row)[c]) by {
+            lemma_reads_itself(here.row, text_at(l));
+            lemma_reads_itself(here.row, kinds_at(l));
+            let (v, k) = (text_held(here.row, l), kinds_held(here.row, l));
+            assert(worth(w, text, here, v));
+            assert(worth(w, had, here, k));
+        }
+    }
+    let look = Look {
+        text: (name, as_a(of, Cast::Str, None)),
+        agg,
+    };
+    (look, keys)
+}
+
+/// A field as one text where it has several values, a line feed between them.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> worth(w, r, at, if list { lines(v) } else { v }),
+)]
+fn in_one(of: &Term, list: bool) -> Term {
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let r = if list { in_lines(copy) } else { copy };
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies worth(w, r, at, if list { lines(v) } else { v }) by {
+            assert(worth(w, own, at, v)) by {
+                reveal(crate::told::worth);
+            }
+        }
+    }
+    r
+}
+
+/// The terms of a key by a field as it is, and the look that they go by where it may be a text.
+#[verus_spec(r =>
+    ensures
+        named_said(cols_of(*table), name@, old(looks)@.len() as int, r@),
+        if looked(cols_of(*table), name@) {
+            &&& final(looks)@.len() == old(looks)@.len() + 1
+            &&& final(looks)@ == old(looks)@.push(final(looks)@.last())
+            &&& looks_at(final(looks)@.last(), cols_of(*table), name@, old(looks)@.len() as int)
+        } else {
+            final(looks)@ == old(looks)@
+        },
+)]
+fn auto_key(name: &str, table: &Table, looks: &mut Vec<Look>) -> Vec<Term> {
+    verus_exec_expr! { { hide(crate::told::worth); hide(as_kind); hide(natural_worth); hide(is_plain_row); } };
+    let known = table.column(name);
+    let read = table.read(name);
+    proof_decl! { let ghost (cols, place) = (cols_of(*table), place_of(cols_of(*table), name@)); let ghost given = read; }
+    proof! {
+        assert forall|w: World, here: Scope| is_plain_row(here.row) implies #[trigger] worth(w, given, here, one(cell(here.row, place))) by {
+            lemma_reads_itself(here.row, place);
+        }
+    }
+    if matches!(known.kind, Kind::Num | Kind::Time) {
+        let r = vec![read];
+        proof! { assert(r@ =~= seq![given]); }
+        return r;
+    }
+    let text = in_one(&read, known.list);
+    let (look, keys) = look_of(looks.len(), text);
+    proof! {
+        assert(says_text(cols, name@, look.text.1)) by {
+            assert forall|w: World, here: Scope| is_plain_row(here.row) implies #[trigger] worth(w, look.text.1, here,
+                text_kept(known.list, one(cell(here.row, place)))) by {
+                assert(worth(w, given, here, one(cell(here.row, place))));
+            }
+        }
+    }
+    looks.push(look);
+    keys
+}
+
+/// The terms of a key of a sort. None where it has a function that is not known.
+#[verus_spec(r =>
+    ensures
+        is_auto(*item) ==> {
+            &&& r is Some
+            &&& named_said(cols_of(*table), item.name@, old(looks)@.len() as int, r->0@)
+            &&& if looked(cols_of(*table), item.name@) {
+                &&& final(looks)@.len() == old(looks)@.len() + 1
+                &&& final(looks)@ == old(looks)@.push(final(looks)@.last())
+                &&& looks_at(final(looks)@.last(), cols_of(*table), item.name@, old(looks)@.len() as int)
+            } else {
+                final(looks)@ == old(looks)@
+            }
+        },
+)]
+fn one_key(item: &SortKey, table: &Table, looks: &mut Vec<Look>) -> Option<Vec<Term>> {
+    let name = item.name.as_str();
+    let known = table.column(name);
+    let Some(how) = &item.how else {
+        return Some(auto_key(name, table, looks));
+    };
+    if how.as_str() == "auto" || matches!(known.kind, Kind::Time) {
+        return Some(auto_key(name, table, looks));
+    }
+    let read = table.read(name);
+    if how.as_str() == "num" && matches!(known.kind, Kind::Num) {
+        return Some(vec![read]);
+    }
+    let text = in_one(&read, known.list);
+    if how.as_str() == "num" {
+        Some(numeric(&text))
+    } else if how.as_str() == "str" {
+        Some(vec![text])
+    } else if how.as_str() == "ip" {
+        Some(by_address(&text))
+    } else {
+        None
     }
 }
 
-/// The order of a sort, and the columns to look at first.
-// unproved(pending #5244)
+/// The keys of a sort, and the columns to look at first.
+#[verus_spec(r =>
+    ensures
+        sort_keys_said(items@, turned) matches Some(by) ==> (r matches Some((keys, looks))
+            && keys_told(cols_of(*table), by, keys@, looks@, by.len())),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn sort_keys(
     items: &[Option<SortKey>],
     turned: bool,
     table: &Table,
-) -> Option<(Running, Vec<Look>)> {
-    let (mut keys, mut looks) = (Vec::new(), Vec::new());
+) -> Option<(Vec<(Term, bool)>, Vec<Look>)> {
+    verus_exec_expr! { { hide(all_said); hide(named_said); hide(looks_at); hide(looked); } };
+    let mut keys: Vec<(Term, bool)> = Vec::new();
+    let mut looks: Vec<Look> = Vec::new();
     // `- a b` is descending by both, and `-a b` by the first alone.
     let mut held = false;
-    for item in items {
-        let item = item.as_ref()?;
-        let down = item.sign.unwrap_or(held);
+    let mut i = 0;
+    proof_decl! { let ghost (cols, by) = (cols_of(*table), sort_keys_said(items@, turned)->0); }
+    proof! { assert(all_said(cols, by, Seq::empty(), 0)) by { reveal(all_said); } }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            held == sign_before(items@, i - 1),
+            cols == cols_of(*table),
+            by == sort_keys_said(items@, turned)->0,
+            sort_keys_said(items@, turned) is Some ==> keys_told(cols, by, keys@, looks@, i as nat),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        proof_decl! { let ghost (told, had, seen) = (sort_keys_said(items@, turned) is Some, keys@, looks@); }
+        proof! {
+            if told {
+                assert(items@[i as int] is Some);
+            }
+        }
+        let Some(item) = &items[i] else {
+            return None;
+        };
+        let down = match item.sign {
+            Some(down) => down,
+            None => held,
+        };
         if item.apart && item.sign.is_some() {
             held = down;
         }
-        let known = table.column(&item.name);
-        let read = table.read(&item.name);
-        let how = item.how.as_deref().unwrap_or("auto");
-        // Several values are one text, a line feed between them.
-        let text = || {
-            let field = read.again();
-            if known.list { in_lines(field) } else { field }
-        };
-        let of = match how {
-            _ if known.kind == Kind::Time => vec![read],
-            "num" | "auto" if known.kind == Kind::Num => vec![read],
-            "num" => numeric(&text()).into(),
-            "str" => vec![text()],
-            "ip" => by_address(&text()).into(),
-            "auto" => {
-                let (look, of) = Look::of(looks.len(), text());
-                looks.push(look);
-                of.into()
+        let down = down != turned;
+        let of = one_key(item, table, &mut looks)?;
+        proof_decl! { let ghost (terms, more) = (of@, of@.map_values(|t: Term| (t, down))); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == terms,
+                more == terms.map_values(|t: Term| (t, down)),
+                keys@ == had + more.take(iter.index() as int),
+        ))]
+        for key in of {
+            keys.push((key, down));
+            proof! { assert(more.take(iter.index() as int + 1) =~= more.take(iter.index() as int).push((key, down))); }
+        }
+        proof! {
+            assert(more.take(more.len() as int) =~= more);
+            if told {
+                let n = i as nat;
+                assert(by[n as int] == (item.name@, down));
+                assert(more.map_values(|k: (Term, bool)| k.0) =~= terms);
+                lemma_look_count(cols, by, n);
+                lemma_next_key(cols, by, had, more, n);
+                let (before, after) = (look_fields(cols, by, n), look_fields(cols, by, n + 1));
+                assert forall|l: int| 0 <= l < looks@.len() implies looks_at(#[trigger] looks@[l], cols, after[l], l) by {
+                    if l < seen.len() {
+                        assert(looks@[l] == seen[l]);
+                        assert(after[l] == before[l]);
+                    }
+                }
             }
-            _ => return None,
-        };
-        keys.extend(of.into_iter().map(|key| (key, down != turned)));
+        }
+        i += 1;
     }
-    (!keys.is_empty()).then_some((Running::By(keys), looks))
+    if keys.is_empty() {
+        proof! {
+            if sort_keys_said(items@, turned) is Some {
+                lemma_some_start(cols, by, by.len());
+            }
+        }
+        return None;
+    }
+    Some((keys, looks))
 }
 
-/// A table in the order of a sort, and the columns that it reads of a node that looks at the whole
-/// column first.
-// unproved(pending #5244)
+/// A table with what some of its columns hold as a whole, in no order.
+#[verus_spec(r =>
+    ensures
+        r.order is Unknown,
+        cols_of(r) == cols_of(table),
+        r.listed == table.listed,
+        exists|texts: Plan| #[trigger] looked_through(table, texts, r, looks@),
+)]
+fn looked_at(table: Table, looks: Vec<Look>) -> Table {
+    let mut texts: Vec<(String, Term)> = Vec::new();
+    let mut aggs: Vec<Aggregate> = Vec::new();
+    proof_decl! { let ghost (from, all) = (table, looks@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            texts@ =~= Seq::new(iter.index() as nat, |l: int| all[l].text),
+            aggs@ =~= Seq::new(iter.index() as nat, |l: int| all[l].agg),
+    ))]
+    for look in looks {
+        texts.push(look.text);
+        aggs.push(look.agg);
+    }
+    proof_decl! { let ghost (set, gathers) = (texts@, aggs@); }
+    let plan = table.plan.map(texts);
+    proof_decl! { let ghost mid = plan; }
+    let order = any_order();
+    proof_decl! { let ghost by = Chosen::<By>::chosen(order); }
+    let r = Table {
+        plan: plan.window(Keys::None, order, Frame::All, aggs),
+        columns: table.columns,
+        closed: table.closed,
+        clock: table.clock,
+        arrival: table.arrival,
+        order: Running::Unknown,
+        listed: table.listed,
+    };
+    proof! {
+        lemma_maps(mid.formal(), from.plan.formal(), set);
+        assert(is_node(r.plan.formal(), "window"@, window_fields(mid.formal(), by, gathers))) by {
+            let keys = Keys::<Term>::None;
+            assert(keys.of() =~= Seq::<Term>::empty());
+            assert(seq![("input"@, mid.formal()), ("partition"@, each(keys.of()))] + keys.options() + seq![("order"@, by)]
+                + seq![("frame"@, Frame::All.formal())] + seq![("aggs"@, each(gathers))] =~= window_fields(mid.formal(), by, gathers));
+        }
+        assert(looked_through(from, mid, r, all));
+    }
+    r
+}
+
+verus! {
+
+/// Whether the plan of a table sets the texts of some looks, and then gathers their kinds.
+spec fn looked_through(from: Table, texts: Plan, to: Table, looks: Seq<Look>) -> bool {
+    &&& maps(
+        texts.formal(),
+        from.plan.formal(),
+        sets(Seq::new(looks.len(), |l: int| looks[l].text)),
+        None,
+        no_names(),
+    )
+    &&& runs_by(formal::Json::List(Seq::empty()), Seq::empty())
+    &&& is_node(
+        to.plan.formal(),
+        "window"@,
+        window_fields(
+            texts.formal(),
+            formal::Json::List(Seq::empty()),
+            Seq::new(looks.len(), |l: int| looks[l].agg),
+        ),
+    )
+}
+
+/// Whether the keys of a sort are fields, and the column of one is looked at as a whole.
+spec fn goes_by_looks(cols: Layout, items: Seq<Option<SortKey>>, turned: bool) -> bool {
+    sort_keys_said(items, turned) matches Some(by) && look_fields(cols, by, by.len()).len() > 0
+}
+
+/// So the table goes through those with the texts, the kinds and the keys.
+#[verifier::spinoff_prover]
+proof fn lemma_goes_through(
+    from: Table,
+    texts: Plan,
+    gathered: Table,
+    ordered: Table,
+    to: Table,
+    by: Seq<(Text, bool)>,
+    keys: Seq<(Term, bool)>,
+    looks: Seq<Look>,
+)
+    requires
+        looked_through(from, texts, gathered, looks),
+        gathered.order is Unknown,
+        cols_of(gathered) == cols_of(from),
+        ordered == (Table { order: ordered.order, ..gathered }),
+        ordered.order matches Running::By(all) && all@ == keys,
+        pins(ordered, to),
+        keys_told(cols_of(from), by, keys, looks, by.len()),
+    ensures
+        sorted_through(from, to, by),
+{
+    hide(all_said);
+    hide(says_text);
+    hide(gives_kind);
+    hide(is_gathering);
+    let cols = cols_of(from);
+    let wrote = Seq::new(looks.len(), |l: int| looks[l].text.1);
+    let kinds = Seq::new(
+        looks.len(),
+        |l: int|
+            choose|term: Term| #[trigger]
+                gives_kind(term, l) && looks[l].agg.formal() == aggregate_json(
+                    kinds_at(l),
+                    Agg::Set(term),
+                ),
+    );
+    let fields = look_fields(cols, by, by.len());
+    assert forall|l: int| 0 <= l < looks.len() implies gives_kind(#[trigger] kinds[l], l)
+        && looks[l].agg.formal() == aggregate_json(kinds_at(l), Agg::Set(kinds[l])) by {
+        assert(looks_at(looks[l], cols, fields[l], l));
+    }
+    lemma_gives_kinds(kinds);
+    let with = Table { plan: texts, order: Running::Unknown, ..from };
+    let kept = Table { order: Running::Unknown, ..to };
+    assert forall|l: int| 0 <= l < fields.len() implies says_text(
+        cols,
+        #[trigger] fields[l],
+        wrote[l],
+    ) by {
+        assert(looks_at(looks[l], cols, fields[l], l));
+    }
+    assert(sets(Seq::new(looks.len(), |l: int| looks[l].text)) =~= text_set(wrote)) by {
+        assert forall|l: int| 0 <= l < looks.len() implies (#[trigger] looks[l]).text.0@ == text_at(
+            l,
+        ) by {
+            assert(looks_at(looks[l], cols, fields[l], l));
+        }
+    }
+    let aggs = Seq::new(looks.len(), |l: int| looks[l].agg);
+    assert forall|p: means::Plan| #[trigger]
+        says_plan(gathered.plan.formal(), p) implies is_gathering(p, with.plan.formal(), kinds) by {
+        assert forall|k: int| 0 <= k < aggs.len() implies (#[trigger] aggs[k]).formal()
+            == aggregate_json(kinds_at(k), Agg::Set(kinds[k])) by {
+            let term = kinds[k];
+            assert(aggs[k] == looks[k].agg);
+        }
+        lemma_gathering(gathered.plan.formal(), with.plan.formal(), kinds, aggs, p);
+    }
+    let held = keys_of(to.order);
+    assert(reads_kept(keys, held));
+    assert(is_through(from, to, by, with, gathered, kept, wrote, kinds, keys, held));
+}
+
+/// And its plan stops where that of the table does.
+proof fn lemma_look_carries(from: Table, texts: Plan, gathered: Table, looks: Seq<Look>)
+    requires
+        looked_through(from, texts, gathered, looks),
+    ensures
+        rests(gathered.plan.formal(), from.plan.formal()),
+{
+    letters!["node" "input" "partition" "order" "frame" "aggs"];
+    lemma_rests_over(texts.formal(), from.plan.formal());
+    lemma_node_rests(
+        gathered.plan.formal(),
+        "window"@,
+        texts.formal(),
+        window_fields(
+            texts.formal(),
+            formal::Json::List(Seq::empty()),
+            Seq::new(looks.len(), |l: int| looks[l].agg),
+        ),
+    );
+    lemma_rests_through(gathered.plan.formal(), texts.formal(), from.plan.formal());
+}
+
+} // verus!
+
+/// A table in the order of a sort; the flag says whether it goes by what a column holds as a whole.
+/// Then its keys are columns from here on where `read` says that a stage reads them, and no later
+/// stage works them out again.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok((to, any)) => {
+                &&& to.order is By
+                &&& rests(to.plan.formal(), table.plan.formal()) || to.plan == table.plan
+                &&& read && goes_by_looks(cols_of(table), items@, turned) ==> any
+                    && sorted_through(table, to, sort_keys_said(items@, turned)->0)
+            },
+            Err(from) => from == table && sort_keys_said(items@, turned) is None,
+        },
+)]
 fn in_order(
     items: &[Option<SortKey>],
     turned: bool,
+    read: bool,
     table: Table,
-) -> Result<(Table, Vec<String>), Table> {
+) -> Result<(Table, bool), Table> {
+    verus_exec_expr! { { hide(keys_told); hide(looked_through); hide(pins); } };
     #[cfg(test)]
-    super::untold::note("sort by", "a field of no known kind");
-    let Some((order, looks)) = sort_keys(items, turned, &table) else {
+    if items
+        .iter()
+        .flatten()
+        .any(|item| item.how.as_ref().is_some_and(|how| how != "auto"))
+    {
+        super::untold::note("sort by", "a function of a field");
+    }
+    let Some((keys, looks)) = sort_keys(items, turned, &table) else {
         return Err(table);
     };
-    let reads = looks
-        .iter()
-        .flat_map(|look| [look.text.0.clone(), look.kinds.clone()])
-        .collect();
-    let table = looked_at(table, looks);
-    Ok((Table { order, ..table }, reads))
-}
-
-/// A table with what some of its columns hold as a whole.
-// unproved(pending #5244)
-fn looked_at(table: Table, looks: Vec<Look>) -> Table {
+    proof_decl! { let ghost (from, all, seen) = (table, keys@, looks@); }
     if looks.is_empty() {
-        return table;
+        proof! { reveal(keys_told); }
+        let order = Running::By(keys);
+        return Ok((Table { order, ..table }, false));
     }
-    let all = Keys::by(Vec::new(), Lacking::Same);
-    let (texts, aggs) = looks.into_iter().map(|look| (look.text, look.agg)).unzip();
-    table.with(|plan| {
-        plan.map(texts)
-            .window(all, search::any_order(), Frame::All, aggs)
-    })
+    let gathered = looked_at(table, looks);
+    proof_decl! { let ghost (mid, texts) = (gathered, choose|texts: Plan| #[trigger] looked_through(from, texts, gathered, seen)); }
+    let order = Running::By(keys);
+    let ordered = Table { order, ..gathered };
+    proof_decl! { let ghost with = ordered; }
+    proof! { lemma_look_carries(from, texts, mid, seen); }
+    if !read {
+        #[cfg(test)]
+        super::untold::note("sort by", "a field of no known kind, all rows");
+        return Ok((ordered, true));
+    }
+    let to = pin_all(ordered);
+    proof! {
+        reveal(pins);
+        lemma_rests_over(to.plan.formal(), mid.plan.formal());
+        lemma_rests_through(to.plan.formal(), mid.plan.formal(), from.plan.formal());
+        if let Some(by) = sort_keys_said(items@, turned) {
+            lemma_goes_through(from, texts, mid, with, to, by, all, seen);
+        }
+    }
+    Ok((to, true))
 }
 
 /// The rows of a `chart` by one field: by its key as `sort` compares a text, and then by the key
@@ -2018,7 +2573,7 @@ pub(super) fn charted(name: &str, table: Table) -> Table {
         let order = Running::By(vec![(read, false)]);
         return Table { order, ..table };
     }
-    let (look, keys) = Look::of(0, read.again());
+    let (look, keys) = look_of(0, read.again());
     let keys = keys.into_iter().chain([read]).map(|key| (key, false));
     let order = Running::By(keys.collect());
     Table {
@@ -2028,36 +2583,118 @@ pub(super) fn charted(name: &str, table: Table) -> Table {
 }
 
 /// `sort` by a field that may be a text: the running order, and the first 10000 rows, or as many as
-/// it says; 0 is all.
-// unproved(pending #5244)
+/// it says; 0 is all. Of all the rows nothing is promised: it may be that no stage reads their
+/// order, so the keys are no columns, which no run could say of texts that go in a circle.
+#[verus_spec(r =>
+    requires
+        !told_sort(cols_of(table), *of, *sort),
+    ensures
+        match r {
+            Ok(made) => (forall|me: Lowering| #[trigger] carries(me, table, me, made.table))
+                && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, made.table, *of, first)]
+                    of.does == Does::Sort(*sort) ==> stage_said(me, table, me, made.table, *of, first),
+            Err(from) => from == table && !told_any_sort(cols_of(table), *of, *sort),
+        },
+)]
 pub(super) fn sorted(
     profile: &Profile,
     of: &Stage,
     sort: &Sort,
     table: Table,
 ) -> Result<Made, Table> {
+    verus_exec_expr! { { hide(rests); hide(sorted_through); } };
+    proof! { reveal(told_any_sort); }
     // `limit` wins over a number that stands by itself, wherever they are.
     let Some(limit) = limit_of(of) else {
         return Err(table);
     };
-    let (n, stated) = match limit.or(sort.number.as_deref()).map(count_of) {
-        None => (MOST_SORTED, false),
-        Some(Some(n)) => (n, true),
-        Some(None) => return Err(table),
+    let number = match (limit, &sort.number) {
+        (Some(limit), _) => Some(limit),
+        (None, Some(number)) => Some(number.as_str()),
+        (None, None) => None,
     };
-    let (table, looks) = in_order(&sort.keys, sort.turned, table)?;
+    let (n, stated) = match number {
+        None => (MOST_SORTED, false),
+        Some(number) => match count_of(number) {
+            Some(n) => (n, true),
+            None => return Err(table),
+        },
+    };
+    proof_decl! { let ghost from = table; }
+    let (table, any) = match in_order(sort.keys.as_slice(), sort.turned, n > 0, table) {
+        Ok(found) => found,
+        Err(table) => return Err(table),
+    };
+    proof_decl! { let ghost mid = table; }
+    proof! {
+        if told_any_sort(cols_of(from), *of, *sort) {
+            lemma_some_looked(cols_of(from), *of, *sort);
+        }
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, mid) by {
+            lemma_goes_on_itself(me);
+            if mid.plan == from.plan {
+                lemma_carries_placed(me, from, mid);
+            } else {
+                lemma_carries_rests(me, from, me, mid);
+            }
+        }
+    }
     if n == 0 {
-        let left_out = looks
-            .is_empty()
-            .then_some("an order is written in the stage that reads it");
+        let left_out = if any {
+            None
+        } else {
+            Some("an order is written in the stage that reads it")
+        };
+        proof! {
+            assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, mid, *of, first)]
+                of.does == Does::Sort(*sort) implies stage_said(me, from, me, mid, *of, first) by {
+                lemma_goes_on_itself(me);
+                assert(!told_any_sort(cols_of(from), *of, *sort)) by {
+                    if told_any_sort(cols_of(from), *of, *sort) {
+                        reveal(told_any_sort);
+                        lemma_told_keys_any(cols_of(from), *of, *sort);
+                    }
+                }
+            }
+        }
         return Ok(Made { table, left_out });
     }
-    // The keys are columns from here on, and no later stage works them out again.
-    let table = pinned(table, &looks);
     let order = table.running(profile);
-    Ok(table
-        .with(|plan| plan.keep(limited(n, stated), Keys::None, order))
-        .into())
+    let limit = limited(n, stated);
+    proof_decl! { let ghost (said, most, keys) = (order.formal(), limit.formal(), keys_of(mid.order)); }
+    let to = Table {
+        plan: table.plan.keep(limit, Keys::None, order),
+        ..table
+    };
+    proof! {
+        let none = Seq::<formal::Json>::empty();
+        let start = seq![("input"@, mid.plan.formal()), ("n"@, most), ("per"@, formal::Json::List(none))];
+        assert(start + Seq::<(Text, formal::Json)>::empty() =~= start);
+        assert(each(Seq::<Term>::empty()) == formal::Json::List(none)) by {
+            assert(each(Seq::<Term>::empty())->List_0 =~= none);
+        }
+        assert(keeps(to.plan.formal(), mid.plan.formal(), n as nat, none, Lacking::Drop, keys)) by {
+            assert(super::firsts::counts(most, n as nat) && runs_by(said, keys));
+        }
+        let fields = start + seq![("order"@, said)];
+        letters!["node" "input" "n" "per" "order"];
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, to) by {
+            lemma_goes_on_itself(me);
+            assert(carries(me, from, me, mid));
+            lemma_carries_first(me, mid, me, to, fields);
+        }
+        assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, to, *of, first)]
+            of.does == Does::Sort(*sort) implies stage_said(me, from, me, to, *of, first) by {
+            lemma_goes_on_itself(me);
+            if told_any_sort(cols_of(from), *of, *sort) {
+                lemma_texts_first(me, from, mid, to, *of, first, *sort, keys, n as nat);
+            }
+        }
+    }
+    Ok(Made {
+        table: to,
+        left_out: None,
+    })
 }
 
 /// `dedup` with a `sortby` of a field that may be a text: the first rows of each key in that order.
@@ -2082,8 +2719,7 @@ pub(super) fn deduped(
         Some(false) => Lacking::Drop,
     };
     let keys = me.keys_named(&dedup.names, &table);
-    let (table, looks) = in_order(&dedup.keys, false, table)?;
-    let table = pinned(table, &looks);
+    let (table, _) = in_order(&dedup.keys, false, true, table)?;
     let order = table.running(me.session.profile());
     Ok(table.with(|plan| plan.keep(limited(n, stated), Keys::by(keys, missing), order)))
 }

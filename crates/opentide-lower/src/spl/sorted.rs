@@ -6,7 +6,8 @@
 //!
 //! Left out, by name ([`told_sort`], [`counted`]):
 //! - a field of which nothing is known but that it may be a text: `sort` goes by the number that a
-//!   text starts with, or by the four of an address ([`mixed`](super::mixed), which no proof covers);
+//!   text starts with, or by the four of an address. [`mixed`](super::mixed) lowers it, and
+//!   [`mixed_told`](super::mixed_told) says what is promised;
 //! - a function around a field but `auto`, and a number that a `keep` cannot hold;
 //! - rows where such a field has several values, which are one text to `sort`; where its number,
 //!   written as a text and read again, is another or a whole number from 2^53, which Splunk compares
@@ -56,6 +57,10 @@ use super::meaning::stages::rows::{
 use super::meaning::stages::{Flow, Searched, command};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{known_of, place_of, plain as as_splunk_has};
+#[cfg(verus_keep_ghost)]
+use super::mixed_order::key_in_reach;
+#[cfg(verus_keep_ghost)]
+use super::mixed_told::{lemma_told_keys_any, sort_in_reach, told_any_sort};
 #[cfg(verus_keep_ghost)]
 use super::pins::{field_json, lemma_held_keys};
 #[cfg(verus_keep_ghost)]
@@ -544,6 +549,7 @@ pub(in crate::spl) proof fn lemma_sorts(
             keys@,
             sort_keys_said(items@, turned)->0,
         )),
+        r is Some ==> told_keys(cols_of(*table), items@),
 )]
 pub(super) fn sort_keys(
     items: &[Option<SortKey>],
@@ -558,6 +564,8 @@ pub(super) fn sort_keys(
         invariant
             i <= items@.len(),
             held == sign_before(items@, i - 1),
+            keys@.len() == i,
+            forall|k: int| 0 <= k < i ==> told_key(cols_of(*table), #[trigger] items@[k]),
             told_keys(cols_of(*table), items@) ==> {
                 let by = sort_keys_said(items@, turned)->0;
                 &&& keys@.len() == i
@@ -654,7 +662,8 @@ pub(super) fn sorted(
             }
             assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, table, *of, first)]
                 of.does == Does::Sort(*sort) implies stage_said(me, from, me, table, *of, first) by {
-                if told_sort(cols_of(from), *of, *sort) {
+                if told_any_sort(cols_of(from), *of, *sort) {
+                    lemma_told_keys_any(cols_of(from), *of, *sort);
                     lemma_sorted_all(me, from, table, *of, first, *sort, by);
                 } else {
                     lemma_goes_on_itself(me);
@@ -694,7 +703,8 @@ pub(super) fn sorted(
         }
         assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, to, *of, first)]
             of.does == Does::Sort(*sort) implies stage_said(me, from, me, to, *of, first) by {
-            if told_sort(cols_of(from), *of, *sort) {
+            if told_any_sort(cols_of(from), *of, *sort) {
+                lemma_told_keys_any(cols_of(from), *of, *sort);
                 lemma_sorted_first(me, from, mid, to, *of, first, *sort, by, n as nat);
             } else {
                 lemma_goes_on_itself(me);
@@ -990,6 +1000,7 @@ proof fn lemma_keys_reached(
 )
     requires
         of.does == Does::Sort(sort),
+        told_keys(cols, sort.keys@),
         reached(me.whole(), cols, of, may),
     ensures
         forall|g: Ground, f: Flow, i: int|
@@ -1009,7 +1020,19 @@ proof fn lemma_keys_reached(
         sort.keys@,
         f.rows[i],
     ) by {
-        assert(in_reach(asks_of(g, me.whole()), cols, of, f.rows[i]));
+        let s = asks_of(g, me.whole());
+        assert(in_reach(s, cols, of, f.rows[i]));
+        reveal(sort_in_reach);
+        reveal(keys_in_reach);
+        let by = sort_keys_said(sort.keys@, sort.turned)->0;
+        assert forall|k: int| 0 <= k < sort.keys@.len() implies (
+        #[trigger] sort.keys@[k] matches Some(key) ==> counted(
+            field_of(s, cols, f.rows[i], key.name@),
+        )) by {
+            assert(told_key(cols, sort.keys@[k]));
+            assert(by[k].0 == sort.keys@[k]->0.name@);
+            assert(key_in_reach(s, cols, f.rows[i], by[k].0));
+        }
     }
 }
 
