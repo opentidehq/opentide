@@ -112,19 +112,45 @@ fn a_text_that_an_argument_makes_is_written_up_to_the_room_and_no_more() {
     assert_eq!(boxed(&call(1)), 1);
 }
 
-/// A saved search that only makes tables is a box at its call; one that does something else too
-/// is read as its stages.
+/// A table that a saved search defines is read by the stages behind its call, also where the
+/// search does nothing else. What no page decides stays a box: two tables of one name, a name
+/// that is read before its table is made, and a saved search that reads a table of the query.
 #[test]
-fn a_saved_search_of_tables_alone_is_a_box() {
-    let table = "defineTable(query={t=def}, name=\"roles\", include=[u, role])";
-    let is_box = |body: String| {
-        let module = module("a=1 | $s() | b=2", &with(&[("s", body)]));
-        module.contains("\"box\":\"saved search\"")
+fn a_table_of_a_called_saved_search_is_read_behind_the_call() {
+    let table = r#"defineTable(query={t=def}, name="roles", include=[u, role])"#;
+    let read = r#"match(file="roles", field=u, include=role)"#;
+    let definitions = with(&[
+        ("tables", table.to_owned()),
+        ("twice", format!("{table} | {table}")),
+        ("made", format!("{table} | t=*")),
+        ("outer", "$tables() | t=use".to_owned()),
+        ("use", read.to_owned()),
+    ]);
+    let is = |query: String| {
+        let module = module(&query, &definitions);
+        let (table, file) = ("\"plan\":\"table::roles\"", "\"reference\":\"roles\"");
+        assert!(!module.contains(file), "{query}: {module}");
+        (
+            module.contains(table),
+            module.matches("\"box\":\"match\"").count(),
+        )
     };
-    assert!(is_box(table.to_owned()));
-    assert!(is_box(format!("{table} | {table}")));
-    assert!(!is_box(format!("{table} | y=1")));
-    assert!(!is_box("y=1".to_owned()));
+    for call in ["$tables()", "$made()", "$outer()", "a=1 | $tables() | b=2"] {
+        assert_eq!(is(format!("{call} | {read}")), (true, 0), "{call}");
+    }
+    // A table that nothing reads changes no answer.
+    assert_eq!(is("$tables() | t=use".to_owned()), (false, 0));
+    for query in [
+        format!("$twice() | {read}"),
+        format!("$tables() | $tables() | {read}"),
+        format!("$tables() | {table} | {read}"),
+        format!("{table} | $tables() | {read}"),
+        format!("{read} | $tables()"),
+        format!("{table} | $use()"),
+        "$tables() | $use()".to_owned(),
+    ] {
+        assert_eq!(is(query.clone()), (false, 1), "{query}");
+    }
 }
 
 /// A name that a saved search has, and the query has not, is the query's: `parseTimestamp()` also

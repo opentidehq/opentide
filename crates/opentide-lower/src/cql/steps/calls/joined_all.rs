@@ -120,6 +120,59 @@ const LIMIT: u32 = 100_000;
 /// The most that it may be told to read: "Minimum 1", "Maximum 200000".
 const MOST_LIMIT: u32 = 200_000;
 
+/// Whether each of these sets a field of these names, which may be set, to what the event
+/// holds there.
+spec fn keep_themselves(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    fields: Seq<Field>,
+    held: Seq<Text>,
+) -> bool {
+    forall|k: int|
+        0 <= k < fields.len() ==> {
+            &&& (#[trigger] fields[k]).name@ == held[k]
+            &&& can_set(cols, held[k])
+            &&& !fields[k].number
+            &&& worth_there(names, query, cols, fields[k].value, |q: Asked| field(q, held[k]))
+        }
+}
+
+/// One more of them is one more that does.
+proof fn lemma_one_more_keeps(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    fields: Seq<Field>,
+    held: Seq<Text>,
+    one: Field,
+)
+    requires
+        fields.len() == held.len(),
+        keep_themselves(names, query, cols, fields, held),
+        can_set(cols, one.name@),
+        !one.number,
+        worth_there(names, query, cols, one.value, |q: Asked| field(q, one.name@)),
+    ensures
+        keep_themselves(names, query, cols, fields.push(one), held.push(one.name@)),
+{
+    let (more, known) = (fields.push(one), held.push(one.name@));
+    assert forall|k: int| 0 <= k < more.len() implies {
+        &&& (#[trigger] more[k]).name@ == known[k]
+        &&& can_set(cols, known[k])
+        &&& !more[k].number
+        &&& worth_there(names, query, cols, more[k].value, |q: Asked| field(q, known[k]))
+    } by {
+        if k < fields.len() {
+            assert(more[k] == fields[k]);
+            assert(known[k] == held[k]);
+        } else {
+            assert(more[k] == one);
+            assert(known[k] == one.name@);
+        }
+    }
+}
+
 /// Stages one after another are what may be behind them composed, so that what a
 /// subquery's rows may be is what its stages give of the events it reads.
 pub(super) proof fn lemma_reads_sub(source: May, said: Seq<Stage>)
@@ -530,7 +583,6 @@ impl Lowerer<'_> {
     /// The columns of the fields of `include` that are read from the event until a stage
     /// sets them, set to what they hold: an event that a left join finds nothing for
     /// keeps them.
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[verus_spec(
         requires
             old(flow).told(self.query@, self.plans()),
@@ -558,12 +610,7 @@ impl Lowerer<'_> {
                 plans == self.plans(),
                 held.len() == fields@.len(),
                 forall|i: int| 0 <= i < inc@.len() ==> can_set(before, (#[trigger] inc@[i])@),
-                forall|k: int| 0 <= k < fields@.len() ==> {
-                    &&& (#[trigger] fields@[k]).name@ == held[k]
-                    &&& can_set(before, held[k])
-                    &&& !fields@[k].number
-                    &&& worth_there(plans, query, before, fields@[k].value, |q: Asked| field(q, held[k]))
-                },
+                keep_themselves(plans, query, before, fields@, held),
                 forall|i: int| 0 <= i < next ==> read_stays(before, (#[trigger] inc@[i])@)
                     || held.contains(inc@[i]@),
             decreases inc@.len() - next,
@@ -574,7 +621,6 @@ impl Lowerer<'_> {
                 let value = self.read(name, &flow.cols, at).0;
                 proof! {
                     lemma_plans_vendors(*self);
-                    lemma_worth_there(plans, query, before, value, |q: Asked| field(q, name@));
                 }
                 proof_decl! { let ghost (some, values) = (held, fields@); }
                 fields.push(Field {
@@ -585,22 +631,13 @@ impl Lowerer<'_> {
                 proof! {
                     held = some.push(name@);
                     assert(held[some.len() as int] == name@);
+                    lemma_worth_there(plans, query, before, value, |q: Asked| field(q, name@));
+                    lemma_one_more_keeps(plans, query, before, values, some, fields@[values.len() as int]);
                     assert forall|i: int| 0 <= i < next + 1 implies read_stays(before, (#[trigger] inc@[i])@)
                         || held.contains(inc@[i]@) by {
                         if i < next && some.contains(inc@[i]@) {
                             let k = some.index_of(inc@[i]@);
                             assert(held[k] == inc@[i]@);
-                        }
-                    }
-                    assert forall|k: int| 0 <= k < fields@.len() implies {
-                        &&& (#[trigger] fields@[k]).name@ == held[k]
-                        &&& can_set(before, held[k])
-                        &&& !fields@[k].number
-                        &&& worth_there(plans, query, before, fields@[k].value, |q: Asked| field(q, held[k]))
-                    } by {
-                        if k < values.len() {
-                            assert(fields@[k] == values[k]);
-                            assert(held[k] == some[k]);
                         }
                     }
                 }
@@ -630,6 +667,7 @@ impl Lowerer<'_> {
                 &&& holds_field(plans, query, before, says(k), fields@[k].number)
             } by {
                 assert(can_set(before, fields@[k].name@));
+                assert(says(k) == |q: Asked| field(q, fields@[k].name@));
                 super::branches::lemma_field_holds(plans, query, before, held[k], false);
             }
             let s = flow.shape(query);

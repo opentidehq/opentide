@@ -20,7 +20,15 @@
 //!   the order of may leave them in any;
 //! - that a search without an aggregate shows its newest 200 events: a filter alert takes them
 //!   all, and the module says so as a bound;
-//! - what `pending_holds` stands for, and a call that `unread_means` is asked of.
+//! - that an order is kept until a stage reads it: what is said of `sort()` and `top()` lets their
+//!   rows stand in any order, so a module that forgot the order of `sort(a)` before `head(1)`,
+//!   and gave any row, would meet this. The lowering makes such a `head()` a box;
+//! - which call a box is of: a box under any name meets any stage, so nothing says that the
+//!   answer that stands there is the one to the stage as it is written (`is_box`);
+//! - which fields a later stage reads (`read_later`, which no proof defines): a stage that makes
+//!   fields no query names, as `kvParse()`, is said only for those that one does;
+//! - what a call means that is not read yet (`unread_means`, not defined either);
+//! - what `pending_holds` stands for.
 use opentide_cql::reading::Pipeline;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Event as Logged, Run, Scope, Table, is_order};
@@ -43,7 +51,7 @@ use crate::form::{From, Limit, Plan};
 use crate::made::{each_its_name, lemma_there, module_says, says_plan};
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of};
+use crate::told::plans::{Ground, Names, ground, has_all, has_plans, lemma_table_of};
 
 #[cfg(verus_keep_ghost)]
 use super::flow::chain::first_layout;
@@ -54,6 +62,7 @@ use super::flow::{
     self, May, Shape, Stage, alike, all_alike, arranged, behind, event_of, events, firsts, flows,
     in_turn, logged, logged_fields, only, sits, sound, text_files, vendors,
 };
+use super::kept_tables::Tables;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
@@ -66,7 +75,7 @@ use super::stages::read::joins::read_as;
 use super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
 use super::steps::pending_holds;
-use super::{Flow, Lowerer, TAIL, join};
+use super::{Flow, Lowerer, TAIL};
 
 verus! {
 
@@ -419,6 +428,30 @@ proof fn lemma_answers(
     assert(gives_result(m, s.query, stages, s.cols));
 }
 
+/// All is granted of a run that is granted where no stage is read: the tables of the query
+/// are what the pages say to its end.
+proof fn lemma_all_granted(was: Lowerer<'_>, now: Lowerer<'_>)
+    requires
+        was.starts(),
+        has_all(now.plans(), was.plans()),
+    ensures
+        now.plans() == flow::names_of(now.s.named(), now.s.alone()),
+{
+    assert(was.tables.fit(was.raw_plans()));
+    let full = now.raw_plans().given;
+    assert(was.raw_plans().given == full);
+    if !now.sure() {
+        let m: means::Module = arbitrary();
+        flow::lemma_some_flow_is_met(m);
+        let w = choose|w: World|
+            w.module == m && admits(m, w.env) && vendors(#[trigger] ground(w)) && logged_fields(
+                ground(w),
+            ) && text_files(ground(w));
+        assert(full(ground(w)));
+        assert(!(now.plans().given)(ground(w)));
+    }
+}
+
 } // verus!
 
 #[verus_verify]
@@ -429,6 +462,7 @@ impl Lowerer<'_> {
         requires
             pending_holds(),
             old(self).depth == 0,
+            old(self).starts(),
             pipeline.steps@ == read_as(old(self).query@).steps@,
         ensures
             r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> answers(it.module@, old(self).query@),
@@ -450,8 +484,12 @@ impl Lowerer<'_> {
         self.all_read(&flow.cols);
         proof_decl! { let ghost plan = flow.plan.formal(); }
         let main = self.tail(flow);
+        proof_decl! { let ghost done = *self; }
         let session = std::mem::replace(&mut self.s, Session::new(self.profile, self.query));
-        proof! { assert(names == flow::names_of(session.named(), session.alone())); }
+        proof! {
+            lemma_all_granted(*old(self), done);
+            assert(names == flow::names_of(session.named(), session.alone()));
+        }
         let r = session.finish_boxing(main);
         proof! {
             if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
@@ -468,7 +506,9 @@ impl Lowerer<'_> {
             final(self).plans() == old(self).plans(),
     )]
     fn all_unread(&mut self) {
-        let left = tables_left(&mut self.tables);
+        proof_decl! { let ghost was = *self; }
+        let left = std::mem::replace(&mut self.tables, Tables::new()).into_all();
+        proof! { self.kept@ = was.sure(); }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -502,11 +542,4 @@ impl Lowerer<'_> {
         }
         flow.plan
     }
-}
-
-/// The tables that a query defines, taken out of what the lowering keeps.
-// unproved(library): vstd has no specification of `BTreeMap::into_values`; it claims nothing
-#[verus_verify(external_body)]
-fn tables_left(of: &mut std::collections::BTreeMap<String, join::Table>) -> Vec<join::Table> {
-    std::mem::take(of).into_values().collect()
 }

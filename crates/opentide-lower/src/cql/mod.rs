@@ -20,6 +20,7 @@ mod asks;
 mod branch;
 mod buckets;
 mod call;
+mod calm;
 mod captures;
 mod chooses;
 #[cfg(verus_keep_ghost)]
@@ -43,6 +44,7 @@ mod holding;
 mod included;
 mod join;
 mod json;
+mod kept_tables;
 mod keyed_all;
 mod keyed_test;
 mod kv_build;
@@ -83,7 +85,6 @@ mod values;
 pub mod whole;
 mod wide;
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
@@ -105,6 +106,7 @@ use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans;
 
+use kept_tables::Tables;
 use names::Names;
 pub use saved::Definitions;
 
@@ -422,7 +424,10 @@ struct Lowerer<'q> {
     /// `@timezone` and `@error`.
     stamp_read: bool,
     /// The tables `defineTable()` made.
-    tables: BTreeMap<String, join::Table>,
+    tables: Tables,
+    /// Whether each of them has given what the pages say of it so far.
+    #[cfg(verus_keep_ghost_body)]
+    kept: Ghost<bool>,
     /// How many names were made up.
     names: usize,
     /// How many columns that rows are ordered by.
@@ -1394,9 +1399,53 @@ pub(in crate::cql) proof fn lemma_told_text(flow: Flow, q1: Text, q2: Text, name
 }
 
 impl Lowerer<'_> {
-    /// The plans that have a name by now.
-    pub closed spec fn plans(self) -> plans::Names {
+    /// The plans that have a name by now, in a run of a query of LogScale's.
+    spec fn raw_plans(self) -> plans::Names {
         flow::names_of(self.s.named(), self.s.alone())
+    }
+
+    /// Whether each table that it has gives what the pages say of its call, and has done so
+    /// since the first. Once this is not so nothing is granted any more, so that a stage
+    /// that leaves `plans().given` as it was has kept the tables what they were.
+    spec fn sure(self) -> bool {
+        self.kept@ && self.tables.fit(self.raw_plans())
+    }
+
+    /// Whether no stage has been read, so that there is no table.
+    spec fn starts(self) -> bool {
+        self.kept@ && self.tables.entries().len() == 0
+    }
+
+    /// The plans that have a name by now, and what is granted of a run: what the vendor
+    /// answers and holds, and that the tables are what the pages say.
+    pub closed spec fn plans(self) -> plans::Names {
+        plans::Names { given: granted(self.sure(), self.raw_plans().given), ..self.raw_plans() }
+    }
+}
+
+/// This where it is sure, else nothing.
+spec fn granted(sure: bool, given: spec_fn(plans::Ground) -> bool) -> spec_fn(
+    plans::Ground,
+) -> bool {
+    if sure {
+        given
+    } else {
+        |g: plans::Ground| false
+    }
+}
+
+/// The tables are what they were where more plans got a name, and nothing else changed.
+proof fn lemma_still_sure(was: Lowerer<'_>, now: Lowerer<'_>)
+    requires
+        now.tables == was.tables,
+        now.kept@ == was.sure(),
+        plans::has_all(now.raw_plans(), was.raw_plans()),
+    ensures
+        now.plans().given == was.plans().given,
+        plans::has_all(now.plans(), was.plans()),
+{
+    if was.sure() {
+        kept_tables::lemma_still_fit(was.tables, was.raw_plans(), now.raw_plans());
     }
 }
 
@@ -1479,6 +1528,7 @@ impl<'q> Lowerer<'q> {
         ensures
             r.query == query,
             r.depth == 0,
+            r.starts(),
     )]
     fn new(
         profile: &'static Profile,
@@ -1486,6 +1536,7 @@ impl<'q> Lowerer<'q> {
         saved: &'q saved::Saved,
         files: Option<wide::Files>,
     ) -> Self {
+        proof_with! { kept: Ghost(true) }
         Self {
             s: Session::new(profile, query),
             query,
@@ -1497,7 +1548,7 @@ impl<'q> Lowerer<'q> {
             profile,
             depth: 0,
             stamp_read: times::reads_stamp_fields(query, saved),
-            tables: BTreeMap::new(),
+            tables: Tables::new(),
             names: 0,
             orders: 0,
             ahead: false,
