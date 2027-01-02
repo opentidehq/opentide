@@ -335,7 +335,7 @@ proof fn lemma_goes_inside(array: Text, name: Text)
 }
 
 /// The column of another field than the array's, outside it, stays.
-proof fn lemma_column_stays(array: Text, name: Text)
+pub(in crate::cql) proof fn lemma_column_stays(array: Text, name: Text)
     requires
         array.len() > 0,
         array[0] != '$',

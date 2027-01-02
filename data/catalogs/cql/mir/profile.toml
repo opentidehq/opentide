@@ -242,10 +242,6 @@ name = "once_root"
 reason = "The page does not say whether the `maxPerRoot` of includeMatchesOnceOnly counts every match of a root, or only those that keep to events not used before."
 
 [[open]]
-name = "eval_target"
-reason = "The page of array:sort() says that other array functions leave the elements past those they write too; that of array:eval() says that the array does not exist where no element passes, and nothing of an array the event has already."
-
-[[open]]
 name = "intersection_missing"
 reason = "No page says whether an event without the array counts for array:intersection()."
 
