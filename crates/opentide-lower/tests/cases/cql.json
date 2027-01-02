@@ -11145,6 +11145,18 @@
       "a": "3"
      }
     ]
+   },
+   "boxes": {
+    "readFile": {
+     "else": [
+      {
+       "a": "1"
+      },
+      {
+       "a": "2"
+      }
+     ]
+    }
    }
   },
   "rows": [
@@ -29247,6 +29259,44 @@
     "id": "1",
     "from": "peter",
     "to": "anders"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin keeps the keys that meet a clause with a negated function",
+  "query": "selfJoin(field=id, where=[{from=peter},{!in(to, values=[anders])}], collect=[from])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "peter\ny"
    }
   ]
  }

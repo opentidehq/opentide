@@ -60,6 +60,9 @@ use super::columns::{
 #[cfg(verus_keep_ghost)]
 use super::orders::counted;
 
+#[cfg(verus_keep_ghost)]
+use super::super::arrays::in_any_order;
+
 verus! {
 
 // ---- Pipelines and functions inside a call
@@ -1198,7 +1201,7 @@ pub open spec fn read_file_says(query: Text, call: Call, depth: nat, stage: Stag
                         spelled(named[i])->0,
                         depth,
                         #[trigger] tables[i],
-                    )) && stage == read_stage(tables, include, limit)
+                    )) && stage == in_any_order(read_stage(tables, include, limit))
         },
         _ => false,
     }
@@ -1212,7 +1215,9 @@ pub open spec fn named_text(arg: Arg) -> bool {
     }
 }
 
-/// The stage of `readFile()` of these files and tables.
+/// The stage of `readFile()` of these files and tables, in the order of their rows.
+/// The rows of a module's table of a file stand in no order that it keeps, so the
+/// stages behind take them in any (`in_any_order`, as behind a sort).
 pub open spec fn read_stage(tables: Seq<Rows>, include: Include, limit: Option<nat>) -> Stage {
     |g: Ground, before: Events, after: Events|
         exists|files: Seq<Events>| #[trigger]
