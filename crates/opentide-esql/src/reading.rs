@@ -881,6 +881,7 @@ struct Taker<'a> {
 
 /// Takes the values beside one: `n == 1` makes an `IN` with each other `n ==`, and `n != 1`
 /// holds wherever they do.
+// unproved(library): only the reader reads it
 fn all_but<'a>(of: &'a [Word<'a>], value: i64, is_bound: bool) -> Vec<Taker<'a>> {
     let taker = |least, most| Taker {
         of,
@@ -1204,6 +1205,16 @@ fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
         }
         _ => false,
     };
+    // `TO_LOWER(k) == "A"` holds nowhere, and the index is not asked.
+    let can_be = |of: &Expr, text: &Expr| match (&of.says, &text.says) {
+        (Says::Call(call), Says::Text(Some(text))) if call.name == "to_lower" => {
+            text.to_lowercase() == *text
+        }
+        (Says::Call(call), Says::Text(Some(text))) if call.name == "to_upper" => {
+            text.to_uppercase() == *text
+        }
+        _ => true,
+    };
     let is_constant = |of: &Expr| !of.has_name && !of.has_parameter;
     let is_in_index = |of: &Expr| depth < DEEPEST && is_in_index(of, computed, depth + 1);
     match &of.says {
@@ -1217,10 +1228,10 @@ fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
             is_in_index(of)
         }
         Says::Null => true,
-        Says::Compare(Compare::Eq | Compare::Ne, left, right)
+        Says::Compare(op @ (Compare::Eq | Compare::Ne), left, right)
             if is_in_case(left) && is_constant(right) || is_constant(left) && is_in_case(right) =>
         {
-            true
+            *op == Compare::Ne || can_be(left, right) && can_be(right, left)
         }
         Says::Compare(_, left, right) => {
             is_column(left) && is_constant(right)
@@ -1229,7 +1240,10 @@ fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
         }
         Says::In(of, _, values) => is_column(of) && values.iter().all(is_constant),
         Says::IsNull(of, _) => is_column(of),
-        Says::Like(like) => is_column(&like.of) || is_in_case(&like.of),
+        Says::Like(like) => {
+            is_column(&like.of)
+                || is_in_case(&like.of) && like.patterns.iter().all(|text| can_be(&like.of, text))
+        }
         // The words of a text are in the index too.
         Says::Match(field, _) => is_stored(field),
         Says::Call(call) => match (call.name.as_str(), call.args.as_slice()) {
@@ -1359,15 +1373,55 @@ fn conditions(of: &SyntaxNode) -> Vec<SyntaxNode> {
     }
 }
 
+/// The names of columns in a node, but for those in a subquery, which has columns of its own.
+// unproved(library): it walks a `rowan` node
+fn own_names(node: &SyntaxNode) -> Vec<SyntaxNode> {
+    let (mut names, mut stack) = (Vec::new(), vec![node.clone()]);
+    while let Some(of) = stack.pop() {
+        if of.kind() == K::QUALIFIED_NAME {
+            names.push(of);
+        } else if !of.children().any(|of| of.kind() == K::FROM_COMMAND) {
+            stack.extend(of.children());
+        }
+    }
+    names
+}
+
 /// A `WHERE` that the engine makes one of with others.
 struct Together {
     condition: SyntaxNode,
-    /// The sides of its `AND` that are put before the commands between them, and those that stay.
-    own: Vec<SyntaxNode>,
-    rest: Vec<SyntaxNode>,
+    /// The columns it reads that are put before the commands between them, and whether it tests
+    /// each for a null.
+    names: Vec<(ByteSpan, bool)>,
+    /// Those that are computed between them: a side of its `AND` that reads one stays.
+    computed: Vec<ByteSpan>,
     /// Whether an `INLINE STATS` is between it and the last: its rows are still those that the
     /// aggregates are of, so it stays, and what is left of it holds after them too.
     is_counted: bool,
+}
+
+/// The sides of an `AND` that are put beside the other conditions, and those that stay since they
+/// read a column computed in between.
+// unproved(library): only the reader reads it
+fn parted(of: &Sides, run: &[Together], told: &[Part]) -> (Vec<Sides>, Vec<Sides>) {
+    let (mut go, mut stay) = (Vec::new(), Vec::new());
+    let mut stack = vec![of];
+    while let Some(side) = stack.pop() {
+        let mut numbers = Vec::new();
+        side.numbers(&mut numbers);
+        let stays = numbers.iter().filter_map(|n| told.get(*n)).any(|part| {
+            let within = |at: &ByteSpan| part.of.at.start <= at.start && at.end <= part.of.at.end;
+            run.iter().flat_map(|one| &one.computed).any(within)
+        });
+        match side {
+            _ if !stays => go.push(side.clone()),
+            Sides::Two(true, one, other) | Sides::Taken(_, _, true, one, other) => {
+                stack.extend([&**other, &**one]);
+            }
+            _ => stay.push(side.clone()),
+        }
+    }
+    (go, stay)
 }
 
 /// From the first of some conditions to the end of the last.
@@ -1617,9 +1671,8 @@ impl<'q> Reader<'q> {
             for command in pipeline.children() {
                 match command.kind() {
                     K::WHERE_COMMAND if !firsts.is_empty() => {
-                        for of in command.descendants() {
-                            let name = (of.kind() == K::QUALIFIED_NAME).then(|| self.name(&of));
-                            let first = name.flatten().and_then(|name| firsts.get(&name));
+                        for of in own_names(&command) {
+                            let first = self.name(&of).and_then(|name| firsts.get(&name));
                             if let Some((_, words)) = first {
                                 let place = self.place(at(&of));
                                 // As many as the first name has: `a.b` is three.
@@ -1667,6 +1720,7 @@ impl<'q> Reader<'q> {
     }
 
     /// Which words stand at a place.
+    // unproved(library): `slice::partition_point`
     fn place(&self, at: ByteSpan) -> Range<usize> {
         let first = self.starts.partition_point(|start| *start < at.start);
         first..self.starts.partition_point(|start| *start < at.end)
@@ -1863,7 +1917,6 @@ impl Reader<'_> {
     }
 
     /// What a node says, but for its spaces and the case of its keywords.
-    // unproved(library): it reads a `rowan` node
     fn said(&self, node: &SyntaxNode) -> &[Word<'_>] {
         self.words(at(node))
     }
@@ -2233,76 +2286,155 @@ impl Reader<'_> {
     // unproved(library): it walks `rowan` nodes
     fn put_together(&self, pipeline: &SyntaxNode, depth: usize) {
         let (mut run, mut computed) = (Vec::new(), Vec::new());
+        // Whether only `WHERE` and `SORT` are in the run, so that all of its columns are still
+        // there, and the keys of the `INLINE STATS` before it.
+        let (mut is_plain, mut keys) = (true, Vec::new());
         for command in pipeline.children() {
-            match command.kind() {
+            let is_over = match command.kind() {
                 K::WHERE_COMMAND => {
-                    let Some(condition) = command.children().next() else {
+                    let condition = command.children().next();
+                    let one = condition.and_then(|of| self.beside_others(of, &computed, &keys));
+                    run.extend(one.filter(|_| run.len() < MOST_SIDES));
+                    false
+                }
+                K::SORT_COMMAND => false,
+                K::INLINE_STATS_COMMAND => {
+                    let Some(sets) = self.stats_sets(&command) else {
                         continue;
                     };
-                    let is_computed = |side: &SyntaxNode| {
-                        let mut names = side
-                            .descendants()
-                            .filter(|of| of.kind() == K::QUALIFIED_NAME);
-                        !computed.is_empty()
-                            && names.any(|of| {
-                                self.name(&of).is_none_or(|name| computed.contains(&name))
-                            })
-                    };
-                    if run.len() < MOST_SIDES {
-                        let (rest, own): (Vec<SyntaxNode>, Vec<SyntaxNode>) =
-                            conditions(&condition).into_iter().partition(is_computed);
-                        // As the query writes it, where all of it is put before the `EVAL`.
-                        let own = if rest.is_empty() {
-                            vec![condition.clone()]
-                        } else {
-                            own
-                        };
-                        run.push(Together {
-                            condition,
-                            own,
-                            rest,
-                            is_counted: false,
-                        });
-                    }
-                }
-                K::INLINE_STATS_COMMAND if self.counts(&command, &run, &mut computed) => {
-                    self.read_together(&run, depth);
-                    for one in &mut run {
-                        one.is_counted = true;
+                    let is_keyed = has(&command, K::BY_KW);
+                    let is_read = run
+                        .iter()
+                        .flat_map(|one: &Together| &one.names)
+                        .any(|(at, _)| sets.iter().any(|name| self.is_called(*at, name)));
+                    let is_first = run.iter().all(|one| !one.is_counted);
+                    if is_plain && is_first && !is_keyed && !is_read {
+                        self.read_together(&run, depth);
+                        for one in &mut run {
+                            one.is_counted = true;
+                        }
+                        computed.extend(sets);
+                        false
+                    } else {
+                        true
                     }
                 }
                 _ => {
                     // What is moved over an `INLINE STATS` reads the columns as they are there.
-                    let is_counted = run.last().is_some_and(|one| one.is_counted);
-                    if is_counted && command.kind() != K::SORT_COMMAND
+                    is_plain &= run.is_empty();
+                    run.last().is_some_and(|one| one.is_counted)
                         || self.leaves_rows(&command, &mut computed).is_none()
-                    {
-                        self.read_together(&run, depth);
-                        (run, computed) = (Vec::new(), Vec::new());
-                    }
                 }
+            };
+            if is_over {
+                self.read_together(&run, depth);
+                (run, computed) = (Vec::new(), Vec::new());
+                is_plain = true;
+                keys = self.stats_keys(&command);
             }
         }
         self.read_together(&run, depth);
     }
 
-    /// Adds the columns that an `INLINE STATS` sets, and says whether none of them is one that a
-    /// condition before it reads.
-    // unproved(library): it walks `rowan` nodes
-    fn counts(&self, stats: &SyntaxNode, run: &[Together], computed: &mut Vec<String>) -> bool {
-        let mut sets = Vec::new();
-        if self
-            .compute(stats, &mut sets, &mut MOST_SIDES.clone())
-            .is_none()
+    /// A condition as one of a run. None for one that the engine puts before the run, since it
+    /// reads only the keys of the `INLINE STATS` there, and for one with a subquery.
+    // unproved(library): it walks a `rowan` node
+    fn beside_others(
+        &self,
+        condition: SyntaxNode,
+        computed: &[String],
+        keys: &[String],
+    ) -> Option<Together> {
+        if condition
+            .descendants()
+            .any(|of| of.kind() == K::FROM_COMMAND)
         {
-            return false;
+            return None;
         }
-        let mut read = run.iter().flat_map(|one| one.condition.descendants());
-        let is_read = read.any(|of| {
-            of.kind() == K::QUALIFIED_NAME && self.name(&of).is_none_or(|name| sets.contains(&name))
-        });
-        computed.extend(sets);
-        !is_read
+        let all = own_names(&condition);
+        let is_in = |of: &SyntaxNode, names: &[String]| {
+            self.name(of).is_none_or(|name| names.contains(&name))
+        };
+        if !keys.is_empty() && all.iter().all(|of| is_in(of, keys)) {
+            return None;
+        }
+        let (stay, go): (Vec<_>, Vec<_>) = all.iter().partition(|of| is_in(of, computed));
+        let is_test = |of: &SyntaxNode| {
+            let mut around = of.ancestors().skip(1);
+            let of = around.find(|of| of.kind() != K::PARENTHESIZED_EXPRESSION);
+            of.is_some_and(|of| of.kind() == K::IS_NULL_EXPRESSION)
+        };
+        Some(Together {
+            names: go.iter().map(|of| (at(of), is_test(of))).collect(),
+            computed: stay.iter().map(|of| at(of)).collect(),
+            condition,
+            is_counted: false,
+        })
+    }
+
+    /// Whether the name of a column at a place is this one.
+    // unproved(library): it compares texts
+    fn is_called(&self, at: ByteSpan, name: &str) -> bool {
+        let words = self.words(at).iter().map(|(_, text)| *text);
+        words.collect::<String>() == name
+    }
+
+    /// The columns that an `INLINE STATS` sets. None where nothing after it reads one of them:
+    /// the engine takes such a command away.
+    // unproved(library): it walks `rowan` nodes
+    fn stats_sets(&self, stats: &SyntaxNode) -> Option<Vec<String>> {
+        let mut sets = Vec::new();
+        let mut is_by = false;
+        for part in stats.children_with_tokens() {
+            is_by |= part.kind() == K::BY_KW;
+            let Some(field) = part.as_node() else {
+                continue;
+            };
+            if has(field, K::EQ) {
+                let name = field.children().next();
+                sets.push(name.and_then(|of| self.name(&of)).unwrap_or_default());
+            } else if !is_by || {
+                // `BY k` leaves the column as it is.
+                let inner = field.children().next().map(|of| of.kind());
+                ![Some(field.kind()), inner].contains(&Some(K::QUALIFIED_NAME))
+            } {
+                sets.push(self.text(field).to_owned());
+            }
+        }
+        let after = std::iter::successors(stats.next_sibling(), SyntaxNode::next_sibling);
+        for command in after.take(MOST_SIDES) {
+            let is_name = |of: &SyntaxNode| match of.kind() {
+                K::NAME_PATTERN if self.text(of).contains('*') => true,
+                K::NAME_PATTERN | K::QUALIFIED_NAME => {
+                    self.name(of).is_none_or(|name| sets.contains(&name))
+                }
+                _ => false,
+            };
+            let is_read = command.descendants().any(|of| is_name(&of));
+            if command.kind() == K::DROP_COMMAND {
+                return (!is_read || sets.len() > 1).then_some(sets);
+            }
+            if is_read {
+                break;
+            }
+            if matches!(command.kind(), K::KEEP_COMMAND | K::STATS_COMMAND) {
+                return None;
+            }
+        }
+        Some(sets)
+    }
+
+    /// The columns that an `INLINE STATS` groups by.
+    // unproved(library): it walks a `rowan` node
+    fn stats_keys(&self, stats: &SyntaxNode) -> Vec<String> {
+        if stats.kind() != K::INLINE_STATS_COMMAND {
+            return Vec::new();
+        }
+        let parts = stats.children_with_tokens();
+        let keys = parts.skip_while(|part| part.kind() != K::BY_KW);
+        let keys = keys.filter_map(|part| part.into_node());
+        let names = keys.filter(|of| !has(of, K::EQ));
+        names.map(|of| self.text(&of).to_owned()).collect()
     }
 
     /// Adds the columns that a command between two `WHERE`s sets or names anew. None for one that
@@ -2326,43 +2458,46 @@ impl Reader<'_> {
         }
     }
 
-    /// Whether a condition asks for the null of a column that another one reads.
-    // unproved(library): it walks `rowan` nodes
+    /// Whether a condition asks for the null of a column that another one reads, and none asks for
+    /// the null of one three times: what the engine makes of that has no rule (#6268).
+    // unproved(library): it compares tokens of the query
     fn ask_null_of_another(&self, run: &[Together]) -> bool {
-        run.iter().enumerate().any(|(n, one)| {
-            let tests = one.own.iter().flat_map(SyntaxNode::descendants);
-            let mut tests = tests.filter_map(|of| {
-                let is_test = of.kind() == K::IS_NULL_EXPRESSION;
-                let name = is_test.then(|| of.children().next()).flatten()?;
-                let name = bare(&name);
-                (name.kind() == K::QUALIFIED_NAME).then(|| self.words(at(&name)))
-            });
-            tests.any(|name| {
-                let mut others = run.iter().enumerate().filter(|(m, _)| *m != n);
-                others.any(|(_, other)| {
-                    other.own.iter().any(|side| {
-                        let mut words = self.words(at(side)).windows(name.len().max(1));
-                        words.any(|of| of == name)
-                    })
-                })
-            })
-        })
+        let numbered = run.iter().enumerate();
+        let names = numbered.flat_map(|(n, one)| one.names.iter().map(move |of| (n, of)));
+        // Of each column: the condition that reads it first, whether another does, and how many
+        // tests for a null it has.
+        let mut read: BTreeMap<Vec<&str>, (usize, bool, usize)> = BTreeMap::new();
+        for (n, (at, is_test)) in names {
+            let words = self.words(*at).iter().map(|(_, text)| *text).collect();
+            let of = read.entry(words).or_insert((n, false, 0));
+            of.1 |= of.0 != n;
+            of.2 += usize::from(*is_test);
+        }
+        // A column computed in between that is called as one before it is another.
+        let mut computed = run.iter().flat_map(|one| &one.computed);
+        let is_other = computed.any(|at| {
+            let words: Vec<&str> = self.words(*at).iter().map(|(_, text)| *text).collect();
+            read.contains_key(&words)
+        });
+        !is_other
+            && read
+                .values()
+                .any(|(_, is_shared, tests)| *is_shared && *tests > 0)
+            && read.values().all(|(_, _, tests)| *tests < 3)
     }
 
     /// Reads conditions that all have to hold as one, and keeps what is left of each.
     // unproved(library): it walks `rowan` nodes
     fn read_together(&self, run: &[Together], depth: usize) {
-        let is_over = run.last().is_none_or(|one| one.is_counted);
-        if run.len() < 2 || is_over || depth > DEEPEST || !self.ask_null_of_another(run) {
+        if run.len() < 2 || depth > DEEPEST || run.last().is_none_or(|one| one.is_counted) {
             return;
         }
         let all: Vec<(Vec<SyntaxNode>, Vec<ByteSpan>)> = run
             .iter()
-            .flat_map(|one| &one.own)
-            .map(|of| every_side(&bare(of)))
+            .map(|one| every_side(&bare(&one.condition)))
             .collect();
         let sides: Vec<&SyntaxNode> = all.iter().flat_map(|(sides, _)| sides).collect();
-        if sides.len() > MOST_SIDES {
+        if sides.len() > MOST_SIDES || !self.ask_null_of_another(run) {
             return;
         }
         let was_where = self.is_where.replace(true);
@@ -2373,13 +2508,14 @@ impl Reader<'_> {
             read: Vec::new(),
             asks_null: true,
         };
-        let mut written: Vec<Sides> = Vec::new();
+        let (mut written, mut stay): (Vec<Sides>, Vec<Vec<Sides>>) = (Vec::new(), Vec::new());
         for one in run {
-            let sides = one.own.iter().map(|of| self.sides(of, &mut told, depth));
-            let two = |left, right| Sides::Two(true, Box::new(left), Box::new(right));
             // The engine simplifies each by itself before it makes one of them.
-            let own = sides.reduce(two);
-            written.extend(own.map(|own| own.simplified(&mut told, true)));
+            let of = self.sides(&one.condition, &mut told, depth);
+            let (go, here) = parted(&of.simplified(&mut told, true), run, &told.sides);
+            let two = |left, right| Sides::Two(true, Box::new(left), Box::new(right));
+            written.extend(go.into_iter().reduce(two));
+            stay.push(here);
         }
         // The last two are one first: `a AND (b AND c)`.
         let written = written
@@ -2400,37 +2536,18 @@ impl Reader<'_> {
             self.seen.borrow_mut().extend(read);
             return;
         }
-        let mut left: Vec<Vec<Expr>> = run.iter().map(|_| Vec::new()).collect();
-        let mut stack = vec![&of];
-        while let Some(side) = stack.pop() {
-            match side {
-                Sides::Two(true, one, other) | Sides::Taken(_, _, true, one, other) => {
-                    stack.extend([&**other, &**one]);
-                }
-                Sides::Constant(true) => {}
-                Sides::Constant(false) => left
-                    .iter_mut()
-                    .for_each(|of| of.push(made(written_at(run), Says::Bool(false)))),
-                _ => {
-                    let part = self.side(side, &told.sides, written_at(run));
-                    let within = |of: &Together| {
-                        let of = at(&of.condition);
-                        of.start <= part.at.start && part.at.end <= of.end
-                    };
-                    let place = run.iter().position(within);
-                    // A side made of two conditions is of none of them: each stays as it is.
-                    let Some(own) = place.and_then(|n| left.get_mut(n)) else {
-                        return;
-                    };
-                    own.push(part);
-                }
-            }
+        let Some(mut left) = self.left_of(&of, &told.sides, run) else {
+            return;
+        };
+        for (left, stay) in left.iter_mut().zip(&stay) {
+            let stay = stay.iter().inspect(|side| side.numbers(&mut after));
+            left.extend(stay.map(|side| self.side(side, &told.sides, written_at(run))));
         }
         self.simplified
             .borrow_mut()
             .extend(all.iter().flat_map(|(_, around)| around));
         // The `AND` of a condition of which some sides stay: every one of them may be alone now.
-        let parted = run.iter().filter(|one| !one.rest.is_empty());
+        let parted = run.iter().filter(|one| !one.computed.is_empty());
         self.simplified
             .borrow_mut()
             .extend(parted.map(|one| at(&bare(&one.condition))));
@@ -2444,12 +2561,40 @@ impl Reader<'_> {
             .map(at)
             .filter(|side| !stay.contains(side));
         self.dropped.borrow_mut().extend(gone);
-        self.keep(run, left, depth);
+        self.keep(run, left);
     }
 
-    /// Keeps what is left of each of some conditions, beside the sides that stayed where they are.
-    // unproved(library): it walks `rowan` nodes
-    fn keep(&self, run: &[Together], left: Vec<Vec<Expr>>, depth: usize) {
+    /// The parts of an `AND` of conditions that are of each. None where one is of two.
+    // unproved(library): it builds the reader's expressions
+    fn left_of(&self, of: &Sides, told: &[Part], run: &[Together]) -> Option<Vec<Vec<Expr>>> {
+        let mut left: Vec<Vec<Expr>> = run.iter().map(|_| Vec::new()).collect();
+        let mut stack = vec![of];
+        while let Some(side) = stack.pop() {
+            match side {
+                Sides::Two(true, one, other) | Sides::Taken(_, _, true, one, other) => {
+                    stack.extend([&**other, &**one]);
+                }
+                Sides::Constant(true) => {}
+                Sides::Constant(false) => left
+                    .iter_mut()
+                    .for_each(|of| of.push(made(written_at(run), Says::Bool(false)))),
+                _ => {
+                    let part = self.side(side, told, written_at(run));
+                    let within = |of: &Together| {
+                        let of = at(&of.condition);
+                        of.start <= part.at.start && part.at.end <= of.end
+                    };
+                    let place = run.iter().position(within);
+                    left.get_mut(place?)?.push(part);
+                }
+            }
+        }
+        Some(left)
+    }
+
+    /// Keeps what is left of each of some conditions.
+    // unproved(library): it reads `rowan` nodes
+    fn keep(&self, run: &[Together], left: Vec<Vec<Expr>>) {
         let mut counted = Vec::new();
         for (one, mut parts) in run.iter().zip(left) {
             if one.is_counted {
@@ -2458,7 +2603,6 @@ impl Reader<'_> {
             }
             parts.splice(0..0, std::mem::take(&mut counted));
             let here = at(&bare(&one.condition));
-            parts.extend(one.rest.iter().map(|side| self.expr(side, depth)));
             let of = match parts.len() {
                 0 => made(here, Says::Bool(true)),
                 1 => parts.remove(0),
@@ -2592,26 +2736,18 @@ impl Reader<'_> {
                 }
             }
             K::INLINE_STATS_COMMAND => {
-                let mut is_by = false;
-                for part in command.children_with_tokens() {
-                    is_by |= part.kind() == K::BY_KW;
-                    match part.as_node() {
-                        // `BY k` leaves the column as it is.
-                        Some(key) if is_by && !has(key, K::EQ) => {
-                            let inner = key.children().next().map(|of| of.kind());
-                            if ![Some(key.kind()), inner].contains(&Some(K::QUALIFIED_NAME)) {
-                                computed.push(self.text(key).to_owned());
-                            }
-                        }
-                        Some(field) => self.compute_field(field, computed)?,
-                        None => {}
+                if let Some(sets) = self.stats_sets(command) {
+                    if has(command, K::BY_KW) {
+                        return None;
                     }
+                    computed.extend(sets);
                 }
             }
             K::RENAME_COMMAND => {
                 for clause in self.renames(command) {
                     let (from, to) = clause.names?;
-                    let was_computed = computed.contains(&from);
+                    // The index has the words of a text whatever it is called.
+                    let was_computed = computed.contains(&from) || is_text(&from);
                     computed.retain(|name| *name != from && *name != to);
                     if was_computed {
                         computed.push(to);
@@ -2653,7 +2789,9 @@ impl Reader<'_> {
         let name = self.name(&parts.next()?)?;
         let of = bare(&parts.next()?);
         let is_copy = of.kind() == K::QUALIFIED_NAME
-            && self.name(&of).is_some_and(|of| !computed.contains(&of));
+            && self
+                .name(&of)
+                .is_some_and(|of| !computed.contains(&of) && !is_text(&of));
         computed.retain(|other| *other != name);
         if !is_copy {
             computed.push(name);
@@ -3191,7 +3329,6 @@ impl Reader<'_> {
     }
 
     /// The tokens at a place, without its spaces and comments, and its keywords in one case.
-    // unproved(library): it searches a list
     fn words(&self, at: ByteSpan) -> &[Word<'_>] {
         self.words.get(self.place(at)).unwrap_or_default()
     }
