@@ -1,6 +1,6 @@
-//! Several `collect()` of one field each in one `groupBy()`: the `group` lists each under
-//! a scratch column of its own, one `map` puts them all together and another drops the
-//! scratch columns.
+//! `groupBy()` by named fields with functions of which some are `collect()` or `sum()`: the
+//! `group` lists or adds each under a scratch column of its own, one `map` makes all their
+//! columns and another drops the scratch columns (`collects` has what `collect()` is).
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
@@ -54,11 +54,9 @@ use super::super::super::flow::columns::lemma_columns_apart;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_collect::{
-    lemma_put_together, put_together, says_collected, says_texts, texts_listed,
-};
+use super::super::super::flow::folds_collect::{lemma_put_together, put_together, texts_listed};
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_list::own_names;
+use super::super::super::flow::folds_list::{own_names, said_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::set_names;
 #[cfg(verus_keep_ghost)]
@@ -91,11 +89,11 @@ use super::super::chain::staged;
 use super::super::written::{each_once, given, items_in, names_written, without_parens};
 #[cfg(verus_keep_ghost)]
 use super::collects::collected_parts;
+use super::group_functions::{UNLESS_TOLD, column_alone, grouped_by_columns, stats_list_of};
 #[cfg(verus_keep_ghost)]
 use super::group_functions::{
     lemma_functions_answer, lemma_functions_read, lemma_read_of, of_a_count, said_of,
 };
-use super::group_functions::{UNLESS_TOLD, column_alone, grouped_by_columns, stats_list_of};
 use super::groups::groups_written;
 use super::latest::events_by_time;
 #[cfg(verus_keep_ghost)]
@@ -104,8 +102,12 @@ use super::lists::{Column, Function, columns_read, latest_among, named_already};
 #[cfg(verus_keep_ghost)]
 use super::lists::{
     all_written, grouped_as, grouped_said, lemma_columns_named, lemma_latest_names,
-    lemma_read_items, named, names_of, readings, scratched, texts_told, worths_of,
+    lemma_read_items, named, names_of, readings, scratched, texts_told, worth_of, worths_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::sums::fine;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_sum::{lemma_sum_shown, summed_shown};
 
 verus! {
 
@@ -114,30 +116,55 @@ pub(super) open spec fn place_of(of: Seq<int>, j: int) -> int {
     choose|i: int| 0 <= i < of.len() && of[i] == j
 }
 
-/// What the first `map` gives of a row: each list put together.
-pub(super) open spec fn all_put(under: Seq<Text>, cs: Seq<int>, seps: Seq<Text>) -> spec_fn(
-    Env,
-    Record,
-) -> Seq<Value> {
+/// What the first `map` gives of a row: what is made of each scratch column.
+pub(super) open spec fn all_made(
+    under: Seq<Text>,
+    cs: Seq<int>,
+    makes: Seq<spec_fn(Env, Value) -> Value>,
+) -> spec_fn(Env, Record) -> Seq<Value> {
     |e: Env, row: Record|
-        Seq::new(cs.len(), |i: int| put_together(value_at(row, column_of(under[cs[i]])), seps[i]))
+        Seq::new(cs.len(), |i: int| makes[i](e, value_at(row, column_of(under[cs[i]]))))
 }
 
 /// The values of the columns behind the nodes, where the aggregates gave some.
-pub(super) open spec fn all_turned(cs: Seq<int>, seps: Seq<Text>) -> spec_fn(
-    Env,
-    Seq<Value>,
-) -> Seq<Value> {
+pub(super) open spec fn all_turned(
+    cs: Seq<int>,
+    makes: Seq<spec_fn(Env, Value) -> Value>,
+) -> spec_fn(Env, Seq<Value>) -> Seq<Value> {
     |e: Env, got: Seq<Value>|
         Seq::new(
             got.len(),
             |j: int|
                 if cs.contains(j) {
-                    put_together(got[j], seps[place_of(cs, j)])
+                    makes[place_of(cs, j)](e, got[j])
                 } else {
                     got[j]
                 },
         )
+}
+
+/// Whether a term of the first `map` gives what is made of a scratch column, wherever that
+/// holds what the aggregate says.
+pub(super) open spec fn shows(
+    term: Term,
+    column: Text,
+    said: Said,
+    make: spec_fn(Env, Value) -> Value,
+) -> bool {
+    forall|w: World, here: Scope, read: Events|
+        #![trigger crate::told::worth(w, term, here, make(w.env, value_at(here.row, column))), said(w.env, read, value_at(here.row, column))]
+        holds(here.row, column) && said(w.env, read, value_at(here.row, column))
+            ==> crate::told::worth(w, term, here, make(w.env, value_at(here.row, column)))
+}
+
+/// Whether what is made of what an aggregate says is what the column behind the nodes says.
+pub(super) open spec fn turns(
+    said: Said,
+    make: spec_fn(Env, Value) -> Value,
+    final_said: Said,
+) -> bool {
+    forall|e: Env, read: Events, v: Value| #[trigger]
+        said(e, read, v) ==> final_said(e, read, make(e, v))
 }
 
 /// The columns of a grouping with several lists, as the two `map`s are to find them.
@@ -165,7 +192,7 @@ proof fn lemma_remade_many(
     under: Seq<Text>,
     finals: Seq<Text>,
     cs: Seq<int>,
-    seps: Seq<Text>,
+    makes: Seq<spec_fn(Env, Value) -> Value>,
     of: Seq<Text>,
     gone: Seq<Text>,
 )
@@ -174,10 +201,10 @@ proof fn lemma_remade_many(
         of == Seq::new(cs.len(), |i: int| column_of(finals[cs[i]])),
         gone == Seq::new(cs.len(), |i: int| column_of(under[cs[i]])),
     ensures
-        remade(fields, under, finals, of, gone, all_put(under, cs, seps), all_turned(cs, seps)),
+        remade(fields, under, finals, of, gone, all_made(under, cs, makes), all_turned(cs, makes)),
 {
     reveal(remade);
-    let (vals, turned) = (all_put(under, cs, seps), all_turned(cs, seps));
+    let (vals, turned) = (all_made(under, cs, makes), all_turned(cs, makes));
     let n = fields.len() as int;
     // A scratch column is no column of a field or of the result.
     assert forall|i: int, x: Text|
@@ -293,7 +320,7 @@ pub(super) proof fn lemma_many_collected_flows(
     finals: Seq<Text>,
     final_said: Seq<Said>,
     cs: Seq<int>,
-    seps: Seq<Text>,
+    makes: Seq<spec_fn(Env, Value) -> Value>,
     limit: formal::Json,
     most: u32,
     inner: Reading,
@@ -333,24 +360,20 @@ pub(super) proof fn lemma_many_collected_flows(
         limit == most.formal() || exists|who: crate::form::From| #[trigger]
             crate::made::nodes::by_whom(most.formal(), who) == limit,
         scratched_apart(fields, under, finals, cs),
-        seps.len() == cs.len(),
+        makes.len() == cs.len(),
         set.len() == cs.len(),
         forall|i: int| 0 <= i < cs.len() ==> (#[trigger] set[i]).0@ == column_of(finals[cs[i]]),
         drop.map_values(|one: String| one@) == Seq::new(cs.len(), |i: int| column_of(under[cs[i]])),
-        forall|i: int, w: World, here: Scope|
-            0 <= i < cs.len() && holds(here.row, column_of(under[cs[i]]))
-                ==> #[trigger] crate::told::worth(
-                w,
-                set[i].1,
-                here,
-                put_together(value_at(here.row, column_of(under[cs[i]])), seps[i]),
+        forall|i: int|
+            0 <= i < cs.len() ==> shows(
+                (#[trigger] set[i]).1,
+                column_of(under[cs[i]]),
+                said[cs[i]],
+                makes[i],
             ),
         final_said.len() == finals.len(),
         forall|i: int|
-            0 <= i < cs.len() ==> said[#[trigger] cs[i]] == says_texts(
-                finals[cs[i]],
-                COLLECTED_MOST as nat,
-            ) && final_said[cs[i]] == says_collected(finals[cs[i]], COLLECTED_MOST as nat, seps[i]),
+            0 <= i < cs.len() ==> turns(said[#[trigger] cs[i]], makes[i], final_said[cs[i]]),
         forall|j: int|
             0 <= j < finals.len() && !cs.contains(j) ==> #[trigger] final_said[j] == said[j],
         t.by == flow::ways::by_keys(Seq::empty(), false),
@@ -367,8 +390,8 @@ pub(super) proof fn lemma_many_collected_flows(
     let gone = drop.map_values(|one: String| one@);
     let of = set_names(set);
     assert(of =~= Seq::new(cs.len(), |i: int| column_of(finals[cs[i]])));
-    let (vals, turned) = (all_put(under, cs, seps), all_turned(cs, seps));
-    lemma_remade_many(fields, under, finals, cs, seps, of, gone);
+    let (vals, turned) = (all_made(under, cs, makes), all_turned(cs, makes));
+    lemma_remade_many(fields, under, finals, cs, makes, of, gone);
     assert forall|w: World, here: Scope, values: Seq<Value>, got: Seq<Value>, read: Events, i: int|
         #![trigger set[i], crate::told::worth(w, set[i].1, here, vals(w.env, here.row)[i]), said_all(said, w.env, read, got), general_row(fields, values, under, got)]
         values.len() == fields.len() && got.len() == under.len() && here.row == general_row(
@@ -383,9 +406,15 @@ pub(super) proof fn lemma_many_collected_flows(
         vals(w.env, here.row)[i],
     ) by {
         assert(0 <= cs[i] < finals.len());
-        lemma_general_holds(fields, values, under, got, column_of(under[cs[i]]));
+        let column = column_of(under[cs[i]]);
+        lemma_general_holds(fields, values, under, got, column);
+        lemma_general_at(fields, values, under, got);
         assert(under.contains(under[cs[i]]));
-        assert(holds(here.row, column_of(under[cs[i]])));
+        assert(holds(here.row, column));
+        assert(value_at(here.row, column) == got[cs[i]]);
+        assert(said[cs[i]](w.env, read, got[cs[i]]));
+        assert(shows(set[i].1, column, said[cs[i]], makes[i]));
+        assert(crate::told::worth(w, set[i].1, here, makes[i](w.env, value_at(here.row, column))));
     }
     assert forall|e: Env, read: Events, got: Seq<Value>|
         got.len() == under.len() && #[trigger] said_all(said, e, read, got) implies said_all(
@@ -403,12 +432,7 @@ pub(super) proof fn lemma_many_collected_flows(
             if cs.contains(j) {
                 let i = place_of(cs, j);
                 assert(cs[i] == j);
-                let field = finals[j];
-                let kept = choose|kept: Seq<Text>| #[trigger]
-                    aggregates::collected(read, field, COLLECTED_MOST as nat, kept) && got[j]
-                        == texts_listed(kept);
-                lemma_put_together(kept, seps[i]);
-                assert(aggregates::collected(read, field, COLLECTED_MOST as nat, kept));
+                assert(turns(said[cs[i]], makes[i], final_said[cs[i]]));
             }
         }
     }
@@ -530,7 +554,45 @@ pub(super) open spec fn scratches_apart(
         ) && scratched((#[trigger] columns[b]).of) ==> texts[a] != texts[b]
 }
 
-/// The nodes of a `groupBy()` with several `collect()`, said of its columns.
+/// What the `map` makes of a scratch column.
+pub(super) open spec fn made_of(of: Function) -> spec_fn(Env, Value) -> Value {
+    match of {
+        Function::Sum(_) => |e: Env, v: Value| summed_shown(e, v),
+        _ => |e: Env, v: Value| put_together(v, collected_parts(of).1),
+    }
+}
+
+/// What is made of the scratch column of a function is what the function says.
+proof fn lemma_made_turns(column: Column)
+    requires
+        scratched(column.of),
+        column.of matches Function::Collected(f, _) ==> f@ == column.name@,
+    ensures
+        turns(grouped_said(column), made_of(column.of), said_by(worth_of(column))),
+{
+    assert forall|e: Env, read: Events, v: Value| #[trigger]
+        grouped_said(column)(e, read, v) implies said_by(worth_of(column))(
+        e,
+        read,
+        made_of(column.of)(e, v),
+    ) by {
+        match column.of {
+            Function::Sum(field) => {
+                lemma_sum_shown(field@, e, read, v);
+            },
+            Function::Collected(field, separator) => {
+                let kept = choose|kept: Seq<Text>| #[trigger]
+                    aggregates::collected(read, field@, COLLECTED_MOST as nat, kept) && v
+                        == texts_listed(kept);
+                lemma_put_together(kept, separator@);
+                assert(aggregates::collected(read, field@, COLLECTED_MOST as nat, kept));
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The nodes of a `groupBy()` with several `collect()` or `sum()`, said of its columns.
 proof fn lemma_lists_flows(
     grouped: formal::Json,
     placed: formal::Json,
@@ -595,13 +657,17 @@ proof fn lemma_lists_flows(
         scratches_apart(columns, texts, fields),
         places.map_values(|c: usize| c as int).no_duplicates(),
         forall|i: int|
-            0 <= i < places.len() ==> #[trigger] places[i] < columns.len()
-                && columns[places[i] as int].of is Collected,
+            0 <= i < places.len() ==> #[trigger] places[i] < columns.len() && scratched(
+                columns[places[i] as int].of,
+            ),
         forall|k: int|
             0 <= k < columns.len() && (#[trigger] columns[k]).of is Collected ==> places.contains(
                 k as usize,
             ),
-        forall|k: int| 0 <= k < columns.len() ==> !((#[trigger] columns[k]).of is Sum),
+        forall|k: int|
+            0 <= k < columns.len() && (#[trigger] columns[k]).of is Sum ==> places.contains(
+                k as usize,
+            ),
         forall|k: int|
             0 <= k < columns.len() && (#[trigger] columns[k]).of is Collected ==> collected_parts(
                 columns[k].of,
@@ -610,20 +676,16 @@ proof fn lemma_lists_flows(
         drop.len() == places.len(),
         forall|i: int|
             0 <= i < places.len() ==> (#[trigger] set[i]).0@ == column_of(
-                collected_parts(columns[places[i] as int].of).0,
+                columns[places[i] as int].name@,
             ),
         forall|i: int|
             0 <= i < places.len() ==> (#[trigger] drop[i])@ == column_of(texts[places[i] as int]),
-        forall|i: int, w: World, here: Scope|
-            0 <= i < places.len() && holds(here.row, column_of(texts[places[i] as int]))
-                ==> #[trigger] crate::told::worth(
-                w,
-                set[i].1,
-                here,
-                put_together(
-                    value_at(here.row, column_of(texts[places[i] as int])),
-                    collected_parts(columns[places[i] as int].of).1,
-                ),
+        forall|i: int|
+            0 <= i < places.len() ==> shows(
+                (#[trigger] set[i]).1,
+                column_of(texts[places[i] as int]),
+                grouped_said(columns[places[i] as int]),
+                made_of(columns[places[i] as int].of),
             ),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: Ground| #[trigger]
@@ -644,14 +706,13 @@ proof fn lemma_lists_flows(
     hide(general_node);
     hide(answers);
     let cs = places.map_values(|c: usize| c as int);
-    let seps = Seq::new(cs.len(), |i: int| collected_parts(columns[cs[i]].of).1);
+    let makes = Seq::new(cs.len(), |i: int| made_of(columns[cs[i]].of));
     let finals = names_of(columns);
     let said = said_of(columns);
     let under = Seq::new(columns.len(), |k: int| grouped_as(columns[k], texts[k]));
     let saids = Seq::new(columns.len(), |k: int| grouped_said(columns[k]));
     assert forall|k: int|
         0 <= k < columns.len() && scratched((#[trigger] columns[k]).of) implies cs.contains(k) by {
-        assert(!(columns[k].of is Sum));
         let i = choose|i: int| 0 <= i < places.len() && places[i] == k as usize;
         assert(cs[i] == k);
     }
@@ -660,14 +721,15 @@ proof fn lemma_lists_flows(
         assert(places[i] < columns.len());
     }
     lemma_lists_columns(columns, texts, fields, cs);
-    assert forall|i: int| 0 <= i < cs.len() implies saids[#[trigger] cs[i]] == says_texts(
-        finals[cs[i]],
-        COLLECTED_MOST as nat,
-    ) && said[cs[i]] == says_collected(finals[cs[i]], COLLECTED_MOST as nat, seps[i]) by {
+    assert forall|i: int| 0 <= i < cs.len() implies turns(
+        saids[#[trigger] cs[i]],
+        makes[i],
+        said[cs[i]],
+    ) by {
         let c = cs[i];
         assert(places[i] < columns.len());
-        assert(columns[c].of is Collected);
         assert(finals[c] == columns[c].name@);
+        lemma_made_turns(columns[c]);
     }
     assert forall|j: int| 0 <= j < finals.len() && !cs.contains(j) implies #[trigger] said[j]
         == saids[j] by {
@@ -684,6 +746,7 @@ proof fn lemma_lists_flows(
         finals[cs[i]],
     ) by {
         assert(places[i] < columns.len());
+        assert(finals[cs[i]] == columns[places[i] as int].name@);
     }
     assert(drop.map_values(|one: String| one@) =~= Seq::new(
         cs.len(),
@@ -695,15 +758,11 @@ proof fn lemma_lists_flows(
             assert(places[i] < columns.len());
         }
     }
-    assert forall|i: int, w: World, here: Scope|
-        0 <= i < cs.len() && holds(
-            here.row,
-            column_of(under[cs[i]]),
-        ) implies #[trigger] crate::told::worth(
-        w,
-        set[i].1,
-        here,
-        put_together(value_at(here.row, column_of(under[cs[i]])), seps[i]),
+    assert forall|i: int| 0 <= i < cs.len() implies shows(
+        (#[trigger] set[i]).1,
+        column_of(under[cs[i]]),
+        saids[cs[i]],
+        makes[i],
     ) by {
         assert(places[i] < columns.len());
         assert(under[cs[i]] == texts[places[i] as int]);
@@ -729,7 +788,7 @@ proof fn lemma_lists_flows(
         finals,
         said,
         cs,
-        seps,
+        makes,
         limit,
         most,
         inner,
@@ -739,8 +798,7 @@ proof fn lemma_lists_flows(
 
 } // verus!
 
-/// The places of the columns of `collect()`, where there is one and no `sum()` is beside
-/// them.
+/// The places of the columns of `collect()` and `sum()`, where there is one.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -749,11 +807,10 @@ proof fn lemma_lists_flows(
             &&& places@.map_values(|c: usize| c as int).no_duplicates()
             &&& forall|i: int|
                 0 <= i < places@.len() ==> #[trigger] places@[i] < columns@.len()
-                    && columns@[places@[i] as int].of is Collected
+                    && scratched(columns@[places@[i] as int].of)
             &&& forall|k: int|
-                0 <= k < columns@.len() && (#[trigger] columns@[k]).of is Collected
+                0 <= k < columns@.len() && scratched((#[trigger] columns@[k]).of)
                     ==> places@.contains(k as usize)
-            &&& forall|k: int| 0 <= k < columns@.len() ==> !((#[trigger] columns@[k]).of is Sum)
         },
 )]
 fn collected_places(columns: &[Column]) -> Option<Vec<usize>> {
@@ -764,23 +821,23 @@ fn collected_places(columns: &[Column]) -> Option<Vec<usize>> {
             i <= columns@.len(),
             forall|a: int, b: int| 0 <= a < b < places@.len() ==> places@[a] < places@[b],
             forall|a: int|
-                0 <= a < places@.len() ==> #[trigger] places@[a] < i && columns@[places@[a] as int].of is Collected,
+                0 <= a < places@.len() ==> #[trigger] places@[a] < i && scratched(
+                    columns@[places@[a] as int].of,
+                ),
             forall|k: int|
-                0 <= k < i && (#[trigger] columns@[k]).of is Collected ==> places@.contains(k as usize),
-            forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Sum),
+                0 <= k < i && scratched((#[trigger] columns@[k]).of) ==> places@.contains(
+                    k as usize,
+                ),
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Sum(..) = &columns[i].of {
-            return None;
-        }
-        if let Function::Collected(..) = &columns[i].of {
+        if let Function::Collected(..) | Function::Sum(..) = &columns[i].of {
             proof_decl! { let ghost was = places@; }
             places.push(i);
             proof! {
                 assert(places@[was.len() as int] == i);
                 assert forall|k: int|
-                    0 <= k < i + 1 && (#[trigger] columns@[k]).of is Collected implies places@.contains(
+                    0 <= k < i + 1 && scratched((#[trigger] columns@[k]).of) implies places@.contains(
                     k as usize,
                 ) by {
                     if k < i {
@@ -875,7 +932,15 @@ impl Lowerer<'_> {
                 }
                 scratch
             } else if let Function::Sum(..) = &columns[i].of {
-                return None;
+                let scratch = self.name("sum");
+                if scratch.is_empty()
+                    || named_already(columns, scratch.as_str())
+                    || among(names, scratch.as_str())
+                    || among(scratches.as_slice(), scratch.as_str())
+                {
+                    return None;
+                }
+                scratch
             } else {
                 String::new()
             };
@@ -950,7 +1015,12 @@ impl Lowerer<'_> {
                     grouped_said(columns@[k]),
                 ),
     )]
-    fn aggregates_each(&self, columns: &[Column], scratches: &[String], cols: &Columns) -> Vec<Aggregate> {
+    fn aggregates_each(
+        &self,
+        columns: &[Column],
+        scratches: &[String],
+        cols: &Columns,
+    ) -> Vec<Aggregate> {
         let mut aggs: Vec<Aggregate> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1029,27 +1099,30 @@ impl Lowerer<'_> {
         requires
             scratches@.len() == columns@.len(),
             forall|i: int|
-                0 <= i < places@.len() ==> #[trigger] places@[i] < columns@.len()
-                    && columns@[places@[i] as int].of is Collected,
+                0 <= i < places@.len() ==> #[trigger] places@[i] < columns@.len() && scratched(
+                    columns@[places@[i] as int].of,
+                ),
+            forall|k: int|
+                #![trigger columns@[k]]
+                0 <= k < columns@.len() ==> (columns@[k].of matches Function::Collected(f, _)
+                    ==> columns@[k].name@ == f@),
         ensures
             r.0@.len() == places@.len(),
             r.1@.len() == places@.len(),
             forall|i: int|
                 0 <= i < places@.len() ==> (#[trigger] r.0@[i]).0@ == column_of(
-                    collected_parts(columns@[places@[i] as int].of).0,
+                    columns@[places@[i] as int].name@,
                 ),
             forall|i: int|
-                0 <= i < places@.len() ==> (#[trigger] r.1@[i])@ == column_of(scratches@[places@[i] as int]@),
-            forall|i: int, w: World, here: Scope|
-                0 <= i < places@.len() && holds(here.row, column_of(scratches@[places@[i] as int]@))
-                    ==> #[trigger] crate::told::worth(
-                    w,
-                    r.0@[i].1,
-                    here,
-                    put_together(
-                        value_at(here.row, column_of(scratches@[places@[i] as int]@)),
-                        collected_parts(columns@[places@[i] as int].of).1,
-                    ),
+                0 <= i < places@.len() ==> (#[trigger] r.1@[i])@ == column_of(
+                    scratches@[places@[i] as int]@,
+                ),
+            forall|i: int|
+                0 <= i < places@.len() ==> shows(
+                    (#[trigger] r.0@[i]).1,
+                    column_of(scratches@[places@[i] as int]@),
+                    grouped_said(columns@[places@[i] as int]),
+                    made_of(columns@[places@[i] as int].of),
                 ),
     )]
     fn list_terms(
@@ -1069,50 +1142,90 @@ impl Lowerer<'_> {
                 gone@.len() == i,
                 scratches@.len() == columns@.len(),
                 forall|i: int|
-                    0 <= i < places@.len() ==> #[trigger] places@[i] < columns@.len()
-                        && columns@[places@[i] as int].of is Collected,
-                forall|k: int|
-                    0 <= k < i ==> (#[trigger] set@[k]).0@ == column_of(
-                        collected_parts(columns@[places@[k] as int].of).0,
+                    0 <= i < places@.len() ==> #[trigger] places@[i] < columns@.len() && scratched(
+                        columns@[places@[i] as int].of,
                     ),
                 forall|k: int|
-                    0 <= k < i ==> (#[trigger] gone@[k])@ == column_of(scratches@[places@[k] as int]@),
-                forall|k: int, w: World, here: Scope|
-                    0 <= k < i && holds(here.row, column_of(scratches@[places@[k] as int]@))
-                        ==> #[trigger] crate::told::worth(
-                        w,
-                        set@[k].1,
-                        here,
-                        put_together(
-                            value_at(here.row, column_of(scratches@[places@[k] as int]@)),
-                            collected_parts(columns@[places@[k] as int].of).1,
-                        ),
+                    #![trigger columns@[k]]
+                    0 <= k < columns@.len() ==> (columns@[k].of matches Function::Collected(f, _)
+                        ==> columns@[k].name@ == f@),
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] set@[k]).0@ == column_of(
+                        columns@[places@[k] as int].name@,
+                    ),
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] gone@[k])@ == column_of(
+                        scratches@[places@[k] as int]@,
+                    ),
+                forall|k: int|
+                    0 <= k < i ==> shows(
+                        (#[trigger] set@[k]).1,
+                        column_of(scratches@[places@[k] as int]@),
+                        grouped_said(columns@[places@[k] as int]),
+                        made_of(columns@[places@[k] as int].of),
                     ),
             decreases places@.len() - i,
         ))]
         while i < places.len() {
             let c = places[i];
-            proof! { assert(columns@[places@[i as int] as int].of is Collected); }
-            if let Function::Collected(field, separator) = &columns[c].of {
-                let column = stored(field.as_str());
+            proof! { assert(scratched(columns@[places@[i as int] as int].of)); }
+            let (column, value) = if let Function::Collected(field, separator) = &columns[c].of {
+                proof! { assert(columns@[c as int].name@ == field@); }
                 let value = self.together_term(scratches[c].as_str(), separator.as_str(), at);
-                proof_decl! {
-                    let ghost was = set@;
-                    let ghost had = gone@;
-                }
-                set.push((column, value));
-                gone.push(stored(scratches[c].as_str()));
                 proof! {
-                    assert forall|k: int| 0 <= k < i implies #[trigger] set@[k] == was[k] by {}
-                    assert forall|k: int| 0 <= k < i implies #[trigger] gone@[k] == had[k] by {}
+                    assert forall|w: World, here: Scope, read: Events|
+                        holds(here.row, column_of(scratches@[c as int]@)) && #[trigger] grouped_said(
+                            columns@[c as int],
+                        )(w.env, read, value_at(here.row, column_of(scratches@[c as int]@)))
+                            implies crate::told::worth(
+                        w,
+                        value,
+                        here,
+                        made_of(columns@[c as int].of)(
+                            w.env,
+                            value_at(here.row, column_of(scratches@[c as int]@)),
+                        ),
+                    ) by {}
                 }
+                (stored(field.as_str()), value)
+            } else {
+                let value = self.sum_shown(scratches[c].as_str(), columns[c].at);
+                proof! {
+                    assert(columns@[c as int].of is Sum);
+                    assert forall|w: World, here: Scope, read: Events|
+                        holds(here.row, column_of(scratches@[c as int]@)) && #[trigger] grouped_said(
+                            columns@[c as int],
+                        )(w.env, read, value_at(here.row, column_of(scratches@[c as int]@)))
+                            implies crate::told::worth(
+                        w,
+                        value,
+                        here,
+                        made_of(columns@[c as int].of)(
+                            w.env,
+                            value_at(here.row, column_of(scratches@[c as int]@)),
+                        ),
+                    ) by {
+                        assert(fine(value_at(here.row, column_of(scratches@[c as int]@))));
+                    }
+                }
+                (stored(columns[c].name.as_str()), value)
+            };
+            proof_decl! {
+                let ghost was = set@;
+                let ghost had = gone@;
+            }
+            set.push((column, value));
+            gone.push(stored(scratches[c].as_str()));
+            proof! {
+                assert forall|k: int| 0 <= k < i implies #[trigger] set@[k] == was[k] by {}
+                assert forall|k: int| 0 <= k < i implies #[trigger] gone@[k] == had[k] by {}
             }
             i += 1;
         }
         (set, gone)
     }
 
-    /// `groupBy()` by named fields with functions of which some are `collect()`. Where the call is not of that form, the
+    /// `groupBy()` by named fields with functions of which some are `collect()` or `sum()`. Where the call is not of that form, the
     /// flow is as it was.
     #[verus_spec(r =>
         requires
@@ -1205,8 +1318,8 @@ impl Lowerer<'_> {
             }
             next += 1;
         }
-        // Each `collect()` writes under a scratch column of its own, which no function and
-        // no key has. A `sum()` among them is left out.
+        // Each `collect()` and `sum()` writes under a scratch column of its own, which no
+        // function and no key has.
         let Some(places) = collected_places(columns.as_slice()) else {
             return false;
         };
@@ -1299,6 +1412,10 @@ impl Lowerer<'_> {
             let ghost mut dropped_g = placed_g;
             let ghost mut gone_g: Seq<String> = Seq::empty();
         }
+        proof! {
+            lemma_columns_named(items, columns@);
+            lemma_latest_names(layout, items, _level as nat, columns@);
+        }
         let (set, gone) = self.list_terms(columns.as_slice(), &scratches, &places, at);
         proof! {
             set_g = set@;
@@ -1370,15 +1487,11 @@ impl Lowerer<'_> {
                 assert(places@[i] < columns@.len());
                 assert(texts[places@[i] as int] == scratches@[places@[i] as int]@);
             }
-            assert forall|i: int, w: World, here: Scope|
-                0 <= i < places@.len() && holds(here.row, column_of(texts[places@[i] as int])) implies #[trigger] crate::told::worth(
-                w,
-                set_g[i].1,
-                here,
-                put_together(
-                    value_at(here.row, column_of(texts[places@[i] as int])),
-                    collected_parts(columns@[places@[i] as int].of).1,
-                ),
+            assert forall|i: int| 0 <= i < places@.len() implies shows(
+                (#[trigger] set_g[i]).1,
+                column_of(texts[places@[i] as int]),
+                grouped_said(columns@[places@[i] as int]),
+                made_of(columns@[places@[i] as int].of),
             ) by {
                 assert(places@[i] < columns@.len());
                 assert(texts[places@[i] as int] == scratches@[places@[i] as int]@);
