@@ -2,8 +2,8 @@
 //!
 //! What is proved: of the rows that have every field of `by` and of the command, each with how
 //! many such rows its `by` has, the groups with their count and that number, cut to the limit of
-//! each `by`, are the meaning's `ranking` ([`lemma_shares_by`]). No lowering makes such a table
-//! yet: `told_top` still leaves a share with `by` out.
+//! each `by`, are the meaning's `ranking` ([`lemma_shares_by`]). [`super::ranked_share`] makes
+//! such a table where no field of `by` may hold a list.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::text::fits;
@@ -341,7 +341,7 @@ pub(in crate::spl) proof fn lemma_shares_by(
 }
 
 /// A row that has a key has each front of it.
-proof fn lemma_front(cells: Seq<Value>, k: Seq<Text>, n: int)
+pub(in crate::spl) proof fn lemma_front(cells: Seq<Value>, k: Seq<Text>, n: int)
     requires
         cells.len() == k.len(),
         0 <= n <= k.len(),

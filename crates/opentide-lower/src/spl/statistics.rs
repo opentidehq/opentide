@@ -331,7 +331,8 @@ impl Lowering<'_> {
         clippy::too_many_lines,
         reason = "the options, the counts and their columns"
     )]
-    // unproved(pending #5244): what `ranked` leaves: the share beside a `by`, and a field of times
+    // unproved(pending #5244): what `ranked` leaves: the share beside a `by` of a field that may
+    // hold a list, and a field of times
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
