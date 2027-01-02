@@ -68,8 +68,20 @@
 //!   COUNT_DISTINCT(v), p = PRESENT(v), a = ABSENT(v), c = COUNT(*), c2 =
 //!   COUNT(v), s = SUM(v)` gives only `c` 0 and `c2` 0, where `WHERE id > 100`
 //!   and `LIMIT 0` give `cd` 0, `p` false and `a` true, as here.
+//! - A fault of the same version: `PRESENT(x) WHERE c` without a `BY` may take a row that meets
+//!   `c` and has no `x` for a value, and `ABSENT` is its negation (`presentMasked` of
+//!   `PresentAggregatorFunction`). Measured, where the one row with `id == 5` has no `a`: `STATS
+//!   p = PRESENT(a) WHERE id == 5, n = COUNT(*)` gives `p` true, and false without the `n`, as
+//!   the condition of every aggregate is then one of the rows before, and false with `BY g`. The
+//!   lowering asks the engine for both, so this is what the pages say, and not what is asked
+//!   (`stats_proof::field_ready`).
+//! - Another: after `WHERE a IS NULL`, `STATS p = PRESENT(a)` is true, also where no row is
+//!   left. With a `COUNT(*)` beside it, a `BY` or a `LIMIT` before it, it is false, as here.
 //! - Where an `IN (FROM …)` stands below a function or a comparison, whether its
 //!   query has a `SORT` is not looked for (`asks_ordered`): the order of a `TS`.
+//! - `GROK` with `:int` or `:float` of digits that are not those of ASCII, which Java's
+//!   `Integer.parseInt` reads (`٣` is 3): no number here. And the library's names that need
+//!   another (`%{IP}`): the engine is asked ([`grok_pattern`]).
 //! - A `TS` among the subqueries of a `FROM` that has a `STATS`: its limits are
 //!   those of a query without one (`most_rows`).
 //! - The columns of a rule's query that is not aggregating, which Kibana gives
@@ -91,7 +103,8 @@
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{
-    Call, Command, Expr, Field, Given, Kind, Pipeline, Query, Says, Source, Stats, Title,
+    Call, Command, Expr, Field, Given, Grok, Kind, Pipeline, Query, Says, Sign, Source, Stats,
+    Title,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
@@ -108,7 +121,7 @@ use opentide_semantics::nodes::{event_row, named};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, RealFunction, arithmetic, divide, real_call};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, int_text};
+use opentide_semantics::text::{Asks, fold, int_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
@@ -117,18 +130,24 @@ use opentide_semantics::value::{
     value_at, with,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, ListKey, Method, MissingKey, OfOne, Over, Quotient};
+use opentide_semantics::words::{
+    Case, Dialect, ListKey, Method, MissingKey, OfOne, Over, Quotient,
+};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::esql::fits::everywhere;
 #[cfg(verus_keep_ghost)]
+use crate::esql::grok_terms::held;
+#[cfg(verus_keep_ghost)]
+use crate::esql::grokked::{Named, Number, Reading, grok_read};
+#[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
     Asked, Column, Columns, argument_ids, as_truth, as_value, call_of, called, case_value, cast_of,
     cast_type, column_name, compared, comparison, ecs_type, holds, is_casing, joined_type, kept,
-    mapped, mapping_id, meet, negate_if, negated, one_column, opaque, operand_name, operate,
-    order_id, row_free, single, source_at, stored, text_literal, type_of, uncased, upper, value,
-    whole_type,
+    mapped, mapping_id, meet, negate_if, negated, of_row, one_column, opaque, operand_name,
+    operate, order_id, row_free, row_with, single, source_at, stored, text_literal, type_of,
+    uncased, unsigned_floor, upper, value, whole_type, written_unsigned,
 };
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
@@ -1170,6 +1189,97 @@ pub open spec fn columns_command(
     )
 }
 
+/// What the pattern of a `GROK` says, where it is a text that can be read: with its library's
+/// names written out it is a regular expression that the definition of modules reads.
+pub open spec fn grok_pattern(of: Grok) -> Option<Reading> {
+    match text_literal(of.pattern) {
+        Some(text) => match grok_read(text) {
+            Some(read) => if opentide_semantics::text::read_pattern(
+                Dialect::Oniguruma,
+                read.pattern,
+                Seq::empty(),
+                Case::Exact,
+                Asks::First,
+            ) is Some {
+                Some(read)
+            } else {
+                None
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// The columns that a pattern sets, in the order of its groups.
+pub open spec fn group_columns(groups: Seq<Named>) -> Seq<Text> {
+    groups.map_values(|g: Named| g.column)
+}
+
+/// The columns with those of a pattern's groups, each of the type that the pattern says.
+/// `single` is whether they are known to hold no list.
+pub open spec fn with_groups(cols: Columns, groups: Seq<Named>, single: bool) -> Columns
+    decreases groups.len(),
+{
+    if groups.len() == 0 {
+        cols
+    } else {
+        let before = with_groups(cols, groups.drop_last(), single);
+        let name = groups.last().column;
+        Columns {
+            known: before.known.insert(
+                name,
+                Column { stored: stored(before, name), ty: group_type(groups.last().to), single },
+            ),
+            ..before
+        }
+    }
+}
+
+/// The type of the column of a group.
+pub open spec fn group_type(to: Option<Number>) -> Ty {
+    match to {
+        None => Ty::Text,
+        Some(Number::Int) => Ty::Int,
+        Some(Number::Real) => Ty::Double,
+    }
+}
+
+/// What the groups of a pattern have for a value, each under its column's name.
+pub open spec fn grokked(t: Told, read: Reading, v: Value) -> Value {
+    Value::Map(
+        Seq::new(
+            read.groups.len(),
+            |k: int| (read.groups[k].column, held(t.env, read.pattern, read.groups, k, v)),
+        ),
+    )
+}
+
+/// Whether an expression is the name of a column that is known to hold no list.
+pub open spec fn is_single(cols: Columns, e: Expr) -> bool {
+    (e.says matches Says::Name(Some(_))) && single(cols, e)
+}
+
+/// `GROK` with a pattern that is read: each row, in its order, with the columns of the
+/// pattern's groups. "The pattern matches a string"; a group that has nothing makes its column
+/// null. Its columns are known to hold no list where the value is a column that is.
+pub open spec fn grok_command(t: Told, of: Expr, read: Reading, before: Flow, after: Flow) -> bool {
+    &&& after.cols == with_groups(before.cols, read.groups, is_single(before.cols, of))
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple|
+            of_events(
+                r,
+                filled(
+                    r.row,
+                    before.cols,
+                    group_columns(read.groups),
+                    as_record(grokked(t, read, on(t, before.cols, r.row, of))),
+                ),
+            ),
+    )
+}
+
 /// `COMPLETION` and `RERANK`: each row, in its order, with what the engine
 /// answers in one column.
 pub open spec fn value_command(
@@ -1623,23 +1733,68 @@ pub open spec fn none_past(among: Seq<(Value, Value)>, i: int, last: bool) -> bo
         })
 }
 
-/// `WEIGHTED_AVG`: the sum of value times weight over the sum of the weights, a
-/// product being null where either is null or a list (`WeightedAvg.java`).
-pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
-    let products = pairs.map_values(
-        |p: (Value, Value)|
-            if one(p.0) is List || one(p.1) is List {
-                Value::Missing
-            } else {
-                arithmetic(Operation::Multiply, one(p.0), one(p.1))
-            },
-    );
-    let weights = pairs.map_values(|p: (Value, Value)| p.1);
-    divide(
-        sum_of(read_values(products), false),
-        sum_of(read_values(weights), false),
-        Quotient::Real,
+/// The type of a `SUM`: of whole numbers a `long`.
+pub open spec fn total_type(of: Ty) -> Ty {
+    if whole_type(of) {
+        Ty::Long
+    } else {
+        of
+    }
+}
+
+/// What `TO_DOUBLE(p) / s` gives, `p` a sum of products of type `both` and `s` one of weights of
+/// type `each`.
+pub open spec fn weighed(q: Asked, p: Value, both: Ty, s: Value, each: Ty) -> Value {
+    let row = row_with("to_double"@, total_type(both));
+    operate(
+        q,
+        Sign::Over,
+        of_row(q, row.0, row.1, seq![p]),
+        Ty::Double,
+        "?"@,
+        s,
+        total_type(each),
+        "?"@,
     )
+}
+
+/// `WEIGHTED_AVG(x, w)`: the engine puts `SUM(x * w) / SUM(w)` in its place, a quotient of
+/// `double`s (`surrogate` of `WeightedAvg.java`). So each product is what `*` gives: null where
+/// either is null or a list, and past the type of the two. Measured on 9.5.6: of the `integer`s
+/// 2000000000 with weight 2 and 10 with weight 1 it is 3.33, the first product being null.
+pub open spec fn is_weighted(
+    t: Told,
+    cols: Columns,
+    x: Expr,
+    w: Expr,
+    rows: Seq<Record>,
+    v: Value,
+) -> bool {
+    let (of, each) = (type_of(cols, x), type_of(cols, w));
+    let both = joined_type(of, each);
+    let products = rows.map_values(
+        |r: Record|
+            unsigned_floor(
+                written_unsigned(x) || written_unsigned(w),
+                operate(
+                    asked(t, cols, r),
+                    Sign::Times,
+                    on(t, cols, r, x),
+                    of,
+                    operand_name(cols, x),
+                    on(t, cols, r, w),
+                    each,
+                    operand_name(cols, w),
+                ),
+            ),
+    );
+    let weights = rows.map_values(|r: Record| on(t, cols, r, w));
+    exists|p: Value, s: Value|
+        {
+            &&& is_sum(read_values(products), whole_type(both), p)
+            &&& is_sum(read_values(weights), whole_type(each), s)
+            &&& v == #[trigger] weighed(asked(t, cols, Seq::empty()), p, both, s, each)
+        }
 }
 
 /// Whether the engine folds an expression before it plans the `STATS`: it reads nothing
@@ -1911,9 +2066,7 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
                 // One weight for every row leaves the mean.
                 v == mean_of(values)
             } else {
-                v == weighted_of(
-                    rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
-                )
+                is_weighted(t, cols, x, c.args@[1], rows, v)
             }
         } else {
             asked_of_rows(t, cols, c, rows, v)
@@ -1977,6 +2130,9 @@ pub open spec fn aggregate_type(cols: Columns, c: Call) -> Ty {
     };
     if name == "count"@ || name == "count_distinct"@ {
         Ty::Long
+    } else if name == "weighted_avg"@ && c.args@.len() == 2 && !is_folded(c.args@[1]) {
+        // That of `TO_DOUBLE(…) / SUM(w)`: a `double` of a number, and the engine takes no other.
+        joined_type(Ty::Double, total_type(type_of(cols, c.args@[1])))
     } else if name == "avg"@ || name == "median"@ || name == "percentile"@ || name == "std_dev"@
         || name == "variance"@ || name == "weighted_avg"@ || name == "median_absolute_deviation"@ {
         Ty::Double
@@ -3159,24 +3315,28 @@ pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) 
                 Some(name) => expand_command(name, before, after),
                 None => unread,
             },
-            Does::Grok(grok) => columns_command(
-                |r: Record|
-                    ask(
-                        t,
-                        "GROK"@,
-                        seq![
-                            text_at(t, at),
-                            if grok.is_value {
-                                on(t, before.cols, r, grok.of)
-                            } else {
-                                text_at(t, grok.of.at)
-                            },
-                        ],
-                    ),
-                set_names(grok.sets),
-                before,
-                after,
-            ),
+            Does::Grok(grok) => if grok.is_value && grok_pattern(grok) is Some {
+                grok_command(t, grok.of, grok_pattern(grok)->0, before, after)
+            } else {
+                columns_command(
+                    |r: Record|
+                        ask(
+                            t,
+                            "GROK"@,
+                            seq![
+                                text_at(t, at),
+                                if grok.is_value {
+                                    on(t, before.cols, r, grok.of)
+                                } else {
+                                    text_at(t, grok.of.at)
+                                },
+                            ],
+                        ),
+                    set_names(grok.sets),
+                    before,
+                    after,
+                )
+            },
             Does::Fork(branches) => exists|outs: Seq<Flow>|
                 {
                     &&& #[trigger] outs.len() == branches@.len()

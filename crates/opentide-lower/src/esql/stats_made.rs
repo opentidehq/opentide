@@ -57,6 +57,9 @@ use super::sorted::end;
 use super::staged::{How, is_read, singles};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Told, asked, reads_only, title};
+use super::stats_fixed::{fixed_column, fixed_of, is_fixed};
+#[cfg(verus_keep_ghost)]
+use super::stats_fixed::{fixed_value, fixes, is_fixed_val, lemma_fixed_flag, lemma_fixed_free};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
@@ -68,9 +71,9 @@ use super::stats_proof::tops::{is_top_of, top_count, top_falls, tops};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, flags, gathers, given_type,
-    is_percent, is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name,
-    p_of, ranks, reads_one, shown, splits, stats_ready, stats_row_ok, type_added, type_ranked,
-    value_of, varies,
+    is_precision, lemma_precision_typed, numbers_rows, only_of, only_ok, only_stands, order_name,
+    p_of, percent_in, presence, ranks, reads_one, shown, sorts, splits, stats_ready, stats_row_ok,
+    type_added, type_ranked, value_of, varies,
 };
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_two_to;
@@ -93,6 +96,7 @@ use crate::made::nodes::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, put_in, says, says_term};
+use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{comes_to, may_be, only as exact};
 #[cfg(verus_keep_ghost)]
@@ -138,6 +142,7 @@ pub(super) open spec fn aggs_grow(before: Lower<'_>, after: Lower<'_>, more: nat
     &&& extends(before, after)
     &&& before.aggs matches Some(a) && after.aggs matches Some(b) && {
         &&& b.env == a.env && b.only == a.only && b.keys == a.keys
+        &&& b.is_grouped == a.is_grouped
         &&& b.made@.len() == a.made@.len() + more
         &&& b.made@.take(a.made@.len() as int) == a.made@
     }
@@ -157,9 +162,10 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
 }
 
 /// Whether an aggregate reads all the rows it is said to read: an `EARLIEST` leaves a
-/// condition of its field out, and is a box beside one.
+/// condition of its field out, and a `PRESENT` with no key beside it may take a row that meets
+/// one for a value. Each is a box beside a condition.
 pub(super) open spec fn takes_all(rows: Aggs, c: Call) -> bool {
-    stamped(c) ==> rows.only is None
+    stamped(c) || presence(c) && !rows.is_grouped ==> rows.only is None
 }
 
 /// Whether a term is the least, or the greatest, of what a value holds.
@@ -247,9 +253,10 @@ pub(super) open spec fn reads_end(
         ) && says_term(by.formal(), a.order->Some_0->Set_0[0].by)
 }
 
-/// Whether a call is a `MIN` or a `MAX` of a type that only the mapping says, over these rows.
+/// Whether a call is a `MIN`, a `MAX` or a `TOP` of a type that only the mapping says, over these
+/// rows.
 pub(super) open spec fn is_open(rows: Aggs, c: Call) -> bool {
-    &&& reads_one(c) && ranks(c)
+    &&& reads_one(c) && sorts(c)
     &&& typed(cols_of(rows.env), c.args@[0]) && type_of(cols_of(rows.env), c.args@[0]) is Unknown
 }
 
@@ -373,6 +380,19 @@ pub(super) open spec fn adds_wide(
             open_id(*rows, c),
         )
     &&& is_open(*rows, c) ==> written_list(before, made[n + 1].formal(), rows.only, c, stands)
+}
+
+/// The `p` of a `MEDIAN` or a `PERCENTILE` as it is written.
+pub(super) open spec fn written_p(c: Call) -> Written {
+    written_percent(p_of(c))
+}
+
+/// A number from 0 to 100 as it is written.
+pub(super) open spec fn written_percent(of: Value) -> Written {
+    match of {
+        Value::Real(bits) => Written::Real(bits),
+        p => Written::Int(p->Int_0),
+    }
 }
 
 /// Whether what is written is read as the aggregate that a call stands for: under this
@@ -672,7 +692,7 @@ pub(super) open spec fn written_call(
     }
     &&& ends(c) ==> written_end(l, of, c, stands)
     &&& tops(c) ==> written_top(of, c)
-    &&& splits(c) ==> get(of, "p"@) == Some(Written::Int(p_of(c)))
+    &&& splits(c) ==> get(of, "p"@) == Some(written_p(c))
     &&& if counts_rows(c) {
         is_plain(of, name, word_of(c), None)
     } else {
@@ -879,7 +899,7 @@ proof fn lemma_plain_reads(
         v matches Some(v) ==> of_rows(before, rows) && gives_expr(rows, v, c.args@[0], stands),
         ends(c) ==> written_end(before, of, c, stands),
         tops(c) ==> written_top(of, c),
-        splits(c) ==> get(of, "p"@) == Some(Written::Int(p_of(c))),
+        splits(c) ==> get(of, "p"@) == Some(written_p(c)),
         get(of, "where"@) == match only {
             Some(p) => Some(p.formal()),
             None => None,
@@ -1528,7 +1548,7 @@ pub(super) proof fn lemma_list_reads(
         h.t.text == l.text@,
         0 <= i < stats.gives@.len(),
         stats_ready(h.t, cols_of(l.aggs->Some_0.env), stats),
-        ranks(call_in(stats.gives@[i].value)),
+        sorts(call_in(stats.gives@[i].value)),
         written_list(l, of, only, call_in(stats.gives@[i].value), plain()),
         says_aggregate(of, a),
         only is None <==> stats.gives@[i].only is None,
@@ -1795,19 +1815,23 @@ fn written_whole(of: &Val) -> Option<i64> {
     }
 }
 
-/// The `p` of a `PERCENTILE`; none where the query writes no whole number from 0 to 100.
+/// The `p` of a `PERCENTILE`; none where the query writes no number from 0 to 100.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        is_percent(*of) ==> r is Some && r->0 == whole_literal(*of)->Some_0,
+        percent_in(*of) matches Some(p) ==> (r matches Some(k) && k.says().0 == written_percent(p)),
+        percent_in(*of) is None ==> r is None,
 )]
-fn percent_of(of: &Expr) -> Option<i64> {
+pub(super) fn percent_of(of: &Expr) -> Option<Constant> {
     let number = match &of.says {
         Says::Number(s) => read_number(s),
         _ => None,
     };
     match number {
-        Some(Read::Int(n @ 0..=100)) => Some(n),
+        Some(Read::Int(n @ 0..=100)) => Some(Constant::Int(n)),
+        Some(Read::Real(bits)) if bits <= 0x4059_0000_0000_0000 => {
+            Some(Constant::Real(double(bits)))
+        }
         _ => None,
     }
 }
@@ -1909,7 +1933,7 @@ pub(super) open spec fn says_flag(of: Written, c: Call, name: Text) -> bool {
 proof fn lemma_flag(p: means::Predicate, count: Term, op: Op, zero: Seq<Term>, c: Call, name: Text)
     requires
         tests(p, count, op, zero),
-        flags(c),
+        presence(c),
         c.name@ == "present"@ ==> op == Op::Gt,
         c.name@ == "absent"@ ==> op == Op::Eq(None),
         zero.len() == 1,
@@ -1980,6 +2004,7 @@ proof fn lemma_flag(p: means::Predicate, count: Term, op: Op, zero: Seq<Term>, c
 }
 
 /// A usual test that tells one of two is worth it.
+#[verifier::spinoff_prover]
 proof fn lemma_two_valued(
     w: World,
     t: means::Test,
@@ -2058,7 +2083,7 @@ fn is_end_call(function: &str, args: &[Expr]) -> bool {
         column_in(r) is None,
         const_of(r) is None,
         forall|c: Call, name: Text| #![trigger says_flag(r.formal(), c, name)]
-            flags(c) && (c.name@ == "present"@) == present
+            presence(c) && (c.name@ == "present"@) == present
                 && (forall|x: means::Term| #[trigger] says_term(count.formal(), x)
                     ==> x == means::Term::Field(name, None))
                 ==> says_flag(r.formal(), c, name),
@@ -2072,7 +2097,7 @@ fn flag_of(present: bool, count: Term) -> Term {
     let r = Term::bool(of);
     proof! {
         assert forall|c: Call, name: Text| #![trigger says_flag(r.formal(), c, name)]
-            flags(c) && (c.name@ == "present"@) == present
+            presence(c) && (c.name@ == "present"@) == present
                 && (forall|x: means::Term| #[trigger] says_term(counted.formal(), x)
                     ==> x == means::Term::Field(name, None))
                 implies says_flag(r.formal(), c, name) by {
@@ -2532,12 +2557,18 @@ impl Lower<'_> {
                 tops(c) && count as int == top_count(c) && falls == top_falls(c)
                     && of.ty == type_of(cols_of(old(self).aggs->Some_0.env), c.args@[0])
                     && is_ready(*old(self).aggs->Some_0, c) && of_rows(*old(self), rows)
-                    && gives_expr(rows, of, c.args@[0], stands)
+                    && gives_expr(rows, *of, c.args@[0], stands)
+                    ==> adds_call(*old(self), *final(self), r, c, stands),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_open(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && of.ty == type_of(cols_of(old(self).aggs->Some_0.env), c.args@[0])
+                    && is_open(*old(self).aggs->Some_0, c) && of_rows(*old(self), rows)
+                    && gives_expr(rows, *of, c.args@[0], stands)
                     ==> adds_call(*old(self), *final(self), r, c, stands),
     )]
     fn top_of_rows(
         &mut self,
-        of: Val,
+        of: &Val,
         count: u32,
         falls: bool,
         at: ByteSpan,
@@ -2546,7 +2577,7 @@ impl Lower<'_> {
         let _ = stands;
         proof_decl! {
             let ghost start = *self;
-            let ghost read_as = of;
+            let ghost read_as = *of;
         }
         proof! {
             reveal_strlit("each");
@@ -2565,7 +2596,7 @@ impl Lower<'_> {
         proof_decl! { let ghost order_as = order; }
         proof! { assert(order_up(order_as, falls)); }
         let ty = of.ty;
-        let agg = Agg::List(of.term);
+        let agg = Agg::List(of.term.again());
         let name = self.next_name();
         proof! { lemma_written(name@, agg); }
         let made = Aggregate::new(&name, agg)
@@ -2584,10 +2615,13 @@ impl Lower<'_> {
             let (a, b) = (start.aggs->Some_0.made@, self.aggs->Some_0.made@);
             lemma_apart_more(a, b, name@);
             let x = read_as.term.formal();
-            assert forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
+            assert forall|c: Call, rows: Lower<'_>|
+                #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
+                #![trigger is_open(*start.aggs->Some_0, c), of_rows(start, rows)]
                 tops(c) && count as int == top_count(c) && falls == top_falls(c)
                     && of.ty == type_of(cols_of(start.aggs->Some_0.env), c.args@[0])
-                    && is_ready(*start.aggs->Some_0, c) && of_rows(start, rows)
+                    && (is_ready(*start.aggs->Some_0, c) || is_open(*start.aggs->Some_0, c))
+                    && of_rows(start, rows)
                     && gives_expr(rows, read_as, c.args@[0], stands)
                     implies adds_call(start, *self, r, c, stands) by {
                 lemma_ends_apart(c);
@@ -2602,6 +2636,136 @@ impl Lower<'_> {
             }
         }
         r
+    }
+
+    /// A `TOP` of a value whose type only the mapping says: the first by the values' own order,
+    /// or what the engine says of all of them, where it is an address or a version.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            of.ty is Unknown,
+            why.name() == mapping_of(of),
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_open(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && is_open(*old(self).aggs->Some_0, c)
+                    && of_rows(*old(self), rows) && gives_expr(rows, of, c.args@[0], stands)
+                    ==> adds_wide(*old(self), *final(self), r, c, stands),
+    )]
+    fn top_open(
+        &mut self,
+        of: Val,
+        (count, falls): (u32, bool),
+        why: &Unknown,
+        at: ByteSpan,
+        outer: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        proof_decl! {
+            let ghost start = *self;
+            let ghost read_as = of;
+        }
+        proof! {
+            reveal_strlit("each");
+            letters!["count" "min" "max" "distinct" "values" "set" "missing" "list" "name" "agg" "of" "elements" "at"
+                "via" "written" "where" "skip_missing" "empty" "order" "estimate" "max" "count_distinct"];
+        }
+        let own = self.top_of_rows(&of, count, falls, at, stands);
+        proof_decl! { let ghost first = *self; }
+        let all = self.next_name();
+        let listed = Agg::List(of.term);
+        proof! { lemma_written(all@, listed); }
+        let list = Aggregate::new(&all, listed)
+            .with("elements", "each")
+            .at(self.s.place(outer), &[]);
+        let values = self.add(&all, list);
+        let order = if falls { "desc" } else { "asc" };
+        let asked = Boxed::new(
+            "TOP",
+            Why::Unsupported,
+            vec![
+                Argument::Of(values),
+                Argument::Of(Term::constant(Constant::Int(i64::from(count)))),
+                Argument::Of(Term::text(order)),
+            ],
+        );
+        let r = Val {
+            term: Term::open(why, own.term, Term::boxed(asked)),
+            ty: Ty::Unknown,
+            one: own.one,
+        };
+        proof! {
+            let (a, b, d) = (start.aggs->Some_0.made@, first.aggs->Some_0.made@, self.aggs->Some_0.made@);
+            let n = a.len() as int;
+            lemma_apart_more(b, d, all@);
+            let x = read_as.term.formal();
+            assert forall|c: Call, rows: Lower<'_>| #![trigger is_open(*start.aggs->Some_0, c), of_rows(start, rows)]
+                tops(c) && count as int == top_count(c) && falls == top_falls(c)
+                    && is_open(*start.aggs->Some_0, c)
+                    && of_rows(start, rows) && gives_expr(rows, read_as, c.args@[0], stands)
+                    implies adds_wide(start, *self, r, c, stands) by {
+                lemma_ends_apart(c);
+                assert(adds_call(start, first, own, c, stands));
+                let name = column_in(own.term)->Some_0;
+                assert(d.take(n) =~= a) by {
+                    assert(d.take(b.len() as int).take(n) =~= d.take(n));
+                }
+                assert(d[n] == b[n]) by {
+                    assert(d.take(b.len() as int)[n] == d[n]);
+                }
+                assert(b.last() == b[n] && d.last() == d[n + 1]);
+                assert(written_call(start, d[n].formal(), name, start.aggs->Some_0.only, c, stands));
+                assert(is_list(d[n + 1].formal(), x));
+                assert(written_list(start, d[n + 1].formal(), start.aggs->Some_0.only, c, stands));
+                assert(rows.aggs is None && typed(cols_of(rows.env), c.args@[0]));
+                assert(why.name() == order_name(cols_of(rows.env), c.args@[0]));
+                assert(takes_name(r.term.formal(), c, name, open_id(*start.aggs->Some_0, c)));
+                assert(aggs_grow(start, *self, 2));
+            }
+        }
+        r
+    }
+
+    /// `MIN`, `MAX` or `TOP` of a value whose type only the mapping says.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            args@.len() > 0,
+            function@ == "min"@ || function@ == "max"@ || function@ == "top"@,
+            of.ty is Unknown,
+            why.name() == mapping_of(of),
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|c: Call, rows: Lower<'_>| #![trigger is_open(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
+                c.name@ == function@ && c.args@ == args@ && is_open(*old(self).aggs->Some_0, c)
+                    && of_rows(*old(self), rows) && gives_expr(rows, of, c.args@[0], stands)
+                    ==> adds_wide(*old(self), *final(self), r, c, stands),
+    )]
+    fn sorted_open(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        of: Val,
+        why: &Unknown,
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        proof! {
+            letters!["min" "max" "top"];
+            assert("min"@[0] == 'm' && "max"@[0] == 'm' && "top"@[0] == 't');
+        }
+        if function != "top" {
+            return self.extreme_of(function, of, why, at, args[0].outer, stands);
+        }
+        match top_args(args) {
+            Some(taken) => self.top_open(of, taken, why, at, args[0].outer, stands),
+            None => self.otherwise(function, args, Some(of), at, stands),
+        }
     }
 
     /// The same for the arguments of the call, and the value of the first.
@@ -2699,7 +2863,89 @@ impl Lower<'_> {
         written_whole(&of)
     }
 
-    /// A call of an aggregate function, beside the aggregates of its `STATS`.
+    /// Whether the field has a condition and the `STATS` no key. Elasticsearch then takes a row
+    /// that meets the condition for a value, or does not, as the rows are split.
+    #[verus_spec(r =>
+        ensures
+            self.aggs matches Some(rows) ==> r == (rows.only is Some && !rows.is_grouped),
+    )]
+    fn is_blind(&self) -> bool {
+        match &self.aggs {
+            Some(stage) => stage.only.is_some() && !stage.is_grouped,
+            None => false,
+        }
+    }
+
+    /// The number of the rows, or what an aggregate of a constant is of it.
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            fixed is None ==> function@ == "count"@,
+            fixed matches Some(of) ==> is_fixed_val(of, args@),
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
+                c.name@ == function@ && c.args@ == args@ && counts_rows(c) && (fixed is Some <==> fixes(c))
+                    && !flags(c) ==> adds_call(*old(self), *final(self), r, c, stands),
+            forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
+                #![trigger is_open(*old(self).aggs->Some_0, c)]
+                c.name@ == function@ && c.args@ == args@ && counts_rows(c) && (fixed is Some <==> fixes(c))
+                    ==> adds_wide(*old(self), *final(self), r, c, stands),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "its contract names it")
+    )]
+    fn rows_counted(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        fixed: Option<Val>,
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        proof_decl! { let ghost start = *self; }
+        let place = self.s.place(at);
+        let name = self.next_name();
+        proof! { lemma_written(name@, Agg::Rows); }
+        let of = Aggregate::new(&name, Agg::Rows).at(place, self.s.via());
+        let term = self.add(&name, of);
+        proof_decl! { let ghost counted = term; }
+        let r = match fixed {
+            Some(of) => fixed_column(function, args, of, term),
+            None => Val::one(term, Ty::Long),
+        };
+        proof! {
+            letters!["count" "min" "max" "count_distinct" "sum" "avg" "median" "percentile" "present" "absent" "values" "top" "weighted_avg" "first" "last" "earliest" "latest"];
+            lemma_apart_more(start.aggs->Some_0.made@, self.aggs->Some_0.made@, name@);
+            assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
+                c.name@ == function@ && c.args@ == args@ && counts_rows(c) && !flags(c)
+                && (fixed is Some <==> fixes(c)) implies adds_call(start, *self, r, c, stands) by {
+                let of = self.aggs->Some_0.made@.last().formal();
+                assert(is_plain(of, name@, "count"@, None));
+                assert(aggs_grow(start, *self, 1));
+            }
+            assert forall|c: Call| #![trigger adds_wide(start, *self, r, c, stands)]
+                c.name@ == function@ && c.args@ == args@ && counts_rows(c)
+                && (fixed is Some <==> fixes(c))
+                implies adds_wide(start, *self, r, c, stands) by {
+                if fixes(c) {
+                    let made = self.aggs->Some_0.made@;
+                    let n = start.aggs->Some_0.made@.len() as int;
+                    assert(made.last() == made[n]);
+                    assert(is_plain(made[n].formal(), name@, "count"@, None));
+                    assert(written_call(start, made[n].formal(), name@, start.aggs->Some_0.only, c, stands));
+                    lemma_fixed_flag(c, r.term, counted, name@);
+                    assert(takes_name(r.term.formal(), c, name@, open_id(*start.aggs->Some_0, c)));
+                } else {
+                    lemma_call_wide(start, *self, r, c, stands);
+                }
+            }
+        }
+        r
+    }
+
+    /// A call of an aggregate function that reads its argument on each row.
     #[expect(
         clippy::collapsible_if,
         clippy::too_many_lines,
@@ -2708,6 +2954,10 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            args@.len() > 0,
+            forall|c: Call| #[trigger] counts_rows(c) ==> c.name@ != function@ || c.args@ != args@,
         ensures
             keeps(*old(self), *final(self)),
             forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
@@ -2722,13 +2972,7 @@ impl Lower<'_> {
                     && takes_all(*old(self).aggs->Some_0, c)
                     ==> adds_wide(*old(self), *final(self), r, c, stands),
     )]
-    pub(super) fn aggregated(
-        &mut self,
-        function: &str,
-        args: &[Expr],
-        at: ByteSpan,
-        stands: Stands,
-    ) -> Val {
+    fn read_each(&mut self, function: &str, args: &[Expr], at: ByteSpan, stands: Stands) -> Val {
         proof_decl! { let ghost start = *self; }
         proof! {
             reveal_strlit("each");
@@ -2745,41 +2989,17 @@ impl Lower<'_> {
             assert("distinct"@.len() == 8 && "count_distinct"@.len() == 14);
             assert("sum"@.len() == 3 && "avg"@.len() == 3 && "min"@[0] == 'm' && "max"@[0] == 'm');
         }
+        proof! {
+            let had = *start.aggs->Some_0;
+            assert forall|c: Call| c.name@ == function@ && c.args@ == args@
+                && (#[trigger] is_ready(had, c) || is_open(had, c))
+                implies reads_one(c) && !counts_rows(c) && !fixes(c) && !numbers_rows(c) by {}
+            assert forall|c: Call| c.name@ == function@ && c.args@ == args@
+                && #[trigger] is_open(had, c)
+                implies reads_one(c) && !counts_rows(c) && !fixes(c) && !numbers_rows(c) by {}
+        }
         let place = self.s.place(at);
         let counts = function == "count";
-        if self.aggs.is_none() || args.len() > takes(function) {
-            return self.otherwise(function, args, None, at, stands);
-        }
-        if args.is_empty() || matches!(args[0].says, Says::Star) {
-            if !counts {
-                return self.otherwise(function, args, None, at, stands);
-            }
-            let name = self.next_name();
-            proof! { lemma_written(name@, Agg::Rows); }
-            let of = Aggregate::new(&name, Agg::Rows).at(place, self.s.via());
-            proof_decl! { let ghost made = of.formal(); }
-            proof_decl! { let ghost middle = *self; }
-            let term = self.add(&name, of);
-            let r = Val::one(term, Ty::Long);
-            proof! {
-                assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
-                    c.name@ == function@ && c.args@ == args@ && start.aggs is Some
-                        && is_ready(*start.aggs->Some_0, c) implies adds_call(start, *self, r, c, stands) by {
-                    assert(counts_rows(c));
-                    let of = self.aggs->Some_0.made@.last().formal();
-                    assert(is_plain(of, name@, "count"@, None));
-
-                    assert(aggs_grow(start, *self, 1));
-                }
-                lemma_apart_more(start.aggs->Some_0.made@, self.aggs->Some_0.made@, name@);
-                assert forall|c: Call| c.name@ == function@ && c.args@ == args@ && start.aggs is Some
-                    && (is_ready(*start.aggs->Some_0, c) || #[trigger] is_open(*start.aggs->Some_0, c))
-                    implies adds_wide(start, *self, r, c, stands) by {
-                    lemma_call_wide(start, *self, r, c, stands);
-                }
-            }
-            return r;
-        }
         let of = self.value_of_rows(&args[0], stands);
         proof_decl! {
             let ghost middle = *self;
@@ -2800,7 +3020,7 @@ impl Lower<'_> {
         let deviates = function == "std_dev";
         let spreads = function == "variance" || deviates;
         let percent = if function == "median" {
-            Some(50)
+            Some(Constant::Int(50))
         } else if function == "percentile" && args.len() == 2 {
             percent_of(&args[1])
         } else {
@@ -2818,9 +3038,9 @@ impl Lower<'_> {
         let set = function == "values";
         let present = function == "present";
         let flag = present || function == "absent";
-        if read && (least || function == "max") {
+        if read && (least || function == "max" || function == "top") {
             if let Rank::Open(why) = self.rank(&of) {
-                let r = self.extreme_of(function, of, &why, at, args[0].outer, stands);
+                let r = self.sorted_open(function, args, of, &why, at, stands);
                 proof! {
                     assert forall|c: Call| c.name@ == function@ && c.args@ == args@ && start.aggs is Some
                         && (is_ready(*start.aggs->Some_0, c) || #[trigger] is_open(*start.aggs->Some_0, c))
@@ -2865,7 +3085,7 @@ impl Lower<'_> {
         }
         if read && function == "top" && matches!(self.rank(&of), Rank::Own) {
             if let Some((count, falls)) = top_args(args) {
-                let r = self.top_of_rows(of, count, falls, at, stands);
+                let r = self.top_of_rows(&of, count, falls, at, stands);
                 proof! {
                     assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
                         c.name@ == function@ && c.args@ == args@ && start.aggs is Some
@@ -2883,7 +3103,8 @@ impl Lower<'_> {
                 return r;
             }
         }
-        if !read || !(counts || flag || ranked || added || differ || set) {
+        let blind = flag && self.is_blind();
+        if !read || blind || !(counts || flag || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
         let ty = if flag {
@@ -2897,7 +3118,7 @@ impl Lower<'_> {
         };
         let term = of.term.again();
         let agg = if let Some(p) = percent {
-            Agg::Percentile(term, int(p), Choice::of(Method::Linear))
+            Agg::Percentile(term, p.json().0, Choice::of(Method::Linear))
         } else if counts || flag {
             Agg::Count(term)
         } else if differ {
@@ -2978,6 +3199,55 @@ impl Lower<'_> {
             }
         }
         r
+    }
+
+    /// A call of an aggregate function, beside the aggregates of its `STATS`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
+                c.name@ == function@ && c.args@ == args@ && old(self).aggs is Some
+                    && is_ready(*old(self).aggs->Some_0, c) && takes_all(*old(self).aggs->Some_0, c)
+                    && !flags(c)
+                    ==> adds_call(*old(self), *final(self), r, c, stands),
+            forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
+                #![trigger is_open(*old(self).aggs->Some_0, c)]
+                c.name@ == function@ && c.args@ == args@ && old(self).aggs is Some
+                    && (is_ready(*old(self).aggs->Some_0, c) || is_open(*old(self).aggs->Some_0, c))
+                    && takes_all(*old(self).aggs->Some_0, c)
+                    ==> adds_wide(*old(self), *final(self), r, c, stands),
+    )]
+    pub(super) fn aggregated(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        proof_decl! { let ghost start = *self; }
+        proof! {
+            letters!["count" "min" "max" "sum" "avg" "count_distinct" "median" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest" "present" "absent" "std_dev"];
+        }
+        let counts = function == "count";
+        if self.aggs.is_none() || args.len() > takes(function) {
+            return self.otherwise(function, args, None, at, stands);
+        }
+        let fixed = fixed_of(function, args);
+        let bare = args.is_empty() || matches!(args[0].says, Says::Star);
+        if fixed.is_some() || bare || counts && is_fixed(&args[0]) {
+            if fixed.is_none() && !counts {
+                return self.otherwise(function, args, None, at, stands);
+            }
+            proof! {
+                if args@.len() > 0 && fixed_value(args@[0]) is Some {
+                    lemma_fixed_free(args@[0]);
+                }
+            }
+            return self.rows_counted(function, args, fixed, at, stands);
+        }
+        self.read_each(function, args, at, stands)
     }
 
     /// What an aggregate that is not proved is ([`Lower::aggregated_so`], pending #5242).

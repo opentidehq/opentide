@@ -7,6 +7,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 pub(super) mod ends;
+pub(super) mod fixed;
 pub(super) mod tidied;
 pub(super) mod tops;
 
@@ -18,8 +19,10 @@ use opentide_semantics::keys::{Group, as_keys, choices, those};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::records::lemma_texts;
+use opentide_semantics::text::read_number;
 use opentide_semantics::value::{
-    Order, Record, Text, Value, in_order, key, listed, one, over, texts, value_at, with,
+    Order, Record, Text, Value, in_order, key, listed, one, over, scaled, texts, two_to, value_at,
+    with,
 };
 use opentide_semantics::words::{ListKey, MissingKey, OnEmpty};
 use vstd::prelude::*;
@@ -42,18 +45,20 @@ use super::meaning::{
 };
 use super::staged::{How, singles};
 use super::stages::{
-    Flow, Told, all_titled, as_sorted, asked, asks_order, call_is, column_of_rows, empties,
-    field_is, group_values, has_aggregate, is_aggregate_call, is_extreme, key_columns, key_term,
-    key_written, keyed_row, may_empty, maybe_over_constant, on, over_constant, over_single,
-    over_value, put, put_all, read_values, reads_only, row_keys_of, stats_command, stats_groups,
-    title, titles, unfolded, within as part_of,
+    Flow, Told, aggregate_type, all_titled, as_sorted, asked, asks_order, call_is, column_of_rows,
+    empties, field_is, group_values, has_aggregate, is_aggregate_call, is_extreme, key_columns,
+    key_term, key_written, keyed_row, may_empty, maybe_over_constant, on, over_constant,
+    over_single, over_value, put, put_all, read_values, reads_only, row_keys_of, stats_command,
+    stats_groups, title, titles, unfolded, within as part_of,
 };
+use super::stats_fixed::{fixes, is_there, shown_fixed};
 use super::stats_values::{
     flat, is_plain, lemma_extreme_taken, lemma_plain_whole, lemma_present_taken, lemma_read_rows,
     lemma_values_arranged, whole_value,
 };
 use super::value::{Ty, doubled};
 use crate::told::applied::{lemma_keys, lemma_over_in_order, lemma_with_in_order, lemma_with_map};
+use crate::told::doubles::{lemma_two_to_above, lemma_two_to_add};
 use crate::told::gives as term_gives;
 use crate::told::groups::each::{
     are_groups, is_exactly, is_ranked, is_row_each, is_told, lemma_group_each, lemma_key_parts,
@@ -76,14 +81,26 @@ pub(super) open spec fn name_of(of: Expr) -> Option<Text> {
     }
 }
 
-/// Whether an aggregate counts rows: `COUNT()` and `COUNT(*)`.
+/// Whether an aggregate is the number of its rows, or is worked out of it: `COUNT()`, `COUNT(*)`
+/// and `COUNT` of a constant, and the other aggregates of one ([`fixes`]).
 pub(super) open spec fn counts_rows(c: Call) -> bool {
-    c.name@ == "count"@ && (c.args@.len() == 0 || (c.args@.len() == 1 && c.args@[0].says is Star))
+    numbers_rows(c) || fixes(c)
+}
+
+/// Whether an aggregate is the number of its rows.
+pub(super) open spec fn numbers_rows(c: Call) -> bool {
+    c.name@ == "count"@ && (c.args@.len() == 0 || (c.args@.len() == 1 && (c.args@[0].says is Star
+        || is_there(c.args@[0]))))
 }
 
 /// Whether an aggregate is `MIN` or `MAX`.
 pub(super) open spec fn ranks(c: Call) -> bool {
-    c.name@ == "min"@ || c.name@ == "max"@
+    (c.name@ == "min"@ || c.name@ == "max"@) && !fixes(c)
+}
+
+/// Whether an aggregate depends on how its values are ordered: `MIN`, `MAX` or `TOP`.
+pub(super) open spec fn sorts(c: Call) -> bool {
+    ranks(c) || tops(c)
 }
 
 /// Whether an aggregate is a `WEIGHTED_AVG` by a constant, which leaves the mean.
@@ -93,17 +110,17 @@ pub(super) open spec fn weighed(c: Call) -> bool {
 
 /// Whether an aggregate is the mean: `AVG`, or such a `WEIGHTED_AVG`.
 pub(super) open spec fn means(c: Call) -> bool {
-    c.name@ == "avg"@ || weighed(c)
+    (c.name@ == "avg"@ || weighed(c)) && !fixes(c)
 }
 
 /// Whether an aggregate is `SUM` or `AVG`.
 pub(super) open spec fn adds(c: Call) -> bool {
-    c.name@ == "sum"@ || means(c)
+    c.name@ == "sum"@ && !fixes(c) || means(c)
 }
 
 /// Whether an aggregate is `COUNT_DISTINCT`.
 pub(super) open spec fn differs(c: Call) -> bool {
-    c.name@ == "count_distinct"@
+    c.name@ == "count_distinct"@ && !fixes(c)
 }
 
 /// Whether an aggregate is `VALUES`.
@@ -112,8 +129,13 @@ pub(super) open spec fn gathers(c: Call) -> bool {
 }
 
 /// Whether an aggregate is `PRESENT` or `ABSENT`: a count of the values, compared with 0.
-pub(super) open spec fn flags(c: Call) -> bool {
+pub(super) open spec fn presence(c: Call) -> bool {
     c.name@ == "present"@ || c.name@ == "absent"@
+}
+
+/// Whether the column of an aggregate is worked out of a count.
+pub(super) open spec fn flags(c: Call) -> bool {
+    presence(c) || fixes(c)
 }
 
 /// Whether no field is one whose column is compared, not taken.
@@ -123,7 +145,9 @@ pub(super) open spec fn plain_gives(gives: Seq<Field>) -> bool {
 
 /// What a column gives of the value of its aggregate.
 pub(super) open spec fn shown(c: Call, v: Value) -> Value {
-    if c.name@ == "present"@ {
+    if fixes(c) {
+        shown_fixed(c, v)
+    } else if c.name@ == "present"@ {
         Value::Bool(v->Int_0 > 0)
     } else if c.name@ == "absent"@ {
         Value::Bool(v->Int_0 == 0)
@@ -134,21 +158,109 @@ pub(super) open spec fn shown(c: Call, v: Value) -> Value {
 
 /// Whether an aggregate is `MEDIAN` or `PERCENTILE`: a value between ranks.
 pub(super) open spec fn splits(c: Call) -> bool {
-    c.name@ == "median"@ || c.name@ == "percentile"@
+    (c.name@ == "median"@ || c.name@ == "percentile"@) && !fixes(c)
 }
 
-/// Whether an expression is a whole number from 0 to 100 that the query writes.
+/// 100 as a double.
+pub(super) spec const HUNDRED: u64 = 0x4059_0000_0000_0000u64;
+
+/// The number from 0 to 100 that an expression writes out, a whole one or a fraction.
+pub(super) open spec fn percent_in(of: Expr) -> Option<Value> {
+    match of.says {
+        Says::Number(s) => match read_number(s@) {
+            Some(Value::Int(n)) => if 0 <= n <= 100 {
+                Some(Value::Int(n))
+            } else {
+                None
+            },
+            Some(Value::Real(bits)) => if bits <= HUNDRED {
+                Some(Value::Real(bits))
+            } else {
+                None
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether an expression is such a number.
 pub(super) open spec fn is_percent(of: Expr) -> bool {
-    &&& is_precision(of)
-    &&& 0 <= super::fits::whole_literal(of)->Some_0 <= 100
+    percent_in(of) is Some
 }
 
 /// The `p` of a `MEDIAN` or a `PERCENTILE`.
-pub(super) open spec fn p_of(c: Call) -> int {
+pub(super) open spec fn p_of(c: Call) -> Value {
     if c.name@ == "median"@ {
-        50
+        Value::Int(50)
     } else {
-        super::fits::whole_literal(c.args@[1])->Some_0
+        percent_in(c.args@[1])->0
+    }
+}
+
+/// It is not past 100, nor below 0.
+pub(super) proof fn lemma_percent_within(of: Expr)
+    requires
+        is_percent(of),
+    ensures
+        !super::stages::past_percent(percent_in(of)->0),
+{
+    if let Value::Real(bits) = percent_in(of)->0 {
+        lemma_within_hundred(bits);
+    }
+}
+
+/// The doubles up to 100 by their bits are those up to it by their value.
+proof fn lemma_within_hundred(bits: u64)
+    requires
+        bits <= HUNDRED,
+    ensures
+        0 <= scaled(bits) <= 100 * two_to(1074),
+{
+    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
+    assert(two_to(46) == 0x4000_0000_0000) by (compute);
+    let (power, digits) = (bits as nat / two_to(52) % 2048, bits as nat % two_to(52));
+    let own = two_to(1028);
+    lemma_two_to_add(46, 1028);
+    assert(power <= 1029);
+    assert(power == 1029 ==> digits <= 0x9_0000_0000_0000);
+    if power == 1029 {
+        assert((two_to(52) + digits) * own <= 100 * two_to(46) * own) by (nonlinear_arith)
+            requires
+                two_to(52) + digits <= 100 * two_to(46),
+        ;
+        assert(100 * two_to(46) * own == 100 * (two_to(46) * own)) by (nonlinear_arith);
+    } else {
+        let low = if power == 0 {
+            0
+        } else {
+            (power - 1) as nat
+        };
+        lemma_two_to_add((1027 - low) as nat, low);
+        lemma_two_to_add(1, 1027);
+        assert(two_to(1) == 2) by (compute);
+        lemma_two_to_above((1027 - low) as nat);
+        lemma_two_to_above(low);
+        let (rest, unit) = (two_to((1027 - low) as nat), two_to(low));
+        assert(unit <= rest * unit) by (nonlinear_arith)
+            requires
+                rest >= 1,
+        ;
+        assert((two_to(52) + digits) * unit <= 2 * two_to(52) * (rest * unit)) by (nonlinear_arith)
+            requires
+                two_to(52) + digits <= 2 * two_to(52),
+                unit <= rest * unit,
+        ;
+        assert(digits <= (two_to(52) + digits) * unit) by (nonlinear_arith)
+            requires
+                unit >= 1,
+        ;
+        assert(2 * two_to(52) * two_to(1027) <= 100 * (two_to(46) * own)) by (nonlinear_arith)
+            requires
+                own == 2 * two_to(1027),
+                two_to(52) == 64 * two_to(46),
+        ;
     }
 }
 
@@ -157,15 +269,15 @@ pub(super) open spec fn p_of(c: Call) -> int {
 pub(super) open spec fn estimate_allowed(
     t: Told,
     values: Seq<Value>,
-    p: int,
+    p: Value,
     taken: Seq<Value>,
     site: Site,
 ) -> bool {
-    let exact = super::stages::between_ranks(taken, Value::Int(p));
+    let exact = super::stages::between_ranks(taken, p);
     let guess = (t.env.estimates)(site, exact);
     &&& is_plain(exact) && is_flat(exact)
     &&& is_plain(guess) && is_flat(guess)
-    &&& super::stages::is_percentile(t, values, Value::Int(p), guess)
+    &&& super::stages::is_percentile(t, values, p, guess)
 }
 
 /// The values that the aggregate of a field reads of some rows.
@@ -201,11 +313,11 @@ pub(super) open spec fn percentiles_told(t: Told, cols: Columns, of: Stats, rows
 }
 
 /// Such a number is the one it writes.
-proof fn lemma_percent_constant(t: Told, of: Expr)
+pub(super) proof fn lemma_percent_constant(t: Told, of: Expr)
     requires
         is_percent(of),
     ensures
-        super::stages::constant(t, of) == Value::Int(super::fits::whole_literal(of)->Some_0),
+        super::stages::constant(t, of) == percent_in(of)->0,
 {
     reveal_with_fuel(opentide_semantics::value::one, 2);
 }
@@ -217,7 +329,9 @@ pub(super) open spec fn varies(c: Call) -> bool {
 
 /// The type of what one of the aggregates that are proved gives.
 pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
-    if flags(c) {
+    if fixes(c) {
+        aggregate_type(cols, c)
+    } else if presence(c) {
         Ty::Bool
     } else if c.name@ == "count"@ || differs(c) {
         Ty::Long
@@ -231,7 +345,7 @@ pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
 }
 
 /// Whether an aggregate may read an expression: a column, or anything that is computed of the
-/// columns of a row and is proved. Of a constant it waits.
+/// columns of a row and is proved. Of a constant see [`fixes`]; one that is computed waits.
 pub(super) open spec fn arg_proved(of: Expr) -> bool {
     &&& proved(of) && !written_only(of)
     &&& of.has_name && !row_free(of)
@@ -280,7 +394,7 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP` but of a number of values that the query writes, `PERCENTILE` but by a whole number from 0 to 100,
+/// no whole number, `TOP` but of a number of values that the query writes, `PERCENTILE` but by a number from 0 to 100,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
 /// and with no condition of the field, `WEIGHTED_AVG` but by a constant, those that only the engine computes,
 /// and each of an expression that waits or that names no column.
@@ -317,11 +431,11 @@ pub(super) open spec fn order_name(cols: Columns, x: Expr) -> Text {
     }
 }
 
-/// Whether the mapping says a type of its own order for what each `MIN` and `MAX` reads,
+/// Whether the mapping says a type of its own order for what each `MIN`, `MAX` and `TOP` reads,
 /// where only the mapping says the type: no address and no version.
 pub(super) open spec fn orders_ok(t: Told, cols: Columns, of: Stats) -> bool {
     forall|i: int|
-        0 <= i < of.gives@.len() && ranks(call_in((#[trigger] of.gives@[i]).value)) && type_of(
+        0 <= i < of.gives@.len() && sorts(call_in((#[trigger] of.gives@[i]).value)) && type_of(
             cols,
             call_in(of.gives@[i].value).args@[0],
         ) is Unknown ==> {
@@ -376,7 +490,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
     &&& agg_proved(f.value)
     &&& key_written(t, of.by@, f.value) is None
     &&& f.only matches Some(c) ==> proved(c) && !written_only(c)
-    &&& reads_one(call_in(f.value)) && !counts_rows(call_in(f.value)) ==> {
+    &&& reads_one(call_in(f.value)) ==> {
         let x = call_in(f.value).args@[0];
         let ty = type_of(cols, x);
         &&& typed(cols, x)
@@ -384,8 +498,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
             || ty is Summary)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
-        &&& ranks(call_in(f.value)) ==> type_orders(ty)
-        &&& tops(call_in(f.value)) ==> type_ranked(ty)
+        &&& sorts(call_in(f.value)) ==> type_orders(ty)
         &&& adds(call_in(f.value)) || varies(call_in(f.value)) || splits(call_in(f.value))
             ==> type_added(
             ty,
@@ -397,7 +510,10 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
             x,
         )
         // An `EARLIEST` leaves a condition of its field out, against the engine's pages.
-        &&& stamped(call_in(f.value)) ==> f.only is None
+        &&& stamped(call_in(f.value))
+            ==> f.only is None
+        // Nor does a `PRESENT` with no key look at the value of a row that meets one.
+        &&& presence(call_in(f.value)) && of.by@.len() == 0 ==> f.only is None
     }
 }
 
@@ -1180,10 +1296,11 @@ pub(super) proof fn lemma_parts_of(a: Expr, e: Expr)
         let c = call_in(e);
         let i = choose|i: int| 0 <= i < c.args@.len() && part_of(a, #[trigger] c.args@[i]);
         assert(part_of(a, c.args@[i]));
-        if counts_rows(c) {
-            assert(a == c.args@[i]);
-        } else if weighed(c) && part_of(a, c.args@[1]) {
+        if weighed(c) && i == 1 {
             lemma_folded_parts(a, c.args@[1]);
+        } else if counts_rows(c) {
+            reveal_with_fuel(part_of, 3);
+            assert(!is_aggregate_call(a));
         } else {
             assert(!has_aggregate(c.args@[0]));
         }
@@ -1338,16 +1455,14 @@ pub(super) open spec fn only_of(t: Told, cols: Columns, f: Field) -> Option<
 /// Whether an aggregate of the module is the one that a call stands for.
 pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& !differs(c) && !splits(c) ==> a.estimate is None
-    &&& splits(c) ==> a.agg == means::Agg::Percentile(
-        Value::Int(p_of(c)),
-        means::Choice::Set(Method::Linear),
-    )
+    &&& splits(c) ==> a.agg == means::Agg::Percentile(p_of(c), means::Choice::Set(Method::Linear))
     &&& differs(c) ==> a.agg is Distinct
     &&& a.empty == Some(Value::Missing)
     &&& c.name@ == "count"@ ==> a.agg is Count
-    &&& c.name@ == "min"@ ==> a.agg is Min
-    &&& c.name@ == "max"@ ==> a.agg is Max
-    &&& c.name@ == "sum"@ ==> a.agg is Sum
+    &&& counts_rows(c) ==> a.agg is Count
+    &&& c.name@ == "min"@ && !fixes(c) ==> a.agg is Min
+    &&& c.name@ == "max"@ && !fixes(c) ==> a.agg is Max
+    &&& c.name@ == "sum"@ && !fixes(c) ==> a.agg is Sum
     &&& flags(c) ==> a.agg is Count
     &&& means(c) ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
@@ -1646,12 +1761,7 @@ proof fn lemma_agg_splits(
         values_at(t, cols, of, rows, i, read) == read_values(each),
         is_told(e, a, rows, read, value_of(t, cols, call_in(of.gives@[i].value)), v),
     ensures
-        super::stages::is_percentile(
-            t,
-            read_values(each),
-            Value::Int(p_of(call_in(of.gives@[i].value))),
-            v,
-        ),
+        super::stages::is_percentile(t, read_values(each), p_of(call_in(of.gives@[i].value)), v),
         is_plain(v),
         is_flat(v),
 {
@@ -1683,7 +1793,10 @@ proof fn lemma_agg_splits(
     assert(every =~= order.map_values(|i: int| read_of(a.each, rows, read, value)[i]));
     lemma_present_taken(all, order);
     assert(there.to_multiset() == values.to_multiset());
-    let exact = super::stages::between_ranks(there, Value::Int(p));
+    let exact = super::stages::between_ranks(there, p);
+    if c.name@ == "percentile"@ {
+        lemma_percent_within(c.args@[1]);
+    }
     assert(any == exact);
     let site = if v == any {
         arbitrary::<Site>()
@@ -2174,6 +2287,14 @@ proof fn lemma_agg_call(
         return;
     }
     let records = read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row));
+    if counts_rows(c) && c.args@.len() > 0 && !(c.args@[0].says is Star) {
+        assert(is_flat(v)) by {
+            reveal(is_flat);
+        }
+        lemma_plain_whole(v);
+        fixed::lemma_rows_told(t, kc, c, records, v);
+        return;
+    }
     if !counts_rows(c) {
         let x = c.args@[0];
         let value = value_of(t, cols, c)->Some_0;

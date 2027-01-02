@@ -6,7 +6,7 @@
 //! of `staged` against [`stages`](super::stages): see `asked_proof`.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{self, Command, Field, Grok, Other, Pattern, Rename};
+use opentide_esql::reading::{self, Command, Expr, Field, Grok, Other, Pattern, Rename, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
@@ -25,30 +25,40 @@ use super::asked_proof::{
 use super::call_proof::gives_term;
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{named_turns, standing, texts_in, tidy};
-use super::expr::{Column, Columns, Env, Lower, Stands, in_32_bits, pure, some_of_it, uppercase};
+use super::expr::{Column, Columns, Env, Lower, Stands, uppercase};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_same_state;
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, extends, keeps, lemma_extends_refl, lemma_extends_trans};
+use super::fits::{
+    cols_of, extends, keeps, lemma_extends_refl, lemma_extends_trans, proved, written_only,
+};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{source_at, upper};
+use super::grok_proof::{
+    gives_column, grok_ready, groks_step, groups_cols, lemma_gives_grok, sets_groups,
+};
+use super::grok_terms::column;
+use super::grokked::{Number, ReadGrok, read_grok};
+#[cfg(verus_keep_ghost)]
+use super::grokked::{grok_read, groups_say, lemma_groups_apart};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{source_at, text_literal, upper};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, turned};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
-use super::stages::{Flow, set_names};
+use super::stages::{Flow, grok_pattern, is_single, set_names};
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
-use super::value::{Ty, grok, stored};
+use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, Plan, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
 use crate::profile::Lowers;
-use crate::words::{BoxRows, Case, Dialect, Span, Truth};
+use crate::words::BoxRows;
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -78,6 +88,86 @@ pub(super) open spec fn asks_whole(
     exists|args: Seq<Argument>| #[trigger]
         are_texts(text, at, args) && forall|p: means::Plan| #[trigger]
             says_plan(r, p) ==> stage_read(p, seq![input], upper(called), args, rows, None)
+}
+
+/// What the box of a `GROK` gives: what [`stages`](super::stages) says of a command that the
+/// engine answers.
+pub(super) open spec fn grok_asked(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    at: ByteSpan,
+    command: Grok,
+    r: Json,
+) -> bool {
+    command.sets is Some && readable(grok_parts(command)) ==> {
+        let names = texts_in(command.sets->0@);
+        &&& cols_of(after.env) == filled_columns(cols_of(before.env), names)
+        &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols_of(before.env), series, turned(by, may))]
+            before.aggs is None && named_turns(by) && gives(
+                input,
+                h,
+                cols_of(before.env),
+                series,
+                turned(by, may),
+            ) && is_told(
+                before,
+                input,
+                h,
+                upper("grok"@),
+                grok_parts(command),
+                names,
+                grok_told(h.t, cols_of(before.env), at, command),
+            ) ==> {
+                let more = How { t: h.t, named: after.s.named() };
+                &&& gives(
+                    r,
+                    more,
+                    cols_of(after.env),
+                    series,
+                    turned(by, then(may, standing(grok_step(h.t, at, command)))),
+                )
+                &&& tidy(r, more, cols_of(after.env))
+            }
+    }
+}
+
+/// Whether the lowering reads the pattern of a `GROK` itself, and asks no engine.
+pub(super) open spec fn is_read_here(command: Grok) -> bool {
+    &&& command.is_value
+    &&& text_literal(command.pattern) matches Some(text) && grok_read(text) is Some
+}
+
+/// What a `GROK` gives whose pattern is read: what [`stages`](super::stages) says of its groups.
+pub(super) open spec fn grok_lowered(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    command: Grok,
+    r: Json,
+) -> bool {
+    grok_pattern(command) is Some && proved(command.of) && !written_only(command.of) ==> {
+        &&& cols_of(after.env) == groups_cols(
+            cols_of(before.env),
+            grok_pattern(command)->0.groups,
+            is_single(cols_of(before.env), command.of),
+        )
+        &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols_of(before.env), series, turned(by, may))]
+            before.aggs is None && named_turns(by) && grok_ready(before, input, h, command)
+                && gives(input, h, cols_of(before.env), series, turned(by, may)) ==> {
+                let more = How { t: h.t, named: after.s.named() };
+                &&& gives(
+                    r,
+                    more,
+                    cols_of(after.env),
+                    series,
+                    turned(by, then(may, standing(groks_step(h.t, command)))),
+                )
+                &&& tidy(r, more, cols_of(after.env))
+            }
+    }
 }
 
 } // verus!
@@ -222,25 +312,8 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
             old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
-            command.sets is Some && readable(grok_parts(*command)) ==> {
-                let names = texts_in(command.sets->0@);
-                &&& cols_of(final(self).env) == filled_columns(cols_of(old(self).env), names)
-                &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
-                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
-                    old(self).aggs is None && named_turns(by)
-                        && gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
-                        && is_told(
-                            *old(self), plan.formal(), h, upper("grok"@), grok_parts(*command), names,
-                            grok_told(h.t, cols_of(old(self).env), at, *command),
-                        ) ==> {
-                        let more = How { t: h.t, named: final(self).s.named() };
-                        &&& gives(
-                            r.formal(), more, cols_of(final(self).env), series,
-                            turned(by, then(may, standing(grok_step(h.t, at, *command)))),
-                        )
-                        &&& tidy(r.formal(), more, cols_of(final(self).env))
-                    }
-            },
+            extends(*old(self), *final(self)),
+            grok_asked(*old(self), *final(self), plan.formal(), at, *command, r.formal()),
     )]
     fn grok_boxed(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
         proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
@@ -307,68 +380,150 @@ impl Lower<'_> {
         r
     }
 
-    /// `GROK` with one pattern.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    pub(super) fn grok(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
-        let pattern = self.string(&command.pattern).unwrap_or_default();
-        let Some(read) = grok(&pattern) else {
-            return self.grok_boxed(plan, at, command);
+    /// Whether an expression is the name of a column that is known to hold no list.
+    #[verus_spec(r =>
+        ensures
+            r == is_single(cols_of(self.env), *of),
+    )]
+    fn is_lone(&self, of: &Expr) -> bool {
+        let Says::Name(Some(name)) = &of.says else {
+            return false;
         };
-        let of = self.value(&command.of, Stands::default());
-        let found = |inner: &str| {
-            Term::call("capture", vec![of.term.again()])
-                .with("pattern", read.pattern.as_str())
-                .with("dialect", Dialect::Oniguruma)
-                .with("case", Case::Exact)
-                .with("group", inner)
-                .with("lists", "each")
-        };
-        let mut set = Vec::new();
-        for group in &read.groups {
-            let text = found(&group.inner);
-            let (term, ty) = match group.to {
-                None => (text, Ty::Text),
-                Some(to) => {
-                    let (number, _) = number_of(to);
-                    let each = Term::call("list_map", vec![text])
-                        .with("as", "v")
-                        .with("do", number);
-                    let term = if of.one {
-                        Term::call("get", vec![each, Term::constant(Constant::Int(0))])
-                    } else {
-                        each
-                    };
-                    (term, if to == "int" { Ty::Int } else { Ty::Double })
-                }
-            };
-            let term = if of.one { term } else { stats_list(term, ty) };
-            // A text that is no number of its group's type leaves the row without any
-            // column of the pattern. A column of one text says so of its own already.
-            let fails: Vec<_> = read
-                .groups
-                .iter()
-                .filter(|other| !(of.one && other.inner == group.inner))
-                .filter_map(|other| {
-                    let (_, fits) = number_of(other.to?);
-                    Some(Predicate::some(
-                        found(&other.inner),
-                        "v",
-                        Predicate::not(fits),
-                    ))
-                })
-                .collect();
-            let term = if fails.is_empty() {
-                term
-            } else {
-                let none = Term::constant(Constant::Missing);
-                Term::choose(vec![(Predicate::some_of(fails), none)], Some(term))
-            };
-            set.push((stored(&group.column), term));
-            let column = Column::made(&group.column, ty, of.one);
-            self.env.columns.insert(group.column.clone(), column);
+        match self.env.columns.get(name) {
+            Some(column) => column.one,
+            None => self.env.clock && name.as_str() == "@timestamp",
         }
-        plan.map(set)
+    }
+
+    /// `GROK` with one pattern. One that is read here sets a column for each of its groups, by
+    /// a regular expression; of another the engine is asked.
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
+            extends(*old(self), *final(self)),
+            !is_read_here(*command) ==> grok_asked(*old(self), *final(self), plan.formal(), at, *command, r.formal()),
+            is_read_here(*command) ==> grok_lowered(*old(self), *final(self), plan.formal(), *command, r.formal()),
+    )]
+    pub(super) fn grok(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
+        let pattern = if command.is_value {
+            self.string(&command.pattern)
+        } else {
+            None
+        };
+        let read = match &pattern {
+            Some(pattern) => read_grok(pattern),
+            None => None,
+        };
+        match read {
+            Some(read) => self.grok_read(plan, command, &read),
+            None => self.grok_boxed(plan, at, command),
+        }
+    }
+
+    /// The same, of a pattern that is read.
+    #[verus_spec(r =>
+        requires
+            text_literal(command.pattern) matches Some(text) && grok_read(text) matches Some(s)
+                && s.pattern == read.pattern@ && s.groups == groups_say(read.groups@),
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
+            extends(*old(self), *final(self)),
+            grok_lowered(*old(self), *final(self), plan.formal(), *command, r.formal()),
+    )]
+    fn grok_read(&mut self, plan: Plan, command: &Grok, read: &ReadGrok) -> Plan {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost input = plan.formal();
+            let ghost cols = cols_of(self.env);
+            let ghost groups = groups_say(read.groups@);
+            let ghost said = grok_read(text_literal(command.pattern)->0)->0;
+        }
+        let lone = self.is_lone(&command.of);
+        let of = self.value(&command.of, NOWHERE);
+        proof_decl! { let ghost mid = *self; }
+        proof! {
+            lemma_groups_apart(text_literal(command.pattern)->0);
+            assert forall|i: int| 0 <= i < read.groups@.len() implies (#[trigger] read.groups@[i]).inner@ != "named"@ by {
+                assert(groups[i].inner == read.groups@[i].inner@);
+            }
+            assert(groups.take(0) =~= Seq::empty());
+        }
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= read.groups@.len(),
+                groups == groups_say(read.groups@),
+                forall|i: int| 0 <= i < read.groups@.len() ==> (#[trigger] read.groups@[i]).inner@ != "named"@,
+                set@.len() == k,
+                self.text == mid.text,
+                self.aggs == mid.aggs,
+                self.carried == mid.carried,
+                self.last_cut == mid.last_cut,
+                self.env.series == mid.env.series,
+                self.s == mid.s,
+                self.names == mid.names,
+                cols_of(self.env) == groups_cols(cols, groups.take(k as int), lone),
+                said.pattern == read.pattern@,
+                said.groups == groups,
+                forall|i: int| 0 <= i < k ==> (#[trigger] set@[i]).0@ == doubled(groups[i].column) && gives_column(set@[i].1, of.term, lone, said, i),
+            decreases read.groups@.len() - k,
+        ))]
+        while k < read.groups.len() {
+            proof_decl! { let ghost had = set@; }
+            let group = &read.groups[k];
+            let ty = match group.to {
+                None => Ty::Text,
+                Some(Number::Int) => Ty::Int,
+                Some(Number::Real) => Ty::Double,
+            };
+            set.push((stored(&group.column), column(&of.term, lone, read, k)));
+            let made = Column::made(&group.column, ty, lone);
+            self.env.columns.insert(group.column.clone(), made);
+            proof! {
+                assert(groups.take(k + 1).drop_last() =~= groups.take(k as int));
+                assert(groups.take(k + 1).last() == read.groups@[k as int].says());
+                assert(gives_column(set@[k as int].1, of.term, lone, said, k as int));
+                assert forall|i: int| 0 <= i < k + 1 implies (#[trigger] set@[i]).0@ == doubled(groups[i].column)
+                    && gives_column(set@[i].1, of.term, lone, said, i) by {
+                    if i < k {
+                        assert(set@[i] == had[i]);
+                    }
+                }
+            }
+            k += 1;
+        }
+        proof_decl! { let ghost sets = set@; }
+        let r = plan.map(set);
+        proof! {
+            assert(groups.take(k as int) =~= groups);
+            if grok_pattern(*command) is Some && proved(command.of) && !written_only(command.of) {
+                let after = *self;
+                assert(sets_groups(sets, of.term, lone, grok_pattern(*command)->0));
+                assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols, series, turned(by, may))]
+                    before.aggs is None && named_turns(by) && grok_ready(before, input, h, *command)
+                        && gives(input, h, cols, series, turned(by, may)) implies ({
+                        let more = How { t: h.t, named: after.s.named() };
+                        &&& gives(
+                            r.formal(), more, cols_of(after.env), series,
+                            turned(by, then(may, standing(groks_step(h.t, *command)))),
+                        )
+                        &&& tidy(r.formal(), more, cols_of(after.env))
+                    }) by {
+                    lemma_gives_grok(
+                        before, input, r.formal(), sets, of, *command, lone, h,
+                        How { t: h.t, named: after.s.named() }, series, by, may,
+                    );
+                }
+            }
+            assert(grok_lowered(before, *self, input, *command, r.formal()));
+        }
+        r
     }
 
     /// The columns that a command sets which `stages` says otherwise.
@@ -777,36 +932,4 @@ impl Lower<'_> {
         }
         r
     }
-}
-
-/// The number that `GROK` makes of a text `v` for a type of its own, and whether it
-/// makes one.
-// unproved(pending #5242)
-#[verus_verify(external)]
-fn number_of(to: &str) -> (Term, Predicate) {
-    let cast = |to: &str| Term::call("cast", vec![Term::element("v")]).with("to", to);
-    if to == "int" {
-        let number = cast("int").with("fraction", "missing");
-        // `Integer.parseInt`: `5.0` and `1e3` are none.
-        let digits = Predicate::test(
-            Term::element("v"),
-            Op::Regex(Case::Exact.into(), Dialect::Oniguruma, "", Span::Whole),
-            vec![Term::text("[+-]?[0-9]+")],
-            Truth::False,
-        );
-        let fits = Predicate::all(vec![digits, in_32_bits(&number)]);
-        (Term::choose(vec![(fits.again(), number)], None), fits)
-    } else {
-        // Of 32 bits, which a module has no number for. What is a number at all, it can say.
-        let number = Term::boxed(pure("to a number of 32 bits", vec![Term::element("v")]));
-        let fits = Predicate::some_of(vec![
-            Predicate::present(cast("real")),
-            Predicate::present(number.again()),
-        ]);
-        (number, fits)
-    }
-}
-
-pub(super) fn stats_list(of: Term, ty: Ty) -> Term {
-    some_of_it(of, ty).term
 }

@@ -4,7 +4,8 @@
 //! What the module then gives is what KQL's meaning allows, in some order: "the same rows"
 //! ([`in_any_order`]). A stage after the `sort` has its rows in another order than KQL would
 //! give it, so each has to make the same of them ([`turns`]): one that goes row by row does, and
-//! `count`. `take` does not, and a query that has one keeps its `sort`, which is not covered.
+//! `count`, and `distinct`, `top`, `join` and a `summarize` of counts ([`after`]). `take` does
+//! not, and a query that has one keeps its `sort`, which is not covered.
 //!
 //! [`blends`] is said of the rows that the lowering has and those that the meaning has, and
 //! [`lemma_along`] goes from each stage to the next.
@@ -40,11 +41,13 @@ use super::meaning::tables::{
     where_rows,
 };
 use super::meaning::values::converted;
-use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
+use super::meaning::{Asked, Tabled, found, kept_as, own_function, test, type_of, value};
 
 use super::staged::{after_stage, after_stages, covers_stage};
-use super::tree::{Does, Expr, Gives, Parse, Piece, Says, Stage};
+use super::tree::{Does, Expr, Gives, Item, Parse, Piece, Says, Stage};
 use super::types::Type;
+mod after;
+
 use crate::told::orders::{
     as_often, given, lemma_each_run, lemma_run_back, lemma_run_turned, lemma_same_has,
     lemma_same_len, lemma_same_turned, lemma_turned_back, lemma_turned_same, run_on, turned,
@@ -137,6 +140,28 @@ pub(in crate::kql) open spec fn by_each(one: Each) -> spec_fn(Seq<Record>) -> Ro
     |rows: Seq<Record>| row_by_row(rows.len(), one(rows))
 }
 
+/// Whether an expression is a column of the table, by its name: such a key comes to a value
+/// at every row, so no order of the rows changes which row stops a sort first.
+pub(in crate::kql) open spec fn is_column(t: Tabled, e: Expr) -> bool {
+    e.says matches Says::Name(n) && found(t.columns, n.text@) is Some
+}
+
+/// Whether an item counts the rows of its group: `count()`, under any name.
+pub(in crate::kql) open spec fn counts_rows(it: Item) -> bool {
+    match it.gives {
+        Gives::Unnamed(e) => is_count(e),
+        Gives::Named(_, Some(e)) => is_count(e),
+        _ => false,
+    }
+}
+
+/// Whether an expression is `count()`, the aggregate of that name.
+pub(in crate::kql) open spec fn is_count(e: Expr) -> bool {
+    e.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 0 && own_function(
+        c,
+    ) is None
+}
+
 /// Whether a stage makes the same of rows that come in another order.
 pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool {
     match s.is {
@@ -154,6 +179,20 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         | Does::Reorder(..)
         | Does::Render => true,
         Does::As(_, number) => number is None,
+        // It gives one row of each that are the same, however they come. The columns that it
+        // lists are items, as `project`'s are.
+        Does::Distinct(star, _) => star || (!gives_many(s) && alone(items_each(q, t, s))),
+        // It sorts the rows anew: the first of them in the order of its key, whatever order
+        // they had, and of rows tied any.
+        Does::Top(_, by) => by matches Some(by) && by.by matches Some(e) && is_column(t, e),
+        // The rows that `join` or `lookup` gives have no order, and which rows match, and
+        // which of the left `innerunique` may keep, asks nothing of the order of the left.
+        Does::Join(_) => true,
+        // Without keys there is one row, and how many rows there are says what `count()` gives.
+        // Of no other aggregate, and of no key, is this said here: a list is in the order of the
+        // rows, and of two values that KQL holds for one, a key and the greatest take the first.
+        Does::Summarize(aggs, keys) => keys@.len() == 0 && forall|i: int|
+            0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
         _ => false,
     }
 }
@@ -888,20 +927,15 @@ proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
 {
 }
 
-/// `extend` and `project` go along where they ask each row alone.
-proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+/// What items make of rows goes along where they ask each row alone.
+proof fn lemma_items_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
         has == (Tabled { may: has.may, ..may }),
         blends(has.may, may.may),
-        commutes(q, has, s),
-        s.is is Extend || s.is is Project,
+        alone(items_each(q, has, s)),
     ensures
-        blends(step(q, has, s).may, step(q, may, s).may),
-        step(q, has, s).given == step(q, may, s).given,
-        step(q, has, s).untold == step(q, may, s).untold,
-        step(q, has, s).beside == step(q, may, s).beside,
+        blends(then(has.may, made_rows(q, has, s)), then(may.may, made_rows(q, may, s))),
 {
-    lemma_blends_itself(refused());
     let one = items_each(q, has, s);
     lemma_rows_turn(one);
     assert forall|rows: Seq<Record>| #[trigger]
@@ -920,6 +954,22 @@ proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     assert(made_rows(q, has, s) =~= by_each(one));
     assert(made_rows(q, may, s) =~= by_each(one));
     lemma_then_along(has.may, may.may, by_each(one));
+}
+
+/// `extend` and `project` go along where they ask each row alone.
+proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        commutes(q, has, s),
+        s.is is Extend || s.is is Project,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
+{
+    lemma_blends_itself(refused());
+    lemma_items_along(q, has, may, s);
     lemma_step_makes(q, has, s);
     lemma_step_makes(q, may, s);
 }
@@ -1374,6 +1424,10 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         Does::Fewer(..) | Does::Rename(_) => lemma_names_along(q, has, may, s),
         Does::Count(name) => lemma_count_along(has, may, name@),
         Does::Sort(_) => lemma_sort_along(q, has, may, s),
+        Does::Distinct(..) => after::lemma_distinct_along(q, has, may, s),
+        Does::Top(..) => after::lemma_top_along(q, has, may, s),
+        Does::Join(_) => after::lemma_join_along(q, has, may, s),
+        Does::Summarize(..) => after::lemma_counts_along(q, has, may, s),
         _ => {},
     }
 }
