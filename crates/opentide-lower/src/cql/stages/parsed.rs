@@ -19,7 +19,11 @@ use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::{number as json_number, read_json};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{Json, parses};
+use opentide_semantics::json::{Json, parses, reads_back};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
@@ -677,23 +681,40 @@ pub open spec fn whole_text(n: int) -> Text {
     }
 }
 
+/// Whether no page says what `parseJson` writes for a leaf at all: `true` and `false`
+/// (the profile's `json_text`), and a number whose digits `parse_json` does not keep: a
+/// whole one beyond 64 bits, and a fraction that no JSON text is taken to give back
+/// ([`reads_back`], which the text of every double meets and nothing here proves).
+pub open spec fn unsaid_leaf(leaf: Json) -> bool {
+    match leaf {
+        Json::Bool(_) => true,
+        Json::Int(n) => !fits(n),
+        Json::Real(r) => !(is_finite(r) && reads_back(r)),
+        _ => false,
+    }
+}
+
 /// Whether a value is what `parseJson` may write for a leaf, before `handleNull` and
 /// `excludeEmpty`. A string is its text and `null` no value, which `handleNull` reads
 /// ([`rows::json_value`]); a whole number its digits. "No page says how parseJson()
 /// writes a number with a fraction or an exponent, or true and false" (the profile's
 /// `json_text`), save that the sample of functions-parsejson shows `7.0` and `4.2` as
-/// written: such a number is a JSON text of the same number. `true`, `false` and an
-/// empty object or array are the vendor's.
+/// written: such a number is a JSON text of the same number. A leaf that no page says
+/// anything of ([`unsaid_leaf`]) gives any one string, or nothing, and an empty object or
+/// array is the vendor's.
 pub open spec fn json_written(leaf: Json, v: Value) -> bool {
-    match leaf {
-        Json::Null => v == Value::Missing,
-        Json::Str(s) => v == Value::Str(s),
-        Json::Int(n) => v == Value::Str(whole_text(n)),
-        Json::Real(r) => exists|t: Text|
-            #![trigger json_number(t)]
-            json_number(t) == Some((Json::Real(r), Seq::<char>::empty())) && v == Value::Str(t),
-        Json::Bool(_) => v is Str,
-        _ => v is Str || v is Missing,
+    if unsaid_leaf(leaf) {
+        !(v is List) && !(v is Map)
+    } else {
+        match leaf {
+            Json::Null => v == Value::Missing,
+            Json::Str(s) => v == Value::Str(s),
+            Json::Int(n) => v == Value::Str(whole_text(n)),
+            Json::Real(r) => exists|t: Text|
+                #![trigger json_number(t)]
+                json_number(t) == Some((Json::Real(r), Seq::<char>::empty())) && v == Value::Str(t),
+            _ => v is Str || v is Missing,
+        }
     }
 }
 
@@ -703,7 +724,8 @@ pub open spec fn json_written(leaf: Json, v: Value) -> bool {
 /// will be discarded completely whenever the original json contains foo: \"\""
 /// (functions-parsejson). An empty object or array is the vendor's, and so is whether a
 /// name that starts with `@` replaces the field of the event (`replaces`, the profile's
-/// `json_at`).
+/// `json_at`). For a leaf that no page says anything of ([`unsaid_leaf`]), `v` is what the
+/// field gets, and `handleNull` and `excludeEmpty` are not read into it.
 pub open spec fn json_put(
     x: Event,
     name: Text,
@@ -716,7 +738,7 @@ pub open spec fn json_put(
     let own = name.len() > 0 && name[0] == '@' && there(x(name));
     if own && !replaces {
         Value::Missing
-    } else if leaf is List || leaf is Object {
+    } else if leaf is List || leaf is Object || unsaid_leaf(leaf) {
         v
     } else {
         rows::json_value(v, nulls, exclude_empty)
@@ -754,6 +776,22 @@ pub open spec fn json_event(
                 ),
         ),
     )
+}
+
+/// Whether two leaves of a JSON value are written to one name under the prefix, as
+/// `a.b` is of `{"a":{"b":2},"a.b":1}`.
+pub open spec fn named_twice(leaves: Seq<(Text, Json)>, prefix: Text, name: Text) -> bool {
+    exists|i: int, k: int|
+        0 <= i < k < leaves.len() && prefix + (#[trigger] leaves[i]).0 == name && prefix + (
+        #[trigger] leaves[k]).0 == name
+}
+
+/// An event that is `made` in every name but those that two leaves are written to, of
+/// which nothing is said: no page says which of the two stays, and a text that names a
+/// member twice is the vendor's.
+pub open spec fn but_twice(e: Event, made: Event, leaves: Seq<(Text, Json)>, prefix: Text) -> bool {
+    forall|name: Text|
+        name.len() > 0 && !named_twice(leaves, prefix, name) ==> #[trigger] e(name) == made(name)
 }
 
 /// The arguments of `parseJson([exclude], [excludeEmpty], [field], [handleNull],
@@ -835,7 +873,7 @@ pub open spec fn json_gives(
                         outside_or_none(x, y, prefix)
                     } else if parses(j) && (j is Object || j is List) {
                         let leaves = json_leaves(j, Seq::empty());
-                        exists|values: Seq<Value>|
+                        y matches Some(e) && exists|values: Seq<Value>|
                             #![trigger json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)]
                             {
                                 &&& values.len() == leaves.len()
@@ -844,7 +882,8 @@ pub open spec fn json_gives(
                                         (#[trigger] leaves[i]).1,
                                         values[i],
                                     )
-                                &&& y == Some(
+                                &&& but_twice(
+                                    e,
                                     json_event(
                                         x,
                                         leaves,
@@ -854,6 +893,8 @@ pub open spec fn json_gives(
                                         exclude_empty,
                                         replaces,
                                     ),
+                                    leaves,
+                                    prefix,
                                 )
                             }
                     } else {

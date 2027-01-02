@@ -984,7 +984,7 @@ pub open spec fn bare_of_lists(name: Text) -> Option<means::Function> {
 }
 
 /// A call of one of them is one.
-proof fn lemma_bare(name: Text, args: formal::Json, f: means::Function)
+pub(crate) proof fn lemma_bare(name: Text, args: formal::Json, f: means::Function)
     requires
         bare(name) is Some,
         says_function(call_json(name, args), f),
