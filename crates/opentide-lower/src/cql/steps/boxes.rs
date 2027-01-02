@@ -252,7 +252,6 @@ impl<'q> Lowerer<'q> {
     /// the function, or anything where it would write a part of an array.
     #[verus_spec(
         requires
-            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             old(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
         ensures
@@ -266,7 +265,7 @@ impl<'q> Lowerer<'q> {
             between(*old(flow), *final(flow)),
     )]
     pub(in crate::cql) fn box_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let of = self.signed(call, &flow.cols);
+        let of = self.signature_box(call, Why::Unsupported, &flow.cols);
         proof_decl! { let ghost named = of.name@; }
         let (rows, sets) = self.shaped(call);
         let aggregates = aggregate_call(call);
@@ -478,23 +477,6 @@ impl<'q> Lowerer<'q> {
             assert(flow.cols.kept().0 =~= was.cols.kept().0.difference(fields.to_set()));
         }
         columns
-    }
-
-    /// What is known of a call that is not lowered. Another proof is to say that
-    /// none of its arguments stops.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            crate::cql::steps::pending_holds(),
-        ensures
-            final(self).plans() == old(self).plans(),
-            final(self).query == old(self).query,
-            final(self).depth == old(self).depth,
-            never_stop(old(self).plans(), r.args@),
-    )]
-    fn signed(&mut self, call: &Call, cols: &Columns) -> Boxed {
-        self.signature_box(call, Why::Unsupported, cols)
     }
 
     /// What is known of the rows of a function's box, and the fields it may write.

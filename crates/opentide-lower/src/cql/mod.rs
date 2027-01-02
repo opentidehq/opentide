@@ -20,6 +20,7 @@ mod asks;
 mod branch;
 mod buckets;
 mod call;
+mod calm;
 mod captures;
 mod chooses;
 #[cfg(verus_keep_ghost)]

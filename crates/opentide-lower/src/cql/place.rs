@@ -34,6 +34,8 @@ use crate::told::{
 use crate::words::{Depends, OnFailure, Repeats};
 
 #[cfg(verus_keep_ghost)]
+use super::calm::{calm, calm_argument, lemma_calm_element, lemma_calm_worth};
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, Layout, event_args, field, form_args, open_name, other, read, source_at, unsaid,
     unsaid_value,
@@ -149,6 +151,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             r@.len() == event_count(cols.layout()),
+            forall|i: int| 0 <= i < r@.len() ==> calm_argument(#[trigger] r@[i]),
             forall|q: Asked, w: World, s: Scope, i: int|
                 #![trigger self.place(*cols).sees(q, w, s), r@[i]]
                 self.place(*cols).sees(q, w, s) && 0 <= i < r@.len() ==> {
@@ -198,6 +201,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             r@.len() == cols.layout().around.len(),
+            forall|i: int| 0 <= i < r@.len() ==> calm_argument(#[trigger] r@[i]),
             forall|q: Asked, w: World, s: Scope, i: int|
                 #![trigger self.place(*cols).sees(q, w, s), r@[i]]
                 self.place(*cols).sees(q, w, s) && 0 <= i < r@.len() ==> {
@@ -212,6 +216,7 @@ impl Lowerer<'_> {
                 next <= cols.elements@.len(),
                 cols.layout().around.len() == cols.elements@.len(),
                 r@.len() == next,
+                forall|i: int| 0 <= i < r@.len() ==> calm_argument(#[trigger] r@[i]),
                 forall|q: Asked, w: World, s: Scope, i: int|
                     #![trigger self.place(*cols).sees(q, w, s), r@[i]]
                     self.place(*cols).sees(q, w, s) && 0 <= i < r@.len() ==> {
@@ -225,6 +230,7 @@ impl Lowerer<'_> {
                 let of = plain_term(&self.s, Term::element(element), at);
                 proof! {
                     let name = cols.layout().around[next as int];
+                    lemma_calm_element(of, element@);
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                         implies worth(w, of, s, field(q, name)) by {
                         assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, s, field(q, name)) by {
@@ -246,6 +252,7 @@ impl Lowerer<'_> {
         ensures
             r@.len() == 2 + event_count(cols.layout()) + cols.layout().around.len(),
             r@[0] is Row,
+            forall|i: int| 0 <= i < r@.len() ==> calm_argument(#[trigger] r@[i]),
             forall|q: Asked, w: World, s: Scope, i: int|
                 #![trigger self.place(*cols).sees(q, w, s), r@[i]]
                 self.place(*cols).sees(q, w, s) && 1 <= i < r@.len() ==> {
@@ -265,6 +272,18 @@ impl Lowerer<'_> {
         proof_decl! { let ghost rest = around@; }
         r.append(&mut around);
         proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, first, s, Value::Str(source_at(self.query@, at))) by {
+                lemma_text_worth(w, first, s, source_at(self.query@, at));
+            }
+            lemma_calm_worth(first, |w: World, s: Scope| Value::Str(source_at(self.query@, at)));
+            assert forall|i: int| 0 <= i < r@.len() implies calm_argument(#[trigger] r@[i]) by {
+                let head = 2 + heads.len();
+                if i >= head {
+                    assert(r@[i] == rest[i - head]);
+                } else if i >= 2 {
+                    assert(r@[i] == heads[i - 2]);
+                }
+            }
             assert forall|q: Asked, w: World, s: Scope, i: int|
                 #![trigger self.place(*cols).sees(q, w, s), r@[i]]
                 self.place(*cols).sees(q, w, s) && 1 <= i < r@.len() implies {

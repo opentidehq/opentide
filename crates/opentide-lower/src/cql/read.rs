@@ -33,6 +33,8 @@ use crate::told::{lemma_constant_worth, lemma_get_named, lemma_plain_gives, wort
 use crate::words::{Fraction, Kind};
 
 #[cfg(verus_keep_ghost)]
+use super::calm::{calm, lemma_calm_element, lemma_calm_placed, lemma_calm_worth, of_row};
+#[cfg(verus_keep_ghost)]
 use super::columns::{
     lemma_columns_apart, lemma_list_columns, lemma_lists, lemma_own_columns, lemma_reads,
 };
@@ -243,6 +245,7 @@ proof fn lemma_get_worth(
 /// `get` of a value and a key.
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         made_call(r, means::Function::Get, seq![list, key]),
 )]
 fn get_of(list: Term, key: Term) -> Term {
@@ -266,6 +269,8 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r.0, s, field(q, name@)),
             forall|q: Asked| #![trigger is_number(q, name@)] q.cols == cols.layout() ==> r.1 == is_number(q, name@),
+            plainly(r.0.formal()),
+            calm(r.0),
     )]
     pub(super) fn read(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, bool) {
         self.read_by_name(name, cols);
@@ -277,6 +282,7 @@ impl Lowerer<'_> {
         if let Some(element) = cols.element(name) {
             let r = plain_term(&self.s, Term::element(element), at);
             proof! {
+                lemma_calm_element(r, element@);
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                     implies worth(w, r, s, field(q, name@)) by {
                     lemma_element(self.place(*cols), q, w, s, name@);
@@ -326,6 +332,7 @@ impl Lowerer<'_> {
         ensures
             r is Some <==> of_a_list(cols.layout(), name@),
             r matches Some(of) ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, of, s, field(q, name@)),
+            r matches Some(of) ==> plainly(of.formal()) && calm(of),
     )]
     fn of_list(&self, name: &str, cols: &Columns, at: ByteSpan) -> Option<Term> {
         proof! {
@@ -368,6 +375,7 @@ impl Lowerer<'_> {
         ensures
             r matches Some(own) ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, own.0, s, field(q, name@)),
             r matches Some(own) ==> own.1 == known_number(cols.layout(), name@),
+            r matches Some(own) ==> plainly(own.0.formal()) && calm(own.0),
             r is None ==> known_number(cols.layout(), name@) == cols.layout().numbers.contains(column_of(name@)),
             r is None ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> field(q, name@) == read(q, column_of(name@)),
     )]
@@ -421,17 +429,24 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, millis(read(q, column@)))]
                 q.row == s.row ==> worth(w, r, s, millis(read(q, column@))),
+            plainly(r.formal()),
+            calm(r),
     )]
     fn millis_of(&self, column: &str, at: ByteSpan) -> Term {
         let from = self.column_of_row(column, at);
         let made = count(from, Duration(1_000_000), Fraction::Floor);
-        let r = term(&self.s, made, at);
+        let r = plain_term(&self.s, made, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, millis(read(q, column@)))]
                 q.row == s.row implies worth(w, r, s, millis(read(q, column@))) by {
                 assert(worth(w, from, s, read(q, column@)));
                 assert(worth(w, made, s, millis(read(q, column@))));
             }
+            let value = |w: World, s: Scope| millis(read(of_row(s), column@));
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, value(w, s)) by {
+                assert(worth(w, r, s, millis(read(of_row(s), column@))));
+            }
+            lemma_calm_worth(r, value);
         }
         r
     }
@@ -440,6 +455,8 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Missing),
+            plainly(r.formal()),
+            calm(r),
     )]
     pub(super) fn missing_value(&self, at: ByteSpan) -> Term {
         let made = Term::constant(Constant::Missing);
@@ -449,6 +466,7 @@ impl Lowerer<'_> {
             assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Missing) by {
                 lemma_constant_worth(w, Constant::Missing, constant, s);
             }
+            lemma_calm_worth(r, |w: World, s: Scope| Value::Missing);
         }
         r
     }
@@ -459,6 +477,8 @@ impl Lowerer<'_> {
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> field(q, name@) == Value::Missing,
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r, s, field(q, name@)),
+            plainly(r.formal()),
+            calm(r),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -472,6 +492,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
+            calm(r),
             forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, read(q, name@))]
                 q.row == s.row ==> worth(w, r, s, read(q, name@)),
             forall|x: means::Term| #[trigger]
@@ -493,6 +514,11 @@ impl Lowerer<'_> {
                     lemma_plain_gives(w, x, s, read(q, name@));
                 }
             }
+            let value = |w: World, s: Scope| read(of_row(s), name@);
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, value(w, s)) by {
+                assert(worth(w, r, s, read(of_row(s), name@)));
+            }
+            lemma_calm_worth(r, value);
         }
         r
     }
@@ -507,6 +533,8 @@ impl Lowerer<'_> {
             !cols.layout().elements.contains_key(name@),
             numbered(name@),
         ensures
+            plainly(r.formal()),
+            calm(r),
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r, s, field(q, name@)),
     )]
     fn element_of(&self, name: &str, base: &str, cols: &Columns, at: ByteSpan) -> Term {
@@ -518,9 +546,21 @@ impl Lowerer<'_> {
         let number = self.number_value(index, at);
         let made = get_of(list, number);
         proof_decl! { let ghost called = made; }
-        let r = term(&self.s, made, at);
+        let r = plain_term(&self.s, made, at);
         proof! {
             let n = index as int;
+            let value = |w: World, s: Scope| {
+                let held = read(of_row(s), list_column(base@));
+                if held is Missing { Value::Missing } else { get(held, Value::Int(n)) }
+            };
+            assert forall|w: World, s: Scope| #[trigger] worth(w, called, s, value(w, s)) by {
+                let held = read(of_row(s), list_column(base@));
+                assert(worth(w, list, s, held));
+                assert(worth(w, number, s, Value::Int(n)));
+                lemma_get_worth(w, called, seq![list, number], s, held, n, value(w, s));
+            }
+            lemma_calm_worth(called, value);
+            lemma_calm_placed(r, called);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                 implies worth(w, r, s, field(q, name@)) by {
                 lemma_seen(self.place(*cols), q, w, s);
@@ -537,6 +577,8 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Int(of as int)),
+            plainly(r.formal()),
+            calm(r),
     )]
     fn number_value(&self, of: i64, at: ByteSpan) -> Term {
         let made = Term::constant(Constant::Int(of));
@@ -546,6 +588,7 @@ impl Lowerer<'_> {
             assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Int(of as int)) by {
                 lemma_constant_worth(w, Constant::Int(of), constant, s);
             }
+            lemma_calm_worth(r, |w: World, s: Scope| Value::Int(of as int));
         }
         r
     }

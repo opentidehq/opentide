@@ -39,7 +39,9 @@ use vstd::prelude::*;
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, case_says, each as each_json, lemma_plain_options, op_says, says};
+use crate::made::{
+    Reads as _, case_says, each as each_json, lemma_plain_options, op_says, plainly, says,
+};
 use crate::placed::{plain_term, put};
 use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
@@ -114,6 +116,7 @@ pub(super) fn text_test(of: Term, op: Op, values: Vec<Term>, missing: Truth) -> 
 #[verus_spec(r =>
     ensures
         forall|w: World, s: Scope| #[trigger] worth(w, r, s, written_number(of@)),
+        plainly(r.formal()),
 )]
 pub(super) fn number(of: &str) -> Term {
     match opentide_mir::read_number(of) {
