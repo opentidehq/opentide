@@ -2317,6 +2317,7 @@ impl Lowerer<'_> {
                 column_says(from@, split_by(prefix, members@[k].0@, members@[k].1@), members@[k].0@, no_empty, nulls, prefix),
             ),
     )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one stage")]
     fn members_set(
         &self,
         members: &[(String, Vec<Vec<String>>)],
@@ -2561,6 +2562,7 @@ impl Lowerer<'_> {
             worth_there(self.plans(), self.query@, cols.layout(), r, column_says(from@, split_by(prefix, name@, paths@), name@, no_empty, nulls, prefix)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one stage")]
     fn member_field(
         &self,
         name: &str,
