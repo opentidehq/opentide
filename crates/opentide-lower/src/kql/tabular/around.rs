@@ -98,10 +98,10 @@ pub(super) open spec fn are_codes(of: Seq<(bool, usize)>, codes: Seq<int>) -> bo
 /// its expressions, the calls in those, and of each column of the result which of them it is.
 #[verus_verify]
 pub(super) struct Taken<'a> {
-    asks: Vec<(String, Asks<'a>)>,
-    sets: Vec<(String, &'a Expr)>,
-    hidden: Vec<(String, Asks<'a>)>,
-    columns: Vec<(bool, usize)>,
+    pub(super) asks: Vec<(String, Asks<'a>)>,
+    pub(super) sets: Vec<(String, &'a Expr)>,
+    pub(super) hidden: Vec<(String, Asks<'a>)>,
+    pub(super) columns: Vec<(bool, usize)>,
 }
 
 verus! {
@@ -766,7 +766,13 @@ fn hidden_type(which: Which, ty: Type) -> Type {
         | Which::Variance
         | Which::VarianceAll
         | Which::Percentile => gives_type(which, if ty.is_loose() { Type::Real } else { ty }),
-        Which::Min | Which::Max if matches!(ty, Type::Guid) => Type::Unknown,
+        Which::Min | Which::Max => {
+            if matches!(ty, Type::Guid) {
+                Type::Unknown
+            } else {
+                ty
+            }
+        }
         _ => ty,
     }
 }

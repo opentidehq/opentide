@@ -944,13 +944,13 @@ pub(in crate::kql) proof fn lemma_is_rounding(keys: Seq<Item>, aggs: Seq<Item>, 
     ensures
         is_rounding(keys, aggs, rounding(keys, aggs, types), rounding_parts(keys, aggs)),
 {
+    hide(is_part);
+    hide(tells_rounds);
+    hide(asks_hidden);
     let g = rounding(keys, aggs, types);
     let parts = rounding_parts(keys, aggs);
     lemma_tells(keys, aggs, types);
     lemma_hidden(keys, aggs, types);
-    hide(is_part);
-    hide(tells_rounds);
-    hide(asks_hidden);
     assert forall|k: int| 0 <= k < aggs.len() implies is_part(g, #[trigger] aggs[k], parts[k]) by {
         lemma_part(keys, aggs, types, k);
     }

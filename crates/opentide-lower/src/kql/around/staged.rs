@@ -472,11 +472,11 @@ proof fn lemma_columns(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Se
         summary_names(t, s) == g.from.map_values(names_of(g)),
         super::super::meaning::tables::grouped::summary_columns(q, t, s) == round_columns(q, t, g),
 {
+    hide(tells_rounds);
     let all = g.from.map_values(names_of(g));
     lemma_all_names(q, t, s, g, parts);
     lemma_all_types(q, t, s, g, parts);
     lemma_names_differ(g);
-    hide(is_rounding);
     lemma_apart(all, all.len());
     assert(all.take(all.len() as int) =~= all);
     assert(super::super::meaning::tables::grouped::summary_columns(q, t, s) =~= round_columns(
