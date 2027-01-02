@@ -19,7 +19,7 @@ use super::meaning::stages::rows::{
     blanks, hex_digit, hex_length, hex_value, is_blank, is_hex, octets,
 };
 #[cfg(verus_keep_ghost)]
-use super::mixed::{HUGE, MISSPELLED, UNREAD};
+use super::mixed::{HUGE, LONG_HEX, MISSPELLED, UNREAD};
 #[cfg(verus_keep_ghost)]
 use super::patterned::{Item, Pat, Sign, ascii_digit};
 
@@ -161,18 +161,34 @@ pub(in crate::spl) open spec fn huge(t: Text) -> bool {
     found_by(HUGE@, t)
 }
 
+/// Whether the number that a text starts with is so large that a double has others as the same
+/// one, as [`mixed::is_long`](super::mixed) asks: 2^53 or more in size, or a hexadecimal one of 14
+/// digits or more.
+pub(in crate::spl) open spec fn is_long(t: Text) -> bool {
+    ||| decimal_start(t) matches Some(x) && read_number(x) matches Some(v) && key(
+        v,
+    ) matches Key::Number(n) && (n >= 0x20_0000_0000_0000 * two_to(1074) || n
+        <= -0x20_0000_0000_0000 * two_to(1074))
+    ||| found_by(LONG_HEX@, t)
+}
+
 // ---- What a double holds
 /// Whether a double holds what the numbers of a text say: none is too large, and one is 0, or below
-/// 0, exactly where it is written so; a hexadecimal one is below 2^53, and each of an address below
-/// 2^52. The meaning reads `1e400` as 1e40, which is not what Splunk does ([`HUGE`]), and a double
-/// has `5e-400` as 0.
+/// 0, exactly where it is written so; the number a text starts with is below 2^53 in size, and no
+/// [`LONG_HEX`] is found in it; a hexadecimal one is below 2^53, and each of an address below 2^52.
+/// The meaning reads `1e400` as 1e40, which is not what Splunk does ([`HUGE`]), and a double has
+/// `5e-400` as 0. Splunk compares two numbers as doubles, and the meaning (`sort_number`) compares
+/// whole numbers as they are, which is right only below 2^53: a double has 9007199254740992 and
+/// 9007199254740993 as one.
 pub(in crate::spl) open spec fn in_double(t: Text) -> bool {
     let body = unsigned(rest(t));
     &&& !huge(t)
+    &&& !found_by(LONG_HEX@, t)
     &&& decimal_start(t) matches Some(x) ==> {
         &&& read_number(x) is Some
         &&& key(read_number(x)->0) matches Key::Number(n) && (n == 0 <==> !nonzero(body)) && (n < 0
-            <==> nonzero(body) && rest(t)[0] == '-')
+            <==> nonzero(body) && rest(t)[0] == '-') && -0x20_0000_0000_0000 * two_to(1074) < n
+            < 0x20_0000_0000_0000 * two_to(1074)
     }
     &&& is_hex(body) ==> hex_value(body.skip(2).take(hex_length(body.skip(2)) as int))
         < 0x20_0000_0000_0000
@@ -185,18 +201,9 @@ pub(in crate::spl) open spec fn in_double(t: Text) -> bool {
     ) matches Key::Number(n) && four[0] * two_to(1074) <= n < (four[0] + 1) * two_to(
         1074,
     )))
-    // Digits too many for 64 bits are a double beyond every number of an address.
-    &&& all_digits(t) && digits_value(t) > 0x7fff_ffff_ffff_ffff ==> (key(
-        read_number(t)->0,
-    ) matches Key::Number(n) && n >= 0x10_0000_0000_0000 * two_to(1074))
-}
-
-/// Whether a text is a whole number of too many digits for 64 bits, which a double rounds.
-pub(in crate::spl) open spec fn long(t: Text) -> bool {
-    plain(t) && match decimal_start(t) {
-        Some(x) => read_number(x) matches Some(v) && !(v is Int),
-        None => false,
-    }
+    // Digits too many for 64 bits are a double from 2^63, which `read_number` leaves to the
+    // uninterpreted `read_real`: there are none below 2^53.
+    &&& all_digits(body) ==> digits_value(body) <= 0x7fff_ffff_ffff_ffff
 }
 
 // ---- The patterns

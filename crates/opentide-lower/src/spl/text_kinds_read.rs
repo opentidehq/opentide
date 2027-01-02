@@ -671,15 +671,22 @@ pub(in crate::spl) proof fn lemma_digits_one(p: Text, q: Text)
     assert(q =~= qq.push(q.last()));
 }
 
-/// A plain number that a double does not round is told by its value.
+/// A text that a double holds starts with no number that is long.
+pub(in crate::spl) proof fn lemma_not_long(t: Text)
+    requires
+        in_double(t),
+    ensures
+        !is_long(t),
+{
+}
+
+/// A plain number that a double holds is told by its value.
 pub(in crate::spl) proof fn lemma_plain_told(a: Text, b: Text)
     requires
         in_double(a),
         in_double(b),
         plain(a),
         plain(b),
-        !long(a),
-        !long(b),
         decimal_start(a) is Some,
         decimal_start(b) is Some,
         amount(a) == amount(b),
@@ -761,7 +768,6 @@ pub(in crate::spl) proof fn lemma_plain_amount(t: Text)
     requires
         in_double(t),
         plain(t),
-        !long(t),
         decimal_start(t) is Some,
     ensures
         amount(t) == signed_value(t) * two_to(1074),
@@ -793,8 +799,7 @@ pub(in crate::spl) proof fn lemma_whole_amount(b: Text)
         in_double(b),
         all_digits(b),
     ensures
-        digits_value(b) <= 0x7fff_ffff_ffff_ffff ==> amount(b) == digits_value(b) * two_to(1074),
-        digits_value(b) > 0x7fff_ffff_ffff_ffff ==> amount(b) >= 0x10_0000_0000_0000 * two_to(1074),
+        amount(b) == digits_value(b) * two_to(1074),
 {
     lemma_leading(b);
     assert('0' <= b[0] <= '9');
@@ -811,11 +816,7 @@ pub(in crate::spl) proof fn lemma_whole_amount(b: Text)
     lemma_start(b);
     assert(decimal_start(b)->0 =~= b);
     assert((sort_number(b)->0).0 == read_number(b)->0);
-    if digits_value(b) <= 0x7fff_ffff_ffff_ffff {
-        assert(read_number(b) == Some(
-            opentide_semantics::value::Value::Int(digits_value(b) as int),
-        ));
-    }
+    assert(read_number(b) == Some(opentide_semantics::value::Value::Int(digits_value(b) as int)));
 }
 
 } // verus!

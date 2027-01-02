@@ -612,50 +612,37 @@ pub(in crate::spl) proof fn lemma_address_and_number(a: Text, b: Text, has: spec
         lemma_start(b);
         assert(decimal_start(b)->0 =~= b);
         assert((sort_number(b)->0).0 == read_number(b)->0);
-        if value <= 0x7fff_ffff_ffff_ffff {
-            assert(read_number(b) == Some(
-                opentide_semantics::value::Value::Int(value as i64 as int),
-            ));
-            assert(n == value * unit);
-            let v = value as int;
-            assert(((2 * first + 1) * half < v * unit <==> first < v) && (2 * first + 1) * half != v
-                * unit && (first < v ==> m < v * unit) && (v < first ==> v * unit < m))
-                by (nonlinear_arith)
-                requires
-                    unit == 2 * half,
-                    half > 0,
-                    first * unit <= m < (first + 1) * unit,
-            ;
-            if v == first && m == v * unit {
-                // The number is the start of the address.
-                let p = split(a, "."@)[0];
-                lemma_leading(p);
-                assert(b.len() == 1 || b[0] != '0') by {
-                    if b != seq!['0'] {
-                        assert(counts(b));
-                    }
+        assert(value <= 0x7fff_ffff_ffff_ffff);
+        assert(read_number(b) == Some(opentide_semantics::value::Value::Int(value as i64 as int)));
+        assert(n == value * unit);
+        let v = value as int;
+        assert(((2 * first + 1) * half < v * unit <==> first < v) && (2 * first + 1) * half != v
+            * unit && (first < v ==> m < v * unit) && (v < first ==> v * unit < m))
+            by (nonlinear_arith)
+            requires
+                unit == 2 * half,
+                half > 0,
+                first * unit <= m < (first + 1) * unit,
+        ;
+        if v == first && m == v * unit {
+            // The number is the start of the address.
+            let p = split(a, "."@)[0];
+            lemma_leading(p);
+            assert(b.len() == 1 || b[0] != '0') by {
+                if b != seq!['0'] {
+                    assert(counts(b));
                 }
-                assert(p.len() == 1 || p[0] != '0') by {
-                    if p.len() > 1 {
-                        assert(a.take(p.len() as int)[0] == p[0]);
-                        assert(a.take(p.len() as int)[1] == p[1]);
-                        assert('0' <= p[1] <= '9');
-                    }
-                }
-                lemma_digits_one(b, p);
-                lemma_texts_prefix(b, a);
-                lemma_texts_flip(b, a);
             }
-        } else {
-            let bound = 0x10_0000_0000_0000int;
-            assert(n >= bound * unit);
-            assert((2 * first + 1) * half < bound * unit && m < bound * unit) by (nonlinear_arith)
-                requires
-                    unit == 2 * half,
-                    half > 0,
-                    first < bound,
-                    m < (first + 1) * unit,
-            ;
+            assert(p.len() == 1 || p[0] != '0') by {
+                if p.len() > 1 {
+                    assert(a.take(p.len() as int)[0] == p[0]);
+                    assert(a.take(p.len() as int)[1] == p[1]);
+                    assert('0' <= p[1] <= '9');
+                }
+            }
+            lemma_digits_one(b, p);
+            lemma_texts_prefix(b, a);
+            lemma_texts_flip(b, a);
         }
     } else {
         // It is a whole number below 0.
@@ -753,12 +740,13 @@ pub(in crate::spl) proof fn lemma_two_numbers(a: Text, b: Text, has: spec_fn(Tex
         octets(b) is None,
         decimal_start(a) is Some,
         decimal_start(b) is Some,
-        goes_on(has) ==> !long(a) && !long(b),
     ensures
         up(a, b, goes_on(has)) == text_order(a, b),
 {
     lemma_number(a);
     lemma_number(b);
+    lemma_not_long(a);
+    lemma_not_long(b);
     lemma_kind_of_number(a, has);
     lemma_kind_of_number(b, has);
     let m = amount(a);
@@ -796,7 +784,6 @@ pub(in crate::spl) proof fn lemma_up_is(a: Text, b: Text, has: spec_fn(Text) -> 
         kind_of(a) matches Some(k) ==> has(k),
         kind_of(b) matches Some(k) ==> has(k),
         !circles(has),
-        goes_on(has) ==> !long(a) && !long(b),
     ensures
         up(a, b, goes_on(has)) == text_order(a, b),
 {
@@ -806,7 +793,6 @@ pub(in crate::spl) proof fn lemma_up_is(a: Text, b: Text, has: spec_fn(Text) -> 
     hide(circles);
     hide(in_double);
     hide(goes_on);
-    hide(long);
     lemma_has_number(a);
     lemma_has_number(b);
     if octets(a) is Some && octets(b) is Some {
@@ -953,22 +939,11 @@ pub(in crate::spl) proof fn lemma_address_apart(a: Text, b: Text, has: spec_fn(T
         if all_digits(b) && plain(b) {
             lemma_whole_amount(b);
             let value = digits_value(b) as int;
-            if value <= 0x7fff_ffff_ffff_ffff {
-                assert((2 * first + 1) * half != value * unit) by (nonlinear_arith)
-                    requires
-                        unit == 2 * half,
-                        half > 0,
-                ;
-            } else {
-                let bound = 0x10_0000_0000_0000int;
-                assert(octets(a)->0[0] < 0x10_0000_0000_0000);
-                assert((2 * first + 1) * half < bound * unit) by (nonlinear_arith)
-                    requires
-                        unit == 2 * half,
-                        half > 0,
-                        first < bound,
-                ;
-            }
+            assert((2 * first + 1) * half != value * unit) by (nonlinear_arith)
+                requires
+                    unit == 2 * half,
+                    half > 0,
+            ;
         } else {
             lemma_address_kind(a, has);
             lemma_below_nought(b, has);

@@ -27,7 +27,9 @@ pub(in crate::spl) open spec fn spelled(t: Text) -> bool {
 
 /// The kind of a text, as [`mixed::kind`](super::mixed) gives it.
 pub(in crate::spl) open spec fn kind_of(t: Text) -> Option<Text> {
-    if all_digits(t) {
+    if plain(t) && is_long(t) {
+        Some("long"@)
+    } else if all_digits(t) {
         Some(
             if plain(t) {
                 "whole"@
@@ -55,12 +57,18 @@ pub(in crate::spl) open spec fn kind_of(t: Text) -> Option<Text> {
                 if alone(t) {
                     "signed"@
                 } else {
-                    "signed started"@
+                    if is_long(t) {
+                        "signed long started"@
+                    } else {
+                        "signed started"@
+                    }
                 }
             } else if alone(t) && huge(t) {
                 "huge"@
             } else if alone(t) {
                 "number"@
+            } else if is_long(t) {
+                "long started"@
             } else {
                 "started"@
             },
@@ -74,15 +82,21 @@ pub(in crate::spl) open spec fn kind_of(t: Text) -> Option<Text> {
 
 /// Whether some kinds have two that go in a circle, as [`mixed::mixes`](super::mixed) asks.
 pub(in crate::spl) open spec fn circles(has: spec_fn(Text) -> bool) -> bool {
-    let started = has("signed started"@);
-    let others = has("number"@) || has("huge"@) || has("started"@) || has("signed"@) || started;
+    let started = has("signed started"@) || has("signed long started"@);
+    let others = has("number"@) || has("huge"@) || has("started"@) || has("long started"@) || has(
+        "signed"@,
+    ) || started;
+    let beside_started = has("number"@) || has("huge"@) || has("signed"@) || started;
     let tied = has("huge"@) || has("signed"@);
     ||| has("unread"@)
     ||| has("address"@) && others
-    ||| has("padded address"@) && (others || has("whole"@))
-    ||| has("started"@) && (has("number"@) || tied || started)
+    ||| has("padded address"@) && (others || has("whole"@) || has("long"@))
+    ||| has("started"@) && beside_started
+    ||| has("long started"@) && beside_started
     ||| has("early"@) && (has("signed"@) || started)
-    ||| started && (has("number"@) || tied)
+    ||| has("signed started"@) && (has("number"@) || tied)
+    ||| has("signed long started"@) && (has("number"@) || tied)
+    ||| has("long"@) && (has("long started"@) || has("signed long started"@))
     ||| has("inf"@) && (has("INF"@) || has("Inf"@) || has("Infinity"@) || has("INFINITY"@) || tied)
     ||| has("INF"@) && (has("Inf"@) || has("Infinity"@) || has("INFINITY"@) || tied)
     ||| has("Inf"@) && (has("Infinity"@) || has("INFINITY"@) || tied)
@@ -131,13 +145,14 @@ pub(in crate::spl) open spec fn address_key(t: Text) -> Key {
 
 /// Whether a column has a text that starts with a number and goes on behind it.
 pub(in crate::spl) open spec fn goes_on(has: spec_fn(Text) -> bool) -> bool {
-    has("started"@) || has("signed started"@)
+    has("started"@) || has("long started"@) || has("signed started"@) || has("signed long started"@)
 }
 
-/// The last: the text. Numbers of the same size tie, where no text of the column goes on behind one.
+/// The last: the text. Numbers of the same size tie, where no text of the column goes on behind one,
+/// and a whole number as it is mostly written from 2^53 ties in every column.
 pub(in crate::spl) open spec fn text_key(t: Text, more: bool) -> Key {
     Key::Str(
-        if decimal_start(t) is Some && !more {
+        if decimal_start(t) is Some && (plain(t) && is_long(t) || !more) {
             "1"@
         } else {
             t
@@ -191,7 +206,6 @@ pub(in crate::spl) proof fn lemma_natural_order(
         kind_of(a) matches Some(k) ==> has(k),
         kind_of(b) matches Some(k) ==> has(k),
         !circles(has),
-        goes_on(has) ==> !long(a) && !long(b),
     ensures
         stand_by(natural_keys(a, goes_on(has)), natural_keys(b, goes_on(has)), 4, down)
             == key_order(Some(a), Some(b), down),
