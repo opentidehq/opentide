@@ -1551,6 +1551,93 @@ proof fn lemma_same_types(q: Asked, a: Tabled, s: Stage, r: Stage, items: Seq<It
 }
 
 // ------------------------------------------------------------------ the theorems
+/// Whether the row that `mv-apply` gives back is the other one without what goes.
+spec fn left_alike(
+    t: Tabled,
+    x: Expand,
+    sub: Tabled,
+    row: Record,
+    gone: spec_fn(Text) -> bool,
+) -> spec_fn(Record, Record) -> bool {
+    |c: Record, d: Record| alike(t.stored, merged(t, x, sub, row, c), less(d, gone))
+}
+
+/// Of one row that the stages gave: what the items beside it make of it has what the `project`
+/// makes of it, as KQL reads what `mv-apply` gives back.
+#[verifier::spinoff_prover]
+proof fn lemma_projected_one(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    adds: Seq<Stage>,
+    items: Seq<Item>,
+    a: Tabled,
+    b: Tabled,
+    p: Stage,
+    e: Stage,
+    row: Record,
+    made: Seq<Record>,
+    j: int,
+    got: Fate<Seq<Record>>,
+)
+    requires
+        p.is matches Does::Project(of) && of@ == items,
+        e.is matches Does::Extend(of) && of@ == items,
+        all_new(items),
+        t.stored == Map::<Text, Text>::empty(),
+        a.stored == Map::<Text, Text>::empty(),
+        plain_names(t, x, adds, items),
+        b == said_of(a, b.may),
+        0 <= j < made.len(),
+        but_for(row, made[j], |name: Text| touched(t, x, adds, name)),
+        forall|name: Text|
+            dropped(t, x, adds, items)(name) && !is_listed(t, x, name) && #[trigger] as_map(
+                row,
+            ).contains_key(name) ==> as_map(row)[name] == Value::Missing,
+        stage_at(q, a, e)(made)(j, got),
+    ensures
+        made_at(q, b, p, made)(j, row_left(got, names_of(items))),
+        in_pairs(
+            row_left(got, names_of(items)),
+            got,
+            left_alike(t, x, after_stage(q, b, p), row, dropped(t, x, adds, items)),
+        ),
+{
+    let names = names_of(items);
+    let sub = after_stage(q, b, p);
+    let gone = dropped(t, x, adds, items);
+    lemma_names(a.columns, e, items);
+    lemma_names(b.columns, p, items);
+    let vs = choose|vs: Seq<Fate<Value>>|
+        items_at(q, a, e, made, j, vs) && super::meaning::tables::named::is_made(
+            e,
+            got,
+            #[trigger] item_row(a, e, made[j], vs),
+        );
+    let entire = item_row(a, e, made[j], vs);
+    assert(items_at(q, a, e, made, j, vs) && super::meaning::tables::named::is_made(
+        e,
+        got,
+        entire,
+    ));
+    assert(items_at(q, b, p, made, j, vs));
+    let bare = item_row(b, p, made[j], vs);
+    let mine = row_left(got, names);
+    if let Ok(out) = got {
+        let beside = put_items(Map::empty(), made[j], names, vs, names.len());
+        let alone = put_items(Map::empty(), Seq::empty(), names, vs, names.len());
+        let few = items_left(out[0], names);
+        assert(entire->Ok_0 =~= seq![beside]);
+        assert(bare->Ok_0 =~= seq![alone]);
+        assert(out =~= seq![out[0]]);
+        assert(sub.columns == columns_typed(names, item_types(q, b, p, items.len())));
+        lemma_merged_left(t, x, adds, items, sub, row, made[j], vs, out[0]);
+        assert(mine->Ok_0 =~= seq![few]);
+        assert(left_alike(t, x, sub, row, gone)(few, out[0]));
+    }
+    assert(super::meaning::tables::named::is_made(p, mine, bare));
+}
+
 /// Of the rows that one row expands to: an outcome of the stages and the items beside has one
 /// of the stages and the `project`, and what `mv-apply` gives back of that one is the first
 /// without what goes, as KQL reads it; a stop is the same stop.
@@ -1626,6 +1713,12 @@ pub(in crate::kql) proof fn lemma_projected_row(
     let sub = after_stage(q, b, p);
     assert(after_stages(q, start, stages, n) == sub);
     assert(sub.may == then(b.may, made_rows(q, b, p)));
+    assert forall|name: Text|
+        gone(name) && !is_listed(t, x, name) && #[trigger] as_map(row).contains_key(
+            name,
+        ) implies as_map(row)[name] == Value::Missing by {
+        assert(as_map(rows[i]).contains_key(name));
+    }
     assert forall|j: int| 0 <= j < stages.len() implies !((#[trigger] stages[j]).is is Sort) by {
         if j < k {
             assert(stages[j] == adds[j]);
@@ -1642,51 +1735,17 @@ pub(in crate::kql) proof fn lemma_projected_row(
             let at = stage_at(q, a, e)(made);
             let pick = choose|pick: spec_fn(int) -> Fate<Seq<Record>>| #[trigger]
                 picks(made.len(), at, pick, f);
-            let values = |j: int|
-                choose|vs: Seq<Fate<Value>>|
-                    items_at(q, a, e, made, j, vs) && super::meaning::tables::named::is_made(
-                        e,
-                        pick(j),
-                        #[trigger] item_row(a, e, made[j], vs),
-                    );
             let names = names_of(items);
             let mine = |j: int| row_left(pick(j), names);
-            let so = |c: Record, d: Record|
-                alike(t.stored, merged(t, x, sub, row, c), less(d, gone));
+            let so = left_alike(t, x, sub, row, gone);
+            assert(a.stored == Map::<Text, Text>::empty());
             assert forall|j: int| 0 <= j < made.len() implies made_at(q, b, p, made)(
                 j,
                 #[trigger] mine(j),
             ) && in_pairs(mine(j), pick(j), so) by {
                 assert(at(j, pick(j)));
-                let vs = values(j);
-                let entire = item_row(a, e, made[j], vs);
-                assert(items_at(q, a, e, made, j, vs) && super::meaning::tables::named::is_made(
-                    e,
-                    pick(j),
-                    entire,
-                ));
-                assert(items_at(q, b, p, made, j, vs));
-                let bare = item_row(b, p, made[j], vs);
-                if let Ok(out) = pick(j) {
-                    let beside = put_items(Map::empty(), made[j], names, vs, names.len());
-                    let alone = put_items(Map::empty(), Seq::empty(), names, vs, names.len());
-                    let few = items_left(out[0], names);
-                    assert(entire->Ok_0 =~= seq![beside]);
-                    assert(bare->Ok_0 =~= seq![alone]);
-                    assert(out =~= seq![out[0]]);
-                    assert(sub.columns == columns_typed(names, item_types(q, b, p, items.len())));
-                    assert(but_for(row, made[j], set));
-                    assert forall|name: Text|
-                        gone(name) && !is_listed(t, x, name) && #[trigger] as_map(row).contains_key(
-                            name,
-                        ) implies as_map(row)[name] == Value::Missing by {
-                        assert(as_map(rows[i]).contains_key(name));
-                    }
-                    lemma_merged_left(t, x, adds, items, sub, row, made[j], vs, out[0]);
-                    assert(mine(j)->Ok_0 =~= seq![few]);
-                    assert(so(few, out[0]));
-                }
-                assert(super::meaning::tables::named::is_made(p, mine(j), bare));
+                assert(but_for(row, made[j], set));
+                lemma_projected_one(q, t, x, adds, items, a, b, p, e, row, made, j, pick(j));
             }
             let h = each_row(made.len(), mine);
             assert(picks(made.len(), made_at(q, b, p, made), mine, h));
