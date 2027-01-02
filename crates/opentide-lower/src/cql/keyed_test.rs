@@ -591,11 +591,6 @@ impl Lowerer<'_> {
     }
 }
 
-verus! {
-
-
-} // verus!
-
 #[verus_verify]
 impl Lowerer<'_> {
     /// Whether the column of a row holds the value passed in, in any letter case.
@@ -632,11 +627,6 @@ impl Lowerer<'_> {
         r
     }
 }
-
-verus! {
-
-
-} // verus!
 
 #[verus_verify]
 impl Lowerer<'_> {
