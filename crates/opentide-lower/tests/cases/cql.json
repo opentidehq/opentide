@@ -30086,5 +30086,43 @@
     "path": "C:\\\\"
    }
   ]
+ },
+ {
+  "name": "match in mode glob with an empty include keeps once the events that a pattern of the file has",
+  "query": "match(file=\"p.csv\", field=u, column=pattern, mode=glob, include=[]) | table([u])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "u": "admin1"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "p.csv": [
+     {
+      "pattern": "admin*"
+     },
+     {
+      "pattern": "*1"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "u": "admin1"
+   }
+  ]
  }
 ]

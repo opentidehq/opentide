@@ -1,6 +1,7 @@
 //! `match()` by one field or several over a lookup file with `include=[]`: the events that a row of
 //! the file has in the column, in the letter case or with `ignoreCase=true`, or, with
-//! `mode=cidr`, in a subnet of which the field's address is.
+//! `mode=cidr`, in a subnet of which the field's address is, or, with `mode=glob` by one field,
+//! by a pattern of which the field's text is.
 //!
 //! `include`: "If no argument is given, include all columns"; `column` "defaults to the
 //! field parameter"; without `mode`, `ignoreCase`, `nrows` and `strict` a cell is compared
@@ -429,7 +430,6 @@ proof fn lemma_lookup(
             ),
         keys_all(h, cond, columns),
         keyed(fields, columns),
-        !(h.mode is Glob),
         none.len() == 0,
         all_worth(names, s.query, s.cols, keys, fields),
     ensures
@@ -534,7 +534,7 @@ spec fn is_matched(
     &&& keyed(fields, columns)
     &&& file.len() > 0
     &&& defined_table(query, file) is None
-    &&& !(h.mode is Glob)
+    &&& h.mode is Glob ==> fields.len() == 1
     &&& super::usual_words::mode_said(args_of(call), h.mode)
     &&& switch(args_of(call), "ignoreCase"@, false) == Some(h.ignore)
     &&& switch(args_of(call), "strict"@, true) == Some(true)
@@ -648,19 +648,19 @@ proof fn lemma_says_matched(
 
 } // verus!
 
-/// The file, the fields and the columns of a call, whether `mode` is "cidr", and
+/// The file, the fields and the columns of a call, whether `mode` is "cidr" or "glob", and
 /// `ignoreCase`.
-type FileAndKeys<'a> = (&'a String, Vec<String>, Vec<String>, bool, bool);
+type FileAndKeys<'a> = (&'a String, Vec<String>, Vec<String>, (bool, bool), bool);
 
 #[verus_verify]
 impl Lowerer<'_> {
     /// The file, the fields and the columns of a `match()` of the form of this module.
     #[verus_spec(r =>
         ensures
-            r matches Some((file, fields, columns, cidr, ignore)) ==> fields@.len() == columns@.len() > 0
+            r matches Some((file, fields, columns, mode, ignore)) ==> fields@.len() == columns@.len() > 0
                 && cols.kept().1 =~= Seq::empty()
                 && keyed(texts_of(fields@), texts_of(columns@))
-                && is_matched(How { mode: mode_of(cidr, false), ignore: ignore }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
+                && is_matched(How { mode: mode_of(mode.0, mode.1), ignore: ignore }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn matched_asked<'a>(
@@ -688,9 +688,6 @@ impl Lowerer<'_> {
             return None;
         }
         let (cidr, glob, ignore) = super::usual_words::mode_written(call)?;
-        if glob {
-            return None;
-        }
         let file_arg = given(call, "file")?;
         let file = text_written(file_arg)?;
         if given(call, "field").is_none() || given(call, "include").is_none() {
@@ -704,7 +701,8 @@ impl Lowerer<'_> {
         };
         let columns = columns?;
         let include = names_written(call, "include")?;
-        if fields.is_empty() || columns.len() != fields.len() || !include.is_empty() {
+        // "mode=glob does not support multi-column matching" (functions-match).
+        if fields.is_empty() || columns.len() != fields.len() || !include.is_empty() || (glob && fields.len() != 1) {
             return None;
         }
         if file.as_str().unicode_len() == 0
@@ -725,7 +723,7 @@ impl Lowerer<'_> {
                 assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
             }
         }
-        Some((file, fields, columns, cidr, ignore))
+        Some((file, fields, columns, (cidr, glob), ignore))
     }
 
     /// `match()` of the form of this module. Whether the call is of it; where it is not, the
@@ -751,7 +749,7 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let Some((file, fields, columns, cidr, ignore)) = self.matched_asked(call, &flow.cols)
+        let Some((file, fields, columns, mode, ignore)) = self.matched_asked(call, &flow.cols)
         else {
             return false;
         };
@@ -759,12 +757,12 @@ impl Lowerer<'_> {
         proof_decl! { let ghost input = flow.plan.formal(); }
         let main = std::mem::replace(&mut flow.plan, Plan::named(""));
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, (cidr, false), ignore, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, mode, ignore, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_decl! { let ghost h = How { mode: mode_of(cidr, false), ignore: ignore }; }
+        proof_decl! { let ghost h = How { mode: mode_of(mode.0, mode.1), ignore: ignore }; }
         proof_with! { Ghost(h), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
