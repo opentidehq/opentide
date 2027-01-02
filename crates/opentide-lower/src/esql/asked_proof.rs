@@ -1345,7 +1345,7 @@ pub(super) open spec fn told_of(t: Told, cols: Columns, at: ByteSpan, of: Other)
     |r: Record| of_one_row(t, cols, of.name@, at, of.parts@, r)
 }
 
-/// `DISSECT` or `ENRICH`, as `stages` says it.
+/// A command that sets columns, such as `DISSECT` or `ENRICH`, as `stages` says it.
 pub(super) open spec fn other_step(t: Told, at: ByteSpan, of: Other) -> spec_fn(
     Flow,
     Flow,

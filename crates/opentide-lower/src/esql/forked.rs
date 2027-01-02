@@ -712,6 +712,8 @@ impl Lower<'_> {
         ensures
             final(pipe).most is None,
             extends(*old(self), *final(self)),
+            final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).last_cut == old(self).last_cut,
             of@.len() > 0 ==> exists|name: Text, runs: Seq<Branch<'_>>|
                 #[trigger] is_forked(
                     Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
@@ -775,6 +777,8 @@ impl Lower<'_> {
                 n <= of@.len(),
                 is_mine,
                 extends(first, *self),
+                self.text@ == first.text@,
+                first.aggs is None ==> self.aggs is None,
                 b == (Before { first, name: name@, input, turns }),
                 turns.len() == 0 ==> carried@.len() == 0 && order@.len() == 0,
                 pipe.turns().len() == 0,

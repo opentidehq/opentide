@@ -364,6 +364,7 @@ fn in_order(mut of: Vec<(String, String)>) -> Vec<(String, String)> {
 impl Lower<'_> {
     /// `DEDUP` where the query knows its columns: the first row of each that has the same
     /// values under all of them.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
             !old(self).env.open,

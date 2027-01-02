@@ -349,7 +349,7 @@ fn named_early(shown: &Shown, of: &Selected, alias: &str) -> Column {
             return from.or("alias_in_where", alias);
         }
     }
-    Column::unsaid(alias, "alias_in_where")
+    Column::unsaid(alias)
 }
 
 /// The names that a filter may read: those at hand, and the ones that `AS` gives in its
@@ -1083,8 +1083,8 @@ mod tests {
         assert_eq!(who.name, "user");
         assert_eq!(other, Some(("exabeam:alias_in_where", "who")));
         assert!(who.unsaid.is_none());
-        let n = early.column("n").unsaid.map(|why| why.id);
-        assert_eq!(n.as_deref(), Some("exabeam:alias_in_where:n"));
+        let n = early.column("n").unsaid;
+        assert_eq!(n.as_deref(), Some("n"));
         // A name that is a field of the rows is that field.
         let host = early.column("host");
         assert!(host.name == "host" && host.other.is_none() && host.unsaid.is_none());

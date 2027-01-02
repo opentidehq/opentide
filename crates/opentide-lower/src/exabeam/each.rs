@@ -43,6 +43,8 @@ use crate::words::{KeepTies, ListKey, MissingKey, OnEmpty, PastApply, PastKeep};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -264,7 +266,7 @@ impl Lower<'_, '_> {
             assert(reads_column(read, named)) by {
                 assert forall|w: World, x: means::Term, here: Scope|
                     #![trigger says_term(read, x), read_raw(w.env, named, here.row)]
-                    says_term(read, x) implies gives(w, x, here, read_raw(w.env, named, here.row)) by {
+                    says_term(read, x) && admits(w.module, w.env) implies gives(w, x, here, read_raw(w.env, named, here.row)) by {
                     assert(worth(w, made, here, raw(w.env, named, here.row)));
                 }
             }

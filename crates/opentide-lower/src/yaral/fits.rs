@@ -34,7 +34,7 @@ use super::gathering::{gathers_fields, group_column, group_fits, lemma_same_grou
 #[cfg(verus_keep_ghost)]
 use super::listed::{lists_of, picks};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, Defined, From, Root, Seen, Step, Typing, defined};
+use super::meaning::asked::{Asked, Defined, From, Root, Seen, Step, Typing, defined, untyped};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{
     column_value, field_value, in_copy, list_at, looked, or_zero, own_column, prefix, read_at,
@@ -118,7 +118,7 @@ pub(super) open spec fn read_typing(l: Lowering, path: Path) -> Typing {
                 without_graph(l.inputs@[i].source is Graph, below_root(path.steps@))
             },
         ),
-        None => Typing::Unknown,
+        None => untyped(),
     }
 }
 

@@ -21,8 +21,9 @@ use opentide_semantics::env::{Scope, Table, is_order};
 use opentide_semantics::kept_columns::lemma_with;
 use opentide_semantics::keys::those;
 use opentide_semantics::meaning::World;
+use opentide_semantics::text::starts;
 use opentide_semantics::value::{Key, Record, Text, Value, value_at, with};
-use opentide_yaral::reading::{Kind, Line, Query};
+use opentide_yaral::reading::{Kind, Line, Part, Query};
 use vstd::prelude::*;
 
 use super::entire::{are_groups_in, are_groups_of, are_rows_of, orders};
@@ -42,11 +43,14 @@ use super::meaning::stages::groups::{
     Group, GroupKey, Span, grouped, groups_in, groups_of, has_pivot, keeps, key_of, spans,
     spans_of, window_of,
 };
-use super::meaning::stages::outcomes::{assign_all, assignment, calls_of, is_total, totals_fit};
-use super::meaning::stages::reads::{match_by, once};
+use super::meaning::stages::outcomes::{
+    aggregates, assign_all, assignment, calls_of, is_aggregate, is_called_at, is_total, totals_fit,
+};
+use super::meaning::stages::reads::{match_by, once, parts_of};
 use super::page::rows_fit;
 use super::plans::ends_there;
-use super::shown::totals_allowed;
+use super::rule_asked::said;
+use super::shown::{part_in, totals_allowed};
 use super::whole::are_events_of;
 use super::{Ctx, Lowering};
 
@@ -54,7 +58,7 @@ verus! {
 
 // ---- Some things and those that are kept of them
 /// Where each thing stands that a filter leaves.
-proof fn lemma_kept_places<A>(s: Seq<A>, p: spec_fn(A) -> bool) -> (at: Seq<int>)
+pub(super) proof fn lemma_kept_places<A>(s: Seq<A>, p: spec_fn(A) -> bool) -> (at: Seq<int>)
     ensures
         at.len() == s.filter(p).len(),
         forall|i: int|
@@ -640,7 +644,7 @@ pub(super) open spec fn first_is_free(ctx: Pages) -> bool {
 
 /// The groups that the meaning makes and those in another order are groups of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_are_of(ctx: Pages, groups: Seq<Group>)
+pub(super) proof fn lemma_are_of(ctx: Pages, groups: Seq<Group>)
     requires
         plain_rule(ctx),
         are_groups_of(ctx, groups),
@@ -984,6 +988,115 @@ proof fn lemma_outcome_shown(row: Record, held: Map<Text, Value>, lines: Seq<Lin
     }
 }
 
+/// The expression of a line is among those of the lines.
+proof fn lemma_line_listed(lines: Seq<Line>, k: int)
+    requires
+        0 <= k < lines.len(),
+        lines[k].says is Part,
+    ensures
+        parts_of(lines).contains(said(lines[k])),
+    decreases lines.len(),
+{
+    let part = said(lines[k]);
+    let before = parts_of(lines.drop_last());
+    if k == lines.len() - 1 {
+        assert(before.push(part)[before.len() as int] == part);
+    } else {
+        assert(lines.drop_last()[k] == lines[k]);
+        lemma_line_listed(lines.drop_last(), k);
+        let i = choose|i: int| 0 <= i < before.len() && before[i] == part;
+        assert(parts_of(lines)[i] == part);
+    }
+}
+
+/// What one of some lists has is in all of them, one after another.
+proof fn lemma_in_all<T>(of: Seq<Seq<T>>, i: int, j: int)
+    requires
+        0 <= i < of.len(),
+        0 <= j < of[i].len(),
+    ensures
+        of.flatten().contains(of[i][j]),
+    decreases of.len(),
+{
+    let rest = of.drop_first();
+    assert(of.flatten() == of[0] + rest.flatten());
+    if i == 0 {
+        assert(of.flatten()[j] == of[i][j]);
+    } else {
+        assert(rest[i - 1] == of[i]);
+        lemma_in_all(rest, i - 1, j);
+        let k = choose|k: int| 0 <= k < rest.flatten().len() && rest.flatten()[k] == of[i][j];
+        assert(of.flatten()[of[0].len() + k] == of[i][j]);
+    }
+}
+
+/// What the lowering takes for an aggregate is one of the pages.
+proof fn lemma_is_aggregate(name: Text)
+    requires
+        super::kinds::is_aggregate(name),
+    ensures
+        is_aggregate(name),
+{
+    reveal_strlit("window.");
+    let of = seq![
+        "window.first"@,
+        "window.last"@,
+        "window.avg"@,
+        "window.median"@,
+        "window.range"@,
+        "window.stddev"@,
+        "window.variance"@,
+    ];
+    reveal_strlit("window.first");
+    reveal_strlit("window.last");
+    reveal_strlit("window.avg");
+    reveal_strlit("window.median");
+    reveal_strlit("window.range");
+    reveal_strlit("window.stddev");
+    reveal_strlit("window.variance");
+    assert forall|k: int| 0 <= k < 7 implies starts(#[trigger] of[k], "window."@) by {
+        assert(of[k].take(7) =~= "window."@);
+    }
+    if !is_aggregate(name) {
+        assert(exists|k: int| 0 <= k < 7 && #[trigger] of[k] == name) by {
+            assert(of[0] == "window.first"@ && of[1] == "window.last"@);
+            assert(of[2] == "window.avg"@ && of[3] == "window.median"@);
+            assert(of[4] == "window.range"@ && of[5] == "window.stddev"@);
+            assert(of[6] == "window.variance"@);
+        }
+    }
+}
+
+/// An aggregate that is the whole of a line is one of the query's.
+proof fn lemma_call_listed(query: Query, k: int)
+    requires
+        0 <= k < query.outcome@.len(),
+        assigned(query.outcome@[k]) is Some,
+        is_bare(part_in(query.outcome@[k])),
+    ensures
+        is_called_at(query, part_in(query.outcome@[k]).at),
+{
+    let lines = query.outcome@;
+    let said = said(lines[k]);
+    let of = part_in(lines[k]);
+    lemma_line_listed(lines, k);
+    let parts = parts_of(lines);
+    let i = choose|i: int| 0 <= i < parts.len() && parts[i] == said;
+    let lists = parts.map_values(|p: Part| aggregates(p));
+    if let (Kind::Compare(a, _, b, _), Kind::Call(call)) = (said.is, of.is) {
+        assert(*b == of);
+        lemma_is_aggregate(call.name@);
+        assert(aggregates(of) =~= seq![(of.at, call)]);
+        let j = aggregates(*a).len() as int;
+        assert(aggregates(said)[j] == (of.at, call));
+        assert(lists[i] == aggregates(said));
+        lemma_in_all(lists, i, j);
+        let h = choose|h: int|
+            0 <= h < calls_of(query).len() && calls_of(query)[h] == (of.at, call);
+        assert(calls_of(query)[h].0 == of.at);
+    }
+}
+
 /// The rows of the groups of a query are rows that the meaning allows.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_rows_allowed(
@@ -1057,6 +1170,13 @@ pub(super) proof fn lemma_rows_allowed(
                     (_, of),
                 ) && of.at == calls[i].0 && of.is == Kind::Call(calls[i].1) && is_bare(of));
             assert(k < m);
+        }
+        assert forall|at: ByteSpan| #[trigger] totals[n].contains_key(at) implies is_called_at(
+            ctx.query,
+            at,
+        ) by {
+            let k = choose|k: int| 0 <= k < m && part_in(#[trigger] ctx.query.outcome@[k]).at == at;
+            lemma_call_listed(ctx.query, k);
         }
     }
     lemma_groups_allowed(ctx, groups, totals);

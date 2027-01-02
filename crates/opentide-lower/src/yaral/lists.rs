@@ -49,7 +49,7 @@ use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_in, case_taken, is_read};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, Typing};
+use super::meaning::asked::{Asked, untyped};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     atom, case_of_sides, cell, column_type, column_within, depth_limit, eaches_of, found_among,
@@ -209,7 +209,7 @@ impl Lowering<'_, '_> {
                     lemma_fits_fewer(*old(self), *self, ctx, q, w, s);
                     lemma_same_enum(*old(self), ctx, q, w, s, *left);
                     lemma_no_letters(*old(self), ctx, q, w, s, *left);
-                    let asked = case_of_sides(q, nocase, typing(q, *left), Typing::Unknown);
+                    let asked = case_of_sides(q, nocase, typing(q, *left), untyped());
                     if case != asked {
                         lemma_without_letters(q, *within, one(v), *right, case, asked);
                     }
@@ -807,7 +807,7 @@ proof fn lemma_holds_in(q: Asked, part: Part, depth: nat)
             within,
             one(meant(q, *left, depth + 1, None)),
             right.is,
-            case_of_sides(q, nocase, typing(q, *left), Typing::Unknown),
+            case_of_sides(q, nocase, typing(q, *left), untyped()),
         ) == Some(holds(q, part, depth)),
 {
     hide(simple);
@@ -826,7 +826,7 @@ proof fn lemma_holds_in(q: Asked, part: Part, depth: nat)
             within,
             one(meant(q, *left, depth + 1, None)),
             right.is,
-            case_of_sides(q, nocase, typing(q, *left), Typing::Unknown),
+            case_of_sides(q, nocase, typing(q, *left), untyped()),
         ) is Some) by {
             reveal(found_among);
         }

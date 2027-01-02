@@ -259,6 +259,7 @@ fn all_one(keys: &[KeyOf]) -> bool {
 #[verus_verify]
 impl Lower<'_> {
     /// `INLINE STATS`, of the fields that nothing shadows.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[expect(clippy::question_mark, reason = "the form that the proof reads")]
     #[verus_spec(r =>
         ensures

@@ -62,6 +62,7 @@ Cargo packages only what sits inside a crate, so `vendor` copies the files each
 crate reads (every `OPENTIDE_ASSETS` path in its sources, plus the directories in
 `[package.metadata.opentide] assets`) into `crates/<name>/assets/`, where build.rs
 looks when the workspace root is not there. `vendor --clean` removes the copies.
+It also leaves the modules that only Verus compiles out of the packages, in each `exclude`.
 
 `publish` uploads each crate's package with `cargo publish --no-verify`: it builds
 nothing where the publishing tokens are (the release workflow's `checks` job
@@ -142,6 +143,15 @@ ASSET_INCLUDE = re.compile(
 )
 # Shipped in every crate: the licence the manifests name, and the third-party notices.
 LEGAL = ["LICENSE", "NOTICE"]
+# A module's declaration with its attributes, and the file that a `#[path]` names.
+MODULE = re.compile(
+    r"^((?:[ \t]*#\[[^\n]*\][ \t]*\n)*)[ \t]*(?:pub(?:\([^)\n]*\))? )?mod (\w+);", re.MULTILINE
+)
+MODULE_PATH = re.compile(r'#\[path = "([^"]+)"\]')
+# What keeps a module for Verus alone. crates.io takes 10 MB a crate at most, and opentide-lower's
+# proofs would pass it (#6292): `vendor` leaves these modules out of the packages.
+PROOF_CFG = "#[cfg(verus_keep_ghost)]"
+LEFT_OUT = "# proofs only"
 # The licence and notice files NOTICE cites for the data the engine embeds (Apache-2.0
 # 4(a) and 4(d), BSD-3-Clause 2): they ship beside NOTICE, at the path it names, in every
 # package that compiles the engine in (the wheel's license-files, each crate, each npm
@@ -507,14 +517,66 @@ def remove_legal(directory: Path) -> None:
             parent = parent.parent
 
 
+def proof_only(crate: Path) -> list[str]:
+    """The modules of CRATE that only Verus compiles, as the files and folders to leave out.
+
+    A module behind PROOF_CFG is never read by rustc, nor is anything below it. Where a module that
+    is compiled lives in such a folder (`#[path]`), the folder's files are named one by one.
+    """
+    compiled: set[Path] = set()
+    proofs: set[Path] = set()
+
+    def walk(file: Path, ghost: bool) -> None:
+        (proofs if ghost else compiled).add(file)
+        folder = file.parent
+        if file.stem not in ("lib", "main", "mod"):
+            folder /= file.stem
+        for attributes, name in MODULE.findall(file.read_text(encoding="utf-8")):
+            path = MODULE_PATH.search(attributes)
+            places = [folder / f"{name}.rs", folder / name / "mod.rs"]
+            if path:
+                places = [file.parent / path[1]]
+            for place in places:
+                if place.is_file():
+                    walk(place, ghost or PROOF_CFG in attributes)
+
+    root = crate / "src" / "lib.rs"
+    if root.is_file():
+        walk(root, ghost=False)
+    return sorted(f"/{p.relative_to(crate).as_posix()}" for p in proofs - compiled)
+
+
+def leave_out(manifest: str, paths: list[str]) -> str:
+    """MANIFEST with PATHS in its package's `exclude`, each on a line of its own with LEFT_OUT;
+    with none, MANIFEST as it was before."""
+    lines = [line for line in manifest.splitlines(keepends=True) if LEFT_OUT not in line]
+    if not paths:
+        return "".join(lines)
+    entries = [f'    "{path}", {LEFT_OUT}\n' for path in paths]
+    if "exclude = [\n" in lines:
+        at = lines.index("exclude = [\n") + 1
+    else:
+        at = lines.index("[package]\n") + 1
+        entries = [f"exclude = [ {LEFT_OUT}\n", *entries, f"] {LEFT_OUT}\n"]
+    return "".join([*lines[:at], *entries, *lines[at:]])
+
+
 def vendor(clean: bool) -> None:
     for package in publishable_crates():
-        crate = Path(package["manifest_path"]).parent
+        manifest = Path(package["manifest_path"])
+        crate = manifest.parent
         target = crate / "assets"
         shutil.rmtree(target, ignore_errors=True)
         remove_legal(crate)
+        proofs = [] if clean else proof_only(crate)
+        before = manifest.read_text(encoding="utf-8")
+        after = leave_out(before, proofs)
+        if after != before:
+            manifest.write_text(after, encoding="utf-8", newline="\n")
         if clean:
             continue
+        if proofs:
+            print(f"{package['name']}: {len(proofs)} files of proofs left out")
         copy_legal(crate)
         assets = crate_assets(package)
         for rel in assets:

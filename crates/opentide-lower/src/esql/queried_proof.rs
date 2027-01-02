@@ -18,9 +18,10 @@ use super::condition_proof::{lemma_stays_all, lemma_stays_any, lemma_stays_liter
 use super::expr::{Lower, Stands};
 use super::fits::{
     covered, everywhere, finds_in, fits, gives_expr, keeps, proved, said_of, steady, steady_under,
-    truth_of, written_only,
+    truth_of, worth_of, written_only,
 };
 use super::meaning::{self, Asked, in_column, meet, one_column};
+use super::staged::events_seen;
 use super::texts_proof::is_one;
 use super::value::Val;
 use crate::form::{Op, Predicate, Term, Value as _};
@@ -86,11 +87,18 @@ pub(super) open spec fn has_null(values: Seq<Value>) -> bool {
     exists|i: int| 0 <= i < values.len() && alone(#[trigger] values[i]) is Missing
 }
 
+/// Whether one of the values of a column is there, and alone.
+#[verifier::opaque]
+pub(super) open spec fn has_some(values: Seq<Value>) -> bool {
+    exists|i: int| 0 <= i < values.len() && !(alone(#[trigger] values[i]) is Missing)
+}
+
 /// Whether a table has the one row that says what is found in these values.
 pub(super) open spec fn is_found(rows: Table, values: Seq<Value>) -> bool {
     &&& rows.len() == 1
     &&& cell(rows[0].row, "rows"@) == Value::Int(values.len() as int)
-    &&& cell(rows[0].row, "nulls"@) matches Value::Int(n) && (n > 0) == has_null(values)
+    &&& cell(rows[0].row, "nulls"@) matches Value::Int(n) && (n > 0) == has_null(values) && (n
+        < values.len()) == has_some(values)
     &&& exists|items: Seq<Value>| #[trigger]
         are_those(items, values) && cell(rows[0].row, "values"@) == one(Value::List(items))
 }
@@ -101,7 +109,7 @@ pub(super) open spec fn reads_found(w: World, sub: Pipeline) -> bool {
     exists|rows: Table| #[trigger]
         has_table(w, found_under(sub.at, false), rows) && is_found(
             rows,
-            one_column(w.env, w.run.now, sub),
+            one_column(w.env, w.run.now, events_seen(w.run), sub),
         )
 }
 
@@ -117,13 +125,24 @@ pub(super) open spec fn says_more(w: World, r: Predicate, at: Scope, size: Value
     size matches Value::Int(n) ==> stays_truth(w, r, at, as_known(n > 0))
 }
 
+/// What is said of two counts: whether the first is more than the second.
+pub(super) open spec fn says_above(
+    w: World,
+    r: Predicate,
+    at: Scope,
+    size: Value,
+    other: Value,
+) -> bool {
+    size is Int && other is Int ==> stays_truth(w, r, at, as_known(size->Int_0 > other->Int_0))
+}
+
 /// What is taken of `x IN (FROM …)`, as of an `==` with each value of its column
 /// (`compared_proof::agrees_pair`): an address is one that Elasticsearch holds, a whole number
 /// beside a fraction is one that a `double` holds, and no list is in a list.
 pub(super) open spec fn agrees_queried(q: Asked, e: Expr) -> bool {
     e.says matches Says::InQuery(x, _, sub) ==> {
         let v = meaning::value(q, *x);
-        let values = one_column(q.env, q.now, *sub);
+        let values = one_column(q.env, q.now, q.events, *sub);
         &&& !written_only(*x)
         &&& plain_address(v)
         &&& is_one(false, v) ==> !(one(v) is List)
@@ -217,33 +236,97 @@ pub(super) proof fn lemma_some(
         says_more(w, r, at, size),
 {
     if let Value::Int(n) = size {
-        lemma_more(w, r, counted, zero, found, name, at, n);
+        lemma_more(w, r, counted, zero, found, name, at, n, 0);
     }
+}
+
+/// One count is more than the other, or it is not.
+pub(super) proof fn lemma_above(
+    w: World,
+    r: Predicate,
+    counted: Term,
+    other: Term,
+    found: formal::Json,
+    name: Text,
+    least: Text,
+    at: Scope,
+    size: Value,
+    than: Value,
+)
+    requires
+        compares(r.formal(), counted.formal(), Op::Gt, each(seq![other]), Truth::False.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(counted.formal(), x) ==> (x matches means::Term::Scalar(p, c, params)
+                && says_plan(found, *p) && c == name && params.len() == 0),
+        forall|x: means::Term| #[trigger]
+            says_term(other.formal(), x) ==> (x matches means::Term::Scalar(p, c, params)
+                && says_plan(found, *p) && c == least && params.len() == 0),
+        reads(w, found, name, size),
+        reads(w, found, least, than),
+    ensures
+        says_above(w, r, at, size, than),
+{
+    if size is Int && than is Int {
+        let (n, m) = (size->Int_0, than->Int_0);
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            other,
+            here,
+            Value::Int(m),
+        ) by {
+            lemma_read_cell(w, other, found, least, than, here);
+        }
+        lemma_more(w, r, counted, other, found, name, at, n, m);
+    }
+}
+
+/// The counts of the row that says what is found in the column of a query.
+pub(super) proof fn lemma_counts(w: World, node: formal::Json, sub: Pipeline) -> (counts: (
+    int,
+    int,
+))
+    requires
+        reads_found(w, sub),
+        crate::session::refers(node, found_under(sub.at, false)),
+    ensures
+        reads(w, node, "rows"@, Value::Int(counts.0)),
+        reads(w, node, "nulls"@, Value::Int(counts.1)),
+        counts.0 == one_column(w.env, w.run.now, events_seen(w.run), sub).len(),
+        (counts.1 > 0) == has_null(one_column(w.env, w.run.now, events_seen(w.run), sub)),
+        (counts.1 < counts.0) == has_some(one_column(w.env, w.run.now, events_seen(w.run), sub)),
+{
+    let under = found_under(sub.at, false);
+    let values = one_column(w.env, w.run.now, events_seen(w.run), sub);
+    let rows = choose|rows: Table| #[trigger] has_table(w, under, rows) && is_found(rows, values);
+    lemma_reads(w, node, under, rows, "rows"@);
+    lemma_reads(w, node, under, rows, "nulls"@);
+    (values.len() as int, cell(rows[0].row, "nulls"@)->Int_0)
 }
 
 proof fn lemma_more(
     w: World,
     r: Predicate,
     counted: Term,
-    zero: Term,
+    limit: Term,
     found: formal::Json,
     name: Text,
     at: Scope,
     n: int,
+    m: int,
 )
     requires
-        compares(r.formal(), counted.formal(), Op::Gt, each(seq![zero]), Truth::False.formal()),
+        compares(r.formal(), counted.formal(), Op::Gt, each(seq![limit]), Truth::False.formal()),
         forall|x: means::Term| #[trigger]
             says_term(counted.formal(), x) ==> (x matches means::Term::Scalar(p, c, params)
                 && says_plan(found, *p) && c == name && params.len() == 0),
-        forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
+        forall|here: Scope| #[trigger] elsewhere(here, at) ==> worth(w, limit, here, Value::Int(m)),
         reads(w, found, name, Value::Int(n)),
     ensures
-        stays_truth(w, r, at, as_known(n > 0)),
+        stays_truth(w, r, at, as_known(n > m)),
 {
     let size = Value::Int(n);
-    let t = as_known(n > 0);
-    let values = each(seq![zero]);
+    let t = as_known(n > m);
+    let values = each(seq![limit]);
     assert forall|here: Scope| #[trigger] elsewhere(here, at) implies crate::told::exact::may_be(
         w,
         r,
@@ -261,17 +344,17 @@ proof fn lemma_more(
             Truth::False.lemma_reads();
             let of = p->Test_0;
             assert(values->List_0.len() == 1);
-            assert(values->List_0[0] == zero.formal());
+            assert(values->List_0[0] == limit.formal());
             assert(says_term(values->List_0[0], of.values[0]));
-            assert(worth(w, zero, here, Value::Int(0)));
-            lemma_test_comes(w, of, here, size, seq![Value::Int(0)]);
-            lemma_above_zero(w, of, n);
+            assert(worth(w, limit, here, Value::Int(m)));
+            lemma_test_comes(w, of, here, size, seq![Value::Int(m)]);
+            lemma_above_it(w, of, n, m);
         }
     }
 }
 
-/// What a test for more than none says of a count.
-proof fn lemma_above_zero(w: World, p: means::Test, n: int)
+/// What a test for more than another says of a count.
+proof fn lemma_above_it(w: World, p: means::Test, n: int, m: int)
     requires
         p.op is Gt,
         p.convert is None,
@@ -285,22 +368,22 @@ proof fn lemma_above_zero(w: World, p: means::Test, n: int)
             w.module.tokenizers,
             p,
             Value::Int(n),
-            seq![Value::Int(0)],
-        ) == as_known(n > 0),
+            seq![Value::Int(m)],
+        ) == as_known(n > m),
 {
     reveal(opentide_semantics::test::test);
-    let (a, b) = (Value::Int(n), Value::Int(0));
+    let (a, b) = (Value::Int(n), Value::Int(m));
     lemma_compared_alone(b);
     assert(stands_for(b) == seq![b]);
     super::texts_proof::lemma_two_to(1074);
     let unit = opentide_semantics::value::two_to(1074) as int;
-    assert((n * unit > 0 * unit) == (n > 0)) by (nonlinear_arith)
+    assert((n * unit > m * unit) == (n > m)) by (nonlinear_arith)
         requires
             unit > 0,
     ;
     let f = |v: Value| compare(w.env, w.module.tokenizers, p, a, v);
-    assert(seq![b].map_values(f) =~= seq![as_known(n > 0)]);
-    lemma_any_one(as_known(n > 0));
+    assert(seq![b].map_values(f) =~= seq![as_known(n > m)]);
+    lemma_any_one(as_known(n > m));
 }
 
 /// Of one truth value `any` is that one.
@@ -503,7 +586,7 @@ proof fn lemma_none_found(w: World, a: Value)
 }
 
 /// Two truth values.
-proof fn lemma_all_two(a: Truth, b: Truth)
+pub(super) proof fn lemma_all_two(a: Truth, b: Truth)
     ensures
         all(seq![a, b]) == if a is False || b is False {
             Truth::False
@@ -518,7 +601,7 @@ proof fn lemma_all_two(a: Truth, b: Truth)
     assert(of.contains(a) && of.contains(b));
 }
 
-proof fn lemma_any_two(a: Truth, b: Truth)
+pub(super) proof fn lemma_any_two(a: Truth, b: Truth)
     ensures
         any(seq![a, b]) == if a is True || b is True {
             Truth::True
@@ -783,7 +866,7 @@ proof fn lemma_truth_here(
     hide(gives_expr);
     hide(is_found);
     let v = meaning::value(q, left);
-    let values = one_column(q.env, q.now, sub);
+    let values = one_column(q.env, q.now, q.events, sub);
     lemma_left(l, q, w, at, of, left, sub, stands);
     lemma_left_worth(l, q, w, at, given, left, stands);
     let under = found_under(sub.at, false);
@@ -1030,12 +1113,13 @@ proof fn lemma_left(
         plain_address(meaning::value(q, left)),
         is_one(false, meaning::value(q, left)) ==> !(one(meaning::value(q, left)) is List),
         forall|i: int|
-            0 <= i < one_column(q.env, q.now, sub).len() ==> plain_address(
-                #[trigger] one_column(q.env, q.now, sub)[i],
+            0 <= i < one_column(q.env, q.now, q.events, sub).len() ==> plain_address(
+                #[trigger] one_column(q.env, q.now, q.events, sub)[i],
             ),
         q.env == w.env,
         q.own == w.module.tokenizers,
         q.now == w.run.now,
+        q.events == events_seen(w.run),
 {
     assert(agrees_queried(q, of)) by {
         reveal_with_fuel(everywhere, 2);
@@ -1072,13 +1156,13 @@ proof fn lemma_said_queried(q: Asked, of: Expr, stands: Stands)
     ensures
         of.says matches Says::InQuery(x, n, sub) ==> said_of(q, of, stands) == meaning::negate_if(
             n,
-            in_column(q, meaning::value(q, *x), one_column(q.env, q.now, *sub)),
+            in_column(q, meaning::value(q, *x), one_column(q.env, q.now, q.events, *sub)),
         ),
 {
     if let Says::InQuery(x, n, sub) = of.says {
         let t = meaning::negate_if(
             n,
-            in_column(q, meaning::value(q, *x), one_column(q.env, q.now, *sub)),
+            in_column(q, meaning::value(q, *x), one_column(q.env, q.now, q.events, *sub)),
         );
         assert(meaning::value(q, of) == meaning::as_value(t));
         assert(meaning::as_truth(meaning::as_value(t)) == t);
@@ -1101,14 +1185,39 @@ pub(super) proof fn lemma_same_stands(l: Lower<'_>, r: Val, of: Expr, stands: St
     ensures
         gives_expr(l, r, of, whole),
 {
-    hide(covered);
-    hide(steady);
-    hide(fits);
-    hide(meaning::value);
-    hide(stays_worth);
-    assert forall|q: Asked| steady(q, whole, of) implies #[trigger] steady(q, stands, of) by {
+    if !written_only(of) && !worth_of(l, r, of, whole) {
+        let (q, w, at) = choose|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, whole.choosing, of) && steady(q, whole, of) && !(
+            stays_worth(w, r.term, at, meaning::value(q, of)) && (r.one ==> !(meaning::value(
+                q,
+                of,
+            ) is List)));
+        assert(fits(l, q, w, at));
         super::condition_proof::lemma_steady(q, whole, stands, of);
+        lemma_worth_there(l, r, of, stands, q, w, at);
     }
+}
+
+/// What a value is worth wherever its question may be asked, in one such place.
+proof fn lemma_worth_there(
+    l: Lower<'_>,
+    r: Val,
+    of: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        worth_of(l, r, of, stands),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, of),
+        steady(q, stands, of),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, of)),
+        r.one ==> !(meaning::value(q, of) is List),
+{
 }
 
 } // verus!

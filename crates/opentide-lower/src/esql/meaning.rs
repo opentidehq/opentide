@@ -25,6 +25,9 @@
 //! - `x IS NULL AND …`, where it puts null for `x` in the other parts
 //!   (`PropagateNullable.java`): under a `NOT`, where `x` is no column. For a column in a
 //!   `WHERE` the reader writes that null.
+//! - `x IN (FROM …)` whose query gives rows but only nulls or lists, in an `AND` or `OR`
+//!   under a `NOT`: the engine has a null there before it reads a row ([`null_decides`]), and
+//!   this file the truth of each row. The lowering asks the engine of such a run.
 //! - Contradictions it finds between operands that are not columns
 //!   (`PropagateEquals.java`, `CombineBinaryComparisons.java`): for a null.
 //! - A null argument that makes a whole call null before a row is read, inside a
@@ -222,6 +225,8 @@ pub ghost struct Asked {
     pub own: Map<Text, Text>,
     /// The time of the run, which `NOW()` is.
     pub now: int,
+    /// The events the query runs on, which a query in parentheses reads too.
+    pub events: Seq<opentide_semantics::env::Event>,
     /// The text of the query.
     pub text: Text,
     /// The row.
@@ -386,8 +391,13 @@ pub uninterp spec fn kql_reading(text: Text) -> Option<Part>;
 /// meaning is not said here.
 pub uninterp spec fn lucene_holds(e: Env, row: Record, text: Text) -> bool;
 
-/// The values that the one column of a subquery has.
-pub uninterp spec fn one_column(e: Env, now: int, of: Pipeline) -> Seq<Value>;
+/// The values that the one column of a subquery has, in a run at a time and of these events.
+pub uninterp spec fn one_column(
+    e: Env,
+    now: int,
+    events: Seq<opentide_semantics::env::Event>,
+    of: Pipeline,
+) -> Seq<Value>;
 
 /// What a query's text has at a place.
 pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
@@ -3702,7 +3712,10 @@ pub open spec fn value(q: Asked, of: Expr) -> Value
             )
         },
         Says::InQuery(x, is_not, pipeline) => as_value(
-            negate_if(is_not, in_column(q, value(q, *x), one_column(q.env, q.now, *pipeline))),
+            negate_if(
+                is_not,
+                in_column(q, value(q, *x), one_column(q.env, q.now, q.events, *pipeline)),
+            ),
         ),
         Says::InTuples(operands, is_not) => as_value(
             tuples_truth(q, is_not, values_to(q, of, operands@.len())),
@@ -4601,6 +4614,43 @@ pub open spec fn null_for_all(q: Asked, of: Expr) -> bool
                 parts@[i],
                 false,
             ),
+        _ => false,
+    }
+}
+
+/// Whether Elasticsearch may have a null for `x IN (FROM …)` before it reads a row. It runs the
+/// query first and writes its values where the query stood. Of values that are all null, or
+/// lists, which equal nothing, it makes a null. Where `x` is written, it works the `IN` out:
+/// a null too, where one of them is null and `x` is none of them.
+pub open spec fn null_found(q: Asked, x: Expr, values: Seq<Value>) -> bool {
+    let none = |v: Value| one(v) is Missing || one(v) is List;
+    if column_name(x) is Some {
+        values.len() > 0 && forall|i: int| 0 <= i < values.len() ==> none(#[trigger] values[i])
+    } else {
+        exists|i: int| 0 <= i < values.len() && none(#[trigger] values[i])
+    }
+}
+
+/// Whether such a null may stand in an `AND` or `OR` under a `NOT`, where it decides of the
+/// rows: "`null AND x` is null whatever x is" and "`null OR x` is x", as [`filtered`] says of
+/// a null that the query writes. `NOT (x IN (FROM …) AND y)` keeps no row then, and not those
+/// that `y` is false of (measured). Elsewhere a row is kept or not as [`filtered`] says.
+/// `under` says that a `NOT` stands around it, and `beside` that an `AND` or `OR` stands
+/// between the two.
+pub open spec fn null_decides(q: Asked, of: Expr, under: bool, beside: bool) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && null_decides(q, #[trigger] parts@[i], under, under),
+        Says::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && null_decides(q, #[trigger] parts@[i], under, under),
+        Says::Not(x) => null_decides(q, *x, true, beside),
+        Says::InQuery(x, _, sub) => beside && null_found(
+            q,
+            *x,
+            one_column(q.env, q.now, q.events, *sub),
+        ),
         _ => false,
     }
 }

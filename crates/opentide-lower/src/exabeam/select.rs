@@ -254,7 +254,7 @@ pub fn read_from(out: &[Listed], from: &Column) -> Option<usize> {
 )]
 fn reads_alike(a: &Column, b: &Column) -> bool {
     match (&a.unsaid, &b.unsaid) {
-        (Some(a), Some(b)) => same(&a.id, &b.id),
+        (Some(a), Some(b)) => same(a, b),
         (None, None) => a.other.is_none() && b.other.is_none() && same(&a.name, &b.name),
         _ => false,
     }
@@ -645,19 +645,17 @@ impl Lower<'_, '_> {
     }
 
     /// A column that a result does not show and is sorted by: where another one is read
-    /// from it, that one, else one of the module's own. What no page says of a read is
-    /// the same wherever it is read. Which of two columns it is, a row says.
+    /// from it, that one, else one of the module's own.
     #[verus_spec(r =>
         ensures
-            from.unsaid is Some ==> r.means() == from.means() && final(set)@ == old(set)@,
-            from.unsaid is None ==> {
-                ||| final(set)@ == old(set)@ && from.other is None && exists|k: int| 0 <= k < out@.len() && (#[trigger] out@[k]).from.unsaid is None
+            ({
+                ||| final(set)@ == old(set)@ && from.unsaid is None && from.other is None && exists|k: int| 0 <= k < out@.len() && (#[trigger] out@[k]).from.unsaid is None
                         && out@[k].from.other is None && out@[k].from.name@ == from.name@
                         && r.means() == (Named { name: out@[k].name@, holds: from.holds, unsaid: None, other: None })
                 ||| r.means() == (Named { name: seq!['$', 's'] + decimal(n as nat), holds: from.holds, unsaid: None, other: None })
                         && final(set)@.len() == old(set)@.len() + 1 && final(set)@.drop_last() == old(set)@
                         && final(set)@.last().0@ == r.name@ && is_set(*self, final(set)@.last().1, read_want(from.means()))
-            },
+            }),
     )]
     pub fn carried(
         &self,
@@ -666,14 +664,11 @@ impl Lower<'_, '_> {
         n: usize,
         set: &mut Vec<(String, Term)>,
     ) -> Column {
-        if from.unsaid.is_some() {
-            return from;
-        }
         #[cfg_attr(
             not(verus_keep_ghost),
             expect(clippy::collapsible_if, reason = "Verus takes no let-chains")
         )]
-        if from.other.is_none() {
+        if from.unsaid.is_none() && from.other.is_none() {
             if let Some(i) = read_from(out, &from) {
                 return Column::new(out[i].name.clone(), from.holds);
             }
@@ -898,14 +893,14 @@ mod tests {
         // What another column shows is read from there.
         assert_eq!(carried("user"), ("who".to_owned(), 0));
         assert_eq!(carried("host"), ("$s2".to_owned(), 1));
-        // What no page says of a read is not set aside.
-        let unsaid = Column::unsaid("host", "not_selected");
+        // What no page says of a read is asked of the row that is read, not of the result.
+        let unsaid = Column::unsaid("host");
         let by = lower.carried(&out, unsaid, 3, &mut set);
-        assert_eq!((by.name.as_str(), set.len()), ("host", 1));
-        assert!(by.unsaid.is_some());
+        assert_eq!((by.name.as_str(), set.len()), ("$s3", 2));
+        assert!(by.unsaid.is_none());
         // One of two columns gets one of the module's own, whatever another one shows.
         let either = Column::new("user".to_owned(), Holds::Text).or("alias_in_where", "who");
         let by = lower.carried(&out, either, 4, &mut set);
-        assert_eq!((by.name.as_str(), set.len()), ("$s4", 2));
+        assert_eq!((by.name.as_str(), set.len()), ("$s4", 3));
     }
 }

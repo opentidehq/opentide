@@ -309,6 +309,95 @@ pub(super) proof fn lemma_typed_not_texts(parts: Seq<Piece>, columns: Seq<(Strin
     assert(columns[k].1 != Type::Str);
 }
 
+/// Each column before a piece stands before the next one that is set.
+proof fn lemma_names_before(parts: Seq<Piece>, i: int)
+    requires
+        0 <= i < parts.len(),
+    ensures
+        forall|j: int|
+            0 <= j < i && #[trigger] parts[j] is Column ==> named(parts.take(j)).len() < named(
+                parts.take(i),
+            ).len(),
+{
+    assert forall|j: int| 0 <= j < i && #[trigger] parts[j] is Column implies named(
+        parts.take(j),
+    ).len() < named(parts.take(i)).len() by {
+        assert(parts.take(i).take(j) =~= parts.take(j));
+        assert(parts.take(i)[j] == parts[j]);
+        lemma_name_there(parts.take(i), j);
+    }
+}
+
+/// What is said of the columns that are set holds with one piece more.
+#[verifier::spinoff_prover]
+proof fn lemma_one_more_set(
+    rows: RowsSay,
+    parts: Seq<Piece>,
+    text: Term,
+    before: Seq<(String, Term)>,
+    set: Seq<(String, Term)>,
+    i: int,
+    good: bool,
+)
+    requires
+        0 <= i < parts.len(),
+        before.len() == named(parts.take(i)).len(),
+        if parts[i] is Column {
+            set.len() == before.len() + 1 && set.drop_last() == before && set.last().0@ == named(
+                parts,
+            )[before.len() as int] && (good ==> tells_given(rows, parts, i, text, set.last().1)
+                && boxes_column(parts, i, text, set.last().1))
+        } else {
+            set == before
+        },
+        forall|j: int| 0 <= j < before.len() ==> (#[trigger] before[j]).0@ == named(parts)[j],
+        good ==> forall|j: int|
+            0 <= j < i && #[trigger] parts[j] is Column ==> tells_given(
+                rows,
+                parts,
+                j,
+                text,
+                before[named(parts.take(j)).len() as int].1,
+            ),
+        good ==> forall|j: int|
+            0 <= j < i && #[trigger] parts[j] is Column ==> boxes_column(
+                parts,
+                j,
+                text,
+                before[named(parts.take(j)).len() as int].1,
+            ),
+    ensures
+        forall|j: int| 0 <= j < set.len() ==> (#[trigger] set[j]).0@ == named(parts)[j],
+        good ==> forall|j: int|
+            0 <= j < i + 1 && #[trigger] parts[j] is Column ==> tells_given(
+                rows,
+                parts,
+                j,
+                text,
+                set[named(parts.take(j)).len() as int].1,
+            ),
+        good ==> forall|j: int|
+            0 <= j < i + 1 && #[trigger] parts[j] is Column ==> boxes_column(
+                parts,
+                j,
+                text,
+                set[named(parts.take(j)).len() as int].1,
+            ),
+{
+    hide(tells_given);
+    hide(boxes_column);
+    hide(named);
+    lemma_names_before(parts, i);
+    assert forall|j: int| 0 <= j < before.len() implies #[trigger] set[j] == before[j] by {
+        if parts[i] is Column {
+            assert(set.drop_last()[j] == set[j]);
+        }
+    }
+    assert forall|j: int| 0 <= j < i && #[trigger] parts[j] is Column implies set[named(
+        parts.take(j),
+    ).len() as int] == before[named(parts.take(j)).len() as int] by {}
+}
+
 } // verus!
 
 // ------------------------------------------------------------------ what is taken
@@ -2528,12 +2617,7 @@ impl Kql<'_> {
             proof! {
                 lemma_last_piece(parts@, i as int);
                 lemma_prefix(parts@, i + 1);
-                assert forall|j: int| 0 <= j < i && #[trigger] parts@[j] is Column implies named(
-                    parts@.take(j)).len() < k by {
-                    assert(parts@.take(i as int).take(j) =~= parts@.take(j));
-                    assert(parts@.take(i as int)[j] == parts@[j]);
-                    lemma_name_there(parts@.take(i as int), j);
-                }
+                lemma_names_before(parts@, i as int);
             }
             proof_decl! { let ghost before = set@; }
             if let Piece::Column(name, ty, _) = &parts[i] {
@@ -2566,25 +2650,14 @@ impl Kql<'_> {
                 k += 1;
             }
             proof! {
-                assert forall|j: int| 0 <= j < set@.len() implies (#[trigger] set@[j]).0@ == named(parts@)[j] by {
-                    if j < before.len() {
-                        assert(set@[j] == before[j]);
-                    }
+                if parts@[i as int] is Column {
+                    assert(set@.len() == before.len() + 1);
+                    assert(set@.drop_last() =~= before);
+                    assert(set@.last().0@ == named(parts@)[before.len() as int]);
+                    assert(good ==> tells_given(rows, parts@, i as int, *text, set@.last().1));
+                    assert(good ==> boxes_column(parts@, i as int, *text, set@.last().1));
                 }
-                if good {
-                    assert forall|j: int| 0 <= j < i + 1 && #[trigger] parts@[j] is Column implies tells_given(
-                        rows, parts@, j, *text, set@[named(parts@.take(j)).len() as int].1) by {
-                        if j < i {
-                            assert(set@[named(parts@.take(j)).len() as int] == before[named(parts@.take(j)).len() as int]);
-                        }
-                    }
-                    assert forall|j: int| 0 <= j < i + 1 && #[trigger] parts@[j] is Column implies boxes_column(
-                        parts@, j, *text, set@[named(parts@.take(j)).len() as int].1) by {
-                        if j < i {
-                            assert(set@[named(parts@.take(j)).len() as int] == before[named(parts@.take(j)).len() as int]);
-                        }
-                    }
-                }
+                lemma_one_more_set(rows, parts@, *text, before, set@, i as int, good);
             }
             i += 1;
         }

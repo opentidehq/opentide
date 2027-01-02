@@ -1,7 +1,6 @@
 //! `parse` and `parse-kv`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -512,6 +511,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             walks_parse(*old(self), table, *final(self), r, *of),
+        decreases *of, 7nat,
     )]
     pub(super) fn parsed(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
         proof_decl! { let ghost (k, from) = (*self, table); }
@@ -549,11 +549,13 @@ impl Kql<'_> {
             is_simple(*of) && all_plain(of.parts@) ==> written.is_of(of.parts@),
         ensures
             walks_parse(*old(self), table, *final(self), r, *of),
+        decreases *of, 6nat,
     )]
     fn parsed_by(&mut self, table: Table, of: &Parse, column: &Expr, written: &Written) -> Table {
         proof_decl! { let ghost (k, from) = (*self, table); }
         let mut row = Row::of(&table);
         proof_decl! { let ghost row0 = row; }
+        proof! { assert(super::less::is_part(of.of->0, of.of)); }
         let made = self.term(column, &mut row);
         proof_decl! { let ghost (row1, was) = (row, made); }
         let (term, ty) = made;

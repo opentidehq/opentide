@@ -10,7 +10,8 @@
 //! the cases of `opentide-lower`).
 //!
 //! A `STATS` that needs neither stays as it is, one that is not read so too: the lowering asks
-//! the engine of it.
+//! the engine of it. So is an `INLINE STATS` that computes with a key, where the key may be a
+//! list.
 //!
 //! Verus: out of scope (rule 5): where the parts of a `STATS` are worked out mirrors
 //! Elasticsearch's optimizer
@@ -125,6 +126,14 @@ impl Keys<'_> {
     }
 }
 
+/// Whether an expression gives no list, whatever it reads: a list makes it null.
+fn is_one(of: &Expr) -> bool {
+    matches!(
+        of.says,
+        Says::Chain(..) | Says::Minus(_) | Says::Compare(..) | Says::IsNull(..)
+    )
+}
+
 /// What a query writes at a place.
 fn text(query: &str, at: ByteSpan) -> &str {
     query.get(at.start..at.end).unwrap_or_default()
@@ -196,7 +205,13 @@ fn commands(stats: &Stats, query: &str) -> Option<Vec<Does>> {
         });
     }
     let is_bare = gives.len() == is_hidden.iter().filter(|is| **is).count();
-    if before.is_empty() && after.is_empty() || is_bare && stats.is_inline {
+    if before.is_empty() && after.is_empty() {
+        return None;
+    }
+    // Elasticsearch computes with a key once for each group and then joins. So a row whose key is
+    // a list gets what each of its groups has, and an `EVAL` after it would read the list.
+    let is_alone = stats.by.iter().all(|key| is_one(&key.value));
+    if stats.is_inline && (is_bare || !after.is_empty() && !is_alone) {
         return None;
     }
     let helpers = helpers(&gives);

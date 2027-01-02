@@ -13,7 +13,8 @@ use vstd::prelude::*;
 use crate::seal::Connective;
 use crate::session::Session;
 
-/// Tells the session of every connective and every stage of a query.
+/// Tells the session of every connective and every stage of a query, but for those in a part
+/// that is gone ([`is_dropped`]).
 // unproved(library): it walks the parser's `rowan` tree, which Verus cannot read
 #[verus_verify(external_body)]
 #[verus_spec(
@@ -27,10 +28,18 @@ pub fn told(s: &mut Session<'_>, source: &str, query: &Query) {
     };
     connectives(s, &tree, query);
     for node in tree.descendants() {
-        if is_command(&node) && !wraps(&node) {
+        if is_command(&node) && !wraps(&node) && !is_dropped(query, at(&node)) {
             s.stage(at(&node));
         }
     }
+}
+
+/// Whether a place is in a part of a condition that is gone once the reader wrote it anew as
+/// Elasticsearch does ([`Query::dropped`]). A query that such a part looks in is gone with it.
+// unproved(no-promise): what the reader says is gone is asked of the reader
+fn is_dropped(query: &Query, here: ByteSpan) -> bool {
+    let holds = |part: &ByteSpan| part.start <= here.start && here.end <= part.end;
+    query.dropped.iter().any(holds)
 }
 
 /// Where a node is, without the space around it.
@@ -89,8 +98,7 @@ fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
 fn connectives(s: &mut Session<'_>, root: &SyntaxNode, query: &Query) {
     for node in root.descendants() {
         let here = at(&node);
-        let is_in = |part: &ByteSpan| part.start <= here.start && here.end <= part.end;
-        if query.simplified.contains(&here) || query.dropped.iter().any(is_in) {
+        if query.simplified.contains(&here) || is_dropped(query, here) {
             continue;
         }
         let what = match node.kind() {

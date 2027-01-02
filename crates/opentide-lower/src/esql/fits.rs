@@ -94,6 +94,7 @@ use super::fits_call::{
     cast_converts,
 };
 use super::meaning::{self, Asked};
+use super::staged::events_seen;
 use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
 use crate::made::plainly;
@@ -284,7 +285,7 @@ pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> boo
     &&& l.aggs is None
     &&& q.env == w.env
     &&& q.own == w.module.tokenizers
-    &&& q.now == w.run.now
+    &&& q.now == w.run.now && q.events == events_seen(w.run)
     &&& q.text == l.text@
     &&& q.row == at.row
     &&& q.cols == cols_of(l.env)

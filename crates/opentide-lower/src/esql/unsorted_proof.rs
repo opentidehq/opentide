@@ -1388,12 +1388,24 @@ proof fn lemma_value_rest(q: Asked, r: Asked, of: Expr)
         ),
         of.says matches Says::Cast(x, _) ==> value(q, *x) == value(r, *x),
         of.says matches Says::IsNull(x, _) ==> value(q, *x) == value(r, *x),
+        of.says matches Says::InQuery(x, _, _) ==> value(q, *x) == value(r, *x),
     ensures
         value(q, of) == value(r, of),
 {
     hide(meaning::call_value);
     hide(meaning::type_of);
     lemma_reads(q, r);
+    if let Says::InQuery(x, _, sub) = of.says {
+        let (v, values) = (value(q, *x), meaning::one_column(q.env, q.now, q.events, *sub));
+        assert(meaning::in_column(q, v, values) == meaning::in_column(r, v, values)) by {
+            reveal(meaning::in_column);
+            assert(values.map_values(
+                |w: Value| meaning::meet(q, opentide_esql::reading::Compare::Eq, v, w),
+            ) =~= values.map_values(
+                |w: Value| meaning::meet(r, opentide_esql::reading::Compare::Eq, v, w),
+            ));
+        }
+    }
     lemma_proved_kind(of);
 }
 

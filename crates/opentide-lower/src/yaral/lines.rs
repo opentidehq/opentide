@@ -25,7 +25,7 @@ use super::expr::{covered, gives_value, lemma_same_ready, ready};
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, input_grows, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
-use super::kinds::is_aggregate;
+use super::kinds::{is_aggregate, typed_as};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -182,16 +182,11 @@ pub(super) open spec fn line_makes(
 ) -> bool {
     &&& grows(was, mid)
     &&& match assigned(line) {
-        Some((name, of)) => defines(mid, is, name) && adds(
+        Some((name, of)) => defines(mid, is, name) && typed_as(
             was,
-            mid,
-            had,
-            now,
-            name,
             of,
-            grouped,
-            aggregating,
-        ),
+            is.defined.at(name)->0 is Enum,
+        ) && adds(was, mid, had, now, name, of, grouped, aggregating),
         None => grows(mid, is) && now == had,
     }
 }

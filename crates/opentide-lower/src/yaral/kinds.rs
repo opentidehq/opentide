@@ -1148,7 +1148,7 @@ impl Lowering<'_, '_> {
         match path.zero {
             Zero::Int | Zero::Real | Zero::Bool | Zero::Message => Typed::Plain,
             Zero::Enum(names) | Zero::EnumOpen(names) => Typed::Enum(names),
-            Zero::Text | Zero::Open => Typed::Text,
+            Zero::Text | Zero::Open(_) => Typed::Text,
         }
     }
 

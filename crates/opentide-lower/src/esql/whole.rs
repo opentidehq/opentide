@@ -113,7 +113,9 @@ use super::meaning::{self, Columns, column_name};
 #[cfg(verus_keep_ghost)]
 use super::others::is_read_here;
 #[cfg(verus_keep_ghost)]
-use super::queried_told::{found_told, lemma_none_told};
+use super::queried_told::{
+    all_looked, found_told, lemma_all_looked_more, lemma_none_told, looks, looks_in,
+};
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::now_names;
 #[cfg(verus_keep_ghost)]
@@ -177,9 +179,9 @@ use super::steps::{
     Parts, Start, fork_branches, fork_start, forked_from, leads_by, leads_forked, one_fork,
 };
 #[cfg(verus_keep_ghost)]
-use super::steps::{cols_go, is_ready, source_of, source_series, source_start};
+use super::steps::{by_of, cols_go, is_ready, source_of, source_series, source_start};
 #[cfg(verus_keep_ghost)]
-use super::steps::{is_sortless, start_flags};
+use super::steps::{holds_in, is_sortless, lemma_holds_in_more, start_flags};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
@@ -737,7 +739,8 @@ pub(super) open spec fn answers_forked(
 }
 
 /// What the plan of a query's commands is: it [`answers`] them where there is no `FORK`, and
-/// where there is one it [`answers_forked`].
+/// where there is one it [`answers_forked`]. Beside it stand the plans of the queries that its
+/// conditions look in ([`all_looked`]).
 pub(super) open spec fn whole_says(
     first: Lower<'_>,
     of: Query,
@@ -755,6 +758,15 @@ pub(super) open spec fn whole_says(
         turns: Turns,
     | #[trigger]
         answers(first, of.main, cut, been, turns, now, r)
+    &&& first.aggs is None ==> all_looked(
+        first.text@,
+        first.names@,
+        first.last_cut,
+        now.s.named(),
+        of.main.steps@,
+        1,
+        of.main.steps@.len() as int,
+    )
 }
 
 } // verus!
@@ -765,6 +777,10 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             whole_says(*old(self), *query, context, *final(self), r.formal()),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
     )]
     pub(super) fn whole(&mut self, query: &Query, context: Context) -> Plan {
         let mut pipe = Pipe {
@@ -783,6 +799,12 @@ impl Lower<'_> {
         }
         let r = self.cut(main, query, &mut pipe, context);
         proof! {
+            if first.aggs is None {
+                lemma_all_looked_more(
+                    first.text@, first.names@, first.last_cut, mid.s.named(), self.s.named(), query.main.steps@, 1,
+                    query.main.steps@.len() as int,
+                );
+            }
             if is_begun(first, query.main) && is_ordered(query.main) {
                 assert(starts(first, begun, query.main));
                 let of = query.main;
@@ -815,6 +837,9 @@ impl Lower<'_> {
                 }
                 assert forall|i: nat| 1 <= i < n implies #[trigger] has_grown(first, source_start(first, None, of, by_of(been)), of.steps@, been, i, *self) by {
                     assert(has_grown(first, source_start(first, None, of, by_of(been)), of.steps@, been, i, mid));
+                    if i + 1 == n && holds_in(mid.s.named(), of.steps@[i as int].does) {
+                        lemma_holds_in_more(mid.s.named(), self.s.named(), of.steps@[i as int].does);
+                    }
                     assert forall|a: Lower<'_>| #[trigger] extends(a, mid) implies extends(a, *self) by {
                         super::fits::lemma_extends_trans(a, mid, *self);
                     }
@@ -851,6 +876,9 @@ impl Lower<'_> {
                     }
                     assert forall|i: nat| start.from <= i < n implies #[trigger] has_grown(parts.after, start, of.steps@, been, i, *self) by {
                         assert(has_grown(parts.after, start, of.steps@, been, i, mid));
+                        if i + 1 == n && holds_in(mid.s.named(), of.steps@[i as int].does) {
+                            lemma_holds_in_more(mid.s.named(), self.s.named(), of.steps@[i as int].does);
+                        }
                         assert forall|a: Lower<'_>| #[trigger] extends(a, mid) implies extends(a, *self) by {
                             super::fits::lemma_extends_trans(a, mid, *self);
                         }
@@ -2299,13 +2327,14 @@ proof fn lemma_where_answers(
 )
     requires
         answers(first, of, cut, been, turns, now, r),
+        all_looked(first.text@, first.names@, first.last_cut, now.s.named(), of.steps@, 1, 2),
         of.steps@.len() == 2,
         of.steps@[0].does == Does::From(source),
         of.steps@[1].does == Does::Where(cond),
         t.text == first.text@,
         reads_well(t, source, first.env.ecs),
         proved(cond) || tests_casing(cond),
-        found_told(How { t, named: been[1].way.named }, cond),
+        found_told(t, cond),
         !written_only(cond),
         !metadata_of(source.metadata@).contains("_ignored"@),
         events_mind_no_sort(t, from_columns(metadata_of(source.metadata@), first.env.ecs), cond),
@@ -2322,6 +2351,7 @@ proof fn lemma_where_answers(
                 row,
             ),
     ensures
+        looks(first.text@, first.names@, first.last_cut, now.s.named(), cond),
         cols_of(now.env) == from_columns(metadata_of(source.metadata@), first.env.ecs),
         gives(
             r,
@@ -2337,6 +2367,8 @@ proof fn lemma_where_answers(
     assert(is_for(t, first, source_start(first, None, of, by_of(been))));
     assert(all_ready(t, 1, steps, been, 1));
     assert(has_been(first, source_start(first, None, of, by_of(been)), of.steps@, been, 1));
+    assert(has_grown(first, source_start(first, None, of, by_of(been)), of.steps@, been, 1, now));
+    assert(looks_in(first.text@, first.names@, first.last_cut, now.s.named(), of.steps@[1].does));
     let h = How { t, named: one.l.s.named() };
     assert(pinned(t, source_start(first, None, of, by_of(been)), of.steps@, been, 1, cols_of(one.l.env)));
     assert(cols_of(one.l.env) == cols);
@@ -2512,7 +2544,7 @@ proof fn lemma_where_branch(
     assert(all_ready(t, 0, steps, run.been, 0));
     assert(has_been(run.before, start, steps, run.been, 0));
     let one = run.been[0];
-    lemma_none_told(How { t, named: one.way.named }, cond);
+    lemma_none_told(t, cond);
     let h = How { t, named: one.l.s.named() };
     let series = before.first.env.series;
     assert(cols_of(one.l.env) == cols);

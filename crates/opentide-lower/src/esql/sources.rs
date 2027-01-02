@@ -45,7 +45,7 @@ use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, closed};
 #[cfg(verus_keep_ghost)]
-use super::steps::{Been, is_begun, leads_by, source_start, starts};
+use super::steps::{Been, by_of, is_begun, leads_by, source_start, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -155,6 +155,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            final(self).aggs == old(self).aggs,
+            final(self).last_cut == old(self).last_cut,
             extends(*old(self), *final(self)),
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
                 &&& *final(pipe) == *old(pipe)
@@ -282,6 +284,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            final(self).aggs == old(self).aggs,
+            final(self).last_cut == old(self).last_cut,
             extends(*old(self), *final(self)),
             starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
                 #[trigger] came_several(*old(self), *old(pipe), *of, runs, *final(self), *final(pipe), r.formal()),
@@ -316,6 +320,8 @@ impl Lower<'_> {
             invariant
                 n <= of.subqueries@.len(),
                 self.text@ == first.text@,
+                self.aggs == first.aggs,
+                last_cut == first.last_cut,
                 extends(first, *self),
                 is_mine ==> forall|i: int| 0 <= i < pipes@.len() ==> (#[trigger] pipes@[i]).turns().len() == 0
                     || exists|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0,
@@ -434,6 +440,7 @@ impl Lower<'_> {
     }
 
     /// `ROW`: one row, whose columns the fields set.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
@@ -531,6 +538,8 @@ impl Lower<'_> {
             may_lead(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
                 && run.first.names == old(self).names && run.first.last_cut == old(self).last_cut
                 && run.first.text@ == old(self).text@ && run.first.s == old(self).s
+                && run.first.names == old(self).names
+                && run.first.last_cut == old(self).last_cut
                 && run.now.env == final(self).env && run.now.s == final(self).s
                 && run.r == r.0.formal() && run.pipe == r.1,
     )]
@@ -591,6 +600,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             extends(*old(self), *final(self)),
+            final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).last_cut == old(self).last_cut,
             step.does matches Does::From(of) ==> {
                 &&& final(self).text@ == old(self).text@
                 &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {

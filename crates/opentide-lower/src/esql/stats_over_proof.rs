@@ -1722,7 +1722,7 @@ pub(super) open spec fn reads_leaves(
     values: Seq<Value>,
     r: Asked,
 ) -> bool {
-    &&& r.env == t.env && r.own == t.own && r.now == t.now
+    &&& r.env == t.env && r.own == t.own && r.now == t.now && r.events == t.events
     &&& forall|j: int|
         0 <= j < inner.len() && (j == p || !places.contains(j)) ==> {
             let name = titles(t, inner)[j];

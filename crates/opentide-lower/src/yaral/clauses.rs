@@ -34,6 +34,8 @@ use super::joins::{may_time, stage_blocks};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{are_ids, keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
+use super::kinds::typed_as;
+#[cfg(verus_keep_ghost)]
 use super::lines::{
     Steps, are_lines, assigned, columns_of, is_bare, is_line, lemma_one_step, lemma_total_told,
     lemma_value_told, line_makes, steps_through,
@@ -711,6 +713,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost start = *self; }
         proof! { lemma_grows_aside(was, start); }
         let typed = self.typed(value);
+        proof! { assert(typed_as(was, *value, typed is Enum)); }
         let place = self.session.place(at);
         if aggregating && Self::aggregates_in(value) {
             let (mut made, read) = self.total_line(value, name.as_str());

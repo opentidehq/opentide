@@ -6,6 +6,8 @@ use opentide_exabeam::statements::{Selected, Shows};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Table, as_map, taken};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{as_keys, lemma_ints_are_the_same_key, with_ints};
@@ -239,6 +241,7 @@ pub(super) proof fn lemma_aggs_read(
     made: Seq<means::Aggregate>,
 )
     requires
+        admits(w.module, w.env),
         are_aggregates(q, keys, columns, counted, aggs),
         made.len() == aggs.len(),
         forall|n: int| 0 <= n < made.len() ==> says_aggregate(aggs[n], #[trigger] made[n]),
@@ -673,6 +676,7 @@ pub proof fn lemma_group_runs(
         is_group_of(p, input, once, keys, aggs),
         are_aggregates(results::asked_names(k), keys, columns, counted, aggs),
         s.env == w.env,
+        admits(w.module, w.env),
         p matches means::Plan::Group { input: inner, .. } && table(w, *inner, at.part(0)) == Ok::<
             Table,
             opentide_semantics::env::Stop,

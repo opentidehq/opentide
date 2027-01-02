@@ -199,6 +199,7 @@ impl Kql<'_> {
         ensures
             of matches Some(e) ==> walks_where(*old(self), table, *final(self), r, *e),
             of is None ==> r == table && *final(self) == *old(self),
+        decreases of,
     )]
     pub(super) fn filtered(&mut self, table: Table, of: Option<&Expr>) -> Table {
         let Some(of) = of else { return table };

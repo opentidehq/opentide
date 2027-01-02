@@ -33,7 +33,7 @@ use vstd::prelude::*;
 use super::Kql;
 use super::extended::{bared, lemma_bare_each, lemma_set_fits};
 use super::frame::{
-    asked, covered, goes_on, had_room, is_converted, known, lemma_given_here, means_term,
+    asked, covered, goes_on, had_room, is_converted, known, lemma_given_here, means_term, ready,
     walks_term,
 };
 use super::meaning::tables::on_row;
@@ -104,6 +104,10 @@ pub(in crate::kql) mod regex;
 
 #[cfg(verus_keep_ghost)]
 use self::regex::{covers_regex, regex_made, walks_regex};
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::parsed::regex_covered;
 #[cfg(verus_keep_ghost)]
@@ -2278,9 +2282,15 @@ pub(in crate::kql) proof fn lemma_tells_text(
         exists|row: Record| fits_row(q, t, row) && #[trigger] reads_text(q, t, row, e),
         is_converted(after.s.follows().says().rows, made.0, made.1, Type::Str, text),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row0,
-        had_room(k, after) ==> tells_text(w, text, q, t, e),
+        had_room(k, after) && super::frame::plans_said(after.s.named(), w) ==> tells_text(
+            w,
+            text,
+            q,
+            t,
+            e,
+        ),
 {
     let some = choose|row: Record| fits_row(q, t, row) && #[trigger] reads_text(q, t, row, e);
     lemma_fits(q, t, some);
@@ -2292,9 +2302,9 @@ pub(in crate::kql) proof fn lemma_tells_text(
         elements: Map::empty(),
         site: Site { run: arbitrary(), way: Seq::empty() },
     };
-    lemma_given_here(k.given@, t.given, q, one.row);
+    lemma_given_here(k.given@, t.given, q, one.row, k.s.named());
     assert(asked(k, row0, one) && asks(one, w, here));
-    if had_room(k, after) {
+    if had_room(k, after) && super::frame::plans_said(after.s.named(), w) {
         assert forall|row: Record, here: Scope|
             fits_row(q, t, row) && #[trigger] reads_text(q, t, row, e) && #[trigger] asks(
                 on_row(q, t, row),
@@ -2303,8 +2313,10 @@ pub(in crate::kql) proof fn lemma_tells_text(
             ) implies worth_any(w, text, here, fate(text_at(q, t, row, e))) by {
             lemma_fits(q, t, row);
             let one = on_row(q, t, row);
-            lemma_given_here(k.given@, t.given, q, one.row);
+            lemma_given_here(k.given@, t.given, q, one.row, k.s.named());
             assert(asked(k, row0, one));
+            assert(asks(one, w, here));
+            assert(ready(one, w, k, after));
             assert(means_term(made, one, w, here, e));
             let may = value(one, e);
             let f = text_at(q, t, row, e);
@@ -2981,6 +2993,7 @@ proof fn lemma_parsed_for(
 {
     let parts = p.parts@;
     let u = parse_made(q, t, p, e);
+    super::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, row0, q, t));
     let some = choose|row: Record| fits_row(q, t, row) && #[trigger] covers_text(q, t, row, e);
     assert(reads_text(q, t, some, e));
@@ -3006,10 +3019,11 @@ proof fn lemma_parsed_for(
         lemma_types_named(parts);
         lemma_piece_columns(t.columns, parts, known(columns), parts.len());
         assert(parts.take(parts.len() as int) =~= parts);
-        super::sourced::lemma_knows_on(k, after, q);
+        super::staged::lemma_at_work_on(k, after, from, q, t);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
-            let plans = k.s.named();
+            let plans = after.s.named();
+            super::staged::lemma_more_named(from.plan.formal(), k.s.named(), plans, q, t);
             let (j, r) = (from.plan.formal(), to.plan.formal());
             assert forall|w: World, last: means_as::Plan, at: Scope|
                 says_plan(r, last) && runs(q, w, plans) && bare(at) implies #[trigger] gives_so(
@@ -3019,6 +3033,7 @@ proof fn lemma_parsed_for(
                 last,
                 at,
             ) by {
+                super::frame::lemma_fewer_plans(k.s.named(), plans, w);
                 lemma_tells_text(k, row0, after, row1, e, made, text, q, t, w);
                 lemma_steps_told(q, t, e, p, w, plans, j, r, fits, set, text, last, at);
                 lemma_parse_here(q, t, e, p, w, last, at);

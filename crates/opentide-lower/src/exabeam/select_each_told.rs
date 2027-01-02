@@ -192,7 +192,7 @@ pub proof fn lemma_rows_made(
 
 /// Whether what sorts by a column reads none that a box of column names sets.
 pub open spec fn reads_no_names(of: Named) -> bool {
-    of.unsaid is Some || of.other is None && !meaning::starts(of.name, "$names"@)
+    of.unsaid is None && of.other is None && !meaning::starts(of.name, "$names"@)
 }
 
 /// Such a column has the same value once that box has been asked.
@@ -203,9 +203,7 @@ proof fn lemma_same_value(e: Env, of: Named, a: Record, b: Record)
     ensures
         value_of(row_alone(e, a), of) == value_of(row_alone(e, b), of),
 {
-    if of.unsaid is None {
-        lemma_renamed_column(a, b, of.name);
-    }
+    lemma_renamed_column(a, b, of.name);
 }
 
 /// Rows that differ in the column of that box alone read the same under another name.
@@ -816,9 +814,7 @@ pub proof fn lemma_each_row(
             (#[trigger] by[m]).means(),
         ) by {
             lemma_by_apart(of, out, order[m].0@, by[m].means(), set, wants);
-            if by[m].means().unsaid is None {
-                lemma_plain_read(by[m].means().name);
-            }
+            lemma_plain_read(by[m].means().name);
         }
     }
     lemma_each_wider(k, stmt, columns, order, shown, by, may, how, r, later);

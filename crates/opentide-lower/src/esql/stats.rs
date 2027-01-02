@@ -34,6 +34,7 @@ impl Lower<'_> {
     ///
     /// Where the meaning says that each key is single: the rows of `inline_command`, each with
     /// what its groups give, in the order of the `SORT` before.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

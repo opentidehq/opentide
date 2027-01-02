@@ -70,6 +70,11 @@ pub open spec fn says_plan(j: formal::Json, p: means::Plan) -> bool {
     exists|deep: nat| (#[trigger] readers(deep).plan)(j) == Some(p)
 }
 
+/// Whether a value is read as some plan.
+pub open spec fn says_some(j: formal::Json) -> bool {
+    exists|p: means::Plan| #[trigger] says_plan(j, p)
+}
+
 /// An object with one member.
 pub open spec fn one(key: Seq<char>, v: formal::Json) -> formal::Json {
     formal::Json::Object(seq![(key, v)])
@@ -1801,6 +1806,23 @@ pub proof fn lemma_module(j: formal::Json, plans: Seq<(Seq<char>, formal::Json)>
         let i = choose|i: int|
             0 <= i < plans.len() && #[trigger] plans[i] == (name, member(plans, name)->0);
         assert((r.plan)(plans[i].1) is Some);
+    }
+}
+
+/// Of plans whose names differ, a module that has just them reads every one.
+pub proof fn lemma_each_read(m: means::Module, plans: Seq<(Seq<char>, formal::Json)>)
+    requires
+        module_says(m, plans),
+        forall|i: int, j: int|
+            0 <= i < j < plans.len() ==> (#[trigger] plans[i]).0 != (#[trigger] plans[j]).0,
+    ensures
+        forall|i: int| 0 <= i < plans.len() ==> says_some((#[trigger] plans[i]).1),
+{
+    assert forall|i: int| 0 <= i < plans.len() implies says_some((#[trigger] plans[i]).1) by {
+        let name = plans[i].0;
+        lemma_under(plans, name, i);
+        assert(m.plans.dom().contains(name));
+        assert(says_plan(plans[i].1, m.plans[name]));
     }
 }
 

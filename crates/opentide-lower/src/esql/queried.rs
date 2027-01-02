@@ -11,7 +11,7 @@
 //! of the query in its second plan (`queried_proof::reads_found`).
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Pipeline};
+use opentide_esql::reading::{Expr, Pipeline, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -32,10 +32,11 @@ use super::fits::{cols_of, keeps, known_of, proved, truth_of};
 use super::queried_found::{are_findings, is_findings, lemma_reads_single, lemma_says_none};
 #[cfg(verus_keep_ghost)]
 use super::queried_proof::{
-    found_under, lemma_same_stands, lemma_some, lemma_truth_queried, picked, reads, says_more,
+    found_under, lemma_above, lemma_same_stands, lemma_some, lemma_truth_queried, picked, reads,
+    says_above, says_more,
 };
 #[cfg(verus_keep_ghost)]
-use super::queried_told::{both_at, found_by, has_found, makes_both, reads_field, rows_at};
+use super::queried_told::{both_at, lemma_looks_more, looked_at, looks, reads_field, rows_at};
 #[cfg(verus_keep_ghost)]
 use super::several_proof::{Run, may_lead, ran};
 #[cfg(verus_keep_ghost)]
@@ -56,7 +57,7 @@ use crate::form::{Agg, Aggregate, Argument, Keys, Op, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::says;
 #[cfg(verus_keep_ghost)]
-use crate::session::{is_named, refers};
+use crate::session::refers;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 use crate::words::{OnEmpty, Truth};
@@ -66,7 +67,7 @@ use crate::words::{OnEmpty, Truth};
 // unproved(library): `format!`; what it gives has a name
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures r@ == found_under(at, rows))]
-fn found_name(at: ByteSpan, rows: bool) -> String {
+pub(super) fn found_name(at: ByteSpan, rows: bool) -> String {
     let of = if rows { "::rows" } else { "" };
     format!("in::{}{of}", at.start)
 }
@@ -102,7 +103,7 @@ fn single(of: Val) -> Term {
         forall|w: World, at: Scope, v: Value|
             reads(w, found.formal(), count@, v) ==> #[trigger] says_more(w, r, at, v),
 )]
-fn some(found: &Plan, count: &str) -> Predicate {
+pub(super) fn some(found: &Plan, count: &str) -> Predicate {
     let of = Term::scalar(found.again(), count);
     let none = whole(0);
     proof_decl! { let ghost (counted, zero) = (of, none); }
@@ -118,16 +119,41 @@ fn some(found: &Plan, count: &str) -> Predicate {
     r
 }
 
+/// Whether the row that says what is found counts more rows than nulls: whether a value is
+/// there.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, n: Value, m: Value|
+            reads(w, found.formal(), "rows"@, n) && reads(w, found.formal(), "nulls"@, m)
+                ==> #[trigger] says_above(w, r, at, n, m),
+)]
+pub(super) fn more_rows(found: &Plan) -> Predicate {
+    let rows = Term::scalar(found.again(), "rows");
+    let nulls = Term::scalar(found.again(), "nulls");
+    proof_decl! { let ghost (counted, other) = (rows, nulls); }
+    let values = vec![nulls];
+    proof! { assert(values@ =~= seq![other]); }
+    let r = Predicate::test(rows, Op::Gt, values, Truth::False);
+    proof! {
+        assert forall|w: World, at: Scope, n: Value, m: Value|
+            reads(w, found.formal(), "rows"@, n) && reads(w, found.formal(), "nulls"@, m)
+            implies #[trigger] says_above(w, r, at, n, m) by {
+            lemma_above(w, r, counted, other, found.formal(), "rows"@, "nulls"@, at, n, m);
+        }
+    }
+    r
+}
+
 #[verus_verify]
 impl Lower<'_> {
-    /// `x IN (FROM …)`.
+    /// `x IN (FROM …)`, by what [`Lower::look`] has found before. Only a `WHERE` has one, so a
+    /// condition that no `WHERE` has looked for finds it here.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            has_found(*old(self), *final(self), *sub),
             forall|of: Expr, whole: Stands|
-                (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
+                (of.says matches Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
                     && proved(of) && whole.choosing == stands.choosing && whole.several == stands.several
                     ==> #[trigger] truth_of(*old(self), r, of, whole),
     )]
@@ -140,10 +166,10 @@ impl Lower<'_> {
     ) -> Predicate {
         proof_decl! { let ghost before = *self; }
         let value = self.value(left, stands);
-        proof_decl! { let ghost mid = *self; }
-        self.find(sub);
-        proof! { assert(found_by(mid, *self, *sub)); }
         let name = found_name(sub.at, false);
+        if !self.s.has_plan(&name) {
+            self.find(sub);
+        }
         let found = Plan::named(&name);
         proof_decl! { let ghost (given, node) = (value, found.formal()); }
         let alone = single(value);
@@ -175,7 +201,7 @@ impl Lower<'_> {
             assert(either =~= seq![is_in, or_null]);
             assert(every =~= seq![has_row, any]);
             assert forall|of: Expr, as_whole: Stands|
-                (of.says matches opentide_esql::reading::Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
+                (of.says matches Says::InQuery(x, n, s) && *x == *left && n == negated && *s == *sub)
                     && proved(of) && as_whole.choosing == stands.choosing && as_whole.several == stands.several
                 implies #[trigger] truth_of(before, r, of, as_whole) by {
                 lemma_same_stands(before, given, *left, stands, as_whole);
@@ -188,20 +214,69 @@ impl Lower<'_> {
         r
     }
 
-    /// The plans of a query whose one column is looked in, where they are not there yet.
+    /// The plans of each query that the condition of a `WHERE` looks in.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(
         ensures
             keeps(*old(self), *final(self)),
-            !is_named(old(self).s.named(), found_under(sub.at, false)) ==> makes_both(
-                *old(self), *final(self), *sub,
+            final(self).last_cut == old(self).last_cut,
+            looks(
+                old(self).text@, old(self).names@, old(self).last_cut, final(self).s.named(), *of,
             ),
+    )]
+    pub(super) fn look(&mut self, of: &Expr) {
+        match &of.says {
+            Says::All(parts) | Says::Any(parts) => {
+                proof_decl! { let ghost before = *self; }
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= parts@.len(),
+                        before == *old(self),
+                        keeps(before, *self),
+                        self.last_cut == before.last_cut,
+                        forall|k: int| 0 <= k < i ==> looks(
+                            before.text@, before.names@, before.last_cut, self.s.named(), #[trigger] parts@[k],
+                        ),
+                    decreases parts@.len() - i,
+                ))]
+                while i < parts.len() {
+                    proof_decl! { let ghost mid = *self; }
+                    self.look(&parts[i]);
+                    proof! {
+                        assert forall|k: int| 0 <= k < i + 1 implies looks(
+                            before.text@, before.names@, before.last_cut, self.s.named(), #[trigger] parts@[k],
+                        ) by {
+                            if k < i {
+                                lemma_looks_more(
+                                    before.text@, before.names@, before.last_cut, mid.s.named(), self.s.named(), parts@[k],
+                                );
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            Says::Not(x) => self.look(x),
+            Says::InQuery(_, _, sub) => self.find(sub),
+            _ => {}
+        }
+    }
+
+    /// The plans of a query whose one column is looked in.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(
+        ensures
+            keeps(*old(self), *final(self)),
+            final(self).last_cut == old(self).last_cut,
+            looked_at(
+                old(self).text@, old(self).names@, old(self).last_cut, final(self).s.named(), *sub,
+            ),
+            final(self).s.alone().contains(found_under(sub.at, true)),
+            final(self).s.alone().contains(found_under(sub.at, false)),
     )]
     fn find(&mut self, sub: &Pipeline) {
         let name = found_name(sub.at, false);
-        if self.s.has_plan(&name) {
-            return;
-        }
         let none = Env {
             columns: Columns(Vec::new()),
             open: false,
@@ -247,8 +322,11 @@ impl Lower<'_> {
         proof_decl! { let ghost three = aggs@; }
         let found = rows.group(Keys::None, aggs, OnEmpty::Row);
         proof_decl! { let ghost node = found.formal(); }
+        proof_decl! { let ghost alone_then = self.s.alone(); }
         let _ = self.s.plan(&name, found, true);
         proof! {
+            assert(self.s.alone()[alone_then.len() as int] == found_under(sub.at, false));
+            assert(self.s.alone()[alone_then.len() - 1] == found_under(sub.at, true));
             lemma_reads_single(first_field, alone);
             lemma_reads_single(field, read);
             lemma_says_none(none, there, alone);
@@ -260,6 +338,7 @@ impl Lower<'_> {
             if may_lead(*sub) {
                 let run = choose|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
                     && run.first.text@ == first.text@ && run.first.s == first.s
+                    && run.first.names == first.names && run.first.last_cut == first.last_cut
                     && run.now.env == mid.env && run.now.s == mid.s && run.r == made;
                 assert(named.take(i) =~= mid.s.named());
                 assert(rows_at(named, run, i, column));

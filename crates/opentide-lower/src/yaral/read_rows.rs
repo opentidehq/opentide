@@ -21,7 +21,7 @@ use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Value, one, over};
+use opentide_semantics::value::{Record, Value, over};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Path;
 use vstd::prelude::*;
@@ -42,9 +42,9 @@ use super::matched::{
     along, lemma_along_filter, lemma_along_flatten, lemma_flatten_permuted, matched,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, From, Typing};
+use super::meaning::asked::{Asked, From};
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::{rootless, steps_of, zero};
+use super::meaning::fields::{rootless, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::copies::{Copy, copies_of, unnested};
 #[cfg(verus_keep_ghost)]
@@ -57,6 +57,8 @@ use super::node_rows::{
 };
 #[cfg(verus_keep_ghost)]
 use super::opened::each_of;
+#[cfg(verus_keep_ghost)]
+use super::own::zeros_single;
 use super::shape::{filtered, mapped};
 #[cfg(verus_keep_ghost)]
 use super::sifted::{
@@ -253,7 +255,7 @@ pub(super) proof fn lemma_read_rows(
     requires
         r.q.env == r.world.env,
         within(at, r.at),
-        one(zero(r.q, Typing::Unknown)) == zero(r.q, Typing::Unknown),
+        zeros_single(r.q),
         !(r.input.source is Stage),
         laid_out(r.input.depths@, message_at(r.input.source)),
         opens_for(r.input.depths@, message_at(r.input.source), unders(copying(r.came, read))),

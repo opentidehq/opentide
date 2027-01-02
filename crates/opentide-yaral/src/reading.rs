@@ -5,15 +5,21 @@
 //! Parentheses are gone, a chain of `and` or of `or` is one list, and each name,
 //! number and text is read. What the reader does not know is said and not guessed:
 //! a text whose escape no page has is both of what it may be.
-//!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
+use opentide_core::duration::decimal_u64;
+#[cfg(verus_keep_ghost)]
+use opentide_core::duration::{dec, is_digits, parse_u64_spec};
 use opentide_parse::ast::AstNode;
 use vstd::prelude::*;
 
 use crate::ast::{self, Expr};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
+use crate::parser::is as same_word;
 use crate::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 
 /// How many expressions may be in each other, a chain of `and` or `or` being one.
 /// What is deeper is [`Kind::Deep`], so that a reader of the parts may call itself
@@ -675,7 +681,7 @@ fn window(window: &ast::MatchWindow) -> Window {
 
 /// Which windows the words of a `match` make, all in lower case. `over every`
 /// says what `by` says.
-// unproved(pending #5246)
+#[verus_spec(r => ensures r == windows_of(kind@, view_of(direction), every, pivot))]
 fn windows(kind: &str, direction: Option<&str>, every: bool, pivot: Option<String>) -> WindowKind {
     let over = kind == "over";
     let Some(direction) = direction else {
@@ -914,7 +920,7 @@ fn math(binary: &ast::BinaryExpr, depth: usize) -> Kind {
 }
 
 /// The operator a comparison writes.
-// unproved(pending #5246)
+#[verus_spec(r => ensures r == sign_of(written@))]
 fn sign(written: &str) -> Option<Sign> {
     Some(if written == "=" {
         Sign::Eq
@@ -934,7 +940,7 @@ fn sign(written: &str) -> Option<Sign> {
 }
 
 /// The operator of arithmetic that the grammar takes: `%` is the one left.
-// unproved(pending #5246)
+#[verus_spec(r => ensures r == operator_of(written@))]
 fn operator(written: &str) -> Operator {
     if written == "+" {
         Operator::Add
@@ -950,16 +956,23 @@ fn operator(written: &str) -> Operator {
 }
 
 /// How many `any of`, `all of` or `2 of` ask for.
-// unproved(pending #5246)
+#[verus_spec(r => ensures r == least_of(written@))]
 fn least(written: &str) -> Least {
-    if written.eq_ignore_ascii_case("any") {
+    proof! {
+        reveal_strlit("any");
+        reveal_strlit("all");
+    }
+    if same_word(written, "any") {
         Least::Any
-    } else if written.eq_ignore_ascii_case("all") {
+    } else if same_word(written, "all") {
         Least::All
     } else {
-        match written.parse() {
-            Ok(n) => Least::Number(n),
-            Err(_) => Least::Past,
+        match decimal_u64(written) {
+            Some(n) => match usize::try_from(n) {
+                Ok(n) => Least::Number(n),
+                Err(_) => Least::Past,
+            },
+            None => Least::Past,
         }
     }
 }
@@ -1030,25 +1043,94 @@ fn path(of: String, mut steps: Vec<Step>, accessors: impl Iterator<Item = ast::A
     Path { of, steps, known }
 }
 
+/// What stands between the first and the last character of a literal, where
+/// each of the two is one byte: its quotes or its slashes.
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r => ensures text_of(r) == between_ends(written@))]
+fn between(written: &str) -> Option<String> {
+    let mut chars = written.chars();
+    let first = chars.next()?;
+    let mut held = chars.next()?;
+    if !first.is_ascii() {
+        return None;
+    }
+    let mut inner = String::with_capacity(written.len());
+    proof_decl! { let ghost mut i: int = 1; }
+    proof! { assert(inner@ =~= written@.subrange(1, 1)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i < written@.len(),
+            held == written@[i],
+            chars.remaining() == written@.skip(i + 1),
+            inner@ == written@.subrange(1, i),
+        ensures
+            i == written@.len() - 1,
+        decreases written@.len() - i,
+    ))]
+    loop {
+        let Some(next) = chars.next() else {
+            break;
+        };
+        inner.push(held);
+        held = next;
+        proof! {
+            assert(inner@ =~= written@.subrange(1, i + 1));
+            i = i + 1;
+        }
+    }
+    if held.is_ascii() { Some(inner) } else { None }
+}
+
 /// The texts a string literal may be, its quotes on: one, or two where it has
 /// an escape that no page has, without its backslash and with it. A raw string,
 /// between backquotes, has no escapes.
-// unproved(pending #5246)
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r => ensures r@.map_values(|t: String| t@) == readings_of(raw, written@))]
 fn readings(raw: bool, written: &str) -> Vec<String> {
-    let inner = written
-        .len()
-        .checked_sub(1)
-        .and_then(|end| written.get(1..end));
-    let Some(inner) = inner else {
-        return Vec::new();
+    let Some(inner) = between(written) else {
+        let none = Vec::new();
+        proof! { assert(none@.map_values(|t: String| t@) =~= readings_of(raw, written@)); }
+        return none;
     };
     if raw {
-        return vec![inner.to_owned()];
+        let one = vec![inner];
+        proof! { assert(one@.map_values(|t: String| t@) =~= readings_of(raw, written@)); }
+        return one;
     }
-    let mut short = String::with_capacity(inner.len());
-    let mut long = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
+    let mut short = String::with_capacity(inner.as_str().len());
+    let mut long = String::with_capacity(inner.as_str().len());
+    let mut chars = inner.as_str().chars();
+    proof! {
+        assert(short@ + unescaped(inner@, false) =~= unescaped(inner@, false));
+        assert(long@ + unescaped(inner@, true) =~= unescaped(inner@, true));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            short@ + unescaped(chars.remaining(), false) == unescaped(inner@, false),
+            long@ + unescaped(chars.remaining(), true) == unescaped(inner@, true),
+        ensures
+            short@ == unescaped(inner@, false),
+            long@ == unescaped(inner@, true),
+        decreases chars.remaining().len(),
+    ))]
+    loop {
+        proof_decl! {
+            let ghost rest = chars.remaining();
+            let ghost (was_short, was_long) = (short@, long@);
+        }
+        let Some(c) = chars.next() else {
+            proof! {
+                assert(short@ =~= unescaped(inner@, false));
+                assert(long@ =~= unescaped(inner@, true));
+            }
+            break;
+        };
         let read = if c == '\\' {
             match chars.next() {
                 Some('n') => '\n',
@@ -1066,11 +1148,25 @@ fn readings(raw: bool, written: &str) -> Vec<String> {
         };
         short.push(read);
         long.push(read);
+        proof! {
+            let after = chars.remaining();
+            if c == '\\' && rest.len() > 1 {
+                assert(after =~= rest.skip(2));
+            } else {
+                assert(after =~= rest.skip(1));
+            }
+            assert(short@ + unescaped(after, false) =~= was_short + unescaped(rest, false));
+            assert(long@ + unescaped(after, true) =~= was_long + unescaped(rest, true));
+        }
     }
     if short == long {
-        vec![short]
+        let one = vec![short];
+        proof! { assert(one@.map_values(|t: String| t@) =~= readings_of(raw, written@)); }
+        one
     } else {
-        vec![short, long]
+        let two = vec![short, long];
+        proof! { assert(two@.map_values(|t: String| t@) =~= readings_of(raw, written@)); }
+        two
     }
 }
 
@@ -1107,55 +1203,217 @@ fn real(written: &str) -> Option<f64> {
 }
 
 /// The pattern of a regular expression literal, between its slashes.
-// unproved(pending #5246)
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r => ensures text_of(r) == pattern_of(written@))]
 fn pattern(written: &str) -> Option<String> {
-    let inner = written.get(1..written.len().checked_sub(1)?)?;
-    Some(inner.replace("\\/", "/"))
+    let inner = between(written)?;
+    let mut out = String::with_capacity(inner.as_str().len());
+    // Whether a `\` is read and not yet written: a `/` after it takes its place.
+    let mut held = false;
+    let mut chars = inner.as_str().chars();
+    proof! {
+        assert(held_back(held) + chars.remaining() =~= inner@);
+        assert(out@ + unslashed(inner@) =~= unslashed(inner@));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out@ + unslashed(held_back(held) + chars.remaining()) == unslashed(inner@),
+        ensures
+            out@ + held_back(held) == unslashed(inner@),
+        decreases chars.remaining().len(),
+    ))]
+    loop {
+        proof_decl! {
+            let ghost rest = chars.remaining();
+            let ghost (was, was_held) = (out@, held);
+        }
+        let Some(c) = chars.next() else {
+            proof! {
+                reveal_with_fuel(unslashed, 2);
+                assert(held_back(held) + rest =~= held_back(held));
+                assert(unslashed(held_back(held)) =~= held_back(held));
+            }
+            break;
+        };
+        if held && c != '/' {
+            out.push('\\');
+        }
+        held = c == '\\';
+        if !held {
+            out.push(c);
+        }
+        proof! {
+            reveal_with_fuel(unslashed, 3);
+            let after = chars.remaining();
+            let before = held_back(was_held) + rest;
+            let now = held_back(held) + after;
+            assert(rest =~= seq![c] + after);
+            if was_held && c == '/' {
+                assert(before.skip(2) =~= after);
+                assert(now =~= after);
+            } else if was_held {
+                assert(before.skip(1) =~= rest);
+                if c == '\\' {
+                    assert(now =~= rest);
+                } else {
+                    assert(rest.skip(1) =~= after);
+                    assert(now =~= after);
+                }
+            } else {
+                assert(before =~= rest);
+                if c == '\\' {
+                    assert(now =~= rest);
+                } else {
+                    assert(rest.skip(1) =~= after);
+                    assert(now =~= after);
+                }
+            }
+            if c != '\\' {
+                assert(rest.skip(1) =~= after);
+                assert(unslashed(rest) =~= seq![c] + unslashed(after));
+            }
+            if was_held && c != '/' {
+                assert(unslashed(before) =~= seq!['\\'] + unslashed(rest));
+            } else if was_held {
+                assert(unslashed(before) =~= seq!['/'] + unslashed(after));
+            }
+            assert(out@ + unslashed(now) =~= was + unslashed(before));
+        }
+    }
+    if held {
+        out.push('\\');
+    }
+    proof! { assert(out@ =~= unslashed(inner@)); }
+    Some(out)
 }
 
 /// The seconds of a duration literal (`5m`), up to a hundred years.
-// unproved(pending #5246)
+#[expect(
+    clippy::while_let_loop,
+    reason = "Verus has no `while let`: the loop carries its invariants"
+)]
+#[verus_spec(r => ensures r == seconds_written(written@))]
 fn seconds_of(written: &str) -> Option<i64> {
-    let split = written.find(|c: char| !c.is_ascii_digit())?;
-    let (number, unit) = written.split_at(split);
-    let number: i64 = number.parse().ok()?;
-    let unit = unit.to_ascii_lowercase();
-    let unit: i64 = if unit == "s" {
+    let mut number = String::new();
+    let mut unit = written;
+    let mut chars = written.chars();
+    proof_decl! { let ghost mut i: int = 0; }
+    proof! {
+        assert(written@.take(0) =~= number@);
+        assert(written@.skip(0) =~= written@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= written@.len(),
+            unit@ == written@.skip(i),
+            number@ == written@.take(i),
+            forall|j: int| 0 <= j < i ==> '0' <= #[trigger] written@[j] <= '9',
+        invariant_except_break
+            chars.remaining() == written@.skip(i),
+        ensures
+            i == written@.len() || !('0' <= written@[i] <= '9'),
+        decreases written@.len() - i,
+    ))]
+    loop {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        proof! { assert(c == written@[i]); }
+        if !c.is_ascii_digit() {
+            break;
+        }
+        number.push(c);
+        unit = chars.as_str();
+        proof! {
+            assert(number@ =~= written@.take(i + 1));
+            i = i + 1;
+        }
+    }
+    proof! {
+        lemma_digits_at_start(written@, i);
+        reveal_strlit("s");
+        reveal_strlit("m");
+        reveal_strlit("h");
+        reveal_strlit("d");
+        reveal_strlit("w");
+    }
+    let number = i64::try_from(decimal_u64(number.as_str())?).ok()?;
+    let unit: i64 = if same_word(unit, "s") {
         1
-    } else if unit == "m" {
+    } else if same_word(unit, "m") {
         60
-    } else if unit == "h" {
+    } else if same_word(unit, "h") {
         3_600
-    } else if unit == "d" {
+    } else if same_word(unit, "d") {
         86_400
-    } else if unit == "w" {
+    } else if same_word(unit, "w") {
         604_800
     } else {
         return None;
     };
-    number.checked_mul(unit).filter(|s| *s <= 3_153_600_000)
+    let seconds = number.checked_mul(unit)?;
+    if seconds <= 3_153_600_000 {
+        Some(seconds)
+    } else {
+        None
+    }
+}
+
+/// The whole number a text writes, as `str::parse::<i64>` reads it: digits
+/// after one `+` or `-` at most, inside 64 bits.
+#[verus_spec(r => ensures r == whole(written@))]
+fn integer(written: &str) -> Option<i64> {
+    let mut chars = written.chars();
+    if chars.next() == Some('-') {
+        let digits = chars.as_str();
+        proof! { assert(digits@ =~= written@.drop_first()); }
+        // `decimal_u64` takes a `+`, which may not stand behind the `-`.
+        if matches!(digits.chars().next(), Some('+')) {
+            return None;
+        }
+        0_i64.checked_sub_unsigned(decimal_u64(digits)?)
+    } else {
+        i64::try_from(decimal_u64(written)?).ok()
+    }
 }
 
 /// The seconds of a window written with a word (`1 hour`, `day`): `count` of
 /// them, or one where none is written. The words are those of Google's pages
 /// that [`crate::diagnostics`] takes too. A month is one of them and has no
 /// length here: no page gives it one.
-// unproved(pending #5246)
+#[verus_spec(r => ensures r == window_seconds(word@, view_of(count)))]
 fn unit_seconds(word: &str, count: Option<&str>) -> Option<i64> {
-    let word = word.to_ascii_lowercase();
-    let unit: i64 = if word == "m" || word == "minute" || word == "minutes" {
-        60
-    } else if word == "h" || word == "hour" || word == "hours" {
-        3_600
-    } else if word == "d" || word == "day" || word == "days" {
-        86_400
-    } else if word == "w" || word == "week" || word == "weeks" {
-        604_800
-    } else {
-        return None;
-    };
+    proof! {
+        reveal_strlit("m");
+        reveal_strlit("minute");
+        reveal_strlit("minutes");
+        reveal_strlit("h");
+        reveal_strlit("hour");
+        reveal_strlit("hours");
+        reveal_strlit("d");
+        reveal_strlit("day");
+        reveal_strlit("days");
+        reveal_strlit("w");
+        reveal_strlit("week");
+        reveal_strlit("weeks");
+    }
+    let unit: i64 =
+        if same_word(word, "m") || same_word(word, "minute") || same_word(word, "minutes") {
+            60
+        } else if same_word(word, "h") || same_word(word, "hour") || same_word(word, "hours") {
+            3_600
+        } else if same_word(word, "d") || same_word(word, "day") || same_word(word, "days") {
+            86_400
+        } else if same_word(word, "w") || same_word(word, "week") || same_word(word, "weeks") {
+            604_800
+        } else {
+            return None;
+        };
     let n: i64 = match count {
-        Some(written) => written.parse().ok()?,
+        Some(written) => integer(written)?,
         None => 1,
     };
     n.checked_mul(unit)
@@ -1333,6 +1591,309 @@ fn leaf(expr: Expr) -> Option<Part> {
     };
     Some(Part { at, is })
 }
+
+verus! {
+
+/// The characters of a text that may be missing.
+pub open spec fn view_of(text: Option<&str>) -> Option<Seq<char>> {
+    match text {
+        Some(text) => Some(text@),
+        None => None,
+    }
+}
+
+/// The same for a text of its own.
+pub open spec fn text_of(text: Option<String>) -> Option<Seq<char>> {
+    match text {
+        Some(text) => Some(text@),
+        None => None,
+    }
+}
+
+/// The windows of the words of a `match`. Without `after` or `before`: `by` and
+/// `over every` are tumbling, `over` hops. With one, only `over` and a pivot make
+/// a window. Everything else is `Other`.
+pub open spec fn windows_of(
+    kind: Seq<char>,
+    direction: Option<Seq<char>>,
+    every: bool,
+    pivot: Option<String>,
+) -> WindowKind {
+    match direction {
+        None => if kind == "by"@ || (kind == "over"@ && every) {
+            WindowKind::Tumbling
+        } else if kind == "over"@ {
+            WindowKind::Hop
+        } else {
+            WindowKind::Other
+        },
+        Some(direction) => match pivot {
+            Some(pivot) => if kind == "over"@ && direction == "after"@ {
+                WindowKind::After(pivot)
+            } else if kind == "over"@ && direction == "before"@ {
+                WindowKind::Before(pivot)
+            } else {
+                WindowKind::Other
+            },
+            None => WindowKind::Other,
+        },
+    }
+}
+
+/// The six comparisons. No other text is one.
+pub open spec fn sign_of(written: Seq<char>) -> Option<Sign> {
+    if written == "="@ {
+        Some(Sign::Eq)
+    } else if written == "!="@ {
+        Some(Sign::Ne)
+    } else if written == "<"@ {
+        Some(Sign::Lt)
+    } else if written == "<="@ {
+        Some(Sign::Le)
+    } else if written == ">"@ {
+        Some(Sign::Gt)
+    } else if written == ">="@ {
+        Some(Sign::Ge)
+    } else {
+        None
+    }
+}
+
+/// `+`, `-`, `*` and `/` are themselves. Every other text is modulo.
+pub open spec fn operator_of(written: Seq<char>) -> Operator {
+    if written == "+"@ {
+        Operator::Add
+    } else if written == "-"@ {
+        Operator::Subtract
+    } else if written == "*"@ {
+        Operator::Multiply
+    } else if written == "/"@ {
+        Operator::Divide
+    } else {
+        Operator::Modulo
+    }
+}
+
+/// `any` and `all` in any case. Else the number the digits write, after one `+`
+/// at most, where a `usize` holds it. Else a number past every list.
+pub open spec fn least_of(written: Seq<char>) -> Least {
+    if g::is(written, "any"@) {
+        Least::Any
+    } else if g::is(written, "all"@) {
+        Least::All
+    } else {
+        match parse_u64_spec(written) {
+            Some(n) => if n <= usize::MAX {
+                Least::Number(n as usize)
+            } else {
+                Least::Past
+            },
+            None => Least::Past,
+        }
+    }
+}
+
+/// A literal without its first and last character: none where it has fewer than
+/// two, or where one of these two is not ASCII.
+pub open spec fn between_ends(written: Seq<char>) -> Option<Seq<char>> {
+    if written.len() >= 2 && written[0] <= '\u{7f}' && written.last() <= '\u{7f}' {
+        Some(written.subrange(1, written.len() - 1))
+    } else {
+        None
+    }
+}
+
+/// The text inside quotes, its escapes read. `\n`, `\r`, `\t`, `\"` and `\\` are
+/// the pages'. Another one loses its backslash, or keeps it when `keep`. A
+/// backslash at the end stays.
+pub open spec fn unescaped(text: Seq<char>, keep: bool) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text[0] != '\\' || text.len() == 1 {
+        seq![text[0]] + unescaped(text.skip(1), keep)
+    } else {
+        let c = text[1];
+        let read = if c == 'n' {
+            seq!['\n']
+        } else if c == 'r' {
+            seq!['\r']
+        } else if c == 't' {
+            seq!['\t']
+        } else if c == '"' || c == '\\' || !keep {
+            seq![c]
+        } else {
+            seq!['\\', c]
+        };
+        read + unescaped(text.skip(2), keep)
+    }
+}
+
+/// The readings of a string literal: none without its quotes; the text between
+/// them when raw; else the text read without and with the backslash of an unknown
+/// escape, once when the two are the same.
+pub open spec fn readings_of(raw: bool, written: Seq<char>) -> Seq<Seq<char>> {
+    match between_ends(written) {
+        None => Seq::empty(),
+        Some(inner) => if raw {
+            seq![inner]
+        } else if unescaped(inner, false) == unescaped(inner, true) {
+            seq![unescaped(inner, false)]
+        } else {
+            seq![unescaped(inner, false), unescaped(inner, true)]
+        },
+    }
+}
+
+/// Each `\/`, from the left, as `/`. Every other character stays.
+pub open spec fn unslashed(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text.len() >= 2 && text[0] == '\\' && text[1] == '/' {
+        seq!['/'] + unslashed(text.skip(2))
+    } else {
+        seq![text[0]] + unslashed(text.skip(1))
+    }
+}
+
+/// The pattern of a regular expression literal: what is between its ends, with
+/// `\/` as `/`.
+pub open spec fn pattern_of(written: Seq<char>) -> Option<Seq<char>> {
+    match between_ends(written) {
+        Some(inner) => Some(unslashed(inner)),
+        None => None,
+    }
+}
+
+/// The backslash that `pattern` has read and not yet written.
+spec fn held_back(held: bool) -> Seq<char> {
+    if held {
+        seq!['\\']
+    } else {
+        Seq::empty()
+    }
+}
+
+/// How many ASCII digits a text begins with.
+pub open spec fn digits_at_start(text: Seq<char>) -> int
+    decreases text.len(),
+{
+    if text.len() > 0 && '0' <= text[0] <= '9' {
+        1 + digits_at_start(text.skip(1))
+    } else {
+        0
+    }
+}
+
+/// The seconds of one of the units of a duration literal, in any case.
+pub open spec fn letter_seconds(unit: Seq<char>) -> Option<int> {
+    if g::is(unit, "s"@) {
+        Some(1int)
+    } else if g::is(unit, "m"@) {
+        Some(60int)
+    } else if g::is(unit, "h"@) {
+        Some(3_600int)
+    } else if g::is(unit, "d"@) {
+        Some(86_400int)
+    } else if g::is(unit, "w"@) {
+        Some(604_800int)
+    } else {
+        None
+    }
+}
+
+/// Digits, then `s`, `m`, `h`, `d` or `w`, and no more than a hundred years of
+/// 365 days in all. Everything else has no length.
+pub open spec fn seconds_written(written: Seq<char>) -> Option<i64> {
+    let digits = written.take(digits_at_start(written));
+    match letter_seconds(written.skip(digits_at_start(written))) {
+        Some(unit) => if is_digits(digits) && dec(digits) * unit <= 3_153_600_000 {
+            Some((dec(digits) * unit) as i64)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// What `str::parse::<i64>` reads: after a `-`, digits down to the least `i64`;
+/// else digits, after one `+` at most, up to the most.
+pub open spec fn whole(written: Seq<char>) -> Option<i64> {
+    if written.len() > 0 && written[0] == '-' {
+        let digits = written.drop_first();
+        if is_digits(digits) && dec(digits) <= -(i64::MIN as int) {
+            Some((-(dec(digits) as int)) as i64)
+        } else {
+            None
+        }
+    } else {
+        match parse_u64_spec(written) {
+            Some(n) => if n <= i64::MAX {
+                Some(n as i64)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// The seconds of one of the words a window is written with, in any case. A
+/// month is none: it has no length.
+pub open spec fn word_seconds(word: Seq<char>) -> Option<int> {
+    if g::is(word, "m"@) || g::is(word, "minute"@) || g::is(word, "minutes"@) {
+        Some(60int)
+    } else if g::is(word, "h"@) || g::is(word, "hour"@) || g::is(word, "hours"@) {
+        Some(3_600int)
+    } else if g::is(word, "d"@) || g::is(word, "day"@) || g::is(word, "days"@) {
+        Some(86_400int)
+    } else if g::is(word, "w"@) || g::is(word, "week"@) || g::is(word, "weeks"@) {
+        Some(604_800int)
+    } else {
+        None
+    }
+}
+
+/// The count, one where none is written, times the word's seconds. None for
+/// another word, a count that is no `i64`, or a product that is none.
+pub open spec fn window_seconds(word: Seq<char>, count: Option<Seq<char>>) -> Option<i64> {
+    let n = match count {
+        Some(count) => whole(count),
+        None => Some(1i64),
+    };
+    match (word_seconds(word), n) {
+        (Some(unit), Some(n)) => if i64::MIN <= n * unit <= i64::MAX {
+            Some((n * unit) as i64)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The run of digits a text begins with ends at the first other character.
+proof fn lemma_digits_at_start(text: Seq<char>, n: int)
+    requires
+        0 <= n <= text.len(),
+        forall|j: int| 0 <= j < n ==> '0' <= #[trigger] text[j] <= '9',
+        n == text.len() || !('0' <= text[n] <= '9'),
+    ensures
+        digits_at_start(text) == n,
+    decreases n,
+{
+    if n > 0 {
+        assert('0' <= text[0] <= '9');
+        assert forall|j: int| 0 <= j < n - 1 implies '0' <= #[trigger] text.skip(1)[j] <= '9' by {
+            assert(text.skip(1)[j] == text[j + 1]);
+        }
+        lemma_digits_at_start(text.skip(1), n - 1);
+    }
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {
