@@ -698,7 +698,8 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
-            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None,
+            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None
+                && (meaning::single(cols_of(old(self).env), *expr) ==> r.one),
     )]
     pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
@@ -761,7 +762,8 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
-            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None,
+            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None
+                && (meaning::single(cols_of(old(self).env), *expr) ==> r.one),
     )]
     fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
@@ -1477,6 +1479,7 @@ fn column_value(of: &Column) -> Val {
             l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
                 ==> #[trigger] bare(l, r, of, stands),
         const_of(r.term) is None,
+        said_single(cols_of(*env), name@) ==> r.one,
 )]
 fn named(env: &Env, name: &str) -> Val {
     let found = env.column(name);

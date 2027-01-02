@@ -296,7 +296,7 @@ fn a_value_is_never_the_rows_that_an_as_names() {
         // The rows of `mv-apply` get the column from the row around them.
         (
             "T_CL | as X | mv-apply l on (summarize n = countif(X == 1))",
-            r#"["param::row::X",{"field":"X"}]"#,
+            r#"["param::row::X",{"held":"X"}]"#,
         ),
         // Those of one that reads an element at a time still have it.
         (

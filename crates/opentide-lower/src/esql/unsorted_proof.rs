@@ -9,13 +9,16 @@
 //!
 //! [`lemma_value_alike`] and [`lemma_kept_alike`] are the induction over the expression, of
 //! any two rows that are [`alike_rows`]. [`lemma_minds_no_sort`] and [`lemma_same_value`]
-//! are what `chained_proof` and `sorting_proof` read.
+//! are what `chained_proof` and `sorting_proof` read, and [`lemma_beside_value`] says it of a
+//! row with the aggregates of an `INLINE STATS` beside it.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Call, Expr, Says};
 use opentide_semantics::meaning::visible;
 use opentide_semantics::truth::{Truth, not};
-use opentide_semantics::value::{Record, Text, Value, column, listed, own, value_at};
+use opentide_semantics::value::{
+    Order, Record, Text, Value, column, listed, over, own, texts, value_at, with,
+};
 use vstd::prelude::*;
 
 use super::among_proof::{in_left_casing, one_casing, tests_casing};
@@ -28,26 +31,27 @@ use super::columns_proof::{
 use super::condition_proof::{lemma_no_lone, lemma_proved_kind};
 use super::fits::{everywhere, parts_of, proved};
 use super::meaning::{self, Asked, Columns, Fact, filtered, stored, value};
-use super::sorted_proof::{sort_column, unsorted};
+use super::sorted_proof::{is_own, sort_column, unsorted};
 use super::stages::{Told, asked};
+use super::stats_named::inline::looked::lemma_over_at;
 use super::value::Ty;
 
 verus! {
 
 // Two rows that no column tells apart ---------------------------------------------------
 /// Whether two questions differ in the row alone, and in the row in nothing but columns
-/// that a sort put its keys in.
+/// of the module's own that no event has ([`is_own`]).
 #[verifier::opaque]
 pub(super) open spec fn alike_rows(q: Asked, r: Asked) -> bool {
     &&& r == Asked { row: r.row, ..q }
     &&& visible(r.row) == visible(q.row)
     &&& forall|s: Text|
-        !sort_column(s) ==> column(Value::Map(r.row), s) == #[trigger] column(Value::Map(q.row), s)
-    &&& forall|name: Text| !sort_column(#[trigger] stored(q.cols, name))
+        !is_own(s) ==> column(Value::Map(r.row), s) == #[trigger] column(Value::Map(q.row), s)
+    &&& forall|name: Text| !is_own(#[trigger] stored(q.cols, name))
 }
 
 /// Whether the event meets the text of a `KQL` and of a `QSTR` in both rows or in none, and
-/// a key that `FIELD_EXTRACT` reads is no column of a sort.
+/// a key that `FIELD_EXTRACT` reads is none that [`is_own`].
 pub(super) open spec fn event_alike(q: Asked, r: Asked, of: Expr) -> bool {
     match of.says {
         Says::Call(c) => {
@@ -60,8 +64,9 @@ pub(super) open spec fn event_alike(q: Asked, r: Asked, of: Expr) -> bool {
                 },
                 None => true,
             }
-            &&& c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at)
-                ==> !sort_column(at))
+            &&& c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !is_own(
+                at,
+            ))
         },
         _ => true,
     }
@@ -159,14 +164,14 @@ proof fn lemma_reads(q: Asked, r: Asked)
 {
     reveal(alike_rows);
     assert forall|name: Text| #[trigger] meaning::read(r, name) == meaning::read(q, name) by {
-        assert(!sort_column(stored(q.cols, name)));
+        assert(!is_own(stored(q.cols, name)));
     }
     assert forall|name: Text|
         column(Value::Map(r.row), #[trigger] stored(q.cols, name)) == column(
             Value::Map(q.row),
             stored(q.cols, name),
         ) by {
-        assert(!sort_column(stored(q.cols, name)));
+        assert(!is_own(stored(q.cols, name)));
     }
 }
 
@@ -175,7 +180,7 @@ proof fn lemma_reads(q: Asked, r: Asked)
 proof fn lemma_extract_alike(q: Asked, r: Asked, c: Call, args: Seq<Value>)
     requires
         alike_rows(q, r),
-        extracted(q.cols, c) matches Some(at) ==> !sort_column(at),
+        extracted(q.cols, c) matches Some(at) ==> !is_own(at),
     ensures
         meaning::field_extract(q, c, args) == meaning::field_extract(r, c, args),
 {
@@ -205,9 +210,7 @@ proof fn lemma_called_alike(
 )
     requires
         alike_rows(q, r),
-        c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !sort_column(
-            at,
-        )),
+        c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !is_own(at)),
     ensures
         meaning::called(q, c, args, types, ids) == meaning::called(r, c, args, types, ids),
 {
@@ -3191,6 +3194,132 @@ proof fn lemma_tested_alike(q: Asked, r: Asked, of: Expr)
     }
 }
 
+// A row with aggregates beside it --------------------------------------------------------------
+/// Texts of which neither comes first are one text.
+proof fn lemma_tied_is(a: Text, b: Text)
+    requires
+        texts(a, b) is Tied,
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 || b.len() == 0 {
+        assert(a =~= b);
+    } else {
+        lemma_tied_is(a.skip(1), b.skip(1));
+        assert(a =~= seq![a[0]] + a.skip(1));
+        assert(b =~= seq![b[0]] + b.skip(1));
+    }
+}
+
+/// The engine is shown no column of the module's own that is put on a row.
+proof fn lemma_visible_with(r: Record, name: Text, v: Value)
+    requires
+        own(name),
+    ensures
+        visible(with(r, name, v)) == visible(r),
+    decreases r.len(),
+{
+    let shown = |c: (Text, Value)| !own(c.0) && !(c.1 is Missing);
+    reveal(Seq::filter);
+    if r.len() == 0 {
+        assert(seq![(name, v)].drop_last() =~= Seq::<(Text, Value)>::empty());
+        reveal_with_fuel(Seq::filter, 2);
+        assert(!shown((name, v)));
+        assert(r =~= Seq::<(Text, Value)>::empty());
+        assert(visible(seq![(name, v)]) =~= visible(r));
+    } else {
+        match texts(r.last().0, name) {
+            Order::Before => {
+                assert(r.push((name, v)).drop_last() =~= r);
+            },
+            Order::Tied => {
+                lemma_tied_is(r.last().0, name);
+                assert(r.drop_last().push((name, v)).drop_last() =~= r.drop_last());
+            },
+            Order::After => {
+                lemma_visible_with(r.drop_last(), name, v);
+                let made = with(r.drop_last(), name, v);
+                assert(made.push(r.last()).drop_last() =~= made);
+            },
+        }
+    }
+}
+
+/// The same of several.
+proof fn lemma_visible_over(r: Record, added: Record)
+    requires
+        forall|i: int| 0 <= i < added.len() ==> own((#[trigger] added[i]).0),
+    ensures
+        visible(over(r, added)) == visible(r),
+    decreases added.len(),
+{
+    if added.len() > 0 {
+        let less = added.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies own((#[trigger] less[i]).0) by {
+            assert(less[i] == added[i]);
+        }
+        lemma_visible_over(r, less);
+        assert(own(added[added.len() - 1].0));
+        lemma_visible_with(over(r, less), added.last().0, added.last().1);
+    }
+}
+
+/// An expression in which nothing waits gives on a row what it gives on that row with
+/// aggregates beside it, as a `window` leaves it.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_beside_value(
+    t: Told,
+    cols: Columns,
+    of: Expr,
+    row: Record,
+    more: Seq<Text>,
+    said: Seq<Value>,
+)
+    requires
+        apart(cols),
+        super::columns_proof::flat_row(row),
+        more.len() == said.len(),
+        forall|i: int, j: int| 0 <= i < j < more.len() ==> #[trigger] more[i] != #[trigger] more[j],
+        forall|i: int| 0 <= i < more.len() ==> "$agg."@.is_prefix_of(#[trigger] more[i]),
+        proved(of),
+        events_alike(
+            asked(t, cols, row),
+            asked(t, cols, over(row, Seq::new(more.len(), |k: int| (more[k], said[k])))),
+            of,
+        ),
+    ensures
+        value(asked(t, cols, over(row, Seq::new(more.len(), |k: int| (more[k], said[k])))), of)
+            == value(asked(t, cols, row), of),
+{
+    let added = Seq::new(more.len(), |k: int| (more[k], said[k]));
+    let beside = over(row, added);
+    let (q, r) = (asked(t, cols, row), asked(t, cols, beside));
+    assert forall|i: int| 0 <= i < added.len() implies own((#[trigger] added[i]).0) by {
+        assert("$agg."@.is_prefix_of(more[i]));
+        super::columns_proof::lemma_sort_own(more[i]);
+    }
+    super::columns_proof::lemma_over_beside(row, added);
+    assert(alike_rows(q, r)) by {
+        reveal(alike_rows);
+        assert forall|s: Text| !is_own(s) implies column(Value::Map(beside), s)
+            == #[trigger] column(Value::Map(row), s) by {
+            lemma_flat_reads(row, s);
+            super::columns_proof::lemma_beside_reads(beside, s);
+            assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] != s by {
+                assert("$agg."@.is_prefix_of(more[i]));
+            }
+            lemma_over_at(row, more, said, s);
+        }
+        assert forall|name: Text| !is_own(#[trigger] stored(cols, name)) by {
+            lemma_stored_kinds(cols, name);
+        }
+        lemma_visible_over(row, added);
+    }
+    assert(told(q, r, of));
+    lemma_same_said(q, r, of);
+}
+
 // A row with and without the keys of a sort -------------------------------------------------
 /// What an expression gives does not turn on the keys of a sort, as [`events_alike`] says
 /// it. It is a premise on the text of a `KQL` or a `QSTR` and on the column that a
@@ -3215,7 +3344,7 @@ proof fn lemma_unsorted_alike(t: Told, cols: Columns, row: Record)
     assert(super::columns_proof::flat_row(less)) by {
         super::columns_proof::lemma_filter_names(row, |c: (Text, Value)| !sort_column(c.0));
     }
-    assert forall|s: Text| !sort_column(s) implies column(Value::Map(less), s) == #[trigger] column(
+    assert forall|s: Text| !is_own(s) implies column(Value::Map(less), s) == #[trigger] column(
         Value::Map(row),
         s,
     ) by {
@@ -3223,7 +3352,7 @@ proof fn lemma_unsorted_alike(t: Told, cols: Columns, row: Record)
         lemma_flat_reads(less, s);
         lemma_unsorted_at(row, s);
     }
-    assert forall|name: Text| !sort_column(#[trigger] stored(cols, name)) by {
+    assert forall|name: Text| !is_own(#[trigger] stored(cols, name)) by {
         lemma_stored_kinds(cols, name);
     }
     lemma_visible_alike(row);

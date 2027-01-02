@@ -1292,8 +1292,9 @@ impl Kql<'_> {
     ) -> Table {
         match stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Rows(plan, columns, open, order)) => Table {
+                Some(Held::Rows(plan, columns, open, order, copies)) => Table {
                     order: order.clone(),
+                    copies: copies.again(),
                     ..Table::new(plan.again(), columns.clone(), *open)
                 },
                 Some(Held::Value(term, _)) => {

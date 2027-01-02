@@ -1,6 +1,6 @@
 //! Comparisons.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Stop, each as each_of, taken};
