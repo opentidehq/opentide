@@ -144,7 +144,12 @@ proof fn lemma_group_by_more(
 }
 
 /// Whether the `function=` of these arguments is read, and gives the rows of these functions.
-pub(super) open spec fn read_gives(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, of: Seq<Reading>) -> bool {
+pub(super) open spec fn read_gives(
+    cols: Layout,
+    args: Seq<(Text, Arg)>,
+    depth: nat,
+    of: Seq<Reading>,
+) -> bool {
     function_read(cols, args, depth) matches Some(read) && forall|
         q: Asked,
         before: Events,

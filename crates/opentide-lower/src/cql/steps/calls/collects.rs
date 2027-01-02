@@ -53,7 +53,7 @@ use super::super::super::flow::folds_count::a_row_of_none;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::said_by;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_list::{Worth, reads_as_column};
+use super::super::super::flow::folds_list::{Worth, reads_as_collected, reads_as_column, reads_as_columns};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{columns_named, typed};
 #[cfg(verus_keep_ghost)]
@@ -528,7 +528,128 @@ fn collect_parts(call: &Call) -> Option<(String, String)> {
     Some((field, separator))
 }
 
-/// The column of a call of `collect()` of one field, where it is one that is proved here.
+/// The fields and the separator of a call of `collect()` of several fields.
+#[verus_spec(r =>
+    ensures
+        r matches Some((names, separator)) ==> names@.len() >= 2 && (forall|k: int|
+            0 <= k < names@.len() ==> (#[trigger] names@[k])@.len() > 0) && (collect_read(
+            args_of(*call),
+            call.stray,
+        ) matches Some(reading) && reading.columns == crate::cql::stages::read::aggregates::texts(
+            texts_of(names@),
+        ) && forall|q: Asked, before: Events, after: Events| #[trigger]
+            (reading.gives)(q, before, after) == aggregates::collect(
+                q,
+                before,
+                texts_of(names@),
+                COLLECTED_MOST as nat,
+                separator@,
+                true,
+                after,
+            )),
+)]
+fn several_parts(call: &Call) -> Option<(Vec<String>, String)> {
+    let parameters = ["fields", "separator"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        reveal_strlit("fields");
+        reveal_strlit("separator");
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["fields"@, "separator"@]);
+    }
+    given(call, "fields")?;
+    let names = names_written(call, "fields")?;
+    if names.len() < 2 || !all_given(&names) {
+        return None;
+    }
+    proof_decl! { let ghost all = texts_of(names@); }
+    let separator = match given(call, "separator") {
+        None => {
+            let newline = "\n".to_owned();
+            proof! {
+                reveal_strlit("\n");
+                assert(newline@ =~= seq!['\n']);
+            }
+            newline
+        }
+        Some(arg) => text_written(arg)?.clone(),
+    };
+    proof! {
+        reveal_strlit("limit");
+        reveal_strlit("fields");
+        reveal_strlit("separator");
+        reveal_strlit("\n");
+        assert(!seq!["fields"@, "separator"@].contains("limit"@)) by {
+            assert("fields"@.len() == 6 && "limit"@.len() == 5 && "separator"@.len() == 9);
+        }
+        assert(!seq!["fields"@, "separator"@].contains("multival"@)) by {
+            reveal_strlit("multival");
+            assert("multival"@.len() == 8);
+        }
+        lemma_not_given(args_of(*call), seq!["fields"@, "separator"@], "limit"@);
+        lemma_not_given(args_of(*call), seq!["fields"@, "separator"@], "multival"@);
+        let args = args_of(*call);
+        assert(fields_in(args, "fields"@) == Some(all));
+        assert(number_in(args, "limit"@, aggregates::collect_limit_default(), 1, None, None)
+            == Some(COLLECTED_MOST as nat));
+        assert(switch(args, "multival"@, true) == Some(true));
+        assert(only(args, call.stray, seq!["fields"@, "limit"@, "multival"@, "separator"@])) by {
+            let (few, more) = (seq!["fields"@, "separator"@], seq!["fields"@, "limit"@, "multival"@, "separator"@]);
+            assert forall|i: int| 0 <= i < args.len() implies more.contains((#[trigger] args[i]).0) by {
+                assert(few.contains(args[i].0));
+                assert(more[0] == few[0] && more[3] == few[1]);
+            }
+        }
+        let sep = match argument(args, "separator"@) {
+            None => Some(aggregates::separator_default()),
+            Some(arg) => crate::cql::stages::read::columns::spelled(arg),
+        };
+        assert(sep == Some(separator@)) by {
+            if argument(args, "separator"@) is None {
+                assert(separator@ =~= aggregates::separator_default());
+            }
+        }
+        let reading = collect_read(args, call.stray)->Some_0;
+        assert(collect_read(args, call.stray) is Some);
+        assert forall|q: Asked, before: Events, after: Events| #[trigger]
+            (reading.gives)(q, before, after) == aggregates::collect(
+                q,
+                before,
+                all,
+                COLLECTED_MOST as nat,
+                separator@,
+                true,
+                after,
+            ) by {}
+    }
+    Some((names, separator))
+}
+
+/// Whether none of some names is empty.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r ==> forall|k: int| 0 <= k < names@.len() ==> (#[trigger] names@[k])@.len() > 0,
+)]
+fn all_given(names: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@.len() > 0,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].is_empty() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The columns of a call of `collect()` of several fields, each under its field's name.
 #[verus_spec(r =>
     requires
         _item.is matches opentide_cql::reading::Given::Expr(x) && x.is matches opentide_cql::reading::Kind::Call(c) && c == *call,
@@ -537,8 +658,103 @@ fn collect_parts(call: &Call) -> Option<(String, String)> {
     ensures
         r matches Some(columns) ==> written_as(*_item, columns@),
 )]
-pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
-    let (field, separator) = collect_parts(call)?;
+fn several_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
+    let (fields, separator) = several_parts(call)?;
+    proof_decl! { let ghost sep = separator@; }
+    let mut columns: Vec<Column> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= fields@.len(),
+            columns@.len() == i,
+            separator@ == sep,
+            forall|k: int| 0 <= k < fields@.len() ==> (#[trigger] fields@[k])@.len() > 0,
+            forall|k: int|
+                0 <= k < i ==> (#[trigger] columns@[k]).name@ == fields@[k]@ && (columns@[k].of matches Function::Collected(
+                    f,
+                    by,
+                ) && f@ == fields@[k]@ && by@ == sep),
+        decreases fields@.len() - i,
+    ))]
+    while i < fields.len() {
+        let name = fields[i].clone();
+        let field = fields[i].clone();
+        columns.push(Column {
+            name,
+            of: Function::Collected(field, separator.clone()),
+            at: call.at,
+        });
+        i += 1;
+    }
+    proof! {
+        reveal_strlit("count");
+        reveal_strlit("sum");
+        reveal_strlit("avg");
+        reveal_strlit("min");
+        reveal_strlit("max");
+        reveal_strlit("stats");
+        reveal_strlit("range");
+        reveal_strlit("stdDev");
+        reveal_strlit("percentile");
+        reveal_strlit("collect");
+        reveal_strlit("selectLast");
+        reveal_strlit("selectFromMax");
+        reveal_strlit("selectFromMin");
+        reveal_strlit("groupBy");
+        reveal_strlit("appendAggregation");
+        assert("collect"@.len() == 7 && "collect"@[0] == 'c');
+        assert("count"@.len() == 5);
+        assert(call.name@ != "count"@ && call.name@ != "avg"@);
+        assert(call.name@ != "min"@ && call.name@ != "max"@);
+        assert(one_field_of(call.name@) is None);
+        let all = texts_of(fields@);
+        let (names, worths) = (super::lists::names_of(columns@), super::lists::worths_of(columns@));
+        assert(names =~= all);
+        assert(typed(names, worths) =~= crate::cql::stages::read::aggregates::texts(all)) by {
+            assert forall|k: int| 0 <= k < names.len() implies #[trigger] typed(names, worths)[k]
+                == crate::cql::stages::read::aggregates::texts(all)[k] by {
+                assert(worths[k] == super::lists::worth_of(columns@[k]));
+            }
+        }
+        assert forall|k: int| 0 <= k < names.len() implies #[trigger] worths[k] == Worth::Collected(
+            names[k],
+            COLLECTED_MOST as nat,
+            sep,
+        ) by {
+            assert(worths[k] == super::lists::worth_of(columns@[k]));
+        }
+        assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len()
+            > 0 && super::lists::named(columns@[k].of) by {
+            assert(fields@[k]@.len() > 0);
+        }
+        assert forall|cols: Layout, depth: nat| depth < crate::cql::DEPTH implies (#[trigger] item_reading(
+            cols,
+            *_item,
+            depth,
+        ) matches Some(reading) && reads_as_columns(reading, names, worths)) by {
+            reveal_with_fuel(item_reading, 2);
+            reveal_with_fuel(super::super::super::stages::read::aggregates::called_reading, 2);
+            assert(item_reading(cols, *_item, depth) == collect_read(args_of(*call), call.stray));
+            let reading = collect_read(args_of(*call), call.stray)->Some_0;
+            assert(reads_as_collected(reading, names, worths, COLLECTED_MOST as nat, sep));
+        }
+    }
+    Some(columns)
+}
+
+/// The column of a call of `collect()` of one field, where it is one that is proved here.
+#[verus_spec(r =>
+    requires
+        item.is matches opentide_cql::reading::Given::Expr(x) && x.is matches opentide_cql::reading::Kind::Call(c) && c == *call,
+        !call.negated,
+        call.name@ == "collect"@,
+    ensures
+        r matches Some(columns) ==> written_as(*item, columns@),
+)]
+pub(super) fn collect_columns(item: &Arg, call: &Call) -> Option<Vec<Column>> {
+    let Some((field, separator)) = collect_parts(call) else {
+        return several_columns(item, call);
+    };
     proof_decl! { let ghost sep = separator@; }
     let name = field.clone();
     let column = Column {
@@ -572,7 +788,7 @@ pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
         assert(one_field_of(call.name@) is None);
         assert forall|cols: Layout, depth: nat| depth < crate::cql::DEPTH implies (#[trigger] item_reading(
             cols,
-            *_item,
+            *item,
             depth,
         ) matches Some(reading) && reads_as_column(reading, column.name@, Worth::Collected(
             column.name@,
@@ -581,7 +797,7 @@ pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
         ))) by {
             reveal_with_fuel(item_reading, 2);
             reveal_with_fuel(super::super::super::stages::read::aggregates::called_reading, 2);
-            assert(item_reading(cols, *_item, depth) == collect_read(args_of(*call), call.stray));
+            assert(item_reading(cols, *item, depth) == collect_read(args_of(*call), call.stray));
         }
     }
     proof_decl! { let ghost one = column; }

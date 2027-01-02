@@ -115,15 +115,19 @@ pub(super) open spec fn place_of(of: Seq<int>, j: int) -> int {
 }
 
 /// What the first `map` gives of a row: each list put together.
-pub(super) open spec fn all_put(under: Seq<Text>, cs: Seq<int>, seps: Seq<Text>) -> spec_fn(Env, Record) -> Seq<
-    Value,
-> {
+pub(super) open spec fn all_put(under: Seq<Text>, cs: Seq<int>, seps: Seq<Text>) -> spec_fn(
+    Env,
+    Record,
+) -> Seq<Value> {
     |e: Env, row: Record|
         Seq::new(cs.len(), |i: int| put_together(value_at(row, column_of(under[cs[i]])), seps[i]))
 }
 
 /// The values of the columns behind the nodes, where the aggregates gave some.
-pub(super) open spec fn all_turned(cs: Seq<int>, seps: Seq<Text>) -> spec_fn(Env, Seq<Value>) -> Seq<Value> {
+pub(super) open spec fn all_turned(cs: Seq<int>, seps: Seq<Text>) -> spec_fn(
+    Env,
+    Seq<Value>,
+) -> Seq<Value> {
     |e: Env, got: Seq<Value>|
         Seq::new(
             got.len(),
@@ -148,10 +152,11 @@ pub(super) open spec fn scratched_apart(
     &&& (fields + finals).no_duplicates()
     &&& cs.no_duplicates()
     &&& forall|i: int| 0 <= i < cs.len() ==> 0 <= #[trigger] cs[i] < finals.len()
-    &&& forall|j: int|
-        0 <= j < finals.len() && !cs.contains(j) ==> #[trigger] under[j] == finals[j]
-    &&& forall|i: int| 0 <= i < cs.len() ==> !finals.contains(under[#[trigger] cs[i]])
-        && !fields.contains(under[cs[i]])
+    &&& forall|j: int| 0 <= j < finals.len() && !cs.contains(j) ==> #[trigger] under[j] == finals[j]
+    &&& forall|i: int|
+        0 <= i < cs.len() ==> !finals.contains(under[#[trigger] cs[i]]) && !fields.contains(
+            under[cs[i]],
+        )
 }
 
 /// The columns of `groupBy()` with several `collect()` are made as the two `map`s make them.
@@ -188,9 +193,9 @@ proof fn lemma_remade_many(
         assert((fields + finals)[n + j] == finals[j] && (fields + finals)[n + k] == finals[k]);
         lemma_columns_apart(finals[j], finals[k]);
     }
-    assert forall|f: int, k: int|
-        0 <= f < fields.len() && 0 <= k < finals.len() implies column_of(#[trigger] fields[f])
-        != column_of(#[trigger] finals[k]) by {
+    assert forall|f: int, k: int| 0 <= f < fields.len() && 0 <= k < finals.len() implies column_of(
+        #[trigger] fields[f],
+    ) != column_of(#[trigger] finals[k]) by {
         assert((fields + finals)[f] == fields[f] && (fields + finals)[n + k] == finals[k]);
         lemma_columns_apart(fields[f], finals[k]);
     }
@@ -198,9 +203,8 @@ proof fn lemma_remade_many(
         column_of(#[trigger] fields[f]),
     ) && !of.contains(column_of(fields[f])) by {
         assert(fields.contains(fields[f]));
-        assert forall|i: int| 0 <= i < cs.len() implies #[trigger] gone[i] != column_of(
-            fields[f],
-        ) && of[i] != column_of(fields[f]) by {
+        assert forall|i: int| 0 <= i < cs.len() implies #[trigger] gone[i] != column_of(fields[f])
+            && of[i] != column_of(fields[f]) by {
             assert(gone[i] == column_of(under[cs[i]]));
             assert(of[i] == column_of(finals[cs[i]]));
         }
@@ -334,7 +338,8 @@ pub(super) proof fn lemma_many_collected_flows(
         forall|i: int| 0 <= i < cs.len() ==> (#[trigger] set[i]).0@ == column_of(finals[cs[i]]),
         drop.map_values(|one: String| one@) == Seq::new(cs.len(), |i: int| column_of(under[cs[i]])),
         forall|i: int, w: World, here: Scope|
-            0 <= i < cs.len() && holds(here.row, column_of(under[cs[i]])) ==> #[trigger] crate::told::worth(
+            0 <= i < cs.len() && holds(here.row, column_of(under[cs[i]]))
+                ==> #[trigger] crate::told::worth(
                 w,
                 set[i].1,
                 here,
@@ -345,12 +350,9 @@ pub(super) proof fn lemma_many_collected_flows(
             0 <= i < cs.len() ==> said[#[trigger] cs[i]] == says_texts(
                 finals[cs[i]],
                 COLLECTED_MOST as nat,
-            ) && final_said[cs[i]] == says_collected(
-                finals[cs[i]],
-                COLLECTED_MOST as nat,
-                seps[i],
-            ),
-        forall|j: int| 0 <= j < finals.len() && !cs.contains(j) ==> #[trigger] final_said[j] == said[j],
+            ) && final_said[cs[i]] == says_collected(finals[cs[i]], COLLECTED_MOST as nat, seps[i]),
+        forall|j: int|
+            0 <= j < finals.len() && !cs.contains(j) ==> #[trigger] final_said[j] == said[j],
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: Ground| #[trigger]
             answers(g, t, fields, finals, final_said, as_function(rows_asked(g), inner)),
@@ -445,7 +447,12 @@ pub(super) proof fn lemma_many_collected_flows(
 verus! {
 
 /// The grouped names of several lists are apart, as the two `map`s need them.
-proof fn lemma_lists_columns(columns: Seq<Column>, texts: Seq<Text>, fields: Seq<Text>, cs: Seq<int>)
+proof fn lemma_lists_columns(
+    columns: Seq<Column>,
+    texts: Seq<Text>,
+    fields: Seq<Text>,
+    cs: Seq<int>,
+)
     requires
         texts.len() == columns.len(),
         scratches_apart(columns, texts, fields),
@@ -454,8 +461,11 @@ proof fn lemma_lists_columns(columns: Seq<Column>, texts: Seq<Text>, fields: Seq
         forall|f: int| 0 <= f < fields.len() ==> !names_of(columns).contains(#[trigger] fields[f]),
         cs.no_duplicates(),
         forall|i: int|
-            0 <= i < cs.len() ==> 0 <= #[trigger] cs[i] < columns.len() && scratched(columns[cs[i]].of),
-        forall|k: int| 0 <= k < columns.len() && scratched((#[trigger] columns[k]).of) ==> cs.contains(k),
+            0 <= i < cs.len() ==> 0 <= #[trigger] cs[i] < columns.len() && scratched(
+                columns[cs[i]].of,
+            ),
+        forall|k: int|
+            0 <= k < columns.len() && scratched((#[trigger] columns[k]).of) ==> cs.contains(k),
     ensures
         scratched_apart(
             fields,
@@ -506,7 +516,11 @@ proof fn lemma_lists_columns(columns: Seq<Column>, texts: Seq<Text>, fields: Seq
 }
 
 /// Whether each scratch column is no column of a function or of the key, and no other's.
-pub(super) open spec fn scratches_apart(columns: Seq<Column>, texts: Seq<Text>, fields: Seq<Text>) -> bool {
+pub(super) open spec fn scratches_apart(
+    columns: Seq<Column>,
+    texts: Seq<Text>,
+    fields: Seq<Text>,
+) -> bool {
     &&& forall|k: int|
         0 <= k < columns.len() && scratched((#[trigger] columns[k]).of) ==> texts[k].len() > 0
             && !names_of(columns).contains(texts[k]) && !fields.contains(texts[k])
@@ -589,15 +603,17 @@ proof fn lemma_lists_flows(
             ),
         forall|k: int| 0 <= k < columns.len() ==> !((#[trigger] columns[k]).of is Sum),
         forall|k: int|
-            0 <= k < columns.len() && (#[trigger] columns[k]).of is Collected
-                ==> collected_parts(columns[k].of).0 == columns[k].name@,
+            0 <= k < columns.len() && (#[trigger] columns[k]).of is Collected ==> collected_parts(
+                columns[k].of,
+            ).0 == columns[k].name@,
         set.len() == places.len(),
         drop.len() == places.len(),
         forall|i: int|
             0 <= i < places.len() ==> (#[trigger] set[i]).0@ == column_of(
                 collected_parts(columns[places[i] as int].of).0,
             ),
-        forall|i: int| 0 <= i < places.len() ==> (#[trigger] drop[i])@ == column_of(texts[places[i] as int]),
+        forall|i: int|
+            0 <= i < places.len() ==> (#[trigger] drop[i])@ == column_of(texts[places[i] as int]),
         forall|i: int, w: World, here: Scope|
             0 <= i < places.len() && holds(here.row, column_of(texts[places[i] as int]))
                 ==> #[trigger] crate::told::worth(
@@ -611,7 +627,14 @@ proof fn lemma_lists_flows(
             ),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: Ground| #[trigger]
-            answers(g, t, fields, names_of(columns), said_of(columns), as_function(rows_asked(g), inner)),
+            answers(
+                g,
+                t,
+                fields,
+                names_of(columns),
+                said_of(columns),
+                as_function(rows_asked(g), inner),
+            ),
         forall|q: Asked, before: Events, after: Events|
             aggregates::group_by(q, before, fields, as_function(q, inner), most as nat, after)
                 ==> #[trigger] (reading.gives)(q, before, after),
@@ -626,16 +649,14 @@ proof fn lemma_lists_flows(
     let said = said_of(columns);
     let under = Seq::new(columns.len(), |k: int| grouped_as(columns[k], texts[k]));
     let saids = Seq::new(columns.len(), |k: int| grouped_said(columns[k]));
-    assert forall|k: int| 0 <= k < columns.len() && scratched((#[trigger] columns[k]).of) implies cs.contains(
-        k,
-    ) by {
+    assert forall|k: int|
+        0 <= k < columns.len() && scratched((#[trigger] columns[k]).of) implies cs.contains(k) by {
         assert(!(columns[k].of is Sum));
         let i = choose|i: int| 0 <= i < places.len() && places[i] == k as usize;
         assert(cs[i] == k);
     }
-    assert forall|i: int| 0 <= i < cs.len() implies 0 <= #[trigger] cs[i] < columns.len() && scratched(
-        columns[cs[i]].of,
-    ) by {
+    assert forall|i: int| 0 <= i < cs.len() implies 0 <= #[trigger] cs[i] < columns.len()
+        && scratched(columns[cs[i]].of) by {
         assert(places[i] < columns.len());
     }
     lemma_lists_columns(columns, texts, fields, cs);
@@ -659,16 +680,26 @@ proof fn lemma_lists_flows(
         column_of(under[k]),
         saids[k],
     ) by {}
-    assert forall|i: int| 0 <= i < cs.len() implies (#[trigger] set[i]).0@ == column_of(finals[cs[i]]) by {
+    assert forall|i: int| 0 <= i < cs.len() implies (#[trigger] set[i]).0@ == column_of(
+        finals[cs[i]],
+    ) by {
         assert(places[i] < columns.len());
     }
-    assert(drop.map_values(|one: String| one@) =~= Seq::new(cs.len(), |i: int| column_of(under[cs[i]]))) by {
-        assert forall|i: int| 0 <= i < cs.len() implies (#[trigger] drop[i])@ == column_of(under[cs[i]]) by {
+    assert(drop.map_values(|one: String| one@) =~= Seq::new(
+        cs.len(),
+        |i: int| column_of(under[cs[i]]),
+    )) by {
+        assert forall|i: int| 0 <= i < cs.len() implies (#[trigger] drop[i])@ == column_of(
+            under[cs[i]],
+        ) by {
             assert(places[i] < columns.len());
         }
     }
     assert forall|i: int, w: World, here: Scope|
-        0 <= i < cs.len() && holds(here.row, column_of(under[cs[i]])) implies #[trigger] crate::told::worth(
+        0 <= i < cs.len() && holds(
+            here.row,
+            column_of(under[cs[i]]),
+        ) implies #[trigger] crate::told::worth(
         w,
         set[i].1,
         here,
@@ -1075,8 +1106,6 @@ impl Lowerer<'_> {
                     assert forall|k: int| 0 <= k < i implies #[trigger] set@[k] == was[k] by {}
                     assert forall|k: int| 0 <= k < i implies #[trigger] gone@[k] == had[k] by {}
                 }
-            } else {
-                proof! { assert(false); }
             }
             i += 1;
         }
