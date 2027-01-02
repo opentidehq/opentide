@@ -2,7 +2,6 @@
 //! proof is said of is in `kql::extended`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use crate::form::Term;
@@ -169,6 +168,7 @@ impl Kql<'_> {
             all_new(of@),
         ensures
             walks_extend(*old(self), table, *final(self), r, of@),
+        decreases of@,
     )]
     pub(super) fn added(&mut self, table: Table, of: &[Item]) -> Table {
         proof_decl! { let ghost was = table; }

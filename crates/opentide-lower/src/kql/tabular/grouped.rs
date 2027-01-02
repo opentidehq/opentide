@@ -2,12 +2,13 @@
 //! covered: the walk that is proved (#5243). What the proof is said of is in `kql::grouped`.
 //!
 //! Verus: pending #5243
-
 use vstd::prelude::*;
 
 use super::asks::{
     Asks, More, Which, after_of, asks_of, completed, gives_type, plainly_made, read_by, suits,
 };
+#[cfg(verus_keep_ghost)]
+use super::less;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Aggregate, Constant, Keys, Term};
@@ -456,6 +457,7 @@ impl Kql<'_> {
             tells_groups(keys@, aggs@),
         ensures
             crate::kql::staged::walks_stage(*old(self), table, *final(self), r, *s),
+        decreases *s, 5nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -491,6 +493,7 @@ impl Kql<'_> {
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                less::are_items_of(keys@, *s),
                 i <= keys@.len(),
                 every == all_names(keys@, aggs@),
                 tells_groups(keys@, aggs@),
@@ -506,6 +509,7 @@ impl Kql<'_> {
             proof! { assert(key_name(keys@[i as int]) is Some); }
             if let Some((name, value)) = key_of(&keys[i]) {
                 proof_decl! { let ghost (k1, row1, sofar) = (*self, row, made); }
+                proof! { less::lemma_item_less(*s, keys@, i as int); }
                 let (term, ty) = self.term(value, &mut row);
                 proof! {
                     assert(values_in(keys@)[i as int] == *value);
@@ -538,6 +542,7 @@ impl Kql<'_> {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                less::are_items_of(aggs@, *s),
                 n <= aggs@.len(),
                 every == all_names(keys@, aggs@),
                 tells_groups(keys@, aggs@),
@@ -565,6 +570,8 @@ impl Kql<'_> {
                 proof! {
                     assert(every[keys@.len() + n] == name@);
                     assert(values_in(aggs@)[n as int] == item_value(aggs@[n as int]));
+                    less::lemma_item_less(*s, aggs@, n as int);
+                    less::lemma_asks_less(item_value(aggs@[n as int]));
                 }
                 let meets = match asks.test {
                     Some(test) => Some(self.test(test, &mut row)),

@@ -845,6 +845,7 @@ proof fn lemma_ends(k: Kql, inside: Kql, done: Kql, after: Kql, q: Asked, w: Wor
         inside.s.large().len() >= k.s.large().len(),
         inside.work >= k.work,
         inside.names == k.names,
+        inside.told == k.told,
         inside.ordered == k.ordered,
         inside.catalog == k.catalog,
         hand_goes(unbound(q), k, inside),

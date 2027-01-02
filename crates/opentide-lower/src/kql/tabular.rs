@@ -1,7 +1,6 @@
 //! Tables: a pipeline as a plan, stage by stage.
 //!
 //! Verus: pending #5243
-
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -73,6 +72,7 @@ pub(super) mod grouped;
 mod held;
 mod join;
 mod keyed;
+mod less;
 mod lists;
 mod narrowed;
 mod parse;
@@ -249,16 +249,16 @@ impl Kql<'_> {
         proof! {
             lemma_hand_kept(done, named);
             assert(self.s.named() == named.s.named() && r.plan == plan);
-            if r.plan != set || named.s.named() != done.s.named() {
-                let name = choose|name: Seq<char>|
-                    !is_named(done.s.named(), name) && name != "main"@ && named.s.named()
-                        == done.s.named().push((name, set.formal())) && #[trigger] refers(
-                        plan.formal(),
-                        name,
-                    );
-                assert(refers(r.plan.formal(), name));
-            }
             if wanted is None {
+                if r.plan != set || named.s.named() != done.s.named() {
+                    let name = choose|name: Seq<char>|
+                        !is_named(done.s.named(), name) && name != "main"@ && named.s.named()
+                            == done.s.named().push((name, set.formal())) && #[trigger] refers(
+                            plan.formal(),
+                            name,
+                        );
+                    assert(refers(r.plan.formal(), name));
+                }
                 lemma_eased(ordered, was, given, before, done, bare, set, *self, r, *of);
             }
         }
@@ -279,6 +279,7 @@ impl Kql<'_> {
             is_added(*of),
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+        decreases *of, 7nat,
     )]
     pub(super) fn added_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
@@ -615,7 +616,11 @@ impl Kql<'_> {
                     return r;
                 }
                 let read = self.ordered;
-                match self.applied_chosen(table, lists, stages, at, read) {
+                let made = {
+                    proof_with! { Ghost(*of) }
+                    self.applied_chosen(table, lists, stages, at, read)
+                };
+                match made {
                     Ok(r) => {
                         proof! {
                             assert(walks_chosen(read, *old(self), was, *self, Ok(r), *of));

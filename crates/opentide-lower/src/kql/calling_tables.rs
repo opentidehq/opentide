@@ -391,6 +391,7 @@ proof fn lemma_knows_there(k: Kql, begun: Kql, q: Asked, there: Asked)
         there == (Asked { given: there.given, ..outside(q) }),
         given_everywhere(begun.given@, there.given, q, begun.s.named()),
         begun.names == k.names,
+        begun.told == k.told,
         begun.ordered == k.ordered,
         begun.catalog == k.catalog,
         hand_goes(unbound(q), k, begun),

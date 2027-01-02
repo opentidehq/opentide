@@ -217,6 +217,7 @@ proof fn lemma_window_reads(
         made.len() == ends(keys, the_pick(aggs)).len(),
         are_aggs(said_as, other_names(aggs), values_in(others_of(aggs)), calls),
         sees(q, w),
+        crate::kql::frame::plans_said(after.s.named(), w),
         bare(at),
         own.len() == said_as.len(),
         forall|k: int| 0 <= k < said_as.len() ==> says_aggregate(said_as[k], #[trigger] own[k]),
@@ -307,6 +308,7 @@ proof fn lemma_window_own(
         reads_table(mid, rowb, q, t),
         had_room(mid, after),
         sees(q, w),
+        crate::kql::frame::plans_said(after.s.named(), w),
         bare(at),
         0 <= n < others_of(aggs).len(),
         calls.len() == others_of(aggs).len(),
@@ -665,6 +667,7 @@ proof fn lemma_window_given(
         reads_table(mid, rowb, q, t),
         had_room(mid, after),
         sees(q, w),
+        crate::kql::frame::plans_said(after.s.named(), w),
         bare(at),
         calls.len() == others_of(aggs).len(),
         own.len() == others_of(aggs).len(),
@@ -813,6 +816,7 @@ proof fn lemma_window_mid(
         site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
     };
     lemma_keys_mean(k0, row0, mid, row1, e, made, q, t, row, w, here);
+    crate::kql::staged::lemma_reads_on(k0, mid, row0, rowb, q, t);
 }
 
 /// (W) The rows of the `window`.
@@ -839,7 +843,7 @@ pub(super) proof fn lemma_beside_window(
         at_work(k, from, q, t),
         all_suit(walked.calls, others_of(aggregates_of(s))),
         had_room(k, after),
-        gives(from.plan.formal(), k.s.named(), q, t),
+        gives(from.plan.formal(), after.s.named(), q, t),
         is_window_of(
             node,
             from.plan.formal(),
@@ -847,7 +851,7 @@ pub(super) proof fn lemma_beside_window(
             walked.aggs,
         ),
         says_plan(node, p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
         bare(at),
     ensures
         match table(w, p, at) {
@@ -875,6 +879,7 @@ pub(super) proof fn lemma_beside_window(
     super::told::lemma_beside_seen(q, t, keys, aggs);
     lemma_ends_said(keys, pick);
     assert(picked_values(keys, pick) == values_in(e));
+    crate::kql::sourced::lemma_at_hand(k, q);
     assert(reads_table(k, walked.row0, q, t));
     assert(same_table(walked.row0, walked.rowb));
     assert(walked.made.len() == e.len());

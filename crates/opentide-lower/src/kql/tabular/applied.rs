@@ -2,7 +2,6 @@
 //! proof is said of is in `kql::spread` and `kql::applied_plan`.
 //!
 //! Verus: pending #5243
-
 use opentide_core::ByteSpan;
 use std::collections::BTreeSet;
 use vstd::prelude::*;
@@ -394,6 +393,7 @@ impl Kql<'_> {
         ensures
             walks_stages(ordered, *old(self), table, *final(self), r, of@),
             final(self).s.large().len() >= old(self).s.large().len(),
+        decreases of@,
     )]
     pub(super) fn stages_in_place(&mut self, of: &[Stage], table: Table, ordered: bool) -> Table {
         let mut made = table;
@@ -459,10 +459,15 @@ impl Kql<'_> {
         )
     )]
     #[verus_spec(r =>
+        with
+            Ghost(whole): Ghost<Stage>,
+        requires
+            whole.is matches Does::Apply(x, then, _) && x == *of && then@ == stages@,
         ensures
             r matches Err(left) ==> left == table && *final(self) == *old(self),
             forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@ == stages@)
                 ==> #[trigger] walks_chosen(ordered, *old(self), table, *final(self), r, s),
+        decreases whole, 6nat,
     )]
     pub(super) fn applied_chosen(
         &mut self,
