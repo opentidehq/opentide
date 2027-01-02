@@ -927,6 +927,7 @@ impl Lowering<'_> {
 }
 
 /// No order: whoever reads it takes any.
+#[verus_spec(r => ensures r.formal() is List)]
 pub(super) fn any_order() -> Choice<Order> {
-    Choice::of(Order::default())
+    Choice::of(Order(Vec::new()))
 }

@@ -28,20 +28,22 @@ use super::headed::{count_of, limit_of};
 #[cfg(verus_keep_ghost)]
 use super::mapped::{lemma_maps, maps, no_names, sets};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::at;
+use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{column_of, open_name};
+use super::meaning::stages::rows::{at, expanded_missing};
 #[cfg(verus_keep_ghost)]
 use super::plain::Does;
 use super::plain::Stage;
 use super::search::any_order;
 #[cfg(verus_keep_ghost)]
-use super::spread_read::{numbering, numbers, opener};
+use super::spread_read::{is_counted_row, left_of, numbering, numbers, opener};
 #[cfg(verus_keep_ghost)]
-use super::spread_said::{has_place, is_early, or_else as first_of, place_name, row_name};
+use super::spread_said::{
+    has_place, have_name, is_early, or_else as first_of, place_name, row_name,
+};
 #[cfg(verus_keep_ghost)]
 use super::spread_told::{
-    by_its_place, left_with, lemma_early, lemma_spread, most_of, spread_cols, told_spread,
+    by_its_place, lemma_counted_test, lemma_early, lemma_spread, most_of, spread_cols, told_spread,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said};
@@ -49,7 +51,9 @@ use super::staged::{given, reached, stage_said};
 use super::stopped::carries;
 use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
-use super::table::{keys_of, runs_by};
+use super::table::{keys_of, reads, runs_by};
+#[cfg(verus_keep_ghost)]
+use crate::form::Chosen;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Term};
@@ -64,6 +68,9 @@ use crate::told::plans::{ground, has_plans};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_text_worth, true_when, worth};
 use crate::words::{DropKeep, Maps};
+#[cfg(verus_keep_ghost)]
+use crate::worked::one_case;
+use crate::worked::only_where;
 
 /// The column that numbers the rows before an `mvexpand`.
 #[verus_verify]
@@ -220,16 +227,14 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
                     lemma_constant_worth(w, Constant::Int(most as i64), last_of, here);
                     lemma_early(w, here, test, place_of, last_of, most as nat);
                 }
-                assert forall|w: World, here: Scope| has_plans(w, names(*me)) && is_plain_row(here.row) implies
-                    #[trigger] worth(w, made, here, first_of(at(here.row, c), left_with(c, known)(ground(w)))) by {
+                assert forall|w: World, here: Scope| has_plans(w, names(*me)) && is_counted_row(here.row) implies
+                    #[trigger] worth(w, made, here, first_of(at(here.row, c), left_of(here.row, c))) by {
                     lemma_reads_itself(here.row, c);
                     assert(worth(w, read_of, here, at(here.row, c)));
-                    assert(worth(w, empty_of, here, left_with(c, known)(ground(w))));
+                    assert(worth(w, empty_of, here, left_of(here.row, c)));
                 }
                 assert(cols_of(to) =~= spread_cols(cols_of(from), name@));
-                lemma_spread(
-                    *me, from, to, of, first, name@, most as nat, known, a, b, d, test, made,
-                );
+                lemma_spread(*me, from, to, of, first, name@, most as nat, a, b, d, test, made);
             }
         }
     }
@@ -238,17 +243,42 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
 
 /// What a row without the field has after an `mvexpand`: an empty text where another row has the
 /// field (Splunk 10.6.1; an empty text and a list of no value are values there), and else no value.
-// unproved(pending #6284)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, here: Scope| is_counted_row(here.row) ==> #[trigger] worth(w, r, here, left_of(here.row, place@)),
+)]
 fn left(place: &str) -> Term {
     // `_time` has no empty text to hold.
     if place == "_time" {
-        return Term::constant(Constant::Missing);
+        let none = Term::constant(Constant::Missing);
+        proof! {
+            assert forall|w: World, here: Scope| is_counted_row(here.row) implies #[trigger]
+                worth(w, none, here, left_of(here.row, place@)) by {
+                lemma_constant_worth(w, Constant::Missing, none, here);
+            }
+        }
+        return none;
     }
+    let count = read_column(HAVE);
     let none = Term::constant(Constant::Int(0));
-    Term::choose(
-        vec![(is(read_column(HAVE), Op::Gt, none), Term::text(""))],
-        None,
-    )
+    proof_decl! { let ghost (count_of, none_of) = (count, none); }
+    let some = is(count, Op::Gt, none);
+    let text = Term::text("");
+    proof_decl! { let ghost (test, empty) = (some, text); }
+    let r = only_where(some, text);
+    proof! {
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+        assert forall|w: World, here: Scope| is_counted_row(here.row) implies #[trigger]
+            worth(w, r, here, left_of(here.row, place@)) by {
+            let k = at(here.row, have_name())->Int_0;
+            lemma_constant_worth(w, Constant::Int(0), none_of, here);
+            lemma_counted_test(w, here, test, count_of, none_of, k);
+            lemma_text_worth(w, empty, here, Seq::empty());
+            assert(one_case(w, test, empty, here, k > 0, Value::Str(Seq::empty())));
+        }
+    }
+    r
 }
 
 /// The rows numbered in their order, and in the order of the values that will stand in
@@ -257,13 +287,38 @@ fn left(place: &str) -> Term {
     ensures
         cols_of(r) == cols_of(table),
         table.order is By ==> by_its_place(r.order)
-            && numbers(r.plan.formal(), table.plan.formal(), keys_of(table.order)),
+            && numbers(r.plan.formal(), table.plan.formal(), keys_of(table.order), field@),
         super::stopped::rests(r.plan.formal(), table.plan.formal()),
 )]
 fn counted(me: &Lowering<'_>, field: &str, table: Table) -> Table {
-    let have = Aggregate::new(HAVE, Agg::Count(read_column(field)));
+    let read = read_column(field);
+    proof_decl! { let ghost read_of = read; }
+    let have = Aggregate::new(HAVE, Agg::Count(read));
     if !matches!(table.order, Running::By(_)) {
-        return table.with(|plan| plan.window(Keys::None, any_order(), Frame::All, vec![have]));
+        let (order, one) = (any_order(), vec![have]);
+        proof_decl! { let ghost (input, by, aggs) = (table.plan.formal(), Chosen::<crate::form::Order>::chosen(order), one@); }
+        let r = Table {
+            plan: table.plan.window(Keys::None, order, Frame::All, one),
+            columns: table.columns,
+            closed: table.closed,
+            clock: table.clock,
+            arrival: table.arrival,
+            order: table.order,
+            listed: table.listed,
+        };
+        proof! {
+            let fields = seq![("input"@, input), ("partition"@, each(Seq::<Term>::empty()))]
+                + seq![("order"@, by)] + seq![("frame"@, Frame::All.formal())] + seq![("aggs"@, each(aggs))];
+            reveal_strlit("node"); reveal_strlit("input"); reveal_strlit("partition"); reveal_strlit("order"); reveal_strlit("frame"); reveal_strlit("aggs");
+            assert(is_node(r.plan.formal(), "window"@, fields)) by {
+                let keys = Keys::<Term>::None;
+                assert(keys.of() =~= Seq::<Term>::empty());
+                assert(seq![("input"@, input), ("partition"@, each(keys.of()))] + keys.options() + seq![("order"@, by)]
+                    + seq![("frame"@, Frame::All.formal())] + seq![("aggs"@, each(aggs))] =~= fields);
+            }
+            super::stopped::lemma_node_rests(r.plan.formal(), "window"@, input, fields);
+        }
+        return r;
     }
     let order = table.running(me.session.profile());
     let number = vec![have, Aggregate::new(ROW, Agg::RowNumber)];
@@ -278,16 +333,17 @@ fn counted(me: &Lowering<'_>, field: &str, table: Table) -> Table {
         listed: table.listed,
     };
     proof! {
-        let ones = seq![aggregate_json("$row"@, Agg::RowNumber)];
+        let ones = seq![aggregate_json("$have"@, Agg::Count(read_of)), aggregate_json("$row"@, Agg::RowNumber)];
         assert(each(one)->List_0 =~= ones);
         assert(each(Seq::<Term>::empty())->List_0 =~= Seq::empty());
         let nothing = formal::Json::List(Seq::empty());
         let (every, only) = (Frame::All.formal(), formal::Json::List(ones));
         assert(seq![("input"@, input), ("partition"@, nothing)] + Seq::empty() + seq![("order"@, by)]
-            + seq![("frame"@, every)] + seq![("aggs"@, only)] =~= numbering(input, by));
+            + seq![("frame"@, every)] + seq![("aggs"@, only)] =~= numbering(input, by, read_of));
         assert(runs_by(by, keys));
         reveal_strlit("node"); reveal_strlit("input"); reveal_strlit("partition"); reveal_strlit("order"); reveal_strlit("frame"); reveal_strlit("aggs");
-        super::stopped::lemma_node_rests(r.plan.formal(), "window"@, input, numbering(input, by));
+        assert(reads(read_of, field@));
+        super::stopped::lemma_node_rests(r.plan.formal(), "window"@, input, numbering(input, by, read_of));
     }
     r
 }

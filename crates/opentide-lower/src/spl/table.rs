@@ -565,39 +565,6 @@ impl Table {
     pub(super) fn is_known(&self) -> bool {
         self.closed || self.listed.is_some()
     }
-
-    /// Whether it is known that it has this column: a search lists it, or the table has no other
-    /// columns than those it knows, and this is one.
-    #[verus_spec(r =>
-        ensures
-            r == match self.listed {
-                Some(listed) => exists|i: int| 0 <= i < listed@.len() && (#[trigger] listed@[i])@ == name@,
-                None => self.closed && self.columns.known().contains_key(name@),
-            },
-    )]
-    pub(super) fn knows(&self, name: &str) -> bool {
-        let Some(listed) = &self.listed else {
-            return self.closed && self.columns.contains_key(name);
-        };
-        let listed = super::flattened::as_slice(listed);
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= listed@.len(),
-                self.listed matches Some(all) && all@ == listed@,
-                forall|k: int| 0 <= k < i ==> (#[trigger] listed@[k])@ != name@,
-            decreases listed@.len() - i,
-        ))]
-        while i < listed.len() {
-            if listed[i].as_str() == name {
-                proof! { assert(listed@[i as int]@ == name@); }
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
-
     /// The order it runs in, for the node that reads it.
     #[verus_spec(r =>
         ensures

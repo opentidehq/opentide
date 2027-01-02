@@ -151,7 +151,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
         Does::Bin(words) => bin_in_reach(s, cols, of, words@, row),
         Does::Lookup(Some(asks)) => lookup_in_reach(s, cols, asks, row),
-        Does::Mvexpand(Some(name)) => spread_in_reach(s, cols, name@, row),
+        Does::Mvexpand(Some(name)) => spread_in_reach(name@, row),
         _ => true,
     }
 }
