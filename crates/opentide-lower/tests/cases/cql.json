@@ -30253,5 +30253,90 @@
    },
    {}
   ]
+ },
+ {
+  "name": "match in mode glob with include takes the row whose pattern is first as text, also before one written as a number",
+  "query": "match(\"m.csv\", field=v, column=p, mode=glob, include=[tag]) | table([v, tag])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "v": "10"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "p": "10",
+      "tag": "number"
+     },
+     {
+      "p": "1*",
+      "tag": "star"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "v": "10",
+    "tag": "star"
+   }
+  ]
+ },
+ {
+  "name": "match in mode cidr with include takes an address without a prefix before a subnet",
+  "query": "match(\"m.csv\", field=v, column=p, mode=cidr, include=[tag]) | table([v, tag])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "v": "10.1.1.1"
+    }
+   },
+   {
+    "fields": {
+     "v": "10.2.0.1"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "p": "10.0.0.0/8",
+      "tag": "wide"
+     },
+     {
+      "p": "10.1.1.1",
+      "tag": "one"
+     },
+     {
+      "p": "10.2.0.0/16",
+      "tag": "narrow"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "v": "10.1.1.1",
+    "tag": "one"
+   },
+   {
+    "v": "10.2.0.1",
+    "tag": "narrow"
+   }
+  ]
  }
 ]
