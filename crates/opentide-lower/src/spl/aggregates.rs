@@ -151,12 +151,13 @@ fn same(item: &Item) -> String {
 }
 
 /// A number that is written in decimals, with the blanks beside it: what it has after the point, with
-/// the blanks that follow, and its power where that has no plus.
-const DECIMAL: &str =
-    r"^[\t-\r ]*[+-]?(?:\d+|(?=\.\d))(?:\.(\d*[\t-\r ]*))?(?:[eE](?:\+\d+|(-?\d+)))?[\t-\r ]*\z";
+/// the blanks that follow, and its power where that has no plus and nothing but spaces and tabs behind
+/// it.
+const DECIMAL: &str = r"^[\t-\r ]*[+-]?(?:\d+|(?=\.\d))(?:\.(\d*[\t-\r ]*))?(?:[eE](?:\+\d+|(-?\d+)[\t ]*\z|-?\d+))?[\t-\r ]*\z";
 
 /// Whether one of some values is a number that `median` takes for one with a fraction: it has more
-/// places after the point than its power moves it by. Splunk passes over a power with a plus, counts
+/// places after the point than its power moves it by. Splunk passes over a power with a plus, and one
+/// with a line feed, a carriage return, a vertical tab or a form feed behind it, counts
 /// a blank behind the digits as one of them, and asks this of a number with a blank beside it too,
 /// which is not among those that the median is of.
 ///

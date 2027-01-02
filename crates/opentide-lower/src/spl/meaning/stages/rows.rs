@@ -36,6 +36,8 @@
 //!   two addresses and a text such as `10.15:80`), any order is allowed. It reads no fraction or
 //!   power of a hexadecimal number (`0x1p3` is 8 to Splunk), `1e400` as 1e40, and `inf`, which is
 //!   infinite to Splunk, as a text.
+//! - `sort` compares two numbers as doubles, so it ties 9007199254740992 and 9007199254740993. Here
+//!   whole numbers of any size are compared as they are, which is right below 2^53.
 //! - Splunk keeps the digits of a number that is written (`eval x=2.50` is `2.50`),
 //!   and a module has a double (2.5): `regex`, `rex` and `strcat` read its text.
 //! - `convert num` reads `0x1A` as 0 where Splunk keeps it, and `ctime` gives nothing

@@ -581,6 +581,14 @@ pub open spec fn power_read(t: Text) -> int {
     }
 }
 
+/// Whether a blank that is no space and no tab stands behind the power of a written number: `median`
+/// then reads no power. Splunk: of 1, 2, `1e-1` and a line feed it is 2, and of 1, 2, `1.5e1` and a
+/// carriage return 1.5.
+pub open spec fn power_ends(t: Text) -> bool {
+    let from = first_of(t, |c: char| c == 'e' || c == 'E');
+    exists|i: int| from < i < t.len() && '\n' <= #[trigger] t[i] <= '\r'
+}
+
 /// How sure it is that a value is a whole number to `median`: a whole number, or a text
 /// with no more digits after the point than its power moves it by; not one with more, or
 /// with a fraction; and nobody says of a double that is whole. Splunk, of 127 texts: `1e1`,
@@ -590,7 +598,11 @@ pub open spec fn counts_whole(x: Value) -> Option<bool> {
     match amount(x) {
         Some(n) => {
             let (top, under) = fraction(n);
-            if top % under != 0 || (x matches Value::Str(t) && decimals(t) > power_read(tidy(t))) {
+            if top % under != 0 || (x matches Value::Str(t) && decimals(t) > (if power_ends(t) {
+                0
+            } else {
+                power_read(tidy(t))
+            })) {
                 Some(false)
             } else if x is Int || x is Str {
                 Some(true)

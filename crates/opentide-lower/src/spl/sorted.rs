@@ -9,8 +9,8 @@
 //!   text starts with, or by the four of an address ([`mixed`](super::mixed), which no proof covers);
 //! - a function around a field but `auto`, and a number that a `keep` cannot hold;
 //! - rows where such a field has several values, which are one text to `sort`; where its number,
-//!   written as a text and read again, is another; and where its time is no whole second, which
-//!   Splunk has as the nearest double.
+//!   written as a text and read again, is another or a whole number from 2^53, which Splunk compares
+//!   as a double; and where its time is no whole second, which Splunk has as the nearest double.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table as Tuples, is_order};
 #[cfg(verus_keep_ghost)]
@@ -112,6 +112,7 @@ pub(in crate::spl) open spec fn counted(v: Value) -> bool {
     v is Missing || {
         &&& !(v is List)
         &&& v matches Value::Time(n) ==> n % 1_000_000_000 == 0
+        &&& v matches Value::Int(n) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000
         &&& as_text(as_splunk_has(v)) matches Some(t) && read_number(t) matches Some(x) && key(x)
             == key(as_splunk_has(v))
     }
