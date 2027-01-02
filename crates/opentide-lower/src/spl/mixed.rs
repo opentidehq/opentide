@@ -1877,6 +1877,36 @@ fn by_address(of: &Term) -> [Term; 2] {
     [all, text]
 }
 
+/// The four keys of a text in a column of these kinds. Where the kinds are a list of words with no
+/// circle, they are those of [`natural_keys`](super::text_kinds::natural_keys), a text going on
+/// behind a number where one of the kinds says so.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, k: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && #[trigger] worth(w, *kinds, at, k) && are_kinds(k) && !(k is Missing)
+            && !circles(|word: Text| has_word(k, word))
+            ==> forall|i: int| 0 <= i < 4 ==> worth(w, #[trigger] r@[i], at,
+                natural_worth(v, goes_on_by(|word: Text| has_word(k, word)))[i]),
+)]
+fn keys_of_text(of: &Term, kinds: &Term) -> [Term; 4] {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(known_at); hide(has_word); } };
+    let (mixed, more) = (mixes(kinds), goes_on(kinds));
+    proof_decl! { let ghost (unmixed, gone) = (mixed, more); }
+    let r = natural(of, mixed, more);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value, k: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && #[trigger] worth(w, *kinds, at, k) && are_kinds(k) && !(k is Missing)
+            && !circles(|word: Text| has_word(k, word))
+            implies forall|i: int| 0 <= i < 4 ==> worth(w, #[trigger] r@[i], at,
+                natural_worth(v, goes_on_by(|word: Text| has_word(k, word)))[i]) by {
+            let b = goes_on_by(|word: Text| has_word(k, word));
+            assert(true_when(w, unmixed, at, false));
+            assert(true_when(w, gone, at, b) && known_at(w, gone, at));
+        }
+    }
+    r
+}
+
 /// A column that is looked at as a whole before it is put in order.
 struct Look {
     /// The name that its text gets, and the text.
@@ -1898,7 +1928,7 @@ impl Look {
             text: (name, Term::call("cast", vec![of]).with("to", "string")),
             kinds,
         };
-        (look, natural(&text, mixes(&had), goes_on(&had)))
+        (look, keys_of_text(&text, &had))
     }
 }
 
