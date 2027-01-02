@@ -694,7 +694,23 @@ pub(super) proof fn lemma_ints(
     }
 }
 
+/// What is read of the two columns that hold the count and the values.
+proof fn lemma_the_two_read(q: Asked, row: Record)
+    requires
+        q.row == row,
+        placeable(row),
+    ensures
+        read(q, "$first"@) == value_at(row, "$first"@),
+        read(q, "$written"@) == opentide_semantics::value::one(value_at(row, "$written"@)),
+{
+    reveal_strlit("$first");
+    reveal_strlit("$written");
+    lemma_cell(row, "$first"@);
+    lemma_cell(row, "$written"@);
+}
+
 /// The terms of one place set it.
+#[verifier::spinoff_prover]
 proof fn lemma_place_set(
     at_place: Place,
     r: Term,
@@ -753,17 +769,10 @@ proof fn lemma_place_set(
             k as nat,
         ),
     ) by {
-        reveal_strlit("$first");
-        reveal_strlit("$written");
-        assert(q.row == s.row);
-        lemma_cell(s.row, "$first"@);
-        lemma_cell(s.row, "$written"@);
+        lemma_the_two_read(q, s.row);
         assert(worth(w, first, s, read(q, "$first"@)));
-        assert(read(q, "$first"@) == value_at(s.row, "$first"@));
         assert(worth(w, written, s, read(q, "$written"@)));
-        assert(read(q, "$written"@) == opentide_semantics::value::one(
-            value_at(s.row, "$written"@),
-        ));
+        assert(worth(w, nought, s, Value::Int(0)) && worth(w, past, s, Value::Int(17)));
         lemma_place_worth(
             w,
             s,
@@ -1096,6 +1105,19 @@ proof fn lemma_new_there(q: Asked, args: Seq<Arg>, depth: nat, i: int)
     all.lemma_filter_contains_rev(keep, found);
 }
 
+/// The elements of two lists, one after the other.
+proof fn lemma_two_flat(a: Value, b: Value)
+    ensures
+        seq![a, b].map_values(|x: Value| listed(x)).flatten() == listed(a) + listed(b),
+{
+    let each = seq![a, b].map_values(|x: Value| listed(x));
+    assert(each =~= seq![listed(a), listed(b)]);
+    reveal_with_fuel(Seq::flatten, 3);
+    assert(each.drop_first() =~= seq![listed(b)]);
+    assert(each.drop_first().drop_first() =~= Seq::<Seq<Value>>::empty());
+    assert(each.flatten() =~= listed(a) + listed(b));
+}
+
 /// The call of `list_concat` of two lists is their elements in a row.
 #[verifier::spinoff_prover]
 proof fn lemma_two_lists_worth(w: World, r: Term, args: Seq<Term>, s: Scope, a: Value, b: Value)
@@ -1116,12 +1138,7 @@ proof fn lemma_two_lists_worth(w: World, r: Term, args: Seq<Term>, s: Scope, a: 
             ) by {
             reveal(call_of);
             reveal(function);
-            let each = of.map_values(|x: Value| listed(x));
-            assert(each =~= seq![listed(a), listed(b)]);
-            reveal_with_fuel(Seq::flatten, 3);
-            assert(each.drop_first() =~= seq![listed(b)]);
-            assert(each.drop_first().drop_first() =~= Seq::<Seq<Value>>::empty());
-            assert(each.flatten() =~= listed(a) + listed(b));
+            lemma_two_flat(a, b);
         }
     }
     assert forall|i: int| 0 <= i < args.len() implies worth(w, #[trigger] args[i], s, of[i]) by {}
