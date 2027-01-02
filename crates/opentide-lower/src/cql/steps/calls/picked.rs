@@ -130,8 +130,14 @@ proof fn lemma_taken_flows(
         t.by == by_keys(Seq::empty(), false),
         forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
         forall|q: Stated, before: Events, after: Events| #[trigger]
-            (reading.gives)(q, before, after) == (plain_in(before, by)
-                ==> aggregates::select_from(q, before, by, fields, greatest, after)),
+            (reading.gives)(q, before, after) == (plain_in(before, by) ==> aggregates::select_from(
+                q,
+                before,
+                by,
+                fields,
+                greatest,
+                after,
+            )),
     ensures
         flow::flows(j, names, t, flow::behind(may, alone(reading))),
 {

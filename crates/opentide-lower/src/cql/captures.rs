@@ -592,12 +592,14 @@ impl Lowerer<'_> {
         let number = Term::constant(Constant::Int(i64::from(group)));
         proof_decl! { let ghost bare_number = number; }
         let number = term(&self.s, number, at);
-        proof_decl! { let ghost (r_, e_, l_, n_) = (raw_term, expression, loose, number); }
+        let searched = self.searched_values(cols, at);
+        proof_decl! { let ghost (r_, e_, l_, n_, o_) = (raw_term, expression, loose, number, searched); }
         let args = vec![
             Argument::Named("text".to_owned(), raw_term),
             Argument::Named("pattern".to_owned(), expression),
             Argument::Named("insensitive".to_owned(), loose),
             Argument::Named("group".to_owned(), number),
+            Argument::Named("event".to_owned(), searched),
         ];
         proof_decl! { let ghost asked_ = args@; }
         let elsewhere = self.asked_box("a free-text group", args, at);
@@ -615,6 +617,7 @@ impl Lowerer<'_> {
                     Value::Str(read_pattern(pattern)->0),
                     Value::Bool(all_flags(pattern, flags).contains('i')),
                     Value::Int(group as int),
+                    event_value(q),
                 ];
                 assert(worth(w, r_, s, values[0]));
                 lemma_text_worth(w, e_, s, re.pattern@);
@@ -622,6 +625,7 @@ impl Lowerer<'_> {
                 lemma_constant_worth(w, Constant::Int(group as i64), bare_number, s);
                 assert(worth(w, l_, s, values[2]));
                 assert(worth(w, n_, s, values[3]));
+                assert(worth(w, o_, s, values[4]));
                 assert forall|i: int| #![trigger asked_[i]] 0 <= i < asked_.len() implies (asked_[i] matches Argument::Named(_, x) && worth(w, x, s, values[i])) by {}
                 assert(worth(w, other, s, one(answer(w.env, "a free-text group"@, values))));
             }

@@ -32182,7 +32182,7 @@
    "function::regex"
   ],
   "says": "hand",
-  "source": "The expression is found in a field and not in @rawstring: two lines of a run are each asked for.",
+  "source": "The expression is found in a field and not in @rawstring: two lines of a run with the same @rawstring are each asked for.",
   "events": [
    {
     "fields": {
@@ -32192,7 +32192,7 @@
    },
    {
     "fields": {
-     "@rawstring": "second",
+     "@rawstring": "first",
      "m": "bob@x"
     }
    }
@@ -32210,21 +32210,11 @@
     "a free-text group": {
      "cases": [
       {
-       "args": [
-        "first",
-        "(\\w+)@x",
-        false,
-        1
-       ],
+       "args": ["first", "(\\w+)@x", false, 1, ["first", "ann@x"]],
        "gives": "ann"
       },
       {
-       "args": [
-        "second",
-        "(\\w+)@x",
-        false,
-        1
-       ],
+       "args": ["first", "(\\w+)@x", false, 1, ["first", "bob@x"]],
        "gives": "bob"
       }
      ]
