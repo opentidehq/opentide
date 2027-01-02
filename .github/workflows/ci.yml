@@ -295,13 +295,14 @@ jobs:
         run: python3 scripts/ci/anchor_drift.py --warn
 
       # Every crate's package names no oracle's reference. The release scans them too, but only then
-      # would a forbidden name merge green and fail it. Packing without the verify build compiles
-      # nothing.
+      # would a forbidden name merge green and fail it. Nor is a package larger than crates.io takes
+      # (tests/bench/sizes.toml). Packing without the verify build compiles nothing.
       - name: license scan (no oracle references)
         run: |
           set -euo pipefail
           python3 scripts/engine/release.py vendor
           cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-ci-anchor --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
+          python3 scripts/av/sizes.py target/package
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
           bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-ci-anchor crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
