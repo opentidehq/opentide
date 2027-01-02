@@ -212,7 +212,13 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
                         && one.value.parse::<u32>().is_ok_and(|n| n <= 1000)
                 }) =>
         {
-            kind = 0;
+            // One row has one order (`started::made_rows`).
+            let many = |one: &str| one.parse::<u32>().is_ok_and(|n| n > 1);
+            kind = if of.stages[0].options.iter().any(|one| many(&one.value)) {
+                0
+            } else {
+                2
+            };
         }
         Does::Inputlookup(Some(_)) | Does::Macro(_) => kind = 0,
         Does::Unread if is_boxed(&of.stages[0]) => kind = 0,

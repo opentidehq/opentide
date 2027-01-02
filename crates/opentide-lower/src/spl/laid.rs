@@ -401,6 +401,8 @@ pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
         0
     } else if of.does is Tstats {
         1
+    } else if of.does is Makeresults && super::started::made_n(of) <= 1 {
+        2
     } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro
         || of.does is Unread {
         0
