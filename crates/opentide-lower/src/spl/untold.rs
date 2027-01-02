@@ -131,7 +131,7 @@ fn may_be(listed: &str, name: &str) -> bool {
     };
     (after.char_indices().map(|(i, _)| i))
         .chain([after.len()])
-        .any(|i| may_be(rest, &after[i..]))
+        .any(|i| after.get(i..).is_some_and(|tail| may_be(rest, tail)))
 }
 
 /// Whether a term is a subsearch, or has one (`asked::no_rows`).
