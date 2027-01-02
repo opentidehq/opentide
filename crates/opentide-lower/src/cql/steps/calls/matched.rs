@@ -1932,10 +1932,7 @@ impl Lowerer<'_> {
                 && is_matched(How { mode: mode_of(mode.0, mode.1), ignore: words.0 }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty(), words.1),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn matched_asked<'a>(
-        &self,
-        call: &'a Call,
-    ) -> Option<FileAndKeys<'a>> {
+    fn matched_asked<'a>(&self, call: &'a Call) -> Option<FileAndKeys<'a>> {
         let parameters = [
             "file",
             "field",
@@ -2015,9 +2012,7 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let Some((file, fields, columns, mode, (ignore, strict))) =
-            self.matched_asked(call)
-        else {
+        let Some((file, fields, columns, mode, (ignore, strict))) = self.matched_asked(call) else {
             return false;
         };
 
