@@ -1743,6 +1743,7 @@ impl Term {
             lemma_under(json(r)->Object_0, "const"@, -1);
             lemma_under(json(r)->Object_0, "field"@, -1);
             lemma_under(json(r)->Object_0, "bool"@, -1);
+            lemma_under(json(r)->Object_0, "row"@, -1);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())) by {

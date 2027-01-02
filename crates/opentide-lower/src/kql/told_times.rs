@@ -35,6 +35,8 @@ use super::convert::{converted, lowercased};
 #[cfg(verus_keep_ghost)]
 use super::frame::{covered, lemma_timed_means};
 #[cfg(verus_keep_ghost)]
+use super::looked_up::is_if_exists;
+#[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
     binned_type, builtin, builtin_type, conversion_target, is_parse_json, is_window,
 };
@@ -880,6 +882,7 @@ proof fn lemma_row_covers(q: Asked, e: Expr, name: Text, args: Seq<Expr>)
     requires
         q.group is None,
         is_call(e, name, args),
+        name != "ingestion_time"@ && !is_if_exists(name),
         forall|i: int| 0 <= i < args.len() ==> covered(q, #[trigger] args[i]),
         timed_by(name, args.map_values(|a: Expr| Argument::Of(a))) is None,
         is_told_so(
@@ -956,6 +959,10 @@ proof fn check_a_row_of_a_constant_is_covered(q: Asked, ago: Expr, n: Expr, star
     ensures
         covered(q, start),
 {
+    reveal_strlit("startofday");
+    reveal_strlit("ingestion_time");
+    reveal_strlit("column_ifexists");
+    reveal_strlit("columnifexists");
     lemma_starts_days(q, ago, n);
     lemma_row_covers(q, start, "startofday"@, seq![ago, n]);
 }

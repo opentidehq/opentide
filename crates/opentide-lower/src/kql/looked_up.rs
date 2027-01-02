@@ -21,7 +21,9 @@ use super::frame::{
     means_term, ready, walks, walks_term,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{conversion_target, is_parse_json, is_window};
+use super::meaning::calls::{
+    builtin, builtin_type, conversion_target, is_parse_json, is_window, typed_by,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::grouped::{boxed_aggregate, is_aggregate};
 #[cfg(verus_keep_ghost)]
@@ -43,6 +45,8 @@ use crate::form::{Unknown, Value as _};
 use crate::made::{plainly, says_term, term_opens};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+#[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::lemma_wider_worth_any;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{
@@ -51,6 +55,7 @@ use crate::told::outcomes::{
 
 /// The letters of some names.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
@@ -147,6 +152,7 @@ proof fn lemma_no_aggregate(name: Text)
     ensures
         !is_aggregate(name),
 {
+    reveal(is_aggregate);
     reveal(boxed_aggregate);
     names!["column_ifexists" "columnifexists" "ingestion_time"];
     names!["count" "countif" "sum" "sumif" "avg" "avgif" "min" "minif" "max" "maxif" "dcount"];
@@ -218,6 +224,65 @@ spec fn read_or(q: Asked, name: Text, other: Expr) -> Comes {
     }
 }
 
+/// The type of such a call: that of the column, or of what the query gives instead.
+#[verifier::spinoff_prover]
+proof fn lemma_type_there(
+    rows: RowsSay,
+    name: Text,
+    types: Seq<Type>,
+    first: Option<Value>,
+    asks_type: Option<Type>,
+    columns: Seq<(Text, Type)>,
+)
+    requires
+        is_if_exists(name) && types.len() == 2 && first is Some && first->0 is Str || name
+            == "ingestion_time"@ && types.len() == 0,
+    ensures
+        builtin_type(rows, name, types, first, asks_type, columns) == (if types.len() == 0 {
+            Type::Time
+        } else {
+            match found(columns, doubled(first->0->Str_0)) {
+                Some(ty) => ty,
+                None => types[1],
+            }
+        }),
+{
+    lemma_names(name);
+    names!["datetime_diff" "datetime_part" "datepart"];
+}
+
+/// The value of it.
+#[verifier::spinoff_prover]
+proof fn lemma_value_there(
+    q: Asked,
+    name: Text,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+    writtens: Seq<bool>,
+    asks_type: Option<Type>,
+)
+    requires
+        is_if_exists(name) && args.len() == 2 && consts[0] is Some && consts[0]->0 is Str || name
+            == "ingestion_time"@ && args.len() == 0,
+    ensures
+        builtin(q, name, args, types, consts, writtens, asks_type) == (if args.len() == 0 {
+            just(one(column(Value::Map(q.row), "$arrived"@)))
+        } else {
+            let of = doubled(consts[0]->0->Str_0);
+            match found(q.columns, of) {
+                Some(ty) => meaning::read(q, of, ty),
+                None => if q.open {
+                    either(meaning::read(q, of, Type::Unknown), args[1])
+                } else {
+                    args[1]
+                },
+            }
+        }),
+{
+    lemma_names(name);
+}
+
 /// What KQL means by such a call: the column, or what the query gives instead.
 #[verifier::spinoff_prover]
 proof fn lemma_meant(q: Asked, of: Expr, c: Call)
@@ -241,17 +306,30 @@ proof fn lemma_meant(q: Asked, of: Expr, c: Call)
                 read_or(q, name, other)(f) ==> meaning::value(q, of)(f)
         },
 {
+    hide(builtin);
+    hide(builtin_type);
     lemma_names(c.name@);
     lemma_builtin_type(q, of, c);
     lemma_builtin(q, of, c);
+    let (args, types) = (meaning::arguments(q, of), meaning::argument_types(q, of));
+    let (consts, writtens) = (meaning::constants(q, c), meaning::writtens(q, c));
     if c.args@.len() == 2 {
         assert(text_written(c.args@[0]) matches Some(t) && constant(q, said(c.args@[0])) == Some(
             Value::Str(t),
         ));
-        assert(meaning::constants(q, c)[0] == meaning::constant_argument(q, c, 0));
-        assert(meaning::arguments(q, of)[1] == meaning::value(q, said(c.args@[1])));
-        assert(meaning::argument_types(q, of)[1] == type_of(q, said(c.args@[1])));
+        assert(consts[0] == meaning::constant_argument(q, c, 0));
+        assert(args[1] == meaning::value(q, said(c.args@[1])));
+        assert(types[1] == type_of(q, said(c.args@[1])));
     }
+    lemma_type_there(
+        q.rows,
+        c.name@,
+        types,
+        meaning::constant_argument(q, c, 0),
+        typed_by(c.args@),
+        q.columns,
+    );
+    lemma_value_there(q, c.name@, args, types, consts, writtens, typed_by(c.args@));
 }
 
 /// `ingestion_time()` is when the row arrived.
