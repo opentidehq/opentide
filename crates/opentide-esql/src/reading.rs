@@ -1127,21 +1127,29 @@ fn asked_of_index(of: &mut Expr, computed: &[String]) {
     }
 }
 
+/// Whether a column holds texts that the index has only the words of, so that the engine reads
+/// each. The query doesn't say so: a column is taken to hold keywords unless ECS says otherwise.
+// unproved(library): it searches the catalog
+fn is_text(name: &str) -> bool {
+    let ty = opentide_ecs::field_type(name).map(|(_, ty)| ty);
+    matches!(ty, Some("text" | "match_only_text"))
+}
+
 /// Whether the index can answer a condition.
 // unproved(library): only the reader reads it
 fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
-    let is_column =
-        |of: &Expr| matches!(&of.says, Says::Name(Some(name)) if !computed.contains(name));
+    let is_column = |of: &Expr| matches!(&of.says, Says::Name(Some(name)) if !computed.contains(name) && !is_text(name));
     let is_constant = |of: &Expr| !of.has_name && !of.has_parameter;
     let is_in_index = |of: &Expr| depth < DEEPEST && is_in_index(of, computed, depth + 1);
     match &of.says {
         Says::All(parts) | Says::Any(parts) => parts.iter().all(is_in_index),
         Says::Not(of) => is_in_index(of),
         // `(n == 1 AND m == 2) == false` is a `NOT`.
-        Says::Compare(Compare::Eq | Compare::Ne, left, right)
-            if matches!(right.says, Says::Bool(_)) && !is_column(left) =>
+        Says::Compare(Compare::Eq | Compare::Ne, of, value)
+        | Says::Compare(Compare::Eq | Compare::Ne, value, of)
+            if matches!(value.says, Says::Bool(_)) && !is_column(of) =>
         {
-            is_in_index(left)
+            is_in_index(of)
         }
         Says::Null => true,
         Says::Compare(_, left, right) => {
@@ -1163,6 +1171,7 @@ fn without_listed_nulls(of: &mut Expr) {
         Says::All(parts) | Says::Any(parts) => parts.iter_mut().for_each(without_listed_nulls),
         Says::Not(of) => without_listed_nulls(of),
         Says::Compare(Compare::Eq | Compare::Ne, of, value)
+        | Says::Compare(Compare::Eq | Compare::Ne, value, of)
             if matches!(value.says, Says::Bool(_)) =>
         {
             without_listed_nulls(of);
@@ -1298,6 +1307,22 @@ fn is_sum(node: &SyntaxNode) -> bool {
             )
 }
 
+/// Whether an expression can be taken for whole numbers, whose sums the engine solves, and not
+/// those of a `double`. The query doesn't say the type of a column: one is taken to be whole
+/// unless ECS says otherwise.
+// unproved(library): it searches the catalog
+fn is_whole(of: &Expr) -> bool {
+    match &of.says {
+        Says::Name(Some(name)) => {
+            let ty = opentide_ecs::field_type(name).map(|(_, ty)| ty);
+            !matches!(ty, Some("double" | "float" | "half_float" | "scaled_float"))
+        }
+        Says::Call(call) if call.name == "abs" => call.args.iter().all(is_whole),
+        Says::Call(call) => call.name == "length",
+        _ => false,
+    }
+}
+
 /// A whole number as the query writes it, with a `-` before it or without.
 // unproved(library): `std` reads the number
 fn whole(of: &Expr) -> Option<i64> {
@@ -1371,7 +1396,7 @@ fn solved(of: &Expr) -> Option<Expr> {
                 }
                 of
             }
-            _ if is_sum && side.has_name => break,
+            _ if is_sum && is_whole(side) => break,
             _ => return None,
         };
         is_sum = true;
@@ -2057,17 +2082,29 @@ impl Reader<'_> {
             |command: &SyntaxNode| matches!(command.kind(), K::WHERE_COMMAND | K::STATS_COMMAND);
         let mut command = node.ancestors().find(of)?;
         let mut computed = Vec::new();
-        while let Some(before) = command.prev_sibling() {
+        // The reader asks this of every `WHERE`, so a query of thousands is not walked for each.
+        for _ in 0..MOST_SIDES {
+            let before = command.prev_sibling()?;
             match before.kind() {
                 K::FROM_COMMAND => {
                     let is_plain = !before
                         .descendants()
                         .any(|of| of.kind() == K::SOURCE_SUBQUERY);
+                    // The index has no `_id` and its like to search, but the name of the index.
+                    let metadata = before
+                        .descendants()
+                        .filter(|of| of.kind() == K::METADATA_FIELD);
+                    let metadata = metadata.map(|of| self.text(&of).to_owned());
+                    computed.extend(metadata.filter(|name| name != "_index"));
                     return is_plain.then_some(computed);
                 }
                 K::WHERE_COMMAND | K::KEEP_COMMAND | K::DROP_COMMAND | K::SORT_COMMAND => {}
                 K::EVAL_COMMAND => {
-                    for field in before.children().filter(|of| has(of, K::EQ)) {
+                    for field in before.children() {
+                        // One without a name is called by its words.
+                        if !has(&field, K::EQ) {
+                            return None;
+                        }
                         computed.push(self.name(&field.children().next()?)?);
                     }
                 }
@@ -2151,8 +2188,12 @@ impl Reader<'_> {
                     says: self.within_of(&of, is_not, depth),
                 };
             }
-            let of = self.expr(&of, depth);
-            return if is_not { denying(of) } else { of };
+            let mut of = self.expr(&of, depth);
+            if is_not {
+                self.null_under_not(&mut of, false);
+                return denying(of);
+            }
+            return of;
         }
         let is_and = (of.kind() == K::AND_EXPRESSION) != is_not;
         let mut sides: Vec<(SyntaxNode, bool)> = Vec::new();
@@ -2224,6 +2265,9 @@ impl Reader<'_> {
     /// a list, for which the `OR` would be null. Measured on 9.5.6.
     // unproved(library): it walks `rowan` nodes
     fn without_wider(&self, sides: &mut Vec<(SyntaxNode, bool)>) {
+        if !sides.iter().any(|(side, _)| is_logic(side)) {
+            return;
+        }
         let is_one = |(side, _): &&(SyntaxNode, bool)| !is_logic(side);
         let plain: Vec<_> = sides
             .iter()
