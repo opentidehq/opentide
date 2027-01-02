@@ -37,8 +37,7 @@
 //! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
 //! for which the joined rows are tested (`whole::says_values`), that of the query and of its events
 //! `zeroed::zeros_plain` and `zeros_typed` hold, by which the filters of the zero values are the
-//! right ones (`zeroed::lemma_zeros_right`), that no column of an input has a name that the lowering
-//! gives one of its own (`aboved::own_columns`), that the fields of the lines of a placeholder are
+//! right ones (`zeroed::lemma_zeros_right`), that the fields of the lines of a placeholder are
 //! of one type that is no double (`zeroed::values_plain`, `values_typed`), by which its column in a
 //! joined row has what the events hold, and that the columns of the placeholders have a
 //! value on each row (`handing::has_values`). Of the names of the query, that they stand apart

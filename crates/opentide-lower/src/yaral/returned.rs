@@ -134,10 +134,10 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 /// that has lost a filter of a zero value (`plans::zeros_put`) or that reads another table than that
 /// of the events (`joins::is_source_of`) is not one that `assembled` holds of.
 ///
-/// Not all of it is of the source: it asks `aboved::own_columns`, that no column of an input has a
-/// name that the lowering gives one of its own, and `ordinary::lines_ready` (in
-/// `ruled::inputs_stored`), which is of what the lowering reads of the lines. That the lowering took
-/// the source that the meaning gives each variable is proved (`sourced`), and no part of it. Of the aggregates it asks that their arguments can be asked of the events of each joined
+/// Not all of it is of the source: it asks `ordinary::lines_ready` (in `ruled::inputs_stored`),
+/// which is of what the lowering reads of the lines. That the lowering took the source that the
+/// meaning gives each variable is proved (`sourced`), as is that no column of an input has a name
+/// that the lowering gives one of its own (`columns::spares_names`), and no part of it. Of the aggregates it asks that their arguments can be asked of the events of each joined
 /// row, and that what stands above the `group` can be asked of each group
 /// (`ruled::groups_all_asked`): that the aggregates read what the pages read is proved, and no part
 /// of it.

@@ -4,7 +4,8 @@
 //! are all plain ([`reads_plainly`]): each column is that of a field of the text, and what is
 //! unnested are the repeated fields on their way ([`is_laid`]). A column that the lowering read and
 //! the text has no field for would be one that nobody asked for: then the whole query is a box.
-use opentide_core::ByteSpan;
+//!
+//! Verus: proved in #5246
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -12,17 +13,18 @@ use opentide_yaral::reading::Path as Written;
 use opentide_yaral::reading::{Kind, Line, Part, Query};
 use vstd::prelude::*;
 
+use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::beside::beside;
 use super::fields::{self, Input, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{grows, has, input_grows, own_root, source_root};
 #[cfg(verus_keep_ghost)]
-use super::laid::{laid_out, message_at, opens_for, plain_raw, under_of};
+use super::laid::{laid_out, lemma_opens_for_more, message_at, opens_for, plain_raw, under_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Root, Step};
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::{prefix, steps_of};
+use super::meaning::fields::{prefix, step_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::reads;
 #[cfg(verus_keep_ghost)]
@@ -30,10 +32,12 @@ use super::own::{of_a_time, typed_as};
 use super::parts::{parts_of, takes_list};
 #[cfg(verus_keep_ghost)]
 use super::parts::{pointed, preorder, preorders};
+#[cfg(verus_only)]
+use super::plans::ends_there;
+use super::plans::says_nothing_after;
 use super::query::said;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, below_root, own_name, walked, written_as};
-use super::Lowering;
 
 verus! {
 
@@ -90,9 +94,7 @@ pub(super) open spec fn reads_plainly(query: Query) -> bool {
             #[trigger] said_parts(query.condition@)[k],
         )
     &&& query.matched@.len() <= 1
-    &&& query.select@.len() == 0
-    &&& query.dedup@.len() == 0
-    &&& query.order@.len() == 0
+    &&& ends_there(query)
 }
 
 /// Whether a field is the event's own id or time, which has no column here.
@@ -105,20 +107,24 @@ pub(super) open spec fn reads_of(part: Part, var: Text) -> bool {
     part.is matches Kind::Field(path) && path.of@ == var && !is_own(path)
 }
 
+/// The path that a part is.
+pub(super) open spec fn field_in(part: Part) -> Written {
+    match part.is {
+        Kind::Field(path) => path,
+        _ => arbitrary(),
+    }
+}
+
+/// Whether some steps are those of a field that some parts have of a variable.
+pub(super) open spec fn has_steps(parts: Seq<Part>, var: Text, steps: Seq<Step>) -> bool {
+    exists|k: int|
+        0 <= k < parts.len() && reads_of(#[trigger] parts[k], var) && steps_of(field_in(parts[k]))
+            == steps
+}
+
 /// Whether some steps are those of the fields that some parts have of a variable.
-pub(super) open spec fn are_steps_of(
-    read: Seq<Seq<Step>>,
-    parts: Seq<Part>,
-    var: Text,
-) -> bool {
-    &&& forall|i: int|
-        0 <= i < read.len() ==> exists|k: int|
-            0 <= k < parts.len() && reads_of(#[trigger] parts[k], var) && (
-            #[trigger] read[i]) == steps_of(parts[k].is->Field_0)
-    &&& forall|k: int|
-        0 <= k < parts.len() && reads_of(#[trigger] parts[k], var) ==> read.contains(
-            steps_of(parts[k].is->Field_0),
-        )
+pub(super) open spec fn are_steps_of(read: Seq<Seq<Step>>, parts: Seq<Part>, var: Text) -> bool {
+    forall|steps: Seq<Step>| #[trigger] read.contains(steps) <==> has_steps(parts, var, steps)
 }
 
 /// Whether an input sets the columns of the fields that some parts have of its variable, and
@@ -134,6 +140,57 @@ pub(super) open spec fn is_laid(input: Input, parts: Seq<Part>) -> bool {
         )
 }
 
+/// One part more, and the steps of its field where it has a column.
+proof fn lemma_steps_more(read: Seq<Seq<Step>>, parts: Seq<Part>, k: int, var: Text)
+    requires
+        0 <= k < parts.len(),
+        are_steps_of(read, parts.take(k), var),
+    ensures
+        !reads_of(parts[k], var) ==> are_steps_of(read, parts.take(k + 1), var),
+        reads_of(parts[k], var) ==> are_steps_of(
+            read.push(steps_of(field_in(parts[k]))),
+            parts.take(k + 1),
+            var,
+        ),
+{
+    let (had, now) = (parts.take(k), parts.take(k + 1));
+    let one = steps_of(field_in(parts[k]));
+    assert(now[k] == parts[k]);
+    assert forall|steps: Seq<Step>|
+        has_steps(now, var, steps) == (has_steps(had, var, steps) || (reads_of(parts[k], var) && one
+            == steps)) by {
+        if has_steps(had, var, steps) {
+            let j = choose|j: int|
+                0 <= j < had.len() && reads_of(#[trigger] had[j], var) && steps_of(field_in(had[j]))
+                    == steps;
+            assert(now[j] == had[j]);
+        }
+        if has_steps(now, var, steps) {
+            let j = choose|j: int|
+                0 <= j < now.len() && reads_of(#[trigger] now[j], var) && steps_of(field_in(now[j]))
+                    == steps;
+            if j < k {
+                assert(now[j] == had[j]);
+            }
+        }
+    }
+    let more = read.push(one);
+    assert forall|steps: Seq<Step>| #[trigger]
+        more.contains(steps) == (read.contains(steps) || one == steps) by {
+        if read.contains(steps) {
+            let i = choose|i: int| 0 <= i < read.len() && read[i] == steps;
+            assert(more[i] == steps);
+        }
+        assert(more[read.len() as int] == one);
+        if more.contains(steps) {
+            let i = choose|i: int| 0 <= i < more.len() && more[i] == steps;
+            if i < read.len() {
+                assert(read[i] == steps);
+            }
+        }
+    }
+}
+
 /// Whether the rows of each input are events.
 pub(super) open spec fn events_alone(inputs: Seq<Input>) -> bool {
     forall|i: int| 0 <= i < inputs.len() ==> (#[trigger] inputs[i]).source is Events
@@ -142,6 +199,12 @@ pub(super) open spec fn events_alone(inputs: Seq<Input>) -> bool {
 /// Whether every input is laid by what a query reads.
 pub(super) open spec fn all_laid(l: Lowering, query: Query) -> bool {
     forall|i: int| 0 <= i < l.inputs@.len() ==> is_laid(#[trigger] l.inputs@[i], reading(query))
+}
+
+/// The same of a lowering of a rule over events alone, where the query reads plain fields alone.
+pub(super) open spec fn laid_anew(l: Lowering, query: Query) -> bool {
+    !l.search && reads_plainly(query) && events_alone(l.inputs@) && l.profile.says().language
+        == "yaral"@ ==> all_laid(l, query)
 }
 
 } // verus!
@@ -275,6 +338,8 @@ fn sets_name(input: &Input, name: &str) -> bool {
         let mut k = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                d < input.depths@.len(),
+                sets@ == input.depths@[d as int].0@,
                 k <= sets@.len(),
                 forall|j: int| 0 <= j < k ==> (#[trigger] sets@[j]).0@ != name@,
             decreases sets@.len() - k,
@@ -282,6 +347,65 @@ fn sets_name(input: &Input, name: &str) -> bool {
         while k < sets.len() {
             if sets[k].0.as_str() == name {
                 proof! { assert(input.depths@[d as int].0@[k as int].0@ == name@); }
+                return true;
+            }
+            k += 1;
+        }
+        d += 1;
+    }
+    false
+}
+
+/// Whether a name has a bracket, as that of a place or a key has.
+#[verus_spec(r =>
+    ensures
+        r == beside(name@),
+)]
+fn is_beside(name: &str) -> bool {
+    let len = name.unicode_len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= len,
+            len == name@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] name@[k] != '[',
+        decreases len - i,
+    ))]
+    while i < len {
+        if name.get_char(i) == '[' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether an input has a column of such a name.
+#[verus_spec(r =>
+    ensures
+        !r ==> forall|name: Text| #[trigger] input.sets(name) ==> !beside(name),
+)]
+fn sets_beside(input: &Input) -> bool {
+    let mut d = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            d <= input.depths@.len(),
+            forall|e: int, k: int| 0 <= e < d && 0 <= k < input.depths@[e].0@.len() ==> !beside(
+                (#[trigger] input.depths@[e].0@[k]).0@,
+            ),
+        decreases input.depths@.len() - d,
+    ))]
+    while d < input.depths.len() {
+        let sets = &input.depths[d].0;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= sets@.len(),
+                forall|j: int| 0 <= j < k ==> !beside((#[trigger] sets@[j]).0@),
+            decreases sets@.len() - k,
+        ))]
+        while k < sets.len() {
+            if is_beside(sets[k].0.as_str()) {
                 return true;
             }
             k += 1;
@@ -333,11 +457,7 @@ fn sets_all(now: &Input, was: &Input) -> bool {
         reads_plainly(*query) && pointed(all@) == reading(*query) ==> r,
 )]
 fn may_read_plainly(query: &Query, all: &[&Part]) -> bool {
-    if query.matched.len() > 1
-        || !query.select.is_empty()
-        || !query.dedup.is_empty()
-        || !query.order.is_empty()
-    {
+    if query.matched.len() > 1 || !says_nothing_after(query) {
         return false;
     }
     let mut i = 0;
@@ -380,11 +500,13 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == (Lowering { inputs: final(self).inputs, ..*old(self) }),
             grows(*old(self), *final(self)),
-            r && reads_plainly(*query) && events_alone(old(self).inputs@)
-                && old(self).profile.says().language == "yaral"@ ==> all_laid(*final(self), *query),
+            r ==> laid_anew(*final(self), *query),
     )]
     pub(super) fn lay_anew(&mut self, query: &Query) -> bool {
         let all = all_of(query);
+        if self.search {
+            return true;
+        }
         if !may_read_plainly(query, all.as_slice()) {
             return true;
         }
@@ -403,10 +525,24 @@ impl Lowering<'_, '_> {
             decreases self.inputs@.len() - i,
         ))]
         while i < self.inputs.len() {
+            proof! {
+                if reads_plainly(*query) {
+                    assert forall|k: int| 0 <= k < all@.len() implies part_plain(*#[trigger] all@[k]) by {
+                        assert(pointed(all@)[k] == *all@[k]);
+                    }
+                }
+            }
             if matches!(self.inputs[i].source, Source::Events) && !self.lay_one(i, all.as_slice()) {
                 return false;
             }
             i += 1;
+        }
+        proof! {
+            if events_alone(self.inputs@) {
+                assert forall|k: int| 0 <= k < old(self).inputs@.len() implies (#[trigger] old(self).inputs@[k]).source is Events by {
+                    assert(self.inputs@[k].source is Events);
+                }
+            }
         }
         true
     }
@@ -419,9 +555,8 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == (Lowering { inputs: final(self).inputs, ..*old(self) }),
             final(self).inputs@.len() == old(self).inputs@.len(),
-            forall|k: int| 0 <= k < old(self).inputs@.len() && k != input ==> #[trigger] final(
-                self,
-            ).inputs@[k] == old(self).inputs@[k],
+            forall|k: int| 0 <= k < old(self).inputs@.len() && k != input
+                ==> #[trigger] final(self).inputs@[k] == old(self).inputs@[k],
             input_grows(old(self).inputs@[input as int], final(self).inputs@[input as int]),
             r && old(self).profile.says().language == "yaral"@ && (forall|k: int|
                 0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k])) ==> is_laid(
@@ -434,39 +569,93 @@ impl Lowering<'_, '_> {
         let mut made = Input::new(was.var.as_str(), Source::Events, was.at);
         proof_decl! { let ghost mut read = Seq::<Seq<Step>>::empty(); }
         let mut k = 0;
+        proof! { assert(pointed(all@).take(0) =~= Seq::<Part>::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                input < self.inputs@.len(),
+                *was == self.inputs@[input as int],
                 k <= all@.len(),
                 made.source is Events,
                 made.var@ == was.var@,
                 self.profile.says().language == "yaral"@ && (forall|k: int|
                     0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k])) ==> {
                     &&& laid_out(made.depths@, message_at(made.source))
-                    &&& forall|name: Text| #[trigger] made.sets(name) ==> !beside(name)
                     &&& are_steps_of(read, pointed(all@).take(k as int), was.var@)
                     &&& opens_for(made.depths@, message_at(made.source), read)
                 },
             decreases all@.len() - k,
         ))]
         while k < all.len() {
-            if let Kind::Field(path) = &all[k].is {
-                if path.of.as_str() == was.var.as_str() {
+            proof_decl! {
+                let ghost laid = self.profile.says().language == "yaral"@ && (forall|k: int|
+                    0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k]));
+                let ghost had = read;
+            }
+            proof! {
+                assert(pointed(all@)[k as int] == *all@[k as int]);
+                if laid {
+                    assert(part_plain(*all@[k as int]));
+                    lemma_steps_more(had, pointed(all@), k as int, was.var@);
+                }
+            }
+            match &all[k].is {
+                Kind::Field(path) if path.of.as_str() == was.var.as_str() => {
                     let (root, raw) = fields::root_in(&Source::Events, path.steps.as_slice());
+                    proof! {
+                        assert(under_of(path.steps@) =~= steps_of(*path));
+                        assert(path.steps@.map_values(|step: fields::Raw| step_of(step)) =~= steps_of(*path));
+                    }
                     let typed = fields::walk(root, raw);
                     let name = fields::written(typed.steps.as_slice());
                     if !is_own_name(name.as_str()) {
                         let at = self.session.place(all[k].at);
+                        proof_decl! { let ghost before = made; }
                         made.read(self.profile, &typed, false, at);
-                        proof! { read = read.push(steps_of(*path)); }
+                        proof! {
+                            let under = steps_of(*path);
+                            if laid && path_plain(*path) {
+                                assert(typed_as(typed.steps@, typed.zero, typed.list, typed.timed, own_root(before.source), path.steps@));
+                                lemma_opens_for_more(
+                                    made.depths@,
+                                    before.depths@,
+                                    message_at(made.source),
+                                    under,
+                                    under.len() as int,
+                                    read,
+                                );
+                            }
+                            read = read.push(under);
+                        }
                     }
                 }
+                _ => {}
             }
             k += 1;
         }
-        if !sets_all(&made, was) {
+        if !sets_all(&made, was) || sets_beside(&made) {
             return false;
         }
+        proof_decl! { let ghost old_one = *was; }
         self.inputs[input].depths = made.depths;
+        proof! {
+            let now = self.inputs@[input as int];
+            assert(now.depths == made.depths);
+            assert forall|name: Text| #[trigger] now.sets(name) implies made.sets(name) by {
+                let (d, j) = choose|d: int, j: int|
+                    0 <= d < now.depths@.len() && 0 <= j < now.depths@[d].0@.len() && (
+                    #[trigger] now.depths@[d].0@[j]).0@ == name;
+                assert(made.depths@[d].0@[j].0@ == name);
+            }
+            assert forall|name: Text| #[trigger] has(old_one, name) implies has(now, name) by {
+                assert(old_one.sets(name));
+                assert(made.sets(name));
+                let (d, j) = choose|d: int, j: int|
+                    0 <= d < made.depths@.len() && 0 <= j < made.depths@[d].0@.len() && (
+                    #[trigger] made.depths@[d].0@[j]).0@ == name;
+                assert(now.depths@[d].0@[j].0@ == name);
+            }
+            assert(pointed(all@).take(k as int) =~= pointed(all@));
+        }
         true
     }
 }
