@@ -21,8 +21,8 @@ use vstd::prelude::*;
 use super::Kql;
 use super::extended::{
     all_mean, all_own, bared, covers_items, is_new, is_own, is_plain, item_name, item_value,
-    lemma_all_mean, lemma_bare_each, lemma_named_so, lemma_one_fate, names_plain, typed_so,
-    values_in,
+    lemma_all_mean, lemma_bare_each, lemma_named_so, lemma_one_fate, lemma_own_is_told,
+    names_plain, typed_so, values_in,
 };
 use super::frame::{covered, goes_on, had_room, known, means_term, walks_terms};
 use super::meaning::tables::named::{
@@ -121,7 +121,7 @@ pub(in crate::kql) open spec fn set_before(kept: Seq<bool>, n: nat) -> nat
     }
 }
 
-proof fn lemma_set_before(kept: Seq<bool>, m: nat, n: nat)
+pub(in crate::kql) proof fn lemma_set_before(kept: Seq<bool>, m: nat, n: nat)
     requires
         m <= n <= kept.len(),
     ensures
@@ -136,7 +136,7 @@ proof fn lemma_set_before(kept: Seq<bool>, m: nat, n: nat)
     }
 }
 
-proof fn lemma_set_before_more(kept: Seq<bool>, more: bool, n: nat)
+pub(in crate::kql) proof fn lemma_set_before_more(kept: Seq<bool>, more: bool, n: nat)
     requires
         n <= kept.len(),
     ensures
@@ -428,6 +428,7 @@ proof fn lemma_project_names(q: Asked, t: Tabled, s: Stage)
 {
     let items = items_of(s);
     let first = first_names(t.columns, Seq::empty(), items, items.len());
+    lemma_own_is_told(items);
     lemma_named_so(q, t, s, Seq::empty(), items.len());
     assert forall|i: int, j: int| 0 <= i < j < first.len() implies #[trigger] first[i]
         != #[trigger] first[j] by {
@@ -584,7 +585,12 @@ proof fn lemma_left_is_meant(q: Asked, t: Tabled, rows: Seq<Record>, i: int, it:
 
 /// What some places give, and the same with values that are there between them: both stop
 /// alike, and where they do not the values are the same.
-proof fn lemma_between(vs: Seq<Fate<Value>>, all: Seq<Fate<Value>>, kept: Seq<bool>, n: nat)
+pub(in crate::kql) proof fn lemma_between(
+    vs: Seq<Fate<Value>>,
+    all: Seq<Fate<Value>>,
+    kept: Seq<bool>,
+    n: nat,
+)
     requires
         n <= kept.len() == all.len(),
         vs.len() == set_before(kept, kept.len()),
@@ -798,7 +804,7 @@ proof fn lemma_split_sizes(
 }
 
 /// The number of the item that the `k`-th column set is of.
-spec fn nth_set(kept: Seq<bool>, k: nat, n: nat) -> int
+pub(in crate::kql) open spec fn nth_set(kept: Seq<bool>, k: nat, n: nat) -> int
     decreases n,
 {
     if n == 0 {
@@ -810,7 +816,7 @@ spec fn nth_set(kept: Seq<bool>, k: nat, n: nat) -> int
     }
 }
 
-proof fn lemma_nth_set(kept: Seq<bool>, k: nat, n: nat)
+pub(in crate::kql) proof fn lemma_nth_set(kept: Seq<bool>, k: nat, n: nat)
     requires
         n <= kept.len(),
         k < set_before(kept, n),

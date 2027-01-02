@@ -103,6 +103,7 @@ mod list_slice;
 #[cfg(verus_keep_ghost)]
 mod listed;
 mod literal;
+mod looked_up;
 #[cfg(verus_keep_ghost)]
 mod matched;
 #[cfg(verus_keep_ghost)]
@@ -137,6 +138,8 @@ mod read;
 #[cfg(verus_keep_ghost)]
 mod renamed;
 mod reparsed;
+#[cfg(verus_keep_ghost)]
+mod rewritten;
 mod rows;
 mod scalar;
 #[cfg(verus_keep_ghost)]
