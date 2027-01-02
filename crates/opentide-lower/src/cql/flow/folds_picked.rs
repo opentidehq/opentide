@@ -26,7 +26,40 @@ use super::super::stages::aggregates::{extreme_event, gives_one, picks, select_f
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Asked, Events, number_of, there};
 #[cfg(verus_keep_ghost)]
-use super::folds_latest::{by_rows, height, taken_row};
+use super::super::meaning::{Asked as AskedRow, field};
+#[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+#[cfg(verus_keep_ghost)]
+use super::columns::{lemma_field_settled, settled};
+#[cfg(verus_keep_ghost)]
+use super::folds::{Said, says_at, says_of};
+#[cfg(verus_keep_ghost)]
+use super::folds_latest::{
+    by_rows, height, last_in_order, lemma_greatest, taken_row,
+};
+#[cfg(verus_keep_ghost)]
+use super::sort_page::lemma_numbers;
+#[cfg(verus_keep_ghost)]
+use super::ways::number_key;
+#[cfg(verus_keep_ghost)]
+use super::{Shape, arranged, asked, events, fit, worth, worth_there};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::form::{Agg, Choice, Order as OrderWritten, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{
+    aggregate_json, aggregate_says, lemma_aggregate_says, lemma_order, lemma_order_key, lemma_set,
+    says_aggregate, says_order,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_absent, lemma_there, put_in, says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::folded::{every, group_at, group_own, lemma_read_order, read_order};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, Names, ground, has_plans};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Dir, Place};
 
 verus! {
 
@@ -295,6 +328,147 @@ proof fn lemma_placed_len<T>(s: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
     if s.len() > 0 && by(s.last(), x) is After {
         lemma_placed_len(s.drop_last(), x, by);
     }
+}
+
+} // verus!
+
+verus! {
+
+// ---- The aggregate as the module reads it
+/// What a column of the row may say of the events read: the value that the event taken has
+/// in its field.
+pub open spec fn says_taken(by: Text, greatest: bool, f: Text) -> Said {
+    |e: Env, read: Events, v: Value|
+        {
+            let p = taken_at(read, by, greatest);
+            settled(v) && one_string(v) && v == if p < 0 {
+                Value::Missing
+            } else {
+                read[p](f)
+            }
+        }
+}
+
+/// The order of one key that the aggregate takes its rows by: ascending for the greatest.
+pub open spec fn by_the_number(order: OrderWritten, key: Term, greatest: bool) -> bool {
+    &&& order.0@.len() == 1
+    &&& order.0@[0].0 == key
+    &&& order.0@[0].1.formal() == if greatest {
+        Dir::Asc.formal()
+    } else {
+        Dir::Desc.formal()
+    }
+    &&& order.0@[0].2.formal() == Place::First.formal()
+}
+
+/// An aggregate of `last` that skips no missing value and reads the rows of a predicate.
+pub open spec fn picked_json(
+    base: formal::Json,
+    column: Text,
+    of: Term,
+    written: Choice<OrderWritten>,
+    meets: Predicate,
+) -> bool {
+    exists|mid: formal::Json|
+        #![trigger put_in(mid, "where"@, meets.formal(), base)]
+        put_in(
+            aggregate_json(column, Agg::Last(of, written)),
+            "skip_missing"@,
+            formal::Json::Bool(false),
+            mid,
+        ) && put_in(mid, "where"@, meets.formal(), base)
+}
+
+/// What the aggregate is read as: its name, its word, the term it reads, the order and the
+/// predicate.
+#[verifier::spinoff_prover]
+proof fn lemma_picked_aggregate(
+    j: formal::Json,
+    base: formal::Json,
+    column: Text,
+    of: Term,
+    written: Choice<OrderWritten>,
+    meets: Predicate,
+    a: means::Aggregate,
+)
+    requires
+        says_aggregate(j, a),
+        dressed(j, base),
+        picked_json(base, column, of, written, meets),
+    ensures
+        a.name == column,
+        a.agg is Last,
+        !a.each,
+        a.estimate is None,
+        a.skip_missing == means::Choice::Set(false),
+        a.of matches Some(x) && says_term(of.formal(), x),
+        a.order matches Some(o) && says_order(written.formal(), o),
+        a.condition matches Some(c) && says(meets.formal(), c),
+{
+    reveal_strlit("name");
+    reveal_strlit("agg");
+    reveal_strlit("of");
+    reveal_strlit("where");
+    reveal_strlit("elements");
+    reveal_strlit("order");
+    reveal_strlit("max");
+    reveal_strlit("last");
+    reveal_strlit("estimate");
+    reveal_strlit("empty");
+    reveal_strlit("skip_missing");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    let agg = Agg::Last(of, written);
+    let first = aggregate_json(column, agg);
+    let head = seq![("name"@, formal::Json::Str(column)), ("agg"@, formal::Json::Str("last"@))];
+    let all = head.push(("of"@, of.formal())).push(("order"@, written.formal()));
+    assert(agg.says().1 =~= seq![("order"@, written.formal())]);
+    assert(agg.reads() == Some(of));
+    assert(first->Object_0 =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    let mid = choose|mid: formal::Json|
+        #![trigger put_in(mid, "where"@, meets.formal(), base)]
+        put_in(first, "skip_missing"@, formal::Json::Bool(false), mid) && put_in(
+            mid,
+            "where"@,
+            meets.formal(),
+            base,
+        );
+    let get = |k: Text| opentide_semantics::canonical::get(j, k);
+    assert forall|k: Text|
+        k != "at"@ && k != "via"@ && k != "written"@ implies #[trigger] opentide_semantics::canonical::get(
+        j,
+        k,
+    ) == if k == "where"@ {
+        Some(meets.formal())
+    } else if k == "skip_missing"@ {
+        Some(formal::Json::Bool(false))
+    } else {
+        opentide_semantics::canonical::get(first, k)
+    } by {
+        assert(opentide_semantics::canonical::get(j, k) == opentide_semantics::canonical::get(
+            base,
+            k,
+        ));
+    }
+    lemma_aggregate_says(j, a);
+    assert(opentide_semantics::canonical::get(j, "where"@) == Some(meets.formal()));
+    assert(opentide_semantics::canonical::get(j, "skip_missing"@) == Some(
+        formal::Json::Bool(false),
+    ));
+    assert(opentide_semantics::canonical::get(j, "elements"@) is None);
+    assert(opentide_semantics::canonical::get(j, "estimate"@) is None);
+    assert(opentide_semantics::canonical::get(j, "max"@) is None);
+    assert(opentide_semantics::canonical::get(j, "empty"@) is None);
+    assert(opentide_semantics::canonical::get(j, "order"@) == Some(written.formal()));
+    assert(opentide_semantics::canonical::get(j, "agg"@) == Some(formal::Json::Str("last"@)));
+    assert(opentide_semantics::canonical::get(j, "name"@) == Some(formal::Json::Str(column)));
+    reveal(opentide_semantics::form::agg);
 }
 
 } // verus!
