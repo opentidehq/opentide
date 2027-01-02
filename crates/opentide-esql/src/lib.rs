@@ -46,6 +46,7 @@ pub mod catalog;
 mod catalog_model;
 mod check;
 mod columns;
+mod constants;
 mod ecs;
 mod embedded;
 mod highlight;

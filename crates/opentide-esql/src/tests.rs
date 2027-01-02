@@ -2051,7 +2051,11 @@ fn aggregates_that_are_asked_are_asked_apart() {
     let asked = |text: &str| {
         let start = query.find("(n IS").unwrap_or_default();
         let end = query.find(text).unwrap_or_default() + text.len();
-        read.contains(&format!("{:?}", opentide_core::ByteSpan::new(start, end)))
+        let at = opentide_core::ByteSpan::new(start, end);
+        let mut asked = read
+            .split("Expr { at: ")
+            .filter(|of| of.contains("says: Deep"));
+        asked.any(|of| of.starts_with(&format!("{at:?}")))
     };
     for text in ["NOT NULL)", "NULL) AND t", "AND m == 1"] {
         assert!(asked(text), "{text}: {read}");
@@ -2209,5 +2213,79 @@ fn the_reader_loses_no_part_of_a_query() {
         for part in parts {
             assert!(read.contains(&part), "{query}: {part} is not in {read}");
         }
+    }
+}
+
+/// A condition on a column that has one value for all rows is read as Elasticsearch reads it, and
+/// where that takes more than one `AND` or `OR` under a `NOT` it is asked (#6301).
+#[test]
+fn a_condition_on_a_column_of_one_value_is_read_or_asked() {
+    let read = |query: &str| format!("{:?}", crate::reading::read(query));
+    let maximum = "FROM t | INLINE STATS c = MAX(m)";
+    for condition in [
+        "NOT (k == \"a\" OR (c == 1 AND m == 1))",
+        "NOT (c == 1 AND c == m AND t)",
+        "NOT (c == m OR n IN (1, null))",
+        "NOT (c == 1 AND n == 1 AND n > 2)",
+        "NOT (m == c AND m == 2)",
+        "NOT (m IN (c, 2) OR t)",
+        "CASE(NOT (c == 1 OR m == 1), true, false)",
+        "NOT (m IS NULL AND c == 1 AND m == 2)",
+    ] {
+        let query = format!("{maximum} | WHERE {condition}");
+        assert!(read(&query).contains("Deep"), "{query}");
+    }
+    for (query, is_changed) in [
+        (format!("{maximum} | WHERE NOT (c == 1 OR m == 1)"), true),
+        (format!("{maximum} | WHERE NOT (c == m OR t)"), true),
+        // A null and false are the same to a `WHERE`.
+        (format!("{maximum} | WHERE c == 1 OR m == 1"), false),
+        (
+            format!("{maximum} | WHERE NOT c == 1 AND NOT m == 1"),
+            false,
+        ),
+        // These have a value for each group, and none that a `LIMIT` lets through.
+        (
+            format!("{maximum} BY k | WHERE NOT (c == 1 OR m == 1)"),
+            false,
+        ),
+        (
+            format!("{maximum} | LIMIT 5 | WHERE NOT (c == 1 OR m == 1)"),
+            false,
+        ),
+        (
+            format!("{maximum} | EVAL c = m | WHERE NOT (c == 1 OR m == 1)"),
+            false,
+        ),
+        // `n / c` is null where `c` is.
+        (
+            format!("{maximum} | EVAL d = n / c | WHERE NOT (d > 2 OR m == 1)"),
+            true,
+        ),
+        (
+            format!("{maximum} | WHERE NOT (n > 3 AND c > 5) AND k == \"a\""),
+            true,
+        ),
+        (
+            "FROM t | EVAL c = 30 * 2 | WHERE NOT (t AND (m > c OR k == \"a\"))".to_owned(),
+            false,
+        ),
+        (
+            "FROM t | EVAL c = 3 | WHERE NOT (n > c OR t)".to_owned(),
+            false,
+        ),
+        // A count and a number are never null.
+        (
+            "FROM t | INLINE STATS c = COUNT(*) | WHERE NOT (c > 1 OR m == 1)".to_owned(),
+            false,
+        ),
+        (
+            "FROM t | EVAL c = 5 | WHERE NOT (c > n OR m == 1)".to_owned(),
+            false,
+        ),
+    ] {
+        let read = read(&query);
+        assert!(!read.contains("Deep"), "{query}");
+        assert_eq!(read.contains("IsNull"), is_changed, "{query}");
     }
 }
