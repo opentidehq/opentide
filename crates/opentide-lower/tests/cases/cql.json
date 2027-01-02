@@ -32485,5 +32485,58 @@
     "ip": "3.3.3.3"
    }
   ]
+ },
+ {
+  "name": "avg() alone in a list reads whole numbers above 2^53 as avg() does",
+  "query": "[avg(n)]",
+  "covers": [
+   "function::avg"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "-9007199254740992"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 0.5
+   }
+  ]
+ },
+ {
+  "name": "stats() of a list of avg() alone reads whole numbers above 2^53 as avg() does",
+  "query": "stats([avg(n)])",
+  "covers": [
+   "function::avg",
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "-9007199254740992"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 0.5
+   }
+  ]
  }
 ]
