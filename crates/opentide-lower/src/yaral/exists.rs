@@ -641,7 +641,7 @@ impl Lowering<'_, '_> {
     /// Whether a side of a comparison is `0`, written so.
     #[verus_spec(r =>
         ensures
-            r == ((side.is matches Kind::Int(n) && n == 0) && old(self).session.written_at(side.at)
+            r == ((side.is matches Kind::Int(n) && n == 0) && self.session.written_at(side.at)
                 == "0"@),
     )]
     fn is_written_zero(&self, side: &Part) -> bool {
