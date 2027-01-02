@@ -12,7 +12,7 @@ use vstd::prelude::*;
 
 use super::meaning::tables::grouped::{self, aggregates_of, gives_several, keys_of};
 use super::meaning::tables::named::{argument_name, name_by};
-use super::meaning::tables::rows::{any_order, in_any_order};
+use super::meaning::tables::rows::in_any_order;
 use super::meaning::own_function;
 use super::meaning::tables::step;
 use super::beside::{cell, lemma_with_cell};
@@ -22,7 +22,7 @@ use super::meaning::tables::named::{
     first_names, gives_many, is_made, item_row, items_at, items_of, made_at, made_names, made_rows,
     put_items, refuses_items,
 };
-use super::meaning::tables::{first_stop, in_keys_order, key_at, keyed, on_row, sorted_of, sorts_of, taken};
+use super::meaning::tables::{first_stop, in_keys_order, key_at, keyed, on_row, sampled, sorted_of, sorts_of, taken};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::value;
 use super::tree::{Argument, Call, Gives, Item, Says};
@@ -31,7 +31,7 @@ use super::types::Type;
 use super::meaning::tables::rows::{
     Rows, exactly, in_order_of, picks, reorders, row_by_row, set_value, then,
 };
-use super::meaning::tables::{after, at_row, count_of, kept_row, where_at, where_rows};
+use super::meaning::tables::{after, at_row, count_of, kept_row, where_at, where_rows, with_rows};
 use super::meaning::{Asked, Tabled, constant, found, test};
 use super::staged::{after_stage, after_stages};
 use super::tree::{Does, Expr, Stage};
@@ -77,6 +77,7 @@ pub(in crate::kql) open spec fn tables_alike(
     &&& a.stored == b.stored
     &&& a.open == b.open
     &&& a.given == b.given
+    &&& a.sorted == b.sorted
     &&& forall|name: Text|
         #![trigger n.contains(name)]
         n.contains(name) ==> found(a.columns, name) == found(b.columns, name)
@@ -109,7 +110,7 @@ pub(in crate::kql) open spec fn plain_stage(
 ) -> bool {
     match s.is {
         Does::Where(Some(e)) => writes(e, n) && valued(e),
-        Does::Take(word, c) => word@ != "sample"@ && count_of(after(q, t), c) is Some,
+        Does::Take(_, c) => count_of(after(q, t), c) is Some,
         Does::Count(_) => true,
         Does::Summarize(..) => plain_summary(s, n),
         Does::Sort(_) => true,
@@ -1193,7 +1194,6 @@ proof fn lemma_ordered_aggregate(
 )
     requires
         tables_alike(a, b, n),
-        any_order(a) == any_order(b),
         plain_call(e, n),
         paired(a.stored, n, Ok(x), Ok(y)),
         grouped::in_some_order(q, a, x, e)(v),
@@ -1201,7 +1201,7 @@ proof fn lemma_ordered_aggregate(
         grouped::in_some_order(q, b, y, e)(v),
 {
     let order = choose|order: Seq<int>| #[trigger]
-        is_order(order, x.len()) && (any_order(a) || order == grouped::places(x.len())) && value(
+        is_order(order, x.len()) && (!a.sorted || order == grouped::places(x.len())) && value(
             grouped::of_group(q, a, in_order_of(x, order)),
             e,
         )(v);
@@ -1239,7 +1239,6 @@ proof fn lemma_summaries(
 )
     requires
         tables_alike(a, b, n),
-        any_order(a) == any_order(b),
         plain_summary(s, n),
         paired(a.stored, n, Ok(x), Ok(y)),
         grouped::summaries(q, a, s, names)(x)(f),
@@ -1556,7 +1555,6 @@ proof fn lemma_same_columns(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::s
 proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>)
     requires
         tables_alike(a, b, n),
-        any_order(a) == any_order(b),
         plain_summary(s, n),
     ensures
         tables_alike(after_stage(q, a, s), after_stage(q, b, s), n),
@@ -1609,6 +1607,17 @@ proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::
     assert(u.columns == w.columns);
 }
 
+proof fn lemma_sampled(a: Tabled, b: Tabled, k: int, n: vstd::set::Set<Text>)
+    requires
+        tables_alike(a, b, n),
+    ensures
+        tables_alike(sampled(a, k), sampled(b, k), n),
+{
+    lemma_any_order(a.stored, n, a.may, b.may);
+    lemma_any_order(a.stored, n, b.may, a.may);
+    lemma_cut(with_rows(a, in_any_order(a.may)), with_rows(b, in_any_order(b.may)), k, n);
+}
+
 pub(in crate::kql) proof fn lemma_stage(
     q: Asked,
     a: Tabled,
@@ -1619,7 +1628,6 @@ pub(in crate::kql) proof fn lemma_stage(
     requires
         tables_alike(a, b, n),
         plain_stage(q, a, s, n),
-        s.is is Summarize ==> any_order(a) == any_order(b),
     ensures
         tables_alike(after_stage(q, a, s), after_stage(q, b, s), n),
         plain_stage(q, b, s, n),
@@ -1651,7 +1659,9 @@ pub(in crate::kql) proof fn lemma_stage(
         },
         Does::Take(word, c) => {
             assert(after(q, a) == after(q, b));
-            lemma_cut(a, b, count_of(after(q, a), c)->0, n);
+            let many = count_of(after(q, a), c)->0;
+            lemma_cut(a, b, many, n);
+            lemma_sampled(a, b, many, n);
         },
         Does::Sort(_) => {},
         Does::Top(c, Some(by)) => {
@@ -1715,10 +1725,6 @@ pub(in crate::kql) proof fn lemma_stages(
         k <= of.len(),
         forall|i: int|
             0 <= i < k ==> plain_stage(q, after_stages(q, a, of, i as nat), #[trigger] of[i], n),
-        forall|i: int|
-            0 <= i < k && (#[trigger] of[i]).is is Summarize ==> any_order(
-                after_stages(q, a, of, i as nat),
-            ) == any_order(after_stages(q, b, of, i as nat)),
     ensures
         tables_alike(after_stages(q, a, of, k), after_stages(q, b, of, k), n),
     decreases k,

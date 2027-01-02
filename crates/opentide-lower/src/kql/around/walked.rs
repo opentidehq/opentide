@@ -580,7 +580,6 @@ proof fn check_rounds(
     assert(g.list[0].1 == Type::Long);
     assert(doubled("x"@) == "x"@) by {
         reveal_strlit("x");
-        reveal_with_fuel(doubled, 2);
     }
     assert forall|members: Seq<Record>, row: Record| #[trigger]
         holds_asks(q, t, g, members, row) implies covers_sets(q, t, g, members, row) by {

@@ -913,13 +913,15 @@ pub(in crate::kql) proof fn lemma_extend_beside(
                 set[i].1.formal(),
                 sets[i].1,
             ),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
+        super::frame::extends(k.s.named(), after.s.named()),
         bare(at),
     ensures
         gives_so(q, after_stage(q, t, s), w, without_drop(p), at),
         table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
             0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row),
 {
+    super::staged::lemma_more_named(j, k.s.named(), after.s.named(), q, t);
     reveal(gives);
     let items = items_of(s);
     let of = values_in(items);
@@ -1026,7 +1028,7 @@ proof fn lemma_extend(
 /// any `map` with more on what it drops gives, without that, what the `extend` of the items
 /// allows, over rows that are each in the order of their names.
 pub(in crate::kql) open spec fn sets_beside(
-    before: Kql,
+    after: Kql,
     from: Table,
     to: Table,
     set: Seq<(String, Term)>,
@@ -1045,7 +1047,7 @@ pub(in crate::kql) open spec fn sets_beside(
         (s.is matches Does::Extend(items) && items@ == of) && sets_over(p, from, set) && runs(
             q,
             w,
-            before.s.named(),
+            after.s.named(),
         ) && bare(at) ==> {
             &&& #[trigger] gives_so(q, after_stage(q, t, s), w, without_drop(p), at)
             &&& table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
@@ -1082,10 +1084,8 @@ pub(in crate::kql) open spec fn walks_beside(
     forall|q: Asked, w: World, t: Tabled, s: Stage|
         #![trigger beside_asked(before, from, q, w, t, s)]
         beside_asked(before, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
-            && had_room(before, after) ==> after.s.named() == before.s.named() && exists|
-            set: Seq<(String, Term)>,
-        | #[trigger]
-            sets_beside(before, from, to, set, q, t, of)
+            && had_room(before, after) ==> exists|set: Seq<(String, Term)>| #[trigger]
+            sets_beside(after, from, to, set, q, t, of)
 }
 
 /// Whether the walk of the items is asked of a table.
@@ -1131,10 +1131,8 @@ pub(in crate::kql) proof fn lemma_beside(
     assert forall|q: Asked, w: World, t: Tabled, s: Stage|
         #![trigger beside_asked(k, from, q, w, t, s)]
         beside_asked(k, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
-            && had_room(k, after) implies after.s.named() == k.s.named() && exists|
-        set: Seq<(String, Term)>,
-    | #[trigger]
-        sets_beside(k, from, to, set, q, t, of) by {
+            && had_room(k, after) implies exists|set: Seq<(String, Term)>| #[trigger]
+        sets_beside(after, from, to, set, q, t, of) by {
         assert(items_of(s) == of);
         assert(reads_table(k, row0, q, t));
         lemma_extend_goes_on(k, row0, after, row1, s, made, q, w, t);
@@ -1142,7 +1140,7 @@ pub(in crate::kql) proof fn lemma_beside(
             (s2.is matches Does::Extend(items) && items@ == of) && sets_over(p, from, set) && runs(
                 q,
                 w2,
-                k.s.named(),
+                after.s.named(),
             ) && bare(at) implies {
             &&& #[trigger] gives_so(q, after_stage(q, t, s2), w2, without_drop(p), at)
             &&& table(w2, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
@@ -1166,7 +1164,7 @@ pub(in crate::kql) proof fn lemma_beside(
                 at,
             );
         }
-        assert(sets_beside(k, from, to, set, q, t, of));
+        assert(sets_beside(after, from, to, set, q, t, of));
     }
 }
 
