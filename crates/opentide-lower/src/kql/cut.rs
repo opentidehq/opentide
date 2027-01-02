@@ -327,6 +327,7 @@ pub(in crate::kql) proof fn lemma_cut(
             }
             lemma_cut_plan(q, t, of, many as u32, k.s.named(), from, to);
             assert(gives(to.plan.formal(), k.s.named(), q, cut));
+            reveal(gives);
             assert forall|w: World, p: means_as::Plan, at: Scope|
                 says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && bare(
                     at,
@@ -335,6 +336,19 @@ pub(in crate::kql) proof fn lemma_cut(
             }
         }
     }
+}
+
+/// A `take` after a `sort` is not covered: it gives the first rows, and the plan any.
+proof fn check_a_take_of_sorted_rows_is_left(q: Asked, t: Tabled, by: Stage, s: Stage)
+    requires
+        by.is is Sort,
+        s.is matches Does::Take(word, n) && word@ == "take"@,
+    ensures
+        !super::staged::covers_stage(q, after_stage(q, t, by), s),
+{
+    reveal_strlit("take");
+    reveal_strlit("sample");
+    assert("take"@.len() != "sample"@.len());
 }
 
 } // verus!
