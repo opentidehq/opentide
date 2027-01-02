@@ -36,7 +36,7 @@ use super::super::super::meaning::{type_of, value};
 use super::super::super::narrowed::read as read_names;
 use super::super::super::projected::lemma_found_typed;
 use super::super::super::staged::{
-    after_stage, all_fit, at_work, bare, bare_rows, fits_row, gives, reads_table, runs, sees,
+    after_stage, all_fit, at_work, bare_rows, fits_row, gives, reads_table, runs, sees, stood,
 };
 use super::super::super::tabular::picked::{is_keep_of, is_only, order_said, per_of};
 use super::super::super::tree::{Expr, Item, Stage};
@@ -994,7 +994,7 @@ proof fn lemma_beside_keep_at(
         ),
         says_plan(kept, p1),
         runs(q, w, after.s.named()),
-        bare(at1),
+        stood(t, at1),
     ensures
         match table(w, p1, at1) {
             Err(stop) => (t.may)(Err(stop)),
@@ -1169,7 +1169,7 @@ pub(super) proof fn lemma_beside_kept(
         known(to.columns@) == after_stage(q, t, s).columns,
         says_plan(to.plan.formal(), p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
     ensures
         match table(w, p, at) {
             Err(stop) => (t.may)(Err(stop)),

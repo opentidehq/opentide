@@ -41,7 +41,7 @@ use super::scalar::Row;
 use super::sorted::{by_ways, lemma_comes_stands, lemma_no_stop, order_is_read, sort_key};
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, runs, sees, stands as holds_here, walks_stage,
+    gives_so, lemma_fits, runs, sees, stands as holds_here, stood, walks_stage,
 };
 use super::tree::{Does, Expr, Says, Sort, Stage};
 use super::types::{Table, Type};
@@ -331,7 +331,7 @@ spec fn gives_key(w: World, x: means_as::Term, q: Asked, t: Tabled, e: Expr) -> 
 /// The first `map` sets the key of each row.
 proof fn lemma_keys_set(q: Asked, t: Tabled, e: Expr, w: World, p: means_as::Plan, at: Scope)
     requires
-        bare(at),
+        stood(t, at),
         p matches means_as::Plan::Map { input, set, keep, drop } && {
             &&& gives_so(q, t, w, *input, at.part(0))
             &&& set.len() == 1 && set[0].0 == key_name()
@@ -548,7 +548,7 @@ proof fn lemma_top_here(
         s.is matches Does::Top(c, Some(by)) && by.by == Some(e) && covers_top(q, t, c, Some(by)),
         is_topped(q, t, e, n, ways_of(sorts_of(s))[0], w, p),
         gives_so(q, t, w, first_input(p), at.part(0).part(0).part(0)),
-        bare(at),
+        stood(taken(in_keys_order(q, t, s), n as int), at),
     ensures
         gives_so(q, taken(in_keys_order(q, t, s), n as int), w, p, at),
 {
@@ -864,13 +864,10 @@ proof fn lemma_top_plan(
     let named = done.s.named();
     let u = taken(in_keys_order(q, t, s), n as int);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        u,
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, named) && stood(
+            u,
+            at,
+        ) implies #[trigger] gives_so(q, u, w, p, at) by {
         super::frame::lemma_fewer_plans(k.s.named(), done.s.named(), w);
         assert forall|x: means_as::Term| #[trigger] says_term(made.0.formal(), x) implies gives_key(
             w,

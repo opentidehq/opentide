@@ -763,6 +763,64 @@ proof fn lemma_where_lively(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new
     }
 }
 
+/// What the quiet lists of such a stage ask of it.
+#[verifier::spinoff_prover]
+proof fn check_where_one_list(t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, _, _) && x.limit is None && x.index is None && names_once(
+            t.columns,
+            x,
+        ) && x.lists@.len() == 1 && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
+        x.lists@[0].0.gives matches Gives::Named(_, Some(_)))),
+{
+    reveal(names_once);
+}
+
+/// Nothing in the lists of such a stage is said to be off.
+#[verifier::spinoff_prover]
+proof fn check_where_quiet_lists(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+        stays_on(q, t, s),
+    ensures
+        quiet_lists(q, t, s),
+{
+    hide(expands);
+    hide(is_where_beside);
+    hide(stays_on);
+    check_where_one_list(t, s, b, l, new);
+    reveal(quiet_lists);
+    assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger] expands(q, t, s, row, g) implies g
+        != Err::<Seq<Record>, Stop>(Stop::Off) by {
+        lemma_beside_lists(q, t, s, row, g);
+    }
+}
+
+/// Its `where` leaves the columns of the expansion.
+#[verifier::spinoff_prover]
+proof fn check_where_columns(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && plain_columns(
+            table_of(q, t, x, stages@, 1).columns,
+        ),
+{
+    lemma_beside_columns(t, s, b, l, new);
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        let listed = set_column(t.columns, new, Type::Dyn);
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
+        assert(table_of(q, t, x, of, 0) == sub_table(t, x, Seq::empty()));
+        assert(of[0].is matches Does::Where(Some(_)));
+        assert(table_of(q, t, x, of, 1).columns == listed);
+    }
+}
+
 /// Such a stage meets what `fits` asks, whatever columns its rows lack: what the
 /// theorem says is said of something.
 #[verifier::spinoff_prover]
@@ -795,20 +853,11 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: 
         lemma_where_alone(q, t, s, b, l, new);
         lemma_where_quiet(q, t, s, b, l, new);
         lemma_where_lively(q, t, s, b, l, new);
-        assert(quiet_lists(q, t, s)) by {
-            reveal(quiet_lists);
-            assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger]
-                expands(q, t, s, row, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
-                lemma_beside_lists(q, t, s, row, g);
-            }
-        }
+        check_where_quiet_lists(q, t, s, b, l, new);
         assert(adds_only(of)) by {
             assert forall|k: int| 0 <= k < of.len() implies is_added(#[trigger] of[k]) by {}
         }
-        assert(plain_columns(table_of(q, t, x, of, 1).columns)) by {
-            assert(of[0].is matches Does::Where(Some(_)));
-            assert(table_of(q, t, x, of, 1).columns == listed);
-        }
+        check_where_columns(q, t, s, b, l, new);
         lemma_gives_back(q, t, s);
     }
 }

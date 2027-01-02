@@ -34,7 +34,7 @@ use super::paired::{
     sound_rows, word_beside,
 };
 use super::sourced::{lemma_map_read, names_of_query, sets_kept};
-use super::staged::{all_fit, bare, bare_rows, fits_row, gives, gives_so, runs};
+use super::staged::{all_fit, bare, bare_rows, fits_row, gives, gives_so, runs, stood};
 use super::types::Type;
 use super::united::{lemma_kept_over, lemma_texts_fit, plain_names, puts_texts, set_in, set_of};
 use crate::cql::flow::maps::{lemma_drops, lemma_sets, says_map};
@@ -72,6 +72,7 @@ pub(in crate::kql) open spec fn abreast(
         may: in_any_order(join_rows(q.names, t, u, pairs, looks_up, kind)),
         given: u.given,
         untold: t.untold || u.untold,
+        beside: t.beside,
     }
 }
 
@@ -405,6 +406,8 @@ proof fn lemma_beside_here(
 )
     requires
         covers_beside(q, t, u, Some(pairs)),
+        t.beside is None,
+        u.beside is None,
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
         p matches means_as::Plan::Join {
             kind: word,
@@ -1073,6 +1076,8 @@ proof fn lemma_made_here(
     at: Scope,
 )
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
@@ -1277,6 +1282,8 @@ proof fn lemma_under_texts(
     at: Scope,
 ) -> (f: Fate<Seq<Record>>)
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
@@ -1396,6 +1403,8 @@ proof fn lemma_join_under(
     at: Scope,
 )
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
@@ -1486,6 +1495,8 @@ pub(in crate::kql) proof fn lemma_abreast(
     named: Seq<(Text, formal::Json)>,
 )
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         q.names == names_of_query(writes),
@@ -1541,7 +1552,7 @@ pub(in crate::kql) proof fn lemma_abreast(
             &&& is_without(c, b, gone)
         };
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(v, at) implies #[trigger] gives_so(
         q,
         v,
         w,

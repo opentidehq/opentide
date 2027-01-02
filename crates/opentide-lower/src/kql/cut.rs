@@ -28,7 +28,7 @@ use super::meaning::tables::{after, count_of, sampled, taken};
 use super::meaning::{Asked, Tabled, constant};
 use super::staged::{
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
-    walks_stage,
+    stood, walks_stage,
 };
 use super::tree::{Does, Expr, Of, Says, Stage, Stands};
 use super::types::{Table, Type};
@@ -235,6 +235,7 @@ proof fn lemma_cut_plan(
     requires
         s.columns == t.columns,
         s.stored == t.stored,
+        s.beside == t.beside,
         forall|stop: Stop| #[trigger]
             (t.may)(Err::<Seq<Record>, Stop>(stop)) ==> (s.may)(Err::<Seq<Record>, Stop>(stop)),
         forall|rows: Seq<Record>, order: Seq<int>|
@@ -262,13 +263,10 @@ proof fn lemma_cut_plan(
             ],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        taken(s, n as int),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            taken(s, n as int),
+            at,
+        ) implies #[trigger] gives_so(q, taken(s, n as int), w, p, at) by {
         lemma_firsts_node(r, j, n, order, p);
         if let means_as::Plan::Keep { input, .. } = p {
             assert(gives_so(q, t, w, *input, at.part(0)));

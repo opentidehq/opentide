@@ -62,7 +62,7 @@ use crate::kql::scalar::Row;
 use crate::kql::sourced::lemma_map_read;
 use crate::kql::staged::{
     all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, reads_table, runs, sees,
-    stands,
+    stands, stood,
 };
 use crate::kql::sure::{lemma_name_there, lemma_picked_over, picked_row};
 use crate::kql::tabular::parse_regex::{
@@ -2798,7 +2798,7 @@ proof fn lemma_regex_carries(
             crate::kql::staged::lemma_more_named(from.plan.formal(), k.s.named(), plans, q, t);
             let (j, r) = (from.plan.formal(), to.plan.formal());
             assert forall|w: World, last: means_as::Plan, at: Scope|
-                says_plan(r, last) && runs(q, w, plans) && bare(at) implies #[trigger] gives_so(
+                says_plan(r, last) && runs(q, w, plans) && stood(u, at) implies #[trigger] gives_so(
                 q,
                 u,
                 w,
@@ -3015,7 +3015,7 @@ proof fn lemma_regex_here(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(regex_made(q, t, p, e), at),
         runs(q, w, plans),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),

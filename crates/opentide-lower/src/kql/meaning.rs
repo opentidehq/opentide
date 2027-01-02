@@ -216,6 +216,9 @@ pub(super) ghost struct Tabled {
     /// `* has` or `search` looks in that column and `distinct *` counts it, so none of them is
     /// covered after it ([`super::found_alone::looks_by_name`]).
     pub(super) untold: bool,
+    /// The parameters that a plan giving this table is given; None: any. No part of what KQL
+    /// says: no meaning reads it.
+    pub(super) beside: Option<Map<Text, Value>>,
 }
 
 /// What an expression is asked of where no row is.

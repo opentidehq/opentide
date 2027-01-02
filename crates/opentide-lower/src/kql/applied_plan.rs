@@ -56,8 +56,9 @@ use super::spread::{
 };
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
-    covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees,
-    stands, walks_first, walks_stage_by, walks_stages, works,
+    covers_stages, covers_where, fits_row, gives, gives_so, lemma_beside_on, lemma_past_room,
+    may_name, moves_on, runs, sees, stands, stood, walks_first, walks_stage_by, walks_stages,
+    works,
 };
 use super::tree::{Argument, Does, Expand, Expr, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
@@ -191,13 +192,10 @@ pub(in crate::kql) proof fn lemma_applied_first(
     let name = list_of(x.lists@[0].0)->0;
     let made = seq![(set[0].1, Type::Dyn)];
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        listed_table(q, t, x),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            listed_table(q, t, x),
+            at,
+        ) implies #[trigger] gives_so(q, listed_table(q, t, x), w, p, at) by {
         lemma_map_read(r, j, set, p);
         if let means::Plan::Map { input, set: sets, keep, drop } = p {
             assert(gives_so(q, t, w, *input, at.part(0)));
@@ -925,6 +923,41 @@ pub(in crate::kql) open spec fn walks_chosen(
         ))
 }
 
+/// Such a stage gives its table in the place of the one before it.
+#[verifier::spinoff_prover]
+proof fn lemma_added_beside(q: Asked, t: Tabled, of: Stage)
+    requires
+        covers_added(q, t, of),
+    ensures
+        after_stage(q, t, of).beside == t.beside,
+{
+    hide(shape_step);
+    hide(covers_where);
+    hide(covers_extend);
+    if of.is is Extend {
+        assert(super::meaning::tables::extended(q, t, of).beside == t.beside);
+    }
+}
+
+/// So do some of them.
+pub(in crate::kql) proof fn lemma_adds_beside(q: Asked, t: Tabled, of: Seq<Stage>, n: nat)
+    requires
+        covers_adds(q, t, of),
+        n <= of.len(),
+    ensures
+        after_stages(q, t, of, n).beside == t.beside,
+    decreases n,
+{
+    hide(after_stage);
+    hide(covers_added);
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_adds_beside(q, t, of, m);
+        assert(covers_added(q, after_stages(q, t, of, m), of[m as int]));
+        lemma_added_beside(q, after_stages(q, t, of, m), of[m as int]);
+    }
+}
+
 /// The walk of the expansion and that of the stages of `where` and `extend`, at one table, is a
 /// step to the table that those stages make.
 pub(in crate::kql) proof fn lemma_walk_adds(
@@ -949,12 +982,16 @@ pub(in crate::kql) proof fn lemma_walk_adds(
         sees(q, w),
         covers_adds(q, u, adds),
         after_stages(q, u, adds, adds.len()).stored == t.stored,
+        u.beside == t.beside,
         ordered == order_is_read(q.names),
     ensures
         carries(k, from, after, to, q, t, after_stages(q, u, adds, adds.len())),
 {
+    hide(after_stages);
+    hide(covers_added);
     let v = after_stages(q, u, adds, adds.len());
     lemma_adds_covered(q, u, adds);
+    lemma_adds_beside(q, u, adds, adds.len());
     lemma_stages_at(ordered, k1, mid, after, to, adds, q, w, u);
     lemma_carried_on(k, from, k1, mid, after, to, q, t, u, v, v);
 }
@@ -971,13 +1008,14 @@ proof fn lemma_gives_wider(
         gives(j, named, q, v),
         u.columns == v.columns,
         u.stored == v.stored,
+        v.beside is None || u.beside == v.beside,
         forall|f: Fate<Seq<Record>>| #[trigger] (v.may)(f) ==> (u.may)(f),
     ensures
         gives(j, named, q, u),
 {
     reveal(gives);
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -1169,6 +1207,54 @@ proof fn lemma_applied_expand(q: Asked, t: Tabled, x: Expand, s: Stage, expands:
     lemma_expand_covered(q, t, x, expands);
 }
 
+/// What the `mv-expand` of an `mv-apply` that ends in a `project` needs, of all that its cover says.
+#[verifier::spinoff_prover]
+proof fn lemma_projected_says(q: Asked, t: Tabled, x: Expand, s: Stage)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        covers_applied_projected(q, t, s),
+        covers_list(q, t, s),
+    ensures
+        names_once(t.columns, x),
+        x.index is None,
+        !x.as_arrays,
+        (covers_expand(q, t, x) && none_cast(x)) || covers_computed(q, t, x),
+{
+    hide(covers_computed);
+    hide(covers_expand);
+    hide(covers_adds);
+    hide(covers_extend);
+    hide(expanded);
+    assert(x.lists@.len() == 1 && x.lists@[0].1 is None);
+    assert(none_cast(x));
+}
+
+/// The `mv-expand` of such an `mv-apply` is a covered stage, and gives what the list expands to.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_projected_expand(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    s: Stage,
+    expands: Stage,
+)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        expands.is == Does::Expand(x),
+        covers_applied_projected(q, t, s),
+        covers_list(q, t, s),
+    ensures
+        covers_stage(q, t, expands),
+        after_stage(q, t, expands) == expanded(q, t, s),
+{
+    hide(covers_stage);
+    hide(after_stage);
+    hide(covers_applied_projected);
+    lemma_projected_says(q, t, x, s);
+    lemma_expand_covered(q, t, x, expands);
+    lemma_expands_alike(q, t, x, s, expands);
+}
+
 /// What the meaning says of the two stages, where the proof covers the `mv-apply`.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_applied_tables(
@@ -1236,6 +1322,8 @@ proof fn lemma_carried_on(
         carries(k, from, k1, mid, q, t, u),
         works(k1, mid, q, u) ==> carries(k1, mid, after, to, q, u, v),
         after.s.large().len() >= k1.s.large().len(),
+        u.beside is None || u.beside == t.beside,
+        v.beside is None || v.beside == made.beside,
         made.columns == v.columns,
         made.stored == v.stored,
         v.stored == t.stored,
@@ -1252,7 +1340,10 @@ proof fn lemma_carried_on(
             assert(moves_on(k, k1) && moves_on(k1, after));
         }
         assert(works(after, to, q, made));
-        if had_room(k, after) && stands(k, from, q, t) {
+        if had_room(k, after) && stands(k, from, q, t) && may_name(k, after, t) {
+            if t.beside is Some {
+                assert(k1.s.named() =~= k.s.named());
+            }
             assert(had_room(k, k1));
             assert(stands(k1, mid, q, u));
             assert(stands(after, to, q, v));
@@ -1327,6 +1418,8 @@ pub(in crate::kql) proof fn lemma_applied_at(
     let u = expanded(q, t, s);
     let v = after_stages(q, u, stages, stages.len());
     lemma_stages_at(ordered, k1, mid, after, to, stages, q, w, u);
+    lemma_beside_on(q, u, stages, stages.len());
+    assert(applied(q, t, s).beside == t.beside);
     lemma_carried_on(k, from, k1, mid, after, to, q, t, u, v, applied(q, t, s));
 }
 
@@ -1596,10 +1689,98 @@ proof fn check_the_names_of_a_plain_apply_read_nothing(s: Stage)
     }
 }
 
+/// The plain list of it is one that `mv-expand` covers.
+#[verifier::spinoff_prover]
+proof fn check_a_plain_list_expands(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+    requires
+        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && !x.copied && (
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing),
+    ensures
+        s.is matches Does::Apply(x, _, _) && covers_expand(q, t, x),
+{
+    reveal_with_fuel(found, 3);
+    if let Does::Apply(x, _, _) = s.is {
+        assert(found(t.columns, l) == Some(Type::Dyn));
+        assert(doubled(l) == l);
+        assert(is_list(t.columns, x.lists@[0]));
+        assert forall|rows: Seq<Record>, i: int|
+            (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
+                < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
+    }
+}
+
+/// A column set to the type that it has leaves the columns as they are.
+proof fn lemma_set_as_it_was(columns: Seq<(Text, Type)>, name: Text, ty: Type, i: int)
+    requires
+        0 <= i < columns.len(),
+        columns[i].0 == name,
+        forall|j: int|
+            0 <= j < columns.len() && (#[trigger] columns[j]).0 == name ==> columns[j].1 == ty,
+    ensures
+        set_column(columns, name, ty) == columns,
+{
+    assert(has_column(columns, name));
+    assert(set_column(columns, name, ty) =~= columns);
+}
+
+/// Its elements stand in the column of the list, so the columns stay.
+#[verifier::spinoff_prover]
+proof fn check_an_expansion_in_place(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
+    requires
+        is_plain_where(t, s, b, l),
+        s.is matches Does::Apply(x, _, _) && !x.copied && (
+        x.lists@[0].0.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n)
+            && n.stands is Nothing),
+    ensures
+        expanded(q, t, s).columns == t.columns,
+        expanded(q, t, s).stored == t.stored,
+        found(t.columns, b) == Some(Type::Bool),
+        fits_row(q, expanded(q, t, s), Seq::empty()),
+{
+    reveal_with_fuel(found, 3);
+    if let Does::Apply(x, _, _) = s.is {
+        let u = expanded(q, t, s);
+        assert(list_name(t, x.lists@[0].0) == Some(l));
+        assert(u.columns == t.columns) by {
+            assert(x.lists@.len() == 1 && x.index is None && x.lists@[0].1 is None);
+            reveal_with_fuel(listed_columns, 2);
+            assert(super::meaning::tables::expanded::names_once(t.columns, x)) by {
+                reveal(super::meaning::tables::expanded::names_once);
+            }
+            let y = super::meaning::tables::expanded::placed(t, x, false);
+            assert(y.lists == x.lists && y.index is None);
+            assert(listed_columns(t, y, 0) == t.columns);
+            assert(listed_columns(t, y, 1) == set_column(t.columns, l, Type::Dyn));
+            assert(u.columns == listed_columns(t, y, 1));
+            assert(t.columns[1].0 == l);
+            lemma_set_as_it_was(t.columns, l, Type::Dyn, 1);
+        }
+    }
+}
+
+/// The parts of what is covered in place, of an `mv-apply` of a column.
+proof fn lemma_in_place(q: Asked, t: Tabled, s: Stage)
+    requires
+        covers_apply(q, t, s),
+        s.is matches Does::Apply(x, stages, _) && covers_expand(q, t, x) && none_cast(x)
+            && covers_adds(q, expanded(q, t, s), stages@),
+    ensures
+        covers_applied_in_place(q, t, s),
+{
+    hide(covers_apply);
+    hide(covers_expand);
+    hide(covers_adds);
+    hide(expanded);
+    reveal(covers_applied_in_place);
+}
+
 /// `mv-apply l on (where b)` meets what the expansion in place asks, so that it says something:
 /// `l` a column of lists as it came, `b` a `bool` beside it, whatever rows the table
 /// may have. What `where` asks of rows is met by any row that fits, an empty one
 /// among them, for it asks of the columns alone here.
+#[verifier::spinoff_prover]
 proof fn check_a_plain_apply_is_covered_in_place(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
     requires
         is_plain_where(t, s, b, l),
@@ -1609,31 +1790,18 @@ proof fn check_a_plain_apply_is_covered_in_place(q: Asked, t: Tabled, s: Stage, 
     ensures
         covers_applied_in_place(q, t, s),
 {
+    hide(covers_adds);
+    hide(covers_expand);
+    hide(covers_apply);
+    hide(expanded);
     check_where_covered(q, t, s, b, l);
-    reveal(covers_applied_in_place);
-    reveal_with_fuel(found, 3);
+    check_a_plain_list_expands(q, t, s, b, l);
+    check_an_expansion_in_place(q, t, s, b, l);
     if let Does::Apply(x, stages, _) = s.is {
-        let of = stages@;
-        assert(found(t.columns, l) == Some(Type::Dyn));
-        assert(doubled(l) == l);
-        assert(is_list(t.columns, x.lists@[0]));
-        assert(covers_expand(q, t, x)) by {
-            assert forall|rows: Seq<Record>, i: int|
-                (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
-                    < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
-        }
-        let u = expanded(q, t, s);
-        assert(list_name(t, x.lists@[0].0) == Some(l));
-        assert(u.columns == t.columns) by {
-            reveal_with_fuel(listed_columns, 2);
-            assert(set_column(t.columns, l, Type::Dyn) =~= t.columns) by {
-                assert(t.columns[1].0 == l);
-            }
-        }
-        assert(fits_row(q, u, Seq::empty())) by {
-            reveal_with_fuel(found, 3);
-        }
-        check_a_where_is_covered(q, u, of, b);
+        assert(doubled(b) == b);
+        check_a_where_is_covered(q, expanded(q, t, s), stages@, b);
+        assert(none_cast(x));
+        lemma_in_place(q, t, s);
     }
 }
 
@@ -1693,6 +1861,7 @@ proof fn check_the_adds_beside(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, 
 }
 
 /// `mv-apply x = l on (where b)` is covered too.
+#[verifier::spinoff_prover]
 proof fn check_a_renamed_apply_is_covered(
     q: Asked,
     t: Tabled,
@@ -1741,11 +1910,14 @@ proof fn check_a_renamed_apply_is_covered(
                     < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
         }
         assert(covers_applied_list(q, t, x));
-        reveal(covers_applied_in_place);
+        assert(none_cast(x));
+        assert(covers_apply(q, t, s));
+        lemma_in_place(q, t, s);
     }
 }
 
 /// `mv-apply x = l[0].p on (where b)` is covered: nothing of it is asked to be shown.
+#[verifier::spinoff_prover]
 proof fn check_a_member_beside_is_covered(
     q: Asked,
     t: Tabled,

@@ -284,7 +284,7 @@ pub(in crate::kql) open spec fn asks(q: Asked, w: World, at: Scope) -> bool {
     &&& at == (Scope {
         row: q.row,
         of: Map::empty(),
-        params: Map::empty(),
+        params: at.params,
         elements: Map::empty(),
         site: at.site,
     })

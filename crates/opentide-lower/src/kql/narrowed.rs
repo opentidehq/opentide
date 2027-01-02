@@ -30,7 +30,7 @@ use super::meaning::{Asked, Tabled, found, kept_as};
 use super::projected::{has_text, lemma_held};
 use super::staged::{
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
-    walks_stage,
+    stood, walks_stage,
 };
 use super::tree::{Column, Does, Stage};
 use super::types::{Table, Type};
@@ -777,7 +777,7 @@ proof fn lemma_narrowed_plan(
             seq![("input"@, j), ("set"@, each_pair(none)), (word, each_name(names))],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,
@@ -964,13 +964,10 @@ proof fn lemma_found_everywhere(
         }
     }
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        u,
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(j, p) && runs(q, w, named) && super::staged::stood(
+            u,
+            at,
+        ) implies #[trigger] gives_so(q, u, w, p, at) by {
         assert(gives_so(q, t, w, p, at));
         if let Ok(rows) = table(w, p, at) {
             let all = bare_rows(rows);

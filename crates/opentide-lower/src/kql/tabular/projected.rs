@@ -995,6 +995,15 @@ impl Kql<'_> {
         let placed = plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
         let plan = self.s.eased(placed);
+        proof_decl! { let ghost done = *self; }
+        proof! {
+            assert(plan == set && done.s.named() == done0.s.named() || exists|name: Text|
+                !is_named(done0.s.named(), name) && name != "main"@ && done.s.named()
+                    == done0.s.named().push((name, set.formal())) && #[trigger] refers(
+                    plan.formal(),
+                    name,
+                ));
+        }
         let to = Table {
             plan,
             columns,
@@ -1003,7 +1012,6 @@ impl Kql<'_> {
             split,
             copies,
         };
-        proof_decl! { let ghost done = *self; }
         self.s.again_large(large);
         proof_decl! { let ghost eased = to; }
         let r = Self::without_order(to);

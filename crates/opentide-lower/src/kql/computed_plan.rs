@@ -34,7 +34,7 @@ use super::spread::{
 };
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, lemma_fits, runs, sees, stands, walks_stage,
+    gives_so, lemma_fits, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Expand, Expr, Gives, Stage};
 use super::types::{Table, Type};
@@ -374,13 +374,10 @@ proof fn lemma_first(
     reveal(gives);
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        listed_table(q, t, x),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            listed_table(q, t, x),
+            at,
+        ) implies #[trigger] gives_so(q, listed_table(q, t, x), w, p, at) by {
         super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_map_read(r, j, set, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
@@ -445,13 +442,10 @@ proof fn lemma_last(
     reveal(gives);
     let held = held_table(q, listed_table(q, t, x), y);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        expanded(q, t, s),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            expanded(q, t, s),
+            at,
+        ) implies #[trigger] gives_so(q, expanded(q, t, s), w, p, at) by {
         lemma_drops(r, j, gone, p);
         lemma_drop_here(w, p, at, all_hidden(x));
         let under = *p->Map_input;

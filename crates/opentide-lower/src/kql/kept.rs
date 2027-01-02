@@ -51,7 +51,7 @@ use super::spread::{
 };
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
-    gives_so, runs, sees, stands, walks_stage,
+    gives_so, runs, sees, stands, stood, walks_stage,
 };
 use super::tree::Expand;
 use super::tree::{Does, Gives, Says, Stage};
@@ -1526,7 +1526,7 @@ proof fn lemma_kept_opened(
         is_kept_stage(t, y),
         gives(from, named, q, t),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
         says_plan(c, p),
         are_held(set, y, y.lists@.len()),
         are_kept_pairs(pairs, y),
@@ -1563,7 +1563,7 @@ proof fn lemma_kept_opened(
     lemma_sets(a, from, set, pa);
     let source = *pa->Map_input;
     let bottom = there.part(0);
-    assert(bare(bottom));
+    assert(stood(t, bottom));
     reveal(gives);
     assert(gives_so(q, t, w, source, bottom));
     match table(w, source, bottom) {
@@ -1735,7 +1735,7 @@ proof fn lemma_kept_here(
         t.stored == Map::<Text, Text>::empty(),
         gives(from, named, q, t),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
         says_plan(to, p),
         kept_by(from, to, x, y, q.rows, set, pairs, made, then, gone, a, b, c, d),
     ensures
@@ -1748,7 +1748,7 @@ proof fn lemma_kept_here(
     lemma_sets(d, c, made, pd);
     let pc = *pd->Map_input;
     let lower = below.part(0);
-    assert(bare(lower));
+    assert(stood(t, lower));
     let rows = lemma_kept_opened(q, t, x, y, from, named, set, pairs, a, b, c, w, pc, lower);
     match table(w, pc, lower) {
         Err(stop) => {
@@ -2408,13 +2408,10 @@ pub(in crate::kql) proof fn lemma_kept_plan(
         );
     lemma_numbered_stage(q, t, x, y);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
-        held_table(q, t, x),
-        w,
-        p,
-        at,
-    ) by {
+        says_plan(r, p) && runs(q, w, named) && stood(
+            held_table(q, t, x),
+            at,
+        ) implies #[trigger] gives_so(q, held_table(q, t, x), w, p, at) by {
         lemma_kept_here(
             q,
             t,

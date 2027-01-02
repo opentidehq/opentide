@@ -294,7 +294,7 @@ pub(in crate::kql) open spec fn is_then(m: Moment, w: World, at: Scope) -> bool 
     &&& at == (Scope {
         row: m.3,
         of: Map::empty(),
-        params: Map::empty(),
+        params: at.params,
         elements: Map::empty(),
         site: at.site,
     })
