@@ -1203,6 +1203,13 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             r matches Some(input) ==> reads_only(*self, *part, input),
+            names_in(preorder(*part)).len() == 0 ==> (r matches Some(input) ==> some_reads(
+                *self,
+                preorder(*part),
+                input,
+            )),
+            names_in(preorder(*part)).len() == 0 && r is None ==> forall|i: usize|
+                !(#[trigger] some_reads(*self, preorder(*part), i) && reads_only(*self, *part, i)),
     )]
     fn only_read(&self, part: &Part) -> Option<usize> {
         proof! {
@@ -1217,9 +1224,26 @@ impl Lowering<'_, '_> {
                     assert(first@.contains(first@[0]));
                     lemma_fewer(reads@, i, first@[0]);
                 }
+                assert(first@.contains(first@[0]));
+                assert(reads@.contains(first@[0]));
             }
             Some(first[0])
         } else {
+            proof! {
+                if names_in(preorder(*part)).len() == 0 {
+                    assert forall|i: usize|
+                        !(#[trigger] some_reads(*self, preorder(*part), i) && reads_only(*self, *part, i)) by {
+                        if some_reads(*self, preorder(*part), i) && reads_only(*self, *part, i) {
+                            assert(reads@.contains(i));
+                            assert forall|j: usize| reads@.contains(j) implies j == i by {
+                                assert(some_reads(*self, preorder(*part), j));
+                            }
+                            assert(reads@ =~= Set::empty().insert(i));
+                            assert(first@.contains(i));
+                        }
+                    }
+                }
+            }
             None
         }
     }
