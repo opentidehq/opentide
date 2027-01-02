@@ -12,8 +12,8 @@
 //! field parameter"; without `mode`, `ignoreCase`, `nrows` and `strict` a cell is compared
 //! "using exact string matching", one row is used, and the function "selects only the
 //! events that match a key in the file" (functions-match). An `include` that names no
-//! column adds none. Every other form, a name that the query gives a table of its own, and
-//! rows in an order of their own, are left to `join_entry`.
+//! column adds none. Every other form, a name that the query gives a table of its own, are
+//! left to `join_entry`. Rows that a `sort()` put in order stay in it.
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::keyed_test::{How, folding, mode_of};
@@ -1379,7 +1379,7 @@ proof fn lemma_lookup(
 )
     requires
         flows(input, names, s, may),
-        s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
+        an_order(s.by),
         forall|g: Ground| #[trigger]
             (names.given)(g) ==> super::super::super::flow::vendors(g) && text_files(g),
         forall|w: World, p: means::Plan| #[trigger]
@@ -1415,9 +1415,6 @@ proof fn lemma_lookup(
 {
     let t = filtering(h, fields, columns, none, strict);
     let stage = looked_up(file_rows(file), t, false, "_now"@, false);
-    assert(an_order(s.by)) by {
-        assert forall|g: Ground, a: Record, b: Record| #[trigger] (s.by)(g, a, b) by {}
-    }
     assert forall|g: Ground, events: super::super::super::stages::Events|
         (names.given)(g) implies #[trigger] gives_filtered(
         stage,
@@ -1931,7 +1928,6 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             r matches Some((file, fields, columns, mode, words)) ==> fields@.len() == columns@.len() > 0
-                && cols.kept().1 =~= Seq::empty()
                 && keyed(texts_of(fields@), texts_of(columns@))
                 && is_matched(How { mode: mode_of(mode.0, mode.1), ignore: words.0 }, self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty(), words.1),
     )]
@@ -1939,7 +1935,6 @@ impl Lowerer<'_> {
     fn matched_asked<'a>(
         &self,
         call: &'a Call,
-        cols: &super::super::super::Columns,
     ) -> Option<FileAndKeys<'a>> {
         let parameters = [
             "file",
@@ -1950,11 +1945,7 @@ impl Lowerer<'_> {
             "ignoreCase",
             "strict",
         ];
-        if call.name.as_str() != "match"
-            || call.stray
-            || !each_once(call, &parameters)
-            || !cols.sorted.is_empty()
-        {
+        if call.name.as_str() != "match" || call.stray || !each_once(call, &parameters) {
             return None;
         }
         let strict = switched(call, "strict", true)?;
@@ -2025,7 +2016,7 @@ impl Lowerer<'_> {
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
         let Some((file, fields, columns, mode, (ignore, strict))) =
-            self.matched_asked(call, &flow.cols)
+            self.matched_asked(call)
         else {
             return false;
         };
@@ -2057,8 +2048,9 @@ impl Lowerer<'_> {
             lemma_plans_files(*self);
 
             assert(shape.query == query && shape.cols == start.cols.layout());
-            assert(start.cols.kept().1 =~= Seq::empty());
-            assert(shape.by == super::super::super::flow::ways::by_keys(Seq::empty(), false));
+            // A filter keeps whatever order the rows are in.
+            assert(shape.by == super::super::super::flow::ways::by_keys(start.cols.kept().1, false));
+            super::super::super::flow::ways::lemma_by_keys(start.cols.kept().1, false);
             assert(flows(input, plans, shape, was));
             assert forall|i: int| 0 <= i < keys.len() implies worth_there(
                 plans,
