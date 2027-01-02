@@ -797,7 +797,7 @@ fn quarters(from: Term, to: Term) -> Term {
         get(r.formal(), "field"@) is None,
         cut_to(of, r),
 )]
-fn of_an_integer(of: Term) -> Term {
+pub(super) fn of_an_integer(of: Term) -> Term {
     let least = whole(-0x8000_0000);
     let most = whole(0x7fff_ffff);
     proof_decl! {
