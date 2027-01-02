@@ -2,12 +2,12 @@
 //! of the file has in the column.
 //!
 //! `file`, `field` and `column`, which "defaults to the field parameter"; without `mode`,
-//! `ignoreCase`, `include`, `nrows` and `strict` a cell is compared "using exact string
-//! matching", and the negated function "acts as a filter and does not perform any
-//! transformation" (functions-match). Every other form, a name that the query gives a table
+//! `include`, `nrows` and `strict` a cell is compared "using exact string matching", in
+//! its letter case or, with `ignoreCase=true`, in any, and the negated function "acts as
+//! a filter and does not perform any transformation" (functions-match). Every other form, a name that the query gives a table
 //! of its own, and rows in an order of their own, are left to `negated_entry`.
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::exact;
+use super::super::super::keyed_test::{How, folding};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
@@ -279,12 +279,12 @@ pub open spec fn field_of(name: Text) -> spec_fn(Asked) -> Value {
 }
 
 /// Whether no row of the file meets the field of an event.
-pub open spec fn unmet_in(file: Text, columns: Seq<Text>, fields: Seq<Text>) -> spec_fn(
+pub open spec fn unmet_in(h: How, file: Text, columns: Seq<Text>, fields: Seq<Text>) -> spec_fn(
     Ground,
     super::super::super::stages::Event,
 ) -> bool {
     |g: Ground, e: super::super::super::stages::Event|
-        unmatched(Mode::Exact, Folding::Exact, (g.env.references)(file), columns, fields, e)
+        unmatched(h.mode, folding(h, g.env), (g.env.references)(file), columns, fields, e)
 }
 
 /// Whether a stage may keep the events that a condition holds of.
@@ -300,6 +300,7 @@ pub open spec fn gives_filtered(
 /// The filter keeps the events that no row of the file meets.
 #[verifier::spinoff_prover]
 proof fn lemma_unmatched_flows(
+    h: How,
     j: formal::Json,
     input: formal::Json,
     names: Names,
@@ -336,7 +337,7 @@ proof fn lemma_unmatched_flows(
                 keys,
             ),
         keeps_unmet(r),
-        keys_all(exact(), cond, columns),
+        keys_all(h, cond, columns),
         keyed(fields, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|g: Ground, before: super::super::super::stages::Events|
@@ -344,7 +345,7 @@ proof fn lemma_unmatched_flows(
                 stage,
                 g,
                 before,
-                unmet_in(file, columns, fields),
+                unmet_in(h, file, columns, fields),
             ),
     ensures
         flows(j, names, t, behind(may, stage)),
@@ -418,15 +419,15 @@ proof fn lemma_unmatched_flows(
         assert forall|i: int| 0 <= i < rows.len() implies good((#[trigger] rows[i]).row) by {
             assert(fit(g, s, rows[i].row));
         }
-        lemma_unmatched(exact(), w, p, at, r, cond, columns, file, of, good);
-        let holds = unmet_in(file, columns, fields);
+        lemma_unmatched(h, w, p, at, r, cond, columns, file, of, good);
+        let holds = unmet_in(h, file, columns, fields);
         assert forall|before: super::super::super::stages::Events| #[trigger]
             gives_filtered(stage, g, before, holds) by {
-            assert(gives_filtered(stage, g, before, unmet_in(file, columns, fields)));
+            assert(gives_filtered(stage, g, before, unmet_in(h, file, columns, fields)));
         }
         let passes = |row: Record| holds(g, event_of(g, s.query, s.cols, row));
         let other = |row: Record|
-            !has_meeting(Mode::Exact, Folding::Exact, file_of, columns, of(row));
+            !has_meeting(h.mode, folding(h, w.env), file_of, columns, of(row));
         assert(file_of =~= (g.env.references)(file).map_values(|row: Record| stored(row)));
         assert forall|row: Record| #[trigger] passes(row) == other(row) by {
             assert(had(fields, event_of(g, s.query, s.cols, row)) =~= of(row));
@@ -630,6 +631,7 @@ proof fn lemma_marks_said(
 /// The nodes of the step give the events that no row of the file meets.
 #[verifier::spinoff_prover]
 proof fn lemma_lookup(
+    h: How,
     last: formal::Json,
     main: formal::Json,
     input: formal::Json,
@@ -672,7 +674,8 @@ proof fn lemma_lookup(
                 keys,
             ),
         keeps_unmet(r),
-        keys_all(exact(), cond, columns),
+        keys_all(h, cond, columns),
+        h.mode is Exact,
         keyed(fields, columns),
         all_worth(names, s.query, s.cols, keys, fields),
     ensures
@@ -680,10 +683,13 @@ proof fn lemma_lookup(
             last,
             names,
             s,
-            behind(may, looked_up(file_rows(file), usual(fields, columns), false, "_now"@, true)),
+            behind(
+                may,
+                looked_up(file_rows(file), usual(h, fields, columns), false, "_now"@, true),
+            ),
         ),
 {
-    let stage = looked_up(file_rows(file), usual(fields, columns), false, "_now"@, true);
+    let stage = looked_up(file_rows(file), usual(h, fields, columns), false, "_now"@, true);
     let mid = unmarked(s);
     assert(an_order(mid.by)) by {
         assert forall|g: Ground, a: Record, b: Record| #[trigger] (mid.by)(g, a, b) by {}
@@ -698,7 +704,7 @@ proof fn lemma_lookup(
         stage,
         g,
         events,
-        unmet_in(file, columns, fields),
+        unmet_in(h, file, columns, fields),
     ) by {
         assert(text_files(g));
         assert forall|i: int, n: Text| 0 <= i < (g.env.references)(file).len() implies one_string(
@@ -709,13 +715,23 @@ proof fn lemma_lookup(
                 value_at(stored((g.env.references)(file)[i]), n),
             ));
         }
-        lemma_unmatched_stage(g, events, file, usual(fields, columns), fields, columns, "_now"@);
-        let one = |e: super::super::super::stages::Event| unmet_in(file, columns, fields)(g, e);
+        lemma_unmatched_stage(
+            h,
+            g,
+            events,
+            file,
+            usual(h, fields, columns),
+            fields,
+            columns,
+            "_now"@,
+        );
+        let one = |e: super::super::super::stages::Event| unmet_in(h, file, columns, fields)(g, e);
         let two = |e: super::super::super::stages::Event|
-            unmatched(Mode::Exact, Folding::Exact, (g.env.references)(file), columns, fields, e);
+            unmatched(h.mode, folding(h, g.env), (g.env.references)(file), columns, fields, e);
         assert(one =~= two);
     }
     lemma_unmatched_flows(
+        h,
         last,
         input,
         names,
@@ -735,6 +751,7 @@ proof fn lemma_lookup(
 /// What the pages say of a `!match()` of this form.
 #[verifier::spinoff_prover]
 proof fn lemma_says_unmatched(
+    h: How,
     query: Text,
     before: Layout,
     call: Call,
@@ -759,7 +776,9 @@ proof fn lemma_says_unmatched(
         keyed(fields, columns),
         file.len() > 0,
         defined_table(query, file) is None,
-        super::usual_words::usual_words(args_of(call)),
+        h.mode is Exact,
+        super::usual_words::string_mode(args_of(call)),
+        switch(args_of(call), "ignoreCase"@, false) == Some(h.ignore),
         switch(args_of(call), "strict"@, true) == Some(true),
     ensures
         join_not_means(
@@ -767,11 +786,11 @@ proof fn lemma_says_unmatched(
             before,
             call,
             depth,
-            looked_up(file_rows(file), usual(fields, columns), false, "_now"@, true),
+            looked_up(file_rows(file), usual(h, fields, columns), false, "_now"@, true),
             after,
         ),
 {
-    reveal(super::usual_words::usual_words);
+    reveal(super::usual_words::string_mode);
     let args = args_of(call);
     let three = unmatched_parameters();
     reveal_strlit("file");
@@ -839,12 +858,12 @@ proof fn lemma_says_unmatched(
 }
 
 /// The lookup of the usual form.
-pub open spec fn usual(fields: Seq<Text>, columns: Seq<Text>) -> Lookup {
+pub open spec fn usual(h: How, fields: Seq<Text>, columns: Seq<Text>) -> Lookup {
     Lookup {
         fields: fields,
         columns: columns,
-        mode: Mode::Exact,
-        ignore_case: false,
+        mode: h.mode,
+        ignore_case: h.ignore,
         include: Include::All,
         nrows: match_rows(),
         strict: true,
@@ -1217,11 +1236,13 @@ impl Lowerer<'_> {
         if call.name.as_str() != "match"
             || call.stray
             || !each_once(call, &parameters)
-            || !super::usual_words::usual_words_written(call)
             || !flow.cols.sorted.is_empty()
         {
             return false;
         }
+        let Some(ignore) = super::usual_words::string_mode_written(call) else {
+            return false;
+        };
         let Some(true) = switched(call, "strict", true) else {
             return false;
         };
@@ -1263,12 +1284,13 @@ impl Lowerer<'_> {
         let main = self.without_mark(main, at);
         proof_decl! { let ghost input = main.formal(); }
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, false, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, ignore, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_with! { Ghost(exact()), Ghost(texts_of(columns@)) }
+        proof_decl! { let ghost h = How { mode: Mode::Exact, ignore: ignore }; }
+        proof_with! { Ghost(h), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
         let mark = self.one_row_of(file, &columns, test, true, at);
@@ -1280,7 +1302,7 @@ impl Lowerer<'_> {
         proof! {
             let (file_, field_, column) = (file@, texts_of(fields@), texts_of(columns@));
             let shape = start.shape(query);
-            let stage = looked_up(file_rows(file_), usual(field_, column), false, "_now"@, true);
+            let stage = looked_up(file_rows(file_), usual(h, field_, column), false, "_now"@, true);
             let last = flow.plan.formal();
             assert(self.plans() == plans);
             lemma_plans_vendors(*self);
@@ -1314,7 +1336,7 @@ impl Lowerer<'_> {
             lemma_marks_said(last, input, marked, none_found, keys, params_said);
             assert(row_found(true) == super::super::super::unmatched::mark());
             lemma_look_up(last, input, marked, plans, none_found, cond, file_, keys);
-            lemma_lookup(last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
+            lemma_lookup(h, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
 
@@ -1326,7 +1348,7 @@ impl Lowerer<'_> {
                 assert(column == field_);
             }
             reveal_strlit("match");
-            lemma_says_unmatched(query, before, *call, depth, file_, field_, column, flow.cols.layout());
+            lemma_says_unmatched(h, query, before, *call, depth, file_, field_, column, flow.cols.layout());
         }
         true
     }

@@ -191,6 +191,7 @@ proof fn lemma_as_they_are(of: Events)
 
 /// The events without a row of the file are what `!match()` keeps.
 pub proof fn lemma_unmatched_said(
+    h: How,
     q: Asked,
     before: Events,
     file: Seq<Record>,
@@ -202,8 +203,9 @@ pub proof fn lemma_unmatched_said(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        t.mode is Exact,
-        !t.ignore_case,
+        h.mode is Exact,
+        t.mode == h.mode,
+        t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
         forall|i: int, n: Text|
             0 <= i < file.len() ==> one_string(#[trigger] value_at(stored(#[trigger] file[i]), n)),
@@ -214,12 +216,12 @@ pub proof fn lemma_unmatched_said(
             file.map_values(|r: Record| file_row(r)),
             t,
             before.filter(
-                |e: Event| unmatched(Mode::Exact, Folding::Exact, file, columns, fields, e),
+                |e: Event| unmatched(h.mode, folding(h, q.env), file, columns, fields, e),
             ),
         ),
 {
     let rows = file.map_values(|r: Record| file_row(r));
-    let keep = |e: Event| unmatched(Mode::Exact, Folding::Exact, file, columns, fields, e);
+    let keep = |e: Event| unmatched(h.mode, folding(h, q.env), file, columns, fields, e);
     let made = Seq::new(
         before.len(),
         |i: int|
@@ -234,15 +236,15 @@ pub proof fn lemma_unmatched_said(
         (exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]))
             <==> !#[trigger] keep(e) by {
         assert forall|j: int| 0 <= j < file.len() implies row_meets(q, t, e, #[trigger] rows[j])
-            == meets_all(Mode::Exact, Folding::Exact, had(fields, e), columns, held[j]) by {
+            == meets_all(h.mode, folding(h, q.env), had(fields, e), columns, held[j]) by {
             assert(rows[j] == file_row(file[j]));
-            lemma_row_met(exact(), q, file, t, e, j);
+            lemma_row_met(h, q, file, t, e, j);
         }
         if !keep(e) {
             let k = choose|k: int|
                 0 <= k < held.len() && meets_all(
-                    Mode::Exact,
-                    Folding::Exact,
+                    h.mode,
+                    folding(h, q.env),
                     had(fields, e),
                     columns,
                     #[trigger] held[k],
@@ -251,7 +253,7 @@ pub proof fn lemma_unmatched_said(
         }
         if exists|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]) {
             let j = choose|j: int| 0 <= j < rows.len() && row_meets(q, t, e, #[trigger] rows[j]);
-            assert(meets_all(Mode::Exact, Folding::Exact, had(fields, e), columns, held[j]));
+            assert(meets_all(h.mode, folding(h, q.env), had(fields, e), columns, held[j]));
         }
     }
     lemma_each_or_none(before, keep, made);
@@ -270,6 +272,7 @@ pub proof fn lemma_unmatched_said(
 
 /// The same as a stage: the lookup in the rows of the file `file`, negated.
 pub proof fn lemma_unmatched_stage(
+    h: How,
     g: Ground,
     before: Events,
     file: Text,
@@ -282,8 +285,9 @@ pub proof fn lemma_unmatched_stage(
         t.fields == fields,
         t.columns == columns,
         fields.len() == columns.len(),
-        t.mode is Exact,
-        !t.ignore_case,
+        h.mode is Exact,
+        t.mode == h.mode,
+        t.ignore_case == h.ignore,
         forall|k: int| 0 <= k < columns.len() ==> (#[trigger] columns[k]).len() > 0,
         forall|i: int, n: Text|
             0 <= i < (g.env.references)(file).len() ==> one_string(
@@ -296,8 +300,8 @@ pub proof fn lemma_unmatched_stage(
             before.filter(
                 |e: Event|
                     unmatched(
-                        Mode::Exact,
-                        Folding::Exact,
+                        h.mode,
+                        folding(h, g.env),
                         (g.env.references)(file),
                         columns,
                         fields,
@@ -307,7 +311,7 @@ pub proof fn lemma_unmatched_stage(
         ),
 {
     let rows = (g.env.references)(file).map_values(|r: Record| file_row(r));
-    lemma_unmatched_said(rows_asked(g), before, (g.env.references)(file), t, fields, columns);
+    lemma_unmatched_said(h, rows_asked(g), before, (g.env.references)(file), t, fields, columns);
     assert(file_rows(file)(g, rows));
 }
 
