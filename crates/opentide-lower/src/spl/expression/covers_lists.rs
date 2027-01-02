@@ -39,7 +39,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The functions of the values of a field: `mvcount(a)`, `mvsort(a)`, `mvdedup(a)`,
-/// `mvindex(a,2)`, `mvindex(a,2,2)`, `mvjoin(a,"x")`, `mvfind(a,p)` with a pattern that a module
+/// `mvindex(a,2)`, `mvindex(a,2,2)`, `mvjoin(a,"x")`, `mvjoin(a,b)`, `mvfind(a,p)` with a pattern that a module
 /// reads, `mvappend(a,b)`, `mvzip(a,b)` and `mvzip(a,b,"x")`.
 #[verifier::spinoff_prover]
 proof fn check_lists(cols: Layout, of: Expr)
@@ -50,7 +50,8 @@ proof fn check_lists(cols: Layout, of: Expr)
             ||| args@.len() == 2 && name@ == "mvindex"@ && is_two_written(args@[1])
             ||| args@.len() == 3 && name@ == "mvindex"@ && is_two_written(args@[1])
                 && is_two_written(args@[2])
-            ||| args@.len() == 2 && name@ == "mvjoin"@ && args@[1].says is Text
+            ||| args@.len() == 2 && name@ == "mvjoin"@ && (args@[1].says is Text
+                || args@[1].says is Field)
             ||| args@.len() == 2 && name@ == "mvfind"@ && (args@[1].says matches Says::Text(p)
                 && reads(p@))
             ||| args@.len() == 2 && name@ == "mvappend"@ && args@[1].says is Field

@@ -12,13 +12,14 @@ use vstd::prelude::*;
 
 use super::alike::{lemma_alike_made, lemma_alike_told};
 use super::beside_flow::{beside_ready, is_given_beside, is_one_beside};
-use super::beside_seen::{Seen, seen_at};
+use super::beside_seen::{Seen, seen_at, up_to_row};
 use super::counted_said::{texts_found, well};
 use super::counted_sums::is_ready;
 use super::counted_table::few_texts;
 use super::counted_tests::{row_reached, rows_reached};
 use super::meaning::Layout;
 use super::meaning::stages::rows::{field_of, row_key};
+use super::meaning::stages::statistics::last_rows;
 use super::meaning::stages::statistics::{
     Asked, Of, at_end, at_time, end_row, gives as gives_of, has_value, held_in, of_key, read_of,
     row_time, some_has, timed_row, untimed, values_of,
@@ -353,32 +354,45 @@ pub(in crate::spl) proof fn lemma_given_alike(
 }
 
 /// The rows that are read beside one of two tables that are alike are alike.
-pub(in crate::spl) proof fn lemma_seen_alike(seen: Seen, a: Seq<Record>, b: Seq<Record>, i: int)
+pub(in crate::spl) proof fn lemma_seen_alike(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    seen: Seen,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    i: int,
+)
     requires
+        cols.elements == Map::<Text, Text>::empty(),
         rows_alike(a, b),
         0 <= i < a.len(),
     ensures
-        rows_alike(seen_at(seen, a, i), seen_at(seen, b, i)),
+        rows_alike(seen_at(s, cols, by, seen, a, i), seen_at(s, cols, by, seen, b, i)),
 {
     hide(row_alike);
-    let (x, y) = (seen_at(seen, a, i), seen_at(seen, b, i));
-    let off = match seen {
-        Seen::UpTo(current, n) => {
-            let m = if current {
-                i + 1
-            } else {
-                i
-            };
-            if n == 0 || n >= m {
+    hide(of_key);
+    if let Seen::UpTo(current, n) = seen {
+        let (x, y) = (up_to_row(a, i, current), up_to_row(b, i, current));
+        assert(rows_alike(x, y)) by {
+            assert forall|k: int| 0 <= k < x.len() implies row_alike(#[trigger] x[k], y[k]) by {
+                assert(x[k] == a[k] && y[k] == b[k]);
+            }
+        }
+        if n > 0 {
+            assert(row_alike(a[i], b[i]));
+            lemma_of_key_alike(s, cols, by, x, y, a[i], b[i]);
+            let (p, q) = (of_key(s, cols, by, x, a[i]), of_key(s, cols, by, y, b[i]));
+            let off = if n >= p.len() {
                 0
             } else {
-                m - n
+                p.len() - n
+            };
+            let (c, d) = (last_rows(p, n), last_rows(q, n));
+            assert forall|k: int| 0 <= k < c.len() implies row_alike(#[trigger] c[k], d[k]) by {
+                assert(c[k] == p[off + k] && d[k] == q[off + k]);
             }
-        },
-        Seen::All => 0,
-    };
-    assert forall|k: int| 0 <= k < x.len() implies row_alike(#[trigger] x[k], y[k]) by {
-        assert(x[k] == a[off + k] && y[k] == b[off + k]);
+        }
     }
 }
 
@@ -429,11 +443,16 @@ pub(in crate::spl) proof fn lemma_ready_alike(
     assert forall|i: int, j: int|
         0 <= i < b.len() && 0 <= j < asks.len() implies #[trigger] is_ready(
         asks[j],
-        held_in(s, cols, of_key(s, cols, by, seen_at(seen, b, i), #[trigger] b[i]), asks[j].of),
+        held_in(
+            s,
+            cols,
+            of_key(s, cols, by, seen_at(s, cols, by, seen, b, i), #[trigger] b[i]),
+            asks[j].of,
+        ),
     ) by {
         assert(row_alike(a[i], b[i]));
-        let (c, d) = (seen_at(seen, a, i), seen_at(seen, b, i));
-        lemma_seen_alike(seen, a, b, i);
+        let (c, d) = (seen_at(s, cols, by, seen, a, i), seen_at(s, cols, by, seen, b, i));
+        lemma_seen_alike(s, cols, by, seen, a, b, i);
         let (x, y) = (of_key(s, cols, by, c, a[i]), of_key(s, cols, by, d, b[i]));
         lemma_of_key_alike(s, cols, by, c, d, a[i], b[i]);
         lemma_held_alike(s, cols, x, y, asks[j].of);

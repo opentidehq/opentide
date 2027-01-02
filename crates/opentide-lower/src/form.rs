@@ -3053,6 +3053,16 @@ impl Plan {
         r
     }
 
+    /// The same `map`, which also drops these columns.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            put_in(self.formal(), "drop"@, each(drop@), r.formal()),
+    )]
+    pub fn also_dropping(self, drop: Vec<String>) -> Self {
+        self.with("drop", names(drop))
+    }
+
     /// Each row without some of its columns.
     #[must_use]
     #[verus_spec(r =>

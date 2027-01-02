@@ -22,7 +22,7 @@ use super::finds::matches;
 use super::finds::{is_match, lemma_match_said};
 use super::listed_calls::listed_of;
 #[cfg(verus_keep_ghost)]
-use super::listed_said::{is_appended, is_list_call};
+use super::listed_said::{is_appended, is_joined_by, is_list_call};
 use super::looked_calls::looked_of;
 #[cfg(verus_keep_ghost)]
 use super::looked_said::is_looked;
@@ -121,7 +121,6 @@ pub(super) open spec fn is_one(a: Meant) -> bool {
 }
 
 } // verus!
-
 /// Whether one of two conditions holds.
 #[verus_spec(r =>
     ensures
@@ -288,7 +287,6 @@ proof fn lemma_number_there(of: Val, w: World, at: Scope, a: Meant)
 }
 
 } // verus!
-
 #[verus_verify]
 impl Val {
     /// Whether it is one value.
@@ -489,7 +487,6 @@ proof fn lemma_is_string(of: Val, w: World, at: Scope, a: Meant)
 }
 
 } // verus!
-
 /// A text that the search writes, as a value.
 #[verus_spec(r =>
     ensures
@@ -663,7 +660,6 @@ proof fn lemma_unless_equal(x: Val, y: Val, w: World, at: Scope, a: Meant, b: Me
 }
 
 } // verus!
-
 /// The test of [`shape_is`].
 #[verus_spec(r =>
     ensures
@@ -712,7 +708,6 @@ spec fn same_to_nullif(x: Val, y: Val, a: Meant, b: Meant) -> bool {
 }
 
 } // verus!
-
 /// The test of [`same_to_nullif`], by the test of `=`.
 #[verus_spec(r =>
     ensures
@@ -822,7 +817,6 @@ impl Asks {
 }
 
 } // verus!
-
 /// The condition that a function of this name is.
 #[verus_spec(r =>
     ensures
@@ -1017,7 +1011,7 @@ impl Lowering<'_> {
             r matches Some(v) ==> cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(v)),
             r is None ==> *final(self) == *old(self) && (of.says matches Says::Call(name, args)
                 ==> !is_text_call(name@, args@) && !is_extreme(name@, args@) && (is_number_call(name@, args@)
-                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@) && !is_looked(name@, args@) && !is_zipped(name@, args@)),
+                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_joined_by(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@) && !is_looked(name@, args@) && !is_zipped(name@, args@)),
         decreases *of, 2int,
     )]
     fn value_call(&mut self, of: &Expr, table: &Table) -> Option<Val> {
@@ -1036,6 +1030,9 @@ impl Lowering<'_> {
         }
         if let Some(how) = listed_of(name.as_str(), args.as_slice()) {
             return Some(self.list_call(of, how, &args[0], table));
+        }
+        if name.as_str() == "mvjoin" && args.len() == 2 {
+            return Some(self.join_call(of, &args[0], &args[1], table));
         }
         if name.as_str() == "mvappend" && args.len() >= 2 {
             return Some(self.append_call(of, args.as_slice(), table));
