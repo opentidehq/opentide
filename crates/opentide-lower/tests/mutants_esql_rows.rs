@@ -24,11 +24,8 @@ fn module(query: &str) -> String {
     lowered(query).0
 }
 
-/// A filter that no aggregate reads is left out only of a call of a computed constant that stands
-/// by itself: one that the query writes out counts the rows with it, and of anything else what it
-/// would give is not said.
 /// An aggregate of a constant counts the rows with the condition; of any other field the engine
-/// is asked, and the condition is never dropped.
+/// is asked, of the field or of the whole `STATS`, and the condition is never dropped.
 #[test]
 fn a_condition_that_no_aggregate_reads_is_asked_of_the_engine() {
     let (made, left) = lowered("FROM i | STATS m = MAX(5) WHERE n > 1");
@@ -45,7 +42,11 @@ fn a_condition_that_no_aggregate_reads_is_asked_of_the_engine() {
         "TO_UPPER(k)",
     ] {
         let (made, left) = lowered(&format!("FROM i | STATS m = {of} WHERE n > 1 BY k"));
-        assert!(made.contains(r#""box":"WHERE""#), "{of}: {made}");
+        assert!(
+            made.contains(r#""box":"WHERE""#)
+                || made.contains(r#""box":"STATS""#) && made.contains("WHERE n > 1"),
+            "{of}: {made}"
+        );
         assert!(left.is_empty(), "{of}: {left:?}");
     }
 }

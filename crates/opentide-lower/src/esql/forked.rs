@@ -362,6 +362,17 @@ pub(super) open spec fn kept_so(b: Before<'_>, now: Lower<'_>) -> bool {
     &&& b.first.s.named().push((b.name, b.input)).is_prefix_of(now.s.named())
 }
 
+/// What starts the start of a list starts the list.
+proof fn lemma_prefix_on(a: Seq<(Text, Json)>, b: Seq<(Text, Json)>, c: Seq<(Text, Json)>)
+    requires
+        a.is_prefix_of(b),
+        b.is_prefix_of(c),
+    ensures
+        a.is_prefix_of(c),
+{
+    assert(c.subrange(0, a.len() as int) =~= a);
+}
+
 /// A branch starts where its walk may: each reads the table that the name stands for.
 proof fn lemma_branch_given(
     b: Before<'_>,
@@ -878,11 +889,15 @@ impl Lower<'_> {
                         assert(all_ready(t, 0, steps, runs[n as int].been, steps.len()));
                         assert(mid.text@ == before.text@ && extends(before, mid) && mid.aggs is None);
                         assert(self.s == mid.s);
+                        let base = b.first.s.named().push((b.name, b.input));
+                        lemma_prefix_on(base, before.s.named(), self.s.named());
+                        assert(kept_so(b, *self));
                         assert forall|i: int| 0 <= i <= n implies #[trigger] runs[i].after.s.named().is_prefix_of(
                             self.s.named()) && runs[i].before.text@ == first.text@ by {
                             if i < n {
                                 assert(runs[i] == had[i]);
                                 assert(branch_kept(b, of@, had, i, head, t));
+                                lemma_prefix_on(runs[i].after.s.named(), before.s.named(), self.s.named());
                             }
                         }
                     }

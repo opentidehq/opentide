@@ -1343,7 +1343,7 @@ mod tests {
     }
 
     fn names(of: &Columns) -> Vec<&str> {
-        of.list().iter().map(|(name, _)| name.as_str()).collect()
+        of.0.iter().map(|(name, _)| name.as_str()).collect()
     }
 
     /// What the proved contracts of `insert`, `remove` and `forget` say, held to the code.

@@ -94,11 +94,11 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
             "title: a\nlogsource:\n  product: windows\ndetection:\n  s:\n    a: b\n  condition: s | count() by c > 7\n",
             vec!["count() by c > 7"],
         ),
-        // `LAST` takes two arguments, and `max` one.
+        // `LAST` takes two arguments, and `max` one. The engine is asked of the whole `STATS`.
         (
             "esql",
             "FROM l | STATS x = LAST(a, b, c > 7 AND d > 8)",
-            vec![r#""box":"LAST""#, r#""field":"d""#],
+            vec![r#""box":"STATS""#, "x = LAST(a, b, c > 7 AND d > 8)"],
         ),
         (
             "yaral",

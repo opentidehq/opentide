@@ -723,7 +723,7 @@ proof fn lemma_under_node(
 }
 
 /// What such a node is read as.
-proof fn lemma_node_reads(
+pub(super) proof fn lemma_node_reads(
     node: Written,
     input: Written,
     keys: Seq<(String, Term)>,

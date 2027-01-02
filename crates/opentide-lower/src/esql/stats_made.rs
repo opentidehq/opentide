@@ -501,7 +501,7 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
 }
 
 /// What an aggregate is written with, of those that are proved.
-proof fn lemma_written(name: Text, of: Agg)
+pub(super) proof fn lemma_written(name: Text, of: Agg)
     requires
         of is Rows || of is Count || of is Min || of is Max || of is Sum || of is Avg
             || of is Distinct || of is Set || of is List || of is Variance || of is Stdev
