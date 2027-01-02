@@ -32716,5 +32716,40 @@
     "ip": "1.1.1.1"
    }
   ]
+ },
+ {
+  "name": "selectFromMax(@timestamp) gives the fields of the most recent event",
+  "query": "selectFromMax(@timestamp, include=[x, @timestamp])",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "time": "2025-01-01T00:00:02Z",
+    "fields": {
+     "x": "last"
+    }
+   },
+   {
+    "time": "2025-01-01T00:00:00Z",
+    "fields": {
+     "x": "first"
+    }
+   },
+   {
+    "time": "2025-01-01T00:00:01Z",
+    "fields": {
+     "x": "middle"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "last",
+    "@timestamp": 1735689602000
+   }
+  ]
  }
 ]
