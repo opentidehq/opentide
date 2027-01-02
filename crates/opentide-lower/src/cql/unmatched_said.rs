@@ -14,6 +14,8 @@ use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::set_lib::{lemma_int_range, lemma_len_subset, set_int_range};
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::stored;
@@ -641,6 +643,96 @@ pub proof fn lemma_copies(q: Asked, rows: Events, t: Lookup, e: Event) -> (at: S
         assert(made =~= Seq::new(at.len(), |i: int| e));
     }
     at
+}
+
+/// The numbers of the rows that are met.
+pub open spec fn met_rows(n: nat, meets: spec_fn(int) -> bool) -> Set<int> {
+    set_int_range(0, n as int).filter(meets)
+}
+
+/// How often an event comes with an empty `include`: once for each row that is met and
+/// `nrows` at most, and once without `strict` where none is.
+pub open spec fn times_taken(q: Asked, rows: Events, t: Lookup, e: Event) -> nat {
+    let met = met_rows(rows.len(), |j: int| row_meets(q, t, e, rows[j])).len();
+    let taken = if met < t.nrows {
+        met
+    } else {
+        t.nrows
+    };
+    if taken == 0 && !t.strict {
+        1
+    } else {
+        taken
+    }
+}
+
+/// As many are taken as are met, and `most` at most.
+proof fn lemma_taken_len(
+    at: Seq<int>,
+    n: nat,
+    meets: spec_fn(int) -> bool,
+    better: spec_fn(int, int) -> bool,
+    most: nat,
+)
+    requires
+        takes(at, n, meets, better, most),
+    ensures
+        at.len() == if met_rows(n, meets).len() < most {
+            met_rows(n, meets).len()
+        } else {
+            most
+        },
+{
+    let met = met_rows(n, meets);
+    lemma_int_range(0, n as int);
+    assert(at.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < at.len() && 0 <= j < at.len() && i != j implies at[i]
+            != at[j] by {
+            if i < j {
+                assert(at[i] != at[j]);
+            } else {
+                assert(at[j] != at[i]);
+            }
+        }
+    }
+    at.unique_seq_to_set();
+    assert(at.to_set().subset_of(met)) by {
+        assert forall|j: int| at.to_set().contains(j) implies met.contains(j) by {
+            let i = choose|i: int| 0 <= i < at.len() && at[i] == j;
+            assert(0 <= at[i] < n && meets(at[i]));
+        }
+    }
+    lemma_len_subset(at.to_set(), met);
+    if at.len() < most {
+        assert(met.subset_of(at.to_set())) by {
+            assert forall|j: int| met.contains(j) implies at.to_set().contains(j) by {
+                assert(0 <= j < n && meets(j));
+                assert(at.contains(j));
+            }
+        }
+        lemma_len_subset(met, at.to_set());
+    }
+}
+
+/// With an empty `include`, `match()` of any `nrows` makes of an event that many copies.
+pub proof fn lemma_copies_counted(q: Asked, rows: Events, t: Lookup, e: Event)
+    requires
+        t.include matches Include::Only(names) && names.len() == 0,
+        t.nrows > 0,
+    ensures
+        match_event(q, rows, t, e, Seq::new(times_taken(q, rows, t, e), |i: int| e)),
+{
+    let at = lemma_copies(q, rows, t, e);
+    let meets = |j: int| row_meets(q, t, e, rows[j]);
+    lemma_taken_len(at, rows.len(), meets, |j: int, i: int| preferred(t, rows, j, i), t.nrows);
+    let made = Seq::new(times_taken(q, rows, t, e), |i: int| e);
+    if at.len() > 0 {
+        assert(made =~= Seq::new(at.len(), |i: int| e));
+    } else if t.strict {
+        assert(made =~= Seq::<Event>::empty());
+    } else {
+        assert(made =~= seq![e]);
+    }
 }
 
 /// The events with a row of the file are what strict `match()` with an empty `include`
