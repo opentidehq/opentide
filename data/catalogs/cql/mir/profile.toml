@@ -210,20 +210,12 @@ name = "sankey_missing"
 reason = "No page says whether sankey() counts an event without the source or the target field."
 
 [[open]]
-name = "entropy_unit"
-reason = "shannonEntropy() counts the characters of a text, and no page says what a character is beyond ASCII."
-
-[[open]]
 name = "entropy_empty"
 reason = "No page says what shannonEntropy() gives for an empty text."
 
 [[open]]
 name = "csv_zero"
 reason = "The page says that parseCsv() gives no event or one for each, and not which events give none."
-
-[[open]]
-name = "csv_quote"
-reason = "No page says what parseCsv() gives for a quote that is not closed, or text beside a value in quotes."
 
 [[open]]
 name = "csv_quoted"

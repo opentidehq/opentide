@@ -22,6 +22,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::called::made_call;
+use crate::form::Argument;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -884,9 +885,10 @@ impl Lowerer<'_> {
         // page says.
         let beyond = self.found(text.again(), r"[^\x00-\x7F]", at);
         let empty = self.at(Term::text(""), at);
-        let none = Predicate::test(text, Op::Eq(None), vec![empty], Truth::False);
+        let none = Predicate::test(text.again(), Op::Eq(None), vec![empty], Truth::False);
         let none = self.at(none, at);
-        let bytes = self.at(Term::any(&self.profile.unknown("entropy_unit")), at);
+        let asked = vec![Argument::Named("text".to_owned(), text.again())];
+        let bytes = self.asked_box("shannonEntropy()", asked, at);
         let nothing = self.at(Term::any(&self.profile.unknown("entropy_empty")), at);
         Some(Term::choose(
             vec![(beyond, bytes), (none, nothing)],

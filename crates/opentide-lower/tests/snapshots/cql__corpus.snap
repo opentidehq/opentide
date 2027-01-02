@@ -47,18 +47,18 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box defineTable (unsupported)
      1  box formatDuration (unsupported)
      1  box math:floor (unsupported)
+     1  box parseCsv() value (unsupported)
      1  box parseHexString (unsupported)
      1  box parseJson() number (unsupported)
      1  box parseJson() value (unsupported)
      1  box parseUrl (unsupported)
      1  box regex (unsupported)
+     1  box shannonEntropy() (unsupported)
      1  box split (unsupported)
      1  box urlDecode (unsupported)
-     1  open cql:csv_quote
      1  open cql:csv_quoted
      1  open cql:csv_zero
      1  open cql:entropy_empty
-     1  open cql:entropy_unit
      1  open cql:json_at
      1  open cql:json_invalid
      1  open cql:kv_form

@@ -383,16 +383,14 @@ pub open spec fn parse_int_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Val
 /// (`shannonEntropy`). A double, as its bits.
 pub uninterp spec fn entropy_of(text: Text) -> u64;
 
-/// The same of a text with other characters, by what `entropy_unit` says a
-/// character is there. A double, as its bits.
-pub uninterp spec fn entropy_beyond_ascii(text: Text, unit: nat) -> u64;
-
 /// Whether every character is one of ASCII.
 pub open spec fn is_ascii(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 128
 }
 
-/// `shannonEntropy()` of a value: open beyond ASCII and for an empty text.
+/// `shannonEntropy()` of a value. No page says what a character is beyond ASCII, so such
+/// a text is asked of the box `shannonEntropy()`, text by text; of an empty one the
+/// answer is open.
 pub open spec fn entropy_value(q: Asked, v: Value) -> Value {
     match as_text(v) {
         None => Value::Missing,
@@ -401,9 +399,7 @@ pub open spec fn entropy_value(q: Asked, v: Value) -> Value {
         } else if is_ascii(s) {
             Value::Real(entropy_of(s))
         } else {
-            Value::Real(
-                entropy_beyond_ascii(s, (q.env.opened)(open_name("entropy_unit"@)).nth as nat),
-            )
+            one(answer(q.env, "shannonEntropy()"@, seq![Value::Str(s)]))
         },
     }
 }

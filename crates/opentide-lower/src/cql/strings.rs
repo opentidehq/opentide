@@ -7,7 +7,7 @@ use opentide_core::ByteSpan;
 
 use crate::esql::value::stored;
 
-use crate::form::{Constant, Op, Predicate, Term};
+use crate::form::{Argument, Constant, Op, Predicate, Term};
 use crate::words::Truth;
 
 use super::filter::RAW;
@@ -90,7 +90,7 @@ impl Lowerer<'_> {
                 let not_taken = self.at(Predicate::not(taken), at);
                 let mut cases = vec![(
                     self.at(Predicate::all(vec![there, not_taken]), at),
-                    self.at(Term::any(&self.profile.unknown("csv_quote")), at),
+                    self.csv_asked(&text, i, &delimiter, trim, at),
                 )];
                 if no_empty {
                     let empty = self.at(Term::text(""), at);
@@ -112,6 +112,26 @@ impl Lowerer<'_> {
             flow.cols.set(column, false);
         }
         true
+    }
+
+    /// What `parseCsv()` gives a column for a line with a quote that no page
+    /// explains, asked for the line and the column.
+    fn csv_asked(
+        &self,
+        text: &Term,
+        column: i64,
+        delimiter: &str,
+        trim: bool,
+        at: ByteSpan,
+    ) -> Term {
+        let of = |name: &str, term: Term| Argument::Named(name.to_owned(), term);
+        let args = vec![
+            of("text", text.again()),
+            of("column", self.at(Term::constant(Constant::Int(column)), at)),
+            of("delimiter", self.at(Term::text(delimiter), at)),
+            of("trim", self.at(Term::constant(Constant::Bool(trim)), at)),
+        ];
+        self.asked_box("parseCsv() value", args, at)
     }
 
     /// The values of a line of `parseCsv()`, missing where a quote in it is not

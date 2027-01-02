@@ -2623,7 +2623,7 @@ impl Lowerer<'_> {
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn asked_box(&self, name: &str, args: Vec<Argument>, at: ByteSpan) -> Term {
         proof_decl! { let ghost given = args@; }
         let mut of = Boxed::new(name, Why::Unsupported, args);
         of.reads = Some(Depends::Args);

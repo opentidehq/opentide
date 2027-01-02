@@ -31439,5 +31439,160 @@
     "n": "5"
    }
   ]
+ },
+ {
+  "name": "parseJson that replaces fields starting with an at sign gives each its own member",
+  "query": "parseJson() | select([\"@a\", \"@b\"])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "hand",
+  "source": "The open value picks which of the two is read, for both fields.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"@a\":\"1\",\"@b\":\"2\"}",
+     "@a": "old a",
+     "@b": "old b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "@a": "1",
+    "@b": "2"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_at": 0
+   }
+  }
+ },
+ {
+  "name": "parseCsv asks for each line that has a quote no page explains",
+  "query": "parseCsv(columns=[a, b]) | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "hand",
+  "source": "Two lines of one run are each asked for.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "\"x,1"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "\"y,2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "1"
+   },
+   {
+    "a": "y",
+    "b": "2"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseCsv() value": {
+     "cases": [
+      {
+       "args": [
+        "\"x,1",
+        0,
+        ",",
+        false
+       ],
+       "gives": "x"
+      },
+      {
+       "args": [
+        "\"x,1",
+        1,
+        ",",
+        false
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "\"y,2",
+        0,
+        ",",
+        false
+       ],
+       "gives": "y"
+      },
+      {
+       "args": [
+        "\"y,2",
+        1,
+        ",",
+        false
+       ],
+       "gives": "2"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "shannonEntropy asks for each text beyond ASCII",
+  "query": "e := shannonEntropy(t) | select([t, e])",
+  "covers": [
+   "function::shannonEntropy"
+  ],
+  "says": "hand",
+  "source": "Two texts of one run are each asked for.",
+  "events": [
+   {
+    "fields": {
+     "t": "é"
+    }
+   },
+   {
+    "fields": {
+     "t": "éab"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "é",
+    "e": 0.5
+   },
+   {
+    "t": "éab",
+    "e": 1.5
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "shannonEntropy()": {
+     "cases": [
+      {
+       "args": [
+        "é"
+       ],
+       "gives": 0.5
+      },
+      {
+       "args": [
+        "éab"
+       ],
+       "gives": 1.5
+      }
+     ]
+    }
+   }
+  }
  }
 ]
