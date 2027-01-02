@@ -15,7 +15,7 @@ use vstd::prelude::*;
 
 use super::compared_proof::lemma_one_twice;
 use super::condition_proof::{lemma_stays_not, lemma_stays_present};
-use super::queried_proof::{alone, are_those, cell, has_null, is_found, picked};
+use super::queried_proof::{alone, are_those, cell, has_null, has_some, is_found, picked};
 use super::stats_made::lemma_written;
 use super::stats_values::lemma_different_of;
 use super::stats_whole::{lemma_node_reads, stats_node};
@@ -479,15 +479,44 @@ proof fn lemma_all_counted(n: nat, of: Seq<int>)
     assert(of.to_set() =~= all);
 }
 
-/// Some row is counted as a null where one is.
+/// A filter keeps all where each is kept, and fewer where one is not.
+proof fn lemma_all_kept(of: Seq<int>, f: spec_fn(int) -> bool)
+    ensures
+        of.filter(f).len() <= of.len(),
+        (of.filter(f).len() < of.len()) == exists|at: int|
+            0 <= at < of.len() && !f(#[trigger] of[at]),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        lemma_all_kept(rest, f);
+        if f(of.last()) {
+            if exists|at: int| 0 <= at < of.len() && !f(#[trigger] of[at]) {
+                let at = choose|at: int| 0 <= at < of.len() && !f(#[trigger] of[at]);
+                assert(rest[at] == of[at]);
+            }
+            if exists|at: int| 0 <= at < rest.len() && !f(#[trigger] rest[at]) {
+                let at = choose|at: int| 0 <= at < rest.len() && !f(#[trigger] rest[at]);
+                assert(of[at] == rest[at]);
+            }
+        } else {
+            assert(!f(of[of.len() - 1]));
+        }
+    }
+}
+
+/// Some row is counted as a null where one is, and some is not where a value is there.
 proof fn lemma_nulls_counted(rows: Table, of: Seq<int>)
     requires
         forall|i: int| #[trigger] of.contains(i) <==> 0 <= i < rows.len(),
         forall|i: int| 0 <= i < rows.len() ==> not_nested(#[trigger] column_values(rows)[i]),
     ensures
         (counted(rows, of, only_of()[1]).len() > 0) == has_null(column_values(rows)),
+        (counted(rows, of, only_of()[1]).len() < of.len()) == has_some(column_values(rows)),
 {
     reveal(has_null);
+    reveal(has_some);
     let values = column_values(rows);
     let says = only_of()[1]->Some_0;
     let f = |i: int| says(rows[i].row);
@@ -499,7 +528,20 @@ proof fn lemma_nulls_counted(rows: Table, of: Seq<int>)
         lemma_one_twice(column(Value::Map(rows[i].row), "value"@));
         lemma_none_alone(values[i]);
     }
-    of.filter_lemma(f);
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
+    lemma_all_kept(of, f);
+    if those.len() < of.len() {
+        let at = choose|at: int| 0 <= at < of.len() && !f(#[trigger] of[at]);
+        assert(of.contains(of[at]));
+        assert(!(alone(values[of[at]]) is Missing));
+    }
+    if has_some(values) {
+        let i = choose|i: int| 0 <= i < values.len() && !(alone(#[trigger] values[i]) is Missing);
+        assert(of.contains(i) && !f(i));
+        let at = choose|at: int| 0 <= at < of.len() && of[at] == i;
+        assert(!f(of[at]));
+    }
     if those.len() > 0 {
         let i = those[0];
         of.lemma_filter_contains_rev(f, those[0]);
@@ -631,7 +673,8 @@ proof fn lemma_present_of(of: Seq<Value>)
         forall|v: Value| #[trigger] present(of).contains(v) <==> !(v is Missing) && of.contains(v),
 {
     let f = |v: Value| !(v is Missing);
-    of.filter_lemma(f);
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
     assert forall|v: Value| !(v is Missing) && of.contains(v) implies #[trigger] present(
         of,
     ).contains(v) by {

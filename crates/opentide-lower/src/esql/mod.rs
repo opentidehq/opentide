@@ -43,6 +43,7 @@ mod dates;
 #[cfg(verus_keep_ghost)]
 mod dates_proof;
 mod dedup;
+mod doubted;
 mod evaluated;
 #[cfg(verus_keep_ghost)]
 mod evaluated_proof;

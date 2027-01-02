@@ -8,8 +8,8 @@
 //! [`stages::stats_command`](super::stages::stats_command) (`stats_step`: a null is a column
 //! that holds nothing), for the `STATS` that `stats_proof::stats_ready` names, where no
 //! aggregate names a key that is computed ([`quiet_keys`]), and for the rows that
-//! [`covers_stats`] asks for. Any other is [`Lower::stats_otherwise`]'s, of which nothing is
-//! claimed.
+//! [`covers_stats`] asks for. Any other is asked of the engine (`Lower::stats_asked`), of which
+//! nothing is claimed.
 #[cfg(verus_keep_ghost)]
 pub(super) mod wide;
 mod window;

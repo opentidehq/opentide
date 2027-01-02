@@ -264,6 +264,7 @@ impl Lower<'_> {
     ///
     /// It gives what [`stages`](super::stages) says of the command where the engine answers
     /// the box as it answers the command (`asked_proof::answers_rows`).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
@@ -490,6 +491,7 @@ impl Lower<'_> {
             final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
             final(self).names == old(self).names,
+            final(self).last_cut == old(self).last_cut,
             final(self).carried@.len() == 0,
             cols_of(final(self).env) == nothing_known(),
             final(pipe).most is None,
@@ -510,7 +512,7 @@ impl Lower<'_> {
 
     /// The commands that are boxes, with the columns each sets.
     ///
-    /// Of `DISSECT` and `ENRICH` whose columns the query names, and of `SAMPLE`, it gives
+    /// Of a command whose columns the query or the reader names, and of `SAMPLE`, it gives
     /// what [`stages`](super::stages) says where the engine answers the box as it answers
     /// the command (`asked_proof::answers_rows`).
     #[verus_spec(r =>
@@ -518,6 +520,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             final(self).aggs is None <==> old(self).aggs is None,
+            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
             sets_columns(*of) ==> {
                 let names = texts_in(of.sets->0@);
                 &&& *final(pipe) == *old(pipe)

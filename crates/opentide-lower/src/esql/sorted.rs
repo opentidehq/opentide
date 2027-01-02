@@ -559,6 +559,7 @@ impl Lower<'_> {
     /// gives what [`stages::sort_command`](super::stages::sort_command) says. Where nothing
     /// reads the order ([`sort_left`]) the plan stays as it is, and it gives the rows in any
     /// order.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
     #[verus_spec(r =>
         ensures
@@ -759,6 +760,7 @@ impl Lower<'_> {
     }
 
     /// `LIMIT n BY …`: the first rows of each key, in the order of the last `SORT`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
     #[verus_spec(r =>
         ensures

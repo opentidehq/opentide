@@ -33,14 +33,15 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    cols_of, covered, fits, operators_answer, rows_hold, said_of, singles_hold, steady_under,
-    truth_of, written_only,
+    cols_of, covered, finds_in, fits, operators_answer, rows_hold, said_of, singles_hold,
+    steady_under, truth_of, written_only,
 };
-use super::meaning::{Columns, kept};
-use super::queried_told::{found_told, lemma_finds_told};
+use super::meaning::{Asked, Columns, kept, null_decides};
+use super::queried_told::{found_told, holds_both, lemma_finds_told};
 use super::stages::{Flow, Told, asked, where_command};
 use crate::form::{Predicate, Value as _};
 use crate::made::{says, says_plan};
+use crate::told::filled::stays_truth;
 use crate::told::tells;
 
 verus! {
@@ -259,10 +260,60 @@ pub(super) open spec fn choosing() -> Stands {
     Stands { choosing: true, several: false, under_not: false }
 }
 
+/// Whether a predicate says of a row that a `WHERE` keeps it: [`truth_of`], but for the runs in
+/// which a null decides that [`meaning::null_decides`] names, of which the lowering asks the
+/// engine ([`Lower::or_asked`]).
+pub(super) open spec fn chooses(l: Lower<'_>, r: Predicate, of: Expr) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, of, choosing()))]
+        fits(l, q, w, at) && covered(q, true, of) && steady_under(q, choosing(), of) && finds_in(
+            w,
+            of,
+        ) && !written_only(of) && !null_decides(q, of, false, false) ==> stays_truth(
+            w,
+            r,
+            at,
+            said_of(q, of, choosing()),
+        )
+}
+
+/// The plans that a lowering has do not matter to what a condition says.
+pub(super) proof fn lemma_chooses_as(
+    mid: Lower<'_>,
+    l: Lower<'_>,
+    after: Lower<'_>,
+    r: Predicate,
+    bare: Predicate,
+    of: Expr,
+)
+    requires
+        l.aggs is None && mid.aggs is None && after.aggs is None,
+        mid.env == l.env && after.env == l.env,
+        mid.text@ == l.text@ && after.text@ == l.text@,
+        truth_of(mid, bare, of, choosing()),
+        truth_of(after, bare, of, choosing()) ==> chooses(after, r, of),
+    ensures
+        chooses(l, r, of),
+{
+    hide(covered);
+    hide(said_of);
+    hide(steady_under);
+    hide(finds_in);
+    hide(stays_truth);
+    assert forall|q: Asked, w: World, at: Scope| fits(after, q, w, at) == fits(mid, q, w, at) by {}
+    assert(truth_of(after, bare, of, choosing()));
+    assert forall|q: Asked, w: World, at: Scope| fits(after, q, w, at) == fits(l, q, w, at) by {}
+}
+
 /// Whether a condition is one that the lowering and the meaning agree on, on a row.
 pub(super) open spec fn row_covered(t: Told, cols: Columns, cond: Expr, row: Record) -> bool {
     let q = asked(t, cols, row);
-    covered(q, true, cond) && steady_under(q, choosing(), cond)
+    covered(q, true, cond) && steady_under(q, choosing(), cond) && !null_decides(
+        q,
+        cond,
+        false,
+        false,
+    )
 }
 
 /// The same of each of these rows, and the condition is no `*` nor a map.
@@ -430,8 +481,9 @@ pub(super) proof fn lemma_row_tells(
         is_read(h, w),
         h.t.text == l.text@,
         l.aggs is None,
-        truth_of(l, meets, cond, choosing()),
-        found_told(h, cond),
+        chooses(l, meets, cond),
+        found_told(h.t, cond),
+        holds_both(h.named, cond),
         says(meets.formal(), c),
         !written_only(cond),
         row_covered(h.t, cols_of(l.env), cond, here.row),
@@ -486,7 +538,7 @@ proof fn lemma_filter_pointwise(rows: Table, f: spec_fn(Tuple) -> bool, g: spec_
     }
 }
 
-/// What a filter gives, of the table its input gives, where its predicate is [`truth_of`]
+/// What a filter gives, of the table its input gives, where its predicate [`chooses`] by
 /// a condition that is covered on every row of that table.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_filter_table(
@@ -503,8 +555,9 @@ pub(super) proof fn lemma_filter_table(
         is_read(h, w),
         h.t.text == l.text@,
         l.aggs is None,
-        truth_of(l, meets, cond, choosing()),
-        found_told(h, cond),
+        chooses(l, meets, cond),
+        found_told(h.t, cond),
+        holds_both(h.named, cond),
         p matches means::Plan::Filter { input, condition } && says(meets.formal(), condition)
             && table(w, *input, at.part(0)) == Ok::<Table, Stop>(rows),
         rows_covered(h.t, cols_of(l.env), cond, rows),
@@ -558,7 +611,7 @@ pub(super) proof fn lemma_kept_singles(
     }
 }
 
-/// A filter whose predicate is [`truth_of`] a covered condition gives what `WHERE`
+/// A filter whose predicate [`chooses`] by a covered condition gives what `WHERE`
 /// gives of what its input gives.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_gives_filter(
@@ -576,8 +629,9 @@ pub(super) proof fn lemma_gives_filter(
         covers(input, h, cols_of(l.env), cond),
         h.t.text == l.text@,
         l.aggs is None,
-        truth_of(l, meets, cond, choosing()),
-        found_told(h, cond),
+        chooses(l, meets, cond),
+        found_told(h.t, cond),
+        holds_both(h.named, cond),
         forall|p: means::Plan| #[trigger]
             says_plan(node, p) ==> (p matches means::Plan::Filter { input: q, condition: c }
                 && says_plan(input, *q) && says(meets.formal(), c)),

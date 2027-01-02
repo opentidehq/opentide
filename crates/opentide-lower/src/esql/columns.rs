@@ -677,6 +677,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
             final(self).aggs is None <==> old(self).aggs is None,
             extends(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
@@ -823,6 +824,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
             final(self).aggs is None <==> old(self).aggs is None,
             extends(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
@@ -1008,6 +1010,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
             final(self).aggs is None <==> old(self).aggs is None,
             final(self).s == old(self).s && final(self).names == old(self).names || keeps(
                 *old(self),

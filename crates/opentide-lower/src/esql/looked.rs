@@ -769,6 +769,7 @@ impl Lower<'_> {
     ///
     /// The join of its index is proved against `stages::lookup_command`. Where no later command
     /// lists what it gives, or the join is on a condition, the engine is asked of the whole.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,

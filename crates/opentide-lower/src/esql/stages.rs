@@ -194,7 +194,7 @@ pub ghost struct Flow {
 
 /// What an expression is asked of on a row.
 pub open spec fn asked(t: Told, cols: Columns, row: Record) -> Asked {
-    Asked { env: t.env, own: t.own, now: t.now, text: t.text, row, cols }
+    Asked { env: t.env, own: t.own, now: t.now, events: t.events, text: t.text, row, cols }
 }
 
 /// What an expression gives on a row.
@@ -3444,7 +3444,7 @@ pub open spec fn says_column(t: Told, of: Pipeline) -> bool {
             &&& #[trigger] only_column(out.cols, name)
             &&& reordered(
                 out.rows.map_values(|r: Tuple| value_at(r.row, out.cols.known[name].stored)),
-                one_column(t.env, t.now, of),
+                one_column(t.env, t.now, t.events, of),
             )
         }
 }
