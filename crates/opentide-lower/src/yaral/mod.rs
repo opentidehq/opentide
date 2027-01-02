@@ -97,6 +97,10 @@ mod handing;
 mod having;
 #[cfg(verus_keep_ghost)]
 mod headed;
+#[cfg(verus_keep_ghost)]
+mod joined_fed;
+#[cfg(verus_keep_ghost)]
+mod joined_grouped;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;

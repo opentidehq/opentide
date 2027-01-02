@@ -229,15 +229,21 @@ proof fn lemma_reads_alike(
 }
 
 // ---- What is asked of the rule and of the run
-/// Whether a query is a rule of one event variable, whose lines compare plain fields of it with
-/// literals or give each placeholder one of them, and whose `match` lists placeholders alone.
-pub(super) open spec fn rule_of_one(query: Query, v: Text) -> bool {
-    &&& forall|u: Text| #[trigger] variables(query).contains(u) <==> u == v
+/// Whether the lines of a query compare plain fields of one event variable with literals or give a
+/// placeholder one of them, each placeholder at most one of each variable, and its `match` lists
+/// placeholders alone.
+pub(super) open spec fn rule_of_events(query: Query) -> bool {
     &&& reads_plainly(query)
     &&& literal_lines(query)
     &&& assigned_once(query)
     &&& super::match_held::lists_names(query)
     &&& forall|i: int, x: Text| #[trigger] defines(query, i, x) ==> is_single(x)
+}
+
+/// Whether it is such a rule of one event variable.
+pub(super) open spec fn rule_of_one(query: Query, v: Text) -> bool {
+    &&& forall|u: Text| #[trigger] variables(query).contains(u) <==> u == v
+    &&& rule_of_events(query)
 }
 
 /// Whether what the pages ask with is what a run has: its environment, its time, its answers, and
@@ -276,13 +282,22 @@ pub(super) open spec fn shaped_at(e: Record, under: Seq<super::meaning::asked::S
         )
 }
 
-/// Whether each event is such a one, and each choice of one and of its copies has a value of each
-/// field that gives a placeholder one, and one value of each field that a line reads.
+/// Whether an event and copy of a variable has a value of each field of it that gives a placeholder
+/// one.
+pub(super) open spec fn own_given(ctx: Pages, v: Text, b: Bound) -> bool {
+    forall|i: int, x: Text| #[trigger]
+        defines(ctx.query, i, x) && defined(line_at(ctx.query, i))->Some_0.1.of@ == v ==> !(one(
+            given_by(ctx, only(v, b), i),
+        ) is Missing)
+}
+
+/// Whether each event is such a one, and each choice of one and of its copies for a variable has a
+/// value of each field of it that gives a placeholder one, and one value of each that a line reads.
 pub(super) open spec fn events_read(ctx: Pages, v: Text) -> bool {
     &&& forall|k: int|
         0 <= k < ctx.data.events.len() ==> event_read((#[trigger] ctx.data.events[k]).record)
     &&& forall|b: Bound| #[trigger]
-        is_choice(ctx, only(v, b)) ==> all_given(ctx, only(v, b)) && lines_valued(ctx, v, b)
+        is_choice(ctx, only(v, b)) ==> own_given(ctx, v, b) && lines_valued(ctx, v, b)
 }
 
 /// Whether the block of the time of each event starts at a time that a time can say.
