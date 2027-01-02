@@ -1,10 +1,13 @@
-//! The subquery that `array:sort()` reads its elements in order with. [`lemma_elements_table`]
+//! The subquery that `array:sort()` reads its elements in order with. [`lemma_sorted_input`]
+//! is the row that holds the list, [`lemma_elements_table`]
 //! is its table before the aggregate: one row for each element, in the place that it has.
 //! [`lemma_sorted_list`] is what the aggregate reads of such a table: one item for each row,
 //! none after a later one. [`lemma_sorted_group`] is the one row of the `group` that holds
 //! that aggregate, and [`lemma_scalar_row`] what a scalar subquery of one row is worth.
 //!
 //! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use super::split_nodes::lemma_cell;
 #[cfg(verus_keep_ghost)]
 use crate::told::expanded::{
     Opening, cell, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of, spread,
@@ -18,7 +21,9 @@ use crate::told::groups::ended::{
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_is_order};
+use crate::told::rows::{lemma_map_tells, set_on};
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives, lemma_is_order};
 #[cfg(verus_keep_ghost)]
 use crate::words::{DropKeep, Maps};
 #[cfg(verus_keep_ghost)]
@@ -26,18 +31,125 @@ use opentide_semantics::aggregate::{Item, values_in_turn, when_empty};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Site, Stop, Table, Tuple, is_order, picked, taken};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{each, each_row};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::kept_columns::lemma_over;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, sets, table, term};
+use opentide_semantics::meaning::{World, sets, table, term, terms, written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, one, value_at};
+use opentide_semantics::nodes::staying;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, column, holds, one, own, value_at};
 use vstd::prelude::*;
 
 verus! {
+
+/// One row of one constant, written, is one row.
+#[verifier::spinoff_prover]
+proof fn lemma_written_constant(
+    w: World,
+    columns: Seq<Text>,
+    rows: Seq<Seq<means::Term>>,
+    at: Scope,
+)
+    requires
+        rows.len() == 1 && rows[0].len() == 1 && rows[0][0] is Const,
+    ensures
+        written(w, columns, rows, at) matches Ok(got) && got.len() == 1,
+{
+    let row_at = at.part(0);
+    assert(terms(w, rows[0], row_at) matches Ok(values) && values.len() == 1) by {
+        reveal(terms);
+        reveal(term);
+        reveal_with_fuel(each, 2);
+    }
+    reveal(written);
+    reveal_with_fuel(each_row, 2);
+}
+
+/// A `values` of one row of one constant gives one row.
+#[verifier::spinoff_prover]
+proof fn lemma_one_constant(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Values { columns, rows } && rows.len() == 1 && rows[0].len() == 1
+            && rows[0][0] is Const,
+    ensures
+        table(w, p, at) matches Ok(got) && got.len() == 1,
+{
+    if let means::Plan::Values { columns, rows } = p {
+        lemma_written_constant(w, columns, rows, at.part(9));
+        assert(table(w, p, at) == written(w, columns, rows, at.part(9))) by {
+            reveal(table);
+        }
+    }
+}
+
+/// The `map` that reads the list that the subquery is passed, over one row of a constant,
+/// gives one row with the list in its column.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_sorted_input(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    each: Text,
+    list: Text,
+    v: Value,
+)
+    requires
+        p matches means::Plan::Map { input, set, keep, drop } && {
+            &&& keep is None && drop.names.len() == 0 && drop.like.len() == 0
+            &&& set.len() == 1 && set[0].0 == each && set[0].1 == means::Term::Param(list)
+            &&& *input matches means::Plan::Values { columns, rows } && columns.len() == 1
+                && rows.len() == 1 && rows[0].len() == 1 && rows[0][0] is Const
+        },
+        at.params.contains_key(list) && at.params[list] == v,
+        own(each) && forall|i: int| 0 <= i < each.len() ==> each[i] != '.',
+    ensures
+        table(w, p, at) matches Ok(got) && got.len() == 1 && cell(got[0], each) == v,
+{
+    if let means::Plan::Map { input, set, keep, drop } = p {
+        let values: spec_fn(Record) -> Seq<Value> = |row: Record| seq![v];
+        assert forall|here: Scope, k: int|
+            within(here, at) && 0 <= k < set.len() implies #[trigger] gives(
+            w,
+            set[k].1,
+            here,
+            values(here.row)[k],
+        ) by {
+            reveal(gives);
+            assert forall|there: Scope| #[trigger] alike(there, here) implies (term(
+                w,
+                set[k].1,
+                there,
+            ) matches Ok(u) && u == values(here.row)[k]) by {
+                reveal(term);
+                assert(there.params == at.params);
+            }
+        }
+        lemma_map_tells(w, p, at, values);
+        if let means::Plan::Values { columns, rows } = *input {
+            let below = at.part(0);
+            lemma_one_constant(w, *input, below);
+            let base = table(w, *input, below)->Ok_0;
+            let row = set_on(base[0].row, set, keep, drop, seq![v]);
+            let written = Seq::new(set.len(), |k: int| (set[k].0, seq![v][k]));
+            assert(written =~= seq![(each, v)]);
+            lemma_over(staying(base[0].row, keep, drop), written, each);
+            assert(written.drop_last() =~= Seq::<(Text, Value)>::empty());
+            assert(value_at(row, each) == v) by {
+                reveal_with_fuel(opentide_semantics::value::place, 2);
+                assert(written.last() == (each, v));
+            }
+            lemma_cell(row, each);
+        }
+    }
+}
 
 /// An `expand` of a column of one row that holds a list, in place, gives a row for each
 /// element, in order, with the element in the column.
@@ -94,6 +206,7 @@ pub(in crate::cql) proof fn lemma_elements_table(
 
 /// An aggregate that lists one value of each row in an order, over rows that are each read
 /// once: the values of a sequence that has one item for each row, none after a later one.
+#[verifier::spinoff_prover]
 pub(in crate::cql) proof fn lemma_sorted_list(
     w: World,
     a: means::Aggregate,
