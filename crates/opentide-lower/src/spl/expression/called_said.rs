@@ -13,7 +13,7 @@ use super::finds::is_match;
 #[cfg(verus_keep_ghost)]
 use super::included::is_in;
 #[cfg(verus_keep_ghost)]
-use super::listed_said::{is_appended, is_list_call};
+use super::listed_said::{is_appended, is_joined_by, is_list_call};
 #[cfg(verus_keep_ghost)]
 use super::looked_said::is_looked;
 #[cfg(verus_keep_ghost)]
@@ -111,6 +111,7 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_extreme(name, args)
     ||| is_whole_call(name, args)
     ||| is_list_call(name, args)
+    ||| is_joined_by(name, args)
     ||| is_appended(name, args)
     ||| is_dated(name, args)
     ||| is_now(name, args)

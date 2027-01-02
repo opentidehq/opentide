@@ -5,9 +5,9 @@
 //! one, with a column for the number of each element or none, and no more elements of each row
 //! than a limit that the query writes. None of them may be a copy of
 //! another column ([`super::copies::mark_copied`]): the lowering then reads the list of that
-//! one. Lists of which elements are asked as a type are not covered ([`are_plain_lists`]), but for
-//! those of a `split` (`kql::computed`): there no element is itself a list of one
-//! ([`no_list_of_one`]).
+//! one. Where elements are asked as a type, the lowering writes another plan, which `kql::kept`
+//! covers ([`are_plain_lists`] tells the two apart). The claim here takes casts only where no
+//! element is itself a list of one ([`no_list_of_one`]), as of a `split` (`kql::computed`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -134,7 +134,7 @@ pub(in crate::kql) open spec fn none_cast(x: Expand) -> bool {
 }
 
 /// Whether the lowering expands the columns alone. Of elements that are asked as a type it keeps
-/// the list beside them, which tells a list of one (#6022), and that is not proved yet.
+/// the list beside them, which tells a list of one (#6022), and `kql::kept` says what that gives.
 pub(in crate::kql) open spec fn are_plain_lists(columns: Seq<(Text, Type)>, x: Expand) -> bool {
     are_lists(columns, x) && none_cast(x)
 }
@@ -474,6 +474,38 @@ proof fn lemma_read(
             DropKeep::Drop,
         ) && maps == means_as::Choice::Set(Maps::Entries),
 {
+    lemma_read_node(j, from, pairs, index_of(x), p);
+    if let means_as::Plan::Expand { columns, .. } = p {
+        assert(columns =~= opening(x).columns) by {
+            assert forall|k: int| 0 <= k < pairs.len() implies (pairs[k].0@, pairs[k].1@)
+                == #[trigger] opening(x).columns[k] by {
+                assert(makes(pairs[k], x.lists@[k].0));
+            }
+        }
+    }
+}
+
+/// The same whatever the pairs are.
+pub(in crate::kql) proof fn lemma_read_node(
+    j: formal::Json,
+    from: formal::Json,
+    pairs: Seq<(String, String)>,
+    index_name: Option<Text>,
+    p: means_as::Plan,
+)
+    requires
+        says_plan(j, p),
+        is_node(j, "expand"@, members(from, pairs, index_name)),
+    ensures
+        p matches means_as::Plan::Expand { input, columns, index, missing, empty, maps }
+            && says_plan(from, *input) && columns == Seq::new(
+            pairs.len(),
+            |k: int| (pairs[k].0@, pairs[k].1@),
+        ) && index == index_name && missing == means_as::Choice::Set(DropKeep::Keep) && empty
+            == means_as::Choice::Set(DropKeep::Drop) && maps == means_as::Choice::Set(
+            Maps::Entries,
+        ),
+{
     reveal_strlit("node");
     reveal_strlit("input");
     reveal_strlit("columns");
@@ -481,19 +513,19 @@ proof fn lemma_read(
     reveal_strlit("missing");
     reveal_strlit("empty");
     reveal_strlit("maps");
-    let all = members(from, pairs, index_of(x));
+    let all = members(from, pairs, index_name);
     assert("node"@[0] == 'n' && "input"@[1] == 'n' && "index"@[2] == 'd' && "input"@[2] == 'p'
         && "columns"@[0] == 'c' && "missing"@[0] == 'm' && "missing"@.len() == 7 && "maps"@.len()
         == 4 && "empty"@[0] == 'e');
     lemma_node(j, "expand"@, all);
     assert(all[0].0 == "input"@ && all[1].0 == "columns"@);
-    let n = if x.index is Some {
+    let n = if index_name is Some {
         3int
     } else {
         2int
     };
     assert(all[n].0 == "missing"@ && all[n + 1].0 == "empty"@ && all[n + 2].0 == "maps"@);
-    if x.index is Some {
+    if index_name is Some {
         assert(all[2].0 == "index"@);
     } else {
         assert(get(j, "index"@) is None);
@@ -504,12 +536,7 @@ proof fn lemma_read(
     Maps::Entries.lemma_reads();
     lemma_two_names(pairs);
     if let means_as::Plan::Expand { columns, .. } = p {
-        assert(columns =~= opening(x).columns) by {
-            assert forall|k: int| 0 <= k < pairs.len() implies (pairs[k].0@, pairs[k].1@)
-                == #[trigger] opening(x).columns[k] by {
-                assert(makes(pairs[k], x.lists@[k].0));
-            }
-        }
+        assert(columns =~= Seq::new(pairs.len(), |k: int| (pairs[k].0@, pairs[k].1@)));
     }
 }
 
@@ -542,13 +569,13 @@ proof fn lemma_longest_meant(lists: Seq<Seq<Value>>)
 }
 
 /// The lists of a row as the meaning has them.
-spec fn meant_lists(x: Expand, row: Record) -> Seq<Seq<Value>> {
+pub(in crate::kql) open spec fn meant_lists(x: Expand, row: Record) -> Seq<Seq<Value>> {
     Seq::new(x.lists@.len(), |k: int| elements(held(x, row, k), x.as_arrays))
 }
 
 /// The elements of a list are the same, but that a column which is not there has one that is
 /// null.
-proof fn lemma_one_list(x: Expand, t: Tuple, k: int)
+pub(in crate::kql) proof fn lemma_one_list(x: Expand, t: Tuple, k: int)
     requires
         0 <= k < x.lists@.len(),
         !x.as_arrays,
@@ -637,11 +664,11 @@ pub(in crate::kql) open spec fn values_held(x: Expand, row: Record) -> Seq<Fate<
 }
 
 /// What their elements do.
-spec fn cells_held(x: Expand, t: Tuple) -> Seq<Seq<Fate<Value>>> {
+pub(in crate::kql) open spec fn cells_held(x: Expand, t: Tuple) -> Seq<Seq<Fate<Value>>> {
     Seq::new(x.lists@.len(), |k: int| column_held(x, t, k))
 }
 
-spec fn column_held(x: Expand, t: Tuple, k: int) -> Seq<Fate<Value>> {
+pub(in crate::kql) open spec fn column_held(x: Expand, t: Tuple, k: int) -> Seq<Fate<Value>> {
     Seq::new(
         count(t, opening(x)),
         |j: int| Ok::<Value, Stop>(element_at(lists_of(t, opening(x))[k], j)),
@@ -835,7 +862,7 @@ proof fn lemma_row_fits(
 }
 
 /// The element of a list at a place, as the meaning has it.
-spec fn meant_element(x: Expand, row: Record, k: int, j: int) -> Value {
+pub(in crate::kql) open spec fn meant_element(x: Expand, row: Record, k: int, j: int) -> Value {
     let list = meant_lists(x, row)[k];
     if j < list.len() {
         list[j]
@@ -844,8 +871,73 @@ spec fn meant_element(x: Expand, row: Record, k: int, j: int) -> Value {
     }
 }
 
+/// The element of a list at a place as it stands in the row that has the elements, before the
+/// casts: of a list that is asked as a type the element itself, and of any other what the node
+/// gives.
+pub(in crate::kql) open spec fn standing(x: Expand, row: Record, k: int, j: int) -> Value {
+    if is_cast(x.lists@[k]) {
+        meant_element(x, row, k, j)
+    } else {
+        one(meant_element(x, row, k, j))
+    }
+}
+
+/// Those of the first `many` places of each list.
+pub(in crate::kql) open spec fn cells_stand(x: Expand, row: Record, many: nat) -> Seq<
+    Seq<Fate<Value>>,
+> {
+    Seq::new(x.lists@.len(), |k: int| column_stands(x, row, many, k))
+}
+
+pub(in crate::kql) open spec fn column_stands(x: Expand, row: Record, many: nat, k: int) -> Seq<
+    Fate<Value>,
+> {
+    Seq::new(many, |j: int| Ok::<Value, Stop>(standing(x, row, k, j)))
+}
+
+/// The row at a place that has the elements as they stand.
+pub(in crate::kql) open spec fn stand_row(t: Tabled, x: Expand, tuple: Tuple, j: int) -> Record {
+    expanded_row(
+        t,
+        x,
+        tuple.row,
+        cells_stand(x, tuple.row, count(tuple, opening(x))),
+        j,
+        x.lists@.len(),
+    )
+}
+
+/// Where no element that is asked as a type is a list of one, that is the node's row.
+proof fn lemma_stands_at(t: Tabled, x: Expand, tuple: Tuple, j: int)
+    requires
+        0 <= j < count(tuple, opening(x)),
+        !x.as_arrays,
+        no_list_of_one(x, tuple.row),
+        names_apart(t, x),
+        index_apart(x),
+    ensures
+        stand_row(t, x, tuple, j) == row_at(tuple, opening(x), j).row,
+{
+    let many = count(tuple, opening(x));
+    let (a, b) = (cells_stand(x, tuple.row, many), cells_held(x, tuple));
+    assert forall|k: int| 0 <= k < x.lists@.len() implies #[trigger] a[k] == b[k] by {
+        assert(a[k] == column_stands(x, tuple.row, many, k));
+        assert(b[k] == column_held(x, tuple, k));
+        assert forall|i: int| 0 <= i < many implies #[trigger] a[k][i] == b[k][i] by {
+            lemma_cells(x, tuple, k, i);
+            assert(b[k] == cells_held(x, tuple)[k]);
+            if is_cast(x.lists@[k]) {
+                assert(meant_lists(x, tuple.row)[k] == elements(held(x, tuple.row, k), false));
+            }
+        }
+        assert(a[k] =~= b[k]);
+    }
+    assert(a =~= b);
+    lemma_row(t, x, tuple, j);
+}
+
 /// The node has each element as one value.
-proof fn lemma_cells(x: Expand, t: Tuple, k: int, j: int)
+pub(in crate::kql) proof fn lemma_cells(x: Expand, t: Tuple, k: int, j: int)
     requires
         0 <= k < x.lists@.len(),
         0 <= j < count(t, opening(x)),
@@ -896,14 +988,20 @@ pub(in crate::kql) open spec fn held_table(q: Asked, t: Tabled, x: Expand) -> Ta
 }
 
 /// Whether the terms of a row that has the elements come to what their types ask.
-spec fn casts_here(q: Asked, t: Tabled, x: Expand, row: Record, fates: Seq<Fate<Value>>) -> bool {
+pub(in crate::kql) open spec fn casts_here(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    row: Record,
+    fates: Seq<Fate<Value>>,
+) -> bool {
     &&& fates.len() == casts_in(x, x.lists@.len())
     &&& forall|k: int, el: Value|
         #![trigger x.lists@[k], typed_somewhere(q, t, asked_as(x.lists@[k].1), el)]
         0 <= k < x.lists@.len() && is_cast(x.lists@[k]) && column(
             Value::Map(row),
             name_of(x.lists@[k].0),
-        ) == el && one(el) == el ==> typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
+        ) == el ==> typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
             fates[casts_in(x, k as nat) as int],
         )
 }
@@ -922,29 +1020,27 @@ proof fn lemma_cast_cells(
     requires
         0 <= k < x.lists@.len(),
         0 <= j < count(tuple, opening(x)),
-        !x.as_arrays,
-        no_list_of_one(x, tuple.row),
         names_apart(t, x),
         index_apart(x),
         opentide_semantics::value::in_order(tuple.row),
-        casts_here(q, t, x, row_at(tuple, opening(x), j).row, fates(j)),
+        casts_here(q, t, x, stand_row(t, x, tuple, j), fates(j)),
     ensures
         ({
             let el = meant_element(x, tuple.row, k, j);
-            let f = cells_cast(x, cells_held(x, tuple), fates)[k][j];
+            let raw = cells_stand(x, tuple.row, count(tuple, opening(x)));
+            let f = cells_cast(x, raw, fates)[k][j];
             match x.lists@[k].1 {
                 Some(to) => typed_somewhere(q, t, to, el)(f),
                 None => as_it_is(el)(f),
             }
         }),
 {
-    let raw = cells_held(x, tuple);
+    let many = count(tuple, opening(x));
+    let raw = cells_stand(x, tuple.row, many);
     let el = meant_element(x, tuple.row, k, j);
-    lemma_cells(x, tuple, k, j);
-    lemma_row(t, x, tuple, j);
     lemma_element_there(t, x, tuple.row, raw, j, k);
     super::united::lemma_one_twice(el);
-    assert(raw[k] == column_held(x, tuple, k));
+    assert(raw[k] == column_stands(x, tuple.row, many, k));
     assert(cells_cast(x, raw, fates)[k] == column_cast(x, raw, fates, k));
     if !is_cast(x.lists@[k]) {
         if let Some(to) = x.lists@[k].1 {
@@ -952,8 +1048,6 @@ proof fn lemma_cast_cells(
         }
     } else {
         assert(x.lists@[k].1 == Some(asked_as(x.lists@[k].1)));
-        assert(meant_lists(x, tuple.row)[k] == elements(held(x, tuple.row, k), false));
-        assert(one(el) == el);
     }
 }
 
@@ -988,15 +1082,14 @@ proof fn lemma_one_row(
         are_lists(t.columns, x),
         names_well(t, x),
         texts_there(q, t, x),
-        no_list_of_one(x, tuple.row),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, tuple.row),
         forall|j: int|
             0 <= j < count(tuple, opening(x)) ==> #[trigger] g(j) == cast_row(
                 x,
-                row_at(tuple, opening(x), j).row,
+                stand_row(t, x, tuple, j),
                 fates(j),
-            ) && casts_here(q, t, x, row_at(tuple, opening(x), j).row, fates(j)),
+            ) && casts_here(q, t, x, stand_row(t, x, tuple, j), fates(j)),
     ensures
         held_row(q, t, x, tuple.row, each_row(count(tuple, opening(x)), g)),
         forall|j: int|
@@ -1008,7 +1101,7 @@ proof fn lemma_one_row(
 {
     let n = x.lists@.len();
     let o = opening(x);
-    let (vs, raw) = (values_held(x, tuple.row), cells_held(x, tuple));
+    let (vs, raw) = (values_held(x, tuple.row), cells_stand(x, tuple.row, count(tuple, o)));
     let cs = cells_cast(x, raw, fates);
     lemma_apart(t, x);
     let lists = Seq::new(n, |k: int| elements(vs[k]->Ok_0, x.as_arrays));
@@ -1027,7 +1120,7 @@ proof fn lemma_one_row(
                 None => as_it_is(el)(cs[k][j]),
             }
         } by {
-        assert(raw[k] == column_held(x, tuple, k));
+        assert(raw[k] == column_stands(x, tuple.row, many, k));
         assert(cs[k] == column_cast(x, raw, fates, k));
         assert forall|j: int| 0 <= j < many implies {
             let el = if j < lists[k].len() {
@@ -1040,7 +1133,7 @@ proof fn lemma_one_row(
                 None => as_it_is(el)(cs[k][j]),
             }
         } by {
-            assert(g(j) == cast_row(x, row_at(tuple, o, j).row, fates(j)));
+            assert(g(j) == cast_row(x, stand_row(t, x, tuple, j), fates(j)));
             lemma_cast_cells(q, t, x, tuple, fates, k, j);
         }
     }
@@ -1049,9 +1142,9 @@ proof fn lemma_one_row(
         ==> all_fit(q, Tabled { columns: expanded_columns(t, x, n), ..t }, rows)) by {
         assert forall|k: int| 0 <= k < raw.len() implies 0 <= j < (#[trigger] raw[k]).len()
             && raw[k][j] is Ok by {
-            assert(raw[k] == column_held(x, tuple, k));
+            assert(raw[k] == column_stands(x, tuple.row, many, k));
         }
-        lemma_row(t, x, tuple, j);
+        assert(g(j) == cast_row(x, stand_row(t, x, tuple, j), fates(j)));
         lemma_cast_row_is(t, x, tuple.row, raw, fates, j);
         if g(j) is Ok {
             lemma_fits_here(q, t, x, tuple, fates, j);
@@ -1073,13 +1166,11 @@ proof fn lemma_fits_here(
 )
     requires
         0 <= j < count(tuple, opening(x)),
-        !x.as_arrays,
-        no_list_of_one(x, tuple.row),
         names_apart(t, x),
         index_apart(x),
         texts_there(q, t, x),
         fits_row(q, t, tuple.row),
-        casts_here(q, t, x, row_at(tuple, opening(x), j).row, fates(j)),
+        casts_here(q, t, x, stand_row(t, x, tuple, j), fates(j)),
         outcomes::in_order(fates(j)) is Ok,
     ensures
         fits_row(
@@ -1089,14 +1180,14 @@ proof fn lemma_fits_here(
                 t,
                 x,
                 tuple.row,
-                cells_cast(x, cells_held(x, tuple), fates),
+                cells_cast(x, cells_stand(x, tuple.row, count(tuple, opening(x))), fates),
                 j,
                 x.lists@.len(),
             ),
         ),
 {
     let n = x.lists@.len();
-    let raw = cells_held(x, tuple);
+    let raw = cells_stand(x, tuple.row, count(tuple, opening(x)));
     let cs = cells_cast(x, raw, fates);
     lemma_values(fates(j));
     assert forall|k: int| 0 <= k < n && (#[trigger] x.lists@[k]).1 == Some(Type::Str) implies !(one(
@@ -1106,7 +1197,7 @@ proof fn lemma_fits_here(
         assert(is_cast(x.lists@[k]));
         lemma_name_at(x, k as nat, n);
         super::cast::lemma_as_many_names(x, n);
-        assert(raw[k] == column_held(x, tuple, k));
+        assert(raw[k] == column_stands(x, tuple.row, count(tuple, opening(x)), k));
         assert(cs[k] == column_cast(x, raw, fates, k));
         assert(cs[k][j] == fates(j)[casts_in(x, k as nat) as int]);
         lemma_text_there(q, t, x, k, meant_element(x, tuple.row, k, j), cs[k][j]);
@@ -1184,8 +1275,27 @@ proof fn lemma_in_turn(rows: Tuples, o: Opening, g: spec_fn(int) -> Fate<Seq<Rec
     }
 }
 
-/// Rows that are made of the node's rows as the types ask are what the stage allows.
-proof fn lemma_made_rows(
+/// Whether what is made of the row at place `j` of the input row `i` is what the types ask of the
+/// row that has the elements as they stand. The rows of all of them stand one input row after
+/// another.
+pub(in crate::kql) open spec fn made_at(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    rows: Tuples,
+    fates: spec_fn(int) -> Seq<Fate<Value>>,
+    g: spec_fn(int) -> Fate<Seq<Record>>,
+    i: int,
+    j: int,
+) -> bool {
+    let at = node::before(rows, opening(x), i) + j;
+    let row = stand_row(t, x, rows[i], j);
+    &&& g(at) == cast_row(x, row, fates(at))
+    &&& casts_here(q, t, x, row, fates(at))
+}
+
+/// Rows that are made so of the elements of the input's rows are what the stage allows.
+pub(in crate::kql) proof fn lemma_stand_rows(
     q: Asked,
     t: Tabled,
     x: Expand,
@@ -1194,16 +1304,24 @@ proof fn lemma_made_rows(
     g: spec_fn(int) -> Fate<Seq<Record>>,
 )
     requires
-        covers_expand(q, t, x),
+        are_lists(t.columns, x),
+        names_well(t, x),
+        texts_there(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         (t.may)(Ok::<Seq<Record>, Stop>(bare_rows(rows))),
         all_fit(q, t, bare_rows(rows)),
-        forall|i: int|
-            0 <= i < spread(rows, opening(x)).len() ==> #[trigger] g(i) == cast_row(
+        forall|i: int, j: int|
+            #![trigger node::placed_at(rows, opening(x), i, j)]
+            0 <= i < rows.len() && 0 <= j < count(rows[i], opening(x)) ==> made_at(
+                q,
+                t,
                 x,
-                spread(rows, opening(x))[i].row,
-                fates(i),
-            ) && casts_here(q, t, x, spread(rows, opening(x))[i].row, fates(i)),
+                rows,
+                fates,
+                g,
+                i,
+                j,
+            ),
     ensures
         (held_table(q, t, x).may)(each_row(spread(rows, opening(x)).len(), g)),
         forall|i: int|
@@ -1228,14 +1346,13 @@ proof fn lemma_made_rows(
         let a = node::before(rows, o, i);
         let (f, h) = (|j: int| fates(a + j), from(g, a));
         assert(fits_row(q, t, before[i]));
-        assert(no_list_of_one(x, before[i]));
         assert forall|j: int| 0 <= j < count(rows[i], o) implies #[trigger] h(j) == cast_row(
             x,
-            row_at(rows[i], o, j).row,
+            stand_row(t, x, rows[i], j),
             f(j),
-        ) && casts_here(q, t, x, row_at(rows[i], o, j).row, f(j)) by {
+        ) && casts_here(q, t, x, stand_row(t, x, rows[i], j), f(j)) by {
             assert(node::placed_at(rows, o, i, j));
-            assert(g(a + j) == cast_row(x, spread(rows, o)[a + j].row, fates(a + j)));
+            assert(made_at(q, t, x, rows, fates, g, i, j));
         }
         lemma_one_row(q, t, x, rows[i], f, h);
     }
@@ -1263,8 +1380,59 @@ proof fn lemma_made_rows(
     }
 }
 
+/// Rows that are made of the node's rows as the types ask are what the stage allows.
+proof fn lemma_made_rows(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    rows: Tuples,
+    fates: spec_fn(int) -> Seq<Fate<Value>>,
+    g: spec_fn(int) -> Fate<Seq<Record>>,
+)
+    requires
+        covers_expand(q, t, x),
+        t.stored == Map::<Text, Text>::empty(),
+        (t.may)(Ok::<Seq<Record>, Stop>(bare_rows(rows))),
+        all_fit(q, t, bare_rows(rows)),
+        forall|i: int|
+            0 <= i < spread(rows, opening(x)).len() ==> #[trigger] g(i) == cast_row(
+                x,
+                spread(rows, opening(x))[i].row,
+                fates(i),
+            ) && casts_here(q, t, x, spread(rows, opening(x))[i].row, fates(i)),
+    ensures
+        (held_table(q, t, x).may)(each_row(spread(rows, opening(x)).len(), g)),
+        forall|i: int|
+            0 <= i < spread(rows, opening(x)).len() ==> (#[trigger] g(i) matches Ok(more)
+                ==> all_fit(q, held_table(q, t, x), more)),
+{
+    let o = opening(x);
+    lemma_apart(t, x);
+    node::lemma_spread_at(rows, o);
+    assert forall|i: int, j: int|
+        #![trigger made_at(q, t, x, rows, fates, g, i, j)]
+        0 <= i < rows.len() && 0 <= j < count(rows[i], o) implies made_at(
+        q,
+        t,
+        x,
+        rows,
+        fates,
+        g,
+        i,
+        j,
+    ) by {
+        let a = node::before(rows, o, i);
+        assert(node::placed_at(rows, o, i, j));
+        assert(bare_rows(rows)[i] == rows[i].row);
+        assert(no_list_of_one(x, bare_rows(rows)[i]));
+        lemma_stands_at(t, x, rows[i], j);
+        assert(g(a + j) == cast_row(x, spread(rows, o)[a + j].row, fates(a + j)));
+    }
+    lemma_stand_rows(q, t, x, rows, fates, g);
+}
+
 /// Whether rows have their texts is asked of the columns alone.
-proof fn lemma_fit_alike(q: Asked, a: Tabled, b: Tabled, rows: Seq<Record>)
+pub(in crate::kql) proof fn lemma_fit_alike(q: Asked, a: Tabled, b: Tabled, rows: Seq<Record>)
     requires
         a.columns == b.columns,
         a.stored == b.stored,
@@ -1278,7 +1446,7 @@ proof fn lemma_fit_alike(q: Asked, a: Tabled, b: Tabled, rows: Seq<Record>)
 }
 
 /// Some rows are each of them in turn.
-proof fn lemma_each_alone(rows: Tuples, n: nat)
+pub(in crate::kql) proof fn lemma_each_alone(rows: Tuples, n: nat)
     requires
         n <= rows.len(),
     ensures
@@ -1458,7 +1626,7 @@ proof fn lemma_spread_here(q: Asked, t: Tabled, x: Expand, w: World, p: means_as
 }
 
 /// Rows that have their texts are good ones.
-proof fn lemma_good(
+pub(in crate::kql) proof fn lemma_good(
     q: Asked,
     u: Tabled,
     n: nat,
@@ -1485,7 +1653,12 @@ proof fn lemma_good(
 }
 
 /// And good ones have them.
-proof fn lemma_good_fit(q: Asked, u: Tabled, rows: Seq<Record>, good: spec_fn(Record) -> bool)
+pub(in crate::kql) proof fn lemma_good_fit(
+    q: Asked,
+    u: Tabled,
+    rows: Seq<Record>,
+    good: spec_fn(Record) -> bool,
+)
     requires
         good == (|row: Record| fits_row(q, u, row)),
         forall|j: int| 0 <= j < rows.len() ==> good(#[trigger] rows[j]),
@@ -1498,7 +1671,7 @@ proof fn lemma_good_fit(q: Asked, u: Tabled, rows: Seq<Record>, good: spec_fn(Re
 }
 
 /// Whether the terms of a `map` are those of the elements that are asked as a type.
-spec fn sets_casts(
+pub(in crate::kql) open spec fn sets_casts(
     set: Seq<(Text, means_as::Term)>,
     then: Seq<(String, Term)>,
     x: Expand,
@@ -1514,7 +1687,7 @@ spec fn sets_casts(
 }
 
 /// What the terms give at a row that has the elements is what the types ask.
-proof fn lemma_casts_here(
+pub(in crate::kql) proof fn lemma_casts_here(
     q: Asked,
     t: Tabled,
     x: Expand,
@@ -1536,8 +1709,8 @@ proof fn lemma_casts_here(
     let n = x.lists@.len();
     assert forall|k: int, el: Value|
         #![trigger x.lists@[k], typed_somewhere(q, t, asked_as(x.lists@[k].1), el)]
-        0 <= k < n && is_cast(x.lists@[k]) && column(Value::Map(row), name_of(x.lists@[k].0)) == el
-            && one(el) == el implies typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
+        0 <= k < n && is_cast(x.lists@[k]) && column(Value::Map(row), name_of(x.lists@[k].0))
+            == el implies typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
         fates[casts_in(x, k as nat) as int],
     ) by {
         let m = casts_in(x, k as nat) as int;
@@ -1856,11 +2029,11 @@ proof fn lemma_lists_come(q: Asked, t: Tabled, s: Stage, x: Expand, row: Record)
 }
 
 /// What the stage makes of a table that is covered.
-proof fn lemma_is(q: Asked, t: Tabled, s: Stage, x: Expand)
+pub(in crate::kql) proof fn lemma_is(q: Asked, t: Tabled, s: Stage, x: Expand)
     requires
         s.is matches Does::Expand(of) && of == x,
         placed(t, x, true) == x,
-        covers_expand(q, t, x),
+        are_lists(t.columns, x),
     ensures
         well_listed(t, x),
         expanded(q, t, s).columns == expanded_columns(t, x, x.lists@.len()),
@@ -1881,7 +2054,7 @@ proof fn lemma_is(q: Asked, t: Tabled, s: Stage, x: Expand)
 }
 
 /// That is what the meaning allows.
-proof fn lemma_held_meant(
+pub(in crate::kql) proof fn lemma_held_meant(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -1892,7 +2065,7 @@ proof fn lemma_held_meant(
     requires
         s.is matches Does::Expand(of) && of == x,
         placed(t, x, true) == x,
-        covers_expand(q, t, x),
+        are_lists(t.columns, x),
         t.stored == Map::<Text, Text>::empty(),
         gives(r, named, q, held_table(q, t, x)),
     ensures
@@ -2009,7 +2182,12 @@ pub(in crate::kql) proof fn lemma_lists_alone(
 }
 
 /// The lists are the same.
-proof fn lemma_same_lists(columns: Seq<(Text, Type)>, x: Expand, y: Expand, n: nat)
+pub(in crate::kql) proof fn lemma_same_lists(
+    columns: Seq<(Text, Type)>,
+    x: Expand,
+    y: Expand,
+    n: nat,
+)
     requires
         x.lists == y.lists,
     ensures
@@ -2035,7 +2213,7 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
     requires
         s.is matches Does::Expand(of) && of == x,
         forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
-        are_lists(known(from.columns@), x),
+        are_plain_lists(known(from.columns@), x),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_spread(
             from,
             to,

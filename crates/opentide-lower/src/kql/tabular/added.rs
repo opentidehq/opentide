@@ -8,8 +8,8 @@ use crate::form::Term;
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{
-    all_new, is_new, is_wider, item_name, lemma_extended, may_be_column as may_be, sets_so,
-    typed_so, values_in, walks_extend,
+    all_new, is_new, is_wider, item_name, lemma_beside, lemma_extended, may_be_column as may_be,
+    sets_so, typed_so, values_in, walks_beside, walks_extend,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
@@ -168,6 +168,7 @@ impl Kql<'_> {
             all_new(of@),
         ensures
             walks_extend(*old(self), table, *final(self), r, of@),
+            walks_beside(*old(self), table, *final(self), r, of@),
         decreases of@,
     )]
     pub(super) fn added(&mut self, table: Table, of: &[Item]) -> Table {
@@ -226,7 +227,10 @@ impl Kql<'_> {
         let (table, gone) = Self::widened(table, windows);
         proof_decl! { let ghost (given, typed) = (set@, columns@); }
         let r = Self::put(table, set, columns, gone);
-        proof! { lemma_extended(*old(self), was, row0, *self, row1, of@, given, typed, made, r); }
+        proof! {
+            lemma_extended(*old(self), was, row0, *self, row1, of@, given, typed, made, r);
+            lemma_beside(*old(self), was, row0, *self, row1, of@, given, made, typed, r);
+        }
         r
     }
 

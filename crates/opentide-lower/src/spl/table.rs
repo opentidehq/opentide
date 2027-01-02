@@ -3,7 +3,6 @@
 //! What is proved: the term that reads a field has the value that
 //! `meaning::field` says the field holds, and what is said of a column is what
 //! `meaning::known_of` says of it.
-
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -13,6 +12,10 @@ use opentide_semantics::value::{Text, Value, column as column_at, one as alone};
 use vstd::prelude::*;
 
 use super::columns::Columns;
+#[cfg(verus_keep_ghost)]
+use super::columns::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::mapped::{lemma_maps, maps, no_names, sets};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Layout};
 #[cfg(verus_keep_ghost)]
@@ -104,8 +107,52 @@ pub open spec fn reads(of: Term, name: Text) -> bool {
         worth(w, of, at, alone(column_at(Value::Map(at.row), name)))
 }
 
-} // verus!
+/// The column that `all_known` sets of the event's own time of indexing.
+pub(super) open spec fn arrived_set() -> Seq<(Text, opentide_semantics::json::Json)> {
+    seq![("_indextime"@, super::pins::field_json("$arrived"@))]
+}
 
+/// What is said of the columns and the plan when these names of a table have been made columns.
+pub(super) open spec fn named_so_far(from: Table, names: Seq<Text>, to: Table) -> bool {
+    let (was, now) = (from.columns.known(), to.columns.known());
+    let cols = from.layout(Map::empty());
+    &&& forall|n: Text| #[trigger] now.contains_key(n) <==> was.contains_key(n) || names.contains(n)
+    &&& forall|n: Text| #[trigger]
+        now.contains_key(n) ==> now[n] == (if was.contains_key(n) {
+            was[n]
+        } else if meaning::is_arrival(cols, n) {
+            one_of(Kind::Time)
+        } else {
+            any_text()
+        })
+    &&& if meaning::is_arrival(cols, "_indextime"@) && names.contains("_indextime"@) {
+        maps(to.plan.formal(), from.plan.formal(), arrived_set(), None, no_names())
+    } else {
+        to.plan == from.plan
+    }
+}
+
+/// The table with each listed name a column, and no other: a time where the name is the event's
+/// own time of indexing, which is read from there.
+pub(super) open spec fn all_named(from: Table, listed: Seq<String>, to: Table) -> bool {
+    &&& to.closed && !to.arrival && to.listed is None
+    &&& to.clock == from.clock && to.order == from.order
+    &&& named_so_far(from, texts_of(listed), to)
+}
+
+proof fn lemma_one_more(of: Seq<Text>, more: Text)
+    ensures
+        forall|x: Text| #[trigger] of.push(more).contains(x) <==> of.contains(x) || x == more,
+{
+    let all = of.push(more);
+    assert(all[of.len() as int] == more);
+    assert forall|x: Text| #[trigger] of.contains(x) implies all.contains(x) by {
+        let i = choose|i: int| 0 <= i < of.len() && of[i] == x;
+        assert(all[i] == x);
+    }
+}
+
+} // verus!
 #[verus_verify]
 impl Column {
     /// Of a field nothing is known.
@@ -450,41 +497,75 @@ impl Table {
     }
 }
 
+#[verus_verify]
 impl Table {
     /// The table where every column but those that begin with `_` is known by name, as one with
     /// no other column: for the commands that go through all of them. `_raw` is one of them, and
     /// so is another that begins with `_` where `fields` names it.
-    // unproved(pending #5244)
-    pub(super) fn all_known(mut self) -> Self {
+    #[verus_spec(r =>
+        ensures
+            self.closed || self.listed is None ==> r == self,
+            !self.closed && self.listed is Some ==> all_named(self, self.listed->0@, r),
+    )]
+    pub(super) fn all_known(self) -> Self {
         if self.closed {
             return self;
         }
-        let Some(listed) = self.listed.take() else {
-            return self;
+        let mut table = self;
+        let Some(listed) = table.listed.take() else {
+            return table;
         };
-        for name in &listed {
-            if self.is_arrival(name) {
-                let arrived = vec![(name.clone(), self.read(name))];
-                self.plan = self.plan.map(arrived);
-                self.columns.insert(name, Column::one(Kind::Time));
-            } else if !self.columns.contains_key(name) {
-                self.columns.insert(name, Column::TEXT);
-            }
+        let listed = super::flattened::as_slice(&listed);
+        let mut i = 0;
+        proof! {
+            assert(texts_of(listed@.take(0)) =~= Seq::empty());
         }
-        self.closed = true;
-        self.arrival = false;
-        self
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= listed@.len(),
+                !self.closed,
+                !table.closed && table.listed is None,
+                table.arrival == self.arrival && table.clock == self.clock && table.order == self.order,
+                named_so_far(self, texts_of(listed@.take(i as int)), table),
+            decreases listed@.len() - i,
+        ))]
+        while i < listed.len() {
+            let name = listed[i].as_str();
+            proof_decl! { let ghost (before, done) = (table, texts_of(listed@.take(i as int))); }
+            proof! {
+                assert(texts_of(listed@.take(i + 1)) =~= done.push(name@));
+                lemma_one_more(done, name@);
+            }
+            if table.is_arrival(name) {
+                let read = table.read(name);
+                let arrived = vec![(listed[i].clone(), read)];
+                proof_decl! { let ghost made = arrived@; }
+                table.plan = table.plan.map(arrived);
+                table.columns.insert(name, Column::one(Kind::Time));
+                proof! {
+                    lemma_maps(table.plan.formal(), before.plan.formal(), made);
+                    assert(sets(made) =~= arrived_set());
+                }
+            } else if !table.columns.contains_key(name) {
+                table.columns.insert(name, Column::TEXT);
+            }
+            i += 1;
+        }
+        table.closed = true;
+        table.arrival = false;
+        proof! { assert(listed@.take(listed@.len() as int) =~= listed@); }
+        table
     }
 
     /// Whether every column is known by name, but for some that begin with `_`.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            r == (self.closed || self.listed is Some),
+    )]
     pub(super) fn is_known(&self) -> bool {
         self.closed || self.listed.is_some()
     }
-}
 
-#[verus_verify]
-impl Table {
     /// Whether it is known that it has this column: a search lists it, or the table has no other
     /// columns than those it knows, and this is one.
     #[verus_spec(r =>
@@ -658,7 +739,6 @@ pub(super) open spec fn key_alike(
 }
 
 } // verus!
-
 /// A whole number.
 #[verus_spec(r =>
     ensures

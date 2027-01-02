@@ -11,7 +11,7 @@ use opentide_semantics::value::{Record, Text, Value, listed, one, own, with};
 use vstd::prelude::*;
 
 use super::beside_flow::{is_given_beside, is_one_beside};
-use super::beside_seen::{is_beside_stage, is_short, seen_at, seen_of};
+use super::beside_seen::{Seen, is_beside_stage, is_short, of_each_key, seen_at, seen_of};
 use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself, lemma_same_row,
     lemma_time_names, lemma_written,
@@ -31,8 +31,9 @@ use super::meaning::stages::rows::{
 };
 use super::meaning::stages::statistics::{
     Asked, all_asked, beside, copies_first, copies_made_text, eventstats_command,
-    gives as gives_of, honest, keys_said, last_rows, lasting, names_of, of_key, row_with,
-    said_again, streamstats_command, up_to, window_size, window_spoils, windowed, written_over,
+    gives as gives_of, honest, keys_said, last_rows, lasting, names_of, of_key, reads_back,
+    row_with, said_again, streamstats_command, up_to, window_size, window_spoils, windowed,
+    written_over,
 };
 use super::meaning::stages::{Flow, Searched, command};
 use super::meaning::{
@@ -73,6 +74,11 @@ pub(in crate::spl) open spec fn copies_none(asks: Seq<Asked>) -> bool {
     forall|j: int| 0 <= j < asks.len() ==> !by_time((#[trigger] asks[j]).function)
 }
 
+/// Whether the rows before one are read without it.
+pub(in crate::spl) open spec fn is_before(seen: Seen) -> bool {
+    seen matches Seen::UpTo(current, _) && !current
+}
+
 /// Whether something is said of an `eventstats` or a `streamstats`.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Counts) -> bool {
@@ -83,9 +89,9 @@ pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Co
     &&& forall|i: int|
         0 <= i < counts.items@.len() ==> !#[trigger] said_again(all_asked(counts.items@), i)
     &&& counts.by matches Some(by) && told_beside(cols, texts_of(by@), all_asked(counts.items@))
-    &&& is_short(seen_of(of)) ==> texts_of(counts.by->0@).len() == 0 && copies_none(
-        all_asked(counts.items@),
-    )
+    &&& is_short(seen_of(of)) ==> (texts_of(counts.by->0@).len() == 0 || of_each_key(of))
+        && copies_none(all_asked(counts.items@))
+    &&& is_before(seen_of(of)) ==> !reads_back(all_asked(counts.items@))
 }
 
 // ---- The columns
@@ -860,7 +866,7 @@ pub(in crate::spl) proof fn lemma_beside_command(
                     cols,
                     by,
                     asks,
-                    seen_at(seen_of(stage), before.rows, i),
+                    seen_at(s, cols, by, seen_of(stage), before.rows, i),
                     before.rows[i],
                     after.rows[i],
                 )
@@ -896,7 +902,8 @@ pub(in crate::spl) proof fn lemma_beside_command(
         assert(is_written(cols, by, asks[i]));
     }
     let seen = seen_of(stage);
-    let each = |i: int| of_key(s, cols, by, seen_at(seen, before.rows, i), before.rows[i]);
+    let each = |i: int|
+        of_key(s, cols, by, seen_at(s, cols, by, seen, before.rows, i), before.rows[i]);
     assert(beside(s, before, after, by, asks, false, each)) by {
         assert forall|i: int| 0 <= i < before.rows.len() implies if row_key(
             s,
@@ -915,7 +922,7 @@ pub(in crate::spl) proof fn lemma_beside_command(
                 cols,
                 by,
                 asks,
-                seen_at(seen, before.rows, i),
+                seen_at(s, cols, by, seen, before.rows, i),
                 before.rows[i],
                 after.rows[i],
             );
@@ -959,8 +966,15 @@ pub(in crate::spl) proof fn lemma_beside_command(
                 },
             );
             if n > 0 {
-                lemma_no_key(s, cols, by, so_far, before.rows[i]);
-                lemma_no_key(s, cols, by, last_rows(so_far, n), before.rows[i]);
+                if global {
+                    assert(by.len() == 0) by {
+                        assert(is_short(seen));
+                    }
+                    lemma_no_key(s, cols, by, so_far, before.rows[i]);
+                    lemma_no_key(s, cols, by, last_rows(so_far, n), before.rows[i]);
+                } else {
+                    lemma_key_once(s, cols, by, so_far, before.rows[i], n);
+                }
             }
         }
         lemma_beside_same(s, before, after, by, asks, each, to);
@@ -1016,6 +1030,34 @@ proof fn lemma_beside_same(
     } by {
         assert(a(i) == b(i));
     }
+}
+
+/// The last of the rows of a key are rows of that key.
+#[verifier::spinoff_prover]
+proof fn lemma_key_once(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    rows: Seq<Record>,
+    row: Record,
+    n: nat,
+)
+    ensures
+        of_key(s, cols, by, last_rows(of_key(s, cols, by, rows, row), n), row) == last_rows(
+            of_key(s, cols, by, rows, row),
+            n,
+        ),
+{
+    hide(row_key);
+    let keep = |r: Record| row_key(s, cols, by, r) == row_key(s, cols, by, row);
+    let all = rows.filter(keep);
+    let some = last_rows(all, n);
+    let off = all.len() - some.len();
+    assert forall|i: int| 0 <= i < some.len() implies keep(#[trigger] some[i]) by {
+        assert(some[i] == all[off + i]);
+        rows.lemma_filter_pred(keep, off + i);
+    }
+    opentide_semantics::algebra::seqs::lemma_filter_all(some, keep);
 }
 
 /// Without a key each row has the one of every other.

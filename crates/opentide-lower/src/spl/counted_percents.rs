@@ -89,7 +89,8 @@ pub(in crate::spl) proof fn lemma_percents(w: Text)
     lemma_small_number(t);
     assert(is_digit(t.last()) && t.last() == w.last());
     assert(fold(Case::Ascii, w) =~= w) by {
-        assert forall|i: int| 0 <= i < w.len() implies fold(Case::Ascii, w)[i] == w[i] by {
+        assert forall|i: int| 0 <= i < w.len() implies fold(Case::Ascii, w)[i]
+            == #[trigger] w[i] by {
             if long && i >= 4 {
                 assert(w[i] == t[i - 4]);
             } else if !long && i >= 1 {
