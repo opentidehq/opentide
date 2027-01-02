@@ -122,10 +122,6 @@ name = "parameter_default"
 reason = "A saved search uses the parameter's default, and a query in the UI ignores it and uses `*`."
 
 [[open]]
-name = "free_text_capture"
-reason = "A free-text expression with named groups takes them from @rawstring if it matches there; no page says from which field otherwise."
-
-[[open]]
 name = "bucket_span"
 reason = "Without `span` the engine picks the width from the search interval."
 

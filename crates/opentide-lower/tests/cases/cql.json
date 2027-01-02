@@ -31731,5 +31731,62 @@
     }
    }
   }
+ },
+ {
+  "name": "a free search asks for each line what a group takes from another field",
+  "query": "/(?<n>\\w+)@x/ | select([n])",
+  "covers": [
+   "function::regex"
+  ],
+  "says": "hand",
+  "source": "The expression is found in a field and not in @rawstring: two lines of a run are each asked for.",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "first",
+     "m": "ann@x"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "second",
+     "m": "bob@x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "ann"
+   },
+   {
+    "n": "bob"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "a free-text group": {
+     "cases": [
+      {
+       "args": [
+        "first",
+        "(\\w+)@x",
+        false,
+        1
+       ],
+       "gives": "ann"
+      },
+      {
+       "args": [
+        "second",
+        "(\\w+)@x",
+        false,
+        1
+       ],
+       "gives": "bob"
+      }
+     ]
+    }
+   }
+  }
  }
 ]

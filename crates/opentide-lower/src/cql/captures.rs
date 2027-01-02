@@ -3,6 +3,13 @@
 //! What is proved: each has the value that `meaning`'s `captures` says its group takes,
 //! wherever the row is seen, also where the expression is a box, and that value is one
 //! that a field may hold.
+#[cfg(verus_keep_ghost)]
+use super::meaning::captures::said_group;
+#[cfg(verus_keep_ghost)]
+use super::meaning::read_pattern;
+use crate::form::Constant;
+#[cfg(verus_keep_ghost)]
+use crate::told::{answer, lemma_constant_worth};
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
@@ -577,22 +584,46 @@ impl Lowerer<'_> {
             has_there(self.place(*cols), r, |q: Asked| free_group(q, pattern, flags, group as nat)),
     )]
     fn free_capture(&self, re: &Regexp, group: u32, cols: &Columns, at: ByteSpan) -> Term {
-        let made = Term::any(&self.unknown("free_text_capture"));
-        proof_decl! { let ghost open = made; }
-        let elsewhere = term(&self.s, made, at);
+        let raw_term = self.read(RAW, cols, at).0;
+        let expression = term(&self.s, Term::text(&re.pattern), at);
+        let loose = Term::constant(Constant::Bool(re.insensitive));
+        proof_decl! { let ghost bare_loose = loose; }
+        let loose = term(&self.s, loose, at);
+        let number = Term::constant(Constant::Int(i64::from(group)));
+        proof_decl! { let ghost bare_number = number; }
+        let number = term(&self.s, number, at);
+        proof_decl! { let ghost (r_, e_, l_, n_) = (raw_term, expression, loose, number); }
+        let args = vec![
+            Argument::Named("text".to_owned(), raw_term),
+            Argument::Named("pattern".to_owned(), expression),
+            Argument::Named("insensitive".to_owned(), loose),
+            Argument::Named("group".to_owned(), number),
+        ];
+        proof_decl! { let ghost asked_ = args@; }
+        let elsewhere = self.asked_box("a free-text group", args, at);
         proof_decl! { let ghost other = elsewhere; }
         proof! {
             lemma_event_kept(*cols);
             lemma_columns_of(cols.made.of(), RAW@);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
-                worth(w, other, s, (q.env.opened)(open_name("free_text_capture"@)).value)
-                && one_string((q.env.opened)(open_name("free_text_capture"@)).value) by {
+                worth(w, other, s, said_group(q, pattern, flags, group as nat))
+                && one_string(said_group(q, pattern, flags, group as nat)) by {
                 lemma_seen(self.place(*cols), q, w, s);
-                let v = (w.env.opened)(open_name("free_text_capture"@)).value;
-                assert forall|x: means::Term| #[trigger] says_term(other.formal(), x) implies gives(w, x, s, v) by {
-                    assert(says_term(open.formal(), x));
-                    lemma_any_value(w, x->Open_0, s);
-                }
+                lemma_field_seen(self.place(*cols), q, w, s, RAW@);
+                let values = seq![
+                    field(q, RAW@),
+                    Value::Str(read_pattern(pattern)->0),
+                    Value::Bool(all_flags(pattern, flags).contains('i')),
+                    Value::Int(group as int),
+                ];
+                assert(worth(w, r_, s, values[0]));
+                lemma_text_worth(w, e_, s, re.pattern@);
+                lemma_constant_worth(w, Constant::Bool(re.insensitive), bare_loose, s);
+                lemma_constant_worth(w, Constant::Int(group as i64), bare_number, s);
+                assert(worth(w, l_, s, values[2]));
+                assert(worth(w, n_, s, values[3]));
+                assert forall|i: int| #![trigger asked_[i]] 0 <= i < asked_.len() implies (asked_[i] matches Argument::Named(_, x) && worth(w, x, s, values[i])) by {}
+                assert(worth(w, other, s, one(answer(w.env, "a free-text group"@, values))));
             }
         }
         if matches!(cols.event, Event::Lost)
@@ -635,7 +666,7 @@ impl Lowerer<'_> {
                 assert(true_when(w, when, s, is));
                 lemma_either_case(w, both, given, other, when, then, s, is,
                     first_group(q, raw, pattern, flags, group as nat),
-                    (q.env.opened)(open_name("free_text_capture"@)).value);
+                    said_group(q, pattern, flags, group as nat));
             }
         }
         r

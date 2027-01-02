@@ -868,7 +868,7 @@ fn a_regular_expression_that_is_a_box_still_sets_its_groups() {
 }
 
 /// The groups of an expression that looks in every field come "from the original
-/// `@rawstring`": where the query wrote over that field, their value is open.
+/// `@rawstring`": where the query wrote over that field, their value is asked.
 #[test]
 fn the_groups_of_free_text_come_from_the_original_event() {
     for (query, open) in [
@@ -877,7 +877,7 @@ fn the_groups_of_free_text_come_from_the_original_event() {
     ] {
         let made = module(query);
         assert_eq!(made.contains(r#""call":"capture""#), !open, "{made}");
-        assert!(made.contains("cql:free_text_capture"), "{made}");
+        assert!(made.contains(r#""box":"a free-text group""#), "{made}");
     }
 }
 
