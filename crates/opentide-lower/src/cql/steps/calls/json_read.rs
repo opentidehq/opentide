@@ -1108,9 +1108,8 @@ fn cuts_of(parts: &[String]) -> Vec<Vec<String>> {
     let mut at = parts.len() - 1;
     let last = parts[at].as_str().to_owned();
     let only = behind_key(last, parts, parts.len());
-    let mut all: Vec<Vec<String>> = Vec::new();
     proof_decl! { let ghost first = only; }
-    all.push(only);
+    let mut all: Vec<Vec<String>> = vec![only];
     proof! {
         let tail = views(parts@).skip(at as int);
         assert(views(parts@).skip(parts@.len() as int) =~= Seq::empty());
@@ -1271,6 +1270,10 @@ impl Lowerer<'_> {
     }
 
     /// The four nodes of [`Lowerer::json_read`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the nodes of the plan in order, each with what its proof reads of it"
+    )]
     #[verus_spec(
         with
             Ghost(named): Ghost<Named>,
@@ -2149,6 +2152,10 @@ fn members_of(
 
 /// What a column that starts with the prefix has behind it; `Some(None)` where that is no
 /// name that a member of the whole object can have.
+#[expect(
+    clippy::option_option,
+    reason = "not under the prefix, under it with no name read, or the name"
+)]
 #[verus_spec(r =>
     ensures
         r is None ==> !under(prefix@, column@),
