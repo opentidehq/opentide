@@ -1597,9 +1597,15 @@ pub(in crate::kql) open spec fn ways_of(sorts: Seq<super::super::tree::Sort>) ->
 pub(in crate::kql) open spec fn sorts_of(s: Stage) -> Seq<super::super::tree::Sort> {
     match s.is {
         Does::Sort(sorts) => sorts@,
-        Does::Top(_, Some(by)) => seq![by],
+        Does::Top(_, sorts) => sorts@,
         _ => Seq::empty(),
     }
+}
+
+/// Whether a `top` has a key, and each says its value.
+pub(in crate::kql) open spec fn has_keys(sorts: Seq<super::super::tree::Sort>) -> bool {
+    &&& sorts.len() > 0
+    &&& forall|j: int| 0 <= j < sorts.len() ==> (#[trigger] sorts[j]).by is Some
 }
 
 /// Whether a value is an outcome of the key with this number of a sort, at a
@@ -1615,11 +1621,7 @@ pub(in crate::kql) open spec fn key_at(
     decreases s, 0nat, 0nat,
 {
     match s.is {
-        Does::Sort(sorts) => 0 <= j < sorts@.len() && match sorts@[j].by {
-            Some(by) => value(on_row(q, t, row), by)(v),
-            None => false,
-        },
-        Does::Top(_, Some(by)) => j == 0 && match by.by {
+        Does::Sort(sorts) | Does::Top(_, sorts) => 0 <= j < sorts@.len() && match sorts@[j].by {
             Some(by) => value(on_row(q, t, row), by)(v),
             None => false,
         },
@@ -1725,23 +1727,18 @@ pub(in crate::kql) open spec fn sorted(q: Asked, before: Tabled, s: Stage) -> Ta
             // Kusto refuses `sort by` without a key.
             refused_table(before)
         },
-        Does::Top(n, by) => match (count_of(after(q, before), n), by) {
-            (Some(n), Some(by)) => if by.by is Some {
-                taken(in_keys_order(q, before, s), n)
-            } else {
-                refused_table(before)
-            },
-            // Of a count that the query does not write, a box of the stage.
-            (None, Some(by)) => if n is Some && by.by is Some {
-                with_rows(
+        // Kusto refuses a `top` without a count or a key.
+        Does::Top(n, sorts) => if n is None || !has_keys(sorts@) {
+            refused_table(before)
+        } else {
+            match count_of(after(q, before), n) {
+                Some(n) => taken(in_keys_order(q, before, s), n),
+                // Of a count that the query does not write, a box of the stage.
+                None => with_rows(
                     before,
                     then(before.may, |rows: Seq<Record>| boxed(q, "top"@, seq![rows])),
-                )
-            } else {
-                // Kusto refuses a `top` without a count or a key.
-                refused_table(before)
-            },
-            _ => refused_table(before),
+                ),
+            }
         },
         _ => before,
     }
