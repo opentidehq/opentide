@@ -10,6 +10,8 @@
 #[cfg(verus_keep_ghost)]
 use super::split_nodes::lemma_cell;
 #[cfg(verus_keep_ghost)]
+use crate::cql::flow::sort_terms::folded as lower_folded;
+#[cfg(verus_keep_ghost)]
 use crate::cql::stages::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::rows::{ReadAs, arranged, folded, stand};
@@ -292,6 +294,16 @@ pub(in crate::cql) open spec fn text_key(q: Asked, x: Value) -> Value {
     } else {
         Value::Str(folded(q, x))
     }
+}
+
+/// For a text, [`text_key`] is what `lower` gives in the case of a sort, as
+/// [`crate::cql::flow::sort_terms::lemma_lower_worth`] says of the plan's key.
+pub(in crate::cql) proof fn lemma_text_key_is_lower(q: Asked, v: Value)
+    requires
+        v is Str || v is Missing,
+    ensures
+        lower_folded(q.env, "cql:sort_case"@, v) == text_key(q, v),
+{
 }
 
 /// By one key that is [`text_key`], with rows without a value last, two elements stand as
