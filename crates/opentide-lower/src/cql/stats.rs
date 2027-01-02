@@ -584,8 +584,9 @@ impl Lowerer<'_> {
         let (read, numeric) = self.read(&field, cols, call.at);
         let number = if numeric {
             read
-        } else if matches!(call.name.as_str(), "min" | "max") {
-            // The key sort() uses: a whole number stays exact.
+        } else if matches!(call.name.as_str(), "avg" | "min" | "max") {
+            // The key sort() uses: a whole number stays exact. A step that is proved
+            // reads the numbers of these the same way.
             self.number_of_key(&read, call.at)
         } else {
             self.real_of_key(&read, call.at)

@@ -122,6 +122,8 @@ use super::super::folds::lemma_select_last_called;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
+#[cfg(verus_keep_ghost)]
+use super::super::folds::{number_kind, number_name};
 use super::super::written::{
     each_once, field_written, given, items_in, names_written, text_written,
 };
@@ -1894,7 +1896,8 @@ impl Lowerer<'_> {
         true
     }
 
-    /// A list of one `count()`, `sum()`, `collect()` or `selectLast()` as that function alone:
+    /// A list of one `count()`, `sum()`, `max()`, `min()`, `avg()`, `collect()` or
+    /// `selectLast()` as that function alone:
     /// the plan is the function's, which leaves a row or none of no event open, and "of one
     /// function" `stats()` may give that function's rows. Where the list is another, the flow
     /// is as it was.
@@ -1935,7 +1938,27 @@ impl Lowerer<'_> {
         }
         let before = flow.cols.clone();
         proof_decl! { let ghost mut read: Option<Reading> = None; }
-        if call.name.as_str() == "count" {
+        let greatest = call.name.as_str() == "max";
+        let mean = call.name.as_str() == "avg";
+        if greatest || mean || call.name.as_str() == "min" {
+            let kind = if mean { None } else { Some(greatest) };
+            if !self.number_step(call, flow, at, kind) {
+                return false;
+            }
+            self.closes(&before);
+            proof! {
+                reveal_strlit("avg");
+                reveal_strlit("min");
+                reveal_strlit("max");
+                assert(call.name@ == if mean { "avg"@ } else if greatest { "max"@ } else { "min"@ });
+                assert("avg"@[0] == 'a' && "sum"@[0] == 's' && "min"@[0] == 'm' && "max"@[0] == 'm');
+                assert("min"@[1] == 'i' && "max"@[1] == 'a' && "count"@.len() == 5);
+                let (field_kind, left_out) = (number_kind(kind), number_name(kind));
+                reveal_with_fuel(called_reading, 2);
+                assert(one_field_of(call.name@) == Some((field_kind, left_out)));
+                read = one_field_read(field_kind, left_out, args_of(*call), call.stray);
+            }
+        } else if call.name.as_str() == "count" {
             if !(self.count_step(call, flow, at) || self.distinct_step(call, flow, at)) {
                 return false;
             }
