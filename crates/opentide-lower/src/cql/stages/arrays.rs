@@ -168,7 +168,7 @@ pub open spec fn array_fields(row: Record, array: Text) -> Value {
     Value::List(
         leaves(
             Value::Map(
-                meaning::visible(row).filter(
+                opentide_semantics::meaning::visible(row).filter(
                     |c: (Text, Value)|
                         c.0.len() > array.len() && c.0.take(array.len() as int) == array
                             && c.0[array.len() as int] == '[',
@@ -182,7 +182,7 @@ pub open spec fn array_fields(row: Record, array: Text) -> Value {
 /// LogScale's answer for the values of the array's fields, one piece for each in its order. Each piece is the
 /// event's ([`rows::piece`]) with the value in the array's name.
 pub open spec fn asked_run(q: meaning::Asked, array: Text, x: Event, run: Events) -> bool {
-    let answer = one(meaning::answer(q.env, "split"@, seq![array_fields(q.row, array)]));
+    let answer = one(crate::told::answer(q.env, "split"@, seq![array_fields(q.row, array)]));
     &&& forall|k: int|
         0 <= k < run.len() ==> #[trigger] run[k] == asked_piece(
             x,

@@ -21,7 +21,7 @@ use super::{Columns, DEPTH, Event, Flow, Lowerer};
 const INDEX: &str = "$index";
 
 /// The column the sorted elements are in.
-const SORTED: &str = "$sorted";
+use super::steps::calls::sort_built::{EACH, SORTED};
 
 /// The column that holds elements while they are written to an array.
 const WRITTEN: &str = "$written";
@@ -306,10 +306,12 @@ impl Lowerer<'_> {
         Some((name, out, order, number))
     }
 
-    /// The elements of a list in order: texts without regard to case, or
-    /// numbers, and after them what is no number as texts.
+    /// The elements of a list in order: texts without regard to case
+    /// ([`Lowerer::sorted_texts`]), or numbers, and after them what is no number as texts.
     fn sorted(&mut self, values: Term, order: Dir, number: bool, at: ByteSpan) -> Term {
-        const EACH: &str = "$each";
+        if !number {
+            return self.sorted_texts(values, order, at);
+        }
         let each = |of: &Self| of.at(Term::field(EACH, None), at);
         let string = self.at(
             Term::call("cast", vec![each(self)]).with("to", "string"),
@@ -317,18 +319,14 @@ impl Lowerer<'_> {
         );
         let lower = Term::call("lower", vec![string]).with("case", self.folds());
         let lower = self.at(lower, at);
-        let by = if number {
-            let real = self.number_of_key(&each(self), at);
-            let present = self.at(Predicate::present(real.again()), at);
-            let none = self.at(Predicate::not(present), at);
-            let text = self.at(Term::choose(vec![(none, lower)], None), at);
-            vec![
-                (real, order.into(), Place::Last.into()),
-                (text, order.into(), Place::Last.into()),
-            ]
-        } else {
-            vec![(lower, order.into(), Place::Last.into())]
-        };
+        let real = self.number_of_key(&each(self), at);
+        let present = self.at(Predicate::present(real.again()), at);
+        let none = self.at(Predicate::not(present), at);
+        let word = self.at(Term::choose(vec![(none, lower)], None), at);
+        let by = vec![
+            (real, order.into(), Place::Last.into()),
+            (word, order.into(), Place::Last.into()),
+        ];
         let values_of = self.at(Term::param("list"), at);
         let one = self.whole(1, at);
         let rows = Plan::values(vec!["$one".to_owned()], vec![vec![one]]);

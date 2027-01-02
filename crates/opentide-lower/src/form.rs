@@ -1537,6 +1537,7 @@ impl Term {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
+            r.formal() == formal::Json::Object(seq![("scalar"@, plan.formal()), ("column"@, formal::Json::Str(column@))]),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Scalar(p, c, params) && says_plan(plan.formal(), *p) && c == column@
                     && params.len() == 0),
