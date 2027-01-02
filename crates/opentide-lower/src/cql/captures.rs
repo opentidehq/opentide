@@ -778,10 +778,13 @@ impl Lowerer<'_> {
     )]
     fn searched_argument(&self, cols: &Columns, at: ByteSpan) -> Argument {
         proof! { lemma_event_kept(*cols); }
-        if matches!(cols.event, Event::Kept) {
-            if let Some(of) = self.event(cols, at) {
-                return Argument::Named("event".to_owned(), of);
-            }
+        let kept = if matches!(cols.event, Event::Kept) {
+            self.event(cols, at)
+        } else {
+            None
+        };
+        if let Some(of) = kept {
+            return Argument::Named("event".to_owned(), of);
         }
         self.all_read(cols);
         proof! {
