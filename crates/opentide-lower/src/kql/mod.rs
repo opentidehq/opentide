@@ -27,6 +27,8 @@ mod among_list;
 #[cfg(verus_keep_ghost)]
 mod among_rows;
 #[cfg(verus_keep_ghost)]
+mod applied_all;
+#[cfg(verus_keep_ghost)]
 mod applied_last;
 #[cfg(verus_keep_ghost)]
 mod applied_list;

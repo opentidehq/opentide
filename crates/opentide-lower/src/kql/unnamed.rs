@@ -13,25 +13,27 @@ use vstd::prelude::*;
 use super::meaning::tables::{self, grouped};
 use super::meaning::texts::{self, Looked, Member};
 use super::meaning::values::{self, Rowed, row_for, test_of};
-use crate::told::exact::{May, any_of, only};
-use opentide_semantics::truth::Truth;
-use opentide_semantics::test::said;
-use crate::told::outcomes::{Comes, just};
 use super::meaning::{
-    Asked, adds_whole, member_kinds, member_values, members, refused_among, refused_member, table_named, argument, argument_type, arguments, call, constants, parsed_again, reread, type_named, writtens, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
-    guessed, is_test, kept_as, outside, own_function, plain, read, shaped,
-    test, tests, type_of, unsure, unsure_after, value, written_here,
+    Asked, adds_whole, argument, argument_type, argument_types, arguments, call, call_type, calls,
+    chain, chain_type, constant, constant_argument, constants, declared, found, guessed, is_test,
+    kept_as, member_kinds, member_values, members, outside, own_function, parsed_again, plain,
+    read, refused_among, refused_member, reread, shaped, table_named, test, tests, type_named,
+    type_of, unsure, unsure_after, value, written_here, writtens,
 };
 use super::tree::{Argument, Call, Expr, Function, Of, Primary, Says, Set, Sign, Stands};
-use crate::profile::RowsSay;
 use super::types::Type;
 use crate::fill::Given;
+use crate::profile::RowsSay;
+use crate::told::exact::{May, any_of, only};
+use crate::told::outcomes::{Comes, just};
+use opentide_semantics::test::said;
+use opentide_semantics::truth::Truth;
 
 verus! {
 
 /// Whether every column that `e` may read of the row, at any depth, is in `n`,
 /// and it has no `*`.
-pub(in crate::kql) open spec fn writes(e: Expr, n: vstd::set::Set<Text>) -> bool
+pub(in crate::kql) open spec fn writes(e: Expr, n: vstd::iset::ISet<Text>) -> bool
     decreases e,
 {
     match e.says {
@@ -67,7 +69,7 @@ pub(in crate::kql) open spec fn writes(e: Expr, n: vstd::set::Set<Text>) -> bool
 }
 
 /// The same of the values a call is given.
-pub(in crate::kql) open spec fn writes_args(c: Call, n: vstd::set::Set<Text>) -> bool
+pub(in crate::kql) open spec fn writes_args(c: Call, n: vstd::iset::ISet<Text>) -> bool
     decreases c,
 {
     forall|i: int|
@@ -83,7 +85,7 @@ pub(in crate::kql) open spec fn rows_alike(
     x: Record,
     y: Record,
     stored: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 ) -> bool {
     forall|name: Text|
         #![trigger n.contains(name)]
@@ -94,7 +96,7 @@ pub(in crate::kql) open spec fn rows_alike(
 }
 
 /// Whether `a` and `b` are the same but for the columns that are not in `n`.
-pub(in crate::kql) open spec fn like_for(a: Asked, b: Asked, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn like_for(a: Asked, b: Asked, n: vstd::iset::ISet<Text>) -> bool {
     &&& a == Asked { row: a.row, columns: a.columns, group: a.group, around: a.around, ..b }
     &&& forall|name: Text|
         #![trigger n.contains(name)]
@@ -114,7 +116,7 @@ pub(in crate::kql) open spec fn like_for(a: Asked, b: Asked, n: vstd::set::Set<T
     }
 }
 
-proof fn lemma_outside(a: Asked, b: Asked, n: vstd::set::Set<Text>)
+proof fn lemma_outside(a: Asked, b: Asked, n: vstd::iset::ISet<Text>)
     requires
         like_for(a, b, n),
     ensures
@@ -136,7 +138,7 @@ proof fn lemma_declared(a: Asked, b: Asked, f: Function, k: nat)
 }
 
 /// A value that a call is given names what the call does.
-pub(in crate::kql) proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         e.says == Says::Call(c),
@@ -155,7 +157,7 @@ pub(in crate::kql) proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vs
     });
 }
 
-proof fn lemma_argument_types(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_argument_types(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -174,8 +176,37 @@ proof fn lemma_argument_types(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Tex
     }
 }
 
+/// The first argument of an aggregate is asked of a row of no column, of either.
+pub(in crate::kql) proof fn lemma_first_type(
+    a: Asked,
+    b: Asked,
+    e: Expr,
+    n: vstd::iset::ISet<Text>,
+)
+    requires
+        writes(e, n),
+        like_for(a, b, n),
+    ensures
+        grouped::first_type(a, e) == grouped::first_type(b, e),
+    decreases e, 0nat, 1nat,
+{
+    reveal(grouped::first_type);
+    if let Says::Call(c) = e.says {
+        if c.args@.len() > 0 {
+            if let Argument::Of(x) = c.args@[0] {
+                lemma_given(e, c, 0, x, n);
+                let u = grouped::member(a, Seq::empty());
+                let w = grouped::member(b, Seq::empty());
+                assert(rows_alike(u.row, w.row, a.stored, n));
+                assert(like_for(u, w, n));
+                lemma_type(u, w, x, n);
+            }
+        }
+    }
+}
+
 /// A function of KQL reads the columns for its type only as `column_ifexists`.
-proof fn lemma_call_type(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_call_type(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -190,6 +221,7 @@ proof fn lemma_call_type(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
             lemma_declared(a, b, f, f.takes@.len());
         } else {
             lemma_argument_types(a, b, e, n);
+            lemma_first_type(a, b, e, n);
             if c.args@.len() > 0 {
                 match c.args@[0] {
                     Argument::Of(x) => {
@@ -243,7 +275,7 @@ proof fn lemma_builtin_type(
 {
 }
 
-pub(in crate::kql) proof fn lemma_constant(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_constant(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -258,7 +290,7 @@ pub(in crate::kql) proof fn lemma_constant(a: Asked, b: Asked, e: Expr, n: vstd:
     }
 }
 
-pub(in crate::kql) proof fn lemma_written_here(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_written_here(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -276,7 +308,7 @@ pub(in crate::kql) proof fn lemma_written_here(a: Asked, b: Asked, e: Expr, n: v
     }
 }
 
-pub(in crate::kql) proof fn lemma_type(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_type(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -300,7 +332,7 @@ pub(in crate::kql) proof fn lemma_type(a: Asked, b: Asked, e: Expr, n: vstd::set
     }
 }
 
-proof fn lemma_chain_type(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set<Text>)
+proof fn lemma_chain_type(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -319,7 +351,7 @@ proof fn lemma_chain_type(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set
     }
 }
 
-proof fn lemma_argument_type(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::Set<Text>)
+proof fn lemma_argument_type(a: Asked, b: Asked, e: Expr, i: int, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -341,7 +373,7 @@ proof fn lemma_argument_type(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::
     }
 }
 
-pub(in crate::kql) proof fn lemma_unsure(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_unsure(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -360,7 +392,7 @@ pub(in crate::kql) proof fn lemma_unsure(a: Asked, b: Asked, e: Expr, n: vstd::s
     }
 }
 
-proof fn lemma_unsure_after(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set<Text>)
+proof fn lemma_unsure_after(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -384,6 +416,7 @@ pub(in crate::kql) open spec fn same_world(a: Asked, b: Asked) -> bool {
     &&& a.own == b.own
     &&& a.rows == b.rows
     &&& a.now == b.now
+    &&& a.events == b.events
 }
 
 /// A row of the profile's own expression gives the same of both: it reads its arguments alone.
@@ -392,6 +425,7 @@ pub(in crate::kql) proof fn lemma_expressed(a: Asked, b: Asked, row: Rowed, args
         a.env == b.env,
         a.own == b.own,
         a.now == b.now,
+        a.events == b.events,
     ensures
         values::expressed(a, row, args) == values::expressed(b, row, args),
 {
@@ -413,6 +447,7 @@ proof fn lemma_told(a: Asked, b: Asked, row: Rowed, args: Seq<Comes>, f: Fate<Va
         a.env == b.env,
         a.own == b.own,
         a.now == b.now,
+        a.events == b.events,
         values::expressed(a, row, args)(f),
     ensures
         values::expressed(b, row, args)(f),
@@ -955,7 +990,7 @@ proof fn lemma_among(
     ));
 }
 
-proof fn lemma_table_named(a: Asked, b: Asked, x: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_table_named(a: Asked, b: Asked, x: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(x, n),
         like_for(a, b, n),
@@ -978,7 +1013,7 @@ proof fn lemma_table_named(a: Asked, b: Asked, x: Expr, n: vstd::set::Set<Text>)
 }
 
 /// `in` over a list that the query spells out.
-proof fn lemma_membership(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_membership(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1482,7 +1517,7 @@ proof fn lemma_builtin(
 }
 
 // ------------------------------------------------------------------ calls
-proof fn lemma_argument(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::Set<Text>)
+proof fn lemma_argument(a: Asked, b: Asked, e: Expr, i: int, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1511,7 +1546,7 @@ proof fn lemma_argument(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::Set<T
     assert(argument(a, e, i) =~= argument(b, e, i));
 }
 
-proof fn lemma_parsed_again(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_parsed_again(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1540,7 +1575,7 @@ proof fn lemma_parsed_again(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>
     assert(parsed_again(a, e) =~= parsed_again(b, e));
 }
 
-proof fn lemma_reread(a: Asked, b: Asked, e: Expr, c: Call, n: vstd::set::Set<Text>)
+proof fn lemma_reread(a: Asked, b: Asked, e: Expr, c: Call, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         like_for(a, b, n),
@@ -1563,7 +1598,7 @@ proof fn lemma_reread(a: Asked, b: Asked, e: Expr, c: Call, n: vstd::set::Set<Te
     }
 }
 
-proof fn lemma_call(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_call(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1626,7 +1661,7 @@ proof fn lemma_read(a: Asked, b: Asked, name: Text, ty: Type)
     assert(read(a, name, ty) =~= read(b, name, ty));
 }
 
-pub(in crate::kql) proof fn lemma_value(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_value(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1643,7 +1678,7 @@ pub(in crate::kql) proof fn lemma_value(a: Asked, b: Asked, e: Expr, n: vstd::se
     assert(value(a, e) =~= value(b, e));
 }
 
-pub(in crate::kql) proof fn lemma_test(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_test(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1662,7 +1697,7 @@ pub(in crate::kql) proof fn lemma_test(a: Asked, b: Asked, e: Expr, n: vstd::set
     assert(test(a, e) =~= test(b, e));
 }
 
-proof fn lemma_connected(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_connected(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1690,7 +1725,7 @@ proof fn lemma_connected(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     assert(shaped(a, e) =~= shaped(b, e));
 }
 
-proof fn lemma_alternatives(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_alternatives(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1718,7 +1753,7 @@ proof fn lemma_alternatives(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>
     assert(shaped(a, e) =~= shaped(b, e));
 }
 
-proof fn lemma_negation(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_negation(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1747,7 +1782,7 @@ proof fn lemma_negation(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     assert(shaped(a, e) =~= shaped(b, e));
 }
 
-proof fn lemma_comparison(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_comparison(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1781,7 +1816,7 @@ proof fn lemma_comparison(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     assert(shaped(a, e) =~= shaped(b, e));
 }
 
-proof fn lemma_range(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_range(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1822,7 +1857,7 @@ proof fn lemma_range(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     assert(shaped(a, e) =~= shaped(b, e));
 }
 
-proof fn lemma_shaped(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_shaped(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1843,7 +1878,7 @@ proof fn lemma_shaped(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     }
 }
 
-proof fn lemma_plain(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_plain(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),
@@ -1919,7 +1954,7 @@ proof fn lemma_plain(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     assert(plain(a, e) =~= plain(b, e));
 }
 
-proof fn lemma_chain(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set<Text>)
+proof fn lemma_chain(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::iset::ISet<Text>)
     requires
         writes(e, n),
         valued(e),

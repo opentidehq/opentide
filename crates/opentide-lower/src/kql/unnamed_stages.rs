@@ -10,20 +10,22 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, below, column, with};
 use vstd::prelude::*;
 
-use super::meaning::tables::grouped::{self, aggregates_of, gives_several, keys_of};
-use super::meaning::tables::named::{argument_name, name_by};
-use super::meaning::tables::rows::{in_any_order, with_rows};
-use super::meaning::own_function;
-use super::meaning::tables::step;
 use super::beside::{cell, lemma_with_cell};
 use super::extended::lemma_found_set;
 use super::meaning::kept_as;
+use super::meaning::own_function;
+use super::meaning::tables::grouped::{self, aggregates_of, gives_several, keys_of};
+use super::meaning::tables::named::{argument_name, name_by};
 use super::meaning::tables::named::{
     first_names, gives_many, is_made, item_row, items_at, items_of, made_at, made_names, made_rows,
     put_items, refuses_items,
 };
-use super::meaning::tables::{first_stop, in_keys_order, key_at, keyed, on_row, sampled, sorted_of, sorts_of, taken};
+use super::meaning::tables::rows::{in_any_order, with_rows};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
+use super::meaning::tables::step;
+use super::meaning::tables::{
+    first_stop, in_keys_order, key_at, keyed, on_row, sampled, sorted_of, sorts_of, taken,
+};
 use super::meaning::value;
 use super::tree::{Argument, Call, Gives, Item, Says};
 use super::types::Type;
@@ -36,8 +38,8 @@ use super::meaning::{Asked, Tabled, constant, found, test};
 use super::staged::{after_stage, after_stages};
 use super::tree::{Does, Expr, Stage};
 use super::unnamed::{
-    lemma_constant, lemma_given, lemma_given_valued_args, lemma_test, lemma_type, lemma_value, valued_args, like_for, rows_alike, valued,
-    writes,
+    lemma_constant, lemma_first_type, lemma_given, lemma_given_valued_args, lemma_test, lemma_type, lemma_value,
+    like_for, rows_alike, valued, valued_args, writes,
 };
 
 verus! {
@@ -45,7 +47,7 @@ verus! {
 /// The same stop, or as many rows, alike one by one under the names of `n`.
 pub(in crate::kql) open spec fn paired(
     stored: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     f: Fate<Seq<Record>>,
     g: Fate<Seq<Record>>,
 ) -> bool {
@@ -60,7 +62,7 @@ pub(in crate::kql) open spec fn paired(
 /// Every outcome of `a` has one of `b` that pairs with it.
 pub(in crate::kql) open spec fn rows_pair(
     stored: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     a: Rows,
     b: Rows,
 ) -> bool {
@@ -72,7 +74,7 @@ pub(in crate::kql) open spec fn rows_pair(
 pub(in crate::kql) open spec fn tables_alike(
     a: Tabled,
     b: Tabled,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 ) -> bool {
     &&& a.stored == b.stored
     &&& a.open == b.open
@@ -86,7 +88,7 @@ pub(in crate::kql) open spec fn tables_alike(
 }
 
 /// An item of `extend` or `project` that is shown: one with a name of its own, or a column.
-pub(in crate::kql) open spec fn plain_item(it: Item, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn plain_item(it: Item, n: vstd::iset::ISet<Text>) -> bool {
     match it.gives {
         Gives::Named(_, Some(e)) => writes(e, n) && valued(e),
         Gives::Unnamed(e) => e.says is Name && writes(e, n) && valued(e),
@@ -94,8 +96,38 @@ pub(in crate::kql) open spec fn plain_item(it: Item, n: vstd::set::Set<Text>) ->
     }
 }
 
-pub(in crate::kql) open spec fn plain_items(s: Stage, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn plain_items(s: Stage, n: vstd::iset::ISet<Text>) -> bool {
     forall|k: int| 0 <= k < items_of(s).len() ==> plain_item(#[trigger] items_of(s)[k], n)
+}
+
+/// Some names, and the first `k` of a list of them.
+pub(in crate::kql) open spec fn with_names(
+    n: vstd::iset::ISet<Text>,
+    names: Seq<Text>,
+    k: nat,
+) -> vstd::iset::ISet<Text> {
+    vstd::iset::ISet::new(
+        |name: Text|
+            n.contains(name) || exists|i: int|
+                0 <= i < k && i < names.len() && #[trigger] names[i] == name,
+    )
+}
+
+/// The names under which two tables are alike after a stage, which were so under `n` before it:
+/// also those that an `extend` sets, and all where the stage makes its rows anew.
+pub(in crate::kql) open spec fn grown(
+    t: Tabled,
+    s: Stage,
+    n: vstd::iset::ISet<Text>,
+) -> vstd::iset::ISet<Text> {
+    match s.is {
+        Does::Count(_) | Does::Project(_) | Does::Summarize(..) => vstd::iset::ISet::full(),
+        Does::Extend(_) => {
+            let names = made_names(t.columns, s);
+            with_names(n, names, names.len())
+        },
+        _ => n,
+    }
 }
 
 /// The stages that are shown to keep two such tables alike: `summarize` of [`plain_summary`],
@@ -106,7 +138,7 @@ pub(in crate::kql) open spec fn plain_stage(
     q: Asked,
     t: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 ) -> bool {
     match s.is {
         Does::Where(Some(e)) => writes(e, n) && valued(e),
@@ -117,15 +149,15 @@ pub(in crate::kql) open spec fn plain_stage(
         Does::Top(c, Some(_)) => plain_key(s, n) && count_of(after(q, t), c) is Some,
         Does::Project(_) => plain_items(s, n) && !refuses_items(t.columns, s),
         Does::Extend(_) => plain_items(s, n) && !refuses_items(t.columns, s) && forall|name: Text|
-            #![trigger n.contains(name)]
-            n.contains(name) ==> !kept_as(t.stored, name).contains('.'),
+            #![trigger grown(t, s, n).contains(name)]
+            grown(t, s, n).contains(name) ==> !kept_as(t.stored, name).contains('.'),
         _ => false,
     }
 }
 
 proof fn lemma_each_paired(
     stored: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     k: nat,
     f: spec_fn(int) -> Fate<Seq<Record>>,
     g: spec_fn(int) -> Fate<Seq<Record>>,
@@ -164,7 +196,7 @@ proof fn lemma_each_paired(
 
 proof fn lemma_row_by_row(
     stored: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     k: nat,
     a: spec_fn(int, Fate<Seq<Record>>) -> bool,
     b: spec_fn(int, Fate<Seq<Record>>) -> bool,
@@ -204,7 +236,8 @@ proof fn lemma_row_by_row(
 proof fn lemma_then(
     stored: Map<Text, Text>,
     after: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
+    m: vstd::iset::ISet<Text>,
     a: Rows,
     b: Rows,
     s: spec_fn(Seq<Record>) -> Rows,
@@ -213,14 +246,14 @@ proof fn lemma_then(
     requires
         rows_pair(stored, n, a, b),
         forall|x: Seq<Record>, y: Seq<Record>|
-            paired(stored, n, Ok(x), Ok(y)) ==> #[trigger] rows_pair(after, n, s(x), t(y)),
+            paired(stored, n, Ok(x), Ok(y)) ==> #[trigger] rows_pair(after, m, s(x), t(y)),
     ensures
-        rows_pair(after, n, then(a, s), then(b, t)),
+        rows_pair(after, m, then(a, s), then(b, t)),
 {
     assert forall|f: Fate<Seq<Record>>| #[trigger] then(a, s)(f) implies exists|
         g: Fate<Seq<Record>>,
     | #[trigger]
-        then(b, t)(g) && paired(after, n, f, g) by {
+        then(b, t)(g) && paired(after, m, f, g) by {
         let h = choose|h: Fate<Seq<Record>>| #[trigger]
             a(h) && match h {
                 Err(stop) => f == Err::<Seq<Record>, Stop>(stop),
@@ -229,8 +262,8 @@ proof fn lemma_then(
         let k = choose|k: Fate<Seq<Record>>| #[trigger] b(k) && paired(stored, n, h, k);
         match (h, k) {
             (Ok(x), Ok(y)) => {
-                assert(rows_pair(after, n, s(x), t(y)));
-                let g = choose|g: Fate<Seq<Record>>| #[trigger] t(y)(g) && paired(after, n, f, g);
+                assert(rows_pair(after, m, s(x), t(y)));
+                let g = choose|g: Fate<Seq<Record>>| #[trigger] t(y)(g) && paired(after, m, f, g);
                 assert(then(b, t)(g));
             },
             _ => {
@@ -245,7 +278,7 @@ proof fn lemma_where(
     a: Tabled,
     b: Tabled,
     e: Expr,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     x: Seq<Record>,
     y: Seq<Record>,
 )
@@ -288,7 +321,7 @@ proof fn lemma_where(
 // ------------------------------------------------------------------ items
 proof fn lemma_first_names(
     items: Seq<Item>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     c: Seq<(Text, Type)>,
     d: Seq<(Text, Type)>,
     u: Seq<(Text, Type)>,
@@ -311,7 +344,7 @@ proof fn lemma_first_names(
 
 proof fn lemma_names(
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     c: Seq<(Text, Type)>,
     d: Seq<(Text, Type)>,
     u: Seq<(Text, Type)>,
@@ -327,7 +360,28 @@ proof fn lemma_names(
     lemma_first_names(items_of(s), n, c, d, u, v, k);
 }
 
-proof fn lemma_item_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>, k: nat)
+/// Each item has one name.
+proof fn lemma_one_name_each(
+    s: Stage,
+    n: vstd::iset::ISet<Text>,
+    c: Seq<(Text, Type)>,
+    u: Seq<(Text, Type)>,
+    k: nat,
+)
+    requires
+        plain_items(s, n),
+        k <= items_of(s).len(),
+    ensures
+        first_names(c, u, items_of(s), k).len() == k,
+    decreases k,
+{
+    if k > 0 {
+        lemma_one_name_each(s, n, c, u, (k - 1) as nat);
+        assert(plain_item(items_of(s)[k - 1], n));
+    }
+}
+
+proof fn lemma_item_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>, k: nat)
     requires
         tables_alike(a, b, n),
         plain_items(s, n),
@@ -357,7 +411,7 @@ proof fn lemma_items_at(
     a: Tabled,
     b: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     x: Seq<Record>,
     y: Seq<Record>,
     i: int,
@@ -415,7 +469,7 @@ proof fn lemma_no_path(r: Record, name: Text, most: nat)
 /// Setting the same cells keeps two rows alike.
 proof fn lemma_put(
     stored: Map<Text, Text>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     x: Record,
     y: Record,
     names: Seq<Text>,
@@ -424,26 +478,31 @@ proof fn lemma_put(
 )
     requires
         rows_alike(x, y, stored, n),
+        k <= names.len() && k <= vs.len(),
         forall|name: Text|
-            #![trigger n.contains(name)]
-            n.contains(name) ==> !kept_as(stored, name).contains('.'),
+            #![trigger with_names(n, names, k).contains(name)]
+            with_names(n, names, k).contains(name) ==> !kept_as(stored, name).contains('.'),
     ensures
         rows_alike(
             put_items(stored, x, names, vs, k),
             put_items(stored, y, names, vs, k),
             stored,
-            n,
+            with_names(n, names, k),
         ),
     decreases k,
 {
-    if 0 < k <= names.len() && k <= vs.len() {
+    if k > 0 {
         let m = (k - 1) as nat;
+        assert forall|name: Text| #[trigger]
+            with_names(n, names, m).contains(name) implies !kept_as(stored, name).contains('.') by {
+            assert(with_names(n, names, k).contains(name));
+        }
         lemma_put(stored, n, x, y, names, vs, m);
         let u = put_items(stored, x, names, vs, m);
         let w = put_items(stored, y, names, vs, m);
         let set = kept_as(stored, names[k - 1]);
         let v = vs[k - 1]->Ok_0;
-        assert forall|name: Text| #[trigger] n.contains(name) implies column(
+        assert forall|name: Text| #[trigger] with_names(n, names, k).contains(name) implies column(
             Value::Map(with(u, set, v)),
             kept_as(stored, name),
         ) == column(Value::Map(with(w, set, v)), kept_as(stored, name)) by {
@@ -463,7 +522,10 @@ proof fn lemma_put(
             }) by {
                 lemma_with_cell(w, set, v, c);
             }
-            assert(column(Value::Map(u), c) == column(Value::Map(w), c));
+            if name != names[k - 1] {
+                assert(with_names(n, names, m).contains(name));
+                assert(column(Value::Map(u), c) == column(Value::Map(w), c));
+            }
             lemma_with_cell(u, set, v, c);
             lemma_with_cell(w, set, v, c);
             lemma_no_path(u, c, c.len());
@@ -482,36 +544,42 @@ proof fn lemma_set_columns(
     name: Text,
 )
     requires
-        found(c, name) == found(d, name),
+        k <= more.len(),
+        found(c, name) == found(d, name) || exists|i: int|
+            0 <= i < k && i < more.len() && (#[trigger] more[i]).0 == name,
     ensures
         found(set_columns(c, more, k), name) == found(set_columns(d, more, k), name),
     decreases k,
 {
     if 0 < k <= more.len() {
         let m = (k - 1) as nat;
-        lemma_set_columns(c, d, more, m, name);
+        if more[k - 1].0 != name {
+            lemma_set_columns(c, d, more, m, name);
+        }
         lemma_found_set(set_columns(c, more, m), more[k - 1].0, more[k - 1].1, name);
         lemma_found_set(set_columns(d, more, m), more[k - 1].0, more[k - 1].1, name);
     }
 }
 
 /// `extend` and `project`.
-proof fn lemma_items_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>)
+proof fn lemma_items_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
     requires
         tables_alike(a, b, n),
         s.is is Extend || s.is is Project,
         plain_stage(q, a, s, n),
     ensures
-        tables_alike(after_stage(q, a, s), after_stage(q, b, s), n),
+        tables_alike(after_stage(q, a, s), after_stage(q, b, s), grown(a, s, n)),
         plain_stage(q, b, s, n),
 {
     let items = items_of(s);
+    let m = grown(a, s, n);
     let len = items.len();
     assert(plain_items(s, n));
     lemma_names(s, n, a.columns, b.columns, a.columns, b.columns, len);
     lemma_names(s, n, a.columns, b.columns, Seq::empty(), Seq::empty(), len);
     let names = made_names(a.columns, s);
     assert(names == made_names(b.columns, s));
+    assert(grown(b, s, n) == m);
     assert(!refuses_items(b.columns, s));
     assert(!gives_many(s)) by {
         assert forall|k: int| 0 <= k < items.len() implies !((
@@ -523,21 +591,26 @@ proof fn lemma_items_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::se
     let l = made_rows(q, a, s);
     let r = made_rows(q, b, s);
     assert forall|x: Seq<Record>, y: Seq<Record>|
-        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, n, l(x), r(y)) by {
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, m, l(x), r(y)) by {
         lemma_made(q, a, b, s, n, x, y);
     }
     assert forall|x: Seq<Record>, y: Seq<Record>|
-        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, n, r(x), l(y)) by {
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, m, r(x), l(y)) by {
         lemma_made(q, b, a, s, n, x, y);
     }
-    lemma_then(a.stored, a.stored, n, a.may, b.may, l, r);
-    lemma_then(a.stored, a.stored, n, b.may, a.may, r, l);
+    lemma_then(a.stored, a.stored, n, m, a.may, b.may, l, r);
+    lemma_then(a.stored, a.stored, n, m, b.may, a.may, r, l);
     if s.is is Extend {
         let made = columns_typed(names, item_types(q, a, s, len));
-        assert forall|name: Text| #[trigger] n.contains(name) implies found(
+        assert(made.len() == names.len());
+        assert forall|name: Text| #[trigger] m.contains(name) implies found(
             set_columns(a.columns, made, made.len()),
             name,
         ) == found(set_columns(b.columns, made, made.len()), name) by {
+            if !n.contains(name) {
+                let i = choose|i: int| 0 <= i < names.len() && #[trigger] names[i] == name;
+                assert(made[i].0 == name);
+            }
             lemma_set_columns(a.columns, b.columns, made, made.len(), name);
         }
     }
@@ -548,7 +621,7 @@ proof fn lemma_made(
     a: Tabled,
     b: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     x: Seq<Record>,
     y: Seq<Record>,
 )
@@ -557,17 +630,18 @@ proof fn lemma_made(
         plain_items(s, n),
         s.is is Extend || s.is is Project,
         s.is is Extend ==> forall|name: Text|
-            #![trigger n.contains(name)]
-            n.contains(name) ==> !kept_as(a.stored, name).contains('.'),
+            #![trigger grown(a, s, n).contains(name)]
+            grown(a, s, n).contains(name) ==> !kept_as(a.stored, name).contains('.'),
         paired(a.stored, n, Ok(x), Ok(y)),
     ensures
-        rows_pair(a.stored, n, made_rows(q, a, s)(x), made_rows(q, b, s)(y)),
+        rows_pair(a.stored, grown(a, s, n), made_rows(q, a, s)(x), made_rows(q, b, s)(y)),
 {
+    let m = grown(a, s, n);
     let one = made_at(q, a, s, x);
     let other = made_at(q, b, s, y);
     assert forall|i: int, f: Fate<Seq<Record>>|
         0 <= i < x.len() && #[trigger] one(i, f) implies exists|g: Fate<Seq<Record>>| #[trigger]
-        other(i, g) && paired(a.stored, n, f, g) by {
+        other(i, g) && paired(a.stored, m, f, g) by {
         let vs = choose|vs: Seq<Fate<Value>>|
             items_at(q, a, s, x, i, vs) && is_made(s, f, #[trigger] item_row(a, s, x[i], vs));
         lemma_items_at(q, a, b, s, n, x, y, i, vs);
@@ -578,21 +652,23 @@ proof fn lemma_made(
         assert(rows_alike(x[i], y[i], a.stored, n));
         if s.is is Extend {
             let g = item_row(b, s, y[i], vs);
+            assert(vs.len() == items_of(s).len());
+            lemma_one_name_each(s, n, a.columns, a.columns, items_of(s).len());
             lemma_put(a.stored, n, x[i], y[i], names, vs, names.len());
             assert(f == item_row(a, s, x[i], vs));
             assert(other(i, g));
-            assert(paired(a.stored, n, f, g));
+            assert(paired(a.stored, m, f, g));
         } else {
             assert(item_row(a, s, x[i], vs) == item_row(b, s, y[i], vs));
             assert(other(i, f));
-            assert(paired(a.stored, n, f, f));
+            assert(paired(a.stored, m, f, f));
         }
     }
-    lemma_row_by_row(a.stored, n, x.len(), one, other);
+    lemma_row_by_row(a.stored, m, x.len(), one, other);
 }
 
 // ------------------------------------------------------------------ cuts and orders
-proof fn lemma_cut(a: Tabled, b: Tabled, k: int, n: vstd::set::Set<Text>)
+proof fn lemma_cut(a: Tabled, b: Tabled, k: int, n: vstd::iset::ISet<Text>)
     requires
         tables_alike(a, b, n),
     ensures
@@ -658,8 +734,8 @@ proof fn lemma_cut(a: Tabled, b: Tabled, k: int, n: vstd::set::Set<Text>)
         assert(paired(a.stored, n, Ok(v), Ok(u)));
         assert(cut(x)(Ok(u)));
     }
-    lemma_then(a.stored, a.stored, n, a.may, b.may, cut, cut);
-    lemma_then(a.stored, a.stored, n, b.may, a.may, cut, cut);
+    lemma_then(a.stored, a.stored, n, n, a.may, b.may, cut, cut);
+    lemma_then(a.stored, a.stored, n, n, b.may, a.may, cut, cut);
 }
 
 /// The rows of `before`, each in the order of the keys.
@@ -671,7 +747,7 @@ spec fn ordered(q: Asked, t: Tabled, s: Stage) -> spec_fn(Seq<Record>) -> Rows {
 }
 
 /// What `top` is shown of: one key, which is written of the names.
-pub(in crate::kql) open spec fn plain_key(s: Stage, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn plain_key(s: Stage, n: vstd::iset::ISet<Text>) -> bool {
     match s.is {
         Does::Top(_, Some(by)) => match by.by {
             Some(e) => writes(e, n) && valued(e),
@@ -686,7 +762,7 @@ proof fn lemma_sorted(
     a: Tabled,
     b: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     x: Seq<Record>,
     y: Seq<Record>,
 )
@@ -759,7 +835,7 @@ proof fn lemma_sorted(
     }
 }
 
-proof fn lemma_ordered(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>)
+proof fn lemma_ordered(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
     requires
         tables_alike(a, b, n),
         plain_key(s, n),
@@ -776,15 +852,15 @@ proof fn lemma_ordered(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::S
         paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, n, r(x), l(y)) by {
         lemma_sorted(q, b, a, s, n, x, y);
     }
-    lemma_then(a.stored, a.stored, n, a.may, b.may, l, r);
-    lemma_then(a.stored, a.stored, n, b.may, a.may, r, l);
+    lemma_then(a.stored, a.stored, n, n, a.may, b.may, l, r);
+    lemma_then(a.stored, a.stored, n, n, b.may, a.may, r, l);
     assert(in_keys_order(q, a, s).may == then(a.may, l));
     assert(in_keys_order(q, b, s).may == then(b.may, r));
 }
 
 // ------------------------------------------------------------------ summarize
 /// An aggregate that gives one value, of arguments that are said.
-pub(in crate::kql) open spec fn plain_call(e: Expr, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn plain_call(e: Expr, n: vstd::iset::ISet<Text>) -> bool {
     &&& writes(e, n)
     &&& !gives_several(e)
     &&& e.says matches Says::Call(c) && own_function(c) is None && grouped::is_aggregate(c.name@)
@@ -793,7 +869,7 @@ pub(in crate::kql) open spec fn plain_call(e: Expr, n: vstd::set::Set<Text>) -> 
 
 /// An aggregate item that is shown: one with a name of its own, or one with no argument or with
 /// columns as arguments (`count()`), which its name is made of.
-pub(in crate::kql) open spec fn plain_aggregate(it: Item, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn plain_aggregate(it: Item, n: vstd::iset::ISet<Text>) -> bool {
     match it.gives {
         Gives::Named(_, Some(e)) => plain_call(e, n),
         Gives::Unnamed(e) => plain_call(e, n) && (e.says matches Says::Call(c) && forall|i: int|
@@ -804,7 +880,7 @@ pub(in crate::kql) open spec fn plain_aggregate(it: Item, n: vstd::set::Set<Text
 }
 
 /// The `summarize`s that are shown.
-pub(in crate::kql) open spec fn plain_summary(s: Stage, n: vstd::set::Set<Text>) -> bool {
+pub(in crate::kql) open spec fn plain_summary(s: Stage, n: vstd::iset::ISet<Text>) -> bool {
     &&& s.is is Summarize
     &&& forall|k: int| 0 <= k < keys_of(s).len() ==> plain_item(#[trigger] keys_of(s)[k], n)
     &&& forall|k: int|
@@ -849,7 +925,7 @@ proof fn lemma_group_values(
     e: Expr,
     k: int,
     fates: Seq<Fate<Value>>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         like_for(a, b, n),
@@ -913,7 +989,7 @@ proof fn lemma_group_tests(
     e: Expr,
     k: int,
     fates: Seq<Fate<Truth>>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         like_for(a, b, n),
@@ -1015,7 +1091,7 @@ proof fn lemma_come_alike(
     ps: Option<Seq<Fate<Truth>>>,
     limit: Option<int>,
     p: Option<Value>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         like_for(a, b, n),
@@ -1058,7 +1134,7 @@ proof fn lemma_member_constant(
     c: Call,
     k: int,
     x: Expr,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         like_for(a, b, n),
@@ -1082,7 +1158,7 @@ proof fn lemma_member_constant(
 
 /// What an aggregate may come to of the one it may of the other.
 #[verifier::spinoff_prover]
-proof fn lemma_aggregate_goes(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>, f: Fate<Value>)
+proof fn lemma_aggregate_goes(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>, f: Fate<Value>)
     requires
         like_for(a, b, n),
         plain_call(e, n),
@@ -1163,7 +1239,7 @@ proof fn lemma_aggregate_goes(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Tex
 }
 
 /// An aggregate comes to the same of both.
-proof fn lemma_aggregate(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+proof fn lemma_aggregate(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
         like_for(a, b, n),
         like_for(b, a, n),
@@ -1189,7 +1265,7 @@ proof fn lemma_ordered_aggregate(
     a: Tabled,
     b: Tabled,
     e: Expr,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     x: Seq<Record>,
     y: Seq<Record>,
     v: Fate<Value>,
@@ -1233,7 +1309,7 @@ proof fn lemma_summaries(
     a: Tabled,
     b: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     names: Seq<Text>,
     x: Seq<Record>,
     y: Seq<Record>,
@@ -1369,7 +1445,7 @@ proof fn lemma_summaries(
 }
 
 /// Rows that pair up do so in every order.
-proof fn lemma_any_order(stored: Map<Text, Text>, n: vstd::set::Set<Text>, a: Rows, b: Rows)
+proof fn lemma_any_order(stored: Map<Text, Text>, n: vstd::iset::ISet<Text>, a: Rows, b: Rows)
     requires
         rows_pair(stored, n, a, b),
     ensures
@@ -1414,7 +1490,7 @@ proof fn lemma_aggregate_names(
     b: Tabled,
     keys: Seq<Item>,
     aggs: Seq<Item>,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     k: nat,
 )
     requires
@@ -1444,14 +1520,7 @@ proof fn lemma_aggregate_names(
 }
 
 /// The types of its keys are the same of both tables.
-proof fn lemma_key_types(
-    q: Asked,
-    a: Tabled,
-    b: Tabled,
-    s: Stage,
-    n: vstd::set::Set<Text>,
-    k: nat,
-)
+proof fn lemma_key_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>, k: nat)
     requires
         tables_alike(a, b, n),
         plain_summary(s, n),
@@ -1482,7 +1551,7 @@ proof fn lemma_types_given(
     b: Tabled,
     keys: Seq<Item>,
     e: Expr,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         tables_alike(a, b, n),
@@ -1494,19 +1563,8 @@ proof fn lemma_types_given(
     reveal(grouped::first_type);
     let l = grouped::of_group(q, a, Seq::empty());
     let r = grouped::of_group(q, b, Seq::empty());
-    if let Says::Call(c) = e.says {
-        if c.args@.len() > 0 {
-            if let Argument::Of(x) = c.args@[0] {
-                lemma_given(e, c, 0, x, n);
-                let u = grouped::member(l, Seq::empty());
-                let w = grouped::member(r, Seq::empty());
-                assert(rows_alike(u.row, w.row, a.stored, n));
-                assert(like_for(u, w, n));
-                lemma_type(u, w, x, n);
-            }
-        }
-        assert(grouped::first_type(l, e) == grouped::first_type(r, e));
-    }
+    assert(rows_alike(l.row, r.row, a.stored, n));
+    lemma_first_type(l, r, e, n);
 }
 
 proof fn lemma_aggregate_types(
@@ -1514,7 +1572,7 @@ proof fn lemma_aggregate_types(
     a: Tabled,
     b: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
     k: nat,
 )
     requires
@@ -1525,6 +1583,7 @@ proof fn lemma_aggregate_types(
         grouped::aggregate_types(q, a, s, k) == grouped::aggregate_types(q, b, s, k),
     decreases k,
 {
+    reveal_with_fuel(grouped::aggregate_types, 2);
     if k > 0 {
         lemma_aggregate_types(q, a, b, s, n, (k - 1) as nat);
         let it = aggregates_of(s)[k - 1];
@@ -1538,7 +1597,7 @@ proof fn lemma_aggregate_types(
 }
 
 /// A `summarize` of the two tables has the same columns, and gives its rows the same names.
-proof fn lemma_same_columns(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>)
+proof fn lemma_same_columns(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
     requires
         tables_alike(a, b, n),
         plain_summary(s, n),
@@ -1554,12 +1613,12 @@ proof fn lemma_same_columns(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::s
     lemma_aggregate_types(q, a, b, s, n, aggs.len());
 }
 
-proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>)
+proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
     requires
         tables_alike(a, b, n),
         plain_summary(s, n),
     ensures
-        tables_alike(after_stage(q, a, s), after_stage(q, b, s), n),
+        tables_alike(after_stage(q, a, s), after_stage(q, b, s), grown(a, s, n)),
 {
     hide(grouped::summary_names);
     hide(grouped::summary_columns);
@@ -1575,28 +1634,29 @@ proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::
     let l = grouped::summaries(q, a, s, names);
     let r = grouped::summaries(q, b, s, names);
     let none = Map::<Text, Text>::empty();
+    let m = grown(a, s, n);
     assert forall|x: Seq<Record>, y: Seq<Record>|
-        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(none, n, l(x), r(y)) by {
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(none, m, l(x), r(y)) by {
         assert forall|f: Fate<Seq<Record>>| #[trigger] l(x)(f) implies exists|g: Fate<Seq<Record>>|
          #[trigger]
-            r(y)(g) && paired(none, n, f, g) by {
+            r(y)(g) && paired(none, m, f, g) by {
             lemma_summaries(q, a, b, s, n, names, x, y, f);
-            assert(paired(none, n, f, f));
+            assert(paired(none, m, f, f));
         }
     }
     assert forall|x: Seq<Record>, y: Seq<Record>|
-        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(none, n, r(x), l(y)) by {
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(none, m, r(x), l(y)) by {
         assert forall|f: Fate<Seq<Record>>| #[trigger] r(x)(f) implies exists|g: Fate<Seq<Record>>|
          #[trigger]
-            l(y)(g) && paired(none, n, f, g) by {
+            l(y)(g) && paired(none, m, f, g) by {
             lemma_summaries(q, b, a, s, n, names, x, y, f);
-            assert(paired(none, n, f, f));
+            assert(paired(none, m, f, f));
         }
     }
-    lemma_then(a.stored, none, n, a.may, b.may, l, r);
-    lemma_then(a.stored, none, n, b.may, a.may, r, l);
-    lemma_any_order(none, n, then(a.may, l), then(b.may, r));
-    lemma_any_order(none, n, then(b.may, r), then(a.may, l));
+    lemma_then(a.stored, none, n, m, a.may, b.may, l, r);
+    lemma_then(a.stored, none, n, m, b.may, a.may, r, l);
+    lemma_any_order(none, m, then(a.may, l), then(b.may, r));
+    lemma_any_order(none, m, then(b.may, r), then(a.may, l));
     let u = after_stage(q, a, s);
     let w = after_stage(q, b, s);
     reveal_with_fuel(step, 2);
@@ -1606,10 +1666,11 @@ proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::
     assert(u.stored == none && w.stored == none);
     assert(u.given == a.given && w.given == b.given);
     assert(u.open == w.open);
-    assert(u.columns == w.columns);
+    assert(u.columns == grouped::summary_columns(q, a, s));
+    assert(w.columns == grouped::summary_columns(q, b, s));
 }
 
-proof fn lemma_sampled(a: Tabled, b: Tabled, k: int, n: vstd::set::Set<Text>)
+proof fn lemma_sampled(a: Tabled, b: Tabled, k: int, n: vstd::iset::ISet<Text>)
     requires
         tables_alike(a, b, n),
     ensures
@@ -1625,13 +1686,13 @@ pub(in crate::kql) proof fn lemma_stage(
     a: Tabled,
     b: Tabled,
     s: Stage,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         tables_alike(a, b, n),
         plain_stage(q, a, s, n),
     ensures
-        tables_alike(after_stage(q, a, s), after_stage(q, b, s), n),
+        tables_alike(after_stage(q, a, s), after_stage(q, b, s), grown(a, s, n)),
         plain_stage(q, b, s, n),
 {
     match s.is {
@@ -1656,8 +1717,8 @@ pub(in crate::kql) proof fn lemma_stage(
             ) by {
                 lemma_where(q, b, a, e, n, x, y);
             }
-            lemma_then(a.stored, a.stored, n, a.may, b.may, l, r);
-            lemma_then(a.stored, a.stored, n, b.may, a.may, r, l);
+            lemma_then(a.stored, a.stored, n, n, a.may, b.may, l, r);
+            lemma_then(a.stored, a.stored, n, n, b.may, a.may, r, l);
         },
         Does::Take(word, c) => {
             assert(after(q, a) == after(q, b));
@@ -1693,23 +1754,41 @@ pub(in crate::kql) proof fn lemma_stage(
             assert forall|x: Seq<Record>, y: Seq<Record>|
                 paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(
                 Map::empty(),
-                n,
+                grown(a, s, n),
                 count(x),
                 count(y),
             ) by {
                 let u = seq![
                     set_value(Map::empty(), Seq::empty(), name@, Value::Int(x.len() as int)),
                 ];
-                assert(paired(Map::empty(), n, Ok(u), Ok(u)));
+                assert(paired(Map::empty(), grown(a, s, n), Ok(u), Ok(u)));
                 assert(count(y)(Ok(u)));
             }
-            lemma_then(a.stored, Map::empty(), n, a.may, b.may, count, count);
-            lemma_then(a.stored, Map::empty(), n, b.may, a.may, count, count);
+            lemma_then(a.stored, Map::empty(), n, grown(a, s, n), a.may, b.may, count, count);
+            lemma_then(a.stored, Map::empty(), n, grown(a, s, n), b.may, a.may, count, count);
         },
         Does::Project(_) => lemma_items_stage(q, a, b, s, n),
         Does::Extend(_) => lemma_items_stage(q, a, b, s, n),
         Does::Summarize(..) => lemma_summary_stage(q, a, b, s, n),
         _ => {},
+    }
+}
+
+/// The names of [`grown`] after the first `k` of some stages.
+pub(in crate::kql) open spec fn grown_after(
+    q: Asked,
+    t: Tabled,
+    of: Seq<Stage>,
+    n: vstd::iset::ISet<Text>,
+    k: nat,
+) -> vstd::iset::ISet<Text>
+    decreases k,
+{
+    if 0 < k <= of.len() {
+        let m = (k - 1) as nat;
+        grown(after_stages(q, t, of, m), of[m as int], grown_after(q, t, of, n, m))
+    } else {
+        n
     }
 }
 
@@ -1720,22 +1799,32 @@ pub(in crate::kql) proof fn lemma_stages(
     b: Tabled,
     of: Seq<Stage>,
     k: nat,
-    n: vstd::set::Set<Text>,
+    n: vstd::iset::ISet<Text>,
 )
     requires
         tables_alike(a, b, n),
         k <= of.len(),
         forall|i: int|
-            0 <= i < k ==> plain_stage(q, after_stages(q, a, of, i as nat), #[trigger] of[i], n),
+            0 <= i < k ==> plain_stage(
+                q,
+                after_stages(q, a, of, i as nat),
+                #[trigger] of[i],
+                grown_after(q, a, of, n, i as nat),
+            ),
     ensures
-        tables_alike(after_stages(q, a, of, k), after_stages(q, b, of, k), n),
+        tables_alike(
+            after_stages(q, a, of, k),
+            after_stages(q, b, of, k),
+            grown_after(q, a, of, n, k),
+        ),
     decreases k,
 {
     if k > 0 {
         let m = (k - 1) as nat;
         lemma_stages(q, a, b, of, m, n);
-        assert(plain_stage(q, after_stages(q, a, of, m), of[m as int], n));
-        lemma_stage(q, after_stages(q, a, of, m), after_stages(q, b, of, m), of[m as int], n);
+        let some = grown_after(q, a, of, n, m);
+        assert(plain_stage(q, after_stages(q, a, of, m), of[m as int], some));
+        lemma_stage(q, after_stages(q, a, of, m), after_stages(q, b, of, m), of[m as int], some);
     }
 }
 

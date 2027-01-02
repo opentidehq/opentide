@@ -131,6 +131,24 @@ pub(in crate::kql) proof fn lemma_alike_padded(stored: Map<Text, Text>, a: Recor
     }
 }
 
+/// A name without a dot reads what stands under it, or nothing.
+pub(in crate::kql) proof fn lemma_plain_column(r: Record, name: Text)
+    requires
+        dotless(name),
+    ensures
+        column(Value::Map(r), name) == if as_map(r).contains_key(name) {
+            as_map(r)[name]
+        } else {
+            Value::Missing
+        },
+{
+    reveal(column);
+    lemma_keys(r, name);
+    if !holds(r, name) {
+        lemma_below_none(Value::Map(r), name, name.len());
+    }
+}
+
 // ------------------------------------------------------------------ what is merged
 /// Columns that a query can write and read as they are: none with `$` in front or a `.`.
 pub(in crate::kql) open spec fn plain_columns(columns: Seq<(Text, Type)>) -> bool {
@@ -235,8 +253,10 @@ proof fn lemma_merged(t: Tabled, x: Expand, sub: Tabled, row: Record, made: Reco
     let out = put_columns(t, sub, kept, made, n);
     assert(merged(t, x, sub, row, made) == out);
     assert forall|key: Text|
+        #![trigger as_map(out).contains_key(key)]
+        #![trigger as_map(made).contains_key(key)]
         {
-            &&& as_map(made).contains_key(key) ==> #[trigger] as_map(out).contains_key(key)
+            &&& as_map(made).contains_key(key) ==> as_map(out).contains_key(key)
                 && as_map(out)[key] == as_map(made)[key]
             &&& as_map(out).contains_key(key) && !as_map(made).contains_key(key) ==> as_map(
                 out,
@@ -247,13 +267,7 @@ proof fn lemma_merged(t: Tabled, x: Expand, sub: Tabled, row: Record, made: Reco
             let i = choose|i: int|
                 0 <= i < sub.columns.len() && (#[trigger] sub.columns[i]).0 == key;
             assert(dotless(sub.columns[i].0));
-            lemma_keys(made, key);
-            if as_map(made).contains_key(key) {
-                reveal(column);
-            } else {
-                reveal(column);
-                lemma_below_none(Value::Map(made), key, key.len());
-            }
+            lemma_plain_column(made, key);
         } else {
             assert(!gone(key));
             assert(as_map(made).contains_key(key) == as_map(row).contains_key(key));
