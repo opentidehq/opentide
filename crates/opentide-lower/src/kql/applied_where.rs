@@ -142,14 +142,23 @@ pub(in crate::kql) open spec fn listed_of(row: Record, name: Text, made: Record)
 /// [`quiet`], [`lively`], and [`quiet_lists`] of the lists) is asked here and not yet
 /// derived from what `covers_where` and `covers_extend` promise.
 pub(in crate::kql) open spec fn covers_apply(q: Asked, t: Tabled, s: Stage) -> bool {
-    s.is matches Does::Apply(x, stages, _) && {
-        &&& well_listed(t, x) && !x.as_arrays && names_once(t.columns, x) && x.index is None
-        &&& adds_only(stages@) && plain_stages(q, t, x, stages@)
-        &&& alone(q, t, x, stages@) && quiet(q, t, x, stages@) && lively(q, t, x, stages@)
-        &&& quiet_lists(q, t, s)
-        &&& plain_columns(table_of(q, t, x, stages@, stages@.len()).columns)
-        &&& apart(t.columns) && !t.open && t.stored == Map::<Text, Text>::empty()
-    }
+    s.is matches Does::Apply(x, stages, _) && covers_pipeline(q, t, s, x, stages@)
+}
+
+/// The same of stages `of`, which need not be those of `s`: of `s` it reads the lists alone.
+pub(in crate::kql) open spec fn covers_pipeline(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    x: Expand,
+    of: Seq<Stage>,
+) -> bool {
+    &&& well_listed(t, x) && !x.as_arrays && names_once(t.columns, x) && x.index is None
+    &&& adds_only(of) && plain_stages(q, t, x, of)
+    &&& alone(q, t, x, of) && quiet(q, t, x, of) && lively(q, t, x, of)
+    &&& quiet_lists(q, t, s)
+    &&& plain_columns(table_of(q, t, x, of, of.len()).columns)
+    &&& apart(t.columns) && !t.open && t.stored == Map::<Text, Text>::empty()
 }
 
 /// Of a covered `mv-apply`, what `mv-expand` and its stages give is what it allows: each
@@ -173,6 +182,7 @@ pub(in crate::kql) proof fn lemma_covered_apply(q: Asked, t: Tabled, s: Stage, f
         ).columns,
 {
     lemma_gives_back(q, t, s);
+    assert(s.is matches Does::Apply(_, stages, _) && fits(q, t, s, stages@));
     lemma_applied_allows(q, t, s, f);
     lemma_applied_columns(q, t, s);
 }
@@ -761,7 +771,13 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: 
         is_where_beside(t, s, b, l, new),
         stays_on(q, t, s),
     ensures
-        fits(q, t, s),
+        s.is matches Does::Apply(x, stages, _) && fits(q, t, s, stages@) && gives_back(
+            q,
+            t,
+            s,
+            x,
+            stages@,
+        ),
 {
     if let Does::Apply(x, stages, _) = s.is {
         let of = stages@;
