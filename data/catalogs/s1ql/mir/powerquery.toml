@@ -47,6 +47,10 @@ name = "order-of-texts"
 reason = "No page says whether numbers or texts come first where a sort reads both."
 
 [[open]]
+name = "order-of-nan"
+reason = "No page says whether the NaN and the Infinity of a calculation come after or before the numbers of a sort."
+
+[[open]]
 name = "window-of-text"
 reason = "No page says what an overall_ or running_ function gives where one of its values is a text or NaN: NaN, or what it gives of the rest (overall_min and overall_max compare the text with them)."
 
