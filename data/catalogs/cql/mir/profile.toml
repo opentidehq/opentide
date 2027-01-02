@@ -166,14 +166,6 @@ name = "json_invalid"
 reason = "The page says that parseJson() gives no event or one for each, and not whether a text that is not JSON is what gives none."
 
 [[open]]
-name = "parse_int_range"
-reason = "No page says what parseInt() gives for digits of another base with a minus, for more of them than 63 bits hold, or for an odd number of them in pairs."
-
-[[open]]
-name = "parse_int_sign"
-reason = "The page says that the conversion is always unsigned, and not what a text with a minus gives."
-
-[[open]]
 name = "split_longer"
 reason = "The module counts the first 16 elements of an array that is a field for each. What split() makes of a longer one is not in it."
 

@@ -31604,5 +31604,132 @@
     }
    }
   }
+ },
+ {
+  "name": "parseInt asks for each text with a minus or past 63 bits",
+  "query": "n := parseInt(h, radix=16) | select([h, n])",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "hand",
+  "source": "Each text of a run that no page says the number of is asked for.",
+  "events": [
+   {
+    "fields": {
+     "h": "-5"
+    }
+   },
+   {
+    "fields": {
+     "h": "-7"
+    }
+   },
+   {
+    "fields": {
+     "h": "ffffffffffffffffff"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "-5",
+    "n": 11
+   },
+   {
+    "h": "-7",
+    "n": 22
+   },
+   {
+    "h": "ffffffffffffffffff",
+    "n": 33
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseInt()": {
+     "cases": [
+      {
+       "args": [
+        "-5",
+        16,
+        false
+       ],
+       "gives": 11
+      },
+      {
+       "args": [
+        "-7",
+        16,
+        false
+       ],
+       "gives": 22
+      },
+      {
+       "args": [
+        "ffffffffffffffffff",
+        16,
+        false
+       ],
+       "gives": 33
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "parseInt of base 10 asks for each text with a minus",
+  "query": "n := parseInt(h, radix=10) | select([h, n])",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "hand",
+  "source": "Each text of a run that no page says the number of is asked for.",
+  "events": [
+   {
+    "fields": {
+     "h": "-5"
+    }
+   },
+   {
+    "fields": {
+     "h": "-7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "-5",
+    "n": 11
+   },
+   {
+    "h": "-7",
+    "n": 22
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseInt()": {
+     "cases": [
+      {
+       "args": [
+        "-5",
+        10,
+        false
+       ],
+       "gives": 11
+      },
+      {
+       "args": [
+        "-7",
+        10,
+        false
+       ],
+       "gives": 22
+      }
+     ]
+    }
+   }
+  }
  }
 ]

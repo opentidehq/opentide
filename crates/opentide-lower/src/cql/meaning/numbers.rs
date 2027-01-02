@@ -25,6 +25,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::told::answer;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::one;
 
 #[cfg(verus_keep_ghost)]
@@ -309,9 +311,15 @@ pub open spec fn left_open(q: Asked, name: Text) -> Value {
     (q.env.opened)(open_name(name)).value
 }
 
+/// What `parseInt()` has where no page says: LogScale's answer for the text, the base
+/// and the order of the bytes.
+pub open spec fn said_int(e: Env, s: Text, radix: int, little: bool) -> Value {
+    one(answer(e, "parseInt()"@, seq![Value::Str(s), Value::Int(radix), Value::Bool(little)]))
+}
+
 /// The number that digits write in a base: of base 10 as any number is read,
 /// of another "as far as 63 bits hold it" (`parseInt`).
-pub open spec fn number_in(q: Asked, s: Text, radix: int) -> Value {
+pub open spec fn number_in(s: Text, radix: int, unsaid: Value) -> Value {
     if radix == 10 {
         match read_number(s) {
             Some(v) => v,
@@ -320,13 +328,13 @@ pub open spec fn number_in(q: Asked, s: Text, radix: int) -> Value {
     } else if horner(s, radix) < 0x8000_0000_0000_0000 {
         Value::Int(horner(s, radix))
     } else {
-        left_open(q, "parse_int_range"@)
+        unsaid
     }
 }
 
 /// `parseInt()` (functions-parseint) of a text. What a minus gives, "the
-/// conversion is always unsigned", is open (`parse_int_sign`, and for another
-/// base `parse_int_range`); a text that is no such digits gives no value.
+/// conversion is always unsigned", is asked of the box `parseInt()`, as what is past
+/// 63 bits is ([`said_int`]); a text that is no such digits gives no value.
 ///
 /// None, the vendor's answer, for a prefix the page does not settle: it names
 /// `0x` and `16#` ("other than 0x and 16#"), so `0X` is not said, nor is what
@@ -335,16 +343,7 @@ pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> O
     match as_text(v) {
         None => Some(Value::Missing),
         Some(s) => if s.len() > 0 && s[0] == '-' {
-            Some(
-                left_open(
-                    q,
-                    if radix == 10 {
-                        "parse_int_sign"@
-                    } else {
-                        "parse_int_range"@
-                    },
-                ),
-            )
+            Some(said_int(q.env, s, radix, little))
         } else if unprefixed(s) != s && (radix != 16 || s[1] == 'X') {
             None
         } else {
@@ -353,11 +352,11 @@ pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> O
                 if !all_digits(digits, radix) {
                     Value::Missing
                 } else if !little {
-                    number_in(q, digits, radix)
+                    number_in(digits, radix, said_int(q.env, s, radix, little))
                 } else if digits.len() % 2 == 1 {
-                    left_open(q, "parse_int_range"@)
+                    said_int(q.env, s, radix, little)
                 } else {
-                    number_in(q, swapped(digits), radix)
+                    number_in(swapped(digits), radix, said_int(q.env, s, radix, little))
                 },
             )
         },

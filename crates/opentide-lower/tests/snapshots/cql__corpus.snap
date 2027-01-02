@@ -33,12 +33,12 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box format (unsupported)
      2  box match (unsupported)
      2  box parseInt (unsupported)
+     2  box parseInt() (unsupported)
      2  box parseJson (unsupported)
      2  box replace (unsupported)
      2  box timeChart (unsupported)
      2  box upper (unsupported)
      2  open cql:parameter_default
-     2  open cql:parse_int_range
      2  open cql:sum_empty
      1  box !in (unsupported)
      1  box asn (closed)
