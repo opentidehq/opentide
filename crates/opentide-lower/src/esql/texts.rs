@@ -1,7 +1,7 @@
 //! The functions of texts that have code: `SUBSTRING`, `LOCATE`, `REPLACE`,
 //! `HASH` and `FIELD_EXTRACT`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 #[cfg(verus_keep_ghost)]
 use super::fits::text_of;

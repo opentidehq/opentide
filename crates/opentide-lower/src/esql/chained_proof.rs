@@ -752,6 +752,17 @@ pub(super) proof fn lemma_where_turned(
     lemma_tidy_given(node, h, cols, series, had);
 }
 
+/// One field of an `EVAL` up to where a column is stored: what stands for it has the columns
+/// that the field leaves, so nothing is lost of what is known of them.
+pub(super) open spec fn standing_same(step: spec_fn(Flow, Flow) -> bool) -> spec_fn(
+    Flow,
+    Flow,
+) -> bool {
+    |before: Flow, after: Flow|
+        exists|meant: Flow| #[trigger]
+            step(before, meant) && stands_for(meant, after) && after.cols == meant.cols
+}
+
 // EVAL --------------------------------------------------------------------------------
 /// What comes of the tables that may come before by the first `n` fields, each up to
 /// what stands for what it gives.
@@ -769,7 +780,9 @@ pub(super) open spec fn stood(
     } else {
         then(
             stood(may, t, fields, flags, (n - 1) as nat),
-            standing(field_step(t, named_by(t, fields[n - 1]), fields[n - 1].value, flags[n - 1])),
+            standing_same(
+                field_step(t, named_by(t, fields[n - 1]), fields[n - 1].value, flags[n - 1]),
+            ),
         )
     }
 }
@@ -1039,7 +1052,7 @@ proof fn lemma_field_flow(
         turned(by, prior)(before),
     ensures
         tidy_flow(after),
-        turned(by, then(prior, standing(field_step(t, name, e, single))))(after),
+        turned(by, then(prior, standing_same(field_step(t, name, e, single))))(after),
 {
     hide(stands);
     hide(row_stands);
@@ -1066,7 +1079,7 @@ proof fn lemma_field_flow(
     }
     assert forall|found: Seq<int>| #[trigger] allowed(by, out, found) implies then(
         prior,
-        standing(step),
+        standing_same(step),
     )(Flow { rows: in_turn(out, found), ..after }) by {
         lemma_same_turns(by, rows, out, found);
         let mine = in_turn(rows, found);
@@ -1094,7 +1107,7 @@ proof fn lemma_field_flow(
                 lemma_field_stands(t, cols, name, e, single, rows[m].row);
             }
         }
-        assert(standing(step)(first, last));
+        assert(standing_same(step)(first, last));
     }
 }
 

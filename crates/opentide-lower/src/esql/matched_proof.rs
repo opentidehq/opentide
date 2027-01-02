@@ -16,14 +16,15 @@ use super::expr_proof::lemma_as_value;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     calls, cols_of, column_in, covered, everywhere, fits, gives_call, gives_converted, gives_expr,
-    keeps, mapping_of, number_says, proved, read_as_meant, steady, text_of, typed, written_only,
+    keeps, mapping_of, number_says, proved, read_as_meant, refused, steady, text_of, typed,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::ordered_proof::lemma_stays_open;
 #[cfg(verus_keep_ghost)]
-use super::value::{Ty, Val};
+use super::value::{Ty, Val, address_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -39,7 +40,7 @@ use crate::made::constant_says;
 #[cfg(verus_keep_ghost)]
 use crate::made::{opens, plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::texts::time::instant_in;
+use crate::texts::time::{date_in, instant_in};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::comes_to;
 #[cfg(verus_keep_ghost)]
@@ -834,6 +835,11 @@ pub(super) proof fn lemma_moment_either(
 /// text (`ecs_text`), and a field of another type as no text, which the cases of
 /// `esql.json` with `:` hold; and the words that Kibana's KQL cuts a text into
 /// (`worded`) are those of the standard analyzer that `matched` cuts.
+///
+/// The box is a function of the kind of match, the value and the text alone. So the premise
+/// still holds of no run where two matches of one kind and text that are both left to the box
+/// ([`writes_test`] says which are not) find one value in columns of which `matched` says two
+/// answers, as columns of two types might.
 pub(super) open spec fn agrees_matched(q: Asked, field: Expr, asked: Expr, phrase: bool) -> bool {
     let raw = raw_of(q, field);
     let t = meaning::type_of(q.cols, field);
@@ -842,10 +848,15 @@ pub(super) open spec fn agrees_matched(q: Asked, field: Expr, asked: Expr, phras
     &&& field.says matches Says::Name(Some(_))
     &&& !written_only(asked)
     &&& flat(raw)
-    &&& !(a is List)
-    &&& match_box(q.env, phrase, meaning::value(q, field), a) == meaning::said(
-        meaning::matched(q, field, a, phrase),
-    )
+    &&& !(
+    a is List)
+    // The box names no column and no type, so it is taken only where the lowering may ask it.
+    &&& !(meaning::text_literal(asked) matches Some(s) && writes_test(t, s)) ==> match_box(
+        q.env,
+        phrase,
+        meaning::value(q, field),
+        a,
+    ) == meaning::said(meaning::matched(q, field, a, phrase))
     &&& a is Str ==> meaning::text_literal(asked) is Some
     &&& t is Unknown ==> (a matches Value::Str(s) ==> agrees_direct(q, raw, s))
     &&& !(a is Str) ==> !(a is Ip) && !(t is Ip) && no_ip(raw)
@@ -863,6 +874,25 @@ pub(super) open spec fn agrees_matched(q: Asked, field: Expr, asked: Expr, phras
         s,
         phrase,
     ) == meaning::found(q, raw, t, id, a, phrase))
+}
+
+/// Whether the text is a day that no module can write a time of ([`is_far`]).
+pub(super) open spec fn far_day(s: Text) -> bool {
+    date_in(s) matches Some(at) && at is Beyond
+}
+
+/// Where the lowering of a match of a text writes a test and no box: beside a column of a
+/// type `t` that it reads itself, and of one that only the mapping says a text that is no
+/// network, date or far day.
+pub(super) open spec fn writes_test(t: Ty, s: Text) -> bool {
+    match t {
+        Ty::Text => true,
+        Ty::Int | Ty::Long | Ty::Double => !refused(s),
+        Ty::Ip => network_text(s) || address_of(s) is Some,
+        Ty::Time => meaning::has_fraction(s) && instant_in(s) is Some,
+        Ty::Unknown => !network_text(s) && instant_in(s) is None && !far_day(s),
+        _ => false,
+    }
 }
 
 /// What `covered` holds of a `:`.
@@ -986,6 +1016,7 @@ pub(super) proof fn lemma_branch_box(
         gives_expr(l, of, field, stands),
         keeps(l, l2),
         gives_expr(l2, av, query, stands),
+        text_of(av) matches Some(s) ==> !writes_test(of.ty, s),
         forall|w: World, at: Scope, a: Value, b: Value|
             #![trigger stays_truth(w, r, at, match_box(w.env, phrase, a, b))]
             admits(w.module, w.env) && held(w, at, of, a) && held(w, at, av, b) ==> stays_truth(
@@ -1105,7 +1136,7 @@ pub(super) open spec fn direct_made(
     s: Text,
     phrase: bool,
 ) -> bool {
-    ||| box_made(r, of, query, phrase)
+    ||| box_made(r, of, query, phrase) && (network_text(s) || instant_in(s) is Some || far_day(s))
     ||| !network_text(s) && instant_in(s) is None && either_made(
         r,
         mapping_of(of),
@@ -1754,7 +1785,9 @@ pub(super) proof fn lemma_branch_unknown(
     hide(worded);
     hide(one_meets);
     hide(agrees_direct);
-    if box_made(r, of, av, phrase) {
+    if box_made(r, of, av, phrase) && (network_text(text) || instant_in(text) is Some || far_day(
+        text,
+    )) {
         lemma_branch_box(l, l2, r, of, av, field, query, stands, phrase);
         return;
     }

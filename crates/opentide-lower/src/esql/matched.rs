@@ -16,11 +16,11 @@ use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 use super::fits::{column_in, gives_bare, gives_call, keeps, mapping_of, proved, refused, text_of};
 #[cfg(verus_keep_ghost)]
 use super::matched_proof::{
-    direct_made, ecs_text, either_made, lemma_branch_address, lemma_branch_box, lemma_branch_cidr,
-    lemma_branch_number, lemma_branch_plain, lemma_branch_text, lemma_branch_time,
-    lemma_branch_unknown, lemma_branch_words, lemma_either, lemma_fraction_push, lemma_kql_gives,
-    lemma_moment_either, lemma_moment_within, lemma_name_proved, lemma_qstr_gives, match_box,
-    match_name, moment_made, moment_of, network_text, reads_text, truth_matched,
+    direct_made, ecs_text, either_made, far_day, lemma_branch_address, lemma_branch_box,
+    lemma_branch_cidr, lemma_branch_number, lemma_branch_plain, lemma_branch_text,
+    lemma_branch_time, lemma_branch_unknown, lemma_branch_words, lemma_either, lemma_fraction_push,
+    lemma_kql_gives, lemma_moment_either, lemma_moment_within, lemma_name_proved, lemma_qstr_gives,
+    match_box, match_name, moment_made, moment_of, network_text, reads_text, truth_matched,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -406,6 +406,10 @@ impl Lower<'_> {
 /// Whether a text is a day or a month that no module can write a time of, `1600-01-01`:
 /// only the index knows whether a date is on it. A year alone is far more often a number.
 #[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r ==> far_day(says@),
+)]
 fn is_far(says: &str) -> bool {
     dated(says) && matches!(date(says), Some(Date::Beyond(_)))
 }
