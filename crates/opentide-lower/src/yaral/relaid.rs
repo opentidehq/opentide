@@ -44,13 +44,15 @@ use super::unnested::{Reading, column_of};
 verus! {
 
 /// Whether a field is one whose column [`fields::Input::read`] is proved to set: an event's, by
-/// names alone, with no source before them and no seconds of a time.
+/// names alone, with no source before them and nowhere the seconds of a time.
 pub(super) open spec fn path_plain(path: Written) -> bool {
     &&& path.known
     &&& path.of@.len() > 0
     &&& prefix(steps_of(path)) is None
     &&& plain_raw(path.steps@)
-    &&& !of_a_time(Root::Udm, steps_of(path))
+    &&& forall|k: int|
+        0 <= k <= path.steps@.len() ==> !of_a_time(Root::Udm, #[trigger] steps_of(path).take(k))
+    &&& own_name(written_as(walked(Root::Udm, path.steps@).steps)) != Some(("$time"@, true))
 }
 
 /// Whether a part is such a field, or reads none as a whole list or for each of its elements.
@@ -168,6 +170,18 @@ pub(super) open spec fn is_laid(input: Input, parts: Seq<Part>) -> bool {
         ) && are_columns_of(input.depths@, message_at(input.source), read)
 }
 
+/// A plain field is itself no seconds of a time.
+pub(super) proof fn lemma_no_seconds(path: Written)
+    ensures
+        path_plain(path) ==> !of_a_time(Root::Udm, steps_of(path)),
+{
+    assert(steps_of(path).take(path.steps@.len() as int) =~= steps_of(path));
+    assert(path_plain(path) ==> !of_a_time(
+        Root::Udm,
+        steps_of(path).take(path.steps@.len() as int),
+    ));
+}
+
 /// The column that a plain field of an event is read from.
 proof fn lemma_read_named(path: Written)
     requires
@@ -277,6 +291,7 @@ pub(super) open spec fn laid_anew(l: Lowering, query: Query) -> bool {
 fn may_be_plain(part: &Part) -> bool {
     match &part.is {
         Kind::Field(path) => {
+            proof! { lemma_no_seconds(*path); }
             let (root, raw) = fields::root_in(&Source::Events, path.steps.as_slice());
             path.known
                 && !path.of.is_empty()
@@ -759,6 +774,7 @@ impl Lowering<'_, '_> {
                             if laid && path_plain(*path) {
                                 assert(typed_as(typed.steps@, typed.zero, typed.list, typed.timed, own_root(before.source), path.steps@));
                                 lemma_read_named(*path);
+                                lemma_no_seconds(*path);
                                 lemma_opens_for_more(
                                     made.depths@,
                                     before.depths@,

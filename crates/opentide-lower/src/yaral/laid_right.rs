@@ -14,12 +14,15 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::fed::input_right;
+use super::fields::Raw;
 use super::laid::{Depths, copies_none, copying, goes_through, opens_for, read_through, unders};
 use super::meaning::asked::{From, Root, Step, Typing};
-use super::meaning::fields::{own_column, rootless, steps_of, takes_list, zero};
+use super::meaning::fields::{own_column, rootless, step_of, steps_of, takes_list, zero};
 use super::meaning::stages::copies::unnested;
 use super::meaning::stages::events::Ctx;
-use super::own::{names_only, repeated_at};
+use super::own::{lemma_first_steps, names_only, repeated_at};
+use super::spelled::unique::{lemma_spelled_unique, spelled};
+use super::spelled::walked;
 use super::meaning::stages::reads::{Use, all_uses, match_by, parts_of, reading_parts};
 use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::read_rows::Reads;
@@ -250,7 +253,37 @@ pub(super) proof fn lemma_own_read(path: Path)
     ensures
         is_own(path) == own_column(From::Events, steps_of(path)) is Some,
 {
-    admit();
+    reveal_strlit("metadata");
+    reveal_strlit("id");
+    reveal_strlit("event_timestamp");
+    reveal_strlit("metadata.id");
+    reveal_strlit("metadata.event_timestamp");
+    reveal_strlit("$id");
+    reveal_strlit("$time");
+    reveal_with_fuel(spelled, 3);
+    let steps = steps_of(path);
+    let walk = walked(Root::Udm, path.steps@).steps;
+    let n = path.steps@.len() as int;
+    lemma_first_steps(Root::Udm, path.steps@, n);
+    assert(path.steps@.map_values(|step: Raw| step_of(step)) =~= steps);
+    assert(walk.take(n) =~= walk);
+    assert(steps.take(n) =~= steps);
+    let id = seq![Step::Name("metadata"@), Step::Name("id"@)];
+    let time = seq![Step::Name("metadata"@), Step::Name("event_timestamp"@)];
+    assert(id.drop_last() =~= seq![Step::Name("metadata"@)]);
+    assert(time.drop_last() =~= seq![Step::Name("metadata"@)]);
+    assert(id.drop_last().drop_last() =~= Seq::<Step>::empty());
+    assert(spelled(id) =~= "metadata.id"@);
+    assert(spelled(time) =~= "metadata.event_timestamp"@);
+    if spelled(steps) == "metadata.id"@ {
+        lemma_spelled_unique(steps, id);
+    }
+    if spelled(steps) == "metadata.event_timestamp"@ {
+        lemma_spelled_unique(steps, time);
+    }
+    if own_column(From::Events, steps) is Some {
+        assert(steps =~= id || steps =~= time);
+    }
 }
 
 /// A plain path that goes through a repeated field is one that the meaning makes copies for.
