@@ -137,7 +137,10 @@ pub(super) open spec fn names_field(query: Query, v: Text) -> bool {
 
 /// Whether the names that a lowering has for `outcome` are those that its lines assign.
 pub(super) open spec fn outcomes_said(l: Lowering, query: Query) -> bool {
-    forall|v: Text| #[trigger] l.outcomes.has(v) ==> lines_assign(query.outcome@, v)
+    &&& forall|v: Text| #[trigger] l.outcomes.has(v) ==> lines_assign(query.outcome@, v)
+    &&& forall|v: Text, k: int|
+        0 <= k < query.outcome@.len() && #[trigger] gives_name(query.outcome@[k], v)
+            ==> l.outcomes.has(v)
 }
 
 /// What the lowering groups by is what `match` lists: each placeholder of it, and what else under

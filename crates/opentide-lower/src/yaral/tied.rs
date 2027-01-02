@@ -16,6 +16,7 @@
 use opentide_semantics::json as formal;
 use opentide_yaral::reading::{Part, Query};
 use vstd::prelude::*;
+use vstd::std_specs::btree::btree_set_inv;
 
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::fed::Fed;
@@ -118,6 +119,7 @@ pub(super) open spec fn are_tied(
     &&& made.by == (made.keys.len() > 0)
     &&& made.grouped == !made.first.rows
     &&& made.first.optional@.len() == 0
+    &&& btree_set_inv(&made.first.optional)
     &&& made.first.defined.entries().len() == 0
     &&& steps.at[0] == made.first
     &&& proved_in(steps.at[0])

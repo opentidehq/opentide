@@ -65,8 +65,7 @@ use super::sifted::{is_all, pairs_with, sets_turned, sieves, sifted, sifts, unre
 use super::single::{feeds_lone, lone_given, windows_on};
 use super::spans::{Lie, lies};
 use super::started::{are_found, joins_some, names_input};
-use super::stood::{
-    all_given, defined, defines, given_by, is_line, line_at, plain_lines, plain_query,
+use super::stood::{all_given, assigns, defined, defines, given_by, is_line, line_at, plain_lines, plain_query,
 };
 use super::tied::{are_chained, are_named, fed_with, feds_made};
 use super::tied::{are_tied, lemma_tied_grown};
@@ -294,7 +293,7 @@ pub(super) open spec fn starts_fit(ctx: Pages, l: Lie) -> bool {
 // ---- The one input
 /// The code has one input for such a rule, and nothing joins it.
 #[verifier::spinoff_prover]
-proof fn lemma_one_input(query: Query, lines: Lines, join: Joining, v: Text)
+pub(super) proof fn lemma_one_input(query: Query, lines: Lines, join: Joining, v: Text)
     requires
         rule_of_one(query, v),
         lists_plain(query),
@@ -454,7 +453,7 @@ pub(super) open spec fn reads_text(l: Lowering, ctx: Pages) -> bool {
 /// The lowerings that read the lines and `match` have less than the one of all columns, and that one
 /// is laid by the query.
 #[verifier::spinoff_prover]
-proof fn lemma_lowerings(
+pub(super) proof fn lemma_lowerings(
     of: Whole,
     made: Made,
     steps: Steps,
@@ -492,6 +491,8 @@ proof fn lemma_lowerings(
             &&& lines.l.inputs@[0].source is Events
             &&& !lines.l.search
         }),
+        forall|name: Text| #[trigger]
+            join.l.placeholders.at(name) is Some ==> assigns(ctx.query, name),
 {
     hide(made_right);
     hide(super::conditions::are_conditions);
@@ -535,9 +536,9 @@ proof fn lemma_lowerings(
     assert(events_alone(end.inputs@));
     assert(!end.search);
     assert(all_laid(end, ctx.query));
-    assert forall|name: Text| #[trigger] wide.placeholders.at(name) is Some implies is_single(
+    assert forall|name: Text| #[trigger] join.l.placeholders.at(name) is Some implies is_single(
         name,
-    ) by {
+    ) && assigns(ctx.query, name) by {
         reveal(made_right);
         lemma_all_assigned(
             lines.was,
