@@ -197,7 +197,7 @@ pub open spec fn set_on(
 }
 
 /// Terms that are read in turn give their values.
-pub(super) proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
+pub(crate) proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
     requires
         terms.len() == of.len(),
         forall|k: int|
