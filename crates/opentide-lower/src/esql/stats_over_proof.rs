@@ -597,7 +597,7 @@ pub(super) proof fn lemma_parts_alone(
 }
 
 /// A part of a part is one of the whole.
-proof fn lemma_part_part(a: Expr, b: Expr, e: Expr)
+pub(super) proof fn lemma_part_part(a: Expr, b: Expr, e: Expr)
     requires
         part_of(a, b),
         part_of(b, e),

@@ -68,6 +68,15 @@
 //!   COUNT_DISTINCT(v), p = PRESENT(v), a = ABSENT(v), c = COUNT(*), c2 =
 //!   COUNT(v), s = SUM(v)` gives only `c` 0 and `c2` 0, where `WHERE id > 100`
 //!   and `LIMIT 0` give `cd` 0, `p` false and `a` true, as here.
+//! - A fault of the same version: `PRESENT(x) WHERE c` without a `BY` may take a row that meets
+//!   `c` and has no `x` for a value, and `ABSENT` is its negation (`presentMasked` of
+//!   `PresentAggregatorFunction`). Measured, where the one row with `id == 5` has no `a`: `STATS
+//!   p = PRESENT(a) WHERE id == 5, n = COUNT(*)` gives `p` true, and false without the `n`, as
+//!   the condition of every aggregate is then one of the rows before, and false with `BY g`. The
+//!   lowering asks the engine for both, so this is what the pages say, and not what is asked
+//!   (`stats_proof::field_ready`).
+//! - Another: after `WHERE a IS NULL`, `STATS p = PRESENT(a)` is true, also where no row is
+//!   left. With a `COUNT(*)` beside it, a `BY` or a `LIMIT` before it, it is false, as here.
 //! - Where an `IN (FROM …)` stands below a function or a comparison, whether its
 //!   query has a `SORT` is not looked for (`asks_ordered`): the order of a `TS`.
 //! - A `TS` among the subqueries of a `FROM` that has a `STATS`: its limits are
@@ -91,7 +100,7 @@
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{
-    Call, Command, Expr, Field, Given, Kind, Pipeline, Query, Says, Source, Stats, Title,
+    Call, Command, Expr, Field, Given, Kind, Pipeline, Query, Says, Sign, Source, Stats, Title,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
@@ -126,9 +135,9 @@ use crate::esql::fits::everywhere;
 use crate::esql::meaning::{
     Asked, Column, Columns, argument_ids, as_truth, as_value, call_of, called, case_value, cast_of,
     cast_type, column_name, compared, comparison, ecs_type, holds, is_casing, joined_type, kept,
-    mapped, mapping_id, meet, negate_if, negated, one_column, opaque, operand_name, operate,
-    order_id, row_free, single, source_at, stored, text_literal, type_of, uncased, upper, value,
-    whole_type,
+    mapped, mapping_id, meet, negate_if, negated, of_row, one_column, opaque, operand_name,
+    operate, order_id, row_free, row_with, single, source_at, stored, text_literal, type_of,
+    uncased, unsigned_floor, upper, value, whole_type, written_unsigned,
 };
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
@@ -1623,23 +1632,68 @@ pub open spec fn none_past(among: Seq<(Value, Value)>, i: int, last: bool) -> bo
         })
 }
 
-/// `WEIGHTED_AVG`: the sum of value times weight over the sum of the weights, a
-/// product being null where either is null or a list (`WeightedAvg.java`).
-pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
-    let products = pairs.map_values(
-        |p: (Value, Value)|
-            if one(p.0) is List || one(p.1) is List {
-                Value::Missing
-            } else {
-                arithmetic(Operation::Multiply, one(p.0), one(p.1))
-            },
-    );
-    let weights = pairs.map_values(|p: (Value, Value)| p.1);
-    divide(
-        sum_of(read_values(products), false),
-        sum_of(read_values(weights), false),
-        Quotient::Real,
+/// The type of a `SUM`: of whole numbers a `long`.
+pub open spec fn total_type(of: Ty) -> Ty {
+    if whole_type(of) {
+        Ty::Long
+    } else {
+        of
+    }
+}
+
+/// What `TO_DOUBLE(p) / s` gives, `p` a sum of products of type `both` and `s` one of weights of
+/// type `each`.
+pub open spec fn weighed(q: Asked, p: Value, both: Ty, s: Value, each: Ty) -> Value {
+    let row = row_with("to_double"@, total_type(both));
+    operate(
+        q,
+        Sign::Over,
+        of_row(q, row.0, row.1, seq![p]),
+        Ty::Double,
+        "?"@,
+        s,
+        total_type(each),
+        "?"@,
     )
+}
+
+/// `WEIGHTED_AVG(x, w)`: the engine puts `SUM(x * w) / SUM(w)` in its place, a quotient of
+/// `double`s (`surrogate` of `WeightedAvg.java`). So each product is what `*` gives: null where
+/// either is null or a list, and past the type of the two. Measured on 9.5.6: of the `integer`s
+/// 2000000000 with weight 2 and 10 with weight 1 it is 3.33, the first product being null.
+pub open spec fn is_weighted(
+    t: Told,
+    cols: Columns,
+    x: Expr,
+    w: Expr,
+    rows: Seq<Record>,
+    v: Value,
+) -> bool {
+    let (of, each) = (type_of(cols, x), type_of(cols, w));
+    let both = joined_type(of, each);
+    let products = rows.map_values(
+        |r: Record|
+            unsigned_floor(
+                written_unsigned(x) || written_unsigned(w),
+                operate(
+                    asked(t, cols, r),
+                    Sign::Times,
+                    on(t, cols, r, x),
+                    of,
+                    operand_name(cols, x),
+                    on(t, cols, r, w),
+                    each,
+                    operand_name(cols, w),
+                ),
+            ),
+    );
+    let weights = rows.map_values(|r: Record| on(t, cols, r, w));
+    exists|p: Value, s: Value|
+        {
+            &&& is_sum(read_values(products), whole_type(both), p)
+            &&& is_sum(read_values(weights), whole_type(each), s)
+            &&& v == #[trigger] weighed(asked(t, cols, Seq::empty()), p, both, s, each)
+        }
 }
 
 /// Whether the engine folds an expression before it plans the `STATS`: it reads nothing
@@ -1911,9 +1965,7 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
                 // One weight for every row leaves the mean.
                 v == mean_of(values)
             } else {
-                v == weighted_of(
-                    rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
-                )
+                is_weighted(t, cols, x, c.args@[1], rows, v)
             }
         } else {
             asked_of_rows(t, cols, c, rows, v)
@@ -1977,6 +2029,9 @@ pub open spec fn aggregate_type(cols: Columns, c: Call) -> Ty {
     };
     if name == "count"@ || name == "count_distinct"@ {
         Ty::Long
+    } else if name == "weighted_avg"@ && c.args@.len() == 2 && !is_folded(c.args@[1]) {
+        // That of `TO_DOUBLE(…) / SUM(w)`: a `double` of a number, and the engine takes no other.
+        joined_type(Ty::Double, total_type(type_of(cols, c.args@[1])))
     } else if name == "avg"@ || name == "median"@ || name == "percentile"@ || name == "std_dev"@
         || name == "variance"@ || name == "weighted_avg"@ || name == "median_absolute_deviation"@ {
         Ty::Double
@@ -2786,6 +2841,46 @@ pub open spec fn keyed_row(
     put_all(row, titles(t, by), by.map_values(|f: Field| key_term(t, cols, rows, f.value, row)))
 }
 
+/// Whether these are what the aggregates of an `INLINE STATS` give a row: without `BY` those of
+/// its one group, and else those of the groups that it is in.
+pub open spec fn inline_values(
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    row: int,
+    values: Seq<Value>,
+) -> bool {
+    &&& values.len() == gives.len()
+    &&& forall|k: int|
+        0 <= k < gives.len() ==> if by.len() == 0 {
+            #[trigger] values[k] == said[0][k]
+        } else {
+            in_any_order(of_its_groups(groups, said, row, k), values[k])
+        }
+}
+
+/// Whether a row of an `INLINE STATS` is the one at `i` of those before with its keys and what
+/// the aggregates give it.
+pub open spec fn inline_row(
+    t: Told,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    before: Flow,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    i: int,
+    row: Tuple,
+) -> bool {
+    &&& behind_inline(before.rows, groups, i, row.behind)
+    &&& exists|values: Seq<Value>| #[trigger]
+        inline_values(by, gives, groups, said, i, values) && row.row == put_all(
+            keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
+            titles(t, gives),
+            values,
+        )
+}
+
 /// `INLINE STATS`: each row, in its order, with its keys as columns and the
 /// aggregates of its groups; one of a name a column has replaces it
 /// (`inline-stats-by.md`).
@@ -2823,24 +2918,16 @@ pub open spec fn inline_command(
                     #[trigger] said[g],
                 )
             &&& forall|i: int|
-                0 <= i < after.rows.len() ==> {
-                    &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
-                    &&& exists|values: Seq<Value>|
-                        {
-                            &&& #[trigger] values.len() == gives.len()
-                            &&& forall|k: int|
-                                0 <= k < gives.len() ==> if by.len() == 0 {
-                                    #[trigger] values[k] == said[0][k]
-                                } else {
-                                    in_any_order(of_its_groups(groups, said, i, k), values[k])
-                                }
-                            &&& after.rows[i].row == put_all(
-                                keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
-                                titles(t, gives),
-                                values,
-                            )
-                        }
-                }
+                0 <= i < after.rows.len() ==> inline_row(
+                    t,
+                    by,
+                    gives,
+                    before,
+                    groups,
+                    said,
+                    i,
+                    #[trigger] after.rows[i],
+                )
         }
 }
 

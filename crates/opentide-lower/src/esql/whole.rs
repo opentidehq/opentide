@@ -159,6 +159,8 @@ use super::stats_over_proof::told_of;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::stats_step;
 #[cfg(verus_keep_ghost)]
+use super::stats_weighed_proof::written_out;
+#[cfg(verus_keep_ghost)]
 use super::steps::{
     Been, Way, all_ready, as_known, begins, first_most, has_been, has_grown, is_begun, is_for,
     is_sayable, is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, pinned,
@@ -1724,33 +1726,46 @@ proof fn lemma_titled_push(t: Told, fields: Seq<Field>, name: Text)
 proof fn lemma_kept_titles(t: Told, of: Stats, kept: Stats, name: Text)
     requires
         kept.by@ == last_named(t, of.by@),
-        kept.gives@ == given_fields(t, of.gives@, of.by@),
+        written_out(given_fields(t, of.gives@, of.by@), kept.gives@),
     ensures
         (titled(t, kept.by@, name) || titled(t, kept.gives@, name)) == (titled(t, of.by@, name)
             || titled(t, of.gives@, name)),
 {
+    let given = given_fields(t, of.gives@, of.by@);
+    super::stats_weighed_proof::lemma_titles_out(t, given, kept.gives@);
     lemma_last_titles(t, of.by@, name);
     lemma_last_titles(t, of.gives@, name);
     let last = last_named(t, of.gives@);
     let free = |g: Field|
         !exists|k: int| 0 <= k < of.by@.len() && title(t, #[trigger] of.by@[k]) == title(t, g);
-    assert(kept.gives@ == last.filter(free));
+    assert(titled(t, given, name) == titled(t, kept.gives@, name)) by {
+        if titled(t, given, name) {
+            let m = choose|m: int|
+                0 <= m < given.len() && title(t, #[trigger] given[m]) == Some(name);
+            assert(title(t, kept.gives@[m]) == Some(name));
+        }
+        if titled(t, kept.gives@, name) {
+            let m = choose|m: int|
+                0 <= m < kept.gives@.len() && title(t, #[trigger] kept.gives@[m]) == Some(name);
+            assert(title(t, given[m]) == Some(name));
+        }
+    }
+    assert(given == last.filter(free));
     broadcast use vstd::seq_lib::group_filter_ensures;
 
-    if titled(t, kept.gives@, name) {
-        let m = choose|m: int|
-            0 <= m < kept.gives@.len() && title(t, #[trigger] kept.gives@[m]) == Some(name);
-        assert(last.filter(free).contains(kept.gives@[m]));
-        last.lemma_filter_contains_rev(free, kept.gives@[m]);
-        let n = choose|n: int| 0 <= n < last.len() && last[n] == kept.gives@[m];
+    if titled(t, given, name) {
+        let m = choose|m: int| 0 <= m < given.len() && title(t, #[trigger] given[m]) == Some(name);
+        assert(last.filter(free).contains(given[m]));
+        last.lemma_filter_contains_rev(free, given[m]);
+        let n = choose|n: int| 0 <= n < last.len() && last[n] == given[m];
         assert(title(t, last[n]) == Some(name));
     }
     if titled(t, last, name) && !titled(t, of.by@, name) {
         let n = choose|n: int| 0 <= n < last.len() && title(t, #[trigger] last[n]) == Some(name);
         assert(free(last[n]));
         last.lemma_filter_contains(free, n);
-        let m = choose|m: int| 0 <= m < kept.gives@.len() && kept.gives@[m] == last[n];
-        assert(title(t, kept.gives@[m]) == Some(name));
+        let m = choose|m: int| 0 <= m < given.len() && given[m] == last[n];
+        assert(title(t, given[m]) == Some(name));
     }
 }
 
@@ -1956,10 +1971,9 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
             },
             Does::Stats(stats) => {
                 let kept = before.way.kept;
-                assert(kept.by@ == last_named(t, stats.by@) && kept.gives@ == given_fields(
-                    t,
-                    stats.gives@,
-                    stats.by@,
+                assert(kept.by@ == last_named(t, stats.by@) && written_out(
+                    given_fields(t, stats.gives@, stats.by@),
+                    kept.gives@,
                 )) by {
                     reveal(stats_named::kept_so);
                 }

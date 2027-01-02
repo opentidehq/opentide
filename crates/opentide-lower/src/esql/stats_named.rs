@@ -32,6 +32,9 @@ use super::stats_over_proof::{covers_over, named, over_ready, over_step};
 use super::stats_proof::stats_cols;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{stats_ready, stats_step};
+use super::stats_weighed::weighed_out;
+#[cfg(verus_keep_ghost)]
+use super::stats_weighed_proof::written_out;
 #[cfg(verus_keep_ghost)]
 use super::stats_whole::{covers_stats, quiet_keys};
 use crate::form::Plan;
@@ -120,14 +123,14 @@ pub(super) open spec fn stats_given(
     &&& tidy(r->Some_0.formal(), more, cols_of(after.env))
 }
 
-/// Whether the fields of a `STATS` are those of another that nothing shadows.
+/// Whether the fields of a `STATS` are those of another that nothing shadows, with a quotient in
+/// the place of each `WEIGHTED_AVG` of two columns (`stats_weighed`).
 #[verifier::opaque]
 pub(super) open spec fn kept_so(text: Seq<char>, of: Stats, kept: Stats) -> bool {
     forall|t: Told| #[trigger]
-        t.text == text ==> kept.by@ == last_named(t, of.by@) && kept.gives@ == given_fields(
-            t,
-            of.gives@,
-            of.by@,
+        t.text == text ==> kept.by@ == last_named(t, of.by@) && written_out(
+            given_fields(t, of.gives@, of.by@),
+            kept.gives@,
         )
 }
 
@@ -366,15 +369,16 @@ impl Lower<'_> {
         let Some(last) = self.last_of(&of.gives) else {
             return None;
         };
+        let given = self.others(&last, &of.by);
         let kept = Stats {
             is_inline: of.is_inline,
-            gives: self.others(&last, &of.by),
+            gives: weighed_out(&given),
             by,
         };
         proof! {
             reveal(kept_so);
             assert forall|t: Told| #[trigger] t.text == self.text@ implies kept.by@ == last_named(t, of.by@)
-                && kept.gives@ == given_fields(t, of.gives@, of.by@) by {
+                && written_out(given_fields(t, of.gives@, of.by@), kept.gives@) by {
                 lemma_given_kept(t, *of);
             }
         }

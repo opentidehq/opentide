@@ -397,7 +397,10 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
             x,
         )
         // An `EARLIEST` leaves a condition of its field out, against the engine's pages.
-        &&& stamped(call_in(f.value)) ==> f.only is None
+        &&& stamped(call_in(f.value))
+            ==> f.only is None
+        // Nor does a `PRESENT` with no key look at the value of a row that meets one.
+        &&& flags(call_in(f.value)) && of.by@.len() == 0 ==> f.only is None
     }
 }
 

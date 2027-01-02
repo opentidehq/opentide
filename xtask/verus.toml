@@ -399,6 +399,8 @@ opentide-lower = [
     "esql::stats_over_proof",
     "esql::stats_proof",
     "esql::stats_values",
+    "esql::stats_weighed",
+    "esql::stats_weighed_proof",
     "esql::stats_whole",
     "esql::inline_proof",
     "esql::steps",

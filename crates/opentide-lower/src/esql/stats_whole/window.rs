@@ -154,6 +154,7 @@ impl Lower<'_> {
             env,
             only: None,
             keys: Vec::new(),
+            is_grouped: !stats.by.is_empty(),
         }));
         proof_decl! { let ghost beside = *self; }
         let given = self.aggregates_of(&stats.gives, keys.env);

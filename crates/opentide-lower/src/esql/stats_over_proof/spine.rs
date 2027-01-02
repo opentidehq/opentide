@@ -316,10 +316,21 @@ pub(crate) open spec fn spread(name: Text) -> bool {
     ||| name == "to_boolean"@
 }
 
-/// An aggregate beside another value in arithmetic or in a comparison has a type that the query
-/// says: where only the mapping does, what opens is named by the column.
+/// An aggregate beside another value in a comparison has a type that the query says: where only
+/// the mapping does, what opens is named by the column.
 pub(crate) open spec fn typed_beside(cols: Columns, e: Expr) -> bool {
     is_aggregate_call(e) ==> !(over_type(cols, e) is Unknown)
+}
+
+/// The same of one operator of arithmetic. Of them only `/` opens, and not where one side is a
+/// `double`.
+#[verifier::opaque]
+pub(crate) open spec fn step_told(cols: Columns, e: Expr, i: int) -> bool {
+    let (sign, next) = rest_in(e)[i];
+    sign is Over && !(over_chain_type(cols, e, i as nat) is Double) && !(over_type(
+        cols,
+        next,
+    ) is Double) ==> typed_beside(cols, next) && (i == 0 ==> typed_beside(cols, first_in(e)))
 }
 
 /// What the proof asks of an expression around aggregates: no part is written as a key, none is
@@ -339,10 +350,10 @@ pub(crate) open spec fn spine_ok(t: Told, cols: Columns, by: Seq<Field>, e: Expr
                 0 <= i < c.args@.len() ==> spine_ok(t, cols, by, #[trigger] c.args@[i])
         },
         Says::Chain(first, rest) => {
-            &&& spine_ok(t, cols, by, *first) && typed_beside(cols, *first)
+            &&& spine_ok(t, cols, by, *first)
             &&& forall|i: int|
                 0 <= i < rest@.len() ==> spine_ok(t, cols, by, (#[trigger] rest@[i]).1)
-                    && typed_beside(cols, rest@[i].1)
+                    && step_told(cols, e, i)
         },
         Says::Minus(x) => spine_ok(t, cols, by, *x),
         Says::Cast(x, name) => {
@@ -396,7 +407,7 @@ pub(crate) open spec fn is_worth(
 /// A call of [`around`] of the same values gives the same whatever row and columns it stands
 /// on, and whatever its first argument is written as.
 #[verifier::spinoff_prover]
-proof fn lemma_called_alike(
+pub(crate) proof fn lemma_called_alike(
     q: Asked,
     r: Asked,
     c: Call,
@@ -429,7 +440,7 @@ proof fn lemma_called_alike(
 }
 
 /// A name of [`around`] is no other function that `called` tells from the rest.
-proof fn lemma_no_other(name: Text)
+pub(crate) proof fn lemma_no_other(name: Text)
     requires
         around(name),
     ensures
@@ -461,7 +472,7 @@ proof fn lemma_no_other(name: Text)
 /// A name of [`spread`] is a function with a row of the profile, and none of those that `called`
 /// asks for more than the values.
 #[verifier::spinoff_prover]
-proof fn lemma_spread_name(name: Text)
+pub(crate) proof fn lemma_spread_name(name: Text)
     requires
         spread(name),
     ensures
@@ -477,7 +488,7 @@ proof fn lemma_spread_name(name: Text)
 
 /// The same of a call of [`spread`], whatever its arguments are written as.
 #[verifier::spinoff_prover]
-proof fn lemma_called_spread(
+pub(crate) proof fn lemma_called_spread(
     q: Asked,
     r: Asked,
     c: Call,
@@ -807,12 +818,11 @@ proof fn lemma_chain(
         e.says is Chain && to.says is Chain,
         n <= rest_in(e).len() == rest_in(to).len(),
         is_worth(t, cols, by, key_row, said, first_in(e), first_in(to), r),
-        typed_beside(cols, first_in(e)),
         forall|i: int|
             0 <= i < rest_in(e).len() ==> {
                 &&& !(rest_in(e)[i].1.says is Name)
                 &&& rest_in(to)[i].0 == (#[trigger] rest_in(e)[i]).0
-                &&& typed_beside(cols, rest_in(e)[i].1)
+                &&& step_told(cols, e, i)
                 &&& is_worth(t, cols, by, key_row, said, rest_in(e)[i].1, rest_in(to)[i].1, r)
             },
     ensures
@@ -831,7 +841,9 @@ proof fn lemma_chain(
         lemma_chain(t, cols, by, key_row, said, e, to, r, before);
         lemma_chain_more(t, cols, by, key_row, said, e, to, r, before);
         let (part, next) = (rest_in(e)[n - 1], rest_in(to)[n - 1]);
-        lemma_beside(t, cols, by, key_row, said, part.1, next.1, r);
+        assert(step_told(cols, e, before as int));
+        reveal(step_told);
+        lemma_worth_told(t, cols, by, key_row, said, part.1, next.1, r);
         assert(!meaning::unsigned_after(first_in(to), rest_in(to), n)) by {
             assert forall|i: int| 0 <= i < n implies !meaning::written_unsigned(
                 (#[trigger] rest_in(to)[i]).1,
@@ -846,7 +858,7 @@ proof fn lemma_chain(
         } else {
             "?"@
         };
-        lemma_beside(t, cols, by, key_row, said, first_in(e), first_in(to), r);
+        lemma_worth_told(t, cols, by, key_row, said, first_in(e), first_in(to), r);
         assert(rest_in(e)[n - 1] == part && rest_in(to)[n - 1] == next);
         assert(over_chain(t, cols, key_row, by, said, e, n) == meaning::operate(
             super::super::stages::asked(t, cols, key_row),
@@ -887,7 +899,7 @@ proof fn lemma_chain(
             made,
         ));
     } else {
-        lemma_beside(t, cols, by, key_row, said, first_in(e), first_in(to), r);
+        lemma_worth_told(t, cols, by, key_row, said, first_in(e), first_in(to), r);
     }
 }
 
@@ -962,6 +974,33 @@ proof fn lemma_chain_more(
 {
 }
 
+/// What a part is worth, and the name of its type where only the mapping says it.
+proof fn lemma_worth_told(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    key_row: Record,
+    said: spec_fn(Expr) -> Value,
+    e: Expr,
+    to: Expr,
+    r: Asked,
+)
+    requires
+        is_worth(t, cols, by, key_row, said, e, to, r),
+    ensures
+        over_value(t, cols, key_row, by, said, e) == value(r, to),
+        over_type(cols, e) == type_of(r.cols, to),
+        !meaning::written_unsigned(to),
+        typed_beside(cols, e) && over_type(cols, e) is Unknown ==> meaning::operand_name(r.cols, to)
+            == "?"@ && (!(e.says is Name) ==> meaning::operand_name(cols, e) == "?"@),
+{
+    hide(over_value);
+    hide(value);
+    hide(type_of);
+    hide(over_type);
+    reveal(is_worth);
+}
+
 /// What a chain asks of one of its parts.
 proof fn lemma_beside(
     t: Told,
@@ -1008,8 +1047,8 @@ proof fn lemma_operate_alike(
 )
     requires
         q.env == r.env && q.own == r.own && q.now == r.now,
-        ta is Unknown ==> name_a == other_a,
-        tb is Unknown ==> name_b == other_b,
+        sign is Over && !(ta is Double) && !(tb is Double) ==> (ta is Unknown ==> name_a == other_a)
+            && (tb is Unknown ==> name_b == other_b),
     ensures
         meaning::operate(q, sign, a, ta, name_a, b, tb, name_b) == meaning::operate(
             r,
@@ -1023,13 +1062,15 @@ proof fn lemma_operate_alike(
         ),
 {
     reveal(meaning::operate);
-    assert(meaning::quotient(q.env, ta, tb, name_a, name_b) == meaning::quotient(
-        r.env,
-        ta,
-        tb,
-        other_a,
-        other_b,
-    ));
+    if sign is Over {
+        assert(meaning::quotient(q.env, ta, tb, name_a, name_b) == meaning::quotient(
+            r.env,
+            ta,
+            tb,
+            other_a,
+            other_b,
+        ));
+    }
 }
 
 /// A chain, once its parts are so.
@@ -1067,7 +1108,7 @@ proof fn lemma_worth_chain(
     let (rest, more) = (rest_in(e), rest_in(to));
     let n = rest.len();
     assert forall|i: int| 0 <= i < n implies !((#[trigger] rest[i]).1.says is Name) && more[i].0
-        == rest[i].0 && typed_beside(cols, rest[i].1) by {
+        == rest[i].0 && step_told(cols, e, i) by {
         assert(spined(rest[i].1, more[i].1, leaf));
     }
     lemma_chain(t, cols, by, key_row, said, e, to, r, n);
@@ -1386,7 +1427,15 @@ proof fn lemma_one_unfold(
 }
 
 /// `x::type` of one value, whatever `x` is written as.
-proof fn lemma_cast_alike(q: Asked, r: Asked, e: Expr, to: Expr, name: Text, from: Ty, v: Value)
+pub(crate) proof fn lemma_cast_alike(
+    q: Asked,
+    r: Asked,
+    e: Expr,
+    to: Expr,
+    name: Text,
+    from: Ty,
+    v: Value,
+)
     requires
         q.env == r.env && q.own == r.own && q.now == r.now,
         meaning::cast_function(name) != "to_dateperiod"@ && meaning::cast_function(name)
@@ -1399,7 +1448,7 @@ proof fn lemma_cast_alike(q: Asked, r: Asked, e: Expr, to: Expr, name: Text, fro
 }
 
 /// `-x` of one value.
-proof fn lemma_negated_alike(q: Asked, r: Asked, from: Ty, v: Value)
+pub(crate) proof fn lemma_negated_alike(q: Asked, r: Asked, from: Ty, v: Value)
     requires
         q.env == r.env && q.own == r.own && q.now == r.now,
     ensures

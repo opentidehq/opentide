@@ -368,6 +368,8 @@ pub struct Aggs {
     pub only: Option<Predicate>,
     /// The keys: the expression of each, its name and what is known of it.
     pub keys: Vec<(Expr, Column)>,
+    /// Whether the `STATS` has a key at all.
+    pub is_grouped: bool,
 }
 
 /// One lowering of an ES|QL query.

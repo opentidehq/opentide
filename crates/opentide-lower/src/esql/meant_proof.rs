@@ -54,6 +54,7 @@ use super::stages::{
 use super::stats_named;
 use super::stats_over_proof::over_alike;
 use super::stats_proof::alike_rows;
+use super::stats_weighed_proof::{lemma_command_out, lemma_inline_out, written_out};
 use super::steps::{
     Been, Parts, Start, Way, all_ready, as_known, begins, cols_go, computes, first_most,
     fork_branches, fork_start, forked_from, has_been, is_begun, is_for, is_left, is_ready,
@@ -608,14 +609,15 @@ pub(super) open spec fn titled(t: Told, does: Does) -> bool {
     }
 }
 
-/// The keys and fields of a `STATS` that are lowered are those that `stages` reads.
+/// The keys and fields of a `STATS` that are lowered are those that `stages` reads, a
+/// `WEIGHTED_AVG` of two columns written as a quotient of sums.
 proof fn lemma_kept_named(t: Told, text: Text, of: Stats, kept: Stats)
     requires
         stats_named::kept_so(text, of, kept),
         t.text == text,
     ensures
         kept.by@ == last_named(t, of.by@),
-        kept.gives@ == super::stages::given_fields(t, of.gives@, of.by@),
+        written_out(super::stages::given_fields(t, of.gives@, of.by@), kept.gives@),
 {
     reveal(stats_named::kept_so);
 }
@@ -683,14 +685,16 @@ proof fn lemma_stats_meant(
         }
     }
     let keys = titles(t, by);
+    let out = way.kept.gives@;
     let meant = if computes(way.kept) {
         choose|bare: Flow| #[trigger]
-            super::stages::stats_command(t, by, gives, had, bare) && over_alike(made, bare, keys)
+            super::stages::stats_command(t, by, out, had, bare) && over_alike(made, bare, keys)
     } else {
         choose|bare: Flow| #[trigger]
-            super::stages::stats_command(t, by, gives, had, bare) && made.cols == bare.cols
+            super::stages::stats_command(t, by, out, had, bare) && made.cols == bare.cols
                 && made.series == bare.series && alike_rows(made.rows, bare.rows, keys)
     };
+    lemma_command_out(t, by, gives, out, had, meant);
     assert(super::stages::stats_command(t, by, gives, had, meant));
     assert(step(t, of, i as int, had, meant));
     assert(grouped_like(t, stats, meant, got));
@@ -765,6 +769,14 @@ proof fn lemma_inline_meant(
                     Seq::empty(),
                 ) && got.rows[i].behind == bare.rows[i].behind
         };
+    lemma_inline_out(
+        t,
+        way.kept.by@,
+        super::stages::given_fields(t, stats.gives@, stats.by@),
+        way.kept.gives@,
+        before,
+        meant,
+    );
     assert(step(t, of, i as int, before, meant));
     assert(inlined_like(meant, got));
     assert(came_so(t, names, of.steps@, i as int, meant, got));

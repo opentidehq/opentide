@@ -138,6 +138,7 @@ pub(super) open spec fn aggs_grow(before: Lower<'_>, after: Lower<'_>, more: nat
     &&& extends(before, after)
     &&& before.aggs matches Some(a) && after.aggs matches Some(b) && {
         &&& b.env == a.env && b.only == a.only && b.keys == a.keys
+        &&& b.is_grouped == a.is_grouped
         &&& b.made@.len() == a.made@.len() + more
         &&& b.made@.take(a.made@.len() as int) == a.made@
     }
@@ -157,9 +158,10 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
 }
 
 /// Whether an aggregate reads all the rows it is said to read: an `EARLIEST` leaves a
-/// condition of its field out, and is a box beside one.
+/// condition of its field out, and a `PRESENT` with no key beside it may take a row that meets
+/// one for a value. Each is a box beside a condition.
 pub(super) open spec fn takes_all(rows: Aggs, c: Call) -> bool {
-    stamped(c) ==> rows.only is None
+    stamped(c) || flags(c) && !rows.is_grouped ==> rows.only is None
 }
 
 /// Whether a term is the least, or the greatest, of what a value holds.
@@ -2699,6 +2701,19 @@ impl Lower<'_> {
         written_whole(&of)
     }
 
+    /// Whether the field has a condition and the `STATS` no key. Elasticsearch then takes a row
+    /// that meets the condition for a value, or does not, as the rows are split.
+    #[verus_spec(r =>
+        ensures
+            self.aggs matches Some(rows) ==> r == (rows.only is Some && !rows.is_grouped),
+    )]
+    fn is_blind(&self) -> bool {
+        match &self.aggs {
+            Some(stage) => stage.only.is_some() && !stage.is_grouped,
+            None => false,
+        }
+    }
+
     /// A call of an aggregate function, beside the aggregates of its `STATS`.
     #[expect(
         clippy::collapsible_if,
@@ -2883,7 +2898,8 @@ impl Lower<'_> {
                 return r;
             }
         }
-        if !read || !(counts || flag || ranked || added || differ || set) {
+        let blind = flag && self.is_blind();
+        if !read || blind || !(counts || flag || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
         let ty = if flag {

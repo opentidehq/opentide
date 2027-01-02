@@ -71,7 +71,7 @@ broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans
     ensures
         r == *of,
 )]
-fn same_expr(of: &Expr) -> Expr {
+pub(super) fn same_expr(of: &Expr) -> Expr {
     of.clone()
 }
 
@@ -129,7 +129,7 @@ fn written(name: &str) -> String {
     ensures
         r == steady(*of),
 )]
-fn is_steady(of: &Expr) -> bool {
+pub(super) fn is_steady(of: &Expr) -> bool {
     match &of.says {
         Says::Number(_) | Says::Bool(_) | Says::Text(Some(_)) | Says::Null => true,
         Says::Minus(of) => matches!(of.says, Says::Number(_)),
@@ -166,7 +166,7 @@ fn all_steady(of: &[Expr]) -> bool {
     ensures
         r == is_aggregate_call(*of),
 )]
-fn is_aggregate(of: &Expr) -> bool {
+pub(super) fn is_aggregate(of: &Expr) -> bool {
     matches!(&of.says, Says::Call(call) if matches!(call.kind, Kind::Aggregate))
 }
 
@@ -176,7 +176,7 @@ fn is_aggregate(of: &Expr) -> bool {
     ensures
         r == counts(*of),
 )]
-fn is_counting(of: &Expr) -> bool {
+pub(super) fn is_counting(of: &Expr) -> bool {
     match &of.says {
         Says::Call(call) => !all_steady(&call.args),
         Says::All(parts) | Says::Any(parts) => !all_steady(parts),

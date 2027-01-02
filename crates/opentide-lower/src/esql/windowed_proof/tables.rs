@@ -24,8 +24,8 @@ use super::super::meaning::Columns;
 use super::super::sorted_proof::{in_turn, sort_column, unsorted};
 use super::super::stages::{
     Flow, Told, asked, behind_inline, given_columns, group_values, in_any_order, inline_command,
-    key_columns, key_term, keyed_row, of_events, of_its_groups, on, put_all, single_keys,
-    stats_groups, title, titles,
+    inline_row, inline_values, key_columns, key_term, keyed_row, of_events, of_its_groups, on,
+    put_all, single_keys, stats_groups, title, titles,
 };
 use super::super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::super::stats_proof::ends::gives_one;
@@ -578,22 +578,27 @@ pub(in crate::esql) proof fn lemma_window_step(
         let _ = said[g];
     }
     let values = Seq::new(n, |i: int| gave[mine(i)]);
-    assert forall|i: int| #![trigger bare[i]] #![trigger values[i]] 0 <= i < n implies {
-        &&& behind_inline(next, r, i, bare[i].behind)
-        &&& values[i].len() == of.gives@.len()
-        &&& bare[i].row == bare_row(t, cols, of, next, next[i].row, values[i])
-    } by {
+    assert forall|i: int| 0 <= i < n implies #[trigger] row_taken(
+        t,
+        of,
+        before_flow,
+        bare_flow,
+        r,
+        gave,
+        values,
+        i,
+    ) by {
         let _ = bare[i];
         assert(behind_inline(next, r, i, bare[i].behind));
-    }
-    assert forall|i: int, k: int| 0 <= i < n && 0 <= k < of.gives@.len() implies if of.by@.len()
-        == 0 {
-        #[trigger] values[i][k] == gave[0][k]
-    } else {
-        in_any_order(of_its_groups(r, gave, i, k), values[i][k])
-    } by {
-        let _ = bare[i];
-        assert(values[i][k] == gave[mine(i)][k]);
+        assert(values[i].len() == of.gives@.len());
+        assert(bare[i].row == bare_row(t, cols, of, next, next[i].row, values[i]));
+        assert forall|k: int| 0 <= k < of.gives@.len() implies if of.by@.len() == 0 {
+            #[trigger] values[i][k] == gave[0][k]
+        } else {
+            in_any_order(of_its_groups(r, gave, i, k), values[i][k])
+        } by {
+            assert(values[i][k] == gave[mine(i)][k]);
+        }
     }
     lemma_commanded(t, of, before_flow, bare_flow, r, gave, values);
     assert forall|i: int| 0 <= i < after.len() implies reads_alike(
@@ -603,6 +608,36 @@ pub(in crate::esql) proof fn lemma_window_step(
     ) && after[i].behind == bare[i].behind by {
         let _ = bare[i];
     }
+}
+
+/// Whether a row is the one before it with its keys and `values`, which are what `gave` has for
+/// its groups.
+spec fn row_taken(
+    t: Told,
+    of: Stats,
+    before: Flow,
+    after: Flow,
+    groups: Seq<Group>,
+    gave: Seq<Seq<Value>>,
+    values: Seq<Seq<Value>>,
+    i: int,
+) -> bool {
+    &&& behind_inline(before.rows, groups, i, after.rows[i].behind)
+    &&& values[i].len() == of.gives@.len()
+    &&& after.rows[i].row == bare_row(
+        t,
+        before.cols,
+        of,
+        before.rows,
+        before.rows[i].row,
+        values[i],
+    )
+    &&& forall|k: int|
+        0 <= k < of.gives@.len() ==> if of.by@.len() == 0 {
+            #[trigger] values[i][k] == gave[0][k]
+        } else {
+            in_any_order(of_its_groups(groups, gave, i, k), values[i][k])
+        }
 }
 
 /// Such rows are what `inline_command` says: `gave` is what each group gives, and `values` what
@@ -634,65 +669,68 @@ proof fn lemma_commanded(
                 #[trigger] gave[g],
             ),
         forall|i: int|
-            #![trigger after.rows[i]]
-            0 <= i < after.rows.len() ==> {
-                &&& behind_inline(before.rows, groups, i, after.rows[i].behind)
-                &&& values[i].len() == of.gives@.len()
-                &&& after.rows[i].row == bare_row(
-                    t,
-                    before.cols,
-                    of,
-                    before.rows,
-                    before.rows[i].row,
-                    values[i],
-                )
-            },
-        forall|i: int, k: int|
-            0 <= i < after.rows.len() && 0 <= k < of.gives@.len() ==> if of.by@.len() == 0 {
-                #[trigger] values[i][k] == gave[0][k]
-            } else {
-                in_any_order(of_its_groups(groups, gave, i, k), values[i][k])
-            },
+            0 <= i < after.rows.len() ==> #[trigger] row_taken(
+                t,
+                of,
+                before,
+                after,
+                groups,
+                gave,
+                values,
+                i,
+            ),
     ensures
         inline_command(t, of.by@, of.gives@, before, after),
 {
     hide(stats_groups);
     hide(group_values);
-    hide(behind_inline);
-    hide(in_any_order);
+    hide(row_taken);
+    hide(inline_row);
     hide(given_columns);
     hide(key_columns);
-    assert(inline_command(t, of.by@, of.gives@, before, after)) by {
-        assert(stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups));
-        assert(gave.len() == groups.len());
-        assert forall|i: int| 0 <= i < after.rows.len() implies {
-            &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
-            &&& exists|values: Seq<Value>|
-                {
-                    &&& #[trigger] values.len() == of.gives@.len()
-                    &&& forall|k: int|
-                        0 <= k < of.gives@.len() ==> if of.by@.len() == 0 {
-                            #[trigger] values[k] == gave[0][k]
-                        } else {
-                            in_any_order(of_its_groups(groups, gave, i, k), values[k])
-                        }
-                    &&& after.rows[i].row == put_all(
-                        keyed_row(t, before.cols, before.rows, of.by@, before.rows[i].row),
-                        titles(t, of.gives@),
-                        values,
-                    )
-                }
+    assert forall|i: int| 0 <= i < after.rows.len() implies inline_row(
+        t,
+        of.by@,
+        of.gives@,
+        before,
+        groups,
+        gave,
+        i,
+        #[trigger] after.rows[i],
+    ) by {
+        assert(row_taken(t, of, before, after, groups, gave, values, i));
+        lemma_commanded_row(t, of, before, after, groups, gave, values, i);
+    }
+    assert(stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups));
+    assert(gave.len() == groups.len());
+}
+
+/// The same of one row.
+proof fn lemma_commanded_row(
+    t: Told,
+    of: Stats,
+    before: Flow,
+    after: Flow,
+    groups: Seq<Group>,
+    gave: Seq<Seq<Value>>,
+    values: Seq<Seq<Value>>,
+    i: int,
+)
+    requires
+        row_taken(t, of, before, after, groups, gave, values, i),
+    ensures
+        inline_row(t, of.by@, of.gives@, before, groups, gave, i, after.rows[i]),
+{
+    hide(behind_inline);
+    hide(in_any_order);
+    let v = values[i];
+    assert(inline_values(of.by@, of.gives@, groups, gave, i, v)) by {
+        assert forall|k: int| 0 <= k < of.gives@.len() implies if of.by@.len() == 0 {
+            #[trigger] v[k] == gave[0][k]
+        } else {
+            in_any_order(of_its_groups(groups, gave, i, k), v[k])
         } by {
-            let _ = after.rows[i];
-            let v = values[i];
-            assert(v.len() == of.gives@.len());
-            assert forall|k: int| 0 <= k < of.gives@.len() implies if of.by@.len() == 0 {
-                #[trigger] v[k] == gave[0][k]
-            } else {
-                in_any_order(of_its_groups(groups, gave, i, k), v[k])
-            } by {
-                assert(values[i][k] == v[k]);
-            }
+            assert(values[i][k] == v[k]);
         }
     }
 }
