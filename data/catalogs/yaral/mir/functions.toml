@@ -300,7 +300,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["math.log"]
-code = "A `log` of the number, and the open value `log_domain` where it has none."
+code = "A `log` of the number, and the vendor's answer where it has none."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -490,7 +490,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["timestamp.as_unix_seconds"]
-code = "`parse_time` of `%F %T`, then seconds."
+code = "`parse_time` of `%F %T`, then seconds, and the vendor's answer for another text."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

@@ -55,7 +55,7 @@ use super::laid::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Step as Meant, Typing};
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::{start, step_of, stepped, typed_after};
+use super::meaning::fields::{open_zero, start, step_of, stepped, typed_after};
 use super::named::Names;
 #[cfg(verus_keep_ghost)]
 use super::node_rows::{
@@ -154,8 +154,8 @@ pub(super) enum Zero {
     EnumOpen(&'static [String]),
     /// A message, such as a whole `principal`: left as it is.
     Message,
-    /// The catalogue does not have the field.
-    Open,
+    /// The catalogue does not have the field: the message and the names that lead to it.
+    Open(String),
 }
 
 #[verus_verify]
@@ -173,13 +173,17 @@ impl Zero {
             Self::Real => Constant::Real(double(0)),
             Self::Bool => Constant::Bool(false),
             Self::Message | Self::EnumOpen(_) => return None,
-            Self::Open => {
-                let why = profile.unknown("uncatalogued_type");
+            Self::Open(name) => {
+                let mut why = profile.unknown("uncatalogued_type");
+                let mut id = why.id.clone();
+                id.push(':');
+                id.push_str(name.as_str());
+                why.id = id;
                 let made = Term::any(&why);
                 proof! {
-                    letters!["yaral" "uncatalogued_type" "yaral:uncatalogued_type"];
+                    letters!["yaral" "uncatalogued_type" "yaral:uncatalogued_type:"];
                     if profile.says().language == "yaral"@ {
-                        assert(why.name() =~= "yaral:uncatalogued_type"@);
+                        assert(why.name() =~= open_zero(name@));
                         assert forall|w: World, s: Scope| #[trigger] worth(w, made, s, zero_value(w, *self)) by {
                             lemma_open_worth(made, why, w, s);
                         }
@@ -1009,8 +1013,8 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         match &raw[i] {
             Raw::Name(name) => {
                 mapped = false;
-                timed = i > 0 && is_time(current) && name.as_str() == "seconds";
-                let (repeated, next) = field_of(current, name.as_str());
+                timed = i > 0 && is_time(&current) && name.as_str() == "seconds";
+                let (repeated, next) = field_of(&current, name.as_str());
                 proof! { lemma_member(typing_of(current), name@); }
                 open.push(repeated);
                 push_step(
@@ -1024,11 +1028,11 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
             }
             Raw::Key(key) => {
                 timed = false;
-                let label = has_field(current, "key")
+                let label = has_field(&current, "key")
                     && repeats_last(steps.as_slice())
-                    && has_field(current, "value");
+                    && has_field(&current, "value");
                 if label {
-                    let (_, value) = field_of(current, "value");
+                    let (_, value) = field_of(&current, "value");
                     proof! { lemma_member(typing_of(current), "value"@); }
                     consume(&mut steps);
                     picked(&mut open);
@@ -1083,7 +1087,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         }
     }
     let list = repeats_last(steps.as_slice());
-    let zero = zero_at(current, mapped);
+    let zero = zero_at(&current, mapped);
     Path {
         steps,
         zero,
@@ -1389,7 +1393,7 @@ fn empty_list() -> Term {
     ensures
         r@ == a@ + b@ + c@,
 )]
-fn glued(a: &str, b: &str, c: &str) -> String {
+pub(super) fn glued(a: &str, b: &str, c: &str) -> String {
     let mut out = a.to_owned();
     out.push_str(b);
     out.push_str(c);

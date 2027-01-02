@@ -52,7 +52,7 @@ use super::meaning::stages::events::{
     Bound, Ctx as Pages, Member, Picks, joined, options, rows_of, source_of,
 };
 use super::meaning::stages::groups::{
-    Group, Span, all_intervals, keeps, meets, nanos, spans_of, window_of,
+    Group, Span, all_intervals, keeps, meets, nanos, spans_of, step_name, window_of,
 };
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{
@@ -99,7 +99,7 @@ pub(super) open spec fn feeds_lone(f: Fed, l: Lie, seconds: int, j: formal::Json
 /// Whether a plan has the blocks or hops of a window on the rows of another.
 pub(super) open spec fn windows_on(l: Lie, seconds: int, j: formal::Json, k: formal::Json) -> bool {
     if l.hop {
-        hops_over(j, k, "$time"@, seconds, ("yaral:hop_step"@, "yaral:hop_origin"@))
+        hops_over(j, k, "$time"@, seconds, (step_name(seconds), "yaral:hop_origin"@))
     } else {
         tumbles(j, k, "$time"@, seconds, "yaral:tumbling_origin"@)
     }

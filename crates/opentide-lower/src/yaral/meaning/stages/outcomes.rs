@@ -38,7 +38,7 @@ use super::reads::{is_table, parts_of, reached_by};
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, From, Seen, Typing};
+use crate::yaral::meaning::asked::{Asked, From, Seen, untyped};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::value;
 
@@ -225,7 +225,7 @@ pub open spec fn as_float(v: Value) -> Value {
 /// The values that are not zero, where a second argument says to ignore zeros.
 pub open spec fn zeros_left_out(values: Seq<Value>, ignore: bool) -> Seq<Value> {
     if ignore {
-        values.filter(|v: Value| !is_zero(v, Typing::Unknown))
+        values.filter(|v: Value| !is_zero(v, untyped()))
     } else {
         values
     }
@@ -482,16 +482,24 @@ pub open spec fn is_total(ctx: Ctx, members: Seq<Member>, call: Call, v: Value) 
     }
 }
 
-/// Whether `totals` has a value that each aggregate may have over a group.
+/// Whether an aggregate of `outcome` is written at a place.
+pub open spec fn is_called_at(query: Query, at: ByteSpan) -> bool {
+    exists|i: int| 0 <= i < calls_of(query).len() && (#[trigger] calls_of(query)[i]).0 == at
+}
+
+/// Whether `totals` has a value that each aggregate may have over a group, and no value of anything
+/// else: a part at whose place a value stands is read as that value, and only an aggregate is
+/// (`$n + 1` is not what anyone picks).
 pub open spec fn totals_fit(ctx: Ctx, members: Seq<Member>, totals: Map<ByteSpan, Value>) -> bool {
     let calls = calls_of(ctx.query);
-    forall|i: int|
+    &&& forall|i: int|
         0 <= i < calls.len() ==> totals.contains_key((#[trigger] calls[i]).0) && is_total(
             ctx,
             members,
             calls[i].1,
             totals[calls[i].0],
         )
+    &&& forall|at: ByteSpan| #[trigger] totals.contains_key(at) ==> is_called_at(ctx.query, at)
 }
 
 /// The outcome variable that a line assigns, and its expression.
