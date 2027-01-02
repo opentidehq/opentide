@@ -353,10 +353,17 @@ impl Lowerer<'_> {
         }
         let given = self.at(Term::param(param), at);
         let held = self.at(Term::field(column, None), at);
+        // A glob of a plan reads `\*` as a star, and `\\` as one backslash. To
+        // LogScale a `*` cannot be escaped (syntax-operators) and a backslash of a
+        // cell is itself, so each one is doubled.
+        let one = self.at(Term::text("\\"), at);
+        let two = self.at(Term::text("\\\\"), at);
+        let doubled = Term::call("replace", vec![held, one, two]).with("case", "exact");
+        let pattern = self.at(doubled, at);
         let test = text_test(
             given,
             Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
-            vec![held],
+            vec![pattern],
             Truth::False,
         );
         self.at(test, at)

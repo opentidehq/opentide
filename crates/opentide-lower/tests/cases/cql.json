@@ -29544,5 +29544,28 @@
  "rows": [
   {"_count": 2}
  ]
+},
+{
+ "name": "match in mode glob reads a backslash before a star as a backslash",
+ "query": "match(file=\"paths.csv\", field=path, column=pattern, mode=glob, include=[]) | table([path])",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"path": "C:\\Windows\\a"}},
+  {"fields": {"path": "C:*"}}
+ ],
+ "environment": {
+  "references": {
+   "paths.csv": [
+    {"pattern": "C:\\*"}
+   ]
+  }
+ },
+ "rows": [
+  {"path": "C:\\Windows\\a"}
+ ]
 }
 ]
