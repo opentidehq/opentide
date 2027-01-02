@@ -142,6 +142,12 @@ mod paired;
 #[cfg(verus_keep_ghost)]
 mod paired_said;
 mod partners;
+#[cfg(verus_keep_ghost)]
+mod patterned;
+#[cfg(verus_keep_ghost)]
+mod patterned_finds;
+#[cfg(verus_keep_ghost)]
+mod patterned_reads;
 mod pins;
 mod place;
 mod plain;
@@ -192,6 +198,22 @@ mod tallied;
 #[cfg(verus_keep_ghost)]
 mod tallied_fill;
 mod tallied_span;
+#[cfg(verus_keep_ghost)]
+mod text_kinds;
+#[cfg(verus_keep_ghost)]
+mod text_kinds_pairs;
+#[cfg(verus_keep_ghost)]
+mod text_kinds_read;
+#[cfg(verus_keep_ghost)]
+mod text_parts;
+#[cfg(verus_keep_ghost)]
+mod text_patterns;
+#[cfg(verus_keep_ghost)]
+mod text_rows;
+#[cfg(verus_keep_ghost)]
+mod text_shapes;
+#[cfg(verus_keep_ghost)]
+mod text_walks;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
