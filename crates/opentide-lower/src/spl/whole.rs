@@ -16,16 +16,27 @@
 //! stops it, and each later stage's with it ([`refusal_said`], from [`super::stopped`]), where
 //! `stopped::stops_on` names each stage.
 //!
+//! Of a search that begins with `makeresults`, something is said where nothing stands after the
+//! command's name but a `count=` of at most 1000, for a run that starts at a whole second ([`super::started`]).
+//! Of one that begins with `inputlookup`, it is said where [`super::filed`]'s `told_file` names
+//! the stage, for a run whose file is within reach (`file_in_reach`).
+//!
+//! A macro that nobody gave, `transaction` and `timechart`, as a stage, are a box
+//! ([`super::boxed`]): **of the box itself nothing
+//! is said**. Any table may follow it, and what is said is of the stages before it, for a
+//! run in which each box answers with rows of fields (`boxes_answer`). Only another box may stand
+//! after it ([`follows_box`]), and a refused window is not said of a search with one.
+//!
 //! Left out, by name:
-//! - a search that begins with neither `search` nor `tstats`, and one with a stage that
+//! - a search that begins with neither `search`, `tstats`, an `inputlookup` that is told, a
+//!   `makeresults` with nothing after its name but a `count=` nor a macro, and one with a stage that
 //!   `staged::told_stage` does not name;
+//! - one with a stage after a box that is none;
 //! - a run whose window Splunk refuses, of a search that begins with `tstats`;
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
 //!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
 //!   stand equal: `sort`, `stats`, a `dedup` with `sortby`, `mvexpand` or another `reverse`;
 //! - one with a `chart` whose order of rows a later stage goes by (`charted::order_read`);
-//! - one that begins with a `tstats` with a `span`, whose groups are proved (`tallied_span`) and not
-//!   yet put in the whole;
 //! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose
 //!   order Splunk leaves open ([`lists_within`]), and a `streamstats` of rows of which two tie in the order of the table
 //!   ([`untied_within`]).
@@ -52,6 +63,10 @@ use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 use super::beside_alike::rows_alike;
 #[cfg(verus_keep_ghost)]
 use super::beside_seen::{in_places, untied};
+#[cfg(verus_keep_ghost)]
+use super::boxed::{
+    boxed_name, boxed_so, boxes_answer, boxes_told, is_boxed, lemma_boxes_elsewhere,
+};
 use super::charted::is_order_read;
 #[cfg(verus_keep_ghost)]
 use super::charted::order_read;
@@ -61,6 +76,8 @@ use super::columns::texts_of;
 use super::counted_lists::lists_settled;
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
+#[cfg(verus_keep_ghost)]
+use super::filed::{file_in_reach, file_made, filed_so, told_file};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     apart, as_splunk, as_told, asks_of, cols_of, flow_in, flowing, flows, goes_on, lemma_a_flow,
@@ -72,11 +89,13 @@ use super::flows::{
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
-    cols_at, laid_to, lemma_grouped_layout, lemma_order_more, lemma_runs_for, order_at, order_kind,
-    runs_at,
+    cols_at, laid_to, lemma_grouped_layout, lemma_order_more, lemma_runs_for, lemma_stats_layout,
+    order_at, order_kind, runs_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::joined::file_cols;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{Asked, all_asked, held_in};
 #[cfg(verus_keep_ghost)]
@@ -85,12 +104,14 @@ use super::meaning::stages::{
     nothing, of_events, pipeline, run, whole_search,
 };
 #[cfg(verus_keep_ghost)]
-use super::plain::{Counts, Item, Search, Tstats};
+use super::plain::{Counts, Inputlookup, Item, Search, Tstats};
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
     given, in_reach, lemma_at, reached, stage_said, stands, table_in_reach, told_stage,
 };
+#[cfg(verus_keep_ghost)]
+use super::started::{made_may, made_so, told_made, whole_second, whole_seconds};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{
     carries, has_no_element, lemma_carries_eased, lemma_carries_on, lemma_carries_placed,
@@ -98,7 +119,9 @@ use super::stopped::{
 };
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
-use super::tallied::{tallied_so, tallies, tally_ready, told_tstats};
+use super::tallied::{
+    spanned_so, spanning, spans_ready, tallied_so, tallies, tally_ready, told_spans, told_tstats,
+};
 #[cfg(verus_keep_ghost)]
 use super::words::{lemma_none_spelled, spelled, well_spelled};
 use super::{Lowering, Made, unioned, woven};
@@ -124,15 +147,27 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
     if i == 0 {
         match stage.does {
             Does::Search(Some(search)) => told_first(search),
-            Does::Tstats(tstats) => told_tstats(stage, tstats),
+            Does::Tstats(tstats) => told_tstats(stage, tstats) || told_spans(stage, tstats),
+            Does::Makeresults(_) => told_made(stage),
+            Does::Macro(_) => true,
+            Does::Unread => boxed_name(stage.name@),
+            Does::Inputlookup(Some(asks)) => told_file(stage, asks),
             _ => false,
         }
+    } else if follows_box(of, i) {
+        is_boxed(stage)
     } else {
         &&& told_stage(cols_at(of, i as nat), stage)
         &&& runs_at(order_at(of, i as nat), stage)
         &&& stands(stage, false)
         &&& stage.name@ == "chart"@ ==> !order_read(of, i)
     }
+}
+
+/// Whether a stage before this one is a box. Any table may come of it, also one that no later stage
+/// is proved for, so that no run would be within reach ([`later_within`]).
+pub(in crate::spl) open spec fn follows_box(of: Pipeline, i: int) -> bool {
+    exists|j: int| 0 <= j < i && is_boxed(#[trigger] of.stages@[j])
 }
 
 /// Whether something is said of each of the first `n` stages, and the columns are of each but the
@@ -169,7 +204,13 @@ proof fn lemma_clean(me: Lowering, was: Lowering)
 pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage) -> bool {
     match of.does {
         Does::Search(Some(search)) => first_ready(g, whole, search),
-        Does::Tstats(tstats) => tally_ready(g, whole, of, tstats),
+        Does::Tstats(tstats) => if told_spans(of, tstats) {
+            spans_ready(g, whole, of, tstats)
+        } else {
+            tally_ready(g, whole, of, tstats)
+        },
+        Does::Makeresults(_) => whole_second(g),
+        Does::Inputlookup(Some(asks)) => file_in_reach(asks_of(g, whole), asks),
         _ => true,
     }
 }
@@ -350,6 +391,12 @@ pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> 
     &&& later_within(g, whole, of)
     &&& lists_within(g, whole, of)
     &&& untied_within(g, whole, of)
+    &&& has_box(of) ==> boxes_answer(g, whole)
+}
+
+/// Whether a stage of a search is a box.
+pub(in crate::spl) open spec fn has_box(of: Pipeline) -> bool {
+    exists|i: int| 0 <= i < of.stages@.len() && is_boxed(#[trigger] of.stages@[i])
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
@@ -492,6 +539,7 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
     assert forall|g: Ground| #[trigger] (whole.runs)(g) == ready(g, whole, of) by {
         assert(asks_of(g, bare) == asks_of(g, whole));
         lemma_first_elsewhere(g, bare, whole, of.stages@[0]);
+        lemma_boxes_elsewhere(g, bare, whole);
         assert forall|f: Flow| #[trigger] rows_in(g, bare, f) == rows_in(g, whole, f) by {
             assert forall|i: int| 0 <= i < f.rows.len() implies super::flows::is_row(
                 g,
@@ -516,7 +564,7 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
 }
 
 /// What a table says for the runs of which something is said.
-proof fn lemma_known_runs(
+pub(in crate::spl) proof fn lemma_known_runs(
     me: Lowering,
     table: Table,
     may: spec_fn(Ground, Flow) -> bool,
@@ -620,6 +668,7 @@ proof fn lemma_runs_tallied(was: Lowering, of: Pipeline, tstats: Tstats)
         of.stages@.len() > 0,
         of.stages@[0].does == Does::Tstats(tstats),
         sees(was, of),
+        !told_spans(of.stages@[0], tstats),
     ensures
         forall|g: Ground| #[trigger]
             (was.whole().runs)(g) ==> tally_ready(g, was.whole(), of.stages@[0], tstats),
@@ -650,6 +699,7 @@ proof fn lemma_first_tallied(
         of.stages@.len() > 0,
         of.stages@[0].does == Does::Tstats(tstats),
         clean(me) ==> tallied_so(was, me, table, of.stages@[0], tstats),
+        !told_spans(of.stages@[0], tstats),
     ensures
         walked(was, of, 1, me, table),
 {
@@ -684,6 +734,219 @@ proof fn lemma_first_tallied(
     }
 }
 
+/// After a first stage that is a `tstats` with a span.
+#[verifier::spinoff_prover]
+proof fn lemma_first_spanned(
+    was: Lowering,
+    of: Pipeline,
+    me: Lowering,
+    table: Table,
+    tstats: Tstats,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == Does::Tstats(tstats),
+        told_spans(of.stages@[0], tstats),
+        clean(me) ==> spanned_so(was, me, table, of.stages@[0], tstats),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(tallies);
+    hide(cols_of);
+    hide(all_asked);
+    hide(super::laid::stats_layout);
+    hide(super::counted_said::clocked_cols);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        super::begun::lemma_starts_out(was);
+        lemma_clean(me, was);
+        assert forall|g: Ground| #[trigger] (whole.runs)(g) implies spans_ready(
+            g,
+            whole,
+            stage,
+            tstats,
+        ) by {
+            assert(ready(g, whole, of));
+        }
+        lemma_goes_on_same(me, was);
+        lemma_stats_layout(
+            of_events(),
+            texts_of(tstats.by->0@),
+            all_asked(tstats.items@),
+            cols_of(table),
+        );
+        assert(spanning(stage) is Some) by {
+            super::tallied::lemma_which(stage, tstats);
+        }
+        assert(flows(me, table, tallies(whole, stage)));
+        lemma_tally_flows(was, of, me, table);
+    }
+}
+
+/// After a first stage that is a `makeresults`.
+#[verifier::spinoff_prover]
+proof fn lemma_first_made(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does is Makeresults,
+        clean(me) ==> made_so(was, me, table, of.stages@[0]),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(made_may);
+    hide(cols_of);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        assert(told_at(of, 0));
+        super::begun::lemma_starts_alone(was);
+        assert(whole_seconds(whole)) by {
+            assert forall|g: Ground| #[trigger] (whole.runs)(g) implies whole_second(g) by {
+                assert(ready(g, whole, of));
+            }
+        }
+        lemma_goes_on_same(me, was);
+        assert(flows(me, table, made_may(whole, stage)));
+        lemma_made_after(was, of, me, table);
+    }
+}
+
+/// After a first stage that is a box.
+#[verifier::spinoff_prover]
+proof fn lemma_first_boxed(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        is_boxed(of.stages@[0]),
+        clean(me) ==> boxed_so(was, me, table, of.stages@[0]),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(file_made);
+    hide(cols_of);
+    hide(boxes_answer);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        super::begun::lemma_starts_alone(was);
+        assert(has_box(of));
+        assert(boxes_told(whole)) by {
+            assert forall|g: Ground| #[trigger] (whole.runs)(g) implies boxes_answer(g, whole) by {
+                assert(ready(g, whole, of));
+            }
+        }
+        lemma_goes_on_same(me, was);
+        assert(flows(me, table, file_made(whole, stage)));
+        lemma_filed_after(was, of, me, table);
+    }
+}
+
+/// After a first stage that is an `inputlookup`.
+#[verifier::spinoff_prover]
+proof fn lemma_first_filed(
+    was: Lowering,
+    of: Pipeline,
+    me: Lowering,
+    table: Table,
+    asks: Inputlookup,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == Does::Inputlookup(Some(asks)),
+        clean(me) ==> filed_so(was, me, table, of.stages@[0], asks),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(file_made);
+    hide(file_in_reach);
+    hide(cols_of);
+    hide(file_cols);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        assert(told_at(of, 0));
+        super::begun::lemma_starts_alone(was);
+        lemma_clean(me, was);
+        assert forall|g: Ground| #[trigger] (whole.runs)(g) implies file_in_reach(
+            asks_of(g, whole),
+            asks,
+        ) by {
+            assert(ready(g, whole, of));
+        }
+        lemma_goes_on_same(me, was);
+        assert(flows(me, table, file_made(whole, stage)));
+        lemma_filed_after(was, of, me, table);
+    }
+}
+
+/// What an `inputlookup` may give is what the first stage of a search may give.
+#[verifier::spinoff_prover]
+proof fn lemma_filed_after(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        me.whole() == was.whole(),
+        flows(me, table, file_made(was.whole(), of.stages@[0])),
+    ensures
+        flows(me, table, after(was.whole(), of, 1)),
+{
+    hide(command);
+    hide(run);
+    hide(rows_in);
+    hide(cols_of);
+    hide(asks_of);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    let (may, more) = (file_made(whole, stage), after(whole, of, 1));
+    assert forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols_of(table) && rows_in(g, whole, f) && (whole.runs)(
+            g,
+        ) implies more(g, f) by {
+        let before = choose|b: Flow|
+            b == nothing() && #[trigger] command(asks_of(g, whole), stage, true, b, f);
+        assert(command(asks_of(g, whole), stage, true, nothing(), f));
+        lemma_first_run(asks_of(g, whole), of, f);
+    }
+    lemma_known_runs(me, table, may, more);
+}
+
+/// What a `makeresults` may give is what the first stage of a search may give.
+#[verifier::spinoff_prover]
+proof fn lemma_made_after(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        me.whole() == was.whole(),
+        flows(me, table, made_may(was.whole(), of.stages@[0])),
+    ensures
+        flows(me, table, after(was.whole(), of, 1)),
+{
+    hide(command);
+    hide(run);
+    hide(rows_in);
+    hide(cols_of);
+    hide(asks_of);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    let (may, more) = (made_may(whole, stage), after(whole, of, 1));
+    assert forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols_of(table) && rows_in(g, whole, f) && (whole.runs)(
+            g,
+        ) implies more(g, f) by {
+        assert(command(asks_of(g, whole), stage, true, nothing(), f));
+        lemma_first_run(asks_of(g, whole), of, f);
+    }
+    lemma_known_runs(me, table, may, more);
+}
+
 /// After the first stage.
 proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     requires
@@ -701,13 +964,48 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             of.stages@[0],
             tstats,
         )),
+        clean(me) ==> (of.stages@[0].does matches Does::Tstats(tstats) ==> spanned_so(
+            was,
+            me,
+            table,
+            of.stages@[0],
+            tstats,
+        )),
+        clean(me) ==> made_so(was, me, table, of.stages@[0]),
+        clean(me) ==> (of.stages@[0].does matches Does::Inputlookup(Some(asks)) ==> filed_so(
+            was,
+            me,
+            table,
+            of.stages@[0],
+            asks,
+        )),
+        clean(me) ==> (is_boxed(of.stages@[0]) ==> boxed_so(was, me, table, of.stages@[0])),
     ensures
         walked(was, of, 1, me, table),
 {
     hide(tally_ready);
     hide(tallied_so);
+    hide(made_so);
+    hide(filed_so);
+    hide(boxed_so);
+    if is_boxed(of.stages@[0]) {
+        lemma_first_boxed(was, of, me, table);
+        return;
+    }
+    if let Does::Inputlookup(Some(asks)) = of.stages@[0].does {
+        lemma_first_filed(was, of, me, table, asks);
+        return;
+    }
+    if of.stages@[0].does is Makeresults {
+        lemma_first_made(was, of, me, table);
+        return;
+    }
     if let Does::Tstats(tstats) = of.stages@[0].does {
-        lemma_first_tallied(was, of, me, table, tstats);
+        if told_spans(of.stages@[0], tstats) {
+            lemma_first_spanned(was, of, me, table, tstats);
+        } else {
+            lemma_first_tallied(was, of, me, table, tstats);
+        }
         return;
     }
     reveal(walked);
@@ -886,6 +1184,15 @@ proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
         assert((whole.runs)(g));
         lemma_one_reached(g, whole, of, n, f);
     }
+    if is_boxed(stage) {
+        assert(has_box(of));
+        assert(boxes_told(whole)) by {
+            assert forall|g: Ground| #[trigger] (whole.runs)(g) implies boxes_answer(g, whole) by {
+                reveal(ready);
+                assert(ready(g, whole, of));
+            }
+        }
+    }
     if let Does::Counts(counts) = stage.does {
         lemma_lists_settled(whole, cols, of, n, counts);
     }
@@ -920,7 +1227,9 @@ proof fn lemma_next(
         clean(me) ==> stage_said(mid, from, me, to, of.stages@[n as int], false) || !told_stage(
             cols_of(from),
             of.stages@[n as int],
-        ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int),
+        ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int) && !is_boxed(
+            of.stages@[n as int],
+        ),
         told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int]) && !(
         of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int)) && has_no_element(mid)
             && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
@@ -950,6 +1259,18 @@ proof fn lemma_next(
             reveal(super::staged::told_stage);
         }
         assert(laid_to(of, n));
+        // A stage after a box is a box, which is told of any table in any order.
+        assert(follows_box(of, n as int) ==> is_boxed(stage));
+        assert(runs_at(order_at(of, n), stage)) by {
+            if follows_box(of, n as int) {
+                reveal(runs_at);
+            }
+        }
+        assert(told_stage(cols_of(from), stage)) by {
+            if follows_box(of, n as int) {
+                reveal(super::staged::told_stage);
+            }
+        }
         lemma_runs_for(order_at(of, n), from.order, stage);
         lemma_order_more(order_at(of, n), order_kind(from.order), stage);
         lemma_clean(mid, was);
@@ -1075,7 +1396,6 @@ proof fn lemma_around(
 /// As many plans as have a name of their own are in the module.
 proof fn lemma_enough(named: Seq<(Text, formal::Json)>, all: Set<Text>)
     requires
-        all.finite(),
         forall|i: int, j: int|
             0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0,
         forall|i: int| 0 <= i < named.len() ==> all.contains((#[trigger] named[i]).0),
@@ -1525,9 +1845,19 @@ impl Lowering<'_> {
                 *stage,
                 tstats,
             )),
+            i == 0 ==> (stage.does matches Does::Tstats(tstats) ==> spanned_so(
+                *old(self),
+                *final(self),
+                r.table,
+                *stage,
+                tstats,
+            )),
+            i == 0 ==> made_so(*old(self), *final(self), r.table, *stage),
+            i == 0 ==> (is_boxed(*stage) ==> boxed_so(*old(self), *final(self), r.table, *stage)),
+            i == 0 ==> (stage.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *stage, asks)),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage)
-                || stage.name@ == "chart"@ && (inner || order_read(*of, i as int)),
+                || stage.name@ == "chart"@ && (inner || order_read(*of, i as int)) && !is_boxed(*stage),
             i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
                 && !(stage.name@ == "chart"@ && (inner || order_read(*of, i as int))) && has_no_element(*old(self))
                 && cut_free(*final(self), *old(self))
