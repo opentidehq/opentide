@@ -15,13 +15,17 @@ use super::columns_proof::{tidy, tidy_row};
 use super::evaluated_proof::lemma_gives_more;
 use super::expr::{Env, Lower};
 use super::fits::{cols_of, extends};
+use super::joined_proof::joined_may;
 use super::meaning::Columns;
 use super::sorted::Pipe;
 use super::sorted_proof::turned;
-use super::sources_proof::{events_ok, from_columns, from_may, metadata_of, reads_well};
+use super::sources_proof::{events_ok, from_columns, from_may, is_plain, metadata_of, reads_well};
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{Flow, Told, all_rows, asked, of_subquery};
-use super::steps::{Been, all_ready, is_for, leads_by, led_by, source_of, source_start, starts};
+use super::steps::{
+    Been, Start, all_ready, begins, by_of, is_begun, is_for, leads_by, led_by, plain_start, source_of,
+    source_start,
+};
 use super::united::{cols_each, plans_each};
 use super::united_proof::{
     Part, alike, cols_in, lemma_gives_alike, lemma_gives_union, lemma_tidy_alike, of_one_shape,
@@ -47,17 +51,89 @@ pub(super) ghost struct Run<'q> {
     pub r: Json,
 }
 
-/// Whether a subquery starts with a `FROM` of indices.
+/// How the subqueries of a `FROM` were lowered, and the lowering behind them. Elasticsearch
+/// takes no subquery in a subquery of a `FROM` ("Nested subqueries are not supported").
+pub(super) ghost struct Joined<'q> {
+    /// Each subquery.
+    pub runs: Seq<Run<'q>>,
+    /// The lowering behind all of them.
+    pub after: Lower<'q>,
+}
+
+/// Whether a subquery starts with a `FROM` of indices or a `ROW`.
 pub(super) open spec fn is_led(of: Pipeline) -> bool {
-    of.steps@.len() > 0 && (of.steps@[0].does matches Does::From(source)
-        && super::sources_proof::is_plain(source))
+    of.steps@.len() > 0 && match of.steps@[0].does {
+        Does::From(source) => is_plain(source),
+        Does::Row(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether a query may start a lowering that knows no column yet: with a `FROM` of indices, of
+/// subqueries or of both, or with a `ROW`.
+pub(super) open spec fn may_lead(of: Pipeline) -> bool {
+    &&& of.steps@.len() > 0
+    &&& match of.steps@[0].does {
+        Does::From(source) => is_plain(source) || all_led(source),
+        Does::Row(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether each subquery of a `FROM` starts with a `FROM` of indices or a `ROW`.
+pub(super) open spec fn all_led(of: Source) -> bool {
+    forall|i: int| 0 <= i < of.subqueries@.len() ==> is_led(#[trigger] of.subqueries@[i])
+}
+
+/// Whether a query starts with a `FROM` that has subqueries.
+pub(super) open spec fn is_joined(of: Pipeline) -> bool {
+    of.steps@.len() > 0 && (of.steps@[0].does matches Does::From(source) && !is_plain(source))
+}
+
+/// The start of a query behind a `FROM` with subqueries: the rows of its parts in some order.
+pub(super) open spec fn joined_start(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    by: Joined<'_>,
+) -> Start {
+    let (source, ecs) = (source_of(of), first.env.ecs);
+    Start {
+        is_for: |t: Told|
+            {
+                &&& all_runs_ready(t, ecs, source, by.runs)
+                &&& of_one_shape(cols_in(parts_of(t, ecs, source, by.runs)))
+                &&& by.after.env.series == source.is_series
+                // The rows of a `TS` are in no order that the engine gives them.
+                &&& forall|i: int|
+                    0 <= i < source.subqueries@.len() ==> !of_subquery(
+                        t,
+                        #[trigger] source.subqueries@[i],
+                    ).newest
+            },
+        may: |t: Told, flags: Seq<bool>|
+            |f: Flow|
+                {
+                    &&& in_line(first, source, by.runs)
+                    &&& by.runs.len() == source.subqueries@.len()
+                    &&& joined_may(
+                        parts_of(t, ecs, source, by.runs),
+                        cols_of(by.after.env),
+                        source.is_series,
+                    )(f)
+                },
+        cols: |t: Told, flags: Seq<bool>, cols: Columns| cols == cols_of(by.after.env),
+        series: source.is_series,
+        most,
+        from: 1,
+    }
 }
 
 /// Whether this is how a subquery was lowered.
 pub(super) open spec fn ran(run: Run<'_>, of: Pipeline) -> bool {
     leads_by(
         run.first,
-        source_start(run.first, None, of),
+        source_start(run.first, None, of, by_of(run.been)),
         of.steps@,
         run.been,
         of.steps@.len(),
@@ -67,24 +143,57 @@ pub(super) open spec fn ran(run: Run<'_>, of: Pipeline) -> bool {
     )
 }
 
-/// Whether what the proof of each command of a subquery asks holds.
+/// The same of a subquery of a `FROM`, which has none itself.
+pub(super) open spec fn ran_part(run: Run<'_>, of: Pipeline) -> bool {
+    leads_by(
+        run.first,
+        plain_start(run.first, None, of),
+        of.steps@,
+        run.been,
+        of.steps@.len(),
+        run.now,
+        run.pipe,
+        run.r,
+    )
+}
+
+/// Whether what the proof of each command of a subquery of a `FROM` asks holds.
 pub(super) open spec fn run_ready(t: Told, run: Run<'_>, of: Pipeline) -> bool {
     all_ready(of_subquery(t, of), 1, of.steps@, run.been, of.steps@.len()) && is_for(
         of_subquery(t, of),
         run.first,
-        source_start(run.first, None, of),
+        plain_start(run.first, None, of),
+    )
+}
+
+/// The same of a query that is run for its column, as `IN` does.
+pub(super) open spec fn query_ready(t: Told, run: Run<'_>, of: Pipeline) -> bool {
+    all_ready(of_subquery(t, of), 1, of.steps@, run.been, of.steps@.len()) && is_for(
+        of_subquery(t, of),
+        run.first,
+        source_start(run.first, None, of, by_of(run.been)),
     )
 }
 
 /// What a subquery gives.
 pub(super) open spec fn part_of(t: Told, run: Run<'_>, of: Pipeline) -> Part {
+    part_from(t, run, of, plain_start(run.first, None, of))
+}
+
+/// What a query gives that is run for its column.
+pub(super) open spec fn query_part(t: Told, run: Run<'_>, of: Pipeline) -> Part {
+    part_from(t, run, of, source_start(run.first, None, of, by_of(run.been)))
+}
+
+/// What comes of the commands of a query behind `start`.
+pub(super) open spec fn part_from(t: Told, run: Run<'_>, of: Pipeline, start: Start) -> Part {
     let own = of_subquery(t, of);
     Part {
         cols: cols_of(run.now.env),
         series: run.now.env.series,
         may: turned(
             run.pipe.turns(),
-            led_by(from_may(own, source_of(of)), 1, own, of.steps@, run.been, of.steps@.len()),
+            led_by(begins(own, start, run.been), 1, own, of.steps@, run.been, of.steps@.len()),
         ),
     }
 }
@@ -110,20 +219,22 @@ pub(super) open spec fn main_part(t: Told, ecs: bool, of: Source) -> Seq<Part> {
 }
 
 /// Whether a `FROM` of several parts is one that is proved, in a lowering at its start:
-/// each subquery starts with a `FROM` of indices.
+/// each subquery starts with a `FROM` of indices or a `ROW`.
 pub(super) open spec fn starts_several(l: Lower<'_>, of: Source) -> bool {
     &&& l.env.columns.0@.len() == 0
     &&& l.aggs is None
     &&& l.carried@.len() == 0
-    &&& forall|i: int| 0 <= i < of.subqueries@.len() ==> is_led(#[trigger] of.subqueries@[i])
+    &&& all_led(of)
 }
 
 /// Whether the subqueries were lowered one after the other, from `first` on.
 pub(super) open spec fn in_line(first: Lower<'_>, of: Source, runs: Seq<Run<'_>>) -> bool {
     &&& runs.len() <= of.subqueries@.len()
     &&& forall|i: int|
-        0 <= i < runs.len() ==> ran(#[trigger] runs[i], of.subqueries@[i]) && runs[i].first.text@
+        0 <= i < runs.len() ==> ran_part(#[trigger] runs[i], of.subqueries@[i]) && runs[i].first.text@
             == first.text@ && runs[i].first.s.named() == named_before(first, runs, i)
+            && runs[i].first.names@ == first.names@ && runs[i].first.last_cut <= first.last_cut
+            && is_begun(runs[i].first, of.subqueries@[i])
 }
 
 /// The plans that the session had before subquery `i`.
@@ -162,6 +273,10 @@ pub(super) open spec fn is_several(
 ) -> bool {
     &&& in_line(first, of, runs)
     &&& runs.len() == of.subqueries@.len()
+    &&& now.aggs is None
+    &&& now.carried == first.carried
+    &&& now.last_cut == first.last_cut
+    &&& now.names == first.names
     &&& forall|t: Told| #[trigger]
         all_runs_ready(t, first.env.ecs, of, runs) && of_one_shape(
             cols_in(parts_of(t, first.env.ecs, of, runs)),
@@ -173,6 +288,23 @@ pub(super) open spec fn is_several(
                 0 <= i < parts.len() ==> alike((#[trigger] parts[i]).cols, cols_of(now.env))
             &&& tidy(r, h, cols_of(now.env))
         }
+}
+
+/// The same, with what the lowering knows of the rows then: where no subquery ends in a `SORT`
+/// whose order is open, it is what it knew before.
+pub(super) open spec fn came_several(
+    first: Lower<'_>,
+    had: Pipe,
+    of: Source,
+    runs: Seq<Run<'_>>,
+    now: Lower<'_>,
+    pipe: Pipe,
+    r: Json,
+) -> bool {
+    &&& is_several(first, of, runs, now, r)
+    &&& pipe.most == had.most
+    &&& (forall|i: int| 0 <= i < runs.len() ==> (#[trigger] runs[i]).pipe.turns().len() == 0)
+        ==> pipe == had
 }
 
 /// Which way the rows of a `TS` are put, nothing in the frame reads.
@@ -194,31 +326,30 @@ proof fn lemma_newest(
     }
 }
 
-/// What a subquery gives, said of the engine of the whole query, with the plans named since.
-pub(super) proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
+/// What a query gives, said of the engine of the whole query, with the plans named since.
+pub(super) proof fn lemma_query_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
     requires
         ran(run, of),
-        run_ready(t, run, of),
-        is_led(of),
+        query_ready(t, run, of),
         more.t == t,
         run.now.s.named().is_prefix_of(more.named),
     ensures
         gives(
             run.r,
             more,
-            part_of(t, run, of).cols,
-            part_of(t, run, of).series,
-            part_of(t, run, of).may,
+            query_part(t, run, of).cols,
+            query_part(t, run, of).series,
+            query_part(t, run, of).may,
         ),
-        tidy(run.r, more, part_of(t, run, of).cols),
+        tidy(run.r, more, query_part(t, run, of).cols),
 {
     let own = of_subquery(t, of);
-    let part = part_of(t, run, of);
+    let part = query_part(t, run, of);
     let n = of.steps@.len();
     assert(all_ready(own, 1, of.steps@, run.been, n) && is_for(
         own,
         run.first,
-        source_start(run.first, None, of),
+        source_start(run.first, None, of, by_of(run.been)),
     ));
     let h = How { t: own, named: run.now.s.named() };
     let wide = How { t: own, named: more.named };
@@ -258,6 +389,28 @@ pub(super) proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: 
     reveal(tidy);
 }
 
+/// The same of a subquery of a `FROM`.
+proof fn lemma_part_given(t: Told, run: Run<'_>, of: Pipeline, more: How)
+    requires
+        ran_part(run, of),
+        run_ready(t, run, of),
+        is_led(of),
+        more.t == t,
+        run.now.s.named().is_prefix_of(more.named),
+    ensures
+        gives(
+            run.r,
+            more,
+            part_of(t, run, of).cols,
+            part_of(t, run, of).series,
+            part_of(t, run, of).may,
+        ),
+        tidy(run.r, more, part_of(t, run, of).cols),
+{
+    assert(!is_joined(of));
+    lemma_query_given(t, run, of, more);
+}
+
 /// The plans only grow from one subquery to the next.
 proof fn lemma_line_grows(t: Told, first: Lower<'_>, of: Source, runs: Seq<Run<'_>>, i: int, j: int)
     requires
@@ -273,7 +426,7 @@ proof fn lemma_line_grows(t: Told, first: Lower<'_>, of: Source, runs: Seq<Run<'
     if i < j {
         lemma_line_grows(t, first, of, runs, i, j - 1);
         assert(run_ready(t, runs[j], of.subqueries@[j]));
-        assert(ran(runs[j], of.subqueries@[j]));
+        assert(ran_part(runs[j], of.subqueries@[j]));
         assert(extends(runs[j].first, runs[j].now));
         assert(runs[j].first.s.named() == runs[j - 1].now.s.named());
     } else {
@@ -350,7 +503,7 @@ proof fn lemma_one_part(
         assert(inputs[i].1 == runs[k].now.env && inputs[i].0.formal() == runs[k].r);
         assert(parts[i] == part_of(t, runs[k], sub));
         assert(run_ready(t, runs[k], sub));
-        assert(ran(runs[k], sub));
+        assert(ran_part(runs[k], sub));
         assert(is_led(sub));
         lemma_line_grows(t, first, of, runs, k, runs.len() - 1);
         lemma_part_given(t, runs[k], sub, h);
@@ -400,6 +553,10 @@ pub(super) proof fn lemma_is_several(
         now.s.named() == named_before(first, runs, runs.len() as int),
         are_parts(first, of, runs, inputs),
         now.env.series == exists|i: int| 0 <= i < inputs.len() && (#[trigger] inputs[i]).1.series,
+        now.aggs is None,
+        now.carried == first.carried,
+        now.last_cut == first.last_cut,
+        now.names == first.names,
         of_one_shape(cols_each(inputs)) ==> {
             &&& forall|i: int|
                 0 <= i < inputs.len() ==> alike(#[trigger] cols_each(inputs)[i], cols_of(now.env))

@@ -43,12 +43,16 @@ use super::looked::{is_look_of, names_of};
 use super::looked_proof::looks_as;
 use super::meaning::{Columns, single, stored, value};
 use super::renamed_proof::lemma_put_at;
+use super::joined_proof::joined_may;
+use super::several_proof::{
+    Joined, Run, is_joined, is_led, joined_start, part_of, parts_of, ran_part, run_ready,
+};
 use super::sorted::last_cut;
 use super::sorted_proof::{first_step, in_turn, turned};
 use super::staged::then;
 use super::stages::{
     Flow, Told, all_titled, asked, closed, ended, eval_command, evaled, fork_union, last_named,
-    nothing, of_branch, of_events, put, rearranged, series_stats, step, taken_first, title, titles,
+    from_command, nothing, of_branch, of_events, of_subquery, put, rearranged, series_stats, step, taken_first, title, titles,
     without_hidden,
 };
 use super::stats_named;
@@ -56,11 +60,12 @@ use super::stats_over_proof::over_alike;
 use super::stats_proof::alike_rows;
 use super::stats_weighed_proof::{lemma_command_out, lemma_inline_out, written_out};
 use super::steps::{
-    Been, Parts, Start, Way, all_ready, as_known, begins, cols_go, computes, first_most,
+    Been, Parts, Start, Way, all_ready, as_known, begins, by_of, cols_go, computes, first_most,
     fork_branches, fork_start, forked_from, has_been, is_begun, is_for, is_left, is_ready,
     is_sayable, is_way, joined_so, leads_by, led, led_by, most_after, most_by, one_ready, pinned,
-    source_start, stirred,
+    plain_start, source_of, source_start, stirred,
 };
+use super::united_proof::one_of_each;
 use super::value::doubled;
 
 verus! {
@@ -261,8 +266,73 @@ pub(super) open spec fn stepped(
     }
 }
 
-/// The source of a query.
-pub(super) open spec fn started(t: Told, of: Pipeline, got: Flow) -> bool {
+/// The source of a query: a `FROM` with subqueries puts together what each of them gives
+/// ([`sub_ran`]) and the rows of its indices.
+pub(super) open spec fn started(
+    t: Told,
+    names: Seq<String>,
+    of: Pipeline,
+    most: u32,
+    got: Flow,
+) -> bool {
+    if is_joined(of) {
+        exists|subs: Seq<Flow>, meant: Flow| #[trigger]
+            joins_so(t, names, of, most, subs, meant) && looks_like(meant, got)
+    } else {
+        begun_so(t, of, got)
+    }
+}
+
+/// Whether `meant` is what a `FROM` with subqueries puts together of the tables `subs`, one that
+/// each subquery gives.
+pub(super) open spec fn joins_so(
+    t: Told,
+    names: Seq<String>,
+    of: Pipeline,
+    most: u32,
+    subs: Seq<Flow>,
+    meant: Flow,
+) -> bool {
+    let source = source_of(of);
+    &&& subs.len() == source.subqueries@.len()
+    &&& forall|i: int|
+        0 <= i < subs.len() ==> sub_ran(
+            of_subquery(t, source.subqueries@[i]),
+            names,
+            source.subqueries@[i],
+            most,
+            #[trigger] subs[i],
+        )
+    &&& from_command(t, source, subs, meant)
+}
+
+/// What a subquery of a `FROM` gives, all its commands one after another, in some order.
+pub(super) open spec fn sub_ran(
+    t: Told,
+    names: Seq<String>,
+    of: Pipeline,
+    most: u32,
+    out: Flow,
+) -> bool {
+    exists|begun: Flow, last: Flow|
+        {
+            &&& begun_so(t, of, begun)
+            &&& #[trigger] run_from(
+                t,
+                names,
+                of,
+                behind_source(of),
+                of.steps@.len(),
+                most,
+                begun,
+                last,
+            )
+            &&& in_some_order(out, last)
+        }
+}
+
+/// A source without subqueries.
+pub(super) open spec fn begun_so(t: Told, of: Pipeline, got: Flow) -> bool {
     match of.steps@[0].does {
         Does::Row(fields) => evaled_so(
             t,
@@ -386,7 +456,7 @@ pub(super) open spec fn run_so(
     decreases n,
 {
     if n <= 1 {
-        started(t, of, got)
+        started(t, names, of, most, got)
     } else {
         exists|before: Flow|
             run_so(t, names, of, (n - 1) as nat, most, before) && #[trigger] went(
@@ -1004,8 +1074,8 @@ proof fn lemma_standing_step(
 }
 
 // The commands, one after another --------------------------------------------------------
-/// The source of a query gives what `stages` says of it.
-proof fn lemma_started(
+/// A source without subqueries gives what `stages` says of it.
+proof fn lemma_begun(
     first: Lower<'_>,
     of: Pipeline,
     been: Seq<Been<'_>>,
@@ -1015,15 +1085,16 @@ proof fn lemma_started(
 )
     requires
         is_begun(first, of),
-        is_for(t, first, source_start(first, None, of)),
-        pinned(t, source_start(first, None, of), of.steps@, been, 1, cols),
-        begins(t, source_start(first, None, of), been)(got),
+        !is_joined(of),
+        is_for(t, first, plain_start(first, None, of)),
+        pinned(t, plain_start(first, None, of), of.steps@, been, 1, cols),
+        begins(t, plain_start(first, None, of), been)(got),
     ensures
-        started(t, of, got),
+        begun_so(t, of, got),
 {
     hide(looks_like);
     hide(stands_for);
-    let start = source_start(first, None, of);
+    let start = plain_start(first, None, of);
     match of.steps@[0].does {
         Does::Row(fields) => {
             super::sources_proof::lemma_empty_apart();
@@ -1644,10 +1715,10 @@ proof fn lemma_stepped_since(
 }
 
 /// The commands behind the source of a query are walked from there.
-proof fn lemma_source_since(first: Lower<'_>, of: Pipeline)
+proof fn lemma_source_since(first: Lower<'_>, of: Pipeline, by: Joined<'_>)
     ensures
-        source_start(first, None, of).from == 1,
-        since_of(source_start(first, None, of)) == behind_source(of),
+        source_start(first, None, of, by).from == 1,
+        since_of(source_start(first, None, of, by)) == behind_source(of),
 {
 }
 
@@ -1722,6 +1793,105 @@ proof fn lemma_run_more(
     hide(went);
 }
 
+/// A subquery of a `FROM` gives what `stages` says of its commands one after another.
+proof fn lemma_sub_ran(run: Run<'_>, of: Pipeline, t: Told, cut: u32, out: Flow)
+    requires
+        ran_part(run, of),
+        is_led(of),
+        is_begun(run.first, of),
+        run_ready(t, run, of),
+        run.pipe.turns().len() == 0,
+        !of_subquery(t, of).newest,
+        run.first.last_cut <= cut,
+        (part_of(t, run, of).may)(out),
+    ensures
+        sub_ran(of_subquery(t, of), run.first.names@, of, cut, out),
+{
+    hide(led_by);
+    hide(one_ready);
+    hide(has_been);
+    hide(run_from);
+    hide(begun_so);
+    hide(super::fits::extends);
+    hide(super::steps::is_steady);
+    let own = of_subquery(t, of);
+    let (start, n) = (plain_start(run.first, None, of), of.steps@.len());
+    let found = lemma_some_order(Seq::empty(), out.rows);
+    let last = Flow { rows: in_turn(out.rows, found), ..out };
+    let begun = begins(own, start, run.been);
+    assert(run.pipe.turns() =~= Seq::empty());
+    assert(led_by(begun, 1, own, of.steps@, run.been, n)(last));
+    assert(is_for(own, run.first, start) && all_ready(own, 1, of.steps@, run.been, n));
+    assert(walks(run.first, start, of, run.been, n, own, cut));
+    let cols = cols_of(run.now.env);
+    let base = lemma_ran(run.first, start, begun, of, run.been, own, cols, cut, n, last);
+    let firsts = if n > 1 {
+        lemma_walked(run.first, start, of, run.been, n, own, cut, 1);
+        cols_of(run.been[1].l.env)
+    } else {
+        cols
+    };
+    lemma_begun(run.first, of, run.been, own, firsts, base);
+    assert(since_of(start) == behind_source(of));
+    assert(in_some_order(out, last));
+}
+
+/// A `FROM` with subqueries gives what `stages` says of it.
+proof fn lemma_joined_started(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    t: Told,
+    cut: u32,
+    got: Flow,
+)
+    requires
+        is_begun(first, of),
+        is_joined(of),
+        first.last_cut <= cut,
+        is_for(t, first, joined_start(first, None, of, by_of(been))),
+        begins(t, joined_start(first, None, of, by_of(been)), been)(got),
+    ensures
+        started(t, first.names@, of, cut, got),
+{
+    hide(sub_ran);
+    hide(looks_like);
+    hide(run_ready);
+    hide(part_of);
+    hide(ran_part);
+    hide(from_command);
+    let (source, by, ecs) = (source_of(of), by_of(been), first.env.ecs);
+    let parts = parts_of(t, ecs, source, by.runs);
+    let cols = cols_of(by.after.env);
+    assert(joined_may(parts, cols, source.is_series)(got));
+    let (subs, found) = choose|subs: Seq<Flow>, found: Seq<int>|
+        one_of_each(parts, subs) && super::joined_proof::all_tidy(
+            cols,
+            super::stages::all_rows(subs),
+        ) && #[trigger] super::joined_proof::put_so(subs, found, got.rows);
+    let main = super::several_proof::count_main(source);
+    assert(super::several_proof::main_part(t, ecs, source).len() == main);
+    assert(super::united_proof::cols_in(parts).len() == parts.len());
+    assert(source.subqueries@.len() > 0);
+    let meant = super::joined_proof::lemma_joined_meant(t, source, ecs, parts, subs, found, got);
+    let rest = subs.skip(main);
+    assert forall|i: int| 0 <= i < rest.len() implies sub_ran(
+        of_subquery(t, source.subqueries@[i]),
+        first.names@,
+        source.subqueries@[i],
+        cut,
+        #[trigger] rest[i],
+    ) by {
+        let sub = source.subqueries@[i];
+        assert(rest[i] == subs[i + main]);
+        assert(parts[i + main] == part_of(t, by.runs[i], sub));
+        assert((parts[i + main].may)(subs[i + main]));
+        assert(is_led(sub));
+        lemma_sub_ran(by.runs[i], sub, t, cut, rest[i]);
+    }
+    assert(joins_so(t, first.names@, of, cut, rest, meant));
+}
+
 /// The source of a query, and the commands behind it up to the first `FORK`.
 pub(super) proof fn lemma_run(
     first: Lower<'_>,
@@ -1735,10 +1905,10 @@ pub(super) proof fn lemma_run(
 )
     requires
         is_begun(first, of),
-        walks(first, source_start(first, None, of), of, been, n, t, cut),
+        walks(first, source_start(first, None, of, by_of(been)), of, been, n, t, cut),
         1 <= n,
-        pinned(t, source_start(first, None, of), of.steps@, been, n, cols),
-        led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, n)(got),
+        pinned(t, source_start(first, None, of, by_of(been)), of.steps@, been, n, cols),
+        led_by(begins(t, source_start(first, None, of, by_of(been)), been), 1, t, of.steps@, been, n)(got),
     ensures
         run_so(t, first.names@, of, n, cut, got),
 {
@@ -1752,8 +1922,8 @@ pub(super) proof fn lemma_run(
     hide(is_begun);
     hide(most_known);
     hide(source_start);
-    let start = source_start(first, None, of);
-    lemma_source_since(first, of);
+    let start = source_start(first, None, of, by_of(been));
+    lemma_source_since(first, of, by_of(been));
     let begun = begins(t, start, been);
     let base = lemma_ran(first, start, begun, of, been, t, cols, cut, n, got);
     let firsts = if n > 1 {
@@ -1765,7 +1935,19 @@ pub(super) proof fn lemma_run(
     assert(is_for(t, first, start)) by {
         reveal(walks);
     }
-    lemma_started(first, of, been, t, firsts, base);
+    assert(started(t, first.names@, of, cut, base)) by {
+        reveal(walks);
+        reveal(source_start);
+        if is_joined(of) {
+            assert(begins(t, start, been)(base)) by {
+                reveal(begins);
+            }
+            lemma_joined_started(first, of, been, t, cut, base);
+        } else {
+            lemma_begun(first, of, been, t, firsts, base);
+            reveal(started);
+        }
+    }
     assert(run_so(t, first.names@, of, 1, cut, base)) by {
         reveal_with_fuel(run_so, 1);
     }
@@ -1872,7 +2054,7 @@ proof fn lemma_forked(
         begins(t, fork_start(first, None, of, k, parts), been)(got),
     ensures
         led_by(
-            begins(t, source_start(first, None, of), parts.been),
+            begins(t, source_start(first, None, of, by_of(parts.been)), parts.been),
             1,
             t,
             of.steps@,
@@ -1894,7 +2076,7 @@ proof fn lemma_forked(
     let b = forked_from(parts);
     let branches = fork_branches(of.steps@[k as int].does);
     let may = led_by(
-        begins(t, source_start(first, None, of), parts.been),
+        begins(t, source_start(first, None, of, by_of(parts.been)), parts.been),
         1,
         t,
         of.steps@,
@@ -1953,7 +2135,7 @@ pub(super) proof fn lemma_run_forked(
         k < n,
         leads_by(
             first,
-            source_start(first, None, of),
+            source_start(first, None, of, by_of(parts.been)),
             of.steps@,
             parts.been,
             k,
@@ -1995,8 +2177,8 @@ pub(super) proof fn lemma_run_forked(
     hide(most_known);
     hide(super::steps::is_steady);
     hide(source_start);
-    let (source, start) = (source_start(first, None, of), fork_start(first, None, of, k, parts));
-    lemma_source_since(first, of);
+    let (source, start) = (source_start(first, None, of, by_of(parts.been)), fork_start(first, None, of, k, parts));
+    lemma_source_since(first, of, by_of(parts.been));
     let (begun, since) = (begins(t, start, been), since_of(start));
     assert(since == Since { from: k + 1, most: None });
     let base = lemma_ran(parts.after, start, begun, of, been, t, cols, cut, n, got);
@@ -2033,7 +2215,7 @@ pub(super) proof fn lemma_cut_last(
         is_begun(first, of.main),
         walks(
             first,
-            source_start(first, None, of.main),
+            source_start(first, None, of.main, by_of(been)),
             of.main,
             been,
             of.main.steps@.len(),
@@ -2044,7 +2226,7 @@ pub(super) proof fn lemma_cut_last(
         !t.newest,
         pinned(
             t,
-            source_start(first, None, of.main),
+            source_start(first, None, of.main, by_of(been)),
             of.main.steps@,
             been,
             of.main.steps@.len(),
@@ -2053,7 +2235,7 @@ pub(super) proof fn lemma_cut_last(
         first.names@ == of.names@,
         then(
             led_by(
-                begins(t, source_start(first, None, of.main), been),
+                begins(t, source_start(first, None, of.main, by_of(been)), been),
                 1,
                 t,
                 of.main.steps@,
@@ -2080,7 +2262,7 @@ pub(super) proof fn lemma_cut_last(
     let n = of.main.steps@.len();
     let most = last_cut(context, of.is_limited, series_stats(of.main.steps@));
     let may = led_by(
-        begins(t, source_start(first, None, of.main), been),
+        begins(t, source_start(first, None, of.main, by_of(been)), been),
         1,
         t,
         of.main.steps@,
@@ -2110,7 +2292,7 @@ pub(super) proof fn lemma_cut_forked(
         k < of.main.steps@.len(),
         leads_by(
             first,
-            source_start(first, None, of.main),
+            source_start(first, None, of.main, by_of(parts.been)),
             of.main.steps@,
             parts.been,
             k,

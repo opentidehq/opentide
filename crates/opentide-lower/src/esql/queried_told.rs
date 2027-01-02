@@ -15,7 +15,7 @@ use super::fits::{cols_of, extends, finds_in, no_query};
 use super::meaning::one_column;
 use super::queried_found::{column_values, is_findings, lemma_finds, not_nested};
 use super::queried_proof::{found_under, has_table, is_found, reads_found};
-use super::several_proof::{Run, is_led, ran};
+use super::several_proof::{Run, may_lead, ran};
 use super::staged::{How, is_read, is_table, lemma_named_read, once_of, once_place, with_left};
 use super::stages::only_column;
 use super::steps::is_begun;
@@ -77,7 +77,7 @@ pub(super) open spec fn rows_at(
 /// Whether a lowering has made the two plans of a query in parentheses, behind those it had.
 pub(super) open spec fn makes_both(before: Lower<'_>, after: Lower<'_>, sub: Pipeline) -> bool {
     &&& has_both(after.s.named(), sub)
-    &&& is_led(sub) ==> exists|run: Run<'_>, i: int, set: Seq<(String, Term)>|
+    &&& may_lead(sub) ==> exists|run: Run<'_>, i: int, set: Seq<(String, Term)>|
         {
             &&& #[trigger] rows_at(after.s.named(), run, i, set)
             &&& both_at(after.s.named(), sub, i, i + 1)

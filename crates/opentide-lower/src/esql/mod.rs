@@ -106,6 +106,8 @@ mod queried;
 #[cfg(verus_keep_ghost)]
 mod queried_found;
 #[cfg(verus_keep_ghost)]
+mod joined_proof;
+#[cfg(verus_keep_ghost)]
 mod queried_meant;
 #[cfg(verus_keep_ghost)]
 mod queried_proof;

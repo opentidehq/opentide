@@ -27,8 +27,9 @@ use super::metadata_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::several_proof::{
-    Run, are_parts, count_main, in_line, is_led, is_main, is_several, lemma_is_several,
-    named_before, ran, starts_several,
+    Run, all_led, are_parts, came_several, count_main, in_line, is_led, is_main, is_several,
+    lemma_is_several, may_lead,
+    named_before, ran, ran_part, starts_several,
 };
 use super::sorted::{Pipe, left_out};
 #[cfg(verus_keep_ghost)]
@@ -174,7 +175,7 @@ impl Lower<'_> {
                     ) && tidy(r.formal(), h, cols_of(final(self).env))
             },
             !is_plain(*of) && starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
-                #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
+                #[trigger] came_several(*old(self), *old(pipe), *of, runs, *final(self), *final(pipe), r.formal()),
     )]
     pub(super) fn from(
         &mut self,
@@ -283,7 +284,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
-                #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
+                #[trigger] came_several(*old(self), *old(pipe), *of, runs, *final(self), *final(pipe), r.formal()),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -294,6 +295,7 @@ impl Lower<'_> {
             let ghost first = *self;
             let ghost mut runs: Seq<Run<'_>> = Seq::empty();
             let ghost is_mine = starts_several(*self, *of);
+            let ghost had = *pipe;
         }
         proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
         let mut inputs: Vec<(Plan, Env)> = Vec::new();
@@ -320,6 +322,9 @@ impl Lower<'_> {
                 is_mine == starts_several(first, *of),
                 is_mine ==> {
                     &&& self.aggs is None
+                    &&& self.carried == first.carried
+                    &&& last_cut == first.last_cut
+                    &&& *pipe == had
                     &&& self.carried@.len() == 0
                     &&& runs.len() == n
                     &&& in_line(first, *of, runs)
@@ -328,27 +333,31 @@ impl Lower<'_> {
                 },
         ))]
         while n < of.subqueries.len() {
-            proof_decl! { let ghost (before, had) = (*self, runs); }
+            proof_decl! { let ghost (before, earlier) = (*self, runs); }
             let sub = &of.subqueries[n];
             // As in a branch of a `FORK`.
             self.last_cut = if is_read { 0 } else { last_cut };
+            proof_decl! { let ghost cut = self.last_cut; }
             let (plan, own) = self.subquery(sub);
             proof! {
                 if is_mine {
                     assert(is_led(of.subqueries@[n as int]));
-                    let run = choose|run: Run<'_>| #[trigger] ran(run, *sub)
+                    let run = choose|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
+                        && run.first.names == before.names && run.first.last_cut == cut
                         && run.first.text@ == before.text@ && run.first.s == before.s
                         && run.now.env == self.env && run.now.s == self.s && run.r == plan.formal()
                         && run.pipe == own;
                     runs = runs.push(run);
-                    assert forall|i: int| 0 <= i < runs.len() implies ran(
+                    assert forall|i: int| 0 <= i < runs.len() implies ran_part(
                         #[trigger] runs[i], of.subqueries@[i]) && runs[i].first.text@ == first.text@
-                        && runs[i].first.s.named() == named_before(first, runs, i) by {
+                        && runs[i].first.s.named() == named_before(first, runs, i)
+                        && runs[i].first.names@ == first.names@ && runs[i].first.last_cut <= first.last_cut
+                        && is_begun(runs[i].first, of.subqueries@[i]) by {
                         if i < n {
-                            assert(runs[i] == had[i]);
-                            assert(i > 0 ==> runs[i - 1] == had[i - 1]);
+                            assert(runs[i] == earlier[i]);
+                            assert(i > 0 ==> runs[i - 1] == earlier[i - 1]);
                         } else {
-                            assert(i > 0 ==> runs[i - 1] == had[i - 1]);
+                            assert(i > 0 ==> runs[i - 1] == earlier[i - 1]);
                         }
                     }
                 }
@@ -365,8 +374,8 @@ impl Lower<'_> {
                         if i < before_it.len() {
                             assert(pipes@[i] == before_it[i]);
                             if before_it[i].turns().len() > 0 {
-                                let k = choose|k: int| 0 <= k < had.len() && (#[trigger] had[k]).pipe.turns().len() > 0;
-                                assert(runs[k] == had[k]);
+                                let k = choose|k: int| 0 <= k < earlier.len() && (#[trigger] earlier[k]).pipe.turns().len() > 0;
+                                assert(runs[k] == earlier[k]);
                             }
                         }
                     }
@@ -375,7 +384,7 @@ impl Lower<'_> {
                         == runs[i - main].r && inputs@[i].1 == runs[i - main].now.env by {
                         if i < given.len() {
                             assert(inputs@[i] == given[i]);
-                            assert(runs[i - main] == had[i - main]);
+                            assert(runs[i - main] == earlier[i - main]);
                         }
                     }
                     assert(main == 1 ==> inputs@[0] == given[0]);
@@ -397,8 +406,10 @@ impl Lower<'_> {
                     let k = choose|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).pipe.turns().len() > 0;
                     assert(runs[k].pipe.turns().len() > 0);
                     assert(is_several(first, *of, runs, *self, r.formal()));
+                    assert(came_several(first, had, *of, runs, *self, *pipe, r.formal()));
                 } else {
                     lemma_is_several(first, *of, runs, all, *self, r.formal());
+                    assert(came_several(first, had, *of, runs, *self, *pipe, r.formal()));
                 }
             }
         }
@@ -517,7 +528,8 @@ impl Lower<'_> {
             final(self).aggs == old(self).aggs,
             final(self).carried == old(self).carried,
             extends(*old(self), *final(self)),
-            is_led(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
+            may_lead(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub) && is_begun(run.first, *sub)
+                && run.first.names == old(self).names && run.first.last_cut == old(self).last_cut
                 && run.first.text@ == old(self).text@ && run.first.s == old(self).s
                 && run.now.env == final(self).env && run.now.s == final(self).s
                 && run.r == r.0.formal() && run.pipe == r.1,
@@ -548,11 +560,11 @@ impl Lower<'_> {
         proof_decl! { let ghost (first, begun) = (*self, pipe); }
         let r = self.pipeline(sub, None, &mut pipe);
         proof! {
-            if is_led(*sub) {
+            if may_lead(*sub) {
                 assert(begun.turns() =~= Seq::empty());
                 assert(starts(first, begun, *sub));
                 let been = choose|been: Seq<Been<'_>>| #[trigger] leads_by(
-                    first, source_start(first, None, *sub), sub.steps@, been, sub.steps@.len(), *self, pipe, r.formal(),
+                    first, source_start(first, None, *sub, by_of(been)), sub.steps@, been, sub.steps@.len(), *self, pipe, r.formal(),
                 );
                 let run = Run { first, been, now: *self, pipe, r: r.formal() };
                 assert(ran(run, *sub));
@@ -600,7 +612,7 @@ impl Lower<'_> {
                         ) && tidy(r.formal(), h, cols_of(final(self).env))
                 }
                 &&& !is_plain(of) && starts_several(*old(self), of) ==> exists|runs: Seq<Run<'_>>|
-                    #[trigger] is_several(*old(self), of, runs, *final(self), r.formal())
+                    #[trigger] came_several(*old(self), *old(pipe), of, runs, *final(self), *final(pipe), r.formal())
             },
             step.does matches Does::Row(fields) ==> {
                 &&& final(pipe).most == Some(1u32)

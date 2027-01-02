@@ -147,9 +147,18 @@ use super::sorting_proof::{covers_sort, keys_static};
 #[cfg(verus_keep_ghost)]
 use super::sorts_proof::{mixed_step, sort_left};
 #[cfg(verus_keep_ghost)]
+use super::several_proof::{
+    Joined, Run, all_runs_ready, came_several, is_joined, is_several, joined_start, parts_of, run_ready,
+    starts_several,
+};
+#[cfg(verus_keep_ghost)]
 use super::sources_proof::{
     from_columns, from_may, is_plain, made_of_row, metadata_of, reads_well, row_ready, row_start,
 };
+#[cfg(verus_keep_ghost)]
+use super::united_proof::{alike, cols_in, of_one_shape};
+#[cfg(verus_keep_ghost)]
+use super::joined_proof::{joined_may, lemma_gives_joined};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, covers, gives, gives_so, is_read, then, where_step};
 #[cfg(verus_keep_ghost)]
@@ -660,6 +669,13 @@ pub(super) ghost struct Been<'q> {
     pub input: Json,
     /// What it decides of the command.
     pub way: Way,
+    /// How the subqueries were lowered, of a `FROM` that has some.
+    pub by: Joined<'q>,
+}
+
+/// How the subqueries of the source were lowered, where it has some.
+pub(super) open spec fn by_of<'q>(been: Seq<Been<'q>>) -> Joined<'q> {
+    been[0].by
 }
 
 /// Where a walk over commands starts: what is said of the table before command `from`, and of
@@ -788,9 +804,24 @@ pub(super) open spec fn first_most(most: Option<u32>, of: Pipeline) -> Option<u3
     }
 }
 
-/// The start of a query: behind its source, a `FROM` or the one row of a `ROW` with its fields
+/// The start of a query: behind its source, which is a `FROM`, with subqueries or without, or a
+/// `ROW`. `by` says how the subqueries were lowered.
+pub(super) open spec fn source_start(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    by: Joined<'_>,
+) -> Start {
+    if is_joined(of) {
+        joined_start(first, most, of, by)
+    } else {
+        plain_start(first, most, of)
+    }
+}
+
+/// The start of a query: behind its source, a `FROM` of indices or the one row of a `ROW` with its fields
 /// set, where the lowering was `first` and had counted at most `most` rows.
-pub(super) open spec fn source_start(first: Lower<'_>, most: Option<u32>, of: Pipeline) -> Start {
+pub(super) open spec fn plain_start(first: Lower<'_>, most: Option<u32>, of: Pipeline) -> Start {
     let (env, named, source) = (first.env, first.s.named(), of.steps@[0].does);
     Start {
         // The source is read as it says. The fields of a `ROW` are proved, and what they ask
@@ -1059,7 +1090,7 @@ pub(super) open spec fn fork_start(
     parts: Parts<'_>,
 ) -> Start {
     let (source, branches) = (
-        source_start(first, most, of),
+        source_start(first, most, of, by_of(parts.been)),
         fork_branches(of.steps@[k as int].does),
     );
     Start {
@@ -1106,7 +1137,7 @@ pub(super) open spec fn leads_forked(
     &&& k < n
     &&& leads_by(
         first,
-        source_start(first, most, of),
+        source_start(first, most, of, by_of(parts.been)),
         of.steps@,
         parts.been,
         k,
@@ -1146,7 +1177,7 @@ proof fn lemma_fork_given(
         k >= 1,
         leads_by(
             first,
-            source_start(first, most, of),
+            source_start(first, most, of, by_of(parts.been)),
             of.steps@,
             parts.been,
             k,
@@ -1173,7 +1204,7 @@ proof fn lemma_fork_given(
         is_given(parts.after, pipe, parts.made, fork_start(first, most, of, k, parts)),
 {
     let start = fork_start(first, most, of, k, parts);
-    let source = source_start(first, most, of);
+    let source = source_start(first, most, of, by_of(parts.been));
     let (mid, after) = (parts.mid, parts.after);
     let branches = fork_branches(of.steps@[k as int].does);
     let b = forked_from(parts);
@@ -1210,12 +1241,15 @@ proof fn lemma_fork_given(
     }
 }
 
-/// Whether a pipeline starts with a `FROM` that is proved or with a `ROW`, in a lowering at its
-/// start.
+/// Whether a pipeline starts with a `FROM` of indices, of subqueries or of both, or with a `ROW`,
+/// in a lowering at its start.
 pub(super) open spec fn is_begun(l: Lower<'_>, of: Pipeline) -> bool {
     &&& of.steps@.len() > 0
     &&& match of.steps@[0].does {
-        Does::From(source) => is_plain(source) && l.env.columns.0@.len() == 0,
+        Does::From(source) => l.env.columns.0@.len() == 0 && (is_plain(source) || starts_several(
+            l,
+            source,
+        )),
         Does::Row(_) => cols_of(l.env) == closed(Map::empty()) && !l.env.series,
         _ => false,
     }
@@ -1369,7 +1403,7 @@ proof fn lemma_leads_on(
     requires
         start.from <= n < steps.len(),
         leads_by(first, start, steps, been, n, before, pipe, input),
-        more == been.push(Been { l: before, turns: pipe.turns(), input, way }),
+        more == been.push(Been { l: before, turns: pipe.turns(), input, way, by: arbitrary() }),
         is_sayable(before, steps[n as int].does) && is_steady(before, pipe.turns()) ==> moves(
             before,
             pipe,
@@ -1399,7 +1433,7 @@ proof fn lemma_leads_on(
     assert(been.is_prefix_of(more)) by {
         assert(more.subrange(0, been.len() as int) =~= been);
     }
-    assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way });
+    assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way, by: arbitrary() });
     assert(start_flags(start, more) == start_flags(start, been)) by {
         if from > 0 {
             assert(more[0] == been[0]);
@@ -1503,7 +1537,7 @@ proof fn lemma_leads_on(
         lemma_led_same(begins(t, start, more), from, t, steps, been, more, n);
         assert(all_ready(t, from, steps, more, n));
         assert(all_ready(t, from, steps, been, n));
-        assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way });
+        assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way, by: arbitrary() });
         assert(one_ready(t, steps, more[n as int], n as int));
         let had = is_serial(start.series, from, steps, n as int);
         assert(serial == (had && !(step.does is Stats)));
@@ -1925,7 +1959,6 @@ proof fn lemma_leads_first(
     requires
         of.steps@[0].does is From || of.steps@[0].does is Row,
         first.carried@.len() == 0,
-        pipe.turns().len() == 0,
         been.len() == 1,
         after.text@ == first.text@,
         extends(first, after),
@@ -1933,19 +1966,20 @@ proof fn lemma_leads_first(
         after.carried == first.carried,
         after.last_cut == first.last_cut,
         pipe.most == first_most(most, of),
-        after.env.series == source_series(of),
         forall|t: Told| #[trigger]
-            is_for(t, first, source_start(first, most, of)) ==> {
+            is_for(t, first, source_start(first, most, of, by_of(been))) ==> {
                 let h = How { t, named: after.s.named() };
+                &&& pipe.turns().len() == 0
+                &&& after.env.series == source_series(of)
                 &&& gives(
                     made,
                     h,
                     cols_of(after.env),
                     source_series(of),
-                    turned(Seq::empty(), begins(t, source_start(first, most, of), been)),
+                    turned(Seq::empty(), begins(t, source_start(first, most, of, by_of(been)), been)),
                 )
                 &&& tidy(made, h, cols_of(after.env))
-                &&& pinned(t, source_start(first, most, of), of.steps@, been, 1, cols_of(after.env))
+                &&& pinned(t, source_start(first, most, of, by_of(been)), of.steps@, been, 1, cols_of(after.env))
             },
         dressed(placed, made),
         now.env == after.env,
@@ -1959,13 +1993,12 @@ proof fn lemma_leads_first(
                 (name, placed),
             ),
     ensures
-        leads_by(first, source_start(first, most, of), of.steps@, been, 1, now, pipe, r),
+        leads_by(first, source_start(first, most, of, by_of(been)), of.steps@, been, 1, now, pipe, r),
 {
     let steps = of.steps@;
-    let start = source_start(first, most, of);
+    let start = source_start(first, most, of, by_of(been));
     let series = source_series(of);
     assert(is_serial(start.series, 1, steps, 1) == series);
-    assert(pipe.turns() =~= Seq::empty());
     assert(texts_in(first.carried@) =~= Seq::empty());
     assert forall|t: Told| #[trigger]
         all_ready(t, 1, steps, been, 1) && is_for(t, first, start) implies {
@@ -1984,6 +2017,7 @@ proof fn lemma_leads_first(
         )
         &&& tidy(r, h, cols_of(now.env))
     } by {
+        assert(pipe.turns() =~= Seq::empty());
         lemma_eased(
             made,
             placed,
@@ -1992,6 +2026,79 @@ proof fn lemma_leads_first(
             How { t, named: now.s.named() },
             cols_of(after.env),
             series,
+            turned(Seq::empty(), begins(t, start, been)),
+        );
+    }
+}
+
+/// The plan of a `FROM` with subqueries gives what the walk behind it starts from.
+proof fn lemma_joined_given(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    had: Pipe,
+    after: Lower<'_>,
+    pipe: Pipe,
+    made: Json,
+)
+    requires
+        is_joined(of),
+        been.len() == 1,
+        had.turns().len() == 0,
+        by_of(been).after == after,
+        came_several(first, had, source_of(of), by_of(been).runs, after, pipe, made),
+    ensures
+        forall|t: Told| #[trigger]
+            is_for(t, first, source_start(first, most, of, by_of(been))) ==> {
+                let h = How { t, named: after.s.named() };
+                &&& pipe.turns().len() == 0
+                &&& after.env.series == source_series(of)
+                &&& gives(
+                    made,
+                    h,
+                    cols_of(after.env),
+                    source_series(of),
+                    turned(Seq::empty(), begins(t, source_start(first, most, of, by_of(been)), been)),
+                )
+                &&& tidy(made, h, cols_of(after.env))
+                &&& pinned(
+                    t,
+                    source_start(first, most, of, by_of(been)),
+                    of.steps@,
+                    been,
+                    1,
+                    cols_of(after.env),
+                )
+            },
+{
+    let (source, runs) = (source_of(of), by_of(been).runs);
+    let start = source_start(first, most, of, by_of(been));
+    let cols = cols_of(after.env);
+    assert forall|t: Told| #[trigger] is_for(t, first, start) implies {
+        let h = How { t, named: after.s.named() };
+        &&& pipe.turns().len() == 0
+        &&& after.env.series == source_series(of)
+        &&& gives(made, h, cols, source_series(of), turned(Seq::empty(), begins(t, start, been)))
+        &&& tidy(made, h, cols)
+        &&& pinned(t, start, of.steps@, been, 1, cols)
+    } by {
+        let h = How { t, named: after.s.named() };
+        let parts = parts_of(t, first.env.ecs, source, runs);
+        assert(all_runs_ready(t, first.env.ecs, source, runs) && of_one_shape(cols_in(parts)));
+        assert forall|i: int| 0 <= i < runs.len() implies (#[trigger] runs[i]).pipe.turns().len()
+            == 0 by {
+            assert(run_ready(t, runs[i], source.subqueries@[i]));
+        }
+        assert(cols_in(parts).len() == parts.len());
+        assert(alike(parts[0].cols, cols));
+        lemma_gives_joined(made, h, parts, cols, source.is_series);
+        super::sorted_proof::lemma_gives_weaker(
+            made,
+            h,
+            cols,
+            source.is_series,
+            turned(Seq::empty(), joined_may(parts, cols, source.is_series)),
             turned(Seq::empty(), begins(t, start, been)),
         );
     }
@@ -2113,7 +2220,7 @@ impl Lower<'_> {
                 ),
             input is None && starts(*old(self), *old(pipe), *of) ==> exists|been: Seq<Been<'_>>|
                 #[trigger] leads_by(
-                    *old(self), source_start(*old(self), old(pipe).most, *of), of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
+                    *old(self), source_start(*old(self), old(pipe).most, *of, by_of(been)), of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
                 ),
             input is Some ==> forall|start: Start| #[trigger]
                 is_given(*old(self), *old(pipe), input->0.formal(), start) && start.from == 0 ==> exists|been: Seq<Been<'_>>|
@@ -2155,7 +2262,7 @@ impl Lower<'_> {
                         first, start, of.steps@, walked, n as nat, *self, *pipe, q.formal(),
                     )),
                 is_mine && n > 0 ==> (plan matches Some(p) && leads_by(
-                    first, source_start(first, begun.most, *of), of.steps@, been, n as nat, *self, *pipe, p.formal(),
+                    first, source_start(first, begun.most, *of, by_of(been)), of.steps@, been, n as nat, *self, *pipe, p.formal(),
                 )),
                 is_mine ==> forall|k: int| #[trigger] one_fork(of.steps@, k) && k < n ==> (plan matches Some(p)
                     && leads_forked(first, begun.most, *of, k as nat, parts, behind, n as nat, *self, *pipe, p.formal())),
@@ -2198,25 +2305,33 @@ impl Lower<'_> {
                         Seq::empty()
                     };
                     let way = Way { flags, left: false, kept: arbitrary(), turns: had.turns(), look: arbitrary(), listed: false, one: false, named: mid.s.named() };
-                    been = seq![Been { l: before, turns: had.turns(), input: so_far, way }];
+                    let by = if is_joined(*of) {
+                        let runs = choose|runs: Seq<Run<'_>>| #[trigger] came_several(first, begun, source_of(*of), runs, mid, *pipe, bare);
+                        Joined { runs, after: mid }
+                    } else {
+                        arbitrary()
+                    };
+                    been = seq![Been { l: before, turns: had.turns(), input: so_far, way, by }];
                     if step.does is Row {
                         let fields = row_fields(step.does);
-                        assert forall|t: Told| #[trigger] is_for(t, first, source_start(first, begun.most, *of)) implies {
+                        assert forall|t: Told| #[trigger] is_for(t, first, source_start(first, begun.most, *of, by_of(been))) implies {
                             let h = How { t, named: mid.s.named() };
-                            &&& gives(bare, h, cols_of(mid.env), false, turned(Seq::empty(), begins(t, source_start(first, begun.most, *of), been)))
+                            &&& gives(bare, h, cols_of(mid.env), false, turned(Seq::empty(), begins(t, source_start(first, begun.most, *of, by_of(been)), been)))
                             &&& tidy(bare, h, cols_of(mid.env))
-                            &&& pinned(t, source_start(first, begun.most, *of), of.steps@, been, 1, cols_of(mid.env))
+                            &&& pinned(t, source_start(first, begun.most, *of, by_of(been)), of.steps@, been, 1, cols_of(mid.env))
                         } by {
                             let start = How { t, named: first.s.named() };
                             assert(eval_given(start, first, fields));
                         }
+                    } else if is_joined(*of) {
+                        lemma_joined_given(first, begun.most, *of, been, begun, mid, *pipe, bare);
                     } else {
-                        assert forall|t: Told| #[trigger] is_for(t, first, source_start(first, begun.most, *of)) implies {
+                        assert forall|t: Told| #[trigger] is_for(t, first, source_start(first, begun.most, *of, by_of(been))) implies {
                             let h = How { t, named: mid.s.named() };
                             let source = source_of(*of);
                             &&& gives(bare, h, cols_of(mid.env), source.is_series, turned(Seq::empty(), from_may(t, source)))
                             &&& tidy(bare, h, cols_of(mid.env))
-                            &&& pinned(t, source_start(first, begun.most, *of), of.steps@, been, 1, cols_of(mid.env))
+                            &&& pinned(t, source_start(first, begun.most, *of, by_of(been)), of.steps@, been, 1, cols_of(mid.env))
                         } by {
                             assert(reads_well(How { t, named: mid.s.named() }.t, source_of(*of), first.env.ecs));
                         }
@@ -2230,7 +2345,7 @@ impl Lower<'_> {
                     let way = choose|way: Way| #[trigger] moves(
                         before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
                     );
-                    let more = walked.push(Been { l: before, turns: had.turns(), input: so_far, way });
+                    let more = walked.push(Been { l: before, turns: had.turns(), input: so_far, way, by: arbitrary() });
                     assert forall|start: Start| #[trigger] is_given(first, begun, given->0.formal(), start) && start.from == 0
                         implies leads_by(first, start, of.steps@, more, (n + 1) as nat, *self, *pipe, eased.formal()) by {
                         lemma_leads_on(
@@ -2243,7 +2358,7 @@ impl Lower<'_> {
                     let way = choose|way: Way| #[trigger] moves(
                         before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
                     );
-                    let one = Been { l: before, turns: had.turns(), input: so_far, way };
+                    let one = Been { l: before, turns: had.turns(), input: so_far, way, by: arbitrary() };
                     let more = been.push(one);
                     if one_fork(of.steps@, n as int) {
                         let branches = fork_branches(step.does);
@@ -2289,8 +2404,9 @@ impl Lower<'_> {
                             }
                         }
                     }
+                    assert(by_of(more) == by_of(been));
                     lemma_leads_on(
-                        first, source_start(first, begun.most, *of), of.steps@, been, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
+                        first, source_start(first, begun.most, *of, by_of(been)), of.steps@, been, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
                         bare, placed, eased.formal(),
                     );
                     been = more;
