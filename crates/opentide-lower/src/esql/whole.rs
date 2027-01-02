@@ -778,6 +778,10 @@ impl Lower<'_> {
         ensures
             whole_says(*old(self), *query, context, *final(self), r.formal()),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     pub(super) fn whole(&mut self, query: &Query, context: Context) -> Plan {
         let mut pipe = Pipe {
             order: Vec::new(),
