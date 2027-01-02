@@ -32538,5 +32538,130 @@
     "_avg": 0.5
    }
   ]
+ },
+ {
+  "name": "avg() with a name in a list reads whole numbers above 2^53 exactly",
+  "query": "[m := avg(n)]",
+  "covers": [
+   "function::avg"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993",
+     "@timestamp": "2025-01-01T00:00:00Z"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "-9007199254740992",
+     "@timestamp": "2025-01-01T00:00:01Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "m": 0.5
+   }
+  ]
+ },
+ {
+  "name": "avg() in a search that stats() runs reads whole numbers above 2^53 exactly",
+  "query": "stats({avg(n)})",
+  "covers": [
+   "function::avg",
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993",
+     "@timestamp": "2025-01-01T00:00:00Z"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "-9007199254740992",
+     "@timestamp": "2025-01-01T00:00:01Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 0.5
+   }
+  ]
+ },
+ {
+  "name": "avg() in bucket() reads whole numbers above 2^53 exactly",
+  "query": "bucket(5min, function=avg(n))",
+  "covers": [
+   "function::avg",
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993",
+     "@timestamp": "2025-01-01T00:00:00Z"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "-9007199254740992",
+     "@timestamp": "2025-01-01T00:00:01Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 0.5,
+    "_bucket": 1767225600000
+   }
+  ]
+ },
+ {
+  "name": "avg() with a name in groupBy reads whole numbers above 2^53 exactly",
+  "query": "groupBy(u, function=[m := avg(n)])",
+  "covers": [
+   "function::avg",
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993",
+     "@timestamp": "2025-01-01T00:00:00Z"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "-9007199254740992",
+     "@timestamp": "2025-01-01T00:00:01Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "m": 0.5,
+    "u": "a"
+   }
+  ]
  }
 ]
