@@ -806,6 +806,37 @@ fn bare(node: &SyntaxNode) -> SyntaxNode {
     node
 }
 
+/// Whether an `AND` in a condition has `n IS NULL` as a side of its own. `NOT n IS NOT NULL` is
+/// read only after the sums are solved.
+// unproved(library): it walks a `rowan` node
+fn asks_null(node: &SyntaxNode) -> bool {
+    let mut stack = vec![bare(node)];
+    while let Some(part) = stack.pop() {
+        if let Some(of) = denied(&part) {
+            stack.push(bare(&of));
+        } else if is_logic(&part) {
+            let sides = chain(&part, part.kind());
+            let is_test =
+                |side: &SyntaxNode| side.kind() == K::IS_NULL_EXPRESSION && !has(side, K::NOT_KW);
+            // `n IS NULL OR n IS NULL OR false` is `n IS NULL`.
+            let is_one = |side: &SyntaxNode| {
+                let parts = chain(side, K::OR_EXPRESSION);
+                side.kind() == K::OR_EXPRESSION
+                    && parts.iter().any(is_test)
+                    && parts
+                        .iter()
+                        .all(|of| is_test(of) || of.kind() == K::BOOLEAN)
+            };
+            let is_asked = |side: &SyntaxNode| is_test(side) || is_one(side);
+            if part.kind() == K::AND_EXPRESSION && sides.iter().any(is_asked) {
+                return true;
+            }
+            stack.extend(sides);
+        }
+    }
+    false
+}
+
 /// The parts of a chain of one connective, in their order, whatever its parentheses. A
 /// loop, since a chain may nest as deep as the parser reads.
 // unproved(library): it walks `rowan` nodes
@@ -3589,10 +3620,7 @@ impl Reader<'_> {
             sides: Vec::new(),
             things: RefCell::new(Vec::new()),
             read: Vec::new(),
-            asks_null: sides.iter().any(|side| {
-                let (of, is_not) = plainly(side);
-                of.kind() == K::IS_NULL_EXPRESSION && has(&of, K::NOT_KW) == is_not
-            }),
+            asks_null: asks_null(node),
         };
         let written = self.sides(node, &mut told, depth);
         let of = written.simplified(&mut told, is_where);
@@ -3642,6 +3670,11 @@ impl Reader<'_> {
         if let Some(of) = denied(&node)
             && (is_logic(&of) || can_be_list(&of) || denied(&of).is_some())
         {
+            // `NOT (NOT n == 3)` is `n == 3`, which another side may settle.
+            let twice = denied(&bare(&of)).map(|of| bare(&of));
+            if let Some(of) = twice.filter(|of| of.kind() == K::COMPARISON) {
+                return self.sides(&of, told, depth + 1);
+            }
             return Sides::Not(Box::new(self.sides(&of, told, depth + 1)));
         }
         let of = self.expr(&node, depth);
