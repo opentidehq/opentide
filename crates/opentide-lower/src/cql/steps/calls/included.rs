@@ -10,10 +10,14 @@
 //! other form, a name that the query gives a table of its own, a column of the query's own
 //! names, of `@` or of the key, and rows in an order of their own, are left to `join_entry`.
 
+#[cfg(verus_keep_ghost)]
+use super::super::super::keyed_test::{How, exact, keys_as};
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
 
 use super::super::super::steps::written::{
@@ -906,7 +910,7 @@ proof fn lemma_run(
 )
     requires
         takes_one(w, p, cond, file, inc),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         vs.len() == columns.len(),
         forall|k: int|
             0 <= k < columns.len() ==> at.params.contains_pair(param(k), #[trigger] vs[k])
@@ -949,8 +953,8 @@ proof fn lemma_run(
     let window = *keep->Keep_input;
     let filtered = *window->Window_input;
     let set = p->Map_set;
-    let holds = |row: Record| meets_all(vs, columns, row);
-    lemma_rows_met(w, filtered, at.part(0).part(0).part(0), cond, columns, file, vs);
+    let holds = |row: Record| meets_all(Mode::Exact, Folding::Exact, vs, columns, row);
+    lemma_rows_met(exact(), w, filtered, at.part(0).part(0).part(0), cond, columns, file, vs);
     let from = inc.push("$matches"@);
     assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).1 == means::Term::Field(
         from[i],
@@ -966,7 +970,7 @@ proof fn lemma_run(
     lemma_hits(refs, columns, vs);
     // The rows kept are those of the numbers that are met.
     let numbers = Seq::new(refs.len(), |j: int| j);
-    let meets_at = |j: int| meets_all(vs, columns, stored(refs[j]));
+    let meets_at = |j: int| meets_all(Mode::Exact, Folding::Exact, vs, columns, stored(refs[j]));
     let of = unbacked(all);
     assert(at_ == numbers.filter(meets_at));
     super::super::super::flow::orders::lemma_filter_made(
@@ -1273,7 +1277,7 @@ proof fn lemma_applied(
         },
         forall|i: int| 0 <= i < rows.len() ==> fit(ground(w), s, (#[trigger] rows[i]).row),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|j: int, k: int|
             0 <= j < rows_of(w, file).len() && 0 <= k < columns.len() ==> one_string(
@@ -1869,7 +1873,7 @@ proof fn lemma_gives_table(
         s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
         s.cols.lists =~= Set::empty(),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|q: Asked, w: World, here: Scope, i: int|
             #![trigger (Place { query: s.query, cols: s.cols }).sees(q, w, here), set[i]]
@@ -2077,7 +2081,7 @@ proof fn lemma_table(
         s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
         s.cols.lists =~= Set::empty(),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|q: Asked, w: World, here: Scope, i: int|
             #![trigger (Place { query: s.query, cols: s.cols }).sees(q, w, here), set[i]]
@@ -2601,7 +2605,7 @@ proof fn lemma_lookup(
         s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
         s.cols.lists =~= Set::empty(),
         s.also == (|g: Ground, row: Record| all_there(present, row)),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|q: Asked, w: World, here: Scope, i: int|
             #![trigger (Place { query: s.query, cols: s.cols }).sees(q, w, here), set[i]]
@@ -3599,9 +3603,9 @@ proof fn lemma_built(
         plain_names(inc),
         keyed(fields, columns),
         exists|cond: Predicate, keys: Seq<Term>, set: Seq<(String, Term)>|
-            #![trigger keys_all(cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
+            #![trigger keys_all(exact(), cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
             {
-                &&& keys_all(cond, columns)
+                &&& keys_all(exact(), cond, columns)
                 &&& all_worth(l.plans(), l.query@, cols.layout(), keys, fields)
                 &&& chooses_all(l, cols, set, span, fields, inc)
                 &&& set.len() == inc.len()
@@ -3637,9 +3641,9 @@ proof fn lemma_built(
     lemma_plans_vendors(l);
     lemma_plans_files(l);
     let (cond, keys, set) = choose|cond: Predicate, keys: Seq<Term>, set: Seq<(String, Term)>|
-        #![trigger keys_all(cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
+        #![trigger keys_all(exact(), cond, columns), chooses_all(l, cols, set, span, fields, inc), all_worth(l.plans(), l.query@, cols.layout(), keys, fields)]
         {
-            &&& keys_all(cond, columns)
+            &&& keys_all(exact(), cond, columns)
             &&& all_worth(plans, l.query@, cols.layout(), keys, fields)
             &&& chooses_all(l, cols, set, span, fields, inc)
             &&& set.len() == inc.len()
@@ -3731,7 +3735,8 @@ impl Lowerer<'_> {
                         field(q, fields@[i]@),
                     ),
             forall|i: int|
-                0 <= i < fields@.len() ==> keys_alike(
+                0 <= i < fields@.len() ==> keys_as(
+                    How { mode: Mode::Exact, ignore: ignore },
                     #[trigger] r.1@[i],
                     param(i),
                     columns@[i]@,
@@ -3743,6 +3748,7 @@ impl Lowerer<'_> {
         fields: &[String],
         columns: &[String],
         cols: &super::super::super::Columns,
+        ignore: bool,
         at: ByteSpan,
     ) -> (Vec<(String, Term)>, Vec<Predicate>) {
         let mut params: Vec<(String, Term)> = Vec::new();
@@ -3770,13 +3776,23 @@ impl Lowerer<'_> {
                             field(q, fields@[k]@),
                         ),
                 forall|k: int|
-                    0 <= k < i ==> keys_alike(#[trigger] tests@[k], param(k), columns@[k]@),
+                    0 <= k < i ==> keys_as(
+                        How { mode: Mode::Exact, ignore: ignore },
+                        #[trigger] tests@[k],
+                        param(k),
+                        columns@[k]@,
+                    ),
             decreases fields@.len() - i,
         ))]
         while i < fields.len() {
             let (key, _) = self.read(fields[i].as_str(), cols, at);
             let name = key_name(i);
-            tests.push(self.exact_key(name.as_str(), columns[i].as_str(), at));
+            let test = if ignore {
+                self.folded_key(name.as_str(), columns[i].as_str(), at)
+            } else {
+                self.exact_key(name.as_str(), columns[i].as_str(), at)
+            };
+            tests.push(test);
             params.push((name, key));
             i += 1;
         }
@@ -3834,13 +3850,13 @@ impl Lowerer<'_> {
 
     /// The test that every key's column holds what was passed in for it.
     #[verus_spec(r =>
-        with Ghost(columns): Ghost<Seq<Text>>,
+        with Ghost(h): Ghost<How>, Ghost(columns): Ghost<Seq<Text>>,
         requires
             tests@.len() == columns.len() > 0,
             forall|i: int|
-                0 <= i < tests@.len() ==> keys_alike(#[trigger] tests@[i], param(i), columns[i]),
+                0 <= i < tests@.len() ==> keys_as(h, #[trigger] tests@[i], param(i), columns[i]),
         ensures
-            keys_all(r, columns),
+            keys_all(h, r, columns),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(super) fn all_keys(&self, tests: Vec<Predicate>, at: ByteSpan) -> Predicate {
@@ -3850,7 +3866,7 @@ impl Lowerer<'_> {
             let one_ = tests.remove(0);
             proof! {
                 assert(one_ == all[0]);
-                lemma_one_key(one_, columns);
+                lemma_one_key(h, one_, columns);
             }
             one_
         } else {
@@ -3862,7 +3878,7 @@ impl Lowerer<'_> {
                 p matches means::Predicate::All(ps) && crate::made::each_says(all, ps)) by {
                     assert(says(made_said.formal(), p));
                 }
-                lemma_every_key(test, all, columns);
+                lemma_every_key(h, test, all, columns);
             }
             test
         }
@@ -3881,9 +3897,9 @@ impl Lowerer<'_> {
             final(self).depth == old(self).depth,
             final(self).plans() == old(self).plans(),
             exists|cond: Predicate, keys: Seq<Term>, set: Seq<(String, Term)>|
-                #![trigger keys_all(cond, texts_of(of.column@)), chooses_all(*final(self), flow.cols, set, call.at, texts_of(of.fields@), texts_of(of.include@)), all_worth(old(self).plans(), old(self).query@, flow.cols.layout(), keys, texts_of(of.field@))]
+                #![trigger keys_all(exact(), cond, texts_of(of.column@)), chooses_all(*final(self), flow.cols, set, call.at, texts_of(of.fields@), texts_of(of.include@)), all_worth(old(self).plans(), old(self).query@, flow.cols.layout(), keys, texts_of(of.field@))]
                 {
-                    &&& keys_all(cond, texts_of(of.column@))
+                    &&& keys_all(exact(), cond, texts_of(of.column@))
                     &&& all_worth(
                         old(self).plans(),
                         old(self).query@,
@@ -3937,14 +3953,14 @@ impl Lowerer<'_> {
         let main = placed::plan(&self.s, main, at);
         proof_decl! { let ghost j_clear = main.formal(); }
 
-        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, at);
+        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, false, at);
         proof_decl! {
             let ghost (fields, columns) = (texts_of(of.field@), texts_of(of.column@));
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
             let ghost all = tests@;
         }
-        proof_with! { Ghost(columns) }
+        proof_with! { Ghost(exact()), Ghost(columns) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
         let inner = self.one_counted_of(of.file, of.column, of.include, test, at, of.stated);
@@ -3988,7 +4004,7 @@ impl Lowerer<'_> {
             ) by {
                 lemma_nodes(w, p, input, cond, of.file@, keys, inc, set_said, taken_, b_clear, j_clear, cleared_said, j_apply, b_set, b_drop, last, gone_said, of.strict);
             }
-            assert(keys_all(cond, texts_of(of.column@)));
+            assert(keys_all(exact(), cond, texts_of(of.column@)));
             assert(all_worth(plans, query, flow.cols.layout(), keys, texts_of(of.field@)));
         }
         made

@@ -29373,5 +29373,45 @@
     "from": "peter\ny"
    }
   ]
- }
+ },
+{
+ "name": "match with ignoreCase keeps the events whose field a cell has in any letter case",
+ "query": "match(file=\"m.csv\", field=u, include=[], ignoreCase=true) | count()",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {
+   "fields": {
+    "u": "ADA"
+   }
+  },
+  {
+   "fields": {
+    "u": "ada"
+   }
+  },
+  {
+   "fields": {
+    "u": "bob"
+   }
+  }
+ ],
+ "environment": {
+  "references": {
+   "m.csv": [
+    {
+     "u": "Ada"
+    }
+   ]
+  }
+ },
+ "rows": [
+  {
+   "_count": 2
+  }
+ ]
+}
 ]

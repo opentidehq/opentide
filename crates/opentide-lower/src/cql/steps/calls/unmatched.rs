@@ -7,11 +7,15 @@
 //! transformation" (functions-match). Every other form, a name that the query gives a table
 //! of its own, and rows in an order of their own, are left to `negated_entry`.
 #[cfg(verus_keep_ghost)]
+use super::super::super::keyed_test::exact;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
 
 use super::super::super::steps::written::{
@@ -280,7 +284,7 @@ pub open spec fn unmet_in(file: Text, columns: Seq<Text>, fields: Seq<Text>) -> 
     super::super::super::stages::Event,
 ) -> bool {
     |g: Ground, e: super::super::super::stages::Event|
-        unmatched((g.env.references)(file), columns, fields, e)
+        unmatched(Mode::Exact, Folding::Exact, (g.env.references)(file), columns, fields, e)
 }
 
 /// Whether a stage may keep the events that a condition holds of.
@@ -332,7 +336,7 @@ proof fn lemma_unmatched_flows(
                 keys,
             ),
         keeps_unmet(r),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         keyed(fields, columns),
         all_worth(names, s.query, s.cols, keys, fields),
         forall|g: Ground, before: super::super::super::stages::Events|
@@ -414,14 +418,15 @@ proof fn lemma_unmatched_flows(
         assert forall|i: int| 0 <= i < rows.len() implies good((#[trigger] rows[i]).row) by {
             assert(fit(g, s, rows[i].row));
         }
-        lemma_unmatched(w, p, at, r, cond, columns, file, of, good);
+        lemma_unmatched(exact(), w, p, at, r, cond, columns, file, of, good);
         let holds = unmet_in(file, columns, fields);
         assert forall|before: super::super::super::stages::Events| #[trigger]
             gives_filtered(stage, g, before, holds) by {
             assert(gives_filtered(stage, g, before, unmet_in(file, columns, fields)));
         }
         let passes = |row: Record| holds(g, event_of(g, s.query, s.cols, row));
-        let other = |row: Record| !has_meeting(file_of, columns, of(row));
+        let other = |row: Record|
+            !has_meeting(Mode::Exact, Folding::Exact, file_of, columns, of(row));
         assert(file_of =~= (g.env.references)(file).map_values(|row: Record| stored(row)));
         assert forall|row: Record| #[trigger] passes(row) == other(row) by {
             assert(had(fields, event_of(g, s.query, s.cols, row)) =~= of(row));
@@ -667,7 +672,7 @@ proof fn lemma_lookup(
                 keys,
             ),
         keeps_unmet(r),
-        keys_all(cond, columns),
+        keys_all(exact(), cond, columns),
         keyed(fields, columns),
         all_worth(names, s.query, s.cols, keys, fields),
     ensures
@@ -707,7 +712,7 @@ proof fn lemma_lookup(
         lemma_unmatched_stage(g, events, file, usual(fields, columns), fields, columns, "_now"@);
         let one = |e: super::super::super::stages::Event| unmet_in(file, columns, fields)(g, e);
         let two = |e: super::super::super::stages::Event|
-            unmatched((g.env.references)(file), columns, fields, e);
+            unmatched(Mode::Exact, Folding::Exact, (g.env.references)(file), columns, fields, e);
         assert(one =~= two);
     }
     lemma_unmatched_flows(
@@ -1258,12 +1263,12 @@ impl Lowerer<'_> {
         let main = self.without_mark(main, at);
         proof_decl! { let ghost input = main.formal(); }
 
-        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, at);
+        let (params, tests) = self.keys_of(&fields, &columns, &flow.cols, false, at);
         proof_decl! {
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);
             let ghost params_said = params@;
         }
-        proof_with! { Ghost(texts_of(columns@)) }
+        proof_with! { Ghost(exact()), Ghost(texts_of(columns@)) }
         let test = self.all_keys(tests, at);
         proof_decl! { let ghost cond = test; }
         let mark = self.one_row_of(file, &columns, test, true, at);

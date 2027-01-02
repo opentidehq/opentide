@@ -26,7 +26,36 @@ pub open spec fn usual_words(args: Seq<(Text, Arg)>) -> bool {
     &&& switch(args, "ignoreCase"@, false) == Some(false)
 }
 
+/// `mode` is not written, or is "string".
+#[verifier::opaque]
+pub open spec fn string_mode(args: Seq<(Text, Arg)>) -> bool {
+    argument(args, "mode"@) matches Some(a) ==> spelled(a) == Some("string"@)
+}
+
 } // verus!
+
+#[verus_spec(r =>
+    ensures
+        r matches Some(ignore) ==> string_mode(args_of(*call)) && switch(
+            args_of(*call),
+            "ignoreCase"@,
+            false,
+        ) == Some(ignore),
+)]
+pub(super) fn string_mode_written(call: &Call) -> Option<bool> {
+    proof! { reveal(string_mode); }
+    let ignore = switched(call, "ignoreCase", false)?;
+    let Some(mode) = given(call, "mode") else {
+        return Some(ignore);
+    };
+    let mode = text_written(mode)?;
+    proof! { reveal_strlit("string"); }
+    if mode.as_str() == "string" {
+        Some(ignore)
+    } else {
+        None
+    }
+}
 
 #[verus_spec(r =>
     ensures

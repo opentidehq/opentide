@@ -1,6 +1,8 @@
 //! What the nodes of `match()` with `include` make of one event, and why it is what
 //! `match()` says of it: the columns of the rows and the events, with no node of a plan.
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -231,7 +233,9 @@ pub proof fn lemma_merged_at(row: Record, wins: Record, c: Text)
 // ----- The rows of the file that an event meets -----
 /// The numbers of the rows that the values meet, in their order.
 pub open spec fn hits(refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>) -> Seq<int> {
-    Seq::new(refs.len(), |j: int| j).filter(|j: int| meets_all(vs, columns, stored(refs[j])))
+    Seq::new(refs.len(), |j: int| j).filter(
+        |j: int| meets_all(Mode::Exact, Folding::Exact, vs, columns, stored(refs[j])),
+    )
 }
 
 pub proof fn lemma_hits(refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>)
@@ -239,16 +243,24 @@ pub proof fn lemma_hits(refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>)
         hits(refs, columns, vs).no_duplicates(),
         forall|j: int| #[trigger]
             hits(refs, columns, vs).contains(j) <==> 0 <= j < refs.len() && meets_all(
+                Mode::Exact,
+                Folding::Exact,
                 vs,
                 columns,
                 stored(refs[j]),
             ),
         forall|k: int|
             0 <= k < hits(refs, columns, vs).len() ==> 0 <= #[trigger] hits(refs, columns, vs)[k]
-                < refs.len() && meets_all(vs, columns, stored(refs[hits(refs, columns, vs)[k]])),
+                < refs.len() && meets_all(
+                Mode::Exact,
+                Folding::Exact,
+                vs,
+                columns,
+                stored(refs[hits(refs, columns, vs)[k]]),
+            ),
 {
     let all = Seq::new(refs.len(), |j: int| j);
-    let p = |j: int| meets_all(vs, columns, stored(refs[j]));
+    let p = |j: int| meets_all(Mode::Exact, Folding::Exact, vs, columns, stored(refs[j]));
     let got = all.filter(p);
     broadcast use vstd::seq_lib::group_filter_ensures;
 
@@ -330,6 +342,8 @@ proof fn lemma_meets_as(
         all_one(stored(refs[j])),
     ensures
         row_meets(q, t, e, file_row(refs[j])) == meets_all(
+            Mode::Exact,
+            Folding::Exact,
             fields.map_values(|f: Text| e(f)),
             columns,
             stored(refs[j]),
@@ -337,7 +351,7 @@ proof fn lemma_meets_as(
 {
     let vs = fields.map_values(|f: Text| e(f));
     let row = file_row(refs[j]);
-    let cell = |i: int| meets(vs[i], columns[i], stored(refs[j]));
+    let cell = |i: int| meets(Mode::Exact, Folding::Exact, vs[i], columns[i], stored(refs[j]));
     let one_of = |i: int| meets_cell(Mode::Exact, Case::Exact, e(t.fields[i]), row(t.columns[i]));
     assert forall|i: int| 0 <= i < columns.len() implies #[trigger] cell(i) == one_of(i) by {
         lemma_cell(refs[j], columns[i]);
@@ -345,6 +359,8 @@ proof fn lemma_meets_as(
     }
     if row_meets(q, t, e, row) {
         assert forall|i: int| 0 <= i < columns.len() implies meets(
+            Mode::Exact,
+            Folding::Exact,
             #[trigger] vs[i],
             columns[i],
             stored(refs[j]),
@@ -355,14 +371,14 @@ proof fn lemma_meets_as(
             assert(cell(i) == one_of(i));
         }
     }
-    if meets_all(vs, columns, stored(refs[j])) {
+    if meets_all(Mode::Exact, Folding::Exact, vs, columns, stored(refs[j])) {
         assert forall|i: int| 0 <= i < t.fields.len() implies meets_cell(
             t.mode,
             Case::Exact,
             e(#[trigger] t.fields[i]),
             row(t.columns[i]),
         ) by {
-            assert(meets(vs[i], columns[i], stored(refs[j])));
+            assert(meets(Mode::Exact, Folding::Exact, vs[i], columns[i], stored(refs[j])));
             assert(cell(i) == one_of(i));
         }
     }

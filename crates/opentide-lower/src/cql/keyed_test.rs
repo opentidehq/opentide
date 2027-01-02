@@ -161,14 +161,48 @@ pub open spec fn passed_to(w: World, s: Scope, param: Text, v: Value) -> bool {
     s.params.contains_pair(param, v)
 }
 
+/// How a cell is compared: the `mode` and `ignoreCase` of the call.
+#[cfg(verus_keep_ghost)]
+pub ghost struct How {
+    pub mode: Mode,
+    pub ignore: bool,
+}
+
+/// `match()` without either parameter.
+pub open spec fn exact() -> How {
+    How { mode: Mode::Exact, ignore: false }
+}
+
+/// The folding of a comparison in a run: none, or A to Z, or all of Unicode (the open
+/// `cql:ignore_case`), as `ignoring_case` of the meaning has it.
+pub open spec fn folding(h: How, env: Env) -> Folding {
+    if !h.ignore {
+        Folding::Exact
+    } else if second(env, "cql:ignore_case"@) {
+        Folding::Simple
+    } else {
+        Folding::Ascii
+    }
+}
+
 /// Whether a predicate is true of a row exactly when the value passed in as
-/// `param` meets the row's cell in the column `name`, both one string.
+/// `param` meets the row's cell in the column `name` as `h` says, both one string.
 #[verifier::opaque]
-pub open spec fn keys_alike(r: Predicate, param: Text, name: Text) -> bool {
+pub open spec fn keys_as(h: How, r: Predicate, param: Text, name: Text) -> bool {
     forall|w: World, s: Scope, v: Value|
         #![trigger passed_to(w, s, param, v)]
         passed_to(w, s, param, v) && one_string(v) && one_string(cell_of(s.row, name))
-            ==> true_when(w, r, s, meets_cell(Mode::Exact, Folding::Exact, v, cell_of(s.row, name)))
+            ==> true_when(w, r, s, meets_cell(h.mode, folding(h, w.env), v, cell_of(s.row, name)))
+}
+
+/// [`keys_as`] of a call without `mode` and `ignoreCase`.
+pub open spec fn keys_alike(r: Predicate, param: Text, name: Text) -> bool {
+    keys_as(exact(), r, param, name)
+}
+
+/// [`keys_as`] of `ignoreCase=true`.
+pub open spec fn keys_folded(r: Predicate, param: Text, name: Text) -> bool {
+    keys_as(How { mode: Mode::Exact, ignore: true }, r, param, name)
 }
 
 /// The same of every scope, for the predicate that holds the test.
@@ -201,7 +235,7 @@ proof fn lemma_key_tested(
 {
     hide(meets_cell);
     hide(made_so);
-    reveal(keys_alike);
+    reveal(keys_as);
     assert forall|w: World, s: Scope, v: Value|
         #![trigger passed_to(w, s, param, v)]
         passed_to(w, s, param, v) && one_string(v) && one_string(
@@ -226,34 +260,15 @@ proof fn lemma_key_tested(
 }
 
 // ---- A key in `ignoreCase=true`
-/// The folding of `ignoreCase=true` in a run: A to Z, or all of Unicode (the open
-/// `cql:ignore_case`), as `ignoring_case` of the meaning has it.
-pub open spec fn folding(env: Env) -> Folding {
-    if second(env, "cql:ignore_case"@) {
-        Folding::Simple
-    } else {
-        Folding::Ascii
-    }
-}
-
-/// [`keys_alike`] where the letter case is ignored.
-#[verifier::opaque]
-pub open spec fn keys_folded(r: Predicate, param: Text, name: Text) -> bool {
-    forall|w: World, s: Scope, v: Value|
-        #![trigger passed_to(w, s, param, v)]
-        passed_to(w, s, param, v) && one_string(v) && one_string(cell_of(s.row, name))
-            ==> true_when(w, r, s, meets_cell(Mode::Exact, folding(w.env), v, cell_of(s.row, name)))
-}
-
 /// Two strings compared as texts with their case folded are equal exactly when the
 /// value meets the cell.
-proof fn lemma_folded_compare(e: Env, own: Map<Text, Text>, cell: Value, v: Value)
+proof fn lemma_folded_compare(e: Env, own: Map<Text, Text>, case: Folding, cell: Value, v: Value)
     requires
         one_string(cell),
         one_string(v),
     ensures
-        (compare(e, own, asking(means::Op::Eq, folding(e), Some(As::Str)), cell, v) is True)
-            == meets_cell(Mode::Exact, folding(e), v, cell),
+        (compare(e, own, asking(means::Op::Eq, case, Some(As::Str)), cell, v) is True)
+            == meets_cell(Mode::Exact, case, v, cell),
 {
     hide(opentide_semantics::text::read_number);
     hide(opentide_semantics::value::keys);
@@ -296,7 +311,7 @@ proof fn lemma_folded_tested(
         keys_folded(r, param, name),
 {
     hide(meets_cell);
-    reveal(keys_folded);
+    reveal(keys_as);
     assert forall|w: World, s: Scope, v: Value|
         #![trigger passed_to(w, s, param, v)]
         passed_to(w, s, param, v) && one_string(v) && one_string(
@@ -305,10 +320,20 @@ proof fn lemma_folded_tested(
         w,
         r,
         s,
-        meets_cell(Mode::Exact, folding(w.env), v, cell_of(s.row, name)),
+        meets_cell(
+            Mode::Exact,
+            folding(How { mode: Mode::Exact, ignore: true }, w.env),
+            v,
+            cell_of(s.row, name),
+        ),
     ) by {
         let cell = cell_of(s.row, name);
-        let holds = meets_cell(Mode::Exact, folding(w.env), v, cell);
+        let holds = meets_cell(
+            Mode::Exact,
+            folding(How { mode: Mode::Exact, ignore: true }, w.env),
+            v,
+            cell,
+        );
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
@@ -352,17 +377,23 @@ proof fn lemma_folded_tested(
             reveal_strlit("ignore_case");
             reveal_strlit("cql:ignore_case");
             assert(open_name("ignore_case"@) =~= "cql:ignore_case"@);
-            assert(taken(w.env, t.case) == folding(w.env));
+            assert(taken(w.env, t.case) == folding(How { mode: Mode::Exact, ignore: true }, w.env));
             lemma_one_passes(
                 w.env,
                 w.module.tokenizers,
                 means::Op::Eq,
-                folding(w.env),
+                folding(How { mode: Mode::Exact, ignore: true }, w.env),
                 as_texts(false, Truth::False),
                 cell,
                 v,
             );
-            lemma_folded_compare(w.env, w.module.tokenizers, cell, v);
+            lemma_folded_compare(
+                w.env,
+                w.module.tokenizers,
+                folding(How { mode: Mode::Exact, ignore: true }, w.env),
+                cell,
+                v,
+            );
         }
     }
 }

@@ -27,6 +27,8 @@ use opentide_semantics::words::{Case as Folding, KeepTies, PastKeep};
 #[cfg(verus_keep_ghost)]
 use super::keyed_all::{keys_all, lemma_all_passed, lemma_rows_met, meets_all, param};
 #[cfg(verus_keep_ghost)]
+use super::keyed_test::{How, folding};
+#[cfg(verus_keep_ghost)]
 use super::keyed_test::{cell_of, keeps_unmet, lemma_unmet_rows, unmet};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
@@ -52,13 +54,19 @@ use crate::told::{first_in, gives, kept, tells, true_when};
 verus! {
 
 /// Whether a row of the table meets the value.
-pub open spec fn meets(v: Value, column: Text, row: Record) -> bool {
-    meets_cell(Mode::Exact, Folding::Exact, v, cell_of(row, column))
+pub open spec fn meets(mode: Mode, case: Folding, v: Value, column: Text, row: Record) -> bool {
+    meets_cell(mode, case, v, cell_of(row, column))
 }
 
 /// Whether some row of the table meets the values, each the column of its number.
-pub open spec fn has_meeting(rows: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>) -> bool {
-    exists|k: int| 0 <= k < rows.len() && meets_all(vs, columns, #[trigger] rows[k])
+pub open spec fn has_meeting(
+    mode: Mode,
+    case: Folding,
+    rows: Seq<Record>,
+    columns: Seq<Text>,
+    vs: Seq<Value>,
+) -> bool {
+    exists|k: int| 0 <= k < rows.len() && meets_all(mode, case, vs, columns, #[trigger] rows[k])
 }
 
 /// The row that the apply's plan gives for a row found.
@@ -111,12 +119,13 @@ pub open spec fn picks(
 /// nothing else.
 pub open spec fn marked(
     w: World,
+    h: How,
     file: Text,
     columns: Seq<Text>,
     vs: Seq<Value>,
     found: Record,
 ) -> Table {
-    if has_meeting(rows_of(w, file), columns, vs) {
+    if has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, vs) {
         seq![Tuple { row: found, behind: Set::empty() }]
     } else {
         Seq::empty()
@@ -126,6 +135,7 @@ pub open spec fn marked(
 /// What the apply's plan gives.
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub proof fn lemma_marked(
+    h: How,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -136,7 +146,7 @@ pub proof fn lemma_marked(
     found: Record,
 )
     requires
-        keys_all(cond, columns),
+        keys_all(h, cond, columns),
         picks(w, p, cond, file, found),
         vs.len() == columns.len(),
         forall|k: int|
@@ -147,12 +157,12 @@ pub proof fn lemma_marked(
                 cell_of(#[trigger] rows_of(w, file)[i], #[trigger] columns[k]),
             ),
     ensures
-        table(w, p, at) == Ok::<Table, Stop>(marked(w, file, columns, vs, found)),
+        table(w, p, at) == Ok::<Table, Stop>(marked(w, h, file, columns, vs, found)),
 {
     let keep = *p->Map_input;
     let filtered = *keep->Keep_input;
     let all = rows_of(w, file);
-    let holds = |row: Record| meets_all(vs, columns, row);
+    let holds = |row: Record| meets_all(h.mode, folding(h, w.env), vs, columns, row);
     let place = at.part(0).part(0);
     assert forall|k: int| 0 <= k < columns.len() implies place.params.contains_pair(
         param(k),
@@ -160,7 +170,7 @@ pub proof fn lemma_marked(
     ) && one_string(vs[k]) by {
         assert(at.params.contains_pair(param(k), vs[k]));
     }
-    lemma_rows_met(w, filtered, place, cond, columns, file, vs);
+    lemma_rows_met(h, w, filtered, place, cond, columns, file, vs);
     let taken_rows = kept(unbacked(all), holds);
     lemma_some_met(all, holds);
 
@@ -207,7 +217,7 @@ pub proof fn lemma_marked(
         unbacked(all).lemma_filter_contains_rev(|t: Tuple| holds(t.row), one);
         assert(one.behind == Set::<Seq<char>>::empty());
     }
-    assert(made =~= marked(w, file, columns, vs, found));
+    assert(made =~= marked(w, h, file, columns, vs, found));
 }
 
 /// Some row is kept exactly when some row meets.
@@ -469,6 +479,7 @@ proof fn lemma_all_left(rows: Table, found: spec_fn(Record) -> bool)
 /// file that meets the key, keeps the rows of the input that no row meets.
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub proof fn lemma_unmatched(
+    h: How,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -491,7 +502,7 @@ pub proof fn lemma_unmatched(
                 &&& max is None
                 &&& params.len() == columns.len()
                 &&& forall|i: int| 0 <= i < params.len() ==> (#[trigger] params[i]).0 == param(i)
-                &&& keys_all(cond, columns)
+                &&& keys_all(h, cond, columns)
                 &&& marks(w, *plan, cond, file)
                 &&& forall|here: Scope| #[trigger]
                     within(here, at.part(0)) && good(here.row) ==> forall|i: int|
@@ -515,7 +526,17 @@ pub proof fn lemma_unmatched(
                 == match table(w, *read, at.part(0).part(0)) {
                 Err(stop) => Err(stop),
                 Ok(rows) => Ok::<Table, Stop>(
-                    kept(rows, |row: Record| !has_meeting(rows_of(w, file), columns, key(row))),
+                    kept(
+                        rows,
+                        |row: Record|
+                            !has_meeting(
+                                h.mode,
+                                folding(h, w.env),
+                                rows_of(w, file),
+                                columns,
+                                key(row),
+                            ),
+                    ),
                 ),
             }
         },
@@ -526,7 +547,14 @@ pub proof fn lemma_unmatched(
     let plan = *apply->Apply_plan;
     let values = |row: Record| Seq::new(params.len(), |k: int| key(row)[k]);
     let inner = |given: Record|
-        marked(w, file, columns, Seq::new(columns.len(), |k: int| as_map(given)[param(k)]), mark());
+        marked(
+            w,
+            h,
+            file,
+            columns,
+            Seq::new(columns.len(), |k: int| as_map(given)[param(k)]),
+            mark(),
+        );
     let place = at.part(0);
     assert forall|here: Scope, k: int|
         within(here, place) && good(here.row) && 0 <= k < params.len() implies #[trigger] gives(
@@ -556,11 +584,12 @@ pub proof fn lemma_unmatched(
         ) && one_string(v[k]) by {
             assert(as_map(given).contains_pair(param(k), v[k]));
         }
-        lemma_marked(w, plan, here, cond, columns, file, v, mark());
+        lemma_marked(h, w, plan, here, cond, columns, file, v, mark());
     }
     lemma_apply_known(w, apply, place, values, good, inner);
     lemma_unmet_rows(w, p, at, r);
-    let found = |row: Record| has_meeting(rows_of(w, file), columns, key(row));
+    let found = |row: Record|
+        has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row));
     if let Ok(rows) = table(w, read, place.part(0)) {
         let made = table(w, apply, place)->Ok_0;
         let want = Seq::new(
@@ -594,7 +623,8 @@ pub proof fn lemma_unmatched(
         }
         lemma_all_left(rows, found);
         let short = |row: Record| !found(row);
-        let long = |row: Record| !has_meeting(rows_of(w, file), columns, key(row));
+        let long = |row: Record|
+            !has_meeting(h.mode, folding(h, w.env), rows_of(w, file), columns, key(row));
         assert(short =~= long);
     }
 }
