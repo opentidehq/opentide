@@ -271,7 +271,7 @@ source = "https://docs.exabeam.com/search/performing-searches/context-tables-in-
 [[row]]
 of = "keyword"
 names = ["SELECT"]
-code = "A `map` that keeps the named columns, after the group where it aggregates. An aggregation without AS is named `f0_`. Where several columns have no AS, or RGX_EXTRACT has none, no page gives their names: they get names of the module's own, and a box that names them stands above. A later stage reads a field that SELECT left out as it was, from a column of the module's own that hands it on, or finds none: open. Of a result that groups rows, or of a second SELECT, what such a read gives has no stated value at all."
+code = "A `map` that keeps the named columns, after the group where it aggregates. An aggregation without AS is named `f0_`. Where several columns have no AS, or RGX_EXTRACT has none, no page gives their names: they get names of the module's own, and a box that names them stands above. A later stage reads a field that SELECT left out as it was, from a column of the module's own that hands it on, or finds none: open. Of a result that groups rows, or of a second SELECT, no page says what such a read gives: a box named `field` and the field asks for it, with the row."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 

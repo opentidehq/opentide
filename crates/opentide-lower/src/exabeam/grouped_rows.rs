@@ -11,6 +11,8 @@ use opentide_semantics::env::{Env, Scope, Table, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{as_keys, choices, different_keys, lacks, product};
@@ -508,7 +510,7 @@ pub proof fn lemma_agg_read(
             &&& (field is Some ==> a.of is Some && is_of_function(a.agg, function))
             &&& (a.of is None <==> agg_value(e, q, column) is None)
             &&& forall|w: World, here: Scope|
-                w.env == e && a.of is Some ==> #[trigger] gives(
+                w.env == e && admits(w.module, w.env) && a.of is Some ==> #[trigger] gives(
                     w,
                     a.of->0,
                     here,
@@ -581,7 +583,7 @@ pub proof fn lemma_agg_read(
         if a.of is Some {
             let of = agg.reads()->0;
             assert forall|w: World, here: Scope|
-                w.env == e && a.of is Some implies #[trigger] gives(
+                w.env == e && admits(w.module, w.env) && a.of is Some implies #[trigger] gives(
                 w,
                 a.of->0,
                 here,

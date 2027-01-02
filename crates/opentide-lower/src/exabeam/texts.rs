@@ -623,8 +623,8 @@ proof fn lemma_worded(
     }
     lemma_text_same(q, of, |s: Text| meaning::word_like(by, case, s, pattern), inner);
     match of.unsaid {
-        Some(id) => {
-            lemma_one_is_settled((q.env.opened)(id).value);
+        Some(name) => {
+            lemma_one_is_settled(meaning::unsaid_value(q.env, name, q.row));
         },
         None => {
             lemma_one_is_settled(opentide_semantics::value::column(Value::Map(q.row), of.name));

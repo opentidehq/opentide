@@ -11,6 +11,8 @@ use opentide_semantics::env::{Scope, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{self as formal, as_text};
@@ -282,8 +284,13 @@ pub open spec fn is_aggregate(of: Agg, function: Function, field: Option<Named>)
                 Function::Sum => of is Sum,
                 Function::Avg => of is Avg,
             }
-            &&& forall|w: World, at: Scope| #[trigger]
-                worth(w, of.reads()->0, at, raw(w.env, field, at.row))
+            &&& forall|w: World, at: Scope|
+                admits(w.module, w.env) ==> #[trigger] worth(
+                    w,
+                    of.reads()->0,
+                    at,
+                    raw(w.env, field, at.row),
+                )
         },
     }
 }
@@ -339,7 +346,7 @@ pub open spec fn is_group_of(
         &&& by.terms.len() == keys.len()
         &&& max_groups is None
         &&& forall|w: World, s: Scope, j: int|
-            0 <= j < keys.len() ==> #[trigger] gives(
+            admits(w.module, w.env) && 0 <= j < keys.len() ==> #[trigger] gives(
                 w,
                 by.terms[j],
                 s,
@@ -652,16 +659,11 @@ pub proof fn lemma_known_key(keys: Seq<Column>, one: Column)
     assert(sorts(keys)[j] == keys[j].means());
 }
 
-/// Whether a column of a group's rows reads this of them: what no page says of a
-/// read, or the key of its name.
+/// Whether a column of a group's rows reads this of them: the key of its name.
 pub open spec fn read_of_group(keys: Seq<Named>, from: Named, of: Named) -> bool {
-    if from.unsaid is Some {
-        of == from
-    } else {
-        exists|j: int|
-            0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(from.name) && of == (
-            Named { name: keys[j].name, holds: from.holds, unsaid: None, other: None })
-    }
+    exists|j: int|
+        0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(from.name) && of == (
+        Named { name: keys[j].name, holds: from.holds, unsaid: None, other: None })
 }
 
 /// Where a key has the name of a column, the column is read from it.
@@ -674,8 +676,7 @@ pub proof fn lemma_found_key(keys: Seq<Column>, from: Column, found: Option<usiz
         },
     ensures
         match found {
-            Some(i) => results::is_among(sorts(keys), from.means()) && (from.unsaid is None
-                ==> read_of_group(
+            Some(i) => results::is_among(sorts(keys), from.means()) && (read_of_group(
                 sorts(keys),
                 from.means(),
                 Named { name: keys[i as int].name@, holds: from.holds, unsaid: None, other: None },
@@ -714,9 +715,21 @@ pub proof fn lemma_cased_key(
     requires
         key.holds is Text || key.holds is Unknown || key.holds is List,
         why.name() == open_name("group_case"@),
-        forall|w: World, s: Scope| #[trigger] worth(w, read, s, raw(w.env, key.means(), s.row)),
+        forall|w: World, s: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                read,
+                s,
+                raw(w.env, key.means(), s.row),
+            ),
         given.len() == 1,
-        forall|w: World, s: Scope| #[trigger] worth(w, given[0], s, raw(w.env, key.means(), s.row)),
+        forall|w: World, s: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                given[0],
+                s,
+                raw(w.env, key.means(), s.row),
+            ),
         parts.len() == 3,
         parts[0] == call_json("lower"@, each(given)),
         put_in(parts[0], "case"@, formal::Json::Str("simple"@), parts[1]),
@@ -730,10 +743,20 @@ pub proof fn lemma_cased_key(
                 lowered.formal(),
             )),
     ensures
-        forall|w: World, s: Scope| #[trigger] worth(w, r, s, key_term(w.env, key.means(), s.row)),
+        forall|w: World, s: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                r,
+                s,
+                key_term(w.env, key.means(), s.row),
+            ),
 {
-    assert forall|w: World, s: Scope| #[trigger]
-        worth(w, r, s, key_term(w.env, key.means(), s.row)) by {
+    assert forall|w: World, s: Scope| admits(w.module, w.env) implies #[trigger] worth(
+        w,
+        r,
+        s,
+        key_term(w.env, key.means(), s.row),
+    ) by {
         let own = raw(w.env, key.means(), s.row);
         let v = key_term(w.env, key.means(), s.row);
         assert(worth(w, read, s, own));
@@ -784,7 +807,7 @@ pub proof fn lemma_group_made(
         by.len() == keys.len(),
         forall|j: int| 0 <= j < keys.len() ==> (#[trigger] by[j]).0@ == group_names(sorts(keys))[j],
         forall|w: World, s: Scope, j: int|
-            0 <= j < keys.len() ==> #[trigger] worth(
+            admits(w.module, w.env) && 0 <= j < keys.len() ==> #[trigger] worth(
                 w,
                 by[j].1,
                 s,
@@ -889,7 +912,8 @@ pub proof fn lemma_group_made(
                 assert(by[j].0@ == group_names(sorts(keys))[j]);
             }
         }
-        assert forall|w: World, s: Scope, j: int| 0 <= j < keys.len() implies #[trigger] gives(
+        assert forall|w: World, s: Scope, j: int|
+            admits(w.module, w.env) && 0 <= j < keys.len() implies #[trigger] gives(
             w,
             read.terms[j],
             s,
