@@ -25,8 +25,8 @@ slack = 100.0
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
 # in twenty-two parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
 # `opentide-lower:1`, from three runs of 2 January 2027 with the jobs' swap, the longest of the three
-# (1, 11 and 21 are reckoned from their modules' seconds, since #6190 moved modules between them).
-# `opentide-kql` and `opentide-semantics` are from the same runs.
+# (1, 11 and 21 are reckoned from their modules' seconds: modules moved between them in #6262).
+# `opentide-kql` and `opentide-semantics` are the longer of two runs of 1 January.
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
 # time has clearly changed: a stale table puts a crate that grew into a shard that then hits the
@@ -62,8 +62,8 @@ opentide-kuery = 64.7
 "opentide-lower:11" = 1100.0
 "opentide-lower:12" = 1130.0
 "opentide-lower:13" = 1060.0
-"opentide-lower:14" = 800.0
-"opentide-lower:15" = 890.0
+"opentide-lower:14" = 870.0
+"opentide-lower:15" = 950.0
 "opentide-lower:16" = 1160.0
 "opentide-lower:17" = 940.0
 "opentide-lower:18" = 1210.0
@@ -117,14 +117,14 @@ opentide-kuery = 188.8
 "opentide-lower:9" = 3122.6
 "opentide-lower:10" = 1080.1
 "opentide-lower:11" = 2100.0
-"opentide-lower:12" = 832.0
+"opentide-lower:12" = 799.6
 "opentide-lower:13" = 1444.7
 "opentide-lower:14" = 1020.5
 "opentide-lower:15" = 1096.7
 "opentide-lower:16" = 1377.9
 "opentide-lower:17" = 1420.4
 "opentide-lower:18" = 1428.5
-"opentide-lower:19" = 706.0
+"opentide-lower:19" = 646.9
 "opentide-lower:20" = 574.5
 "opentide-lower:21" = 2000.0
 "opentide-lower:22" = 1380.8

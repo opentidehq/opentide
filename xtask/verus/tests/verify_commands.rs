@@ -649,8 +649,8 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
             "a part of its own: {log}"
         );
     }
-    // The part before it has the evaluator's steps, and nothing else.
-    let fake = Fake::new("part-before-last");
+    // A part of one module has the evaluator's steps, and nothing else.
+    let fake = Fake::new("part-of-told");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
     let output = fake.run(&["-p", SPLIT, "--part", "20"]);
