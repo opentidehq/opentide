@@ -1,18 +1,20 @@
-//! `!match()` by one field over a lookup file, in its usual form: the events that no row
-//! of the file has in the column.
+//! `!match()` and `!matchAsArray()` over a lookup file, in their usual forms: the events
+//! that no row of the file has in the columns.
 //!
-//! `file`, `field` and `column`, which "defaults to the field parameter"; without `mode`,
-//! `include` and `nrows` a cell is compared "using exact string matching", in
-//! its letter case or, with `ignoreCase=true`, in any, or, with `mode=cidr`, by the field's
-//! address in a subnet of the column, and the negated function "acts as
-//! a filter and does not perform any transformation" (functions-match). Every other form, a name that the query gives a table
-//! of its own, and rows in an order of their own, are left to `negated_entry`.
+//! `file`, `field` and `column`, which "defaults to the field parameter", by one field or
+//! several. Without `mode` and `include` a cell is compared "using exact string matching",
+//! in its letter case or, with `ignoreCase=true`, in any. With `mode=cidr` the field's
+//! address is in a subnet of the column, and with `mode=glob`, by one field, the column is
+//! a pattern. The negated function "acts as a filter and does not perform any
+//! transformation" (functions-match), so `strict` and `nrows` make no difference to it.
+//! Every other form, a name that the query gives a table of its own, and rows in an order
+//! of their own, are left to `negated_entry`.
 #[cfg(verus_keep_ghost)]
 use super::super::super::keyed_test::{How, folding, mode_of};
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::joins::rows_given;
-#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::joins::rows_given;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
@@ -1156,7 +1158,14 @@ fn rows_written(call: &Call, array: bool) -> Option<u32> {
 
 /// What a negated lookup of this module says: whether it is `matchAsArray()`, its mode and
 /// folding, how many rows, the file, the fields and the columns.
-type Negated<'a> = (bool, (bool, bool, bool), u32, &'a String, Vec<String>, Vec<String>);
+type Negated<'a> = (
+    bool,
+    (bool, bool, bool),
+    u32,
+    &'a String,
+    Vec<String>,
+    Vec<String>,
+);
 
 /// The words of a `!match()` or a `!matchAsArray()` of the form of this module.
 #[verus_spec(r =>
@@ -1184,7 +1193,15 @@ type Negated<'a> = (bool, (bool, bool, bool), u32, &'a String, Vec<String>, Vec<
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn negated_asked(call: &Call) -> Option<Negated<'_>> {
-    let parameters = ["file", "field", "column", "mode", "ignoreCase", "strict", "nrows"];
+    let parameters = [
+        "file",
+        "field",
+        "column",
+        "mode",
+        "ignoreCase",
+        "strict",
+        "nrows",
+    ];
     // A negated `matchAsArray()` adds nothing, so it is the `!match()` of the same words.
     let array = call.name.as_str() == "matchAsArray";
     if (!array && call.name.as_str() != "match") || call.stray || !each_once(call, &parameters) {
@@ -1418,7 +1435,6 @@ impl Lowerer<'_> {
                         && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(super) fn unmatched_step(
         &mut self,
         call: &Call,
@@ -1430,7 +1446,8 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let Some((_array, (cidr, glob, ignore), _rows, file, fields, columns)) = negated_asked(call)
+        let Some((_array, (cidr, glob, ignore), _rows, file, fields, columns)) =
+            negated_asked(call)
         else {
             return false;
         };

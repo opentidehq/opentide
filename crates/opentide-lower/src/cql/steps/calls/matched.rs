@@ -704,7 +704,13 @@ proof fn lemma_says_matched(
 
 /// The file, the fields and the columns of a call, whether `mode` is "cidr" or "glob", and
 /// `ignoreCase` and `strict`.
-type FileAndKeys<'a> = (&'a String, Vec<String>, Vec<String>, (bool, bool), (bool, bool));
+type FileAndKeys<'a> = (
+    &'a String,
+    Vec<String>,
+    Vec<String>,
+    (bool, bool),
+    (bool, bool),
+);
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -754,7 +760,11 @@ impl Lowerer<'_> {
         let columns = columns?;
         let include = names_written(call, "include")?;
         // "mode=glob does not support multi-column matching" (functions-match).
-        if fields.is_empty() || columns.len() != fields.len() || !include.is_empty() || (glob && fields.len() != 1) {
+        if fields.is_empty()
+            || columns.len() != fields.len()
+            || !include.is_empty()
+            || (glob && fields.len() != 1)
+        {
             return None;
         }
         if file.as_str().unicode_len() == 0
@@ -801,7 +811,8 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let Some((file, fields, columns, mode, (ignore, strict))) = self.matched_asked(call, &flow.cols)
+        let Some((file, fields, columns, mode, (ignore, strict))) =
+            self.matched_asked(call, &flow.cols)
         else {
             return false;
         };

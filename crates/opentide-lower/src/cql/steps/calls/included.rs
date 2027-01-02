@@ -4028,7 +4028,14 @@ impl Lowerer<'_> {
         let main = placed::plan(&self.s, main, at);
         proof_decl! { let ghost j_clear = main.formal(); }
 
-        let (params, tests) = self.keys_of(of.field, of.column, &flow.cols, (false, false), of.ignore, at);
+        let (params, tests) = self.keys_of(
+            of.field,
+            of.column,
+            &flow.cols,
+            (false, false),
+            of.ignore,
+            at,
+        );
         proof_decl! {
             let ghost (fields, columns) = (texts_of(of.field@), texts_of(of.column@));
             let ghost keys = Seq::new(params@.len(), |i: int| params@[i].1);

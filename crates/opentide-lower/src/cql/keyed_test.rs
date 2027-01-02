@@ -47,38 +47,17 @@ use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::stages::joins::{Mode, meets_cell, stars};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{
-    alike, call, function, group_text, some_list, some_missing, swapped,
-};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json::as_text;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
-#[cfg(verus_keep_ghost)]
-use crate::made::Reads as _;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text::pieces;
-#[cfg(verus_keep_ghost)]
 use crate::called::{
     calls, comes_out, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
     lemma_option,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{call_json, each, put_in};
-#[cfg(verus_keep_ghost)]
-use crate::told::lemma_text_worth;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::form;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Fate;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Wildcards;
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Op, Predicate, Term};
-use crate::words::Wildcards as Stars;
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{call_json, each, put_in};
 #[cfg(verus_keep_ghost)]
 use crate::made::{op_says, says, says_term};
 use crate::placed;
@@ -90,6 +69,8 @@ use crate::told::fields::lemma_param_gives;
 #[cfg(verus_keep_ghost)]
 use crate::told::kept;
 #[cfg(verus_keep_ghost)]
+use crate::told::lemma_text_worth;
+#[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_within, within};
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
@@ -99,8 +80,27 @@ use crate::told::{lemma_not_tells, lemma_present_tells, there};
 #[cfg(verus_keep_ghost)]
 use crate::words::As;
 use crate::words::Truth;
+use crate::words::Wildcards as Stars;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Fate;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{
+    alike, call, function, group_text, some_list, some_missing, swapped,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::table;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::pieces;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Wildcards;
 
 verus! {
 
@@ -876,7 +876,13 @@ impl Lowerer<'_> {
             keys_as(How { mode: Mode::Glob, ignore: ignore }, r, param@, name@),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    pub(super) fn glob_key(&self, param: &str, name: &str, ignore: bool, at: ByteSpan) -> Predicate {
+    pub(super) fn glob_key(
+        &self,
+        param: &str,
+        name: &str,
+        ignore: bool,
+        at: ByteSpan,
+    ) -> Predicate {
         let made = Term::param(param);
         proof_decl! { let ghost param_made = made; }
         let given = placed::term(&self.s, made, at);
@@ -1060,10 +1066,7 @@ impl Lowerer<'_> {
     }
 }
 
-verus! {
-
-
-} // verus!
+verus! {} // verus!
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -1102,10 +1105,7 @@ impl Lowerer<'_> {
     }
 }
 
-verus! {
-
-
-} // verus!
+verus! {} // verus!
 
 #[verus_verify]
 impl Lowerer<'_> {
