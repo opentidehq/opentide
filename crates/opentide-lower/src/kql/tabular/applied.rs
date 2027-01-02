@@ -90,6 +90,67 @@ use opentide_semantics::value::Text;
 
 verus! {
 
+/// Whether this is the name of the one list of an `mv-apply`, where it is covered.
+#[verifier::opaque]
+spec fn names_list(from: Table, of: Expand, name: Option<Text>) -> bool {
+    forall|q: Asked, t: Tabled, s: Stage| #[trigger]
+        covers_applied(q, t, s) && t.columns == known(from.columns@) && t.open == from.open && (
+        s.is matches Does::Apply(x, _, _) && x == of) ==> name is Some && of.lists@.len() == 1
+            && list_name(t, of.lists@[0].0) == name
+}
+
+/// An `mv-apply` whose list has no such name, or whose columns beside it do not fit, is not
+/// covered.
+#[verifier::spinoff_prover]
+proof fn lemma_none_beside(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    of: Expand,
+    stages: Seq<Stage>,
+    last: Option<Seq<Item>>,
+    name: Option<Text>,
+)
+    requires
+        names_list(from, of, name),
+        match last {
+            None => adds_only(stages) && name is None,
+            Some(items) => stages.len() > 0 && (stages.last().is matches Does::Project(p) && p@
+                == items) && !(name matches Some(new) && !from.open && from.copies.keeps_none()
+                && all_new(items) && adds_new(stages.drop_last()) && fits_beside(
+                known(from.columns@),
+                stages.drop_last(),
+                items,
+                new,
+            )),
+        },
+    ensures
+        forall|s: Stage|
+            (s.is matches Does::Apply(x, then, _) && x == of && then@ == stages)
+                ==> #[trigger] walks_chosen(ordered, k, from, k, Err(from), s),
+{
+    hide(covers_applied);
+    assert forall|s: Stage|
+        (s.is matches Does::Apply(x, then, _) && x == of && then@
+            == stages) implies #[trigger] walks_chosen(ordered, k, from, k, Err(from), s) by {
+        assert forall|q: Asked, t: Tabled| #[trigger]
+            at_work(k, from, q, t) implies !covers_applied(q, t, s) by {
+            if covers_applied(q, t, s) {
+                reveal(names_list);
+                lemma_covered_shape(q, t, s);
+                if last is Some {
+                    let (items, new) = (last->0, name->0);
+                    assert(!adds_only(stages)) by {
+                        assert(!is_added(stages[stages.len() - 1]));
+                    }
+                    lemma_one_listed(t, of, new, new);
+                    assert(fits_beside(known(from.columns@), stages.drop_last(), items, new));
+                }
+            }
+        }
+    }
+}
+
 /// The walk of an `mv-apply` that ends in a `project`, after the expansion of its list, is the
 /// walk of the stage.
 #[verifier::spinoff_prover]
@@ -128,10 +189,7 @@ proof fn lemma_chosen_projected(
         front == stages.drop_last(),
         stages.last().is matches Does::Project(last) && last@ == items,
         walks_projected(k1, mid, after, r, front, items, new, ordered),
-        forall|q: Asked, t: Tabled, s: Stage|
-            #![trigger at_work(k, from, q, t), covers_applied(q, t, s)]
-            at_work(k, from, q, t) && covers_applied(q, t, s) && (s.is matches Does::Apply(x, _, _)
-                && x == of) ==> list_name(t, of.lists@[0].0) == Some(new),
+        names_list(from, of, Some(new)),
     ensures
         forall|s: Stage|
             (s.is matches Does::Apply(x, then, _) && x == of && then@ == stages)
@@ -160,7 +218,9 @@ proof fn lemma_chosen_projected(
             }
             assert(carries(k, from, k1, was, q, t, u));
             lemma_eased_at(k, from, from, k1, was, set, k1, mid, q, t, u);
-            assert(list_name(t, of.lists@[0].0) == Some(new));
+            assert(list_name(t, of.lists@[0].0) == Some(new)) by {
+                reveal(names_list);
+            }
             assert(projected_asked(k, from, k1, mid, q, w, t, s, front, items, new, ordered));
         }
     }
@@ -580,6 +640,58 @@ fn same_text(a: &String, b: &str) -> bool {
     *a == b
 }
 
+/// The name of the one list, where the walk takes it: `whole` and `found` are what
+/// [`whole_value`] and [`own_list`] say of it.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        whole == (meant_computed(known(table.columns@), *of) && is_whole_value(
+            known(table.columns@),
+            *of,
+        ) && !table.open),
+        found matches Some((name, new, _)) ==> of.lists@.len() == 1 && list_of(of.lists@[0].0)
+            == Some(name@) && name_of(of.lists@[0].0) == new@,
+        forall|q: Asked, t: Tabled|
+            #![trigger covers_applied_list(q, t, *of)]
+            covers_applied_list(q, t, *of) && t.columns == known(table.columns@) && t.open
+                == table.open && !t.open ==> *found is Some,
+    ensures
+        names_list(*table, *of, match r { Some(new) => Some(new@), None => None }),
+)]
+fn name_taken<'a>(
+    table: &Table,
+    of: &'a Expand,
+    whole: bool,
+    found: &Option<(&'a str, &'a str, ByteSpan)>,
+) -> Option<&'a str> {
+    let r = match &of.lists {
+        _ if whole => match of.lists.first() {
+            Some((item, _)) => match &item.gives {
+                Gives::Named(name, _) => Some(name.as_str()),
+                _ => None,
+            },
+            None => None,
+        },
+        _ => match found {
+            Some((_, new, _)) => Some(*new),
+            None => None,
+        },
+    };
+    proof! {
+        reveal(names_list);
+        assert forall|q: Asked, t: Tabled, s: Stage| #[trigger]
+            covers_applied(q, t, s) && t.columns == known(table.columns@) && t.open == table.open && (
+            s.is matches Does::Apply(x, _, _) && x == *of) implies r is Some && of.lists@.len() == 1
+                && list_name(t, of.lists@[0].0) == Some(r->0@) by {
+            lemma_covered_shape(q, t, s);
+            if !whole {
+                assert(is_list(t.columns, of.lists@[0]) || covers_applied_list(q, t, *of));
+            }
+        }
+    }
+    r
+}
+
 #[verus_verify]
 impl Kql<'_> {
     /// That expansion, by the walk of `mv-expand`.
@@ -736,20 +848,7 @@ impl Kql<'_> {
             }
         };
         let whole = whole_value(&table, of);
-        // The name of the one list, where the walk takes it.
-        let name = match &of.lists {
-            _ if whole => match of.lists.first() {
-                Some((item, _)) => match &item.gives {
-                    Gives::Named(name, _) => Some(name.as_str()),
-                    _ => None,
-                },
-                None => None,
-            },
-            _ => match found {
-                Some((_, new, _)) => Some(new),
-                None => None,
-            },
-        };
+        let name = name_taken(&table, of, whole, &found);
         let beside = match (last, name) {
             (None, _) => name.is_some(),
             (Some(items), Some(new)) => {
@@ -763,32 +862,11 @@ impl Kql<'_> {
         };
         if !beside {
             proof! {
-                assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
-                    == stages@) implies #[trigger] walks_chosen(ordered, k, from, k, Err(from), s) by {
-                    assert forall|q: Asked, t: Tabled| #[trigger] at_work(k, from, q, t) implies !covers_applied(
-                        q,
-                        t,
-                        s,
-                    ) by {
-                        if covers_applied(q, t, s) {
-                            lemma_covered_shape(q, t, s);
-                            let x = *of;
-                            assert(name is Some && list_name(t, x.lists@[0].0) == Some(name->0@)) by {
-                                if !whole {
-                                    assert(is_list(t.columns, x.lists@[0]) || covers_applied_list(q, t, x));
-                                }
-                            }
-                            if last is Some {
-                                let (items, new) = (last->0, name->0@);
-                                assert(!adds_only(stages@)) by {
-                                    assert(!is_added(stages@[stages@.len() - 1]));
-                                }
-                                lemma_one_listed(t, x, new, new);
-                                assert(fits_beside(known(from.columns@), front@, items@, new));
-                            }
-                        }
-                    }
-                }
+                let (items, new) = (
+                    match last { Some(items) => Some(items@), None => None },
+                    match name { Some(new) => Some(new@), None => None },
+                );
+                lemma_none_beside(ordered, k, from, *of, stages@, items, new);
             }
             return Err(table);
         }
@@ -831,15 +909,6 @@ impl Kql<'_> {
             proof_with! { Ghost(stage) }
             let r = self.projected_in_place(front, items, new, written, mid, ordered);
             proof! {
-                assert forall|q: Asked, t: Tabled, s: Stage|
-                    #![trigger at_work(k, from, q, t), covers_applied(q, t, s)]
-                    at_work(k, from, q, t) && covers_applied(q, t, s) && (s.is matches Does::Apply(x, _, _)
-                        && x == *of) implies list_name(t, of.lists@[0].0) == Some(new@) by {
-                    if !whole {
-                        lemma_covered_shape(q, t, s);
-                        assert(is_list(t.columns, of.lists@[0]) || covers_applied_list(q, t, *of));
-                    }
-                }
                 lemma_chosen_expands(k, from, k1, was, *of, stages@, expands);
                 lemma_chosen_projected(
                     ordered, k, from, k1, was, set, mid, *self, r, *of, stages@, front@, items@, new@,
