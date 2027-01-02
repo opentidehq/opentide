@@ -593,24 +593,30 @@ pub open spec fn power_ends(t: Text) -> bool {
 /// with no more digits after the point than its power moves it by; not one with more, or
 /// with a fraction; and nobody says of a double that is whole. Splunk, of 127 texts: `1e1`,
 /// `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and `2.0`, `20e-1`, `1.00e1` and `1.0e+1`
-/// are not.
+/// are not. Where no power is read ([`power_ends`]) the digits after the point alone decide.
 pub open spec fn counts_whole(x: Value) -> Option<bool> {
-    match amount(x) {
-        Some(n) => {
+    match (amount(x), x) {
+        (Some(n), Value::Str(t)) => {
             let (top, under) = fraction(n);
-            if top % under != 0 || (x matches Value::Str(t) && decimals(t) > (if power_ends(t) {
-                0
-            } else {
-                power_read(tidy(t))
-            })) {
+            Some(
+                if power_ends(t) {
+                    decimals(t) == 0
+                } else {
+                    top % under == 0 && decimals(t) <= power_read(tidy(t))
+                },
+            )
+        },
+        (Some(n), _) => {
+            let (top, under) = fraction(n);
+            if top % under != 0 {
                 Some(false)
-            } else if x is Int || x is Str {
+            } else if x is Int {
                 Some(true)
             } else {
                 None
             }
         },
-        None => None,
+        (None, _) => None,
     }
 }
 
