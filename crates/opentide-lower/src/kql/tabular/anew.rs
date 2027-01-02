@@ -221,7 +221,7 @@ fn title_of(of: &Item) -> String {
             Says::Name(name) => name.text.clone(),
             _ => String::new(),
         },
-        _ => String::new(),
+        Gives::Several(..) => String::new(),
     }
 }
 
@@ -589,7 +589,6 @@ impl Kql<'_> {
             reason = "the table is moved in, and moved back where it is none"
         )
     )]
-    #[expect(clippy::ptr_arg, reason = "a proof that the walk ends reads the `Vec`")]
     #[verus_spec(r =>
         with
             Ghost(whole): Ghost<Stage>,
