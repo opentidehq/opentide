@@ -306,7 +306,14 @@ impl Lowerer<'_> {
             let array = self.is_array(value(), at);
             let all = Predicate::all(vec![array, self.at(told, at)]);
             let places = self.places(value(), how, at);
-            cases.push((self.at(all, at), places));
+            // Where more are left than are read, `split()` asks LogScale, which is
+            // given the array as the JSON has it, up to the same end.
+            let count = size(places.again());
+            let long = more(count.again(), i64::from(ELEMENTS));
+            let part = vec![value(), self.whole(0, at), count];
+            let part = self.at(Term::call("slice", part), at);
+            let column = Term::choose(vec![(self.at(long, at), part)], Some(places));
+            cases.push((self.at(all, at), self.at(column, at)));
             cases.push((self.at(Predicate::present(value()), at), none()));
         }
         let old = self.at(Term::field(column, None), at);

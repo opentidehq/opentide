@@ -22,7 +22,7 @@ use opentide_cql::reading::{Arg, Asks, Call, Called, Filter, Given, Kind, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, leaves, one};
+use opentide_semantics::value::{Record, Text, Value, leaves, listed, one, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -178,19 +178,22 @@ pub open spec fn array_fields(row: Record, array: Text) -> Value {
     )
 }
 
+/// What LogScale is given to split such an array: the values of the array's fields, and
+/// what a `parseJson()` kept of the array of its JSON text, which may be longer than the
+/// fields that it wrote.
+pub open spec fn split_given(row: Record, array: Text) -> Seq<Value> {
+    seq![array_fields(row, array), value_at(row, "$objects["@ + array + "]"@)]
+}
+
 /// What `split()` gives of such an event: no page has a limit, so the values are
-/// LogScale's answer for the values of the array's fields, one piece for each in its order. Each piece is the
-/// event's ([`rows::piece`]) with the value in the array's name.
+/// LogScale's answer for [`split_given`]. There is one piece for each value of the answer,
+/// in its order. Each piece is the event's ([`rows::piece`]) with the value in the array's
+/// name.
 pub open spec fn asked_run(q: meaning::Asked, array: Text, x: Event, run: Events) -> bool {
-    let answer = one(crate::told::answer(q.env, "split"@, seq![array_fields(q.row, array)]));
+    let values = listed(one(crate::told::answer(q.env, "split"@, split_given(q.row, array))));
+    &&& run.len() == values.len()
     &&& forall|k: int|
-        0 <= k < run.len() ==> #[trigger] run[k] == asked_piece(
-            x,
-            array,
-            k as nat,
-            one(get(answer, Value::Int(k))),
-        )
-    &&& !there(one(get(answer, Value::Int(run.len() as int))))
+        0 <= k < run.len() ==> #[trigger] run[k] == asked_piece(x, array, k as nat, one(values[k]))
 }
 
 /// A piece with a value that LogScale says.

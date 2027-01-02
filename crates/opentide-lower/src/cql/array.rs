@@ -58,7 +58,8 @@ const HELD: &str = "$held";
 const JSON: &str = "$objects[";
 
 /// The column that a `parseJson()` gives a later `split()`: a list as long as the array in
-/// the JSON, where the fields of its elements do not say how many it has.
+/// the JSON, where the fields of its elements do not say how many it has. Where that is
+/// more than are read, the list is the array itself.
 fn json_objects(array: &str) -> String {
     format!("{JSON}{array}]")
 }
@@ -614,9 +615,13 @@ impl Lowerer<'_> {
         // LogScale says the values, from the event.
         let longer = || count(Op::Gt, i64::from(ELEMENTS));
         // The box reads the array and no other field: one that reads the row would make the
-        // parser before it ask too.
-        let mut read = vec![Argument::Of(of(HELD))];
-        read.extend(json.as_deref().map(|json| Argument::Of(of(json))));
+        // parser before it ask too. An array of a JSON text may be longer than the fields
+        // it wrote, so the box is given what `parseJson()` kept of it as well.
+        let of_json = match json.as_deref() {
+            Some(json) => of(json),
+            None => self.at(Term::constant(Constant::Missing), at),
+        };
+        let read = vec![Argument::Of(of(HELD)), Argument::Of(of_json)];
         let mut asked = Boxed::new("split", Why::Unsupported, read);
         asked.reads = Some(Depends::Args);
         asked.same_answer = Some(Repeats::Always);
