@@ -18,10 +18,10 @@ use super::stats_over::{is_aggregate, is_counting, is_steady, same_expr, same_fi
 use super::stats_over_proof::spine::{around, placed, spread, steady};
 #[cfg(verus_keep_ghost)]
 use super::stats_weighed_proof::{
-    Swaps, dated, field_out, is_out_all, is_out_rest, lemma_join, lemma_join_rest, lemma_one_swap,
-    lemma_out_more, lemma_places_all, lemma_places_rest, lemma_value_cast, out_all, out_rest,
-    parts_of, places, places_all, places_rest, plain_call, quotient_of, reads_row, rewrote,
-    swapped, unlike, value_cast, weighs, weighs_in, written_out,
+    Swaps, cases, dated, field_out, is_out_all, is_out_rest, lemma_join, lemma_join_rest,
+    lemma_join_sides, lemma_one_swap, lemma_out_more, lemma_places_all, lemma_places_rest,
+    lemma_value_cast, out_all, out_rest, parts_of, places, places_all, places_rest, plain_call,
+    quotient_of, reads_row, rewrote, swapped, unlike, value_cast, weighs, weighs_in, written_out,
 };
 
 /// Whether an expression names a column that it computes of.
@@ -148,17 +148,6 @@ fn chain_two(of: &Expr, first: Expr, sign: Sign, next: Expr) -> Expr {
         has_name: true,
         says: Says::Chain(Box::new(first), rest),
     }
-}
-
-/// `x * w`, for a `WEIGHTED_AVG` that stays one.
-#[verus_verify]
-#[verus_spec(r =>
-    ensures
-        r.at == x.at,
-        r.says matches Says::Chain(a, rest) && *a == *x && rest@ == seq![(Sign::Times, *w)],
-)]
-pub(super) fn product(x: &Expr, w: &Expr) -> Expr {
-    chain_two(x, same_expr(x), Sign::Times, same_expr(w))
 }
 
 /// `TO_DOUBLE(SUM(x * w)) / SUM(w)`, in the place of `WEIGHTED_AVG(x, w)`.
@@ -299,6 +288,19 @@ fn is_plain(of: &Call) -> bool {
     true
 }
 
+/// Whether an expression is a call of a function of letter case, which a comparison reads past.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == cases(*of),
+)]
+fn is_cased(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(c) => c.name.as_str() == "to_lower" || c.name.as_str() == "to_upper",
+        _ => false,
+    }
+}
+
 /// An expression with a quotient in the place of each `WEIGHTED_AVG` of two columns; `None`
 /// where one stands in what is not followed. `seen` is where those stand that were found.
 #[cfg_attr(
@@ -406,6 +408,23 @@ fn out(of: &Expr, seen: &mut Vec<usize>) -> Option<Expr> {
                 let f = choose|f: Swaps| #[trigger] rewrote(**x, y, f) && swapped(f, y)
                     && dated(f, seen@, start.len() as int);
                 lemma_out_more(*of, says, f, seen@, start.len() as int);
+            }
+            says
+        }
+        Says::Compare(op, left, right) => {
+            if is_cased(left) || is_cased(right) {
+                return None;
+            }
+            let a = out(left, seen)?;
+            proof_decl! { let ghost mid = seen@; }
+            let b = out(right, seen)?;
+            let says = Says::Compare(*op, Box::new(a), Box::new(b));
+            proof! {
+                let f = choose|f: Swaps| #[trigger] rewrote(**left, a, f) && swapped(f, a)
+                    && dated(f, mid, start.len() as int);
+                let g = choose|g: Swaps| #[trigger] rewrote(**right, b, g) && swapped(g, b)
+                    && dated(g, seen@, mid.len() as int);
+                lemma_join_sides(*of, says, f, g, start.len() as int, mid, seen@);
             }
             says
         }
@@ -558,6 +577,7 @@ fn has_weighing(of: &Expr) -> bool {
     }
     match &of.says {
         Says::Minus(x) | Says::Cast(x, _) => has_weighing(x),
+        Says::Compare(_, left, right) => has_weighing(left) || has_weighing(right),
         Says::Chain(first, rest) => {
             let mut found = has_weighing(first);
             let mut i = 0;

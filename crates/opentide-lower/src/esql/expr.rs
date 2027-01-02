@@ -345,17 +345,6 @@ pub enum Rank {
     Open(Unknown),
 }
 
-impl Rank {
-    /// What goes by the values' own order, or the box that stands for it.
-    pub fn choose(&self, own: Term, boxed: Term) -> Term {
-        match self {
-            Self::Own => own,
-            Self::Other => boxed,
-            Self::Open(why) => Term::open(why, own, boxed),
-        }
-    }
-}
-
 /// The aggregates of one `STATS`, while its expressions are read.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]

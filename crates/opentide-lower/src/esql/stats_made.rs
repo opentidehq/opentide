@@ -8,8 +8,9 @@
 //! column, and `FIRST(x, y)` and `LAST(x, y)` of two columns ([`is_ready`]): the
 //! aggregate it adds is read as the call's, with the argument and the condition of the query's.
 //! A `MIN` or `MAX` of a type that only the mapping says adds two, and picks one where the
-//! command's columns are written ([`is_open`]). What it makes of any other is
-//! [`Lower::aggregated_so`]'s, of which nothing is claimed.
+//! command's columns are written ([`is_open`]). Any other is asked of the engine with the values
+//! of its arguments, also one of a constant that is computed, `MIN(ABS(5))`, which the engine
+//! works out before it reads a row.
 #[cfg(verus_keep_ghost)]
 use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under, written_only};
 #[cfg(verus_keep_ghost)]
@@ -2764,7 +2765,7 @@ impl Lower<'_> {
         }
         match top_args(args) {
             Some(taken) => self.top_open(of, taken, why, at, args[0].outer, stands),
-            None => self.otherwise(function, args, Some(of), at, stands),
+            None => self.otherwise(function, args, stands),
         }
     }
 
@@ -3007,10 +3008,11 @@ impl Lower<'_> {
             let ghost rows = choose|rows: Lower<'_>| #[trigger] of_rows(start, rows)
                 && (proved(args@[0]) ==> gives_expr(rows, of, args@[0], stands));
         }
-        // What an aggregate gives of a constant is not what it gives of a column, nor of an
-        // expression that reads one and always has one value.
-        let read = (args[0].has_name || !of.literal() || matches!(of.ty, Ty::Null))
-            && !matches!(of.ty, Ty::Vector | Ty::Summary);
+        // Elasticsearch works most aggregates of what reads no column out before it reads a row,
+        // and some of them row by row. `COUNT` of it is the number of rows that it is not null on.
+        let by_rows =
+            args[0].has_name || counts || matches!(of.ty, Ty::Null) || !is_folded(&args[0]);
+        let read = by_rows && !matches!(of.ty, Ty::Vector | Ty::Summary);
         let least = function == "min";
         let ranked = (least || function == "max") && matches!(self.rank(&of), Rank::Own);
         let sums = function == "sum";
@@ -3105,7 +3107,7 @@ impl Lower<'_> {
         }
         let blind = flag && self.is_blind();
         if !read || blind || !(counts || flag || ranked || added || differ || set) {
-            return self.otherwise(function, args, Some(of), at, stands);
+            return self.otherwise(function, args, stands);
         }
         let ty = if flag {
             Ty::Bool
@@ -3232,13 +3234,13 @@ impl Lower<'_> {
         }
         let counts = function == "count";
         if self.aggs.is_none() || args.len() > takes(function) {
-            return self.otherwise(function, args, None, at, stands);
+            return self.otherwise(function, args, stands);
         }
         let fixed = fixed_of(function, args);
         let bare = args.is_empty() || matches!(args[0].says, Says::Star);
         if fixed.is_some() || bare || counts && is_fixed(&args[0]) {
             if fixed.is_none() && !counts {
-                return self.otherwise(function, args, None, at, stands);
+                return self.otherwise(function, args, stands);
             }
             proof! {
                 if args@.len() > 0 && fixed_value(args@[0]) is Some {
@@ -3250,21 +3252,15 @@ impl Lower<'_> {
         self.read_each(function, args, at, stands)
     }
 
-    /// What an aggregate that is not proved is ([`Lower::aggregated_so`], pending #5242).
+    /// An aggregate that is not proved: the engine is asked with the values of its arguments
+    /// ([`Lower::collected`], pending #5242).
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
-    fn otherwise(
-        &mut self,
-        function: &str,
-        args: &[Expr],
-        of: Option<Val>,
-        at: ByteSpan,
-        stands: Stands,
-    ) -> Val {
-        self.aggregated_so(function, args, of, at, stands)
+    fn otherwise(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
+        self.collected(function, args, stands)
     }
 }
 
@@ -3419,18 +3415,4 @@ pub(super) fn is_computed(name: &str, key: &Val) -> bool {
         Some(column) => column != own.as_str(),
         None => true,
     }
-}
-
-/// Whether an expression is a name or a constant that the query writes.
-#[verus_verify]
-#[verus_spec(r =>
-    ensures
-        r == (of.says is Name || of.says is Number || of.says is Text || of.says is Bool
-            || of.says is Null),
-)]
-pub(super) fn is_name_or_constant(of: &Expr) -> bool {
-    matches!(
-        of.says,
-        Says::Name(_) | Says::Number(_) | Says::Text(_) | Says::Bool(_) | Says::Null
-    )
 }

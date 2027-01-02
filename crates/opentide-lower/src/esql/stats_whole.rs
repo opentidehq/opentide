@@ -36,7 +36,7 @@ use vstd::prelude::*;
 use super::columns_proof::tidy;
 #[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{lemma_gives_dressed, lemma_gives_more, lemma_gives_named, plain};
-use super::expr::{Aggs, Column, Columns, Env, Lower, Rank, Stands, is_bare};
+use super::expr::{Aggs, Column, Columns, Env, Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_same_state;
 #[cfg(verus_keep_ghost)]
@@ -1898,47 +1898,21 @@ impl Lower<'_> {
             }
         }
         proof! { lemma_extends_refl(*self); }
-        if let (Some(only), Some(filter)) = (only, &field.only) {
-            self.unfiltered(&mut value, only, field, &field.value, filter);
+        if let Some(only) = only {
+            self.unfiltered(&mut value, only, field);
         }
         value
     }
 
-    /// A field of `STATS` with a condition that no aggregate of it reads. What it gives is
-    /// the value as it is, of a call that is a constant and stands by itself; of any other
-    /// a type that nothing says, so that nothing after it is read by its type.
+    /// A field of `STATS` with a condition that no aggregate of it reads, `1 WHERE n > 5`.
+    /// Elasticsearch has no such thing, so the engine is asked, and nothing says the type.
     #[verus_spec(
         ensures
-            final(self).env == old(self).env,
-            final(self).text == old(self).text,
-            final(self).aggs == old(self).aggs,
-            final(self).s.named() == old(self).s.named(),
-            extends(*old(self), *final(self)),
+            *final(self) == *old(self),
             final(value).one == old(value).one,
-            *final(value) == *old(value) || final(value).ty is Unknown,
-            of.says is Call && const_of(old(value).term) is Some && of.at.start == of.outer.start
-                && of.at.end == of.outer.end ==> *final(value) == *old(value),
-            !(of.says is Call) || const_of(old(value).term) is None ==> final(value).ty is Unknown,
+            final(value).ty is Unknown,
     )]
-    pub(super) fn unfiltered(
-        &mut self,
-        value: &mut Val,
-        only: Predicate,
-        field: &Field,
-        of: &Expr,
-        filter: &Expr,
-    ) {
-        // A call that stands by itself.
-        if matches!(of.says, Says::Call(_)) && is_bare(of) && value.literal() {
-            // Measured: `MAX(5) WHERE n > 1000` is 5 where no row passes.
-            self.s.leave_out(
-                filter.outer,
-                "an aggregate of a constant is worked out before the filter reads a row",
-            );
-            proof! { assert(extends(*old(self), *self)); }
-            return;
-        }
-        // Elasticsearch has no such thing, and what it would give is not said.
+    pub(super) fn unfiltered(&mut self, value: &mut Val, only: Predicate, field: &Field) {
         let args = vec![
             Argument::Of(value.term.again()),
             Argument::Of(Term::bool(only)),
@@ -1947,41 +1921,6 @@ impl Lower<'_> {
         let place = self.s.place(field.at);
         value.term = Term::boxed(of).at(place, self.s.via());
         value.ty = Ty::Unknown;
-        proof! { lemma_extends_refl(*self); }
-    }
-
-    /// An aggregate by the values' own order, or, where the field may be an
-    /// address or a version, a box.
-    #[verus_spec(r =>
-        ensures
-            rank is Own ==> r == plain && *final(self) == *old(self),
-            keeps(*old(self), *final(self)),
-    )]
-    pub(super) fn or_by_rank(
-        &mut self,
-        plain: Term,
-        rank: &Rank,
-        function: &str,
-        args: &[Expr],
-        stands: Stands,
-    ) -> Term {
-        proof! { lemma_extends_refl(*self); }
-        if matches!(rank, Rank::Own) {
-            return plain;
-        }
-        let boxed = self.asked_whole(function, args, stands);
-        ranked(rank, plain, boxed)
-    }
-
-    /// The box that stands for an aggregate the engine computes ([`Lower::collected`],
-    /// pending #5242).
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn asked_whole(&mut self, function: &str, args: &[Expr], stands: Stands) -> Term {
-        self.collected(function, args, stands).term
     }
 
     /// The aggregates of a `STATS`, one for each field that is one.
@@ -2451,11 +2390,4 @@ fn stats_names(keys: &[(String, Term)]) -> Vec<String> {
         k += 1;
     }
     names
-}
-
-/// [`Rank::choose`].
-#[verus_verify(external_body)]
-#[verus_spec]
-fn ranked(rank: &Rank, own: Term, boxed: Term) -> Term {
-    rank.choose(own, boxed)
 }

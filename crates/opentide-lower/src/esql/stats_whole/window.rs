@@ -42,7 +42,7 @@ use super::super::windowed_proof::gives::{
 use super::super::windowed_proof::inline_cols;
 use super::no_columns;
 #[cfg(verus_keep_ghost)]
-use super::{all_ready, known_single, lemma_ready_of, made_ready, made_wide, terms_of};
+use super::{all_ready, known_single, lemma_ready_of, made_ready, made_wide, terms_of, wide_so};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Aggregate, Frame, Keys, Order, Plan, Term, under};
@@ -231,7 +231,13 @@ impl Lower<'_> {
         proof_decl! { let ghost options = partition.options(); }
         let order = Order(Vec::new());
         proof_decl! { let ghost by = order; }
-        let window = plan.window(partition, order, Frame::All, aggs);
+        // A `window` has an aggregate. Where the engine is asked with constants only, there is
+        // none, and the columns are all there is to add.
+        let window = if aggs.is_empty() {
+            plan
+        } else {
+            plan.window(partition, order, Frame::All, aggs)
+        };
         proof_decl! { let ghost one = window.formal(); }
         let read = window.at(place, self.s.via());
         proof_decl! { let ghost two = read.formal(); }
@@ -263,6 +269,7 @@ impl Lower<'_> {
                     assert(all_ready(beside, stats.gives@));
                     lemma_window_columns(start, beside, *stats, heads.env, self.env, h.t);
                     lemma_made_named(beside, made, terms_of(outputs@), stats.gives@);
+                    lemma_made_some(beside, made, terms_of(outputs@), stats.gives@);
                     assert(window_nodes(
                         one, two, three, r.formal(), input, parts, options, by, made, sets, gone,
                     ));
@@ -279,6 +286,20 @@ impl Lower<'_> {
 
 #[cfg(verus_keep_ghost)]
 verus! {
+
+/// A field that is proved has an aggregate.
+proof fn lemma_made_some(l: Lower<'_>, made: Seq<Aggregate>, terms: Seq<Written>, gives: Seq<Field>)
+    requires
+        made_wide(l, made, terms, gives),
+        terms.len() > 0,
+    ensures
+        made.len() > 0,
+{
+    reveal(made_wide);
+    let (place, owner) = choose|place: Seq<int>, owner: Seq<int>| #[trigger]
+        wide_so(l, made, terms, gives, place, owner);
+    assert(0 <= place[0] < made.len());
+}
 
 /// Each of the aggregates has a name.
 proof fn lemma_made_named(
