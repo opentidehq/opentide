@@ -25,12 +25,14 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
     element_path, element_runs, json_event, json_gives, json_leaves, json_put, json_written,
-    member_leaves, member_path, member_runs,
+    leaves_written, member_leaves, member_path, member_runs, said_number, unsaid_leaf,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{Nulls, assign_all, json_value};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, text_of, there};
+#[cfg(verus_keep_ghost)]
+use super::json_prefixed::lemma_made_open;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::read_json;
 
@@ -62,7 +64,7 @@ pub open spec fn is_member(members: Seq<(Text, Json)>, name: Text, i: int) -> bo
 
 /// What a leaf writes under a plain name.
 pub open spec fn top_put(leaf: Json, v: Value, nulls: Nulls, exclude_empty: bool) -> Value {
-    if leaf is List || leaf is Object {
+    if leaf is List || leaf is Object || unsaid_leaf(leaf) {
         v
     } else {
         json_value(v, nulls, exclude_empty)
@@ -77,11 +79,11 @@ pub open spec fn top_field(
     name: Text,
     nulls: Nulls,
     exclude_empty: bool,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
 ) -> Value {
     if exists|i: int| #[trigger] is_member(members, name, i) {
         let leaf = members[choose|i: int| #[trigger] is_member(members, name, i)].1;
-        let v = top_put(leaf, written(leaf), nulls, exclude_empty);
+        let v = top_put(leaf, written((name, leaf)), nulls, exclude_empty);
         if !nests(leaf) && there(v) {
             v
         } else {
@@ -158,7 +160,7 @@ proof fn lemma_marks(at: Text, then: Text)
 }
 
 /// Every name under a marked path is marked.
-proof fn lemma_below(j: Json, at: Text)
+pub(super) proof fn lemma_marked_below(j: Json, at: Text)
     requires
         marked(at),
     ensures
@@ -179,7 +181,7 @@ proof fn lemma_below(j: Json, at: Text)
                     let under = element_path(at, i as nat);
                     assert(under[at.len() as int] == '[');
                     assert(parts[i] == json_leaves(items[i], under));
-                    lemma_below(items[i], under);
+                    lemma_marked_below(items[i], under);
                 }
                 lemma_flat_all(parts, says);
             }
@@ -195,7 +197,7 @@ proof fn lemma_below(j: Json, at: Text)
                     let under = member_path(at, members[i].0);
                     assert(under[at.len() as int] == '.');
                     assert(parts[i] == json_leaves(members[i].1, under));
-                    lemma_below(members[i].1, under);
+                    lemma_marked_below(members[i].1, under);
                 }
                 lemma_flat_all(parts, says);
             }
@@ -226,7 +228,7 @@ pub(super) proof fn lemma_of_member(key: Text, j: Json)
                     let under = element_path(key, i as nat);
                     assert(under[key.len() as int] == '[');
                     assert(parts[i] == json_leaves(items[i], under));
-                    lemma_below(items[i], under);
+                    lemma_marked_below(items[i], under);
                 }
                 lemma_flat_all(parts, says);
             }
@@ -242,7 +244,7 @@ pub(super) proof fn lemma_of_member(key: Text, j: Json)
                     let under = member_path(key, members[i].0);
                     assert(under[key.len() as int] == '.');
                     assert(parts[i] == json_leaves(members[i].1, under));
-                    lemma_below(members[i].1, under);
+                    lemma_marked_below(members[i].1, under);
                 }
                 lemma_flat_all(parts, says);
             }
@@ -294,7 +296,7 @@ pub proof fn lemma_json_top(
     exclude_empty: bool,
     replaces: bool,
     members: Seq<(Text, Json)>,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
 )
     requires
         there(x(field)),
@@ -306,7 +308,14 @@ pub proof fn lemma_json_top(
             #![trigger member_leaves(members, Seq::empty())[m]]
             0 <= m < member_leaves(members, Seq::empty()).len() ==> json_written(
                 member_leaves(members, Seq::empty())[m].1,
-                written(member_leaves(members, Seq::empty())[m].1),
+                written(member_leaves(members, Seq::empty())[m]),
+                g.env,
+                said_number(
+                    g.env,
+                    x(field),
+                    Seq::empty(),
+                    Seq::<char>::empty() + member_leaves(members, Seq::empty())[m].0,
+                ),
             ),
     ensures
         exists|y: Event|
@@ -330,7 +339,7 @@ pub proof fn lemma_json_top(
     reveal(parses);
     let j = Json::Object(members);
     let leaves = json_leaves(j, Seq::empty());
-    let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+    let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
     let prefix = Seq::<char>::empty();
     let y = json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces);
     let to = Seq::new(
@@ -350,13 +359,29 @@ pub proof fn lemma_json_top(
             ),
     );
     assert(y == assign_all(x, to));
-    assert(json_gives(field, prefix, nulls, exclude_empty, replaces)(g, x, Some(y))) by {
-        assert(leaves == member_leaves(members, Seq::empty()));
-        assert forall|m: int| 0 <= m < leaves.len() implies json_written(
-            (#[trigger] leaves[m]).1,
-            values[m],
-        ) by {}
-    }
+    lemma_made_open(x, Json::Object(members), values, prefix, nulls, exclude_empty, replaces);
+    assert(leaves == member_leaves(members, Seq::empty()));
+    assert forall|m: int| 0 <= m < leaves.len() implies json_written(
+        (#[trigger] leaves[m]).1,
+        values[m],
+        g.env,
+        said_number(g.env, x(field), prefix, prefix + leaves[m].0),
+    ) by {}
+    assert(leaves_written(
+        g.env,
+        y,
+        x,
+        x(field),
+        j,
+        values,
+        prefix,
+        nulls,
+        exclude_empty,
+        replaces,
+    ));
+    assert(Some(y)->Some_0 == y);
+    assert(read_json(text_of(x(field)))->Some_0 == j);
+    assert(json_gives(field, prefix, nulls, exclude_empty, replaces)(g, x, Some(y)));
     assert forall|name: Text| #[trigger] plain_name(name) implies y(name) == top_field(
         x,
         members,
@@ -377,7 +402,7 @@ proof fn lemma_top_name(
     exclude_empty: bool,
     replaces: bool,
     members: Seq<(Text, Json)>,
-    written: spec_fn(Json) -> Value,
+    written: spec_fn((Text, Json)) -> Value,
     name: Text,
 )
     requires
@@ -389,7 +414,7 @@ proof fn lemma_top_name(
         ({
             let leaves = json_leaves(Json::Object(members), Seq::empty());
             let prefix = Seq::<char>::empty();
-            let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+            let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
             json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)(name)
                 == top_field(x, members, name, nulls, exclude_empty, written)
         }),
@@ -398,7 +423,7 @@ proof fn lemma_top_name(
     let j = Json::Object(members);
     let leaves = json_leaves(j, Seq::empty());
     let prefix = Seq::<char>::empty();
-    let values = Seq::new(leaves.len(), |m: int| written(leaves[m].1));
+    let values = Seq::new(leaves.len(), |m: int| written(leaves[m]));
     let to = Seq::new(
         leaves.len(),
         |m: int|
@@ -419,6 +444,56 @@ proof fn lemma_top_name(
         x,
         to,
     ));
+    let there_is = exists|i: int| #[trigger] is_member(members, name, i);
+    let at = choose|i: int| #[trigger] is_member(members, name, i);
+    let leaf = members[at].1;
+    lemma_leaf_named(members, name);
+    let v = if there_is && !nests(leaf) {
+        top_put(leaf, written((name, leaf)), nulls, exclude_empty)
+    } else {
+        Value::Missing
+    };
+    assert forall|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name implies to[m].1
+        == v by {
+        assert(prefix + leaves[m].0 =~= leaves[m].0);
+    }
+    lemma_assigned(x, to, name, v);
+    if there_is && !nests(leaf) {
+        let m = choose|m: int| 0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == name;
+        assert(prefix + leaves[m].0 =~= name);
+        assert(to[m].0 == name);
+    } else {
+        assert(!exists|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name) by {
+            assert forall|m: int| 0 <= m < to.len() implies (#[trigger] to[m]).0 != name by {
+                assert(prefix + leaves[m].0 =~= leaves[m].0);
+            }
+        }
+    }
+}
+
+/// Of the leaves of an object, one has a name without `.` or `[` only where a member of
+/// that name has no parts, and it is that member's.
+pub(super) proof fn lemma_leaf_named(members: Seq<(Text, Json)>, name: Text)
+    requires
+        parses(Json::Object(members)),
+        members.len() > 0,
+        forall|i: int| 0 <= i < members.len() ==> (#[trigger] members[i]).0.len() > 0,
+        !marked(name),
+    ensures
+        ({
+            let leaves = json_leaves(Json::Object(members), Seq::empty());
+            let there_is = exists|i: int| #[trigger] is_member(members, name, i);
+            let leaf = members[choose|i: int| #[trigger] is_member(members, name, i)].1;
+            &&& forall|m: int|
+                0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == name ==> there_is && !nests(
+                    leaf,
+                ) && leaves[m].1 == leaf
+            &&& there_is && !nests(leaf) ==> exists|m: int|
+                0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == name
+        }),
+{
+    reveal(parses);
+    let leaves = json_leaves(Json::Object(members), Seq::empty());
     let parts = member_runs(members, Seq::empty());
     assert(leaves == parts.flatten());
     let there_is = exists|i: int| #[trigger] is_member(members, name, i);
@@ -446,17 +521,10 @@ proof fn lemma_top_name(
         }
     }
     lemma_flat_all(parts, says);
-    let v = if there_is && !nests(leaf) {
-        top_put(leaf, written(leaf), nulls, exclude_empty)
-    } else {
-        Value::Missing
-    };
-    assert forall|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name implies to[m].1
-        == v by {
-        assert(prefix + leaves[m].0 =~= leaves[m].0);
+    assert forall|m: int| 0 <= m < leaves.len() && (#[trigger] leaves[m]).0 == name implies there_is
+        && !nests(leaf) && leaves[m].1 == leaf by {
         assert(says(parts.flatten()[m]));
     }
-    lemma_assigned(x, to, name, v);
     if there_is && !nests(leaf) {
         assert(member_path(Seq::empty(), name) == name);
         lemma_of_member(name, leaf);
@@ -464,15 +532,7 @@ proof fn lemma_top_name(
         lemma_flat_has(parts, at, 0);
         let m = choose|m: int|
             0 <= m < parts.flatten().len() && #[trigger] parts.flatten()[m] == parts[at][0];
-        assert(prefix + leaves[m].0 =~= name);
-        assert(to[m].0 == name);
-    } else {
-        assert(!exists|m: int| 0 <= m < to.len() && (#[trigger] to[m]).0 == name) by {
-            assert forall|m: int| 0 <= m < to.len() implies (#[trigger] to[m]).0 != name by {
-                assert(prefix + leaves[m].0 =~= leaves[m].0);
-                assert(says(parts.flatten()[m]));
-            }
-        }
+        assert(leaves[m].0 == name);
     }
 }
 

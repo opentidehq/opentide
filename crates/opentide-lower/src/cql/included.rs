@@ -1,6 +1,8 @@
 //! What the nodes of `match()` with `include` make of one event, and why it is what
 //! `match()` says of it: the columns of the rows and the events, with no node of a plan.
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as Folding;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -19,11 +21,13 @@ use opentide_semantics::value::{
 #[cfg(verus_keep_ghost)]
 use super::keyed_all::meets_all;
 #[cfg(verus_keep_ghost)]
+use super::keyed_test::{How, folding};
+#[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::stages::joins::{
-    Include, Lookup, Mode, answered, crowded, enriched, file_row, found, match_event,
-    match_event_counted, meets_cell, preferred, row_meets, taken_column,
+    Include, Lookup, Mode, answered, crowded, enriched, file_row, found, ignoring_case,
+    match_event, match_event_counted, meets_cell, preferred, row_meets, taken_column,
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::{Asked, Event, Events, in_any_order};
@@ -230,25 +234,41 @@ pub proof fn lemma_merged_at(row: Record, wins: Record, c: Text)
 
 // ----- The rows of the file that an event meets -----
 /// The numbers of the rows that the values meet, in their order.
-pub open spec fn hits(refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>) -> Seq<int> {
-    Seq::new(refs.len(), |j: int| j).filter(|j: int| meets_all(vs, columns, stored(refs[j])))
+pub open spec fn hits(case: Folding, refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>) -> Seq<
+    int,
+> {
+    Seq::new(refs.len(), |j: int| j).filter(
+        |j: int| meets_all(Mode::Exact, case, vs, columns, stored(refs[j])),
+    )
 }
 
-pub proof fn lemma_hits(refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>)
+pub proof fn lemma_hits(case: Folding, refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>)
     ensures
-        hits(refs, columns, vs).no_duplicates(),
+        hits(case, refs, columns, vs).no_duplicates(),
         forall|j: int| #[trigger]
-            hits(refs, columns, vs).contains(j) <==> 0 <= j < refs.len() && meets_all(
+            hits(case, refs, columns, vs).contains(j) <==> 0 <= j < refs.len() && meets_all(
+                Mode::Exact,
+                case,
                 vs,
                 columns,
                 stored(refs[j]),
             ),
         forall|k: int|
-            0 <= k < hits(refs, columns, vs).len() ==> 0 <= #[trigger] hits(refs, columns, vs)[k]
-                < refs.len() && meets_all(vs, columns, stored(refs[hits(refs, columns, vs)[k]])),
+            0 <= k < hits(case, refs, columns, vs).len() ==> 0 <= #[trigger] hits(
+                case,
+                refs,
+                columns,
+                vs,
+            )[k] < refs.len() && meets_all(
+                Mode::Exact,
+                case,
+                vs,
+                columns,
+                stored(refs[hits(case, refs, columns, vs)[k]]),
+            ),
 {
     let all = Seq::new(refs.len(), |j: int| j);
-    let p = |j: int| meets_all(vs, columns, stored(refs[j]));
+    let p = |j: int| meets_all(Mode::Exact, case, vs, columns, stored(refs[j]));
     let got = all.filter(p);
     broadcast use vstd::seq_lib::group_filter_ensures;
 
@@ -275,6 +295,7 @@ pub proof fn lemma_hits(refs: Seq<Record>, columns: Seq<Text>, vs: Seq<Value>)
 /// A lookup by these fields, of one row, by exact values, of the columns `names`.
 pub open spec fn of_fields(
     t: Lookup,
+    how: How,
     fields: Seq<Text>,
     columns: Seq<Text>,
     names: Seq<Text>,
@@ -283,7 +304,8 @@ pub open spec fn of_fields(
     &&& t.columns == columns
     &&& fields.len() == columns.len() > 0
     &&& t.mode is Exact
-    &&& !t.ignore_case
+    &&& how.mode is Exact
+    &&& t.ignore_case == how.ignore
     &&& t.include == Include::Only(names)
     &&& t.nrows == 1
 }
@@ -291,6 +313,7 @@ pub open spec fn of_fields(
 /// What is made of an event: nothing where no row meets it, its row's columns where one
 /// does, and what LogScale answers where more do.
 pub open spec fn made_of(
+    case: Folding,
     refs: Seq<Record>,
     t: Lookup,
     columns: Seq<Text>,
@@ -298,7 +321,7 @@ pub open spec fn made_of(
     e: Event,
     asked: spec_fn(Text) -> Value,
 ) -> Events {
-    let at = hits(refs, columns, vs);
+    let at = hits(case, refs, columns, vs);
     if at.len() == 0 {
         if t.strict {
             Seq::empty()
@@ -315,6 +338,7 @@ pub open spec fn made_of(
 /// The rows of the events are met as the rows of the file are.
 proof fn lemma_meets_as(
     q: Asked,
+    how: How,
     refs: Seq<Record>,
     t: Lookup,
     fields: Seq<Text>,
@@ -324,27 +348,38 @@ proof fn lemma_meets_as(
     j: int,
 )
     requires
-        of_fields(t, fields, columns, names),
+        of_fields(t, how, fields, columns, names),
         forall|i: int| 0 <= i < columns.len() ==> (#[trigger] columns[i]).len() > 0,
         0 <= j < refs.len(),
         all_one(stored(refs[j])),
     ensures
         row_meets(q, t, e, file_row(refs[j])) == meets_all(
+            Mode::Exact,
+            folding(how, q.env),
             fields.map_values(|f: Text| e(f)),
             columns,
             stored(refs[j]),
         ),
 {
+    let case = folding(how, q.env);
     let vs = fields.map_values(|f: Text| e(f));
     let row = file_row(refs[j]);
-    let cell = |i: int| meets(vs[i], columns[i], stored(refs[j]));
-    let one_of = |i: int| meets_cell(Mode::Exact, Case::Exact, e(t.fields[i]), row(t.columns[i]));
+    let cell = |i: int| meets(Mode::Exact, case, vs[i], columns[i], stored(refs[j]));
+    let own = if t.ignore_case {
+        ignoring_case(q)
+    } else {
+        Case::Exact
+    };
+    assert(own == case);
+    let one_of = |i: int| meets_cell(Mode::Exact, own, e(t.fields[i]), row(t.columns[i]));
     assert forall|i: int| 0 <= i < columns.len() implies #[trigger] cell(i) == one_of(i) by {
         lemma_cell(refs[j], columns[i]);
         assert(vs[i] == e(fields[i]));
     }
     if row_meets(q, t, e, row) {
         assert forall|i: int| 0 <= i < columns.len() implies meets(
+            Mode::Exact,
+            case,
             #[trigger] vs[i],
             columns[i],
             stored(refs[j]),
@@ -355,14 +390,14 @@ proof fn lemma_meets_as(
             assert(cell(i) == one_of(i));
         }
     }
-    if meets_all(vs, columns, stored(refs[j])) {
+    if meets_all(Mode::Exact, case, vs, columns, stored(refs[j])) {
         assert forall|i: int| 0 <= i < t.fields.len() implies meets_cell(
             t.mode,
-            Case::Exact,
+            own,
             e(#[trigger] t.fields[i]),
             row(t.columns[i]),
         ) by {
-            assert(meets(vs[i], columns[i], stored(refs[j])));
+            assert(meets(Mode::Exact, case, vs[i], columns[i], stored(refs[j])));
             assert(cell(i) == one_of(i));
         }
     }
@@ -371,6 +406,7 @@ proof fn lemma_meets_as(
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub proof fn lemma_event_said(
     q: Asked,
+    how: How,
     refs: Seq<Record>,
     t: Lookup,
     fields: Seq<Text>,
@@ -380,7 +416,7 @@ pub proof fn lemma_event_said(
     asked: spec_fn(Text) -> Value,
 )
     requires
-        of_fields(t, fields, columns, names),
+        of_fields(t, how, fields, columns, names),
         forall|i: int| 0 <= i < columns.len() ==> (#[trigger] columns[i]).len() > 0,
         forall|j: int| 0 <= j < refs.len() ==> all_one(#[trigger] stored(refs[j])),
     ensures
@@ -389,20 +425,29 @@ pub proof fn lemma_event_said(
             refs.map_values(|r: Record| file_row(r)),
             t,
             e,
-            made_of(refs, t, columns, fields.map_values(|f: Text| e(f)), e, asked),
+            made_of(
+                folding(how, q.env),
+                refs,
+                t,
+                columns,
+                fields.map_values(|f: Text| e(f)),
+                e,
+                asked,
+            ),
             asked,
         ),
 {
+    let case = folding(how, q.env);
     let rows = refs.map_values(|r: Record| file_row(r));
     let vs = fields.map_values(|f: Text| e(f));
-    let at = hits(refs, columns, vs);
-    lemma_hits(refs, columns, vs);
+    let at = hits(case, refs, columns, vs);
+    lemma_hits(case, refs, columns, vs);
     assert forall|j: int| 0 <= j < rows.len() implies row_meets(q, t, e, #[trigger] rows[j])
         == at.contains(j) by {
         assert(all_one(stored(refs[j])));
-        lemma_meets_as(q, refs, t, fields, columns, names, e, j);
+        lemma_meets_as(q, how, refs, t, fields, columns, names, e, j);
     }
-    let made = made_of(refs, t, columns, vs, e, asked);
+    let made = made_of(case, refs, t, columns, vs, e, asked);
     if at.len() > 1 {
         assert forall|i: int| 0 <= i < at.len() implies 0 <= #[trigger] at[i] < rows.len()
             && row_meets(q, t, e, rows[at[i]]) by {

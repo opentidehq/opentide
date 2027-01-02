@@ -88,8 +88,8 @@ impl Lowerer<'_> {
     }
 
     /// `kvParse()`: whether it is lowered; if not, the flow is as it was. With the
-    /// defaults, `as=` or `prefix=`, `field=` and `override=` it is proved
-    /// ([`Lowerer::kv_step`]).
+    /// defaults, left out or written out, `as=` or `prefix=`, `field=` and `override=`
+    /// it is proved ([`Lowerer::kv_step`]).
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
@@ -131,7 +131,8 @@ impl Lowerer<'_> {
     }
 
     /// `parseJson()`: it is lowered, or is its box. Where no later stage reads a column under
-    /// the prefix it is proved ([`Lowerer::json_step`]).
+    /// the prefix it is proved ([`Lowerer::json_step`]), and with `handleNull=discard` where
+    /// they are all names of members ([`Lowerer::json_read`]).
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -147,12 +148,13 @@ impl Lowerer<'_> {
                 (json_means(old(self).query@, *call, s) || is_box(s)) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn json_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.json_step(call, flow, at) {
+        if !self.json_step(call, flow, at) && !self.json_read(call, flow, at) {
             self.json_other(call, flow, at);
         }
     }
 
-    /// Stated and not proved yet: `parseJson()` where [`Lowerer::json_step`] does not take it.
+    /// Stated and not proved yet: `parseJson()` where neither [`Lowerer::json_step`] nor
+    /// [`Lowerer::json_read`] takes it.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(

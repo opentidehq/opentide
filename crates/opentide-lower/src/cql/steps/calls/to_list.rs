@@ -18,9 +18,9 @@ use super::super::super::names::{bare, listed};
 use super::super::super::steps::written::{each_once, given, text_written};
 use super::super::super::values::plain_pattern;
 use super::super::super::{Flow, Lowerer};
-#[cfg(verus_keep_ghost)]
-use crate::called::lemma_call_worth;
 use crate::called::plain_call;
+#[cfg(verus_keep_ghost)]
+use crate::called::{lemma_call_worth, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Plan, Term};
@@ -112,6 +112,29 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::own;
 
 verus! {
+
+/// The call of `split` of a value and a text is the parts of the value.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_worth(w: World, cut: Term, args: Seq<Term>, s: Scope, v: Value, by: Text)
+    requires
+        made_call(cut, means::Function::Split, args),
+        args.len() == 2,
+        super::super::super::seen::one_string(v),
+        worth(w, args[0], s, v),
+        worth(w, args[1], s, Value::Str(by)),
+    ensures
+        worth(w, cut, s, parts_of(v, by)),
+{
+    let values = seq![v, Value::Str(by)];
+    assert forall|i: int| 0 <= i < args.len() implies worth(
+        w,
+        #[trigger] args[i],
+        s,
+        values[i],
+    ) by {}
+    lemma_split_out(w.env, v, by);
+    lemma_call_worth(w, cut, means::Function::Split, args, s, values, parts_of(v, by));
+}
 
 /// What a call of this form reads: the field, and the text between its parts.
 spec fn reads_as(call: Call, from: Text, by: Text) -> bool {
@@ -494,15 +517,9 @@ impl Lowerer<'_> {
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                 implies worth(w, r, s, parts_of(field(q, from@), by@)) by {
-                let v = field(q, from@);
                 lemma_field_seen(self.place(*cols), q, w, s, from@);
-                let values = seq![v, Value::Str(by@)];
-                assert(worth(w, first[0], s, v));
                 lemma_text_worth(w, written, s, by@);
-                assert(worth(w, first[1], s, Value::Str(by@)));
-                assert forall|i: int| 0 <= i < first.len() implies worth(w, #[trigger] first[i], s, values[i]) by {}
-                lemma_split_out(w.env, v, by@);
-                lemma_call_worth(w, cut, means::Function::Split, first, s, values, parts_of(v, by@));
+                lemma_cut_worth(w, cut, first, s, field(q, from@), by@);
             }
         }
         r

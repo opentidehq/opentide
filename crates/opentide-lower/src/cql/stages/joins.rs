@@ -17,6 +17,8 @@
     )
 )]
 #[cfg(verus_keep_ghost)]
+use super::aggregates::at_places;
+#[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::told::answer;
@@ -332,11 +334,6 @@ pub open spec fn meets_any(e: Event, clauses: Seq<spec_fn(Event) -> bool>) -> bo
     exists|c: int| 0 <= c < clauses.len() && (#[trigger] clauses[c])(e)
 }
 
-/// The event meets each of the `where` clauses.
-pub open spec fn meets_all(e: Event, clauses: Seq<spec_fn(Event) -> bool>) -> bool {
-    forall|c: int| 0 <= c < clauses.len() ==> (#[trigger] clauses[c])(e)
-}
-
 /// Some event with the key of `e` meets the clause.
 pub open spec fn clause_met(
     before: Events,
@@ -437,36 +434,73 @@ pub open spec fn self_join_keys() -> nat {
     20000
 }
 
-/// The row of a group: the key's fields, and what the aggregate made.
-pub open spec fn under_key(made: Event, of: Event, fields: Seq<Text>) -> Event {
-    |name: Text|
+/// The row of a group: the text of each field of its key, as an event of the group has it
+/// ("5 and \"5\" are one"), and elsewhere what the aggregate made.
+pub open spec fn under_key(row: Event, made: Event, of: Event, fields: Seq<Text>) -> bool {
+    forall|name: Text|
         if fields.contains(name) {
-            of(name)
+            same(#[trigger] row(name), of(name))
         } else {
-            made(name)
+            row(name) == made(name)
         }
 }
 
-/// The events that have the key of `of`.
-pub open spec fn group_of(events: Events, fields: Seq<Text>, of: Event) -> Events {
-    events.filter(|e: Event| keys_meet(of, fields, e, fields))
+/// Places of events that have the key of `of`, each once and one at least; with `whole`,
+/// every such event.
+pub open spec fn read_of(
+    events: Events,
+    fields: Seq<Text>,
+    of: Event,
+    whole: bool,
+    read: Seq<int>,
+) -> bool {
+    &&& read.len() > 0
+    &&& read.no_duplicates()
+    &&& forall|i: int|
+        0 <= i < read.len() ==> 0 <= #[trigger] read[i] < events.len() && keys_meet(
+            of,
+            fields,
+            events[read[i]],
+            fields,
+        )
+    &&& whole ==> forall|k: int|
+        0 <= k < events.len() && keys_meet(of, fields, #[trigger] events[k], fields)
+            ==> read.contains(k)
 }
 
-/// The row of the group that has the key of `of`.
+/// The row of the group that has the key of `of`: the aggregate's row of the events that the
+/// group read.
 pub open spec fn group_row(
     events: Events,
     fields: Seq<Text>,
     of: Event,
+    whole: bool,
     aggregate: spec_fn(Events, Event) -> bool,
     row: Event,
 ) -> bool {
-    exists|made: Event| #[trigger]
-        aggregate(group_of(events, fields, of), made) && row == under_key(made, of, fields)
+    exists|read: Seq<int>, made: Event|
+        #![trigger aggregate(at_places(events, read), made)]
+        aggregate(at_places(events, read), made) && read_of(events, fields, of, whole, read)
+            && under_key(row, made, of, fields)
 }
 
-/// One row for each key, of at most `limit` keys: "These limits apply to the
-/// number of join key values" (functions-selfjoin). No page says which keys are
-/// left out.
+/// Whether the event at `j` is the first with its key: each key is counted there.
+pub open spec fn first_with(events: Events, fields: Seq<Text>) -> spec_fn(int) -> bool {
+    |j: int|
+        keyed(events[j], fields) && forall|k: int|
+            0 <= k < j ==> !keys_meet(#[trigger] events[k], fields, events[j], fields)
+}
+
+/// Whether these places hold the first event of every key.
+pub open spec fn every_key(events: Events, fields: Seq<Text>, at: Seq<int>) -> bool {
+    forall|j: int|
+        0 <= j < events.len() && #[trigger] first_with(events, fields)(j) ==> at.contains(j)
+}
+
+/// One row for each key, of at most `limit` keys: "These limits apply to the number of join
+/// key values" (functions-selfjoin). No page says which keys are left out. The rows are the
+/// embedded `groupBy()`'s: where there are more keys than the limit, "each group may not have
+/// processed all relevant events" (functions-groupby).
 pub open spec fn grouped(
     events: Events,
     fields: Seq<Text>,
@@ -474,56 +508,18 @@ pub open spec fn grouped(
     aggregate: spec_fn(Events, Event) -> bool,
     rows: Events,
 ) -> bool {
-    // Each key is counted at the first event that has it.
-    let first = |j: int|
-        keyed(events[j], fields) && forall|k: int|
-            0 <= k < j ==> !keys_meet(#[trigger] events[k], fields, events[j], fields);
     exists|at: Seq<int>|
         #![trigger at.len()]
-        takes(at, events.len(), first, no_better(), limit) && rows.len() == at.len() && forall|
-            i: int,
-        |
+        takes(at, events.len(), first_with(events, fields), no_better(), limit) && rows.len()
+            == at.len() && forall|i: int|
             0 <= i < at.len() ==> group_row(
                 events,
                 fields,
                 events[at[i]],
+                every_key(events, fields, at),
                 aggregate,
                 #[trigger] rows[i],
             )
-}
-
-/// `selfJoin(field, where=[…], collect|select, prefilter, postfilter, limit)`:
-/// the events of the keys that meet every clause are "passed into the
-/// GroupBy()", which "uses either collect() or selectLast()" (functions-selfjoin):
-/// `aggregate`. `postfilter` asks to "re-run the and of the where clauses after
-/// collating results": `again` is that and, asked of a row.
-pub open spec fn self_join(
-    q: Asked,
-    before: Events,
-    fields: Seq<Text>,
-    clauses: Seq<spec_fn(Event) -> bool>,
-    prefilter: bool,
-    postfilter: bool,
-    limit: nat,
-    aggregate: spec_fn(Events, Event) -> bool,
-    again: spec_fn(Event) -> bool,
-    after: Events,
-) -> bool {
-    exists|passed: Events, rows: Events|
-        #![trigger
-            self_join_filter(q, before, fields, clauses, prefilter, passed),
-            grouped(passed, fields, limit, aggregate, rows)]
-        self_join_filter(q, before, fields, clauses, prefilter, passed) && grouped(
-            passed,
-            fields,
-            limit,
-            aggregate,
-            rows,
-        ) && if postfilter {
-            in_any_order(rows.filter(again), after)
-        } else {
-            after == rows
-        }
 }
 
 // ----- match and matchAsArray -----
@@ -595,7 +591,8 @@ pub open spec fn meets_cell(mode: Mode, case: Case, v: Value, cell: Value) -> bo
     &&& there(cell)
     &&& match mode {
         Mode::Exact => fold(case, text_of(v)) == fold(case, text_of(cell)),
-        Mode::Cidr => in_network(Value::Str(text_of(v)), Value::Str(text_of(cell))) == Truth::True,
+        // As `cidr()` reads an address and a subnet: of texts, and of addresses.
+        Mode::Cidr => in_network(v, cell) == Truth::True,
         Mode::Glob => glob(fold(case, text_of(v)), stars(fold(case, text_of(cell)))),
     }
 }
@@ -1884,31 +1881,27 @@ mod sane {
         assert(before.filter(passes) =~= before);
         keeps_order(before);
         assert(self_join_filter(q, before, fields, clauses, false, before));
-        let row = under_key(one_field(count, Value::Int(1)), a, fields);
-        let same_key = |e: Event| keys_meet(a, fields, e, fields);
-        assert(before.filter(same_key) =~= before);
-        assert(group_of(before, fields, a) =~= before);
-        assert(aggregate(group_of(before, fields, a), one_field(count, Value::Int(1))));
-        let first = |j: int|
-            keyed(before[j], fields) && forall|k: int|
-                0 <= k < j ==> !keys_meet(#[trigger] before[k], fields, before[j], fields);
+        let row = |name: Text|
+            if fields.contains(name) {
+                a(name)
+            } else {
+                one_field(count, Value::Int(1))(name)
+            };
+        assert(under_key(row, one_field(count, Value::Int(1)), a, fields));
+        let read = seq![0int];
+        assert(at_places(before, read) =~= before);
+        assert(read[0] == 0 && read.contains(0));
+        assert(read_of(before, fields, a, true, read));
+        assert(aggregate(at_places(before, read), one_field(count, Value::Int(1))));
+        let first = first_with(before, fields);
         takes_the_one(first, no_better(), self_join_keys());
         assert(seq![0int].len() == 1);
         let rows = seq![row];
-        assert(group_row(before, fields, before[seq![0int][0]], aggregate, rows[0]));
+        assert forall|whole: bool| #[trigger]
+            group_row(before, fields, before[seq![0int][0]], whole, aggregate, rows[0]) by {
+            assert(read_of(before, fields, a, whole, read));
+        }
         assert(grouped(before, fields, self_join_keys(), aggregate, rows));
-        assert(self_join(
-            q,
-            before,
-            fields,
-            clauses,
-            false,
-            false,
-            self_join_keys(),
-            aggregate,
-            |r: Event| true,
-            rows,
-        ));
         // Its one key gives a row: none is wrong.
         assert(!(rows =~= Seq::<Event>::empty()));
         let none = Seq::<Event>::empty();
@@ -1921,45 +1914,12 @@ mod sane {
                         before,
                         fields,
                         before[at[i]],
+                        every_key(before, fields, at),
                         aggregate,
                         #[trigger] none[i],
                     );
             assert(first(0));
             all_of_one(at, first, no_better(), self_join_keys());
-            assert(false);
-        }
-        if self_join(
-            q,
-            before,
-            fields,
-            clauses,
-            false,
-            false,
-            self_join_keys(),
-            aggregate,
-            |r: Event| true,
-            none,
-        ) {
-            let passed = choose|passed: Events|
-                #![trigger self_join_filter(q, before, fields, clauses, false, passed)]
-                self_join_filter(q, before, fields, clauses, false, passed) && grouped(
-                    passed,
-                    fields,
-                    self_join_keys(),
-                    aggregate,
-                    none,
-                );
-            let p = choose|p: spec_fn(Event) -> bool|
-                #![trigger may_pass(before, fields, clauses, false, p)]
-                may_pass(before, fields, clauses, false, p) && in_any_order(
-                    before.filter(p),
-                    passed,
-                );
-            assert(before[0] == a);
-            assert(has_the_key(before, fields, clauses, false, before[0]));
-            assert(before.filter(p) =~= before);
-            of_one(before, passed);
-            assert(passed =~= before);
             assert(false);
         }
     }
