@@ -27,7 +27,7 @@ mod covers_numbers;
 #[cfg(verus_keep_ghost)]
 mod covers_replace;
 #[cfg(verus_keep_ghost)]
-pub(super) mod doubles;
+pub(crate) mod doubles;
 mod extreme_calls;
 mod extremes;
 #[cfg(verus_keep_ghost)]
