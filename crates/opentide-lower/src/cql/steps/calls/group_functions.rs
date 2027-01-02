@@ -8,7 +8,7 @@
 //!
 //! Every other form goes to `aggregate_rest`, which is not proved yet.
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Call};
+use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, value_at};
 use vstd::prelude::*;
@@ -52,7 +52,7 @@ use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sets::lemma_as_flows;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{Layout, args_of, argument, column_of, items_of};
+use super::super::super::meaning::{Layout, args_of, argument, column_of, is_array, items_of};
 use super::super::super::names::Names;
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
@@ -60,8 +60,8 @@ use super::super::super::names::texts_of;
 use super::super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
-    Reading, alone, as_function, called_reading, function_read, gathered, group_by_read, number_in,
-    stats_of,
+    Reading, alone, as_function, called_reading, function_read, functions_of, gathered,
+    group_by_read, item_reading, list_reading, number_in, one_field_of, stats_of, unparened,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::aggregate_means;
@@ -70,12 +70,12 @@ use super::super::super::stages::read::columns::{
     names_given, of_parameters, once_each, rows_asked,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::{Asked, Events};
+use super::super::super::stages::{Asked, Event, Events};
 use super::super::super::{Columns, DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 use super::super::folds::grouped_columns;
-use super::super::written::{each_once, given, items_in, names_written};
+use super::super::written::{each_once, given, items_in, names_written, without_parens};
 use super::collects::{collected_at, one_collected};
 #[cfg(verus_keep_ghost)]
 use super::collects::{collected_parts, lemma_collected_flows};
@@ -114,20 +114,65 @@ spec fn said_of(columns: Seq<Column>) -> Seq<Said> {
     worths_of(columns).map_values(|w: Worth| said_by(w))
 }
 
+/// `groupBy()` with a function that gives more rows gives those of the one that gives fewer.
+proof fn lemma_group_by_more(
+    q: Asked,
+    before: Events,
+    fields: Seq<Text>,
+    fewer: aggregates::Function,
+    more: aggregates::Function,
+    most: nat,
+    after: Events,
+)
+    requires
+        forall|e: Events, r: Events| #[trigger] fewer(e, r) ==> more(e, r),
+        aggregates::group_by(q, before, fields, fewer, most, after),
+    ensures
+        aggregates::group_by(q, before, fields, more, most, after),
+{
+    assert forall|inputs: Seq<Events>, labels: Seq<Event>| #[trigger]
+        aggregates::per_group(inputs, labels, fewer, after) implies aggregates::per_group(
+        inputs,
+        labels,
+        more,
+        after,
+    ) by {
+        let (given, parts) = choose|given: Seq<Events>, parts: Seq<Events>| #[trigger]
+            aggregates::group_rows(inputs, labels, fewer, given, parts) && after == parts.flatten();
+        assert(aggregates::group_rows(inputs, labels, more, given, parts));
+    }
+}
+
+/// Whether the `function=` of these arguments is read, and gives the rows of these functions.
+spec fn read_gives(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, of: Seq<Reading>) -> bool {
+    function_read(cols, args, depth) matches Some(read) && forall|
+        q: Asked,
+        before: Events,
+        after: Events,
+    |
+        aggregates::stats(q, before, functions_of(q, of), after) ==> #[trigger] (read.gives)(
+            q,
+            before,
+            after,
+        )
+}
+
 /// How `groupBy()` with these functions is read.
 proof fn lemma_functions_read(
     cols: Layout,
     args: Seq<(Text, Arg)>,
     depth: nat,
-    function: Arg,
+    within: Arg,
+    deep: nat,
     columns: Seq<Column>,
     fields: Seq<Text>,
     most: nat,
 ) -> (reading: Reading)
     requires
         depth < DEPTH,
-        argument(args, "function"@) == Some(function),
-        all_written(items_of(function), columns),
+        deep < DEPTH,
+        all_written(items_of(within), columns),
+        read_gives(cols, args, depth, readings(cols, items_of(within), deep)),
         argument(args, "field"@) is Some,
         names_given(args, "field"@) == Some(fields),
         forall|f: int| 0 <= f < fields.len() ==> (#[trigger] fields[f]).len() > 0,
@@ -148,18 +193,16 @@ proof fn lemma_functions_read(
                 q,
                 before,
                 fields,
-                as_function(q, stats_of(readings(cols, items_of(function), depth))),
+                as_function(q, stats_of(readings(cols, items_of(within), deep))),
                 most,
                 after,
             ) ==> #[trigger] (reading.gives)(q, before, after),
 {
     hide(stats_of);
-    lemma_read_items(cols, items_of(function), depth, columns);
-    lemma_read_list(cols, items_of(function), depth);
-    let inner = stats_of(readings(cols, items_of(function), depth));
-    assert(function_read(cols, args, depth) == Some(inner)) by {
-        reveal_with_fuel(function_read, 2);
-    }
+    lemma_read_items(cols, items_of(within), deep, columns);
+    lemma_read_list(cols, items_of(within), deep);
+    let inner = stats_of(readings(cols, items_of(within), deep));
+    let given = function_read(cols, args, depth)->0;
     let read = group_by_read(cols, args, false, depth);
     assert(read is Some) by {
         reveal_with_fuel(group_by_read, 2);
@@ -188,7 +231,37 @@ proof fn lemma_functions_read(
     assert("groupBy"@[0] == 'g' && "collect"@[0] == 'c');
     reveal_with_fuel(called_reading, 2);
     assert(called_reading(cols, "groupBy"@, args, false, depth) == read);
-    read->Some_0
+    let reading = read->Some_0;
+    assert forall|q: Asked, before: Events, after: Events|
+        aggregates::group_by(
+            q,
+            before,
+            fields,
+            as_function(q, inner),
+            most,
+            after,
+        ) implies #[trigger] (reading.gives)(q, before, after) by {
+        reveal(stats_of);
+        assert forall|e: Events, r: Events| #[trigger]
+            as_function(q, inner)(e, r) implies as_function(q, given)(e, r) by {
+            assert(aggregates::stats(
+                q,
+                e,
+                functions_of(q, readings(cols, items_of(within), deep)),
+                r,
+            ));
+        }
+        lemma_group_by_more(
+            q,
+            before,
+            fields,
+            as_function(q, inner),
+            as_function(q, given),
+            most,
+            after,
+        );
+    }
+    reading
 }
 
 /// What the rows of a `group` by these fields with these functions answer.
@@ -300,6 +373,186 @@ proof fn lemma_functions_answer(
 }
 
 } // verus!
+
+verus! {
+
+/// Whether an argument is `stats(function=…)` with this list.
+spec fn stats_around(arg: Arg, list: Arg) -> bool {
+    arg.is matches Given::Expr(x) && x.is matches Kind::Call(c) && !c.negated && c.name@ == "stats"@
+        && !c.stray && argument(args_of(c), "function"@) == Some(list) && of_parameters(
+        args_of(c),
+        seq!["function"@],
+    ) && once_each(args_of(c))
+}
+
+/// `stats([…])` as the one function of `groupBy()` gives what its list gives: of one
+/// function, `stats()` may give that function's rows.
+proof fn lemma_stats_within(cols: Layout, function: Arg, list: Arg, depth: nat)
+    requires
+        stats_around(function, list),
+        depth + 1 < DEPTH,
+        is_array(list),
+        forall|i: int|
+            0 <= i < items_of(list).len() ==> (#[trigger] item_reading(
+                cols,
+                items_of(list)[i],
+                depth + 1,
+            )) is Some,
+    ensures
+        list_reading(cols, items_of(function), depth) matches Some(outer) && forall|
+            q: Asked,
+            before: Events,
+            after: Events,
+        |
+            aggregates::stats(
+                q,
+                before,
+                functions_of(q, readings(cols, items_of(list), depth + 1)),
+                after,
+            ) ==> #[trigger] (outer.gives)(q, before, after),
+{
+    hide(stats_of);
+    hide(aggregates::stats);
+    lemma_read_list(cols, items_of(list), depth + 1);
+    let inner = stats_of(readings(cols, items_of(list), depth + 1));
+    let args = match function.is {
+        Given::Expr(x) => match x.is {
+            Kind::Call(c) => args_of(c),
+            _ => Seq::empty(),
+        },
+        _ => Seq::empty(),
+    };
+    reveal_strlit("stats");
+    reveal_strlit("count");
+    reveal_strlit("sum");
+    reveal_strlit("avg");
+    reveal_strlit("min");
+    reveal_strlit("max");
+    reveal_strlit("range");
+    reveal_strlit("stdDev");
+    reveal_strlit("percentile");
+    reveal_strlit("collect");
+    reveal_strlit("selectLast");
+    reveal_strlit("selectFromMax");
+    reveal_strlit("selectFromMin");
+    reveal_strlit("array:union");
+    reveal_strlit("array:intersection");
+    reveal_strlit("head");
+    reveal_strlit("tail");
+    reveal_strlit("sort");
+    reveal_strlit("table");
+    assert("stats"@[0] == 's' && "stats"@[1] == 't');
+    assert("count"@[0] == 'c' && "range"@[0] == 'r' && "table"@[0] == 't');
+    assert(one_field_of("stats"@) is None);
+    assert(called_reading(cols, "stats"@, args, false, depth + 1) == list_reading(
+        cols,
+        items_of(list),
+        depth + 1,
+    )) by {
+        reveal_with_fuel(called_reading, 2);
+        reveal_with_fuel(function_read, 2);
+        reveal_with_fuel(unparened, 2);
+    }
+    assert(item_reading(cols, function, depth) == Some(inner)) by {
+        reveal_with_fuel(item_reading, 2);
+    }
+    assert(items_of(function) =~= seq![function]);
+    lemma_read_list(cols, items_of(function), depth);
+    let of = readings(cols, items_of(function), depth);
+    assert(of.len() == 1 && of[0] == inner);
+    let outer = stats_of(of);
+    assert forall|q: Asked, before: Events, after: Events|
+        aggregates::stats(
+            q,
+            before,
+            functions_of(q, readings(cols, items_of(list), depth + 1)),
+            after,
+        ) implies #[trigger] (outer.gives)(q, before, after) by {
+        reveal(stats_of);
+        reveal(aggregates::stats);
+        let functions = functions_of(q, of);
+        assert(functions.len() == 1 && functions[0] == as_function(q, inner));
+        assert(aggregates::gives(functions[0], before, after));
+    }
+}
+
+/// What `function=` gives, whether the list stands there or in a `stats()`.
+proof fn lemma_read_of(
+    cols: Layout,
+    args: Seq<(Text, Arg)>,
+    depth: nat,
+    within: Arg,
+    list: Arg,
+    deep: nat,
+    level: nat,
+    columns: Seq<Column>,
+)
+    requires
+        argument(args, "function"@) matches Some(function) && unparened(function, depth) == (
+            within,
+            deep,
+        ),
+        depth <= deep < DEPTH,
+        list == within && level == deep || level == deep + 1 && level < DEPTH && stats_around(
+            within,
+            list,
+        ) && is_array(list),
+        all_written(items_of(list), columns),
+    ensures
+        read_gives(cols, args, depth, readings(cols, items_of(list), level)),
+{
+    hide(stats_of);
+    hide(aggregates::stats);
+    let items = items_of(list);
+    let of = readings(cols, items, level);
+    lemma_read_items(cols, items, level, columns);
+    if level == deep {
+        lemma_read_list(cols, items, deep);
+        assert(function_read(cols, args, depth) == Some(stats_of(of))) by {
+            reveal_with_fuel(function_read, 2);
+        }
+        let read = stats_of(of);
+        assert forall|q: Asked, before: Events, after: Events|
+            aggregates::stats(q, before, functions_of(q, of), after) implies #[trigger] (
+        read.gives)(q, before, after) by {
+            reveal(stats_of);
+        }
+    } else {
+        lemma_stats_within(cols, within, list, deep);
+        assert(function_read(cols, args, depth) == list_reading(cols, items_of(within), deep)) by {
+            reveal_with_fuel(function_read, 2);
+        }
+    }
+}
+
+} // verus!
+
+/// The list of `stats(function=[…])`.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(list) ==> stats_around(*arg, *list) && is_array(*list),
+)]
+fn stats_list_of(arg: &Arg) -> Option<&Arg> {
+    let Given::Expr(x) = &arg.is else {
+        return None;
+    };
+    let Kind::Call(call) = &x.is else {
+        return None;
+    };
+    let parameters = ["function"];
+    if call.negated || call.stray || call.name.as_str() != "stats" || !each_once(call, &parameters)
+    {
+        return None;
+    }
+    proof! {
+        reveal_strlit("function");
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["function"@]);
+    }
+    let list = given(call, "function")?;
+    items_in(list)?;
+    Some(list)
+}
 
 /// The columns of the one function that stands without a list.
 #[verus_verify]
@@ -489,14 +742,24 @@ impl Lowerer<'_> {
         let Some(function) = given(call, "function") else {
             return false;
         };
-        let written = match items_in(function) {
+        // `function=([…])` is the list in the parentheses.
+        let (within, deep) = without_parens(function, self.depth);
+        if deep >= DEPTH || (deep > self.depth && deep + 1 >= DEPTH) {
+            return false;
+        }
+        // `stats([…])` as the function gives what its list gives.
+        let (under_stats, _level) = match stats_list_of(within) {
+            Some(list) if deep + 2 < DEPTH => (list, deep + 1),
+            _ => (within, deep),
+        };
+        let written = match items_in(under_stats) {
             Some(items) => columns_read(items.as_slice()),
-            None => column_alone(function),
+            None => column_alone(under_stats),
         };
         let Some(columns) = written else {
             return false;
         };
-        if columns.is_empty() || given(call, "field").is_none() {
+        if given(call, "field").is_none() {
             return false;
         }
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
@@ -577,12 +840,12 @@ impl Lowerer<'_> {
             let ghost limited = limit.formal();
             let ghost made_names = names_of(columns@);
             let ghost worths = worths_of(columns@);
-            let ghost items = items_of(*function);
+            let ghost items = items_of(*under_stats);
         }
         proof! {
             assert(all_written(items, columns@));
             lemma_columns_named(items, columns@);
-            lemma_latest_names(layout, items, self.depth as nat, columns@);
+            lemma_latest_names(layout, items, _level as nat, columns@);
         }
         let pairs = self.named_keys(&names, &flow.cols, at);
         proof_with! { Ghost(s) }
@@ -679,8 +942,10 @@ impl Lowerer<'_> {
         flow.aggregated = true;
         proof! {
             let (args, depth) = (args_of(*call), self.depth as nat);
-            let reading = lemma_functions_read(layout, args, depth, *function, columns@, fields, _most as nat);
-            let inner = stats_of(readings(layout, items, depth));
+            let of = readings(layout, items, _level as nat);
+            lemma_read_of(layout, args, depth, *within, *under_stats, deep as nat, _level as nat, columns@);
+            let reading = lemma_functions_read(layout, args, depth, *under_stats, _level as nat, columns@, fields, _most as nat);
+            let inner = stats_of(of);
             let said = said_of(columns@);
             let t = flow.shape(query);
             assert(t.cols == flow.cols.layout());
@@ -700,7 +965,7 @@ impl Lowerer<'_> {
                 && fields[f] != aggregates::count_as() && !made_names.contains(fields[f]) by {
                 assert(fields[f] == names@[f]@);
             }
-            lemma_functions_answer(layout, depth, items, columns@, fields, t);
+            lemma_functions_answer(layout, _level as nat, items, columns@, fields, t);
             let grouped_names = Seq::new(columns@.len(), |k: int| grouped_as(columns@[k], scratch@));
             let grouped_saids = Seq::new(columns@.len(), |k: int| grouped_said(columns@[k]));
             assert forall|j: int| 0 <= j < listed.len() implies says_in(
@@ -783,7 +1048,7 @@ impl Lowerer<'_> {
                 let (field, separator) = collected_parts(column.of);
                 assert(column.name@ == field) by {
                     lemma_columns_named(items, columns@);
-                    lemma_latest_names(layout, items, depth, columns@);
+                    lemma_latest_names(layout, items, _level as nat, columns@);
                 }
                     lemma_columns_apart(scratch@, field);
                 lemma_collected_flows(

@@ -178,9 +178,11 @@ impl Lowerer<'_> {
         self.reduce_all(call, flow, at);
     }
 
-    /// `array:filter()`, `array:eval()` and `array:append()`: `array:append()` of an array
-    /// held as fields is proved ([`Lowerer::append_fields`]); the rest is
-    /// [`Lowerer::array_step_other`]'s.
+    /// `array:filter()`, `array:eval()` and `array:append()`. Proved are `array:append()` of
+    /// an array held as fields ([`Lowerer::append_fields`]) or as one column
+    /// ([`Lowerer::append_listed`]), `array:filter()` in place, with a `var`
+    /// ([`Lowerer::filter_listed`], [`Lowerer::filter_fields`]), and `array:eval()` in place
+    /// ([`Lowerer::eval_array`]). The rest is [`Lowerer::array_step_other`]'s.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -198,13 +200,20 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn array_step_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !(call.name.as_str() == "array:append" && self.append_fields(call, flow, at)) {
+        if !(call.name.as_str() == "array:append"
+            && (self.append_fields(call, flow, at) || self.append_listed(call, flow, at))
+            || call.name.as_str() == "array:filter"
+                && (self.filter_listed(call, flow, at) || self.filter_fields(call, flow, at))
+            || call.name.as_str() == "array:eval" && self.eval_array(call, flow, at))
+        {
             self.array_step_other(call, flow, at);
         }
     }
 
-    /// Stated and not proved yet: `array:filter()`, `array:eval()`, and `array:append()`
-    /// where [`Lowerer::append_fields`] does not take it.
+    /// Stated and not proved yet: `array:filter()` and `array:eval()` into another array than
+    /// the one read, and what else the proved functions of [`Lowerer::array_step_entry`] do
+    /// not take. Of an array held as fields with more elements than the module reads, the
+    /// plan asks LogScale.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
