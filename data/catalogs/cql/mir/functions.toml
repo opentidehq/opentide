@@ -51,7 +51,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-d
 [[row]]
 of = "function"
 names = ["array:eval"]
-code = "what `{ filters | out := expression }` writes for each element, those it writes nothing for left out. Whether elements past those stay in an array the event has already is open"
+code = "what `{ filters | out := expression }` writes for each element, those it writes nothing for left out. In place, no old element stays; whether old elements of another `asArray` stay is open"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html"
 

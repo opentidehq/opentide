@@ -17226,12 +17226,41 @@
   ]
  },
  {
+  "name": "elements past those array:eval writes stay",
+  "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0], b[1]])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "was",
+     "b[1]": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "X",
+    "b[1]": "old"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
   "name": "elements past those array:eval writes are gone",
   "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0], b[1]])",
   "covers": [
    "function::array:eval"
   ],
-  "says": "documented",
+  "says": "hand",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
   "events": [
    {
@@ -17246,7 +17275,12 @@
    {
     "b[0]": "X"
    }
-  ]
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
  },
  {
   "name": "the intersection with a row that has no array",
@@ -29476,6 +29510,254 @@
    {
     "id": "1",
     "from": "peter\ny"
+   }
+  ]
+ },
+ {
+  "name": "elements past those array:filter writes stay",
+  "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | table([b[0], b[1]])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "was",
+     "b[1]": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "x",
+    "b[1]": "old"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements past those array:filter writes are gone",
+  "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | table([b[0], b[1]])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "was",
+     "b[1]": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "x"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
+ },
+ {
+  "name": "array:filter in place keeps no old element",
+  "query": "array:filter(\"x[]\", var=v, function={v=/^z/}) | table([x[0], x[1], x[2]])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "y",
+     "x[1]": "z1",
+     "x[2]": "z2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x[0]": "z1",
+    "x[1]": "z2"
+   }
+  ]
+ },
+ {
+  "name": "array:filter of a long array into a list is LogScale's",
+  "query": "splitString(field=s, by=\",\", as=z) | array:filter(\"x[]\", var=v, function={v=/^b/}, asArray=\"z[]\") | n := z[1] | select([n])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "b00",
+     "x[1]": "a",
+     "x[2]": "a",
+     "x[3]": "a",
+     "x[4]": "a",
+     "x[5]": "a",
+     "x[6]": "a",
+     "x[7]": "a",
+     "x[8]": "a",
+     "x[9]": "a",
+     "x[10]": "a",
+     "x[11]": "a",
+     "x[12]": "a",
+     "x[13]": "a",
+     "x[14]": "a",
+     "x[15]": "a",
+     "x[16]": "b16",
+     "s": "p,q,r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "b16"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:filter": {
+     "else": [
+      "b00",
+      "b16"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "array:eval of a long array into a list is LogScale's",
+  "query": "splitString(field=s, by=\",\", as=z) | array:eval(\"x[]\", var=v, function={v=/^b/ | z := v}, asArray=\"z[]\") | n := z[1] | select([n])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "b00",
+     "x[1]": "a",
+     "x[2]": "a",
+     "x[3]": "a",
+     "x[4]": "a",
+     "x[5]": "a",
+     "x[6]": "a",
+     "x[7]": "a",
+     "x[8]": "a",
+     "x[9]": "a",
+     "x[10]": "a",
+     "x[11]": "a",
+     "x[12]": "a",
+     "x[13]": "a",
+     "x[14]": "a",
+     "x[15]": "a",
+     "x[16]": "b16",
+     "s": "p,q,r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "b16"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:eval": {
+     "else": [
+      "b00",
+      "b16"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "array:eval of more elements than are read is LogScale's",
+  "query": "array:eval(\"x[]\", var=v, function={v=/^b/ | z := v}, asArray=\"z[]\") | w := z[0] | n := z[1] | select([w, n])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "b00",
+     "x[1]": "a",
+     "x[2]": "a",
+     "x[3]": "a",
+     "x[4]": "a",
+     "x[5]": "a",
+     "x[6]": "a",
+     "x[7]": "a",
+     "x[8]": "a",
+     "x[9]": "a",
+     "x[10]": "a",
+     "x[11]": "a",
+     "x[12]": "a",
+     "x[13]": "a",
+     "x[14]": "a",
+     "x[15]": "a",
+     "x[16]": "b16"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "w": "b00",
+    "n": "b16"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:eval": {
+     "else": [
+      "b00",
+      "b16"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "array:sort compares whole numbers above 2^53 exactly",
+  "query": "array:sort(\"x[]\", type=number) | a := x[0] | b := x[1] | select([a, b])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "9007199254740993",
+     "x[1]": "9007199254740992"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "9007199254740992",
+    "b": "9007199254740993"
    }
   ]
  }

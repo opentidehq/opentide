@@ -374,10 +374,11 @@ pub open spec fn but_for_the_name(x: Event, y: Event, array: Text) -> bool {
 /// array "does not change the original array" (functions-array-filter). The function sees
 /// the element by the name `var` ([`bound`]), as `array:exists()` does. No page says
 /// whether elements past those written that the output array had stay, nor what a field
-/// named as the output array holds behind it ([`but_for_the_name`]). As of `split()`,
-/// nothing is said of an array with more elements than a number names ([`unnumbered`]). An
-/// array held as fields with more elements than are read is LogScale's
-/// ([`filtered_as_a_whole`]).
+/// named as the output array holds behind it ([`but_for_the_name`]). An array held as
+/// fields with more elements than are read is LogScale's ([`filtered_as_a_whole`]). The
+/// page is also silent on how many elements an array may have, and only an array that is
+/// one column can have more than a number names ([`unnumbered`]): of that one nothing is
+/// said.
 pub open spec fn filter_does(
     query: Text,
     cols: Layout,
@@ -390,9 +391,9 @@ pub open spec fn filter_does(
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
         {
-            ||| unnumbered(x, array)
+            ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, to) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -521,10 +522,11 @@ pub open spec fn eval_element(
 
 /// What `array:eval()` makes of one event: "Evaluates the function argument on all values
 /// in the array" "overwriting the array"; "The output array is always compacted"
-/// (functions-array-eval). As of `array:filter()`, nothing is said of a field named as the
-/// output array ([`but_for_the_name`]) or of an array with more elements than a number
-/// names, and an array held as fields with more elements than are read is LogScale's
-/// ([`filtered_as_a_whole`]).
+/// (functions-array-eval). The page is silent on a field named as the output array
+/// ([`but_for_the_name`]). An array held as fields with more elements than are read is
+/// LogScale's ([`filtered_as_a_whole`]). The page is also silent on how many elements an
+/// array may have, and only an array that is one column can have more than a number names
+/// ([`unnumbered`]): of that one nothing is said.
 pub open spec fn eval_does(
     query: Text,
     cols: Layout,
@@ -538,9 +540,9 @@ pub open spec fn eval_does(
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
         {
-            ||| unnumbered(x, array)
+            ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, to) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
                 } else {
                     exists|made: Event| #[trigger]

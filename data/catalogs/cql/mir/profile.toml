@@ -138,6 +138,10 @@ name = "relative_time"
 reason = "The documentation of this argument does not settle what its value means."
 
 [[open]]
+name = "eval_target"
+reason = "array:eval() or array:filter() into another array than the one it reads: the page of array:sort() says that other array functions leave the elements past those they write, and those of these two say nothing of an array that the event has already."
+
+[[open]]
 name = "format_missing"
 reason = "The page says that format() gives null for a value that is not of the type asked for. It does not say what that writes in the text, nor what `%s` writes for a field the event lacks."
 
