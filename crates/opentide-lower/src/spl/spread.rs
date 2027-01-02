@@ -3,8 +3,9 @@
 //! The rows are numbered in their order first, so that the values of one row stay together and in
 //! their order where two rows tie.
 //!
-//! What is proved: the rows that `mvexpand_command` says, in the order of the table, where that
-//! order is known ([`spread_told`](super::spread_told), which names what is left out).
+//! What is proved: the rows that `mvexpand_command` says ([`spread_told`](super::spread_told),
+//! which names what is left out), in the order of the table where that order is known, and else in
+//! some order ([`spread_loose`](super::spread_loose)).
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -35,6 +36,8 @@ use super::meaning::stages::rows::{at, expanded_missing};
 use super::plain::Does;
 use super::plain::Stage;
 use super::search::any_order;
+#[cfg(verus_keep_ghost)]
+use super::spread_loose::{counting, counts, lemma_spread_loose};
 #[cfg(verus_keep_ghost)]
 use super::spread_read::{is_counted_row, left_of, numbering, numbers, opener};
 #[cfg(verus_keep_ghost)]
@@ -215,7 +218,7 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
             (of.does matches Does::Mvexpand(Some(n)) && n@ == name@) && most_of(of) == Some(most as nat)
             implies stage_said(*me, from, *me, to, of, first) by {
             super::flows::lemma_goes_on_itself(*me);
-            if told_spread(cols_of(from), of, name@) && from.order is By && me.speaks_spl() {
+            if told_spread(cols_of(from), of, name@) && me.speaks_spl() {
                 let c = column_of(name@);
                 let text = formal::Json::Str(c);
                 assert(each_two(both)->List_0 =~= seq![formal::Json::List(seq![text, text])]);
@@ -234,7 +237,11 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
                     assert(worth(w, empty_of, here, left_of(here.row, c)));
                 }
                 assert(cols_of(to) =~= spread_cols(cols_of(from), name@));
-                lemma_spread(*me, from, to, of, first, name@, most as nat, a, b, d, test, made);
+                if from.order is By {
+                    lemma_spread(*me, from, to, of, first, name@, most as nat, a, b, d, test, made);
+                } else {
+                    lemma_spread_loose(*me, from, to, of, first, name@, most as nat, a, b, d, test, made);
+                }
             }
         }
     }
@@ -286,6 +293,8 @@ fn left(place: &str) -> Term {
 #[verus_spec(r =>
     ensures
         cols_of(r) == cols_of(table),
+        !(table.order is By) ==> r.order == table.order
+            && counts(r.plan.formal(), table.plan.formal(), field@),
         table.order is By ==> by_its_place(r.order)
             && numbers(r.plan.formal(), table.plan.formal(), keys_of(table.order), field@),
         super::stopped::rests(r.plan.formal(), table.plan.formal()),
@@ -317,6 +326,15 @@ fn counted(me: &Lowering<'_>, field: &str, table: Table) -> Table {
                     + seq![("frame"@, Frame::All.formal())] + seq![("aggs"@, each(aggs))] =~= fields);
             }
             super::stopped::lemma_node_rests(r.plan.formal(), "window"@, input, fields);
+            let ones = seq![aggregate_json("$have"@, Agg::Count(read_of))];
+            assert(each(aggs)->List_0 =~= ones);
+            assert(each(Seq::<Term>::empty())->List_0 =~= Seq::empty());
+            assert(fields =~= counting(input, by, read_of));
+            assert(runs_by(by, Seq::empty())) by {
+                let none: Seq<(Term, bool)> = Seq::empty();
+                assert(none.len() == 0);
+            }
+            assert(reads(read_of, field@));
         }
         return r;
     }

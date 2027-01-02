@@ -89,7 +89,8 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Dedup(dedup) if !dedup.keys.is_empty() => 1,
         Does::Counts(_) if of.name == "stats" => 1,
         Does::Counts(_) if of.name == "chart" => 0,
-        Does::Sort(_) | Does::Mvexpand(_) => 1,
+        Does::Sort(_) => 1,
+        Does::Mvexpand(_) => u8::from(before >= 1),
         Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
@@ -104,7 +105,6 @@ fn runs_at(kind: u8, of: &Stage) -> bool {
         Does::Head(_) => kind >= 2 || kind == 1 && of.name == "head",
         Does::Unread => kind >= 2 || shown_only(&of.name),
         Does::Dedup(dedup) => kind >= 1 || !dedup.keys.is_empty(),
-        Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => {
             kind >= 1
                 || of.name != "streamstats"
@@ -307,7 +307,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(414, &all);
+    at_least(431, &all);
 }
 
 #[test]
