@@ -41,6 +41,7 @@ use super::meaning::stages::reads::{
 use super::ordinary::{compared, ordinary_lines};
 use super::parts::children;
 use super::plans::ends_there;
+use super::rule_met::stands_off;
 use super::shown::{is_variable, part_in};
 use super::started::{
     asks_each, is_of, joins_two, lemma_read_under, lemma_side_read, line_asks, lines_assign,
@@ -96,7 +97,12 @@ pub(super) open spec fn is_rule_of_two(
     &&& query.condition@.len() == 1
     &&& query.condition@[0].says matches Says::Part(all) && all.is matches Kind::And(of)
         && of@.len() == 3 && is_variable(of@[0], a.of@) && is_variable(of@[1], b.of@)
-        && super::rule_met::is_over(of@[2], 3)
+        && super::rule_met::is_over(
+        of@[2],
+        3,
+    )
+    // The count stands at a place of its own, as in every text that is read.
+    &&& stands_off(said(query.condition@[0]), part_in(query.outcome@[0]).at)
     &&& ends_there(query)
     &&& query.setup@.len() == 0
     &&& query.matched@.len() == 1

@@ -26,6 +26,7 @@ use super::exists::denies_none;
 use super::fits::input_of;
 use super::headed::{is_own_name, names_stand_apart};
 use super::lines::{are_lines, is_bare};
+use super::lone_example::{lemma_leaf_off, lemma_off};
 use super::meaning::asked::Root;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
@@ -109,8 +110,10 @@ spec fn path_of(part: Part) -> Path {
     }
 }
 
-/// The rule of two events that share `$ip`.
-fn example(at: ByteSpan) -> (r: Query)
+/// The rule of two events that share `$ip`, with the count at a place of its own.
+fn example(at: ByteSpan, count_at: ByteSpan) -> (r: Query)
+    requires
+        at != count_at,
     ensures
         exists|a: Path, b: Path, login: Path, id: Path| #[trigger]
             is_rule_of_two(r, a, b, login, id, "ip"@) && names_told(a, b, "ip"@),
@@ -131,12 +134,27 @@ fn example(at: ByteSpan) -> (r: Query)
     let matched = vec![Matched { at, by: vec![variable("ip", at)], window: Some(window) }];
     let id = Argument { at, name: None, value: Some(id), value_at: Some(at) };
     let count = Call { name: "count".to_owned(), args: vec![id], nocase: false };
-    let count = Part { at, is: Kind::Call(count) };
+    let count = Part { at: count_at, is: Kind::Call(count) };
     let outcome = vec![line(at, compared(variable("n", at), Sign::Eq, count, at))];
     let three = Part { at, is: Kind::Int(3) };
-    let more = compared(variable("n", at), Sign::Gt, three, at);
-    let all = vec![variable("e1", at), variable("e2", at), more];
-    let condition = vec![line(at, Part { at, is: Kind::And(all) })];
+    let n = variable("n", at);
+    let ghost (left, right) = (n, three);
+    let more = compared(n, Sign::Gt, three, at);
+    let (one, two) = (variable("e1", at), variable("e2", at));
+    let ghost (x, y, z) = (one, two, more);
+    let both = Part { at, is: Kind::And(vec![one, two, more]) };
+    let ghost whole = both;
+    proof {
+        lemma_leaf_off(left, count_at);
+        lemma_leaf_off(right, count_at);
+        assert(children(z) =~= seq![left, right]);
+        lemma_off(z, count_at);
+        lemma_leaf_off(x, count_at);
+        lemma_leaf_off(y, count_at);
+        assert(children(whole) =~= seq![x, y, z]);
+        lemma_off(whole, count_at);
+    }
+    let condition = vec![line(at, both)];
     let r = Query {
         at,
         events,

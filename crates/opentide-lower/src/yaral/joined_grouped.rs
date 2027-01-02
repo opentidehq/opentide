@@ -16,10 +16,6 @@
 //! value of the field that is counted ([`member_told`]), and where each window ends at a time that
 //! fits. `yaral::lone_grouped` says the same of a rule of one event.
 //!
-//! Not proved: the same of a query in which a part of `condition` stands where the count does
-//! (not [`is_apart`]). No text is read so, but nothing that the lemma asks says it, and of such a
-//! query the lines of `condition` cannot be asked once the count has its value.
-//!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
 use opentide_semantics::env::{Scope, Table, Tuple};
@@ -110,11 +106,6 @@ pub(super) open spec fn member_told(
         record(seen(q, a.of@)),
         name,
     ) is Missing)
-}
-
-/// Whether no part of `condition` stands where the count does.
-pub(super) open spec fn is_apart(query: Query) -> bool {
-    stands_off(said(query.condition@[0]), part_in(query.outcome@[0]).at)
 }
 
 // ---- What the lowering has of the rule
@@ -653,7 +644,6 @@ proof fn lemma_condition(
 )
     requires
         is_rule_of_two(ctx.query, a, b, login, id, ip),
-        is_apart(ctx.query),
         countable(ctx.query).contains(a.of@),
         countable(ctx.query).contains(b.of@),
         is_lowered(steps, a.of@, b.of@),
@@ -711,7 +701,6 @@ proof fn lemma_can_ask(
 )
     requires
         is_rule_of_two(ctx.query, a, b, login, id, ip),
-        is_apart(ctx.query),
         countable(ctx.query).contains(a.of@),
         countable(ctx.query).contains(b.of@),
         in_turn(ctx.query.outcome@, 1),
@@ -789,7 +778,6 @@ proof fn lemma_joined_met(
 )
     requires
         is_rule_of_two(ctx.query, a, b, login, id, ip),
-        is_apart(ctx.query),
         countable(ctx.query).contains(a.of@),
         countable(ctx.query).contains(b.of@),
         in_turn(ctx.query.outcome@, 1),
@@ -804,7 +792,6 @@ proof fn lemma_joined_met(
         groups_ask(steps, l, ctx, 1, w, at, windows, members, names, aims),
 {
     hide(is_rule_of_two);
-    hide(is_apart);
     hide(is_plain);
     hide(is_lowered);
     hide(is_steady);
@@ -934,7 +921,6 @@ proof fn lemma_joined_asked_groups(
         made.by && made.grouped,
         joined_asked(ctx, asked, w, f.lie, join.l, made.window->0),
         is_rule_of_two(ctx.query, a, b, login, id, ip),
-        is_apart(ctx.query),
         names_told(a, b, ip),
         path_plain(id),
         forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == a.of@ || v == b.of@,
@@ -967,7 +953,6 @@ proof fn lemma_joined_asked_groups(
 {
     hide(is_lowered);
     hide(are_two);
-    hide(is_apart);
     hide(are_tied);
     hide(joined_asked);
     let own = own_of(f, ctx, lines, join);
@@ -1056,101 +1041,6 @@ proof fn lemma_joined_asked_groups(
     }
 }
 
-/// The same as [`lemma_joined_grouped`], for a rule whose `condition` stands off the count.
-#[verifier::spinoff_prover]
-proof fn lemma_grouped_apart(
-    f: Given,
-    of: Whole,
-    made: Made,
-    steps: Steps,
-    parts: Seq<Part>,
-    lines: Lines,
-    join: Joining,
-    ctx: Pages,
-    asked: Matched,
-    w: World,
-    at: Scope,
-    a: Path,
-    b: Path,
-    login: Path,
-    id: Path,
-    ip: Text,
-)
-    requires
-        are_tied(of, made, ctx.query, steps, parts, lines, join),
-        made.window is Some,
-        made.by && made.grouped,
-        joined_asked(ctx, asked, w, f.lie, join.l, made.window->0),
-        1 < join.links.len(),
-        rows_read(f, ctx, w, at, made, lines, join),
-        forall|row: Record, span: Option<Span>, mem: Member|
-            #![trigger is_of(ctx, own_of(f, ctx, lines, join), row, span, mem)]
-            is_of(ctx, own_of(f, ctx, lines, join), row, span, mem) ==> member_told(
-                ctx,
-                mem,
-                a,
-                b,
-                id,
-                ip,
-            ),
-        is_rule_of_two(ctx.query, a, b, login, id, ip),
-        names_told(a, b, ip),
-        path_plain(id),
-        forall|v: Text| #[trigger] variables(ctx.query).contains(v) <==> v == a.of@ || v == b.of@,
-        countable(ctx.query).contains(a.of@),
-        countable(ctx.query).contains(b.of@),
-        ends_fit(ctx),
-        is_apart(ctx.query),
-    ensures
-        is_grouped(Grouped { m: 1 }, f, ctx, w, at, of, made, steps, lines, join),
-{
-    hide(is_apart);
-    let query = ctx.query;
-    let (x, y) = (a.of@, b.of@);
-    assert(x != y);
-    assert(variables(query).contains(x) && variables(query).contains(y));
-    assert(plain_lines(query) && lists_plain(query) && query.matched@.len() <= 1 && source_of(
-        ctx,
-        x,
-    ) is Events && source_of(ctx, y) is Events);
-    lemma_rule_denies(query, a, b, login, id, ip);
-    lemma_two_inputs(of, made, steps, parts, lines, join, ctx, x, y);
-    lemma_joined_lowered(of, made, steps, parts, lines, join, query, a, b, login, id, ip);
-    assert(steps.at[0] == made.first);
-    lemma_joined_arguments(f, steps, lines, join, ctx, a, b, login, id, ip);
-    assert forall|by: Seq<(String, crate::form::Term)>|
-        super::headed::groups_asked(
-            steps,
-            made.last,
-            ctx,
-            1,
-            w,
-            at,
-            by,
-            own_of(f, ctx, lines, join),
-        ) by {
-        lemma_joined_asked_groups(
-            f,
-            of,
-            made,
-            steps,
-            parts,
-            lines,
-            join,
-            ctx,
-            asked,
-            w,
-            at,
-            a,
-            b,
-            login,
-            id,
-            ip,
-            by,
-        );
-    }
-}
-
 /// What is asked of the groups of such a rule is so of those that the run gives it.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_joined_grouped(
@@ -1198,8 +1088,31 @@ pub(super) proof fn lemma_joined_grouped(
     ensures
         is_grouped(Grouped { m: 1 }, f, ctx, w, at, of, made, steps, lines, join),
 {
-    if is_apart(ctx.query) {
-        lemma_grouped_apart(
+    let query = ctx.query;
+    let (x, y) = (a.of@, b.of@);
+    assert(x != y);
+    assert(variables(query).contains(x) && variables(query).contains(y));
+    assert(plain_lines(query) && lists_plain(query) && query.matched@.len() <= 1 && source_of(
+        ctx,
+        x,
+    ) is Events && source_of(ctx, y) is Events);
+    lemma_rule_denies(query, a, b, login, id, ip);
+    lemma_two_inputs(of, made, steps, parts, lines, join, ctx, x, y);
+    lemma_joined_lowered(of, made, steps, parts, lines, join, query, a, b, login, id, ip);
+    assert(steps.at[0] == made.first);
+    lemma_joined_arguments(f, steps, lines, join, ctx, a, b, login, id, ip);
+    assert forall|by: Seq<(String, crate::form::Term)>|
+        super::headed::groups_asked(
+            steps,
+            made.last,
+            ctx,
+            1,
+            w,
+            at,
+            by,
+            own_of(f, ctx, lines, join),
+        ) by {
+        lemma_joined_asked_groups(
             f,
             of,
             made,
@@ -1216,11 +1129,8 @@ pub(super) proof fn lemma_joined_grouped(
             login,
             id,
             ip,
+            by,
         );
-    } else {
-        // No premise says so: where a part of `condition` stands where the count does, the lines
-        // cannot be asked.
-        assume(false);
     }
 }
 

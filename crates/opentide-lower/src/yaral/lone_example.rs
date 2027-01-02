@@ -154,7 +154,7 @@ spec fn path_of(part: Part) -> Path {
 }
 
 /// A part at `at` and what is right under it at places that are not `off`.
-proof fn lemma_off(part: Part, off: ByteSpan)
+pub(super) proof fn lemma_off(part: Part, off: ByteSpan)
     requires
         part.at != off,
         forall|i: int|
@@ -165,7 +165,7 @@ proof fn lemma_off(part: Part, off: ByteSpan)
 }
 
 /// So does a part with nothing under it.
-proof fn lemma_leaf_off(part: Part, off: ByteSpan)
+pub(super) proof fn lemma_leaf_off(part: Part, off: ByteSpan)
     requires
         part.at != off,
         part.is is Variable || part.is is Int,
