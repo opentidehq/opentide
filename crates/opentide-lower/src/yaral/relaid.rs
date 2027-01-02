@@ -20,9 +20,9 @@ use super::fields::{self, Input, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{grows, has, input_grows, own_root, source_root};
 #[cfg(verus_keep_ghost)]
-use super::laid::{laid_out, lemma_opens_for_more, message_at, opens_for, plain_raw, under_of};
+use super::laid::{Depths, laid_out, lemma_opens_for_more, message_at, opens_for, plain_raw, under_of};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Root, Step};
+use super::meaning::asked::{Root, Step, Typing};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{prefix, step_of, steps_of};
 #[cfg(verus_keep_ghost)]
@@ -37,7 +37,9 @@ use super::plans::ends_there;
 use super::plans::says_nothing_after;
 use super::query::said;
 #[cfg(verus_keep_ghost)]
-use super::spelled::{all_said, below_root, own_name, walked, written_as};
+use super::spelled::{all_said, below_root, own_name, read_name, walked, written_as};
+#[cfg(verus_keep_ghost)]
+use super::unnested::{Reading, column_of};
 
 verus! {
 
@@ -127,6 +129,32 @@ pub(super) open spec fn are_steps_of(read: Seq<Seq<Step>>, parts: Seq<Part>, var
     forall|steps: Seq<Step>| #[trigger] read.contains(steps) <==> has_steps(parts, var, steps)
 }
 
+/// Whether a column is that of one of some fields, or the list of a repeated field that is unnested
+/// behind it.
+pub(super) open spec fn is_column_of(
+    depths: Depths,
+    of: Typing,
+    read: Seq<Seq<Step>>,
+    d: int,
+    name: Text,
+) -> bool {
+    ||| exists|steps: Seq<Step>| #[trigger]
+        read.contains(steps) && name == column_of(of, Reading { under: steps, list: false })
+    ||| exists|j: int| 0 <= j < depths[d].1@.len() && (#[trigger] depths[d].1@[j]).0@ == name
+}
+
+/// Whether every column is.
+pub(super) open spec fn are_columns_of(depths: Depths, of: Typing, read: Seq<Seq<Step>>) -> bool {
+    forall|d: int, k: int|
+        0 <= d < depths.len() && 0 <= k < depths[d].0@.len() ==> is_column_of(
+            depths,
+            of,
+            read,
+            d,
+            (#[trigger] depths[d].0@[k]).0@,
+        )
+}
+
 /// Whether an input sets the columns of the fields that some parts have of its variable, and
 /// unnests the repeated fields on their way, and no other.
 pub(super) open spec fn is_laid(input: Input, parts: Seq<Part>) -> bool {
@@ -137,7 +165,29 @@ pub(super) open spec fn is_laid(input: Input, parts: Seq<Part>) -> bool {
             input.depths@,
             message_at(input.source),
             read,
-        )
+        ) && are_columns_of(input.depths@, message_at(input.source), read)
+}
+
+/// The column that a plain field of an event is read from.
+proof fn lemma_read_named(path: Written)
+    requires
+        path_plain(path),
+    ensures
+        read_name(walked(Root::Udm, path.steps@).steps, false) == column_of(
+            message_at(Source::Events),
+            Reading { under: steps_of(path), list: false },
+        ),
+{
+    let raw = path.steps@;
+    let under = steps_of(path);
+    let typed = walked(Root::Udm, raw).steps;
+    let n = raw.len() as int;
+    assert(raw.map_values(|step: fields::Raw| step_of(step)) =~= under);
+    super::own::lemma_first_steps(Root::Udm, raw, n);
+    assert(typed.take(n) =~= typed);
+    assert(under.take(n) =~= under);
+    super::own::lemma_walked_repeats(Root::Udm, raw, n - 1);
+    assert(typed.last() == typed[n - 1]);
 }
 
 /// One part more, and the steps of its field where it has a column.
@@ -199,6 +249,16 @@ pub(super) open spec fn events_alone(inputs: Seq<Input>) -> bool {
 /// Whether every input is laid by what a query reads.
 pub(super) open spec fn all_laid(l: Lowering, query: Query) -> bool {
     forall|i: int| 0 <= i < l.inputs@.len() ==> is_laid(#[trigger] l.inputs@[i], reading(query))
+}
+
+/// Whether a name is one of some, or that of a list.
+pub(super) open spec fn is_said(
+    lists: Seq<(String, String)>,
+    names: Seq<String>,
+    name: Text,
+) -> bool {
+    ||| exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name
+    ||| exists|j: int| 0 <= j < lists.len() && (#[trigger] lists[j]).0@ == name
 }
 
 /// The same of a lowering of a rule over events alone, where the query reads plain fields alone.
@@ -415,6 +475,83 @@ fn sets_beside(input: &Input) -> bool {
     false
 }
 
+/// Whether an input has a column that is none of some names, and no list that is unnested there.
+#[verus_spec(r =>
+    ensures
+        !r ==> forall|d: int, k: int| 0 <= d < input.depths@.len() && 0 <= k
+            < input.depths@[d].0@.len() ==> is_said(
+            input.depths@[d].1@,
+            names@,
+            (#[trigger] input.depths@[d].0@[k]).0@,
+        ),
+)]
+fn sets_other(input: &Input, names: &[String]) -> bool {
+    let mut d = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            d <= input.depths@.len(),
+            forall|e: int, k: int| 0 <= e < d && 0 <= k < input.depths@[e].0@.len() ==> is_said(
+                input.depths@[e].1@,
+                names@,
+                (#[trigger] input.depths@[e].0@[k]).0@,
+            ),
+        decreases input.depths@.len() - d,
+    ))]
+    while d < input.depths.len() {
+        let (sets, lists) = &input.depths[d];
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= sets@.len(),
+                forall|j: int| 0 <= j < k ==> is_said(lists@, names@, (#[trigger] sets@[j]).0@),
+            decreases sets@.len() - k,
+        ))]
+        while k < sets.len() {
+            if !is_one_said(lists.as_slice(), names, sets[k].0.as_str()) {
+                return true;
+            }
+            k += 1;
+        }
+        d += 1;
+    }
+    false
+}
+
+/// Whether a name is one of some, or that of a list.
+#[verus_spec(r =>
+    ensures
+        r == is_said(lists@, names@, name@),
+)]
+fn is_one_said(lists: &[(String, String)], names: &[String], name: &str) -> bool {
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= names@.len(),
+            forall|i: int| 0 <= i < j ==> (#[trigger] names@[i])@ != name@,
+        decreases names@.len() - j,
+    ))]
+    while j < names.len() {
+        if names[j].as_str() == name {
+            return true;
+        }
+        j += 1;
+    }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= lists@.len(),
+            forall|i: int| 0 <= i < lists@.len() && i < j ==> (#[trigger] lists@[i]).0@ != name@,
+        decreases lists@.len() - j,
+    ))]
+    while j < lists.len() {
+        if lists[j].0.as_str() == name {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
 /// Whether an input has every column that another has.
 #[verus_spec(r =>
     ensures
@@ -568,6 +705,7 @@ impl Lowering<'_, '_> {
         let was = &self.inputs[input];
         let mut made = Input::new(was.var.as_str(), Source::Events, was.at);
         proof_decl! { let ghost mut read = Seq::<Seq<Step>>::empty(); }
+        let mut names: Vec<String> = Vec::new();
         let mut k = 0;
         proof! { assert(pointed(all@).take(0) =~= Seq::<Part>::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -582,6 +720,11 @@ impl Lowering<'_, '_> {
                     &&& laid_out(made.depths@, message_at(made.source))
                     &&& are_steps_of(read, pointed(all@).take(k as int), was.var@)
                     &&& opens_for(made.depths@, message_at(made.source), read)
+                    &&& names@.len() == read.len()
+                    &&& forall|j: int| 0 <= j < read.len() ==> (#[trigger] names@[j])@ == column_of(
+                        message_at(made.source),
+                        Reading { under: read[j], list: false },
+                    )
                 },
             decreases all@.len() - k,
         ))]
@@ -610,11 +753,12 @@ impl Lowering<'_, '_> {
                     if !is_own_name(name.as_str()) {
                         let at = self.session.place(all[k].at);
                         proof_decl! { let ghost before = made; }
-                        made.read(self.profile, &typed, false, at);
+                        names.push(made.read(self.profile, &typed, false, at));
                         proof! {
                             let under = steps_of(*path);
                             if laid && path_plain(*path) {
                                 assert(typed_as(typed.steps@, typed.zero, typed.list, typed.timed, own_root(before.source), path.steps@));
+                                lemma_read_named(*path);
                                 lemma_opens_for_more(
                                     made.depths@,
                                     before.depths@,
@@ -632,7 +776,7 @@ impl Lowering<'_, '_> {
             }
             k += 1;
         }
-        if !sets_all(&made, was) || sets_beside(&made) {
+        if !sets_all(&made, was) || sets_beside(&made) || sets_other(&made, names.as_slice()) {
             return false;
         }
         proof_decl! { let ghost old_one = *was; }
@@ -655,6 +799,19 @@ impl Lowering<'_, '_> {
                 assert(now.depths@[d].0@[j].0@ == name);
             }
             assert(pointed(all@).take(k as int) =~= pointed(all@));
+            if self.profile.says().language == "yaral"@ && (forall|k: int|
+                0 <= k < all@.len() ==> part_plain(*#[trigger] all@[k])) {
+                let of = message_at(made.source);
+                assert forall|d: int, k: int| 0 <= d < now.depths@.len() && 0 <= k < now.depths@[d].0@.len() implies
+                    is_column_of(now.depths@, of, read, d, (#[trigger] now.depths@[d].0@[k]).0@) by {
+                    let name = made.depths@[d].0@[k].0@;
+                    assert(is_said(made.depths@[d].1@, names@, name));
+                    if exists|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == name {
+                        let i = choose|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == name;
+                        assert(read.contains(read[i]));
+                    }
+                }
+            }
         }
         true
     }

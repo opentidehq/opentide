@@ -30,6 +30,12 @@ pub(super) ghost enum Want {
     Of(Text),
     /// It is of this variable, and of a path whose first name says this source.
     From(Text, Root0),
+    /// It is of this very path.
+    Read(Path),
+    /// It is read as a whole list: no part is one by itself.
+    Listed,
+    /// It is of a path, and not of the path's variable: nothing is.
+    Misnamed,
     /// It is not as a read of a rule is ([`use_wanted`]).
     Misshapen,
 }
@@ -53,6 +59,9 @@ pub(super) open spec fn use_wanted(u: Use, w: Want) -> bool {
         Want::From(v, root) => u.var == v && (u.path matches Some(path) && named_root(path) == Some(
             root,
         )),
+        Want::Read(path) => u.var == path.of@ && u.path == Some(path),
+        Want::Listed => u.listed,
+        Want::Misnamed => u.path matches Some(path) && u.var != path.of@,
         Want::Misshapen => match u.path {
             Some(path) => is_table(u.var) || (path.steps@.len() == 1 && named_root(path) is Some),
             None => u.var.len() > 1 && u.var[1] == '%',

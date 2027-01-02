@@ -56,6 +56,19 @@ pub(super) open spec fn all_plain(part: Part) -> bool
         )
 }
 
+/// Whether nothing in a part is read as a whole list: there is no `any` or `all`, and no function
+/// that takes one.
+pub(super) open spec fn takes_none(part: Part) -> bool
+    decreases part,
+{
+    &&& !(part.is is Each)
+    &&& (part.is matches Kind::Call(call) ==> !takes_lists(call.name@))
+    &&& forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> takes_none(
+            #[trigger] children(part)[i],
+        )
+}
+
 /// Whether the parts of some lines do, and none is a `left join` on something.
 pub(super) open spec fn lines_plain(lines: Seq<Line>) -> bool {
     forall|k: int|
@@ -147,6 +160,11 @@ proof fn lemma_use_flat(each: Seq<Seq<Use>>, w: Want)
     }
 }
 
+/// Whether one of some parts reads what is wanted.
+pub(super) open spec fn some_wanted(parts: Seq<Part>, w: Want) -> bool {
+    exists|i: int| 0 <= i < parts.len() && reads_wanted(#[trigger] parts[i], w)
+}
+
 spec fn some_reads(parts: Seq<Part>, w: Want) -> bool {
     exists|i: int| 0 <= i < parts.len() && reads_wanted(#[trigger] parts[i], w)
 }
@@ -217,6 +235,7 @@ proof fn lemma_child_plain(part: Part, i: int)
         0 <= i < children(part).len(),
     ensures
         all_plain(children(part)[i]),
+        takes_none(part) ==> takes_none(children(part)[i]),
         is_smaller_than(children(part)[i], part),
 {
     lemma_child_below(part, i);
@@ -364,6 +383,7 @@ proof fn lemma_wanted_of(part: Part, v: Text)
 proof fn lemma_part_uses(part: Part, w: Want, listed: bool)
     requires
         all_plain(part),
+        w is Listed ==> !listed && takes_none(part),
     ensures
         has_use(uses(part, listed), w) == reads_wanted(part, w),
     decreases part,
@@ -534,6 +554,7 @@ proof fn lemma_argument_plain(part: Part, args: Seq<Argument>, i: int)
         args[i].value is Some,
     ensures
         all_plain(args[i].value->0),
+        takes_none(part) ==> takes_none(args[i].value->0),
         is_smaller_than(args[i].value->0, part),
 {
     lemma_values_there(args, i);
@@ -692,10 +713,40 @@ proof fn lemma_some_both(a: Seq<Part>, b: Seq<Part>, w: Want)
     }
 }
 
+/// What the meaning says that `events`, `match` and `outcome` read the code finds there, and none of
+/// it is read as a whole list where nothing in them is.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_reading_wanted(query: Query, w: Want)
+    requires
+        lists_plain(query),
+        w is Listed ==> forall|i: int|
+            0 <= i < reading_parts(query).len() ==> takes_none(#[trigger] reading_parts(query)[i]),
+    ensures
+        has_use(all_uses(reading_parts(query)), w) == some_wanted(reading_parts(query), w),
+{
+    hide(reads_wanted);
+    hide(has_use);
+    hide(all_plain);
+    hide(takes_none);
+    let (events, outcome) = (parts_of(query.events@), parts_of(query.outcome@));
+    let by = match_by(query);
+    let parts = reading_parts(query);
+    lemma_lines_read(query.events@, w);
+    lemma_lines_read(query.outcome@, w);
+    let each = parts.map_values(|p: Part| uses(p, false));
+    assert forall|i: int| 0 <= i < parts.len() implies has_use(#[trigger] each[i], w)
+        == reads_wanted(parts[i], w) by {
+        assert(all_plain(parts[i]));
+        lemma_part_uses(parts[i], w, false);
+    }
+    lemma_parts_use(parts, each, w);
+}
+
 /// What the meaning says that a query reads, but for what it crosses, the code finds.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_uses_wanted(query: Query, w: Want)
     requires
+        !(w is Listed),
         lists_plain(query),
         query.matched@.len() <= 1,
     ensures
