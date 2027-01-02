@@ -584,6 +584,9 @@ impl Lowerer<'_> {
         let (read, numeric) = self.read(&field, cols, call.at);
         let number = if numeric {
             read
+        } else if matches!(call.name.as_str(), "min" | "max") {
+            // The key sort() uses: a whole number stays exact.
+            self.number_of_key(&read, call.at)
         } else {
             self.real_of_key(&read, call.at)
         };
@@ -848,7 +851,7 @@ impl Lowerer<'_> {
                     if numeric {
                         read
                     } else {
-                        of.real_of_key(&read, call.at)
+                        of.number_of_key(&read, call.at)
                     }
                 }
             };
@@ -993,6 +996,19 @@ impl Lowerer<'_> {
         self.ahead = ahead;
     }
 
+    /// The aggregate of `top(sum=)` or `top(max=)`. A whole number stays exact under
+    /// `max=`, as it does under `max()`.
+    fn weighed(&mut self, sum: bool, field: &str, cols: &Columns, at: ByteSpan) -> Agg {
+        let (read, numeric) = self.read(field, cols, at);
+        if sum {
+            Agg::Sum(self.real_of_key(&read, at))
+        } else if numeric {
+            Agg::Max(read)
+        } else {
+            Agg::Max(self.number_of_key(&read, at))
+        }
+    }
+
     /// `top()`: the values that occur most.
     pub(super) fn top(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let keys: Option<Vec<String>> = call.all("field").iter().map(|a| a.literal()).collect();
@@ -1037,13 +1053,7 @@ impl Lowerer<'_> {
                 let Some(field) = field.literal().filter(|field| !field.is_empty()) else {
                     return self.box_call(call, flow, at);
                 };
-                let (read, _) = self.read(&field, &flow.cols, at);
-                let number = self.real_of_key(&read, at);
-                let agg = if column == "_sum" {
-                    Agg::Sum(number)
-                } else {
-                    Agg::Max(number)
-                };
+                let agg = self.weighed(column == "_sum", &field, &flow.cols, at);
                 let column = named(column);
                 let aggregate = Aggregate::new(&stored(&column), agg);
                 (column, aggregate)

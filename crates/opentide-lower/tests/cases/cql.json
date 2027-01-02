@@ -10660,11 +10660,11 @@
   "rows": [
    {
     "_bucket": 1767225600000,
-    "m": 1.0
+    "m": 1
    },
    {
     "_bucket": 1767225900000,
-    "m": 2.0
+    "m": 2
    }
   ]
  },
@@ -13513,7 +13513,7 @@
    },
    {
     "cookie_id": "user123",
-    "_max": 150.0,
+    "_max": 150,
     "_min": 99.99
    },
    {
@@ -21548,8 +21548,8 @@
   ],
   "rows": [
    {
-    "min_response": 78.0,
-    "max_response": 1290.0
+    "min_response": 78,
+    "max_response": 1290
    }
   ]
  },
@@ -21731,6 +21731,121 @@
    {
     "status_code": "440",
     "ip": "2.222.222.222"
+   }
+  ]
+ },
+ {
+  "name": "groupBy reads an empty list of functions in parentheses",
+  "query": "groupBy(k, function=([]))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "a",
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "x": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "a"
+   },
+   {
+    "k": "b"
+   }
+  ]
+ },
+ {
+  "name": "groupBy reads a stats() of a list in parentheses",
+  "query": "groupBy(k, function=(stats([count()])))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "a",
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "x": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "a",
+    "_count": 2
+   },
+   {
+    "k": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "groupBy reads a stats() of a list",
+  "query": "groupBy(k, function=stats([count()]))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "a",
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "x": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "a",
+    "_count": 2
+   },
+   {
+    "k": "b",
+    "_count": 1
    }
   ]
  },
@@ -26749,8 +26864,8 @@
    {
     "u": "a",
     "_avg": 4.0,
-    "_min": 3.0,
-    "_max": 5.0,
+    "_min": 3,
+    "_max": 5,
     "_range": 2.0,
     "_count": 3
    },
@@ -30052,6 +30167,171 @@
    {
     "a": "9007199254740992",
     "b": "9007199254740993"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMax compares whole numbers above 2^53 exactly",
+  "query": "selectFromMax(n, include=h)",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993",
+     "h": "big"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992",
+     "h": "small"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "big"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMax compares whole numbers above 2^53 exactly, the other way round",
+  "query": "selectFromMax(n, include=h)",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740992",
+     "h": "small"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740993",
+     "h": "big"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "big"
+   }
+  ]
+ },
+ {
+  "name": "selectFromMin compares whole numbers above 2^53 exactly",
+  "query": "selectFromMin(n, include=h)",
+  "covers": [
+   "function::selectFromMax"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectfrommax.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993",
+     "h": "big"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992",
+     "h": "small"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "small"
+   }
+  ]
+ },
+ {
+  "name": "[max(n)] reads a whole number above 2^53 exactly",
+  "query": "[max(n)]",
+  "covers": [
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_max": 9007199254740993
+   }
+  ]
+ },
+ {
+  "name": "stats([min(n)]) reads a whole number above 2^53 exactly",
+  "query": "stats([min(n)])",
+  "covers": [
+   "function::min"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-min.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_min": 9007199254740992
+   }
+  ]
+ },
+ {
+  "name": "top() with max= reads a whole number above 2^53 exactly",
+  "query": "top(u, max=n, as=m)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "m": 9007199254740993
    }
   ]
  },
