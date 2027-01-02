@@ -1683,6 +1683,7 @@ impl Lowerer<'_> {
     /// The four nodes of [`Lowerer::json_read`].
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "the nodes of the plan in order, each with what its proof reads of it"
     )]
     #[verus_spec(
