@@ -1334,6 +1334,10 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of its lines are its proof")
+    )]
     pub(super) fn filter_listed(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let Some((name, var, to, function)) = filter_asked(call) else {
             return false;
@@ -1405,10 +1409,10 @@ impl Lowerer<'_> {
             }
         }
         proof_decl! { let ghost filtered_term = kept; }
-        let value = if name != to {
-            self.merged_over(kept, &to, &flow.cols, at)
-        } else {
+        let value = if name == to {
             kept
+        } else {
+            self.merged_over(kept, &to, &flow.cols, at)
         };
         proof_decl! {
             let ghost (query, layout, depth) = (self.query@, flow.cols.layout(), old(self).depth as nat);
@@ -1833,7 +1837,7 @@ impl Lowerer<'_> {
             lemma_list_columns_of(flow.cols.lists.of(), to@);
         }
         proof_decl! { let ghost (place, cols) = (self.place(flow.cols), flow.cols); }
-        let over = if name != to { Some(to.as_str()) } else { None };
+        let over = if name == to { None } else { Some(to.as_str()) };
         let value = self.fields_value((&name, &var, function), &flow.cols, over, call.at, at);
         let Some(value) = value else {
             return false;
