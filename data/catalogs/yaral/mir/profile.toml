@@ -114,7 +114,7 @@ reason = "No page says whether a search that aggregates over no events gives a r
 
 [[open]]
 name = "hop_step"
-reason = "The system defines how far apart hop windows start; no page gives the number."
+reason = "The system defines how far apart hop windows start; no page gives the number. Windows of another size may have another step, so each size has its own answer."
 
 [[open]]
 name = "hop_origin"
@@ -173,10 +173,6 @@ name = "table_rows"
 reason = "No page says whether a rule without `match` gives one detection, or one for each row of a data table, where several rows of the table meet one event."
 
 [[open]]
-name = "log_domain"
-reason = "No page says what `math.log` gives for zero or a negative number."
-
-[[open]]
 name = "int_fraction"
 reason = "`cast.as_int` gives 2 for 2.012, and no page says whether it cuts or rounds."
 
@@ -207,10 +203,6 @@ reason = "The page says that the trim functions remove white space and the chara
 [[open]]
 name = "missing_order"
 reason = "No page says where a value that is missing stands in an ascending order: before the others, as GoogleSQL has it, or behind them. In a descending order it is taken to be behind them, as GoogleSQL has it."
-
-[[open]]
-name = "bad_time"
-reason = "No page says what `timestamp.as_unix_seconds` gives for a text that is not a time."
 
 # Operators.
 

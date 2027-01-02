@@ -2542,15 +2542,15 @@
    "a"
   ],
   "environment": {
-   "open": {
-    "yaral:log_domain": {
-     "value": 1
+   "boxes": {
+    "yaral": {
+     "else": 1
     }
    }
   }
  },
  {
-  "name": "log of a number that has none",
+  "name": "each number that has no log has its own answer",
   "query": "rule r {\n  events:\n    math.log($e.network.sent_bytes) = 1\n  condition:\n    $e\n}",
   "covers": [
    "function::math.log"
@@ -2565,6 +2565,11 @@
    },
    {
     "fields": {
+     "network.sent_bytes": -1
+    }
+   },
+   {
+    "fields": {
      "network.sent_bytes": 10
     }
    }
@@ -2573,9 +2578,25 @@
    "a"
   ],
   "environment": {
-   "open": {
-    "yaral:log_domain": {
-     "value": 1
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        0,
+        "math.log($e.network.sent_bytes)"
+       ],
+       "gives": 1
+      },
+      {
+       "args": [
+        -1,
+        "math.log($e.network.sent_bytes)"
+       ],
+       "gives": 2
+      }
+     ],
+     "else": 0
     }
    }
   }
@@ -3248,9 +3269,65 @@
    "a"
   ],
   "environment": {
-   "open": {
-    "yaral:bad_time": {
-     "value": 0
+   "boxes": {
+    "yaral": {
+     "else": 0
+    }
+   }
+  }
+ },
+ {
+  "name": "each text in another form of time has its own answer",
+  "query": "rule r {\n  events:\n    timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"]) = 7\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.as_unix_seconds"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.ingestion_labels": [
+      {
+       "key": "v",
+       "value": "2024-02-22T10:43:00Z"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.ingestion_labels": [
+      {
+       "key": "v",
+       "value": "yesterday"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "2024-02-22T10:43:00Z",
+        "timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"])"
+       ],
+       "gives": 7
+      },
+      {
+       "args": [
+        "yesterday",
+        "timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"])"
+       ],
+       "gives": 8
+      }
+     ]
     }
    }
   }
@@ -3289,9 +3366,9 @@
    "a"
   ],
   "environment": {
-   "open": {
-    "yaral:bad_time": {
-     "value": 0
+   "boxes": {
+    "yaral": {
+     "else": 0
     }
    }
   }
@@ -3330,9 +3407,9 @@
    "a"
   ],
   "environment": {
-   "open": {
-    "yaral:bad_time": {
-     "value": 0
+   "boxes": {
+    "yaral": {
+     "else": 0
     }
    }
   }
@@ -4758,7 +4835,7 @@
   ],
   "environment": {
    "open": {
-    "yaral:hop_step": {
+    "yaral:hop_step:3600": {
      "value": "1h"
     }
    }
@@ -4769,6 +4846,39 @@
     "n": 2,
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "the hop windows of each size have a step of their own",
+  "query": "stage a {\n  $e.principal.hostname = $h\n  match:\n    $h over 1h\n  outcome:\n    $n = count($e.metadata.id)\n}\nstage b {\n  $e.principal.hostname = $h\n  match:\n    $h over 2h\n  outcome:\n    $n = count($e.metadata.id)\n}\n$a.h = $h\n$b.h = $h\nmatch:\n  $h\noutcome:\n  $x = count($a.n)\n  $y = count($b.n)",
+  "covers": [
+   "window::over"
+  ],
+  "says": "hand",
+  "source": "By hand: the page says that the system defines how far apart the windows start, for each window. The event is in one window of each size, where each size's windows start one size apart.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:hop_step:3600": {
+     "value": "1h"
+    },
+    "yaral:hop_step:7200": {
+     "value": "2h"
+    }
+   }
+  },
+  "rows": [
+   {
+    "h": "x",
+    "x": 1,
+    "y": 1
    }
   ]
  },
@@ -17356,7 +17466,7 @@
   ],
   "environment": {
    "open": {
-    "yaral:hop_step": {
+    "yaral:hop_step:3600": {
      "value": "1h"
     }
    }
@@ -17566,7 +17676,7 @@
   ],
   "environment": {
    "open": {
-    "yaral:hop_step": {
+    "yaral:hop_step:3600": {
      "value": "1h"
     },
     "yaral:detection_edges": 0
@@ -17612,7 +17722,7 @@
   ],
   "environment": {
    "open": {
-    "yaral:hop_step": {
+    "yaral:hop_step:3600": {
      "value": "1h"
     },
     "yaral:detection_edges": 1
@@ -17651,7 +17761,7 @@
   ],
   "environment": {
    "open": {
-    "yaral:hop_step": {
+    "yaral:hop_step:3600": {
      "value": "30m"
     }
    }

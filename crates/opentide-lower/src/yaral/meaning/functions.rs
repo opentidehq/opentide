@@ -393,13 +393,13 @@ pub open spec fn half(q: Asked) -> Half {
     }
 }
 
-/// `math.log`: "Returns the natural log value of an integer or float expression". "No page
-/// says what `math.log` gives for zero or a negative number" (profile, open `log_domain`),
-/// nor of a value that is no number.
-pub open spec fn math_log(q: Asked, args: Seq<Value>) -> Value {
+/// `math.log`: "Returns the natural log value of an integer or float expression". No page says
+/// what it gives for zero, a negative number or a value that is none: the vendor's answer, which
+/// may be another for each.
+pub open spec fn math_log(args: Seq<Value>, unknown: Value) -> Value {
     let value = argument(args, 0);
     match real_call(RealFunction::Ln, value, value) {
-        Value::Missing => (q.env.opened)("yaral:log_domain"@).value,
+        Value::Missing => unknown,
         found => found,
     }
 }
@@ -775,9 +775,9 @@ pub open spec fn shown(text: Text) -> Option<int> {
 
 /// `timestamp.as_unix_seconds`: "an integer representing the number of seconds
 /// past a Unix epoch for the given timestamp string", of the format `%F %T` in a
-/// zone that defaults to GMT. "No page says what `timestamp.as_unix_seconds`
-/// gives for a text that is not a time" (profile, open `bad_time`).
-pub open spec fn unix_seconds(q: Asked, args: Seq<Value>, unknown: Value) -> Value {
+/// zone that defaults to GMT. "The format needs to be `%F %T`", and no page says what another
+/// text gives: the vendor's answer, which may be another for each (`2024-02-22T10:43:00Z`).
+pub open spec fn unix_seconds(args: Seq<Value>, unknown: Value) -> Value {
     let zone = text_or(args, 1, "GMT"@);
     if !supported_zone(zone) {
         unknown
@@ -787,7 +787,7 @@ pub open spec fn unix_seconds(q: Asked, args: Seq<Value>, unknown: Value) -> Val
                 Some(by) => Value::Int(wall - by),
                 None => Value::Int(shown_at(zone, wall)),
             },
-            None => (q.env.opened)("yaral:bad_time"@).value,
+            None => unknown,
         }
     }
 }
@@ -956,9 +956,9 @@ pub open spec fn coded_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value
     } else if name == "math.round"@ {
         math_round(q, args, unknown)
     } else if name == "math.log"@ {
-        math_log(q, args)
+        math_log(args, unknown)
     } else if name == "timestamp.as_unix_seconds"@ {
-        unix_seconds(q, args, unknown)
+        unix_seconds(args, unknown)
     } else if "timestamp.get_"@.is_prefix_of(name) {
         time_part(name, args, unknown)
     } else {
