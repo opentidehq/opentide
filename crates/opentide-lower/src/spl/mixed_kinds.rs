@@ -81,6 +81,8 @@ use opentide_semantics::env::{Fate, Stop, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function, some_list, some_missing};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{different, present};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{over_elements, pred, term};
@@ -92,6 +94,8 @@ use opentide_semantics::number::{Operation, arithmetic};
 use opentide_semantics::spelled::lemma_pred;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::has_key;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::Asks;
 #[cfg(verus_keep_ghost)]
@@ -519,6 +523,144 @@ pub(in crate::spl) open spec fn kind_value(t: Text) -> Value {
     match kind_of(t) {
         Some(k) => Value::Str(k),
         None => Value::Missing,
+    }
+}
+
+/// The kinds that `set` gathers of the texts of a column: each kind of a text there, and no other.
+/// `none` is what it says of a column without one.
+pub(in crate::spl) proof fn lemma_kinds_gathered(texts: Seq<Option<Text>>, none: Value)
+    requires
+        none is Missing || none == Value::List(Seq::empty()),
+    ensures
+        ({
+            let read = present(texts.map_values(|t: Option<Text>| kind_of_field(t)));
+            let v = if read.len() == 0 {
+                none
+            } else {
+                Value::List(different(read))
+            };
+            &&& are_kinds(v)
+            &&& forall|kind: Text| #[trigger]
+                has_word(v, kind) <==> exists|i: int|
+                    0 <= i < texts.len() && (#[trigger] texts[i] matches Some(t) && kind_of(t)
+                        == Some(kind))
+        }),
+{
+    let every = texts.map_values(|t: Option<Text>| kind_of_field(t));
+    let read = present(every);
+    let v = if read.len() == 0 {
+        none
+    } else {
+        Value::List(different(read))
+    };
+    let said = |x: Value| x is Str;
+    assert forall|i: int| 0 <= i < read.len() implies #[trigger] read[i] is Str by {
+        every.lemma_filter_contains_rev(|x: Value| !(x is Missing), read[i]);
+        let j = choose|j: int| 0 <= j < every.len() && every[j] == read[i];
+        every.lemma_filter_pred(|x: Value| !(x is Missing), i);
+    }
+    lemma_different_texts(read);
+    assert forall|kind: Text| #[trigger]
+        has_word(v, kind) <==> exists|i: int|
+            0 <= i < texts.len() && (#[trigger] texts[i] matches Some(t) && kind_of(t) == Some(
+                kind,
+            )) by {
+        let word = Value::Str(kind);
+        assert(has_word(v, kind) <==> different(read).contains(word)) by {
+            if read.len() > 0 {
+                assert(opentide_semantics::value::listed(v) == different(read));
+            } else {
+                assert(different(read) =~= Seq::<Value>::empty());
+                assert(!has_word(v, kind)) by {
+                    assert(opentide_semantics::value::listed(Value::List(Seq::empty())).len() == 0);
+                }
+            }
+        }
+        if read.contains(word) {
+            every.lemma_filter_contains_rev(|x: Value| !(x is Missing), word);
+            let j = choose|j: int| 0 <= j < every.len() && every[j] == word;
+            assert(texts[j] matches Some(t) && kind_of(t) == Some(kind));
+        }
+        if exists|i: int|
+            0 <= i < texts.len() && (#[trigger] texts[i] matches Some(t) && kind_of(t) == Some(
+                kind,
+            )) {
+            let i = choose|i: int|
+                0 <= i < texts.len() && (#[trigger] texts[i] matches Some(t) && kind_of(t) == Some(
+                    kind,
+                ));
+            assert(every[i] == word);
+            every.lemma_filter_contains(|x: Value| !(x is Missing), i);
+        }
+    }
+    assert(are_kinds(v)) by {
+        if read.len() > 0 {
+            assert forall|i: int| 0 <= i < different(read).len() implies #[trigger] different(
+                read,
+            )[i] is Str by {
+                assert(different(read).contains(different(read)[i]));
+                let j = choose|j: int| 0 <= j < read.len() && read[j] == different(read)[i];
+                assert(read[j] is Str);
+            }
+        }
+    }
+}
+
+/// The kind of the text of a row, missing where the row has none.
+pub(in crate::spl) open spec fn kind_of_field(t: Option<Text>) -> Value {
+    match t {
+        Some(t) => kind_value(t),
+        None => Value::Missing,
+    }
+}
+
+/// Of texts, the different ones are each of them, and no other.
+proof fn lemma_different_texts(items: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] is Str,
+    ensures
+        forall|x: Value| #[trigger] different(items).contains(x) <==> items.contains(x),
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        let front = items.drop_last();
+        let last = items.last();
+        assert forall|i: int| 0 <= i < front.len() implies #[trigger] front[i] is Str by {
+            assert(front[i] == items[i]);
+        }
+        lemma_different_texts(front);
+        let before = different(front);
+        assert(items =~= front.push(last));
+        assert forall|x: Value| #[trigger] different(items).contains(x) <==> items.contains(x) by {
+            if front.contains(x) {
+                let j = choose|j: int| 0 <= j < front.len() && front[j] == x;
+                assert(items[j] == x);
+            }
+            if items.contains(x) && x != last {
+                let j = choose|j: int| 0 <= j < items.len() && items[j] == x;
+                assert(front[j] == x);
+            }
+            assert(items[items.len() - 1] == last);
+            if has_key(before, last) {
+                let k = choose|k: int|
+                    0 <= k < before.len() && key(#[trigger] before[k]) == key(last);
+                assert(before.contains(before[k]));
+                let j = choose|j: int| 0 <= j < front.len() && front[j] == before[k];
+                assert(front[j] is Str);
+                assert(before[k] == last);
+            } else {
+                let now = before.push(last);
+                assert(now[before.len() as int] == last);
+                if before.contains(x) {
+                    let j = choose|j: int| 0 <= j < before.len() && before[j] == x;
+                    assert(now[j] == x);
+                }
+                if now.contains(x) && x != last {
+                    let j = choose|j: int| 0 <= j < now.len() && now[j] == x;
+                    assert(before[j] == x);
+                }
+            }
+        }
     }
 }
 
