@@ -33,7 +33,8 @@ use super::computed::{are_computed, covers_computed, hides_as, lists_apart, some
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
-use super::extended::{all_new, all_own, covers_extend, walks_extend};
+use super::extended::{all_given, all_new, all_own, covers_extend, walks_extend};
+use super::rewritten::{covers_rewrite, walks_rewrite};
 use super::found_alone::lone_word;
 pub(in crate::kql) use super::frame::extends;
 use super::frame::{
@@ -801,7 +802,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             e,
             called,
         ),
-        Does::Extend(items) => covers_extend(q, t, items@),
+        Does::Extend(items) => covers_extend(q, t, items@) || covers_rewrite(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
         Does::Fewer(keep, of) => covers_fewer(t, of@, keep),
         Does::Rename(pairs) => covers_rename(q, t, pairs@),
@@ -1070,6 +1071,31 @@ pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, t
 {
 }
 
+/// An `extend` of items that may be the columns that they are given to. Where none of them may be,
+/// the other walk is the one that is covered, and this says the same.
+pub(in crate::kql) proof fn lemma_rewrite_stage(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is matches Does::Extend(items) && walks_rewrite(k, from, after, to, items@),
+    ensures
+        walks_stage(k, from, after, to, of),
+{
+    if let Does::Extend(items) = of.is {
+        assert forall|q: Asked, t: Tabled| #[trigger] covers_extend(
+            q,
+            t,
+            items@,
+        ) implies covers_rewrite(q, t, items@) by {
+            super::rewritten::lemma_covers_both(q, t, items@);
+        }
+    }
+}
+
 /// Whether a name is this one, or this one with a number after it: the names among which that of
 /// an `mv-expand`'s number is found.
 pub(in crate::kql) open spec fn numbers_on(of: Text, name: Text) -> bool {
@@ -1107,7 +1133,7 @@ pub(in crate::kql) proof fn lemma_open_number(
 /// which the lowering found this of its order.
 pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -> bool {
     match of.is {
-        Does::Extend(items) => !all_new(items@),
+        Does::Extend(items) => !all_given(items@),
         Does::Project(items) => !all_own(items@),
         Does::Search(_, Some(asks), called) => !(text_alone(asks) matches Some(s) && lone_word(s))
             || called is Unsaid || !is_told_row(known(from.columns@), from.open),
@@ -1166,9 +1192,13 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
 /// Items that are not all new ones, or not all their own, are not covered.
 proof fn lemma_open_items(q: Asked, t: Tabled, items: Seq<Item>)
     ensures
-        covers_extend(q, t, items) ==> all_new(items),
+        covers_extend(q, t, items) ==> all_given(items),
+        covers_rewrite(q, t, items) ==> all_given(items),
         covers_project(q, t, items) ==> all_own(items),
 {
+    if all_new(items) {
+        super::extended::lemma_new_is_given(items);
+    }
 }
 
 /// Lists that the lowering does not take for columns or for computed ones are not covered,

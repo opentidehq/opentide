@@ -134,6 +134,160 @@ pub(super) proof fn lemma_comes_to_its_own(w: World, of: Term, at: Scope, may: C
     assert(term(w, x, at) == Ok::<Value, opentide_semantics::env::Stop>(v));
 }
 
+/// Whether a value is read as the column of the row by this name: what a test reads of it, or
+/// what the row has there.
+pub(in crate::kql) open spec fn is_itself(j: formal::Json, name: Text) -> bool {
+    ||| says_term(j, means::Term::Field(name, None))
+    ||| says_term(j, means::Term::Held(name, None))
+}
+
+/// The keys of a term that no column has.
+spec fn of_others(key: Text) -> bool {
+    key == "const"@ || key == "call"@ || key == "choose"@ || key == "bool"@ || key == "scalar"@
+        || key == "run"@ || key == "param"@ || key == "element"@ || key == "row"@ || key == "box"@
+        || key == "of"@
+}
+
+/// A value with one of the two keys alone, and its place, is read so.
+#[verifier::spinoff_prover]
+proof fn lemma_itself(j: formal::Json, key: Text, name: Text)
+    requires
+        key == "field"@ || key == "held"@,
+        only(j, seq![key]),
+        get(j, key) == Some(formal::Json::Str(name)),
+        name.len() > 0,
+    ensures
+        is_itself(j, name),
+{
+    letters!["field" "held" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
+        "box" "of" "at" "via" "written"];
+    let keys = seq![key];
+    assert(keys[0] == key);
+    assert(key.len() == 5 && key[0] == 'f' || key.len() == 4 && key[0] == 'h');
+    assert("const"@[0] == 'c' && "call"@[0] == 'c' && "bool"@[0] == 'b' && "param"@[0] == 'p');
+    assert forall|other: Text| of_others(other) implies #[trigger] get(j, other) is None by {
+        assert(!keys.contains(other));
+        lemma_lacks(j, keys, other);
+    }
+    assert(key == "held"@ ==> get(j, "field"@) is None) by {
+        if key == "held"@ {
+            assert("field"@.len() == 5 && "held"@.len() == 4);
+            assert(!keys.contains("field"@));
+            lemma_lacks(j, keys, "field"@);
+        }
+    }
+    assert(of_others("const"@) && of_others("call"@) && of_others("choose"@) && of_others("bool"@)
+        && of_others("scalar"@) && of_others("run"@) && of_others("param"@) && of_others(
+        "element"@,
+    ) && of_others("row"@) && of_others("box"@) && of_others("of"@));
+    assert(only(j, seq!["field"@, "of"@]) || key != "field"@) by {
+        lemma_more_keys(j, key);
+    }
+    assert(only(j, seq!["held"@, "of"@]) || key != "held"@) by {
+        lemma_more_keys(j, key);
+    }
+    reveal(says_term);
+    reveal(form::readers);
+    reveal(form::term_form);
+    let x = if key == "field"@ {
+        means::Term::Field(name, None)
+    } else {
+        means::Term::Held(name, None)
+    };
+    assert(form::term_form(readers(0), j) == Some(x));
+    assert((readers(1).term)(j) == Some(x));
+}
+
+/// One key more may be there.
+proof fn lemma_more_keys(j: formal::Json, key: Text)
+    requires
+        only(j, seq![key]),
+    ensures
+        only(j, seq![key, "of"@]),
+{
+    reveal(only);
+    reveal(exactly);
+    let (few, all) = (
+        seq![key] + seq!["at"@, "via"@, "written"@],
+        seq![key, "of"@] + seq!["at"@, "via"@, "written"@],
+    );
+    assert(all[0] == key && all[2] == "at"@ && all[3] == "via"@ && all[4] == "written"@);
+    assert forall|name: Text| few.contains(name) implies #[trigger] all.contains(name) by {
+        let i = choose|i: int| 0 <= i < few.len() && few[i] == name;
+        assert(few[0] == key && few[1] == "at"@ && few[2] == "via"@ && few[3] == "written"@);
+    }
+}
+
+} // verus!
+
+/// Whether a term is the column of the row by this name, and nothing more.
+#[verus_spec(r =>
+    ensures
+        r ==> is_itself(of.formal(), name@),
+)]
+pub(super) fn is_column_itself(of: &Term, name: &str) -> bool {
+    let of = of.draft();
+    let key = if under(of, "field").is_some() { "field" } else { "held" };
+    let Some(read) = under(of, key) else {
+        return false;
+    };
+    let Is::Str(text) = &read.kind else {
+        return false;
+    };
+    if name.is_empty() || text.as_str() != name || !has_this_alone(of, key) || !has_its_place(of) {
+        return false;
+    }
+    proof! {
+        reveal(only);
+        lemma_itself(json(*of), key@, name@);
+    }
+    true
+}
+
+/// Whether the keys of a value are this one and those of its place.
+#[verus_spec(r =>
+    ensures
+        r ==> exactly(json(*of), seq![key@] + seq!["at"@, "via"@, "written"@]),
+)]
+fn has_this_alone(of: &Json, key: &str) -> bool {
+    let Is::Object(members) = &of.kind else {
+        return false;
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= members@.len(),
+            forall|k: int| 0 <= k < i ==> is_this_or_place((#[trigger] members@[k]).0@, key@),
+        decreases members@.len() - i,
+    ))]
+    while i < members.len() {
+        let name = members[i].0.as_str();
+        if name != key && name != "at" && name != "via" && name != "written" {
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        reveal(exactly);
+        let all = seq![key@] + seq!["at"@, "via"@, "written"@];
+        assert(all[0] == key@ && all[1] == "at"@ && all[2] == "via"@ && all[3] == "written"@);
+        let j = json(*of);
+        assert forall|k: int| 0 <= k < j->Object_0.len() implies all.contains(
+            (#[trigger] j->Object_0[k]).0,
+        ) by {
+            assert(is_this_or_place(members@[k].0@, key@));
+        }
+    }
+    true
+}
+
+verus! {
+
+/// Whether a key is this one, or one that says a place.
+spec fn is_this_or_place(name: Text, key: Text) -> bool {
+    name == key || name == "at"@ || name == "via"@ || name == "written"@
+}
+
 } // verus!
 
 /// Whether a term that is a constant is written as a module can hold it. Every

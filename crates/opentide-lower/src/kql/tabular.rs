@@ -44,7 +44,7 @@ use super::sourced::{lemma_hand_kept, lemma_pipeline, names_of_query, walks_tabu
 use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
+    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_rewrite_stage, lemma_one_more,
     lemma_open, lemma_open_number, lemma_same_rows, lemma_walked, lemma_where_stage, so_far,
     walks_stage_by, walks_stages,
 };
@@ -306,6 +306,14 @@ impl Kql<'_> {
                 }
                 r
             }
+            Does::Extend(items) if added::are_given(items) => {
+                let r = self.rewritten(table, items);
+                proof! {
+                    lemma_rewrite_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             _ => {
                 let r = self.other_stage(of, table);
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
@@ -402,6 +410,14 @@ impl Kql<'_> {
                 let r = self.added(table, items);
                 proof! {
                     lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Extend(items) if added::are_given(items) => {
+                let r = self.rewritten(table, items);
+                proof! {
+                    lemma_rewrite_stage(*old(self), was, *self, r, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
                 r

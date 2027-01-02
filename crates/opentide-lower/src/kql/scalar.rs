@@ -72,7 +72,8 @@ use super::worded::{walks_typed, walks_word};
 #[cfg(verus_keep_ghost)]
 use super::wording::Wording;
 use super::{
-    Held, Kql, arithmetic, calls, choosing, compared, reparsed, told_calls, told_times, wording,
+    Held, Kql, arithmetic, calls, choosing, compared, looked_up, reparsed, told_calls, told_times,
+    wording,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -1119,6 +1120,9 @@ impl Kql<'_> {
         }
         let profile = self.s.followed();
         let plain = row.aggregates.is_none() && !is_own(call) && are_values(&call.args);
+        if plain && looked_up::is_lookup(call) {
+            return self.look_up(of, call, row);
+        }
         let choice = if plain {
             choosing::choice_of(name, call.args.len())
         } else {
