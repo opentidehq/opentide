@@ -29476,5 +29476,23 @@
  "rows": [
   {"u": "ADA", "team": "red", "_count": 1}
  ]
+},
+{
+ "name": "selfJoin with a limit below the number of keys gives a row for no more keys than that",
+ "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from, to], limit=1) | count()",
+ "covers": [
+  "function::selfJoin"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+ "events": [
+  {"fields": {"id": "1", "from": "peter"}},
+  {"fields": {"id": "1", "to": "anders"}},
+  {"fields": {"id": "2", "from": "peter"}},
+  {"fields": {"id": "2", "to": "anders"}}
+ ],
+ "rows": [
+  {"_count": 1}
+ ]
 }
 ]
