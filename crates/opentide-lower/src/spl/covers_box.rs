@@ -1,6 +1,7 @@
 //! What a run with a box must meet is met by one that meets the rest: of `makeresults` and a macro
 //! that nobody gave, and of `index=main a=b | `m` | `n``, which is told of as a whole, some run of
-//! Splunk's is within what the theorem takes for granted. The boxes of these runs give no row.
+//! Splunk's is within what the theorem takes for granted. Each box of these runs that stands for a
+//! stage gives a row.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -11,33 +12,39 @@ use opentide_semantics::formed::{
     vouched,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, present_rows};
+use opentide_semantics::meaning::{World, columns_of, present_rows};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{Module, Predicate};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, listed};
+use opentide_semantics::value::{Record, Text, Value, listed, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::begun::first_ready;
 #[cfg(verus_keep_ghost)]
-use super::boxed::boxes_answer;
+use super::boxed::{box_cols, boxes_answer, is_boxed};
 #[cfg(verus_keep_ghost)]
-use super::boxed::is_boxed;
+use super::cells::{cell, is_plain_row, lemma_reads_itself};
 #[cfg(verus_keep_ghost)]
 use super::covers_whole::{
     is_first, its_env, its_run, lemma_first_ready, lemma_its_splunk, lemma_its_terms,
 };
 #[cfg(verus_keep_ghost)]
+use super::expression::fields_as_splunk;
+#[cfg(verus_keep_ghost)]
 use super::flows::as_splunk;
 #[cfg(verus_keep_ghost)]
-use super::flows::{asks_of, rows_in};
+use super::flows::{asks_of, is_row, rows_in};
 #[cfg(verus_keep_ghost)]
-use super::held::Whole;
+use super::held::{Whole, is_flat, laid_out};
 #[cfg(verus_keep_ghost)]
 use super::laid::lays_out;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::on_row;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, run};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{field, place_of, read};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Does, Pipeline};
 #[cfg(verus_keep_ghost)]
@@ -49,12 +56,29 @@ use super::whole::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::as_map;
 
 verus! {
 
-/// A run of Splunk's in which each box that promises nothing of its answer gives no value.
+/// The row that a stage's box gives: `b="c"`.
+spec fn a_row() -> Record {
+    seq![("b"@, Value::Str("c"@))]
+}
+
+/// What a box that promises nothing of its answer gives in these runs: a stage's a table of one
+/// row, a value's nothing.
+spec fn gives_a_row(a: Ask) -> Value {
+    if a.call.reads is Args {
+        Value::Missing
+    } else {
+        Value::Map(a_row())
+    }
+}
+
+/// A run of Splunk's in which each box of a stage gives a row.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_boxes(m: Module) -> (w: World)
+proof fn lemma_answering_boxes(m: Module) -> (w: World)
     ensures
         w.module == m,
         w.left >= m.plans.dom().len(),
@@ -62,13 +86,12 @@ proof fn lemma_quiet_boxes(m: Module) -> (w: World)
         admits(m, w.env),
         as_splunk(ground(w)),
         forall|a: Ask|
-            a.call.holds is None ==> #[trigger] (w.env.boxes)(a) == Reply::Gives(Value::Missing),
+            a.call.holds is None ==> #[trigger] (w.env.boxes)(a) == Reply::Gives(gives_a_row(a)),
 {
-    // Each box that promises nothing answers with no value, which has no row.
     let e = Env {
         boxes: |a: Ask|
             if a.call.holds is None {
-                Reply::Gives(Value::Missing)
+                Reply::Gives(gives_a_row(a))
             } else {
                 Reply::Gives(an_answer(m, a.call.holds))
             },
@@ -89,7 +112,6 @@ proof fn lemma_quiet_boxes(m: Module) -> (w: World)
             assert(may_answer(m, holds, Value::Missing));
         }
     }
-    assert(may_answer(m, None, Value::Missing));
     assert forall|a: Ask| #[trigger] (w.env.boxes)(a) is Gives implies may_answer(
         m,
         a.call.holds,
@@ -106,21 +128,67 @@ proof fn lemma_quiet_boxes(m: Module) -> (w: World)
     w
 }
 
-/// Boxes that give no value have no row.
+/// Each box gives rows as Splunk has them, and a stage's gives one.
 #[verifier::spinoff_prover]
-proof fn lemma_no_box_row(g: Ground, whole: Whole)
+proof fn lemma_boxes_answer(g: Ground, whole: Whole)
     requires
         forall|a: Ask|
-            a.call.holds is None ==> #[trigger] (g.env.boxes)(a) == Reply::Gives(Value::Missing),
+            a.call.holds is None ==> #[trigger] (g.env.boxes)(a) == Reply::Gives(gives_a_row(a)),
     ensures
         boxes_answer(g, whole),
+        present_rows(Value::Map(a_row())) == seq![Value::Map(a_row())],
 {
-    assert forall|a: Ask| a.call.holds is None implies (#[trigger] (g.env.boxes)(
-        a,
-    ) matches Reply::Gives(v) && present_rows(v).len() == 0) by {
-        reveal_with_fuel(Seq::filter, 2);
-        assert(listed(Value::Missing) == seq![Value::Missing]);
-        assert(present_rows(Value::Missing) =~= Seq::<Value>::empty());
+    reveal_with_fuel(Seq::filter, 2);
+    let it = Value::Map(a_row());
+    assert(listed(it) == seq![it]);
+    assert(seq![it].drop_last() =~= Seq::<Value>::empty());
+    assert(present_rows(it) =~= seq![it]);
+    assert(columns_of(it) == a_row());
+    assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
+    assert(present_rows(Value::Missing) =~= Seq::<Value>::empty());
+    lemma_a_row(g, whole);
+}
+
+/// The row is one of Splunk's.
+#[verifier::spinoff_prover]
+proof fn lemma_a_row(g: Ground, whole: Whole)
+    ensures
+        is_row(g, whole, box_cols(), a_row()),
+{
+    let (row, c) = (a_row(), Value::Str("c"@));
+    reveal_with_fuel(as_map, 2);
+    assert(row.drop_last() =~= Seq::<(Text, Value)>::empty());
+    assert(as_map(row) == Map::<Text, Value>::empty().insert("b"@, c));
+    assert forall|name: Text| (#[trigger] cell(row, name)) == c || cell(row, name) is Missing by {
+        if as_map(row).contains_key(name) {
+            assert(as_map(row)[name] == c);
+        }
+    }
+    assert(listed(c) == seq![c]);
+    assert(listed(Value::Missing) == seq![Value::Missing]);
+    assert(is_plain_row(row)) by {
+        assert forall|name: Text| #[trigger] as_map(row).contains_key(name) implies is_flat(
+            one(as_map(row)[name]),
+        ) by {
+            assert(cell(row, name) == as_map(row)[name]);
+            assert(as_map(row)[name] == c);
+        }
+    }
+    let on = on_row(asks_of(g, whole), box_cols(), row);
+    assert forall|at: Text| #[trigger]
+        read(on, at) == one(cell(row, at)) && is_flat(read(on, at)) && (read(on, at) == c || read(
+            on,
+            at,
+        ) is Missing) by {
+        lemma_reads_itself(row, at);
+        assert(cell(row, at) == c || cell(row, at) is Missing);
+    }
+    assert(laid_out(on));
+    assert(fields_as_splunk(on)) by {
+        assert forall|name: Text|
+            super::expression::as_splunk_holds(#[trigger] field(on, name)) by {
+            assert(field(on, name) == read(on, place_of(on.cols, name)));
+        }
     }
 }
 
@@ -139,9 +207,9 @@ proof fn check_some_run_with_a_box(m: Module, whole: Whole, of: Pipeline)
                 &&& #[trigger] ready(ground(w), whole, of)
             },
 {
-    let w = lemma_quiet_boxes(m);
+    let w = lemma_answering_boxes(m);
     let g = ground(w);
-    lemma_no_box_row(g, whole);
+    lemma_boxes_answer(g, whole);
     lemma_no_list(g, whole, of);
     lemma_no_stream(g, whole, of);
     assert(super::whole::first_within(g, whole, of.stages@[0]));
@@ -187,7 +255,7 @@ proof fn check_boxes_told(of: Pipeline)
     assert(lays_out(of.stages@[1]));
 }
 
-/// The run of [`covers_whole`](super::covers_whole), with boxes that give no value, is within what
+/// The run of [`covers_whole`](super::covers_whole), with boxes that give a row, is within what
 /// it is proved for.
 #[verifier::spinoff_prover]
 proof fn lemma_boxes_ready(g: Ground, whole: Whole, of: Pipeline)
@@ -195,7 +263,7 @@ proof fn lemma_boxes_ready(g: Ground, whole: Whole, of: Pipeline)
         is_boxed_twice(of),
         g.run == its_run(),
         forall|a: Ask|
-            a.call.holds is None ==> #[trigger] (g.env.boxes)(a) == Reply::Gives(Value::Missing),
+            a.call.holds is None ==> #[trigger] (g.env.boxes)(a) == Reply::Gives(gives_a_row(a)),
     ensures
         ready(g, whole, of),
 {
@@ -205,7 +273,7 @@ proof fn lemma_boxes_ready(g: Ground, whole: Whole, of: Pipeline)
     hide(its_run);
     hide(first_ready);
     hide(boxes_answer);
-    lemma_no_box_row(g, whole);
+    lemma_boxes_answer(g, whole);
     assert(first_within(g, whole, of.stages@[0])) by {
         if let Does::Search(Some(search)) = of.stages@[0].does {
             lemma_first_ready(g, whole, search);
@@ -265,7 +333,7 @@ proof fn check_some_run_with_two_boxes(m: Module, whole: Whole, of: Pipeline)
     hide(as_splunk);
     hide(its_run);
     check_boxes_told(of);
-    let w = lemma_quiet_boxes(m);
+    let w = lemma_answering_boxes(m);
     assert(ground(w).run == w.run && ground(w).env == w.env);
     lemma_boxes_ready(ground(w), whole, of);
 }
