@@ -14,7 +14,7 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table, term};
 use opentide_semantics::module as means_as;
 use opentide_semantics::nodes::{self, staying};
-use opentide_semantics::value::{Record, Text, Value, one, over, with};
+use opentide_semantics::value::{Record, Text, Value, in_order, one, over, with};
 use vstd::prelude::*;
 
 use super::Kql;
@@ -867,6 +867,113 @@ pub(in crate::kql) proof fn lemma_all_mean(
     }
 }
 
+/// The `map` of these terms without what a `map` drops.
+pub(in crate::kql) open spec fn without_drop(p: means_as::Plan) -> means_as::Plan {
+    match p {
+        means_as::Plan::Map { input, set, .. } => means_as::Plan::Map {
+            input,
+            set,
+            keep: None,
+            drop: means_as::Naming { names: Seq::empty(), like: Seq::empty() },
+        },
+        _ => p,
+    }
+}
+
+/// A `map` that sets the terms of covered items over a plan of the table, whatever it drops:
+/// without that it gives what the `extend` of the items allows.
+pub(in crate::kql) proof fn lemma_extend_beside(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    s: Stage,
+    set: Seq<(String, Term)>,
+    made: Seq<(Term, Type)>,
+    j: formal::Json,
+    q: Asked,
+    t: Tabled,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+)
+    requires
+        s.is is Extend,
+        walks_terms(k, row0, after, row1, values_in(items_of(s)), made),
+        reads_table(k, row0, q, t),
+        had_room(k, after),
+        covers_extend(q, t, items_of(s)),
+        gives(j, k.s.named(), q, t),
+        sets_so(set, items_of(s), made),
+        p matches means_as::Plan::Map { input, set: sets, keep, drop } && keep is None && says_plan(
+            j,
+            *input,
+        ) && sets.len() == set.len() && forall|i: int|
+            0 <= i < set.len() ==> (#[trigger] sets[i]).0 == set[i].0@ && says_term(
+                set[i].1.formal(),
+                sets[i].1,
+            ),
+        runs(q, w, after.s.named()),
+        super::frame::extends(k.s.named(), after.s.named()),
+        bare(at),
+    ensures
+        gives_so(q, after_stage(q, t, s), w, without_drop(p), at),
+        table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row),
+{
+    super::staged::lemma_more_named(j, k.s.named(), after.s.named(), q, t);
+    reveal(gives);
+    let items = items_of(s);
+    let of = values_in(items);
+    let p0 = without_drop(p);
+    if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
+        assert(gives_so(q, t, w, *input, at.part(0)));
+        assert(reads_so(sets, items, made)) by {
+            assert forall|i: int| 0 <= i < sets.len() implies (#[trigger] sets[i]).0 == item_name(
+                items[i],
+            ) && says_term(made[i].0.formal(), sets[i].1) by {
+                assert(set[i].0@ == item_name(items[i]) && set[i].1 == made[i].0);
+            }
+        }
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let all = bare_rows(rows);
+            assert forall|i: int| 0 <= i < rows.len() implies in_order(
+                (#[trigger] rows[i]).row,
+            ) by {
+                assert(all[i] == rows[i].row);
+                assert(fits_row(q, t, all[i]));
+            }
+            assert forall|i: int| 0 <= i < rows.len() implies all_mean(
+                made,
+                at_row(q, t, all, i),
+                w,
+                at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+                items,
+            ) by {
+                let here = at.part(9).on(i as nat, rows[i].row);
+                assert(all[i] == rows[i].row);
+                lemma_asked_at(k, row0, q, t, all, i);
+                let one = at_row(q, t, all, i);
+                assert(asks(one, w, here));
+                assert(covers_items(one, on_row(q, t, Seq::empty()), items));
+                lemma_all_mean(
+                    k,
+                    row0,
+                    after,
+                    row1,
+                    items,
+                    made,
+                    one,
+                    on_row(q, t, Seq::empty()),
+                    w,
+                    here,
+                );
+            }
+        }
+        lemma_extend_here(q, t, s, made, w, p0, at);
+    }
+}
+
 /// `extend`: a `map` that sets the terms that the walk makes of its items.
 proof fn lemma_extend(
     k: Kql,
@@ -898,8 +1005,6 @@ proof fn lemma_extend(
     reveal(gives);
     let more = after_stage(q, t, s);
     let named = after.s.named();
-    let items = items_of(s);
-    let of = values_in(items);
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
@@ -911,44 +1016,156 @@ proof fn lemma_extend(
         super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_map_read(r, j, set, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
-            assert(gives_so(q, t, w, *input, at.part(0)));
-            assert(reads_so(sets, items, made)) by {
-                assert forall|i: int| 0 <= i < sets.len() implies (#[trigger] sets[i]).0
-                    == item_name(items[i]) && says_term(made[i].0.formal(), sets[i].1) by {
-                    assert(set[i].0@ == item_name(items[i]) && set[i].1 == made[i].0);
-                }
-            }
-            if let Ok(rows) = table(w, *input, at.part(0)) {
-                let all = bare_rows(rows);
-                assert forall|i: int| 0 <= i < rows.len() implies all_mean(
-                    made,
-                    at_row(q, t, all, i),
-                    w,
-                    at.part(9).on(i as nat, (#[trigger] rows[i]).row),
-                    items,
-                ) by {
-                    let here = at.part(9).on(i as nat, rows[i].row);
-                    assert(all[i] == rows[i].row);
-                    lemma_asked_at(k, row0, q, t, all, i);
-                    let one = at_row(q, t, all, i);
-                    assert(asks(one, w, here));
-                    assert(covers_items(one, on_row(q, t, Seq::empty()), items));
-                    lemma_all_mean(
-                        k,
-                        row0,
-                        after,
-                        row1,
-                        items,
-                        made,
-                        one,
-                        on_row(q, t, Seq::empty()),
-                        w,
-                        here,
-                    );
-                }
-            }
-            lemma_extend_here(q, t, s, made, w, p, at);
+            lemma_extend_beside(k, row0, after, row1, s, set, made, j, q, t, w, p, at);
+            assert(drop.names =~= Seq::empty());
+            assert(drop.like =~= Seq::empty());
+            assert(without_drop(p) == p);
         }
+    }
+}
+
+/// Whether the plan of `to` is a `map` that sets these terms over the plan of `from`, of which
+/// any `map` with more on what it drops gives, without that, what the `extend` of the items
+/// allows, over rows that are each in the order of their names.
+pub(in crate::kql) open spec fn sets_beside(
+    after: Kql,
+    from: Table,
+    to: Table,
+    set: Seq<(String, Term)>,
+    q: Asked,
+    t: Tabled,
+    of: Seq<Item>,
+) -> bool {
+    &&& is_node(
+        to.plan.formal(),
+        "map"@,
+        seq![("input"@, from.plan.formal()), ("set"@, each_pair(set))],
+    )
+    &&& set.len() == of.len()
+    &&& forall|i: int| 0 <= i < of.len() ==> (#[trigger] set[i]).0@ == item_name(of[i])
+    &&& forall|s: Stage, w: World, p: means_as::Plan, at: Scope|
+        (s.is matches Does::Extend(items) && items@ == of) && sets_over(p, from, set) && runs(
+            q,
+            w,
+            after.s.named(),
+        ) && bare(at) ==> {
+            &&& #[trigger] gives_so(q, after_stage(q, t, s), w, without_drop(p), at)
+            &&& table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+                0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)
+        }
+}
+
+/// Whether a plan is a `map` of these terms over the plan of `from`, which keeps all that it
+/// does not drop.
+pub(in crate::kql) open spec fn sets_over(
+    p: means_as::Plan,
+    from: Table,
+    set: Seq<(String, Term)>,
+) -> bool {
+    p matches means_as::Plan::Map { input, set: sets, keep, drop } && keep is None && says_plan(
+        from.plan.formal(),
+        *input,
+    ) && sets.len() == set.len() && forall|i: int|
+        0 <= i < set.len() ==> (#[trigger] sets[i]).0 == set[i].0@ && says_term(
+            set[i].1.formal(),
+            sets[i].1,
+        )
+}
+
+/// What the walk of covered items promises of the plan it makes, for a `map` that also drops.
+/// It is said of any `extend` of the items.
+pub(in crate::kql) open spec fn walks_beside(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Item>,
+) -> bool {
+    forall|q: Asked, w: World, t: Tabled, s: Stage|
+        #![trigger beside_asked(before, from, q, w, t, s)]
+        beside_asked(before, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
+            && had_room(before, after) ==> exists|set: Seq<(String, Term)>| #[trigger]
+            sets_beside(after, from, to, set, q, t, of)
+}
+
+/// Whether the walk of the items is asked of a table.
+pub(in crate::kql) open spec fn beside_asked(
+    before: Kql,
+    from: Table,
+    q: Asked,
+    w: World,
+    t: Tabled,
+    s: Stage,
+) -> bool {
+    &&& at_work(before, from, q, t)
+    &&& sees(q, w)
+    &&& s.is matches Does::Extend(items) && covers_extend(q, t, items@)
+    &&& stands(before, from, q, t)
+}
+
+/// What the lowering of `extend` makes lets a `map` drop besides.
+pub(in crate::kql) proof fn lemma_beside(
+    k: Kql,
+    from: Table,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Seq<Item>,
+    set: Seq<(String, Term)>,
+    made: Seq<(Term, Type)>,
+    columns: Seq<(String, Type)>,
+    to: Table,
+)
+    requires
+        walks_terms(k, row0, after, row1, values_in(of), made),
+        row0.columns@ == from.columns@,
+        row0.open == from.open,
+        row0.side is None,
+        row0.search is None,
+        row0.aggregates is None,
+        sets_so(set, of, made),
+        row1 == row0 && from.copies.keeps_none() ==> is_wider(from, to, set, columns),
+    ensures
+        walks_beside(k, from, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled, s: Stage|
+        #![trigger beside_asked(k, from, q, w, t, s)]
+        beside_asked(k, from, q, w, t, s) && (s.is matches Does::Extend(items) && items@ == of)
+            && had_room(k, after) implies exists|set: Seq<(String, Term)>| #[trigger]
+        sets_beside(after, from, to, set, q, t, of) by {
+        assert(items_of(s) == of);
+        super::sourced::lemma_at_hand(k, q);
+        assert(reads_table(k, row0, q, t));
+        lemma_extend_goes_on(k, row0, after, row1, s, made, q, w, t);
+        assert forall|s2: Stage, w2: World, p: means_as::Plan, at: Scope|
+            (s2.is matches Does::Extend(items) && items@ == of) && sets_over(p, from, set) && runs(
+                q,
+                w2,
+                after.s.named(),
+            ) && bare(at) implies {
+            &&& #[trigger] gives_so(q, after_stage(q, t, s2), w2, without_drop(p), at)
+            &&& table(w2, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+                0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row)
+        } by {
+            assert(items_of(s2) == of);
+            assert(covers_extend(q, t, items_of(s2)));
+            lemma_extend_beside(
+                k,
+                row0,
+                after,
+                row1,
+                s2,
+                set,
+                made,
+                from.plan.formal(),
+                q,
+                t,
+                w2,
+                p,
+                at,
+            );
+        }
+        assert(sets_beside(after, from, to, set, q, t, of));
     }
 }
 

@@ -9,7 +9,10 @@
 //! Left out of what is said, by name ([`told_besides`]), beside what `stats` leaves out:
 //! - an option, but of a `streamstats` `current`, `global`, `allnum=f` and a `window` of up to 10000
 //!   rows; `where` and `over`;
-//! - a `window` other than 0 with a field after `by`, or with `earliest` or `latest`;
+//! - a `window` other than 0 with a field after `by` where the stage does not say `global=f` (it
+//!   is then of the last rows of any key, and the node has one window for each), and such a window
+//!   with `earliest` or `latest`;
+//! - `current=f` where an aggregate reads a column that one of them writes, or an `eval(…)`;
 //! - a `streamstats` of a table whose order is not known;
 //! - an aggregate that is written to `_time`, to a column that holds a time, or to one that
 //!   begins with no letter of a name that may be written ([`is_filled`](super::filled::is_filled));
@@ -39,11 +42,11 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::{
-    beside_cols, beside_column, copies_none, either, is_always, is_written, told_beside,
+    beside_cols, beside_column, copies_none, either, is_always, is_before, is_written, told_beside,
     told_besides,
 };
 #[cfg(verus_keep_ghost)]
-use super::beside_seen::{Seen, is_beside_stage, is_short, seen_of, stream_options};
+use super::beside_seen::{Seen, is_beside_stage, is_short, of_each_key, seen_of, stream_options};
 #[cfg(verus_keep_ghost)]
 use super::beside_table::{
     are_hidden, is_beside_node, is_pin, is_plain_write, lemma_direct, lemma_hidden, window_stands,
@@ -54,7 +57,7 @@ use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted::ask_columns;
 use super::counted::{
-    Ask, aggregates, are_asks, are_keys, ask_known, is_name, places, read_all, tests, texts,
+    Ask, What, aggregates, are_asks, are_keys, ask_known, is_name, places, read_all, tests, texts,
 };
 #[cfg(verus_keep_ghost)]
 use super::counted::{all_tested, are_fit, are_made, asked_all, is_fit, told_stats};
@@ -77,7 +80,7 @@ use super::mapped::{lemma_maps_dropping, maps, sets};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::{Asked, all_asked, names_of};
+use super::meaning::stages::statistics::{Asked, all_asked, may_read, names_of, reads_back};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, column_of, known_of, may_have};
 use super::pins::pinned;
@@ -116,12 +119,6 @@ use crate::told::worth;
 #[cfg(verus_keep_ghost)]
 use crate::words::ListKey;
 use crate::words::MissingKey;
-
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
 
 verus! {
 
@@ -614,7 +611,7 @@ pub(super) fn window(
     table: Table,
 ) -> Table {
     let keys = keys(me, names, &table);
-    let aggs = aggregates(me, asks, places, tests, &table);
+    let (aggs, _) = aggregates(me, asks, places, tests, &table);
     let none = Order(Vec::new());
     proof_decl! { let ghost empty = none; }
     let (order, frame) = match seen {
@@ -1066,13 +1063,34 @@ fn valued<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
     None
 }
 
+/// Whether the stage says `global=f`.
+#[verus_spec(r =>
+    requires
+        is_beside_stage(*of),
+    ensures
+        r == of_each_key(*of),
+)]
+fn is_of_each_key(of: &Stage) -> bool {
+    proof! {
+        assert(options_in(*of, stream_options())) by {
+            assert(of.options@.len() == 0 ==> options_in(*of, stream_options()));
+        }
+    }
+    match valued(of, "global") {
+        Some(text) => !matches!(flagged(text), Some(true)),
+        None => false,
+    }
+}
+
 /// Whether the aggregates are proved of these rows: of the last ones without a key alone, and none
 /// that goes by the time.
 #[verus_spec(r =>
     ensures
-        r <==> (is_short(seen_by(seen)) ==> texts_of(names@).len() == 0 && copies_none(asked_all(asks@))),
+        r <==> (is_short(seen_by(seen)) ==> (texts_of(names@).len() == 0 || each) && copies_none(
+            asked_all(asks@),
+        )),
 )]
-fn may_slide(seen: Rows, names: &[String], asks: &[Ask]) -> bool {
+fn may_slide(seen: Rows, each: bool, names: &[String], asks: &[Ask]) -> bool {
     let short = match seen {
         Rows::UpTo(_, n) => n > 0,
         Rows::All => false,
@@ -1080,8 +1098,8 @@ fn may_slide(seen: Rows, names: &[String], asks: &[Ask]) -> bool {
     if !short {
         return true;
     }
-    if !names.is_empty() {
-        proof! { assert(names@.len() != 0 && texts_of(names@).len() == names@.len()); }
+    proof! { assert(texts_of(names@).len() == names@.len()); }
+    if !names.is_empty() && !each {
         return false;
     }
     let mut i = 0;
@@ -1100,6 +1118,58 @@ fn may_slide(seen: Rows, names: &[String], asks: &[Ask]) -> bool {
                 assert(0 <= i < all.len() && by_time(all[i as int].function));
             }
             return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether no aggregate reads a column that one of them writes, where the rows before one are read
+/// without it: Splunk reads what it has just written there.
+#[verus_spec(r =>
+    ensures
+        r <==> (is_before(seen_by(seen)) ==> !reads_back(asked_all(asks@))),
+)]
+fn reads_as_came(seen: Rows, asks: &[Ask]) -> bool {
+    if !matches!(seen, Rows::UpTo(false, _)) {
+        return true;
+    }
+    proof_decl! { let ghost all = asked_all(asks@); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= asks@.len(),
+            all == asked_all(asks@),
+            is_before(seen_by(seen)),
+            forall|j: int, k: int| 0 <= j < i && 0 <= k < asks@.len() ==> !may_read(#[trigger] all[j], (#[trigger] all[k]).name),
+        decreases asks@.len() - i,
+    ))]
+    while i < asks.len() {
+        proof! { assert(all[i as int] == asks@[i as int].asked()); }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < asks@.len(),
+                k <= asks@.len(),
+                all == asked_all(asks@),
+                is_before(seen_by(seen)),
+                all[i as int] == asks@[i as int].asked(),
+                forall|n: int| 0 <= n < k ==> !may_read(all[i as int], (#[trigger] all[n]).name),
+            decreases asks@.len() - k,
+        ))]
+        while k < asks.len() {
+            proof! { assert(all[k as int] == asks@[k as int].asked()); }
+            let name = asks[k].name.as_str();
+            let may = match asks[i].of {
+                What::Rows => false,
+                What::Field(_, read) => read == name,
+                What::If(_) => true,
+            };
+            if may || asks[i].word.timed() && name == "_time" {
+                proof! { assert(may_read(all[i as int], all[k as int].name)); }
+                return false;
+            }
+            k += 1;
         }
         i += 1;
     }
@@ -1183,7 +1253,8 @@ pub(super) fn beside(
     if !are_keys(names, &table, false)
         || !are_asks(&asks, names, &table, true)
         || !are_written(&asks, names, &table)
-        || !may_slide(seen, names, &asks)
+        || !may_slide(seen, is_of_each_key(of), names, &asks)
+        || !reads_as_came(seen, &asks)
     {
         return Err(table);
     }

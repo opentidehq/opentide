@@ -627,7 +627,7 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     let fake = Fake::new("last-part");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
-    let output = fake.run(&["-p", SPLIT, "--part", "22"]);
+    let output = fake.run(&["-p", SPLIT, "--part", "24"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module sigma::value"), "{log}");
@@ -786,7 +786,7 @@ fn a_part_is_refused_where_there_is_no_one_split_crate_or_no_such_part() {
             "give one -p",
         ),
         (&["-p", SPLIT, "--part", "0"], "none of them"),
-        (&["-p", SPLIT, "--part", "23"], "has 22 parts"),
+        (&["-p", SPLIT, "--part", "25"], "has 24 parts"),
         (&["-p", SPLIT, "--part", "1", "--check"], "cannot be used"),
     ] {
         let output = fake.run(args);

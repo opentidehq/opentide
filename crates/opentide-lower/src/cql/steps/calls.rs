@@ -4,6 +4,8 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod append_fields;
+mod array_eval;
+mod array_filter;
 mod branches;
 mod collects;
 #[cfg(verus_keep_ghost)]
@@ -20,7 +22,8 @@ mod included;
 mod joined_all;
 mod joined_args;
 mod joined_nodes;
-mod json_step;
+mod json_read;
+pub(in crate::cql) mod json_step;
 mod kv_step;
 mod latest;
 mod lists;
@@ -28,9 +31,11 @@ mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod read_files;
 mod self_filtered;
 #[cfg(verus_keep_ghost)]
 mod self_filtered_lemmas;
+mod self_joined;
 mod split_listed;
 mod sums;
 mod tables;

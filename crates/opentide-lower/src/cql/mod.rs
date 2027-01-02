@@ -1228,6 +1228,18 @@ impl Columns {
         proof! { assert(self.kept().1 =~= Seq::empty()); }
     }
 
+    /// The rows stand in no order that a column has, and that an order is lost is kept.
+    #[verus_spec(
+        ensures
+            final(self).layout() == old(self).layout(),
+            final(self).kept() == (old(self).kept().0, Seq::<flow::ways::Way>::empty(), true),
+    )]
+    fn lose_order(&mut self) {
+        self.sorted.clear();
+        self.lost = true;
+        proof! { assert(self.kept().1 =~= Seq::empty()); }
+    }
+
     /// No column is known to hold a number from here on.
     #[verus_spec(
         ensures

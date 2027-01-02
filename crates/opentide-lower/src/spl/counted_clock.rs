@@ -177,7 +177,7 @@ proof fn lemma_product_spelled(columns: Seq<Seq<Value>>)
                 |s: Seq<Seq<Value>>| s.map_values(tell),
             )[i] by {
                 assert forall|j: int| 0 <= j < last.len() implies spelled_all(front[i]).push(
-                    spelled(last[j]),
+                    spelled(#[trigger] last[j]),
                 ) == spelled_all(front[i].push(last[j])) by {
                     assert(spelled_all(front[i]).push(spelled(last[j])) =~= spelled_all(
                         front[i].push(last[j]),
@@ -243,7 +243,7 @@ proof fn lemma_ways_spelled(mine: Seq<Value>, theirs: Seq<Value>)
     let a = mine.map_values(|v: Value| choices(v, ListKey::Every));
     let b = theirs.map_values(|v: Value| choices(v, ListKey::Every));
     assert(b =~= a.map_values(|c: Seq<Value>| spelled_all(c))) by {
-        assert forall|i: int| 0 <= i < b.len() implies b[i] == spelled_all(a[i]) by {
+        assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] == spelled_all(a[i]) by {
             assert(mine[i] == mine[i]);
         }
     }

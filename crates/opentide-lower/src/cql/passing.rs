@@ -116,7 +116,7 @@ pub(super) open spec fn always(arg: Arg, text: Text) -> bool {
 
 /// Whether the tests of a value ask it for texts so: each is the whole of it where
 /// there is no star, and a glob of the module where there is one.
-spec fn asked_for(op: Op, case: Choice<Case>, starred: bool) -> bool {
+pub(super) open spec fn asked_for(op: Op, case: Choice<Case>, starred: bool) -> bool {
     if starred {
         op == Op::Glob(case, Wildcards::Star)
     } else {
@@ -125,7 +125,7 @@ spec fn asked_for(op: Op, case: Choice<Case>, starred: bool) -> bool {
 }
 
 /// The letter case that such a test takes in an environment.
-spec fn in_case(case: Choice<Case>, ignore: bool) -> bool {
+pub(super) open spec fn in_case(case: Choice<Case>, ignore: bool) -> bool {
     if ignore {
         open_case(open_name("ignore_case"@), case)
     } else {
@@ -307,7 +307,7 @@ proof fn lemma_some_pass(
 }
 
 /// The case of such a test in an environment is the one that ignoring asks for.
-proof fn lemma_case_taken(
+pub(super) proof fn lemma_case_taken(
     op: Op,
     case: Choice<Case>,
     starred: bool,

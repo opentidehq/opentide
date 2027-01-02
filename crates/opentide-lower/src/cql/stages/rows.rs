@@ -1015,7 +1015,8 @@ pub open spec fn passing(
 /// "Filters entries from the input array using the function provided. The order is
 /// maintained" (functions-array-filter). The function sees the element in the field
 /// `var`, which is the array's name unless told; `to` is `asArray`, the array itself
-/// unless told. Whether elements `to` had past those written stay is not said.
+/// unless told. In place no old element stays; whether elements that another array
+/// had past those written stay is the open `eval_target`, as of [`array_eval`].
 pub open spec fn array_filter(
     q: Asked,
     e: Event,
@@ -1029,7 +1030,7 @@ pub open spec fn array_filter(
         {
             let kept = passing(e, items, var, passes);
             &&& #[trigger] reads(e, array, items)
-            &&& after == written(e, to, 0, kept, true) || after == written(e, to, 0, kept, false)
+            &&& after == written(e, to, 0, kept, stays(q, array, to))
         }
 }
 
@@ -1049,9 +1050,16 @@ pub open spec fn evaluated(
     }
 }
 
+/// Whether elements that `to` had past those written stay. In place they do not: the
+/// page of `array:eval` says that it overwrites "the input array". Of another array no
+/// page of `array:eval` or `array:filter` says it, and that of `array:sort` says that
+/// "other array functions" do not remove them: the open `eval_target`.
+pub open spec fn stays(q: Asked, array: Text, to: Text) -> bool {
+    to != array && !crate::told::second(q.env, "cql:eval_target"@)
+}
+
 /// "Evaluates the function argument on all values in the array"; "the output array
-/// is always compacted" (functions-array-eval). Whether elements `to` had past those
-/// written stay is the open `eval_target`.
+/// is always compacted" (functions-array-eval). What stays past it is [`stays`].
 pub open spec fn array_eval(
     q: Asked,
     e: Event,
@@ -1071,7 +1079,7 @@ pub open spec fn array_eval(
                 items.map_values(|x: Value| evaluated(e, var, body, to, x)).filter(
                     |v: Value| there(v),
                 ),
-                !crate::told::second(q.env, "cql:eval_target"@),
+                stays(q, array, to),
             )
         }
 }
@@ -1967,7 +1975,7 @@ mod sane {
             assert(items.drop_last() =~= seq![txt('a')]);
             assert(seq![txt('a')].drop_last() =~= Seq::<Value>::empty());
         }
-        let after = written(e, y(), 0, passing(e, items, x(), passes), true);
+        let after = written(e, y(), 0, passing(e, items, x(), passes), stays(q, x(), y()));
         assert(array_filter(q, e, x(), x(), passes, y(), after));
         assert(!array_filter(q, e, x(), x(), passes, x(), e)) by {
             if array_filter(q, e, x(), x(), passes, x(), e) {
@@ -1975,16 +1983,9 @@ mod sane {
                     {
                         let kept = passing(e, got, x(), passes);
                         &&& #[trigger] reads(e, x(), got)
-                        &&& e == written(e, x(), 0, kept, true) || e == written(
-                            e,
-                            x(),
-                            0,
-                            kept,
-                            false,
-                        )
+                        &&& e == written(e, x(), 0, kept, false)
                     };
                 assert(got == items);
-                lemma_written(e, 0, passing(e, items, x(), passes), true, 0);
                 lemma_written(e, 0, passing(e, items, x(), passes), false, 0);
             }
         }
@@ -2013,8 +2014,7 @@ mod sane {
             assert(all.drop_last() =~= seq![Value::Missing]);
             assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
         }
-        let stays = !crate::told::second(q.env, "cql:eval_target"@);
-        let after = written(e, y(), 0, out, stays);
+        let after = written(e, y(), 0, out, stays(q, x(), y()));
         assert(array_eval(q, e, x(), x(), body, y(), after));
         assert(!array_eval(q, e, x(), x(), body, x(), e)) by {
             if array_eval(q, e, x(), x(), body, x(), e) {
@@ -2028,7 +2028,7 @@ mod sane {
                             got.map_values(|v: Value| evaluated(e, x(), body, x(), v)).filter(
                                 |v: Value| there(v),
                             ),
-                            stays,
+                            false,
                         )
                     };
                 assert(got == items);
@@ -2039,7 +2039,7 @@ mod sane {
                     assert(all.drop_last() =~= seq![Value::Missing]);
                     assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
                 }
-                lemma_written(e, 0, out, stays, 0);
+                lemma_written(e, 0, out, false, 0);
             }
         }
     }

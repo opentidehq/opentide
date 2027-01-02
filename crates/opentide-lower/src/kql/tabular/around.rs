@@ -1179,6 +1179,90 @@ proof fn lemma_is_rounded(
     }
 }
 
+/// So the walk ends as [`ends`] says: the facts that the walk has, put together away from it.
+#[verifier::spinoff_prover]
+proof fn lemma_ends(
+    mid: Kql,
+    after: Kql,
+    rowg: Row,
+    rowh: Row,
+    was: Table,
+    few: Table,
+    to: Table,
+    g: Rounding,
+    by: Seq<(String, Term)>,
+    set: Seq<(String, Term)>,
+    gone: Seq<String>,
+    made: Seq<(Term, Type)>,
+    calls: Seq<Made>,
+    nodes: Seq<opentide_semantics::json::Json>,
+    tail: Tail,
+    terms: Seq<(Term, Type)>,
+    sets: Seq<(String, &Expr)>,
+    set_types: Seq<Type>,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    types: Seq<Type>,
+    code: Seq<int>,
+    first: int,
+)
+    requires
+        was.order@.len() == 0 && all_suit(calls, asked_of(g.sums)) ==> makes_groups(
+            was,
+            few,
+            g.sums,
+            by,
+            made,
+            calls,
+            nodes,
+            tail,
+        ),
+        few.columns@.len() == sum_names(g.sums).len(),
+        takes_around(keys, aggs),
+        g == rounding(keys, aggs, types),
+        code == codes_to(aggs, aggs.len()),
+        first == asks_to(aggs, aggs.len()).len(),
+        sum_names(g.sums).len() == keys.len() + first + g.list.len(),
+        set.len() == g.sets.len() && terms.len() == g.sets.len() && set_types.len() == g.sets.len(),
+        forall|j: int|
+            0 <= j < set.len() ==> (#[trigger] set[j]).0@ == g.sets[j].0 && set[j].1 == terms[j].0,
+        forall|j: int| 0 <= j < terms.len() ==> #[trigger] set_types[j] == terms[j].1,
+        gone.map_values(|x: String| x@) == hidden_names(g),
+        is_node(
+            to.plan.formal(),
+            "map"@,
+            seq![("input"@, few.plan.formal()), ("set"@, each_pair(set)), ("drop"@, each(gone))],
+        ),
+        are_shown(to.columns@, few.columns@, keys.len() as int, code, sets, set_types),
+        are_sets(sets, g.sets),
+        !to.open,
+        to.order@.len() == 0,
+        to.split@.len() == 0,
+        few.copies.keeps_none() ==> to.copies.keeps_none(),
+        keys_so(by, keys, made),
+        is_grouped_row(rowg, was, g),
+        walks_terms(mid, rowg, after, rowh, exprs(g), terms),
+    ensures
+        ends(
+            mid,
+            was,
+            after,
+            to,
+            g,
+            keys,
+            made,
+            calls,
+            Ending { few, by, nodes, tail, rowg, rowh, set, gone, terms },
+        ),
+{
+    hide(makes_groups);
+    hide(is_rounded);
+    hide(walks_terms);
+    hide(keys_so);
+    hide(are_shown);
+    lemma_is_rounded(was, few, to, g, by, set, gone, made, calls, nodes, tail, terms, sets, set_types, keys, aggs, types, code, first);
+}
+
 } // verus!
 
 /// What is asked, each call within an expression as a column that is named after its place and
@@ -1493,6 +1577,7 @@ impl Kql<'_> {
             let ghost was = table;
             let ghost g = rounding(keys, aggs, types);
         }
+        proof_decl! { let ghost mid = *self; }
         proof! { lemma_is_rounding(keys, aggs, types); }
         // The expressions, at a row of the group.
         let mut row = Row::of(&table);
@@ -1523,7 +1608,7 @@ impl Kql<'_> {
         };
         let r = rounded(few, set, gone, columns);
         proof! {
-            lemma_is_rounded(was, group, r, g, given, put, dropped, made, calls, node.0, node.1, terms, sets@, types_set@, keys, aggs, types, code, first as int);
+            lemma_ends(mid, *self, rowg, rowh, was, group, r, g, given, put, dropped, made, calls, node.0, node.1, terms, sets@, types_set@, keys, aggs, types, code, first as int);
             assert(rowg.stands matches Some(l) && l@ == g.list);
         }
         proof_decl! {

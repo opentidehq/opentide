@@ -33,6 +33,10 @@ mod applied_list;
 #[cfg(verus_keep_ghost)]
 mod applied_plan;
 #[cfg(verus_keep_ghost)]
+mod applied_project;
+#[cfg(verus_keep_ghost)]
+mod applied_project_plan;
+#[cfg(verus_keep_ghost)]
 mod applied_rows;
 #[cfg(verus_keep_ghost)]
 mod applied_sparse;
@@ -88,6 +92,8 @@ mod grouped;
 #[cfg(verus_keep_ghost)]
 mod hidden;
 mod json_path;
+#[cfg(verus_keep_ghost)]
+mod kept;
 #[cfg(verus_keep_ghost)]
 mod keyed_stage;
 mod kinds;

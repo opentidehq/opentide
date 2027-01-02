@@ -13,7 +13,7 @@ use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::bridge::lemma_worth_there;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::chain::lemma_behind_closed;
+use super::super::super::flow::chain::{lemma_behind_closed, lemma_unchanged};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::columns::{can_set, lemma_field_settled, settled};
 #[cfg(verus_keep_ghost)]
@@ -78,7 +78,7 @@ use super::super::Field;
 use super::super::boxes::settable;
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
-use super::super::written::names_written;
+use super::super::written::{given, names_written, switched, text_written};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Predicate, Term};
@@ -843,9 +843,33 @@ fn kv_prefix(call: &Call) -> Option<String> {
         r matches Some((from, prefix, over)) ==> asked_with(*call, from@, prefix@, over),
 )]
 fn kv_asked(call: &Call) -> Option<(String, String, bool)> {
-    let only = ["field", "as", "prefix", "override"];
+    let only = [
+        "field",
+        "as",
+        "prefix",
+        "override",
+        "onDuplicate",
+        "excludeEmpty",
+        "separatorPadding",
+    ];
     if !call.only(&only) {
         return None;
+    }
+    // Written out, a default asks for what is done without it.
+    proof! {
+        reveal_strlit("keepLast");
+        reveal_strlit("unknown");
+        reveal_strlit("onDuplicate");
+        reveal_strlit("excludeEmpty");
+        reveal_strlit("separatorPadding");
+    }
+    written_as(call, "onDuplicate", "keepLast")?;
+    written_as(call, "separatorPadding", "unknown")?;
+    let empty = switched(call, "excludeEmpty", false)?;
+    // The code behind reads the flag so.
+    match call.flag("excludeEmpty", false) {
+        Some(false) if !empty => {}
+        _ => return None,
     }
     let from = kv_from(call)?;
     let prefix = kv_prefix(call)?;
@@ -876,12 +900,14 @@ fn kv_asked(call: &Call) -> Option<(String, String, bool)> {
         assert forall|i: int| 0 <= i < args.len() implies {
             let n = (#[trigger] args[i]).0;
             n == "field"@ || n == "as"@ || n == "prefix"@ || n == "override"@
+                || n == "onDuplicate"@ || n == "excludeEmpty"@ || n == "separatorPadding"@
         } by {
             assert(args[i].0 == call.args@[i].0@);
             let k = choose|k: int| 0 <= k < only@.len() && (#[trigger] only@[k])@ == call.args@[i].0@;
         }
         assert forall|i: int| 0 <= i < args.len() implies all.contains((#[trigger] args[i]).0) by {
-            assert(all[0] == "as"@ && all[2] == "field"@ && all[4] == "override"@ && all[5] == "prefix"@);
+            assert(all[0] == "as"@ && all[1] == "excludeEmpty"@ && all[2] == "field"@ && all[3] == "onDuplicate"@);
+            assert(all[4] == "override"@ && all[5] == "prefix"@ && all[7] == "separatorPadding"@);
         }
         assert forall|i: int, j: int|
             #![trigger args[i], args[j]]
@@ -889,13 +915,8 @@ fn kv_asked(call: &Call) -> Option<(String, String, bool)> {
             assert(args[i].0 == call.args@[i].0@);
             assert(args[j].0 == call.args@[j].0@);
         }
-        lemma_not_given(args, "onDuplicate"@);
-        lemma_not_given(args, "excludeEmpty"@);
         lemma_not_given(args, "separator"@);
-        lemma_not_given(args, "separatorPadding"@);
         assert(kv_word('=', ' '));
-        assert(argument(args, "onDuplicate"@) is None);
-        assert(argument(args, "separatorPadding"@) is None);
         assert(switch(args, "excludeEmpty"@, false) == Some(false));
         assert(crate::cql::stages::parsed::one_char(args, "separator"@, '=') == Some('='));
         assert(names_given(args, "field"@) is Some);
@@ -910,6 +931,27 @@ fn kv_asked(call: &Call) -> Option<(String, String, bool)> {
         assert(kv_args(*call)->Some_0.1 =~= from@);
     }
     Some((from, prefix, over))
+}
+
+/// A parameter that is left out, or written as this word.
+#[verus_spec(r =>
+    ensures
+        r is Some ==> match argument(args_of(*call), parameter@) {
+            Some(arg) => spelled(arg) == Some(word@),
+            None => true,
+        },
+)]
+fn written_as(call: &Call, parameter: &str, word: &str) -> Option<()> {
+    let Some(arg) = given(call, parameter) else {
+        return Some(());
+    };
+    let written = text_written(arg)?.as_str();
+    // The code behind reads the literal.
+    let read = call.literal(parameter)?;
+    if written != word || read.as_str() != word {
+        return None;
+    }
+    Some(())
 }
 
 /// The key of a column: what follows the prefix in its name, where that is one.
@@ -1248,7 +1290,8 @@ impl Lowerer<'_> {
         r
     }
 
-    /// `kvParse()` with its defaults, `as=` or `prefix=`, `field=` and `override=`.
+    /// `kvParse()` with its defaults, left out or written out, and `as=` or `prefix=`,
+    /// `field=` and `override=`.
     /// Where the call is another, or the columns are not ones that this proves, the
     /// flow is as it was.
     #[verus_spec(r =>
@@ -1276,9 +1319,6 @@ impl Lowerer<'_> {
         else {
             return false;
         };
-        if set.is_empty() {
-            return false;
-        }
         proof_decl! {
             let ghost query = self.query@;
             let ghost later = call.at;
@@ -1287,8 +1327,17 @@ impl Lowerer<'_> {
         proof! {
             lemma_set_covers(columns@, set@, keys@, prefix@, named, query, later);
         }
-        proof_with! { Ghost(named), Ghost(prefix@) }
-        self.kv_lower(flow, from.as_str(), &set, &keys, over, stage, at);
+        if set.is_empty() {
+            proof! {
+                assert(columns_said(set@) =~= Seq::empty());
+                assert(texts_said(keys@) =~= Seq::empty());
+            }
+            proof_with! { Ghost(over), Ghost(named), Ghost(prefix@) }
+            self.kv_nothing(flow, from.as_str(), stage, at);
+        } else {
+            proof_with! { Ghost(named), Ghost(prefix@) }
+            self.kv_lower(flow, from.as_str(), &set, &keys, over, stage, at);
+        }
         proof! {
             let meant = crate::cql::stages::named::on_named(
                 each_zero_or_one(kv_gives(pre_of(prefix@), from@, over, false, false, '=', false)),
@@ -1358,6 +1407,64 @@ impl Lowerer<'_> {
             let meant = crate::cql::stages::named::on_named(each_zero_or_one(stage_of), named);
             let goal = flow::behind(was.may(), meant);
             lemma_kv_step(flow.plan.formal(), plans, flow.shape(query), was.may(), query, cols, says, from@, over, names_set, key_texts, prefix, named);
+            lemma_behind_closed(was.may(), meant);
+            flow.said@ = goal;
+        }
+    }
+
+    /// [`Lowerer::kv_step`] where no later stage reads a field that it writes: the filter
+    /// alone.
+    #[verus_spec(
+        with
+            Ghost(over): Ghost<bool>,
+            Ghost(named): Ghost<Named>,
+            Ghost(prefix): Ghost<Text>,
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            from@.len() > 0,
+            prefix.len() == 0 || (prefix.len() >= 2 && prefix.last() == '.'),
+            covers(Seq::empty(), Seq::empty(), prefix, named),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            final(flow).may() == flow::behind(
+                old(flow).may(),
+                crate::cql::stages::named::on_named(
+                    each_zero_or_one(kv_gives(pre_of(prefix), from@, over, false, false, '=', false)),
+                    named,
+                ),
+            ),
+    )]
+    fn kv_nothing(&mut self, flow: &mut Flow, from: &str, stage: usize, at: ByteSpan) {
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (query, plans) = (self.query@, self.plans());
+            let ghost cols = was.cols.layout();
+            let ghost says: spec_fn(Asked) -> bool = |q: Asked|
+                second(q.env, open_name("kv_zero"@)) ==> formal::as_text(field(q, from@)) is Some;
+        }
+        let text = self.kv_text(from, &flow.cols, at);
+        self.kv_filter(flow, from, &text, at);
+        self.s
+            .leave_out(at, "no later stage reads a field that it writes");
+        wide::open(&mut flow.cols.open, stage, Names::new());
+        proof! {
+            let passed = flow::behind(was.may(), passing(query, cols, says));
+            let to = set_to(from@, over, Seq::empty(), Seq::empty());
+            let does = made_by(to);
+            assert forall|g: Ground, x: Event, y: Event| #[trigger] does(g, x, y) <==> y == x by {
+                assert(to(g, x) =~= x);
+            }
+            lemma_behind_closed(was.may(), passing(query, cols, says));
+            lemma_unchanged(passed, does);
+            let stage_of = kv_gives(pre_of(prefix), from@, over, false, false, '=', false);
+            let meant = crate::cql::stages::named::on_named(each_zero_or_one(stage_of), named);
+            let goal = flow::behind(was.may(), meant);
+            lemma_kv_step(flow.plan.formal(), plans, flow.shape(query), was.may(), query, cols, says, from@, over, Seq::empty(), Seq::empty(), prefix, named);
             lemma_behind_closed(was.may(), meant);
             flow.said@ = goal;
         }

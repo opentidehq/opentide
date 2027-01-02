@@ -11,17 +11,25 @@ use opentide_semantics::grammar::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::leading;
+use opentide_semantics::text::{fits, leading};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
-    element_path, element_runs, json_leaves, json_written, member_path, member_runs,
+    element_path, element_runs, huge, json_leaves, json_written, member_path, member_runs,
+    said_value, unless_array,
 };
 #[cfg(verus_keep_ghost)]
 use super::json_top::lemma_flat_all;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::{json_text, reads_back, shown, whole_value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
 
 verus! {
 
@@ -86,7 +94,55 @@ proof fn lemma_exponent_alone(s: Text)
     }
 }
 
+/// A start of a text that holds the digits after its sign, its fraction and its
+/// exponent has the same ones.
+#[verifier::spinoff_prover]
+proof fn lemma_number_parts(s: Text, sign: int, point: int, decimals: int, after: int, long: int)
+    requires
+        0 <= sign <= 1,
+        sign <= s.len(),
+        point == sign + leading(s.skip(sign)),
+        decimals == if point < s.len() && s[point] == '.' {
+            leading(s.skip(point + 1)) as int
+        } else {
+            0
+        },
+        after == if decimals > 0 {
+            point + 1 + decimals
+        } else {
+            point
+        },
+        long == after + exponent(s.skip(after)),
+    ensures
+        point <= after <= long <= s.len(),
+        s.take(long).len() == long,
+        leading(s.take(long).skip(sign)) == leading(s.skip(sign)),
+        (if point < long && s.take(long)[point] == '.' {
+            leading(s.take(long).skip(point + 1)) as int
+        } else {
+            0
+        }) == decimals,
+        exponent(s.take(long).skip(after)) == exponent(s.skip(after)),
+{
+    lemma_leading_take(s.skip(sign), 0);
+    if point < s.len() {
+        lemma_leading_take(s.skip(point + 1), 0);
+    }
+    assert(after <= s.len());
+    lemma_exponent_alone(s.skip(after));
+    let exp = exponent(s.skip(after)) as int;
+    let t = s.take(long);
+    lemma_leading_take(s.skip(sign), long - sign);
+    assert(t.skip(sign) =~= s.skip(sign).take(long - sign));
+    if point < long && t[point] == '.' {
+        lemma_leading_take(s.skip(point + 1), long - point - 1);
+        assert(t.skip(point + 1) =~= s.skip(point + 1).take(long - point - 1));
+    }
+    assert(t.skip(after) =~= s.skip(after).take(exp));
+}
+
 /// The text of a number with a fraction or an exponent reads as that number, alone.
+#[verifier::spinoff_prover]
 proof fn lemma_number_alone(s: Text)
     ensures
         json_number(s) matches Some((j, _)) ==> writable(j),
@@ -98,12 +154,7 @@ proof fn lemma_number_alone(s: Text)
             } else {
                 0
             };
-            lemma_leading_take(s.skip(sign), 0);
-            let whole = leading(s.skip(sign));
-            let point = sign + whole;
-            if point < s.len() {
-                lemma_leading_take(s.skip(point + 1), 0);
-            }
+            let point = sign + leading(s.skip(sign));
             let decimals: int = if point < s.len() && s[point] == '.' {
                 leading(s.skip(point + 1)) as int
             } else {
@@ -114,24 +165,9 @@ proof fn lemma_number_alone(s: Text)
             } else {
                 point
             };
-            lemma_exponent_alone(s.skip(after));
-            let exp = exponent(s.skip(after)) as int;
-            let long = after + exp;
+            let long = after + exponent(s.skip(after));
+            lemma_number_parts(s, sign, point, decimals, after, long);
             let t = s.take(long);
-            lemma_leading_take(s.skip(sign), long - sign);
-            assert(t.skip(sign) =~= s.skip(sign).take(long - sign));
-            assert(leading(t.skip(sign)) == whole);
-            if point < t.len() && t[point] == '.' {
-                lemma_leading_take(s.skip(point + 1), long - point - 1);
-                assert(t.skip(point + 1) =~= s.skip(point + 1).take(long - point - 1));
-            }
-            let again: int = if point < t.len() && t[point] == '.' {
-                leading(t.skip(point + 1)) as int
-            } else {
-                0
-            };
-            assert(again == decimals);
-            assert(t.skip(after) =~= s.skip(after).take(exp));
             assert(t.take(long) =~= t);
             assert(t.skip(long) =~= Seq::<char>::empty());
             assert(json_number(t) == Some((Json::Real(r), Seq::<char>::empty())));
@@ -262,39 +298,55 @@ proof fn lemma_leaves_writable(j: Json, at: Text)
 }
 
 /// A value that a writable leaf may write.
-pub open spec fn written_of(leaf: Json) -> Value {
-    choose|v: Value| json_written(leaf, v)
+pub open spec fn written_of(leaf: Json, e: Env, long: Value) -> Value {
+    choose|v: Value| json_written(leaf, v, e, long)
 }
 
 /// Each leaf of what a text reads may write [`written_of`] it.
-pub proof fn lemma_read_written(s: Text)
+pub proof fn lemma_read_written(s: Text, e: Env)
     ensures
-        read_json(s) matches Some(j) ==> forall|m: int|
-            0 <= m < json_leaves(j, Seq::empty()).len() ==> json_written(
-                (#[trigger] json_leaves(j, Seq::empty())[m]).1,
-                written_of(json_leaves(j, Seq::empty())[m].1),
+        read_json(s) matches Some(j) ==> forall|m: int, long: Value|
+            0 <= m < json_leaves(j, Seq::empty()).len() ==> #[trigger] json_written(
+                json_leaves(j, Seq::empty())[m].1,
+                written_of(json_leaves(j, Seq::empty())[m].1, e, long),
+                e,
+                long,
             ),
 {
     lemma_value_writable(s);
     if let Some(j) = read_json(s) {
         lemma_leaves_writable(j, Seq::empty());
-        assert forall|m: int| 0 <= m < json_leaves(j, Seq::empty()).len() implies json_written(
-            (#[trigger] json_leaves(j, Seq::empty())[m]).1,
-            written_of(json_leaves(j, Seq::empty())[m].1),
+        assert forall|m: int, long: Value|
+            0 <= m < json_leaves(j, Seq::empty()).len() implies #[trigger] json_written(
+            json_leaves(j, Seq::empty())[m].1,
+            written_of(json_leaves(j, Seq::empty())[m].1, e, long),
+            e,
+            long,
         ) by {
             let leaf = json_leaves(j, Seq::empty())[m].1;
             let some = match leaf {
                 Json::Null => Value::Missing,
                 Json::Str(text) => Value::Str(text),
-                Json::Int(n) => Value::Str(super::super::stages::parsed::whole_text(n)),
-                Json::Real(r) => Value::Str(
-                    choose|t: Text| #[trigger]
-                        json_number(t) == Some((Json::Real(r), Seq::<char>::empty())),
-                ),
+                Json::Int(n) => if fits(n) {
+                    Value::Str(super::super::stages::parsed::whole_text(n))
+                } else {
+                    unless_array(whole_value(n), long)
+                },
+                Json::Bool(b) => said_value(e, Value::Bool(b)),
+                Json::Real(r) => if huge(Value::Real(r)) {
+                    unless_array(Value::Real(r), long)
+                } else if is_finite(r) && reads_back(r) {
+                    Value::Str(
+                        choose|t: Text| #[trigger]
+                            json_number(t) == Some((Json::Real(r), Seq::<char>::empty())),
+                    )
+                } else {
+                    unless_array(Value::Real(r), Value::Str(json_text(shown(Value::Real(r)))))
+                },
                 _ => Value::Str(Seq::empty()),
             };
             assert(writable(leaf));
-            assert(json_written(leaf, some));
+            assert(json_written(leaf, some, e, long));
         }
     }
 }
