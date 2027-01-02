@@ -30,8 +30,8 @@ use super::super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::named::on_named;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::parsed::{said_number, 
-    each_zero_or_one, json_event, json_gives, json_leaves, nameless, under,
+use super::super::stages::parsed::{
+    each_zero_or_one, json_event, json_gives, json_leaves, nameless, said_number, under,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::Nulls;
@@ -91,8 +91,9 @@ pub open spec fn unchanged() -> spec_fn(Ground, Event, Event) -> bool {
 pub open spec fn of_the_query(s: Shape) -> bool {
     forall|g: Ground, row: Record, new: Record|
         #![trigger (s.also)(g, row), (s.also)(g, new)]
-        (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (
-        s.also)(g, new)
+        (s.also)(g, row) && (forall|c: Text|
+            #![trigger own(c)]
+            !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (s.also)(g, new)
 }
 
 /// What the module's column holds, from the environment and the field that is read.
@@ -144,7 +145,10 @@ proof fn lemma_own_row(g: Ground, s: Shape, row: Record, new: Record)
     }
     assert((s.also)(g, new)) by {
         assert((s.also)(g, row));
-        assert forall|c: Text| !own(c) implies value_at(new, c) == value_at(row, c) by {
+        assert forall|c: Text| #![trigger own(c)] !own(c) implies value_at(new, c) == value_at(
+            row,
+            c,
+        ) by {
             assert(c != object());
         }
     }

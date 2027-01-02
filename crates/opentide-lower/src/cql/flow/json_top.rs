@@ -367,7 +367,18 @@ pub proof fn lemma_json_top(
         g.env,
         said_number(g.env, x(field), prefix, prefix + leaves[m].0),
     ) by {}
-    assert(leaves_written(g.env, y, x, x(field), j, values, prefix, nulls, exclude_empty, replaces));
+    assert(leaves_written(
+        g.env,
+        y,
+        x,
+        x(field),
+        j,
+        values,
+        prefix,
+        nulls,
+        exclude_empty,
+        replaces,
+    ));
     assert(Some(y)->Some_0 == y);
     assert(read_json(text_of(x(field)))->Some_0 == j);
     assert(json_gives(field, prefix, nulls, exclude_empty, replaces)(g, x, Some(y)));

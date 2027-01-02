@@ -1074,6 +1074,7 @@ pub(in crate::cql) proof fn lemma_query_alone(all: Set<Text>, s: flow::Shape)
     assert forall|g: Ground, row: Record, new: Record|
         #![trigger (s.also)(g, row), (s.also)(g, new)]
         (s.also)(g, row) && (forall|c: Text|
+            #![trigger own(c)]
             !own(c) ==> value_at(new, c) == value_at(row, c)) implies (s.also)(g, new) by {
         assert forall|name: Text| #[trigger] all.contains(name) implies !(value_at(
             new,

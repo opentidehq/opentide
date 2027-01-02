@@ -710,15 +710,7 @@ pub open spec fn said_value(e: Env, u: Value) -> Value {
 /// `parse_json` does not keep: LogScale's answer for the text of the field `src` that it
 /// reads, and the member, which the prefix and the name tell.
 pub open spec fn said_number(e: Env, src: Value, prefix: Text, name: Text) -> Value {
-    one_text(
-        one(
-            answer(
-                e,
-                "parseJson() number"@,
-                seq![src, Value::Str(prefix), Value::Str(name)],
-            ),
-        ),
-    )
+    one_text(one(answer(e, "parseJson() number"@, seq![src, Value::Str(prefix), Value::Str(name)])))
 }
 
 /// Whether a value is a `real` of a size of 2^63 or more: so large that `parse_json`

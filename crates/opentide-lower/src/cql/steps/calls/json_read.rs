@@ -83,14 +83,12 @@ use crate::placed::{self, put, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{ground, has_plans};
 #[cfg(verus_keep_ghost)]
+use crate::told::{answer, argument_gives, lemma_box_gives};
+#[cfg(verus_keep_ghost)]
 use crate::told::{
     child, gives, lemma_any_tells, lemma_constant_worth, lemma_present_tells, lemma_tests_tell,
     lemma_text_worth, tells, true_when, type_said, worth,
 };
-#[cfg(verus_keep_ghost)]
-use crate::told::{answer, argument_gives, lemma_box_gives};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::one;
 use crate::words::{Case, Depends, OnFailure, Repeats};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
@@ -106,6 +104,8 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, value_at};
 #[cfg(verus_keep_ghost)]
@@ -510,26 +510,40 @@ proof fn lemma_rest_cases(
         has_plans(w, names),
         worth(w, long, s, v),
         rest.len() == 5,
-        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long),
+        is_case(
+            rest[0],
+            |o: Value| off_the_way(o, keys),
+            |e: Env, o: Value, v: Value| Value::Missing,
+            names,
+            long,
+        ),
         is_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long
+            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+            names,
+            long,
         ),
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
+            |e: Env, o: Value, v: Value| real_said(got(o, keys), v),
+            names,
+            long,
         ),
         is_case(
             rest[3],
             |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long
+            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)),
+            names,
+            long,
         ),
         is_case(
             rest[4],
             |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-            |e: Env, o: Value, v: Value| Value::Missing, names, long
+            |e: Env, o: Value, v: Value| Value::Missing,
+            names,
+            long,
         ),
     ensures
         forall|i: int|
@@ -550,7 +564,10 @@ proof fn lemma_rest_cases(
         q,
         rest[0],
         |o: Value| off_the_way(o, keys),
-        |e: Env, o: Value, v: Value| Value::Missing, names, long, v,
+        |e: Env, o: Value, v: Value| Value::Missing,
+        names,
+        long,
+        v,
     );
     lemma_case(
         w,
@@ -558,7 +575,10 @@ proof fn lemma_rest_cases(
         q,
         rest[1],
         |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-        |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long, v,
+        |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+        names,
+        long,
+        v,
     );
     lemma_case(
         w,
@@ -566,7 +586,10 @@ proof fn lemma_rest_cases(
         q,
         rest[2],
         |o: Value| of_kind(got(o, keys), seq!["real"@]),
-        |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long, v,
+        |e: Env, o: Value, v: Value| real_said(got(o, keys), v),
+        names,
+        long,
+        v,
     );
     lemma_case(
         w,
@@ -574,7 +597,10 @@ proof fn lemma_rest_cases(
         q,
         rest[3],
         |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-        |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long, v,
+        |e: Env, o: Value, v: Value| said_value(e, got(o, keys)),
+        names,
+        long,
+        v,
     );
     lemma_case(
         w,
@@ -582,7 +608,10 @@ proof fn lemma_rest_cases(
         q,
         rest[4],
         |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-        |e: Env, o: Value, v: Value| Value::Missing, names, long, v,
+        |e: Env, o: Value, v: Value| Value::Missing,
+        names,
+        long,
+        v,
     );
 }
 
@@ -770,7 +799,12 @@ proof fn lemma_value_there(
                 s,
                 Value::Missing,
             ),
-        any_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names),
+        any_case(
+            rest[0],
+            |o: Value| off_the_way(o, keys),
+            |e: Env, o: Value, v: Value| Value::Missing,
+            names,
+        ),
         any_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
@@ -780,7 +814,9 @@ proof fn lemma_value_there(
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
+            |e: Env, o: Value, v: Value| real_said(got(o, keys), v),
+            names,
+            long,
         ),
         any_case(
             rest[3],
@@ -826,7 +862,13 @@ proof fn lemma_value_there(
     hide(got);
     hide(off_the_way);
     reveal(any_case);
-    assert(is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long));
+    assert(is_case(
+        rest[0],
+        |o: Value| off_the_way(o, keys),
+        |e: Env, o: Value, v: Value| Value::Missing,
+        names,
+        long,
+    ));
     assert(is_case(
         rest[1],
         |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
@@ -865,7 +907,23 @@ proof fn lemma_value_there(
                 key_found(got(held(q), keys.drop_last()), keys.last()),
             ));
         }
-        lemma_member_value(w, s, q, keys, r, choice, all, ex, rest, blank, marked, mark, names, long, v);
+        lemma_member_value(
+            w,
+            s,
+            q,
+            keys,
+            r,
+            choice,
+            all,
+            ex,
+            rest,
+            blank,
+            marked,
+            mark,
+            names,
+            long,
+            v,
+        );
     }
 }
 
@@ -918,26 +976,40 @@ proof fn lemma_member_value(
         },
         ex ==> true_when(w, blank.0, s, blank_said(w, got(held(q), keys))),
         ex ==> worth(w, blank.1, s, Value::Missing),
-        is_case(rest[0], |o: Value| off_the_way(o, keys), |e: Env, o: Value, v: Value| Value::Missing, names, long),
+        is_case(
+            rest[0],
+            |o: Value| off_the_way(o, keys),
+            |e: Env, o: Value, v: Value| Value::Missing,
+            names,
+            long,
+        ),
         is_case(
             rest[1],
             |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]),
-            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut), names, long
+            |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut),
+            names,
+            long,
         ),
         is_case(
             rest[2],
             |o: Value| of_kind(got(o, keys), seq!["real"@]),
-            |e: Env, o: Value, v: Value| real_said(got(o, keys), v), names, long
+            |e: Env, o: Value, v: Value| real_said(got(o, keys), v),
+            names,
+            long,
         ),
         is_case(
             rest[3],
             |o: Value| of_kind(got(o, keys), seq!["bool"@]),
-            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)), names, long
+            |e: Env, o: Value, v: Value| said_value(e, got(o, keys)),
+            names,
+            long,
         ),
         is_case(
             rest[4],
             |o: Value| of_kind(got(o, keys), seq!["map"@, "list"@]),
-            |e: Env, o: Value, v: Value| Value::Missing, names, long
+            |e: Env, o: Value, v: Value| Value::Missing,
+            names,
+            long,
         ),
         keys.len() > 0,
         forall|x: means::Term| #[trigger]
@@ -1329,7 +1401,22 @@ proof fn lemma_field_there(
             here,
             said_of(w.env, held(q), paths, ex, nulls, v)[i],
         ) by {}
-        lemma_field_here(ex, w, here, q, parts, name, r, made, before, old, args, nulls, from, prefix);
+        lemma_field_here(
+            ex,
+            w,
+            here,
+            q,
+            parts,
+            name,
+            r,
+            made,
+            before,
+            old,
+            args,
+            nulls,
+            from,
+            prefix,
+        );
     }
 }
 
@@ -1353,14 +1440,28 @@ proof fn lemma_field_here(
 )
     requires
         parts.len() > 0,
-        said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() == before.len(),
+        said_of(
+            w.env,
+            held(q),
+            cuts(parts),
+            ex,
+            nulls,
+            said_number(w.env, field(q, from), prefix, name),
+        ).len() == before.len(),
         args == before.push(old),
         forall|i: int|
             0 <= i < before.len() ==> worth(
                 w,
                 #[trigger] before[i],
                 here,
-                said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name))[i],
+                said_of(
+                    w.env,
+                    held(q),
+                    cuts(parts),
+                    ex,
+                    nulls,
+                    said_number(w.env, field(q, from), prefix, name),
+                )[i],
             ),
         worth(w, old, here, field(q, name)),
         made.formal() == call_json("coalesce"@, each(args)),
@@ -1374,7 +1475,14 @@ proof fn lemma_field_here(
     hide(column_says);
     hide(cuts);
     hide(got);
-    let said = said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name));
+    let said = said_of(
+        w.env,
+        held(q),
+        cuts(parts),
+        ex,
+        nulls,
+        said_number(w.env, field(q, from), prefix, name),
+    );
     assert(args[said.len() as int] == old);
     assert forall|i: int| 0 <= i < said.len() implies worth(
         w,
@@ -1415,8 +1523,12 @@ proof fn lemma_one_column(
                 && one_string(v) ==> worth(w, made, s, along(w.env, held(q), all[0], ex, mark, v)),
     ensures
         forall|i: int, w: World, s: Scope, q: Asked, v: Value|
-            0 <= i < 1 && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
-                && one_string(v) ==> #[trigger] worth(
+            0 <= i < 1 && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(
+                w,
+                long,
+                s,
+                v,
+            ) && one_string(v) ==> #[trigger] worth(
                 w,
                 seq![made][i],
                 s,
@@ -1427,8 +1539,12 @@ proof fn lemma_one_column(
     hide(along);
     hide(found_of);
     assert forall|i: int, w: World, s: Scope, q: Asked, v: Value|
-        0 <= i < 1 && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(w, long, s, v)
-            && one_string(v) implies #[trigger] worth(
+        0 <= i < 1 && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(
+            w,
+            long,
+            s,
+            v,
+        ) && one_string(v) implies #[trigger] worth(
         w,
         seq![made][i],
         s,
@@ -1461,8 +1577,12 @@ proof fn lemma_many_columns(
         mark matches Some(m) ==> !(nulls is Discard) && m == mark_text(nulls),
         mark is None ==> nulls is Discard,
         forall|i: int, w: World, s: Scope, q: Asked, v: Value|
-            0 <= i < all.len() && has_plans(w, names) && q.row == s.row && q.env == w.env
-                && worth(w, long, s, v) && one_string(v) ==> #[trigger] worth(
+            0 <= i < all.len() && has_plans(w, names) && q.row == s.row && q.env == w.env && worth(
+                w,
+                long,
+                s,
+                v,
+            ) && one_string(v) ==> #[trigger] worth(
                 w,
                 reads[i],
                 s,
@@ -1561,17 +1681,45 @@ proof fn lemma_member_field(
 )
     requires
         parts.len() > 0,
-        args.len() == said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() + 1,
+        args.len() == said_of(
+            w.env,
+            held(q),
+            cuts(parts),
+            ex,
+            nulls,
+            said_number(w.env, field(q, from), prefix, name),
+        ).len() + 1,
         forall|i: int|
-            0 <= i < said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() ==> worth(
+            0 <= i < said_of(
+                w.env,
+                held(q),
+                cuts(parts),
+                ex,
+                nulls,
+                said_number(w.env, field(q, from), prefix, name),
+            ).len() ==> worth(
                 w,
                 #[trigger] args[i],
                 here,
-                said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name))[i],
+                said_of(
+                    w.env,
+                    held(q),
+                    cuts(parts),
+                    ex,
+                    nulls,
+                    said_number(w.env, field(q, from), prefix, name),
+                )[i],
             ),
         worth(
             w,
-            args[said_of(w.env, held(q), cuts(parts), ex, nulls, said_number(w.env, field(q, from), prefix, name)).len() as int],
+            args[said_of(
+                w.env,
+                held(q),
+                cuts(parts),
+                ex,
+                nulls,
+                said_number(w.env, field(q, from), prefix, name),
+            ).len() as int],
             here,
             field(q, name),
         ),
@@ -1587,7 +1735,14 @@ proof fn lemma_member_field(
     hide(cuts);
     hide(found_of);
     let paths = cuts(parts);
-    let said = said_of(w.env, held(q), paths, ex, nulls, said_number(w.env, field(q, from), prefix, name));
+    let said = said_of(
+        w.env,
+        held(q),
+        paths,
+        ex,
+        nulls,
+        said_number(w.env, field(q, from), prefix, name),
+    );
     let had = field(q, name);
     let texts = said.push(had);
     assert forall|i: int| 0 <= i < args.len() implies worth(
@@ -1600,7 +1755,14 @@ proof fn lemma_member_field(
             assert(texts[i] == said[i]);
         }
     }
-    lemma_said_flat(w.env, held(q), paths, ex, nulls, said_number(w.env, field(q, from), prefix, name));
+    lemma_said_flat(
+        w.env,
+        held(q),
+        paths,
+        ex,
+        nulls,
+        said_number(w.env, field(q, from), prefix, name),
+    );
     assert forall|i: int| 0 <= i < texts.len() implies !((#[trigger] texts[i]) is List) by {
         if i < said.len() {
             assert(texts[i] == said[i]);
@@ -1608,7 +1770,16 @@ proof fn lemma_member_field(
     }
     lemma_coalesce_term(w, made, args, here, texts);
     lemma_first_push(said, had);
-    assert(first_of(said) == first_of(found_of(w.env, held(q), paths, ex, nulls, said_number(w.env, field(q, from), prefix, name)))) by {
+    assert(first_of(said) == first_of(
+        found_of(
+            w.env,
+            held(q),
+            paths,
+            ex,
+            nulls,
+            said_number(w.env, field(q, from), prefix, name),
+        ),
+    )) by {
         if paths.len() == 1 {
             reveal_with_fuel(first_of, 3);
             assert(said.drop_first() =~= Seq::<Value>::empty());
@@ -1618,7 +1789,14 @@ proof fn lemma_member_field(
 }
 
 /// None of what the terms of a column are worth is a list.
-proof fn lemma_said_flat(e: Env, of: Value, paths: Seq<Seq<Text>>, ex: bool, nulls: Nulls, long: Value)
+proof fn lemma_said_flat(
+    e: Env,
+    of: Value,
+    paths: Seq<Seq<Text>>,
+    ex: bool,
+    nulls: Nulls,
+    long: Value,
+)
     requires
         one_string(long),
     ensures
@@ -1628,7 +1806,8 @@ proof fn lemma_said_flat(e: Env, of: Value, paths: Seq<Seq<Text>>, ex: bool, nul
                 of,
                 paths,
                 ex,
-                nulls, long,
+                nulls,
+                long,
             )[i]) is List),
 {
     hide(read_value);
@@ -1943,7 +2122,16 @@ impl Lowerer<'_> {
             assert(marks_as(mark, nulls) && excluded == exclude);
         }
         proof_with! { Ghost(named), Ghost(prefix@), Ghost(nulls) }
-        self.json_read_nodes(flow, from.as_str(), &members, stage, exclude, mark, prefix.as_str(), at);
+        self.json_read_nodes(
+            flow,
+            from.as_str(),
+            &members,
+            stage,
+            exclude,
+            mark,
+            prefix.as_str(),
+            at,
+        );
         proof! {
             let meant = crate::cql::stages::named::on_named(
                 each_zero_or_one(json_gives(from@, prefix@, nulls, exclude, false)),
@@ -2162,8 +2350,16 @@ impl Lowerer<'_> {
         while next < members.len() {
             let name = members[next].0.as_str();
             proof_with! { Ghost(prefix), Ghost(nulls) }
-            let value =
-                self.member_field(name, members[next].1.as_slice(), cols, no_empty, mark, from, under_text, at);
+            let value = self.member_field(
+                name,
+                members[next].1.as_slice(),
+                cols,
+                no_empty,
+                mark,
+                from,
+                under_text,
+                at,
+            );
             proof_decl! { let ghost was = set@; }
             set.push((stored(name), value));
             proof! {
@@ -2197,7 +2393,13 @@ impl Lowerer<'_> {
                 ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn member_values(&self, paths: &[Vec<String>], no_empty: bool, long: &Term, at: ByteSpan) -> Vec<Term> {
+    fn member_values(
+        &self,
+        paths: &[Vec<String>],
+        no_empty: bool,
+        long: &Term,
+        at: ByteSpan,
+    ) -> Vec<Term> {
         let mut values: Vec<Term> = Vec::new();
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(

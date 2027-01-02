@@ -101,7 +101,9 @@ proof fn lemma_assigned_some(x: Event, to: Seq<(Text, Value)>, name: Text) -> (k
         assert(to[k].1 is Missing ==> forall|i: int|
             0 <= i < to.len() && (#[trigger] to[i]).0 == name ==> to[i].1 is Missing) by {
             if to[k].1 is Missing {
-                assert forall|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name implies to[i].1 is Missing by {
+                assert forall|i: int|
+                    0 <= i < to.len() && (#[trigger] to[i]).0
+                        == name implies to[i].1 is Missing by {
                     if i < last {
                         assert(rest[i] == to[i]);
                     }
@@ -117,7 +119,8 @@ proof fn lemma_assigned_some(x: Event, to: Seq<(Text, Value)>, name: Text) -> (k
             }
         }
         lemma_assigned(x, rest, name, Value::Missing);
-        assert forall|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name implies i == last by {
+        assert forall|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name implies i
+            == last by {
             if i < last {
                 assert(rest[i] == to[i]);
             }
