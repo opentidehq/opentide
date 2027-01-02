@@ -36,9 +36,10 @@ use super::mixed_hex::{
 use super::mixed_hex::{lemma_constant_text, lemma_number_part};
 #[cfg(verus_keep_ghost)]
 use super::mixed_kinds::{
-    kind_value, lemma_all_of, lemma_any_of, lemma_before_text, lemma_kind_patterns,
-    lemma_missing_found, lemma_not_long, lemma_present_of, lemma_size_test, lemma_start_sized,
-    lemma_words_test, signed_name, started_name,
+    are_kinds, circle_holds, has_word, kind_value, lemma_all_of, lemma_any_of, lemma_before_text,
+    lemma_circles, lemma_kind_among, lemma_kind_patterns, lemma_missing_found, lemma_not_long,
+    lemma_present_of, lemma_size_test, lemma_start_sized, lemma_words_test, signed_name, some_kind,
+    started_name,
 };
 #[cfg(verus_keep_ghost)]
 use super::mixed_said::lemma_chosen;
@@ -50,7 +51,7 @@ use super::mixed_said::{
 #[cfg(verus_keep_ghost)]
 use super::stages::NUMBER;
 #[cfg(verus_keep_ghost)]
-use super::text_kinds::spelled;
+use super::text_kinds::{circles, goes_on as goes_on_by, spelled};
 #[cfg(verus_keep_ghost)]
 use super::text_shapes::in_double;
 #[cfg(verus_keep_ghost)]
@@ -158,9 +159,6 @@ pub(in crate::spl) const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[
 
 /// A text that starts as the word for an infinite number, which `num()` reads as one.
 const INFINITE: &str = r"^[iI][nN][fF]";
-
-/// The spellings of the word for an infinite number, which is tied with a [`HUGE`] one.
-const SPELLED: [&str; 5] = ["inf", "INF", "Inf", "Infinity", "INFINITY"];
 
 /// Another spelling of it.
 #[verus_verify]
@@ -762,7 +760,7 @@ fn started_kind(of: &Term) -> Term {
     r
 }
 
-/// Whether a text is one of the [`SPELLED`].
+/// Whether a text is one of the five spellings of the word for an infinite number.
 #[verus_spec(r =>
     ensures
         forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
@@ -790,10 +788,11 @@ fn is_spelled(of: &Term) -> Predicate {
             assert forall|i: int| 0 <= i < 5 implies worth(w, #[trigger] given[i], at, Value::Str(texts[i])) by {
                 assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
             }
-            lemma_words_test(w, at, first, r, own, given, texts, t);
-            assert((exists|j: int| 0 <= j < texts.len() && t == #[trigger] texts[j]) == spelled(t)) by {
+            lemma_words_test(w, at, first, r, own, given, texts, Value::Str(t));
+            assert((exists|j: int| 0 <= j < texts.len() && Value::Str(t) == Value::Str(#[trigger] texts[j])) == spelled(t)) by {
                 if spelled(t) {
-                    assert(t == texts[0] || t == texts[1] || t == texts[2] || t == texts[3] || t == texts[4]);
+                    let j: int = if t == texts[0] { 0 } else if t == texts[1] { 1 } else if t == texts[2] { 2 } else if t == texts[3] { 3 } else { 4 };
+                    assert(Value::Str(t) == Value::Str(texts[j]));
                 }
             }
         }
@@ -862,7 +861,8 @@ fn starts_number(of: &Term) -> Predicate {
 /// - `long`: a whole number as it is mostly written, from 2^53: 9007199254740993 is tied with
 ///   9007199254740992, and `9007199254740992 a` stands between them. So it does not go together with a
 ///   `long started` text or a `signed long started` one, which start with a number of that size;
-/// - `huge`: one that is too large, `1e400`, with which the five of [`SPELLED`] are tied;
+/// - `huge`: one that is too large, `1e400`, with which the five spellings of the word for an
+///   infinite one are tied, each a kind of its own: `inf`, `INF`, `Inf`, `Infinity`, `INFINITY`;
 /// - `started`: what starts with a number and goes on, `10 a`, `10.2.0.1:80`;
 /// - `signed`: a number that starts with a blank, a plus or a point; `signed started` one that goes on;
 /// - `unread`: one that is not read here ([`UNREAD`]), which goes with none;
@@ -970,63 +970,246 @@ fn kind(of: &Term) -> Term {
 }
 
 /// Whether a column has one of these [`kind`]s.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    requires
+        words@.len() > 0,
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            ==> true_when(w, r, at, some_kind(v, words@.map_values(|s: &str| s@))),
+)]
 fn has_kind(kinds: &Term, words: &[&str]) -> Predicate {
-    let words = words.iter().map(|word| Term::text(word)).collect();
-    let is = Predicate::test(Term::element("kind"), Op::Eq(None), words, Truth::False)
-        .with("case", Case::Exact);
-    Predicate::some(kinds.again(), "kind", is)
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); } };
+    proof_decl! { let ghost texts = words@.map_values(|s: &str| s@); }
+    let mut given = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= words@.len(),
+            given@.len() == at,
+            forall|w: World, here: Scope, i: int| 0 <= i < at
+                ==> #[trigger] worth(w, given@[i], here, Value::Str(words@[i]@)),
+        decreases words@.len() - at,
+    ))]
+    while at < words.len() {
+        given.push(word(words[at]));
+        at += 1;
+    }
+    proof_decl! { let ghost said = given@; }
+    let element = Term::element("kind");
+    proof_decl! { let ghost own = element; }
+    let before = Predicate::test(element, Op::Eq(None), given, Truth::False);
+    proof_decl! { let ghost first = before; }
+    let is = before.with("case", Case::Exact);
+    proof_decl! { let ghost test = is; }
+    let copy = kinds.again();
+    proof_decl! { let ghost listing = copy; }
+    let r = Predicate::some(copy, "kind", is);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            implies true_when(w, r, at, some_kind(v, words@.map_values(|s: &str| s@))) by {
+            assert(worth(w, listing, at, v)) by {
+                reveal(crate::told::worth);
+            }
+            assert forall|i: int, here: Scope| 0 <= i < said.len()
+                implies #[trigger] worth(w, said[i], here, Value::Str(texts[i])) by {
+                assert(worth(w, said[i], here, Value::Str(words@[i]@)));
+            }
+            lemma_kind_among(w, at, r, listing, own, first, test, said, texts, v);
+        }
+    }
+    r
 }
 
 /// Whether a column has a text that starts with a number and goes on behind it, of the [`kind`]s it
 /// has.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            ==> true_when(w, r, at, goes_on_by(|k: Text| has_word(v, k))),
+)]
 fn goes_on(kinds: &Term) -> Predicate {
-    has_kind(
-        kinds,
-        &[
-            "started",
-            "long started",
-            "signed started",
-            "signed long started",
-        ],
-    )
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); } };
+    let words = [
+        "started",
+        "long started",
+        "signed started",
+        "signed long started",
+    ];
+    proof_decl! { let ghost texts = words@.map_values(|s: &str| s@); }
+    let r = has_kind(kinds, &words);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            implies true_when(w, r, at, goes_on_by(|k: Text| has_word(v, k))) by {
+            assert(texts =~= seq!["started"@, "long started"@, "signed started"@, "signed long started"@]);
+            reveal_with_fuel(some_kind, 5);
+            assert(some_kind(v, texts) == goes_on_by(|k: Text| has_word(v, k)));
+        }
+    }
+    r
+}
+
+/// Whether a column has one kind, and one of some others.
+#[verus_spec(r =>
+    requires
+        others@.len() > 0,
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            ==> true_when(w, r, at, has_word(v, one@) && some_kind(v, others@.map_values(|s: &str| s@))),
+)]
+fn both(kinds: &Term, one: &str, others: &[&str]) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); } };
+    let words = [one];
+    proof_decl! { let ghost first_texts = words@.map_values(|s: &str| s@); let ghost texts = others@.map_values(|s: &str| s@); }
+    let (first, second) = (has_kind(kinds, &words), has_kind(kinds, others));
+    proof_decl! { let ghost given = seq![first, second]; }
+    let two = vec![first, second];
+    proof! { assert(two@ =~= given); }
+    let r = Predicate::all(two);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            implies true_when(w, r, at, has_word(v, one@) && some_kind(v, texts)) by {
+            assert(first_texts =~= seq![one@]);
+            reveal_with_fuel(some_kind, 2);
+            assert(some_kind(v, first_texts) == has_word(v, one@)) by {
+                assert(first_texts.skip(1).len() == 0);
+            }
+            let hold = seq![has_word(v, one@), some_kind(v, texts)];
+            assert(true_when(w, given[0], at, some_kind(v, first_texts)));
+            assert(true_when(w, given[1], at, some_kind(v, texts)));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] given[i], at, hold[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_all_of(w, at, r, given, hold);
+            assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == (hold[0] && hold[1]));
+        }
+    }
+    r
 }
 
 /// Whether a column has two kinds whose order goes in a circle, of the [`kind`]s it has.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            ==> true_when(w, r, at, circles(|k: Text| has_word(v, k))),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+#[expect(clippy::too_many_lines, reason = "its proof stands in it")]
 fn mixes(kinds: &Term) -> Predicate {
-    let has = |words: &[&str]| has_kind(kinds, words);
-    let both = |one: &str, others: &[&str]| Predicate::all(vec![has(&[one]), has(others)]);
-    let signed = ["signed started", "signed long started"];
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(has_word); } };
     let besides = [
-        &["number", "huge", "started", "long started", "signed"][..],
-        &signed,
-    ]
-    .concat();
-    let beside_started = [&["number", "huge", "signed"][..], &signed].concat();
-    // A text may stand between `1e400` and `inf`, or between `INF` and `inf`, which are tied.
-    let tied = SPELLED.iter().enumerate().map(|(at, word)| {
-        let others = [&SPELLED[at + 1..], &["huge", "signed"]].concat();
-        both(word, &others)
-    });
-    let circles = vec![
-        has(&["unread"]),
-        both("address", &besides),
-        both("padded address", &besides),
-        // `010.0.0.1` is before 10, which is before 10.0.0.1, and the two addresses are tied.
-        both("padded address", &["whole", "long"]),
-        both("started", &beside_started),
-        both("long started", &beside_started),
-        both(
-            "early",
-            &["signed", "signed started", "signed long started"],
-        ),
-        both("signed started", &["number", "huge", "signed"]),
-        both("signed long started", &["number", "huge", "signed"]),
-        both("long", &["long started", "signed long started"]),
+        "number",
+        "huge",
+        "started",
+        "long started",
+        "signed",
+        "signed started",
+        "signed long started",
     ];
-    Predicate::some_of(circles.into_iter().chain(tied).collect())
+    let beside_started = [
+        "number",
+        "huge",
+        "signed",
+        "signed started",
+        "signed long started",
+    ];
+    let unread = ["unread"];
+    let c0 = has_kind(kinds, &unread);
+    let c1 = both(kinds, "address", &besides);
+    let c2 = both(kinds, "padded address", &besides);
+    // `010.0.0.1` is before 10, which is before 10.0.0.1, and the two addresses are tied.
+    let o3 = ["whole", "long"];
+    let c3 = both(kinds, "padded address", &o3);
+    let c4 = both(kinds, "started", &beside_started);
+    let c5 = both(kinds, "long started", &beside_started);
+    let o6 = ["signed", "signed started", "signed long started"];
+    let c6 = both(kinds, "early", &o6);
+    let o7 = ["number", "huge", "signed"];
+    let c7 = both(kinds, "signed started", &o7);
+    let o8 = ["number", "huge", "signed"];
+    let c8 = both(kinds, "signed long started", &o8);
+    let o9 = ["long started", "signed long started"];
+    let c9 = both(kinds, "long", &o9);
+    // A text may stand between `1e400` and `inf`, or between `INF` and `inf`, which are tied.
+    let o10 = ["INF", "Inf", "Infinity", "INFINITY", "huge", "signed"];
+    let c10 = both(kinds, "inf", &o10);
+    let o11 = ["Inf", "Infinity", "INFINITY", "huge", "signed"];
+    let c11 = both(kinds, "INF", &o11);
+    let o12 = ["Infinity", "INFINITY", "huge", "signed"];
+    let c12 = both(kinds, "Inf", &o12);
+    let o13 = ["INFINITY", "huge", "signed"];
+    let c13 = both(kinds, "Infinity", &o13);
+    let o14 = ["huge", "signed"];
+    let c14 = both(kinds, "INFINITY", &o14);
+    proof_decl! { let ghost c0_ = c0; let ghost c1_ = c1; let ghost c2_ = c2; let ghost c3_ = c3; let ghost c4_ = c4; let ghost c5_ = c5; let ghost c6_ = c6; let ghost c7_ = c7; let ghost c8_ = c8; let ghost c9_ = c9; let ghost c10_ = c10; let ghost c11_ = c11; let ghost c12_ = c12; let ghost c13_ = c13; let ghost c14_ = c14; }
+    proof_decl! { let ghost given = seq![c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14]; }
+    let circles_of = vec![
+        c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14,
+    ];
+    proof! { assert(circles_of@ =~= given); }
+    let r = Predicate::some_of(circles_of);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
+            implies true_when(w, r, at, circles(|k: Text| has_word(v, k))) by {
+            reveal_with_fuel(some_kind, 2);
+            let has = |k: Text| has_word(v, k);
+            let hold = circle_holds(v);
+            assert(true_when(w, c0_, at, hold[0])) by {
+                assert(unread@.map_values(|s: &str| s@) =~= seq!["unread"@]);
+                assert(some_kind(v, seq!["unread"@]) == has("unread"@)) by {
+                    assert(seq!["unread"@].skip(1).len() == 0);
+                }
+            }
+            assert(true_when(w, c1_, at, hold[1])) by {
+                assert(besides@.map_values(|s: &str| s@) =~= seq!["number"@, "huge"@, "started"@, "long started"@, "signed"@, "signed started"@, "signed long started"@]);
+            }
+            assert(true_when(w, c2_, at, hold[2])) by {
+                assert(besides@.map_values(|s: &str| s@) =~= seq!["number"@, "huge"@, "started"@, "long started"@, "signed"@, "signed started"@, "signed long started"@]);
+            }
+            assert(true_when(w, c3_, at, hold[3])) by {
+                assert(o3@.map_values(|s: &str| s@) =~= seq!["whole"@, "long"@]);
+            }
+            assert(true_when(w, c4_, at, hold[4])) by {
+                assert(beside_started@.map_values(|s: &str| s@) =~= seq!["number"@, "huge"@, "signed"@, "signed started"@, "signed long started"@]);
+            }
+            assert(true_when(w, c5_, at, hold[5])) by {
+                assert(beside_started@.map_values(|s: &str| s@) =~= seq!["number"@, "huge"@, "signed"@, "signed started"@, "signed long started"@]);
+            }
+            assert(true_when(w, c6_, at, hold[6])) by {
+                assert(o6@.map_values(|s: &str| s@) =~= seq!["signed"@, "signed started"@, "signed long started"@]);
+            }
+            assert(true_when(w, c7_, at, hold[7])) by {
+                assert(o7@.map_values(|s: &str| s@) =~= seq!["number"@, "huge"@, "signed"@]);
+            }
+            assert(true_when(w, c8_, at, hold[8])) by {
+                assert(o8@.map_values(|s: &str| s@) =~= seq!["number"@, "huge"@, "signed"@]);
+            }
+            assert(true_when(w, c9_, at, hold[9])) by {
+                assert(o9@.map_values(|s: &str| s@) =~= seq!["long started"@, "signed long started"@]);
+            }
+            assert(true_when(w, c10_, at, hold[10])) by {
+                assert(o10@.map_values(|s: &str| s@) =~= seq!["INF"@, "Inf"@, "Infinity"@, "INFINITY"@, "huge"@, "signed"@]);
+            }
+            assert(true_when(w, c11_, at, hold[11])) by {
+                assert(o11@.map_values(|s: &str| s@) =~= seq!["Inf"@, "Infinity"@, "INFINITY"@, "huge"@, "signed"@]);
+            }
+            assert(true_when(w, c12_, at, hold[12])) by {
+                assert(o12@.map_values(|s: &str| s@) =~= seq!["Infinity"@, "INFINITY"@, "huge"@, "signed"@]);
+            }
+            assert(true_when(w, c13_, at, hold[13])) by {
+                assert(o13@.map_values(|s: &str| s@) =~= seq!["INFINITY"@, "huge"@, "signed"@]);
+            }
+            assert(true_when(w, c14_, at, hold[14])) by {
+                assert(o14@.map_values(|s: &str| s@) =~= seq!["huge"@, "signed"@]);
+            }
+            assert forall|i: int| 0 <= i < 15 implies true_when(w, #[trigger] given[i], at, hold[i]) by {
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8
+                    || i == 9 || i == 10 || i == 11 || i == 12 || i == 13 || i == 14);
+            }
+            lemma_any_of(w, at, r, given, hold);
+            lemma_circles(v);
+        }
+    }
+    r
 }
 
 /// The place of a text in an order that is not known: the same for the same text.
