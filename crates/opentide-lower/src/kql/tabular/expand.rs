@@ -5,14 +5,19 @@
 use super::applied::{applied_column, reads_around};
 use super::columns::{list_of, reads_all};
 use super::computed::as_hidden;
+use super::kept::numbered;
 use super::lists::{element_as, list_names, number_name};
 use super::{Item, field_of, held};
 use crate::esql::value::stored;
-use crate::form::{Constant, Plan, Predicate, Term};
+use crate::form::{Plan, Term};
 use crate::kql::applied_term::listed_column;
 use crate::kql::convert::{elements_of, is_exact, whole_list, whole_of};
 use crate::kql::copies::Copies;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::loose;
 use crate::kql::scalar::Row;
+#[cfg(verus_keep_ghost)]
+use crate::kql::spread::asked_as;
 #[cfg(verus_keep_ghost)]
 use crate::kql::spread::list_of as written_list;
 use crate::kql::tree::{Does, Expand, Expr, Gives, Name, Says, Stage, Stands};
@@ -44,9 +49,16 @@ fn plain_list(of: &Expand) -> Option<&str> {
 
 /// Whether the elements of a list are asked as a type, which a list of one is not of: to tell
 /// one, their list is kept beside them.
-// unproved(no-decision): it asks one thing
-fn is_asked(to: Option<Type>) -> bool {
-    to.is_some_and(|to| !to.is_loose())
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == !loose(asked_as(to)),
+)]
+pub(super) fn is_asked(to: Option<Type>) -> bool {
+    match to {
+        Some(to) => !to.is_loose(),
+        None => false,
+    }
 }
 
 /// What a hidden column is set to for a stage of this name to expand.
@@ -162,32 +174,6 @@ fn finished(plan: Plan, then: Vec<(String, Term)>, gone: &[String]) -> Plan {
         (false, true) => plan.map(then),
         (false, false) => plan.map(then).with("drop", list_of(gone)),
     }
-}
-
-/// The rows of an expansion with the number of each element in `place`: with no
-/// more of them than `most`, and each element whose own list is `kept` as it
-/// stands in that list.
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
-#[verus_verify(external_body)]
-fn numbered(plan: Plan, place: &str, most: Option<i64>, kept: &[(String, String)]) -> Plan {
-    let plan = plan.with("index", place);
-    let plan = match most {
-        Some(most) => plan.filter(Predicate::test(
-            Term::field(place, None),
-            crate::form::Op::Lt,
-            vec![Term::constant(Constant::Int(most))],
-            // What no list gave an element is one row, with the number 0.
-            crate::words::Truth::True,
-        )),
-        None => plan,
-    };
-    if kept.is_empty() {
-        return plan;
-    }
-    let made = kept
-        .iter()
-        .map(|(list, name)| held::element(name, list, place));
-    plan.map(made.collect())
 }
 
 /// Whether a stage is a `summarize` of all its rows with an aggregate of every column, as
