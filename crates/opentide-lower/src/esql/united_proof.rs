@@ -1,11 +1,8 @@
-//! What a `union` of several parts gives: the rows of each, one part after the other, where
-//! the parts know the columns alike.
+//! What a `union` of several plans gives: the rows of each, one part after the other, where
+//! the plans have the same columns in the same places.
 //!
-//! [`Lower::united`](super::expr::Lower::united) puts every column of the parts under one
-//! name. Where the parts are [`of_one_shape`], each column is already there, and the rows
-//! are left as they are. Of parts that know a column differently (two types, two names in
-//! the module, or a column that one of them has not) nothing is said here: see
-//! [`union_columns`] for what the meaning makes of them.
+//! [`Lower::united`](super::expr::Lower::united) puts every column of the parts there first:
+//! see `homed_proof`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::{get, member};
@@ -13,20 +10,17 @@ use opentide_semantics::env::{Scope, Table, Tuple};
 use opentide_semantics::json::Json;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, own, value_at};
+use opentide_semantics::value::{Text, own};
 use vstd::prelude::*;
 
 use super::columns_proof::{
-    apart, known_to, lemma_stored_kinds, no_other, row_stands, stands_for, tidy, tidy_row,
+    apart, known_to, lemma_stored_kinds, no_other, tidy, tidy_row,
 };
 use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, stored};
 use super::sorted_proof::is_own;
 use super::staged::{How, gives, gives_so, is_read, singles};
-use super::stages::{
-    Flow, all_rows, asked, elsewhere, emptied, from_union, nulled, nulled_columns, part_type,
-    rearranged, two_types, union_columns,
-};
+use super::stages::{Flow, all_rows, asked};
 use super::value::doubled;
 use crate::form::{Plan, Value as _};
 use crate::made::nodes::{is_node, lemma_union_says};
@@ -57,117 +51,6 @@ pub(super) open spec fn alike(a: Columns, b: Columns) -> bool {
     &&& forall|name: Text| #[trigger] stored(a, name) == stored(b, name)
     &&& forall|name: Text| #[trigger] named_type(a, name) == named_type(b, name)
     &&& forall|name: Text| #[trigger] said_single(a, name) == said_single(b, name)
-}
-
-/// Whether there are parts, and all know their columns alike.
-pub(super) open spec fn of_one_shape(cols: Seq<Columns>) -> bool {
-    cols.len() > 0 && forall|i: int| 0 <= i < cols.len() ==> alike(#[trigger] cols[i], cols[0])
-}
-
-/// The columns of a union of parts of one shape are those of each part.
-pub(super) proof fn lemma_union_alike(cols: Seq<Columns>)
-    requires
-        of_one_shape(cols),
-    ensures
-        alike(union_columns(cols), cols[0]),
-    decreases cols.len(),
-{
-    let (next, most) = (cols.last(), cols.drop_last());
-    assert(next == cols[cols.len() - 1]);
-    let u = union_columns(cols);
-    reveal_with_fuel(union_columns, 2);
-    if cols.len() == 1 {
-        assert(most.len() == 0);
-        assert(u.known =~= next.known);
-        assert(u == next);
-    } else {
-        assert forall|i: int| 0 <= i < most.len() implies alike(#[trigger] most[i], most[0]) by {
-            assert(most[i] == cols[i]);
-        }
-        lemma_union_alike(most);
-        let before = union_columns(most);
-        let first = cols[0];
-        assert(alike(before, first) && alike(next, first));
-        assert(u.known == next.known.union_prefer_right(before.known));
-        assert forall|name: Text| alike_at(u, first, name) by {
-            assert(has(before, name) == has(first, name));
-            assert(has(next, name) == has(first, name));
-            assert(stored(before, name) == stored(first, name));
-            assert(stored(next, name) == stored(first, name));
-            assert(named_type(before, name) == named_type(first, name));
-            assert(named_type(next, name) == named_type(first, name));
-            assert(said_single(before, name) == said_single(first, name));
-            assert(said_single(next, name) == said_single(first, name));
-        }
-        assert forall|name: Text| #[trigger] has(u, name) == has(first, name) by {
-            assert(alike_at(u, first, name));
-        }
-        assert forall|name: Text| #[trigger] stored(u, name) == stored(first, name) by {
-            assert(alike_at(u, first, name));
-        }
-        assert forall|name: Text| #[trigger] named_type(u, name) == named_type(first, name) by {
-            assert(alike_at(u, first, name));
-        }
-        assert forall|name: Text| #[trigger] said_single(u, name) == said_single(first, name) by {
-            assert(alike_at(u, first, name));
-        }
-    }
-}
-
-/// A filter that everything passes changes nothing.
-proof fn lemma_all_stay(of: Record, stays: spec_fn((Text, Value)) -> bool)
-    requires
-        forall|i: int| 0 <= i < of.len() ==> stays(#[trigger] of[i]),
-    ensures
-        of.filter(stays) == of,
-    decreases of.len(),
-{
-    reveal(Seq::filter);
-    if of.len() > 0 {
-        let before = of.drop_last();
-        assert forall|i: int| 0 <= i < before.len() implies stays(#[trigger] before[i]) by {
-            assert(before[i] == of[i]);
-        }
-        lemma_all_stay(before, stays);
-        assert(before.push(of.last()) =~= of);
-    }
-}
-
-/// Parts that know a column alike give it one type, so a union of them has the rows of each
-/// as they are: that is what [`from_union`] says of them.
-pub(super) proof fn lemma_one_type(parts: Seq<Flow>, rows: Table)
-    requires
-        of_one_shape(parts.map_values(|p: Flow| p.cols)),
-        rearranged(all_rows(parts), rows),
-    ensures
-        ({
-            let cols = union_columns(parts.map_values(|p: Flow| p.cols));
-            from_union(parts, Flow { cols, rows, series: false })
-        }),
-{
-    let cols = parts.map_values(|p: Flow| p.cols);
-    let names = Set::<Text>::empty();
-    assert forall|name: Text| !(#[trigger] two_types(cols, name)) by {
-        assert forall|i: int| 0 <= i < cols.len() implies part_type(#[trigger] cols[i], name)
-            == part_type(cols[0], name) by {
-            assert(alike(cols[i], cols[0]));
-            assert(named_type(cols[i], name) == named_type(cols[0], name));
-        }
-    }
-    assert(nulled(cols, names));
-    let u = union_columns(cols);
-    assert(nulled_columns(u, names).known =~= u.known);
-    assert(nulled_columns(u, names) == u);
-    let same = parts.map_values(|p: Flow| emptied(p, names));
-    assert forall|i: int| 0 <= i < parts.len() implies #[trigger] same[i] == parts[i] by {
-        let rows = emptied(parts[i], names).rows;
-        assert forall|k: int| 0 <= k < rows.len() implies #[trigger] rows[k]
-            == parts[i].rows[k] by {
-            lemma_all_stay(parts[i].rows[k].row, elsewhere(parts[i].cols, names));
-        }
-        assert(rows =~= parts[i].rows);
-    }
-    assert(same =~= parts);
 }
 
 /// A row that is tidy to a part, and whose columns hold what the part says, is so to one
@@ -530,53 +413,5 @@ pub(super) proof fn lemma_apart_alike(a: Columns, b: Columns)
     }
 }
 
-/// The rows of parts of one shape, one part after the other, stand for the union that the
-/// meaning makes of them.
-pub(super) proof fn lemma_union_stands(subs: Seq<Flow>, cols: Columns, series: bool)
-    requires
-        of_one_shape(subs.map_values(|f: Flow| f.cols)),
-        alike(subs[0].cols, cols),
-        forall|k: int|
-            0 <= k < all_rows(subs).len() ==> tidy_row(cols, (#[trigger] all_rows(subs)[k]).row),
-    ensures
-        stands_for(
-            Flow {
-                cols: union_columns(subs.map_values(|f: Flow| f.cols)),
-                rows: all_rows(subs),
-                series,
-            },
-            Flow { cols, rows: all_rows(subs), series },
-        ),
-{
-    let of = subs.map_values(|f: Flow| f.cols);
-    lemma_union_alike(of);
-    assert(of[0] == subs[0].cols);
-    let u = union_columns(of);
-    assert forall|name: Text| #[trigger] known_to(cols, name) implies named_type(u, name)
-        == named_type(cols, name) && said_single(u, name) == said_single(cols, name) by {
-        assert(named_type(u, name) == named_type(of[0], name));
-        assert(said_single(u, name) == said_single(of[0], name));
-    }
-    assert forall|name: Text| #[trigger] known_to(u, name) implies known_to(cols, name) by {
-        assert(has(u, name) == has(of[0], name));
-        assert(has(of[0], name) == has(cols, name));
-    }
-    let rows = all_rows(subs);
-    assert forall|k: int| 0 <= k < rows.len() implies row_stands(
-        u,
-        (#[trigger] rows[k]).row,
-        cols,
-        rows[k].row,
-    ) by {
-        assert(tidy_row(cols, rows[k].row));
-        assert forall|name: Text| #[trigger]
-            known_to(cols, name) && super::columns_proof::seen(u, rows[k].row, name)
-                == super::columns_proof::seen(cols, rows[k].row, name) || !known_to(cols, name)
-                && value_at(rows[k].row, doubled(name)) is Missing by {
-            assert(stored(u, name) == stored(of[0], name));
-            assert(stored(of[0], name) == stored(cols, name));
-        }
-    }
-}
 
 } // verus!

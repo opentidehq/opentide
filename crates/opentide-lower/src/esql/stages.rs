@@ -382,29 +382,6 @@ pub open spec fn source_columns(indices: Seq<Text>, metadata: Seq<Text>) -> Colu
     }
 }
 
-/// The columns of a union: each of any part, "a column that a part lacks is
-/// null there".
-pub open spec fn union_columns(parts: Seq<Columns>) -> Columns
-    decreases parts.len(),
-{
-    if parts.len() == 0 {
-        closed(Map::empty())
-    } else {
-        let before = union_columns(parts.drop_last());
-        let next = parts.last();
-        Columns {
-            known: next.known.union_prefer_right(before.known),
-            open: before.open || next.open,
-            ecs: if parts.len() == 1 {
-                next.ecs
-            } else {
-                before.ecs && next.ecs
-            },
-            clock: before.clock || next.clock,
-        }
-    }
-}
-
 /// The type that a part says its column of a name has: `Unknown` where the mapping says it.
 pub open spec fn part_type(cols: Columns, name: Text) -> Ty {
     if cols.known.contains_key(name) {
@@ -447,6 +424,59 @@ pub open spec fn type_unsaid(parts: Seq<Columns>, name: Text) -> bool {
         }
 }
 
+/// Whether each part that may have a column of a name says this type of it.
+pub open spec fn all_typed(parts: Seq<Columns>, name: Text, ty: Ty) -> bool {
+    forall|i: int|
+        0 <= i < parts.len() && may_have(#[trigger] parts[i], name) ==> part_type(parts[i], name)
+            == ty
+}
+
+/// The type that a union says a column of a name has: the one that each part says that may
+/// have it, and otherwise none. In a `FROM` a column of two types is null (`nulls`), and a
+/// `FORK` with one is refused.
+pub open spec fn union_typed(parts: Seq<Columns>, nulls: bool, name: Text, ty: Ty) -> bool {
+    if nulls && two_types(parts, name) {
+        ty is Null
+    } else {
+        all_typed(parts, name, ty) || ty is Unknown && !exists|of: Ty| #[trigger]
+            all_typed(parts, name, of)
+    }
+}
+
+/// Whether a part says that its column of a name never holds a list.
+pub open spec fn part_single(cols: Columns, name: Text) -> bool {
+    if cols.known.contains_key(name) {
+        cols.known[name].single
+    } else {
+        name == "@timestamp"@ && cols.clock
+    }
+}
+
+/// Whether the query names a column of a part.
+pub open spec fn is_named(cols: Columns, name: Text) -> bool {
+    cols.known.contains_key(name) || name == "@timestamp"@ && cols.clock
+}
+
+/// What a union knows of its columns: it has each that a part has. The name that a column has
+/// in the rows is free, as long as no two have one: nothing of a query shows it.
+pub open spec fn unites(parts: Seq<Columns>, nulls: bool, of: Columns) -> bool {
+    &&& of.open == exists|i: int| 0 <= i < parts.len() && (#[trigger] parts[i]).open
+    &&& of.ecs == (of.open && forall|i: int|
+        0 <= i < parts.len() && (#[trigger] parts[i]).open ==> parts[i].ecs)
+    &&& forall|name: Text| #[trigger]
+        is_named(of, name) == exists|i: int|
+            0 <= i < parts.len() && is_named(#[trigger] parts[i], name)
+    &&& forall|name: Text|
+        may_have(of, name) ==> union_typed(parts, nulls, name, #[trigger] part_type(of, name))
+    &&& forall|name: Text| #[trigger]
+        part_single(of, name) ==> forall|i: int|
+            0 <= i < parts.len() && may_have(#[trigger] parts[i], name) ==> part_single(
+                parts[i],
+                name,
+            )
+    &&& forall|a: Text, b: Text| #[trigger] stored(of, a) == #[trigger] stored(of, b) ==> a == b
+}
+
 /// The columns that are null in a union of a `FROM`: each that two parts give two types
 /// (`PushDownFilterAndLimitIntoUnionAll.java` and `Analyzer.java`, whose union makes such a
 /// column `unsupported`; measured of every two of ten types, where only `date` and
@@ -457,35 +487,51 @@ pub open spec fn nulled(parts: Seq<Columns>, names: Set<Text>) -> bool {
         names.contains(name) ==> two_types(parts, name) || type_unsaid(parts, name)
 }
 
-/// What a row has in no column of some names.
-pub open spec fn elsewhere(cols: Columns, names: Set<Text>) -> spec_fn((Text, Value)) -> bool {
-    |e: (Text, Value)|
-        !exists|name: Text| #[trigger] names.contains(name) && e.0 == stored(cols, name)
+/// What a row has of a column. "A list of one value is that value."
+pub open spec fn cell(cols: Columns, row: Record, name: Text) -> Value {
+    one(value_at(row, stored(cols, name)))
 }
 
-/// A table without what it has in columns of some names, which are null then.
-pub open spec fn emptied(of: Flow, names: Set<Text>) -> Flow {
-    Flow {
-        rows: of.rows.map_values(
-            |t: Tuple| Tuple { row: t.row.filter(elsewhere(of.cols, names)), ..t },
-        ),
-        ..of
-    }
+/// Whether a row of a union is this one of a part: it has each column of the part as the part
+/// has it, "a column that a part lacks is null there", and so is one of `nulls`.
+pub open spec fn row_united(
+    part: Columns,
+    row: Record,
+    of: Columns,
+    nulls: Set<Text>,
+    out: Record,
+) -> bool {
+    forall|name: Text| #[trigger]
+        cell(of, out, name) == if may_have(part, name) && !nulls.contains(name) {
+            cell(part, row, name)
+        } else {
+            Value::Missing
+        }
 }
 
-/// The columns of a union of a `FROM`, of which some are null.
-pub open spec fn nulled_columns(cols: Columns, names: Set<Text>) -> Columns {
-    Columns {
-        known: cols.known.map_entries(
-            |name: Text, c: Column|
-                if names.contains(name) {
-                    Column { ty: Ty::Null, ..c }
-                } else {
-                    c
-                },
-        ),
-        ..cols
-    }
+/// The same of each row of a part, in their order, behind the same events.
+pub open spec fn table_united(part: Flow, of: Columns, nulls: Set<Text>, out: Table) -> bool {
+    &&& out.len() == part.rows.len()
+    &&& forall|k: int|
+        0 <= k < out.len() ==> (#[trigger] out[k]).behind == part.rows[k].behind && row_united(
+            part.cols,
+            part.rows[k].row,
+            of,
+            nulls,
+            out[k].row,
+        )
+}
+
+/// The same of each part.
+pub open spec fn all_united(
+    parts: Seq<Flow>,
+    of: Columns,
+    nulls: Set<Text>,
+    tables: Seq<Table>,
+) -> bool {
+    &&& tables.len() == parts.len()
+    &&& forall|i: int|
+        0 <= i < parts.len() ==> table_united(parts[i], of, nulls, #[trigger] tables[i])
 }
 
 /// The union of a `FROM`: the rows of each part in any order, with null in each column that
@@ -493,11 +539,12 @@ pub open spec fn nulled_columns(cols: Columns, names: Set<Text>) -> Columns {
 /// not say so, and neither does this.
 pub open spec fn from_union(parts: Seq<Flow>, after: Flow) -> bool {
     let cols = parts.map_values(|p: Flow| p.cols);
-    exists|names: Set<Text>|
+    &&& unites(cols, true, after.cols)
+    &&& exists|names: Set<Text>, tables: Seq<Table>|
         {
-            &&& #[trigger] nulled(cols, names)
-            &&& after.cols == nulled_columns(union_columns(cols), names)
-            &&& rearranged(all_rows(parts.map_values(|p: Flow| emptied(p, names))), after.rows)
+            &&& nulled(cols, names)
+            &&& #[trigger] all_united(parts, after.cols, names, tables)
+            &&& rearranged(tables.flatten(), after.rows)
         }
 }
 
@@ -988,17 +1035,31 @@ pub open spec fn forked(row: Record, branch: int) -> Record {
     put(row, doubled("_fork"@), Value::Str("fork"@ + int_text(branch + 1)))
 }
 
-/// The rows of the branches, each with the number of its branch.
-pub open spec fn branch_rows(outs: Seq<Flow>) -> Seq<(int, Tuple)>
-    decreases outs.len(),
+/// What the branches give, each row with its branch in `_fork`, which is a column of its own
+/// then.
+pub open spec fn tagged(outs: Seq<Flow>) -> Seq<Flow> {
+    Seq::new(
+        outs.len(),
+        |n: int|
+            Flow {
+                cols: set_column(outs[n].cols, "_fork"@, Ty::Text, true),
+                rows: outs[n].rows.map_values(
+                    |r: Tuple| of_events(r, forked(outs[n].cols, r.row, n)),
+                ),
+                series: outs[n].series,
+            },
+    )
+}
+
+/// The rows of some tables, each with the number of its table.
+pub open spec fn numbered(tables: Seq<Table>) -> Seq<(int, Tuple)>
+    decreases tables.len(),
 {
-    if outs.len() == 0 {
+    if tables.len() == 0 {
         Seq::empty()
     } else {
-        let n = outs.len() - 1;
-        branch_rows(outs.drop_last()) + outs.last().rows.map_values(
-            |r: Tuple| (n, of_events(r, forked(r.row, n))),
-        )
+        let n = tables.len() - 1;
+        numbered(tables.drop_last()) + tables.last().map_values(|r: Tuple| (n, r))
     }
 }
 
@@ -1024,14 +1085,14 @@ pub open spec fn mixed(parts: Seq<(int, Tuple)>, after: Table) -> bool {
 /// (`fork.md`, since 9.4; measured: one of 1,500 rows gives them all), and a
 /// `FORK` of more than eight branches is refused.
 pub open spec fn fork_union(before: Flow, outs: Seq<Flow>, after: Flow) -> bool {
-    &&& after.cols == set_column(
-        union_columns(outs.map_values(|o: Flow| o.cols)),
-        "_fork"@,
-        Ty::Text,
-        true,
-    )
+    let parts = tagged(outs);
+    &&& unites(parts.map_values(|p: Flow| p.cols), false, after.cols)
     &&& after.series == before.series
-    &&& mixed(branch_rows(outs), after.rows)
+    &&& exists|tables: Seq<Table>|
+        {
+            &&& #[trigger] all_united(parts, after.cols, Set::empty(), tables)
+            &&& mixed(numbered(tables), after.rows)
+        }
 }
 
 // LOOKUP JOIN ------------------------------------------------------------------------
