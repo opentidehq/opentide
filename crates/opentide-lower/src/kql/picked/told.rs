@@ -1329,7 +1329,8 @@ proof fn lemma_picked_at(
         ),
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
+        crate::kql::frame::extends(k.s.named(), after.s.named()),
         bare(at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
@@ -1391,7 +1392,8 @@ proof fn lemma_named_at(
         ),
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
-        runs(q, w, k.s.named()),
+        runs(q, w, after.s.named()),
+        crate::kql::frame::extends(k.s.named(), after.s.named()),
         bare(at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
