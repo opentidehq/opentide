@@ -969,6 +969,59 @@ proof fn lemma_rows_narrow(lines: Lines, wide: Lowering, ctx: Pages, r: Reads)
     }
 }
 
+/// What the lowering and the run say of the one input of a rule of one event: what is read of it
+/// (`f`), from what the lines made (`lines`), with what the input holds once all is read (`l`), and
+/// with that in the lowering of the lines (`wide`).
+spec fn one_asked(
+    lines: Lines,
+    l: Lowering,
+    wide: Lowering,
+    ctx: Pages,
+    w: World,
+    v: Text,
+    lie: Lie,
+    f: Fed,
+) -> bool {
+    &&& made_right(lines, ctx.query)
+    &&& finds_inputs(lines.was, ctx.query)
+    &&& lines.was.inputs@.len() == 1
+    &&& var_of(lines, 0) == v
+    &&& plain_lines(ctx.query)
+    &&& ordinary_lines(ctx.query)
+    &&& lists_plain(ctx.query)
+    &&& super::started::names_plain(ctx.query)
+    &&& ctx.query.matched@.len() <= 1
+    &&& ctx.query.setup@.len() == 0
+    &&& values_typed(ctx)
+    &&& rule_of_one(ctx.query, v)
+    &&& source_of(ctx, v) is Events
+    &&& run_read(ctx, w)
+    &&& events_read(ctx, v)
+    &&& starts_fit(ctx, lie)
+    &&& widens(lines.l, wide)
+    &&& l.inputs@.len() == 1
+    &&& l.inputs@[0].var@ == v
+    &&& l.inputs@[0].shown@ == super::started::shown_as(v)
+    &&& wide.inputs == l.inputs
+    &&& l.inputs@[0].source is Events
+    &&& is_laid(l.inputs@[0], reading(ctx.query))
+    &&& run_fits(wide, ctx, w)
+    &&& input_of(lines.l, v) == Some(0int)
+    &&& lines.l.inputs@.len() == 1
+    &&& lines.l.inputs@[0].source is Events
+    &&& !lines.l.search
+    &&& fed_of(lines, ctx, 0, f)
+    &&& f.reads.input == l.inputs@[0]
+    &&& f.reads.q == ctx.base
+    &&& f.reads.came is Events
+    &&& f.reads.world == w
+    &&& f.reads.events == stored_rows(w, "events"@)
+    &&& super::joins::is_source_of(l, 0, f.base)
+    &&& f.mark is None
+    &&& f.names.len() == f.reads.bound.len()
+    &&& forall|k: int| 0 <= k < f.names.len() ==> (#[trigger] f.names[k])@ == f.reads.bound[k].0@
+}
+
 /// What the run gives the one input is what the meaning reads of the variable's events.
 #[verifier::spinoff_prover]
 proof fn lemma_fed_told(
@@ -982,44 +1035,7 @@ proof fn lemma_fed_told(
     f: Fed,
 )
     requires
-        made_right(lines, ctx.query),
-        finds_inputs(lines.was, ctx.query),
-        lines.was.inputs@.len() == 1,
-        var_of(lines, 0) == v,
-        plain_lines(ctx.query),
-        ordinary_lines(ctx.query),
-        lists_plain(ctx.query),
-        super::started::names_plain(ctx.query),
-        ctx.query.matched@.len() <= 1,
-        ctx.query.setup@.len() == 0,
-        values_typed(ctx),
-        rule_of_one(ctx.query, v),
-        source_of(ctx, v) is Events,
-        run_read(ctx, w),
-        events_read(ctx, v),
-        starts_fit(ctx, lie),
-        widens(lines.l, wide),
-        l.inputs@.len() == 1,
-        l.inputs@[0].var@ == v,
-        l.inputs@[0].shown@ == super::started::shown_as(v),
-        wide.inputs == l.inputs,
-        l.inputs@[0].source is Events,
-        is_laid(l.inputs@[0], reading(ctx.query)),
-        run_fits(wide, ctx, w),
-        input_of(lines.l, v) == Some(0int),
-        lines.l.inputs@.len() == 1,
-        lines.l.inputs@[0].source is Events,
-        !lines.l.search,
-        fed_of(lines, ctx, 0, f),
-        f.reads.input == l.inputs@[0],
-        f.reads.q == ctx.base,
-        f.reads.came is Events,
-        f.reads.world == w,
-        f.reads.events == stored_rows(w, "events"@),
-        super::joins::is_source_of(l, 0, f.base),
-        f.mark is None,
-        f.names.len() == f.reads.bound.len(),
-        forall|k: int| 0 <= k < f.names.len() ==> (#[trigger] f.names[k])@ == f.reads.bound[k].0@,
+        one_asked(lines, l, wide, ctx, w, v, lie, f),
     ensures
         source_told(ctx, any_row(), v, f.reads),
         input_right(ctx, v, f.reads),
@@ -1028,37 +1044,6 @@ proof fn lemma_fed_told(
         forall|t: Tuple, b: Bound| #[trigger]
             bare_row(f.reads, t, b) ==> is_choice(ctx, only(v, b)),
 {
-    hide(super::ordinary::var_of);
-    hide(super::ordinary::cols_of);
-    hide(made_right);
-    hide(is_laid);
-    hide(reading);
-    hide(reads_plainly);
-    hide(literal_lines);
-    hide(plain_lines);
-    hide(ordinary_lines);
-    hide(finds_inputs);
-    hide(assigned_once);
-    hide(lists_plain);
-    hide(run_fits);
-    hide(widens);
-    hide(event_read);
-    hide(is_choice);
-    hide(all_given);
-    hide(source_told);
-    hide(input_right);
-    hide(bare_row);
-    hide(events_plain);
-    hide(layout_of);
-    hide(values_typed);
-    hide(stored_rows);
-    hide(has_values);
-    hide(fed_of);
-    hide(rule_of_one);
-    hide(run_read);
-    hide(events_read);
-    hide(starts_fit);
-    hide(super::joins::is_source_of);
     let r = f.reads;
     assert(reads_plainly(ctx.query) && literal_lines(ctx.query) && assigned_once(ctx.query)) by {
         reveal(rule_of_one);
@@ -1096,19 +1081,6 @@ proof fn lemma_wide_fits(lines: Lines, wide: Lowering, ctx: Pages, v: Text, f: F
     ensures
         rows_fit(Lines { l: wide, ..lines }, ctx, 0, f.reads),
 {
-    hide(super::ordinary::var_of);
-    hide(super::ordinary::cols_of);
-    hide(part_plain);
-    hide(made_right);
-    hide(is_laid);
-    hide(reading);
-    hide(reads_plainly);
-    hide(plain_lines);
-    hide(run_fits);
-    hide(source_told);
-    hide(events_plain);
-    hide(fed_of);
-    hide(rows_fit);
     assert forall|k: int| 0 <= k < reading(ctx.query).len() implies part_plain(
         #[trigger] reading(ctx.query)[k],
     ) by {
@@ -1130,79 +1102,13 @@ proof fn lemma_fed_fits(
     f: Fed,
 )
     requires
-        made_right(lines, ctx.query),
-        finds_inputs(lines.was, ctx.query),
-        lines.was.inputs@.len() == 1,
-        var_of(lines, 0) == v,
-        plain_lines(ctx.query),
-        ordinary_lines(ctx.query),
-        lists_plain(ctx.query),
-        super::started::names_plain(ctx.query),
-        ctx.query.matched@.len() <= 1,
-        ctx.query.setup@.len() == 0,
-        values_typed(ctx),
-        rule_of_one(ctx.query, v),
-        source_of(ctx, v) is Events,
-        run_read(ctx, w),
-        events_read(ctx, v),
-        starts_fit(ctx, lie),
-        widens(lines.l, wide),
-        l.inputs@.len() == 1,
-        l.inputs@[0].var@ == v,
-        l.inputs@[0].shown@ == super::started::shown_as(v),
-        wide.inputs == l.inputs,
-        l.inputs@[0].source is Events,
-        is_laid(l.inputs@[0], reading(ctx.query)),
-        run_fits(wide, ctx, w),
-        input_of(lines.l, v) == Some(0int),
-        lines.l.inputs@.len() == 1,
-        lines.l.inputs@[0].source is Events,
-        !lines.l.search,
-        fed_of(lines, ctx, 0, f),
-        f.reads.input == l.inputs@[0],
-        f.reads.q == ctx.base,
-        f.reads.came is Events,
-        f.reads.world == w,
-        f.reads.events == stored_rows(w, "events"@),
-        super::joins::is_source_of(l, 0, f.base),
-        f.mark is None,
-        f.names.len() == f.reads.bound.len(),
-        forall|k: int| 0 <= k < f.names.len() ==> (#[trigger] f.names[k])@ == f.reads.bound[k].0@,
+        one_asked(lines, l, wide, ctx, w, v, lie, f),
         source_told(ctx, any_row(), v, f.reads),
         events_plain(lines, ctx, 0, f.reads),
     ensures
         rows_fit(lines, ctx, 0, f.reads),
         rows_fit(Lines { l: wide, ..lines }, ctx, 0, f.reads),
 {
-    hide(made_right);
-    hide(is_laid);
-    hide(reading);
-    hide(reads_plainly);
-    hide(literal_lines);
-    hide(plain_lines);
-    hide(ordinary_lines);
-    hide(finds_inputs);
-    hide(assigned_once);
-    hide(lists_plain);
-    hide(run_fits);
-    hide(widens);
-    hide(event_read);
-    hide(source_told);
-    hide(bare_row);
-    hide(events_plain);
-    hide(layout_of);
-    hide(values_typed);
-    hide(stored_rows);
-    hide(fed_of);
-    hide(rule_of_one);
-    hide(run_read);
-    hide(events_read);
-    hide(starts_fit);
-    hide(super::joins::is_source_of);
-    hide(rows_fit);
-    hide(part_plain);
-    hide(super::ordinary::var_of);
-    hide(super::ordinary::cols_of);
     let r = f.reads;
     assert(reads_plainly(ctx.query) && literal_lines(ctx.query) && assigned_once(ctx.query)) by {
         reveal(rule_of_one);
@@ -1232,21 +1138,6 @@ proof fn lemma_one_ready(lines: Lines, ctx: Pages, v: Text, r: Reads)
     ensures
         lines_ready(lines, ctx, 0, r),
 {
-    hide(super::ordinary::var_of);
-    hide(super::ordinary::cols_of);
-    hide(made_right);
-    hide(plain_lines);
-    hide(ordinary_lines);
-    hide(finds_inputs);
-    hide(literal_lines);
-    hide(assigned_once);
-    hide(reads_plainly);
-    hide(is_choice);
-    hide(lines_valued);
-    hide(lines_ready);
-    hide(bare_row);
-    hide(all_given);
-    hide(event_read);
     assert(assigned_once(ctx.query) && literal_lines(ctx.query) && reads_plainly(ctx.query));
     lemma_laid_ready(lines, ctx, 0, r);
 }
@@ -1264,83 +1155,254 @@ proof fn lemma_fed_ready(
     f: Fed,
 )
     requires
-        made_right(lines, ctx.query),
-        finds_inputs(lines.was, ctx.query),
-        lines.was.inputs@.len() == 1,
-        var_of(lines, 0) == v,
-        plain_lines(ctx.query),
-        ordinary_lines(ctx.query),
-        lists_plain(ctx.query),
-        super::started::names_plain(ctx.query),
-        ctx.query.matched@.len() <= 1,
-        ctx.query.setup@.len() == 0,
-        values_typed(ctx),
-        rule_of_one(ctx.query, v),
-        source_of(ctx, v) is Events,
-        run_read(ctx, w),
-        events_read(ctx, v),
-        starts_fit(ctx, lie),
-        widens(lines.l, wide),
-        l.inputs@.len() == 1,
-        l.inputs@[0].var@ == v,
-        l.inputs@[0].shown@ == super::started::shown_as(v),
-        wide.inputs == l.inputs,
-        l.inputs@[0].source is Events,
-        is_laid(l.inputs@[0], reading(ctx.query)),
-        run_fits(wide, ctx, w),
-        input_of(lines.l, v) == Some(0int),
-        lines.l.inputs@.len() == 1,
-        lines.l.inputs@[0].source is Events,
-        !lines.l.search,
-        fed_of(lines, ctx, 0, f),
-        f.reads.input == l.inputs@[0],
-        f.reads.q == ctx.base,
-        f.reads.came is Events,
-        f.reads.world == w,
-        f.reads.events == stored_rows(w, "events"@),
-        super::joins::is_source_of(l, 0, f.base),
-        f.mark is None,
-        f.names.len() == f.reads.bound.len(),
-        forall|k: int| 0 <= k < f.names.len() ==> (#[trigger] f.names[k])@ == f.reads.bound[k].0@,
+        one_asked(lines, l, wide, ctx, w, v, lie, f),
         forall|t: Tuple, b: Bound| #[trigger]
             bare_row(f.reads, t, b) ==> is_choice(ctx, only(v, b)),
     ensures
         lines_ready(lines, ctx, 0, f.reads),
 {
-    hide(super::ordinary::var_of);
-    hide(super::ordinary::cols_of);
-    hide(made_right);
-    hide(is_laid);
-    hide(reading);
-    hide(reads_plainly);
-    hide(literal_lines);
-    hide(plain_lines);
-    hide(ordinary_lines);
-    hide(finds_inputs);
-    hide(assigned_once);
-    hide(lists_plain);
-    hide(run_fits);
-    hide(widens);
-    hide(event_read);
-    hide(is_choice);
-    hide(all_given);
-    hide(lines_valued);
-    hide(lines_ready);
-    hide(bare_row);
-    hide(layout_of);
-    hide(values_typed);
-    hide(stored_rows);
-    hide(fed_of);
-    hide(rule_of_one);
-    hide(run_read);
-    hide(events_read);
-    hide(starts_fit);
-    hide(super::joins::is_source_of);
     let r = f.reads;
     assert(reads_plainly(ctx.query) && literal_lines(ctx.query) && assigned_once(ctx.query)) by {
         reveal(rule_of_one);
     }
     lemma_one_ready(lines, ctx, v, r);
+}
+
+/// Its names are its placeholders' columns, and each row has the time of its event.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_named(
+    lines: Lines,
+    l: Lowering,
+    wide: Lowering,
+    ctx: Pages,
+    w: World,
+    v: Text,
+    lie: Lie,
+    f: Fed,
+)
+    requires
+        one_asked(lines, l, wide, ctx, w, v, lie, f),
+    ensures
+        names_right(f),
+        clocked(ctx, v, f, Some(lie)),
+{
+    assert(names_right(f)) by {
+        lemma_names_right(ctx, lines, v, f);
+    }
+    assert(clocked(ctx, v, f, Some(lie))) by {
+        assert(reads_plainly(ctx.query));
+        lemma_clocked(ctx, lines, w, v, f, lie);
+    }
+}
+
+/// Its source is that of the world's own table.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_stored(
+    lines: Lines,
+    l: Lowering,
+    wide: Lowering,
+    ctx: Pages,
+    w: World,
+    v: Text,
+    lie: Lie,
+    f: Fed,
+)
+    requires
+        one_asked(lines, l, wide, ctx, w, v, lie, f),
+    ensures
+        source_told(ctx, any_row(), v, f.reads) ==> source_stored(l, 0, ctx, any_row(), v, f),
+{
+}
+
+/// The one input has what the joins ask of each input, of its own rows.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_one(
+    lines: Lines,
+    l: Lowering,
+    wide: Lowering,
+    ctx: Pages,
+    w: World,
+    v: Text,
+    lie: Lie,
+    f: Fed,
+)
+    requires
+        one_asked(lines, l, wide, ctx, w, v, lie, f),
+    ensures
+        source_stored(l, 0, ctx, any_row(), v, f),
+        input_right(ctx, v, f.reads),
+        names_right(f),
+        rows_fit(lines, ctx, 0, f.reads),
+        rows_fit(Lines { l: wide, ..lines }, ctx, 0, f.reads),
+        lines_ready(lines, ctx, 0, f.reads),
+        has_values(f),
+        events_plain(lines, ctx, 0, f.reads),
+        clocked(ctx, v, f, Some(lie)),
+{
+    lemma_fed_told(lines, l, wide, ctx, w, v, lie, f);
+    lemma_fed_stored(lines, l, wide, ctx, w, v, lie, f);
+    lemma_fed_fits(lines, l, wide, ctx, w, v, lie, f);
+    lemma_fed_ready(lines, l, wide, ctx, w, v, lie, f);
+    lemma_fed_named(lines, l, wide, ctx, w, v, lie, f);
+}
+
+/// The one input of the lowering, with what its lines wrote for it and with its plan.
+spec fn lone_with(lines: Lines, join: Joining, ctx: Pages, w: World, at: Scope, base: formal::Json) -> Fed {
+    fed_with(lines, join.l, ctx, 0, lone_reads(lines, join, ctx, w, at, base))
+}
+
+/// What the lowering is made of says what it has of the one input.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_base(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    ctx: Pages,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    v: Text,
+    lie: Lie,
+) -> (base: formal::Json)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        made.window is Some,
+        lone_asked(ctx, asked, w, v, lie, join.l, made.window->0),
+    ensures
+        join.links.len() == 1,
+        join.chain.len() == 1,
+        join.chain[0].0 == 0,
+        vars_of(join.links) =~= seq![v],
+        lines.was.inputs@.len() == 1,
+        lines.was.inputs@[0].var@ == v,
+        join.l.inputs@.len() == 1,
+        join.l.inputs@[0].var@ == v,
+        made_right(lines, ctx.query),
+        finds_inputs(lines.was, ctx.query),
+        are_named(lines, join, ctx.query),
+        ctx.query.matched@.len() <= 1,
+        ctx.query.setup@.len() == 0,
+        plain_lines(ctx.query),
+        super::joins::is_source_of(join.l, 0, base),
+        feeds_lone(
+            lone_with(lines, join, ctx, w, at, base),
+            lie,
+            made.window->0.seconds as int,
+            join.links[0].plan,
+        ),
+        join.l.inputs@[0].source is Events,
+{
+    let window = made.window->0;
+    super::ruled::lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_one_input(ctx.query, lines, join, v);
+    lemma_lowerings(of, made, steps, parts, lines, join, ctx, w, v);
+    let like = lone_reads(lines, join, ctx, w, at, arbitrary());
+    let bare = fed_with(lines, join.l, ctx, 0, like);
+    lemma_written(lines, join, ctx, like);
+    let base = lemma_lone_plan(join, window, lie, bare);
+    assert(lone_with(lines, join, ctx, w, at, base) =~= (Fed { base, ..bare }));
+    base
+}
+
+/// So the one input has what is asked of it.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_one(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    ctx: Pages,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    v: Text,
+    lie: Lie,
+    base: formal::Json,
+)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        made.window is Some,
+        lone_asked(ctx, asked, w, v, lie, join.l, made.window->0),
+        lines.was.inputs@.len() == 1,
+        lines.was.inputs@[0].var@ == v,
+        join.l.inputs@.len() == 1,
+        join.l.inputs@[0].var@ == v,
+        made_right(lines, ctx.query),
+        finds_inputs(lines.was, ctx.query),
+        are_named(lines, join, ctx.query),
+        ctx.query.matched@.len() <= 1,
+        ctx.query.setup@.len() == 0,
+        plain_lines(ctx.query),
+        super::joins::is_source_of(join.l, 0, base),
+    ensures
+        one_asked(
+            lines,
+            join.l,
+            read_below(made, join),
+            ctx,
+            w,
+            v,
+            lie,
+            lone_with(lines, join, ctx, w, at, base),
+        ),
+{
+    lemma_lowerings(of, made, steps, parts, lines, join, ctx, w, v);
+    super::tied::lemma_fed_with(lines, join.l, ctx, 0, lone_reads(lines, join, ctx, w, at, base));
+    assert(join.l.inputs@[0].shown@ == super::started::shown_as(v)) by {
+        reveal(are_named);
+    }
+    assert(var_of(lines, 0) == v);
+}
+
+/// The one input of a rule of one event is given by the run what the pages read of its events.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_lone_fed(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    ctx: Pages,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    v: Text,
+    lie: Lie,
+) -> (f: Given)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        made.window is Some,
+        lone_asked(ctx, asked, w, v, lie, join.l, made.window->0),
+    ensures
+        join.links.len() == 1,
+        super::ruled::is_fed_lone(f, ctx, w, asked, made.window->0, lines, join),
+        f.s == at,
+        f.lie == lie,
+        rows_fit(
+            Lines { l: read_below(made, join), ..lines },
+            ctx,
+            0,
+            feds_made(lines, ctx, join, f.given)[0].reads,
+        ),
+        events_plain(lines, ctx, 0, feds_made(lines, ctx, join, f.given)[0].reads),
+{
+    let base = lemma_lone_base(of, made, steps, parts, lines, join, ctx, asked, w, at, v, lie);
+    lemma_lone_one(of, made, steps, parts, lines, join, ctx, asked, w, at, v, lie, base);
+    let one = lone_reads(lines, join, ctx, w, at, base);
+    let f = Given { s: at, x: arbitrary(), lie, given: seq![one], panes: seq![Some(lie)], k: 0 };
+    let feds = feds_made(lines, ctx, join, f.given);
+    let (fed, vars) = (lone_with(lines, join, ctx, w, at, base), vars_of(join.links));
+    assert(feds.len() == 1 && feds[0] == fed);
+    lemma_fed_one(lines, join.l, read_below(made, join), ctx, w, v, lie, fed);
+    lemma_windows_given(ctx, asked, v, vars);
+    assert(super::ruled::inputs_stored(lines, join.l, ctx, any_row(), join.chain, vars, feds));
+    f
 }
 
 } // verus!
