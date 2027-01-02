@@ -8,7 +8,7 @@ use opentide_kql::SyntaxNode;
 use opentide_kql::ast::{Argument, Expr, FunctionCall, SourceFile, TabularOperator};
 use opentide_parse::ast::AstNode as _;
 
-use super::read::{bare, span};
+use super::read::{bare, other_half, span};
 use crate::seal::Connective;
 use crate::session::Session;
 
@@ -16,7 +16,14 @@ use crate::session::Session;
 pub(super) fn draw(session: &mut Session<'_>, file: &SourceFile) {
     for node in file.syntax().descendants() {
         if TabularOperator::can_cast(node.kind()) && is_stage(&node) {
-            session.stage(span(&node));
+            // A `take` right after a `sort` is one stage with it.
+            match other_half(&node) {
+                Some(take) if take.index() > node.index() => {
+                    session.stage(ByteSpan::new(span(&node).start, span(&take).end));
+                }
+                Some(_) => {}
+                None => session.stage(span(&node)),
+            }
         }
         if let Some(of) = Expr::cast(node)
             && let Some((what, parts)) = connective(&of)

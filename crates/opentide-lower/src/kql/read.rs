@@ -226,6 +226,49 @@ fn first_by_order(of: &ast::TabularExpression) -> bool {
     })
 }
 
+/// The keys and the count of a `take` or a `limit` right after a `sort`: as `top`, for "`top 5
+/// by name` is equivalent to the expression `sort by name | take 5`".
+fn first_by(
+    sort: &TabularOperator,
+    next: &TabularOperator,
+) -> Option<(Vec<ast::SortItem>, ast::Expr)> {
+    let TabularOperator::SortOperator(sort) = sort else {
+        return None;
+    };
+    let count = match next {
+        TabularOperator::TakeOperator(of) => of.count(),
+        TabularOperator::LimitOperator(of) => of.count(),
+        _ => None,
+    }?;
+    let keys: Vec<ast::SortItem> = sort.sort_items().collect();
+    let reads = !keys.is_empty() && keys.iter().all(|key| key.expr().is_some());
+    (reads && matches!(count, ast::Expr::Literal(_))).then_some((keys, count))
+}
+
+/// The `take` that one `sort` is read with, and the `sort` that a `take` is.
+pub(super) fn other_half(stage: &SyntaxNode) -> Option<SyntaxNode> {
+    let other = match stage.kind() {
+        SyntaxKind::SORT_OPERATOR => stage.next_sibling()?,
+        _ => stage.prev_sibling()?,
+    };
+    let (first, last) = if other.index() > stage.index() {
+        (stage, &other)
+    } else {
+        (&other, stage)
+    };
+    let (sort, take) = (
+        TabularOperator::cast(first.clone())?,
+        TabularOperator::cast(last.clone())?,
+    );
+    first_by(&sort, &take).map(|_| other)
+}
+
+/// Whether this is the word of such a `take`, which asks for no order but its own.
+fn ends_a_sort(word: &SyntaxToken) -> bool {
+    word.parent()
+        .is_some_and(|stage| other_half(&stage).is_some())
+}
+
 /// Every name a query writes, and the words of it that read the order of the rows: `toscalar`
 /// is one where it takes the first of rows that may be in an order (#6164).
 fn names(of: &SyntaxNode) -> BTreeSet<String> {
@@ -235,7 +278,7 @@ fn names(of: &SyntaxNode) -> BTreeSet<String> {
         names.insert("toscalar".to_owned());
     }
     for token in tokens(of) {
-        if matches!(token.text(), "take" | "limit" | "scan") {
+        if matches!(token.text(), "take" | "limit" | "scan") && !ends_a_sort(&token) {
             names.insert(token.text().to_owned());
         }
         if is_name(&token) {
@@ -1134,11 +1177,27 @@ impl Reader<'_> {
     /// The stages of a pipeline. Each sees what an `as` names that is written
     /// before it in the statement, also in another pipeline.
     fn stages(&mut self, of: impl Iterator<Item = TabularOperator>) -> Vec<tree::Stage> {
-        of.map(|stage| tree::Stage {
-            at: span(stage.syntax()),
-            is: self.does(&stage),
-        })
-        .collect()
+        let mut of = of.peekable();
+        let mut stages = Vec::new();
+        while let Some(stage) = of.next() {
+            let at = span(stage.syntax());
+            let first = of.peek().and_then(|next| first_by(&stage, next));
+            stages.push(
+                if let (Some((keys, count)), Some(last)) = (first, of.peek()) {
+                    let at = ByteSpan::new(at.start, span(last.syntax()).end);
+                    of.next();
+                    let count = self.expr(&count);
+                    tree::Stage {
+                        at,
+                        is: Does::Top(Some(count), keys.iter().map(|key| self.sort(key)).collect()),
+                    }
+                } else {
+                    let is = self.does(&stage);
+                    tree::Stage { at, is }
+                },
+            );
+        }
+        stages
     }
 
     fn does(&mut self, of: &TabularOperator) -> Does {
@@ -1188,7 +1247,10 @@ impl Reader<'_> {
             O::LimitOperator(of) => self.take("limit", of.count()),
             O::TopOperator(of) => {
                 let count = of.count().map(|n| self.expr(&n));
-                Does::Top(count, of.sort_item().map(|item| self.sort(&item)))
+                Does::Top(
+                    count,
+                    of.sort_item().iter().map(|item| self.sort(item)).collect(),
+                )
             }
             O::SortOperator(of) => {
                 Does::Sort(of.sort_items().map(|item| self.sort(&item)).collect())

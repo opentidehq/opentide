@@ -1508,7 +1508,7 @@ impl Kql<'_> {
             forall|j: int| 0 <= j < sets@.len() ==> #[trigger] r.1@[j] == terms@[j].1,
         decreases s, 3nat,
     )]
-    fn sets_walked(
+    pub(super) fn sets_walked(
         &mut self,
         row: &mut Row<'_>,
         sets: &[(String, &Expr)],

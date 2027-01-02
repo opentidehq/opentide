@@ -55,7 +55,7 @@ use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::unbound;
-use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
+use super::meaning::tables::{at_row, has_keys, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
@@ -809,7 +809,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Distinct(star, items) => covers_distinct(q, t, star, items@),
         Does::Sort(_) => !order_is_read(q.names) && can_sort(q, t, of),
         Does::Take(word, n) => covers_take(t, word@, n),
-        Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
+        Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by@),
         Does::Parse(p) => covers_parse(q, t, p),
         Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
         Does::Serialize | Does::Render => true,
@@ -1115,8 +1115,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         Does::Reorder(of, _) => !super::narrowed::are_there(known(from.columns@), of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
-        Does::Top(_, by) => ordered || from.order@.len() > 0 || !(by matches Some(by)
-            && by.by is Some),
+        Does::Top(_, by) => ordered || from.order@.len() > 0 || !has_keys(by@),
         Does::As(_, number) => number is Some,
         Does::Distinct(star, items) => !lists_columns(
             known(from.columns@),
