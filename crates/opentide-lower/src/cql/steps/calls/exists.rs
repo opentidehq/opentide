@@ -7,12 +7,11 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
-#[cfg(verus_keep_ghost)]
 use crate::form::Term;
 
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::{Expr, misfits};
-use opentide_cql::reading::{Kind, Stage as Written, Step};
+use opentide_cql::reading::misfits;
+use opentide_cql::reading::{Expr, Kind, Stage as Written, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -759,6 +758,186 @@ impl Lowerer<'_> {
             lemma_asks(place, test, present, one, first, var@, *condition, depth, holding(var@, *condition, depth));
         }
         Some(test)
+    }
+
+    /// The condition as `array:filter()` asks it of each element, which is there:
+    /// [`Lowerer::element_passes`] where the element goes by its name.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
+                ==> cols.layout().elements[other] != var@,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+                #![trigger old(self).place(*cols).sees(q, w, s), here.element(i, var@, u)]
+                old(self).place(*cols).sees(q, w, s) && crate::told::alike(here, s) && one_string(u) ==> true_when(
+                    w,
+                    p,
+                    here.element(i, var@, u),
+                    passes_condition(bound_to(q, var@, u), *condition, old(self).depth as nat),
+                ),
+    )]
+    pub(super) fn element_filter(
+        &mut self,
+        condition: &Arg,
+        var: &str,
+        cols: &Columns,
+    ) -> Option<Predicate> {
+        let inner = cols.around_element(var);
+        proof! { assert(old(self).place(inner) == inside(old(self).place(*cols), var@)); }
+        let r = self.element_passes(condition, &inner)?;
+        proof! {
+            let of = old(self).place(*cols);
+            let depth = old(self).depth as nat;
+            assert forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+                #![trigger of.sees(q, w, s), here.element(i, var@, u)]
+                of.sees(q, w, s) && crate::told::alike(here, s) && one_string(u) implies true_when(
+                    w,
+                    r,
+                    here.element(i, var@, u),
+                    passes_condition(bound_to(q, var@, u), *condition, depth),
+                ) by {
+                lemma_inside(of, q, w, s, here, i, var@, u);
+                let p = bound_to(q, var@, u);
+                assert(old(self).place(inner).sees(p, w, here.element(i, var@, u)));
+            }
+        }
+        Some(r)
+    }
+
+    /// The first `count` stages of a pipeline of tests, asked of an element that goes by
+    /// `var`: each has to hold.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            0 < count <= steps@.len(),
+            forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
+                ==> cols.layout().elements[other] != var@,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+                #![trigger old(self).place(*cols).sees(q, w, s), here.element(i, var@, u)]
+                old(self).place(*cols).sees(q, w, s) && crate::told::alike(here, s) && one_string(u) ==> true_when(
+                    w,
+                    p,
+                    here.element(i, var@, u),
+                    forall|j: int| 0 <= j < count ==> step_holds(bound_to(q, var@, u), #[trigger] steps@[j], old(self).depth as nat),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn element_tests(
+        &mut self,
+        steps: &[Step],
+        count: usize,
+        var: &str,
+        cols: &Columns,
+    ) -> Option<Predicate> {
+        let inner = cols.around_element(var);
+        proof! { assert(old(self).place(inner) == inside(old(self).place(*cols), var@)); }
+        proof_decl! {
+            let ghost was = *self;
+            let ghost place = old(self).place(inner);
+            let ghost depth = old(self).depth as nat;
+        }
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                crate::cql::steps::pending_holds(),
+                i <= count <= steps@.len(),
+                tests@.len() == i,
+                self.as_before(was),
+                was == *old(self),
+                place == was.place(inner),
+                depth == was.depth,
+                was.depth < DEPTH,
+                each_tells(place, tests@, steps@, depth),
+            decreases count - i,
+        ))]
+        while i < count {
+            let test = self.step_passes(&steps[i], &inner)?;
+            proof! { lemma_tells_step(place, test, steps@[i as int], depth); }
+            tests.push(test);
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let r = match tests.len() {
+            1 => tests.swap_remove(0),
+            _ => Predicate::all(tests),
+        };
+        proof! {
+            let of = old(self).place(*cols);
+            assert forall|q: Asked, w: World, s: Scope, here: Scope, k: nat, u: Value|
+                #![trigger of.sees(q, w, s), here.element(k, var@, u)]
+                of.sees(q, w, s) && crate::told::alike(here, s) && one_string(u) implies true_when(
+                    w,
+                    r,
+                    here.element(k, var@, u),
+                    forall|j: int| 0 <= j < count ==> step_holds(bound_to(q, var@, u), #[trigger] steps@[j], depth),
+                ) by {
+                lemma_inside(of, q, w, s, here, k, var@, u);
+                let p = bound_to(q, var@, u);
+                let at = here.element(k, var@, u);
+                assert(place.sees(p, w, at));
+                let hold = Seq::new(count as nat, |j: int| step_holds(p, steps@[j], depth));
+                assert forall|j: int| 0 <= j < count implies true_when(w, #[trigger] given[j], at, hold[j]) by {
+                    lemma_true_of_step(place, given[j], steps@[j], depth, p, w, at);
+                }
+                let all = forall|j: int| 0 <= j < hold.len() ==> #[trigger] hold[j];
+                if count == 1 {
+                    assert(r == given[0]);
+                    assert(all == hold[0]);
+                } else {
+                    lemma_connected(w, r, given, true, at, hold);
+                }
+                assert(all == (forall|j: int| 0 <= j < count ==> step_holds(p, #[trigger] steps@[j], depth))) by {
+                    if all {
+                        assert forall|j: int| 0 <= j < count implies step_holds(p, #[trigger] steps@[j], depth) by {
+                            assert(hold[j]);
+                        }
+                    }
+                }
+            }
+        }
+        Some(r)
+    }
+
+    /// An expression as the value of a field, asked of an element that goes by `var`.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
+                ==> cols.layout().elements[other] != var@,
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+                #![trigger old(self).place(*cols).sees(q, w, s), here.element(i, var@, u)]
+                old(self).place(*cols).sees(q, w, s) && crate::told::alike(here, s) && one_string(u) ==> {
+                    &&& worth(w, r, here.element(i, var@, u), meaning::value(bound_to(q, var@, u), *expr, old(self).depth as nat))
+                    &&& one_string(meaning::value(bound_to(q, var@, u), *expr, old(self).depth as nat))
+                },
+    )]
+    pub(super) fn element_value(&mut self, expr: &Expr, var: &str, cols: &Columns) -> Term {
+        let inner = cols.around_element(var);
+        proof! { assert(old(self).place(inner) == inside(old(self).place(*cols), var@)); }
+        let r = self.value(expr, &inner).0;
+        proof! {
+            let of = old(self).place(*cols);
+            let depth = old(self).depth as nat;
+            assert forall|q: Asked, w: World, s: Scope, here: Scope, k: nat, u: Value|
+                #![trigger of.sees(q, w, s), here.element(k, var@, u)]
+                of.sees(q, w, s) && crate::told::alike(here, s) && one_string(u) implies {
+                    &&& worth(w, r, here.element(k, var@, u), meaning::value(bound_to(q, var@, u), *expr, depth))
+                    &&& one_string(meaning::value(bound_to(q, var@, u), *expr, depth))
+                } by {
+                lemma_inside(of, q, w, s, here, k, var@, u);
+                assert(old(self).place(inner).sees(bound_to(q, var@, u), w, here.element(k, var@, u)));
+            }
+        }
+        r
     }
 
     /// The condition of an element: a pipeline of filters, or one filter's call.

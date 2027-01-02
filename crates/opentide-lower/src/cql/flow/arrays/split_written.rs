@@ -114,7 +114,7 @@ proof fn lemma_says_itself(d: Text)
 }
 
 /// The last `[` of a name whose tail has none.
-proof fn lemma_last_open(head: Text, tail: Text)
+pub(in crate::cql) proof fn lemma_last_open(head: Text, tail: Text)
     requires
         forall|i: int| 0 <= i < tail.len() ==> #[trigger] tail[i] != '[',
     ensures
@@ -417,6 +417,7 @@ proof fn lemma_part(v: Value, parts: Seq<Value>, i: nat)
 }
 
 /// An element of the array behind such a row.
+#[verifier::spinoff_prover]
 proof fn lemma_element(
     g: Ground,
     query: Text,
@@ -481,6 +482,13 @@ pub proof fn lemma_parts_set(
                 made,
                 event_of(g, query, list_in(cols, to), new),
             ),
+        forall|name: Text|
+            name.len() > 0 && name != to + seq!['[', ']'] ==> #[trigger] event_of(
+                g,
+                query,
+                list_in(cols, to),
+                new,
+            )(name) == written(event_of(g, query, cols, row), to, 0, parts, false)(name),
 {
     let after = list_in(cols, to);
     let whole = to + seq!['[', ']'];
@@ -519,6 +527,11 @@ pub proof fn lemma_parts_set(
     }
     assert(parts_written(x, made, to, parts));
     assert(alike(made, y));
+    assert forall|name: Text| name.len() > 0 && name != whole implies #[trigger] y(name) == to_be(
+        name,
+    ) by {
+        assert(made(name) == to_be(name));
+    }
     assert(y(whole) is Missing) by {
         lemma_column_of_the_name(to);
         assert(whole.len() == to.len() + 2);

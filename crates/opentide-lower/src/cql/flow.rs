@@ -123,11 +123,19 @@ pub mod joins_parts;
 #[cfg(verus_keep_ghost)]
 pub mod joins_right;
 #[cfg(verus_keep_ghost)]
+pub mod json_nulls;
+#[cfg(verus_keep_ghost)]
 pub mod json_path;
+#[cfg(verus_keep_ghost)]
+pub mod json_plain;
 #[cfg(verus_keep_ghost)]
 pub mod json_prefixed;
 #[cfg(verus_keep_ghost)]
+pub mod json_reads;
+#[cfg(verus_keep_ghost)]
 pub mod json_stage;
+#[cfg(verus_keep_ghost)]
+pub mod json_terms;
 #[cfg(verus_keep_ghost)]
 pub mod json_top;
 #[cfg(verus_keep_ghost)]
@@ -168,6 +176,8 @@ pub mod orders;
 pub mod parsed;
 #[cfg(verus_keep_ghost)]
 pub mod puts;
+#[cfg(verus_keep_ghost)]
+pub mod self_joins;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
 #[cfg(verus_keep_ghost)]
