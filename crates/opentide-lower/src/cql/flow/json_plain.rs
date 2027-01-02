@@ -78,17 +78,17 @@ use super::fills::made_by;
 #[cfg(verus_keep_ghost)]
 use super::filters::lemma_filtered_fit;
 #[cfg(verus_keep_ghost)]
-use super::json_prefixed::lemma_json_outside;
-#[cfg(verus_keep_ghost)]
-use super::json_stage::{
-    Held, an_object, lemma_object_put, lemma_own_gone, marked, object, of_the_query, unchanged,
-};
-#[cfg(verus_keep_ghost)]
 use super::json_path::{joined, walk};
+#[cfg(verus_keep_ghost)]
+use super::json_prefixed::lemma_json_outside;
 #[cfg(verus_keep_ghost)]
 use super::json_reads::{
     cuts, dot_joined, got, lemma_cut_listed, lemma_cuts_join, lemma_got_walk, lemma_joined_dots,
     lemma_leaf_at, lemma_member_of_leaf, lemma_path_under, lemma_walk_got, no_dots, off_the_way,
+};
+#[cfg(verus_keep_ghost)]
+use super::json_stage::{
+    Held, an_object, lemma_object_put, lemma_own_gone, marked, object, of_the_query, unchanged,
 };
 #[cfg(verus_keep_ghost)]
 use super::json_terms::{bracketed, chosen_of, first_of, written_value};

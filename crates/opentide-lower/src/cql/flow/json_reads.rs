@@ -286,8 +286,7 @@ pub proof fn lemma_path_under(j: Json, at: Text, m: int)
         at.len() > 0,
         parses(j),
         0 <= m < json_leaves(j, at).len(),
-        forall|k: int|
-            0 <= k < json_leaves(j, at)[m].0.len() ==> json_leaves(j, at)[m].0[k] != '[',
+        forall|k: int| 0 <= k < json_leaves(j, at)[m].0.len() ==> json_leaves(j, at)[m].0[k] != '[',
     ensures
         exists|path: Seq<Text>|
             walk(j, path) == Some(json_leaves(j, at)[m].1) && json_leaves(j, at)[m].0
@@ -417,7 +416,11 @@ proof fn lemma_starts(name: Text, under: Text, at: Text)
 }
 
 /// Which member's leaves a leaf of an object is among.
-pub(in crate::cql) proof fn lemma_member_of_leaf(members: Seq<(Text, Json)>, at: Text, m: int) -> (place: (int, int))
+pub(in crate::cql) proof fn lemma_member_of_leaf(
+    members: Seq<(Text, Json)>,
+    at: Text,
+    m: int,
+) -> (place: (int, int))
     requires
         0 <= m < member_runs(members, at).flatten().len(),
     ensures
@@ -621,10 +624,7 @@ proof fn lemma_no_member(members: Seq<(Text, Json)>, name: Text)
     }
     opentide_semantics::kept_columns::lemma_over(Seq::empty(), all, name);
     super::json_plain::lemma_no_name(all, name);
-    super::json_plain::lemma_get_map(
-        opentide_semantics::value::over(Seq::empty(), all),
-        name,
-    );
+    super::json_plain::lemma_get_map(opentide_semantics::value::over(Seq::empty(), all), name);
 }
 
 /// A scalar has no member.
