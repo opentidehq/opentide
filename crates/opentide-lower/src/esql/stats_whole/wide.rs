@@ -989,7 +989,7 @@ pub(in crate::esql) proof fn lemma_wide_reads(
         wide_so(l, made, terms, of.gives@, place, owner),
         terms.len() == of.gives@.len(),
         is_read(h, w),
-        l.aggs is Some,
+        l.aggs matches Some(a) && a.is_grouped == (of.by@.len() > 0),
         h.t.text == l.text@,
         stats_ready(h.t, cols_of(l.aggs->Some_0.env), of),
         singles(h.t, cols_of(l.aggs->Some_0.env), rows),
@@ -1113,7 +1113,7 @@ proof fn lemma_field_reads(
 )
     requires
         is_read(h, w),
-        l.aggs is Some,
+        l.aggs matches Some(a) && a.is_grouped == (of.by@.len() > 0),
         h.t.text == l.text@,
         0 <= i < of.gives@.len(),
         stats_ready(h.t, cols_of(l.aggs->Some_0.env), of),
@@ -1201,7 +1201,7 @@ proof fn lemma_wide_gives(
 )
     requires
         keys_made(before, of, keys, lists),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         l.text@ == before.text@,
         made_wide(l, aggs, terms_of(outputs), of.gives@),
         outputs.len() == of.gives@.len(),
@@ -1348,7 +1348,7 @@ proof fn lemma_is_map(
 )
     requires
         t.env == e,
-        l.aggs is Some,
+        l.aggs matches Some(a) && a.is_grouped == (of.by@.len() > 0),
         stats_ready(t, cols_of(l.aggs->Some_0.env), of),
         estimates_ok(t, cols_of(l.aggs->Some_0.env), of, rows),
         wide_so(l, aggs, terms_of(outputs), of.gives@, place, owner),
@@ -1429,7 +1429,7 @@ pub(in crate::esql) proof fn lemma_wide_whole(
 )
     requires
         keys_made(start, of, keys, lists),
-        beside.aggs matches Some(a) && a.env == start.env,
+        beside.aggs matches Some(a) && a.env == start.env && a.is_grouped == (of.by@.len() > 0),
         beside.text@ == start.text@,
         made_wide(beside, aggs, terms_of(outputs), of.gives@),
         outputs.len() == of.gives@.len(),

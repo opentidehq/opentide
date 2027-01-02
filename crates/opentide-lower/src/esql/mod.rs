@@ -63,6 +63,10 @@ mod forked;
 #[cfg(verus_keep_ghost)]
 mod forked_proof;
 #[cfg(verus_keep_ghost)]
+mod grok_proof;
+mod grok_terms;
+mod grokked;
+#[cfg(verus_keep_ghost)]
 mod inline_proof;
 #[cfg(verus_keep_ghost)]
 mod keyed_proof;
@@ -121,6 +125,7 @@ mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;
 mod stats;
+mod stats_fixed;
 mod stats_made;
 mod stats_named;
 mod stats_over;
@@ -130,6 +135,9 @@ mod stats_over_proof;
 mod stats_proof;
 #[cfg(verus_keep_ghost)]
 mod stats_values;
+mod stats_weighed;
+#[cfg(verus_keep_ghost)]
+mod stats_weighed_proof;
 mod stats_whole;
 mod steps;
 #[cfg(verus_keep_ghost)]

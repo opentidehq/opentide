@@ -56,7 +56,7 @@ use super::Context;
 #[cfg(verus_keep_ghost)]
 use super::among_proof::tests_casing;
 #[cfg(verus_keep_ghost)]
-use super::asked_proof::{filled_columns, readable};
+use super::asked_proof::{filled_columns, grok_parts, grok_step, readable};
 #[cfg(verus_keep_ghost)]
 use super::asked_proof::{other_step, sample_step, sets_columns};
 #[cfg(verus_keep_ghost)]
@@ -101,6 +101,8 @@ use super::forked::{
 #[cfg(verus_keep_ghost)]
 use super::forked_proof::{fork_step, leaves_fork, outs_of};
 #[cfg(verus_keep_ghost)]
+use super::grok_proof::groks_step;
+#[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
 use super::looked::{is_one_name, names_of};
@@ -108,6 +110,8 @@ use super::looked::{is_one_name, names_of};
 use super::meaning::kept;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Columns, column_name};
+#[cfg(verus_keep_ghost)]
+use super::others::is_read_here;
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::now_names;
 #[cfg(verus_keep_ghost)]
@@ -143,8 +147,8 @@ use super::stages::asked;
 use super::stages::{Flow, Told, limited_by, picks, renamed_by};
 #[cfg(verus_keep_ghost)]
 use super::stages::{
-    all_named, all_read, closed, given_columns, given_fields, key_columns, last_named, matched_by,
-    piece_texts, title,
+    all_named, all_read, closed, given_columns, given_fields, grok_pattern, group_columns,
+    key_columns, last_named, matched_by, piece_texts, title,
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::{
@@ -158,6 +162,8 @@ use super::stats_over_proof::over_step;
 use super::stats_over_proof::told_of;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::stats_step;
+#[cfg(verus_keep_ghost)]
+use super::stats_weighed_proof::written_out;
 #[cfg(verus_keep_ghost)]
 use super::steps::{
     Been, Way, all_ready, as_known, begins, first_most, has_been, has_grown, is_begun, is_for,
@@ -474,6 +480,18 @@ proof fn lemma_most_led(
                     }
                     lemma_then_most(may, sample_step(), m);
                 }
+            },
+            Does::Grok(o) => {
+                let made = if is_read_here(o) {
+                    groks_step(t, o)
+                } else {
+                    grok_step(t, step.at, o)
+                };
+                assert(no_more(made)) by {
+                    reveal(no_more);
+                }
+                lemma_standing_most(made);
+                lemma_then_most(may, standing(made), m);
             },
             Does::Dedup => {
                 assert(no_more(dedup_step())) by {
@@ -983,6 +1001,49 @@ pub(super) proof fn lemma_answers_meant(
     rows
 }
 
+/// What [`answers_forked`] says of one way to read the query.
+proof fn lemma_forked_told(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    k: nat,
+    parts: Parts<'_>,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+)
+    requires
+        answers_forked(first, of, cut, k, parts, been, turns, now, r),
+        all_ready(t, k + 1, of.steps@, been, of.steps@.len()),
+        is_for(t, parts.after, fork_start(first, None, of, k, parts)),
+    ensures
+        ({
+            let start = fork_start(first, None, of, k, parts);
+            &&& is_steady(now, turns)
+            &&& tidy(r, How { t, named: now.s.named() }, cols_of(now.env))
+            &&& gives(
+                r,
+                How { t, named: now.s.named() },
+                cols_of(now.env),
+                false,
+                turned(
+                    turns,
+                    then(
+                        led_by(begins(t, start, been), k + 1, t, of.steps@, been, of.steps@.len()),
+                        first_step(cut),
+                    ),
+                ),
+            )
+        }),
+{
+    lemma_fork_kept(first, of, k, parts, t);
+    let start = fork_start(first, None, of, k, parts);
+    assert(start.from == k + 1);
+    assert(all_ready(t, start.from, of.steps@, been, of.steps@.len()));
+}
+
 /// What a plan that [`answers_forked`] a query gives.
 proof fn lemma_forked_ends(
     first: Lower<'_>,
@@ -1032,33 +1093,8 @@ proof fn lemma_forked_ends(
             turned(turns, forked_ends(first, of, context, k, parts, been, t)),
         ),
 {
-    hide(led_by);
-    hide(all_ready);
-    hide(begins);
-    hide(source_start);
-    hide(super::meant_proof::query_so);
-    hide(is_ordered);
-    hide(is_begun);
-    hide(is_forked);
-    hide(has_been);
-    hide(has_grown);
-    hide(leads_by);
-    hide(pinned);
-    hide(carries);
-    hide(fork_start);
-    let n = of.main.steps@.len();
-    let start = fork_start(first, None, of.main, k, parts);
-    lemma_fork_kept(first, of.main, k, parts, t);
-    let most = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@));
-    let may = led_by(begins(t, start, been), k + 1, t, of.main.steps@, been, n);
-    let cols = cols_of(now.env);
-    assert(named_turns(turns)) by {
-        reveal(carries);
-    }
-    assert(forked_ends(first, of, context, k, parts, been, t) == then(
-        may,
-        first_step(most as int),
-    ));
+    let cut = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@));
+    lemma_forked_told(first, of.main, cut as int, k, parts, been, turns, now, r, t);
 }
 
 /// `query` says so of each table that may come of a plan that [`answers_forked`] it.
@@ -1111,20 +1147,6 @@ proof fn lemma_forked_query(
                 t,
             )(last) ==> super::meant_proof::query_so(t, of, context, last),
 {
-    hide(led_by);
-    hide(all_ready);
-    hide(begins);
-    hide(source_start);
-    hide(super::meant_proof::query_so);
-    hide(is_ordered);
-    hide(is_begun);
-    hide(is_forked);
-    hide(has_been);
-    hide(has_grown);
-    hide(leads_by);
-    hide(pinned);
-    hide(carries);
-    hide(fork_start);
     lemma_order_given(first, of.main, t);
     let n = of.main.steps@.len();
     let start = fork_start(first, None, of.main, k, parts);
@@ -1573,6 +1595,11 @@ spec fn ignored_after(text: Seq<char>, names: Seq<Text>, of: Pipeline, k: nat) -
                 of.steps@.skip(k as int),
             ).contains(name) && !texts_in(join.lookup->0.on@).contains(name),
             Does::Other(o) => had || sets_columns(o) && texts_in(o.sets->0@).contains(name),
+            Does::Grok(o) => had || (if is_read_here(o) {
+                group_columns(grok_pattern(o)->0.groups).contains(name)
+            } else {
+                texts_in(o.sets->0@).contains(name)
+            }),
             Does::Stats(stats) => stats.is_inline && had || titled(t, stats.by@, name) || titled(
                 t,
                 stats.gives@,
@@ -1622,6 +1649,11 @@ spec fn sayable_by(text: Seq<char>, names: Seq<Text>, of: Pipeline, i: nat) -> b
             && stats_named::all_named(text, stats),
         Does::Join(join) => join.lookup is Some,
         Does::Dedup => !open,
+        Does::Grok(o) => if is_read_here(o) {
+            grok_pattern(o) is Some && proved(o.of) && !written_only(o.of)
+        } else {
+            o.sets is Some && readable(grok_parts(o))
+        },
         _ => false,
     }
 }
@@ -1724,33 +1756,46 @@ proof fn lemma_titled_push(t: Told, fields: Seq<Field>, name: Text)
 proof fn lemma_kept_titles(t: Told, of: Stats, kept: Stats, name: Text)
     requires
         kept.by@ == last_named(t, of.by@),
-        kept.gives@ == given_fields(t, of.gives@, of.by@),
+        written_out(given_fields(t, of.gives@, of.by@), kept.gives@),
     ensures
         (titled(t, kept.by@, name) || titled(t, kept.gives@, name)) == (titled(t, of.by@, name)
             || titled(t, of.gives@, name)),
 {
+    let given = given_fields(t, of.gives@, of.by@);
+    super::stats_weighed_proof::lemma_titles_out(t, given, kept.gives@);
     lemma_last_titles(t, of.by@, name);
     lemma_last_titles(t, of.gives@, name);
     let last = last_named(t, of.gives@);
     let free = |g: Field|
         !exists|k: int| 0 <= k < of.by@.len() && title(t, #[trigger] of.by@[k]) == title(t, g);
-    assert(kept.gives@ == last.filter(free));
+    assert(titled(t, given, name) == titled(t, kept.gives@, name)) by {
+        if titled(t, given, name) {
+            let m = choose|m: int|
+                0 <= m < given.len() && title(t, #[trigger] given[m]) == Some(name);
+            assert(title(t, kept.gives@[m]) == Some(name));
+        }
+        if titled(t, kept.gives@, name) {
+            let m = choose|m: int|
+                0 <= m < kept.gives@.len() && title(t, #[trigger] kept.gives@[m]) == Some(name);
+            assert(title(t, given[m]) == Some(name));
+        }
+    }
+    assert(given == last.filter(free));
     broadcast use vstd::seq_lib::group_filter_ensures;
 
-    if titled(t, kept.gives@, name) {
-        let m = choose|m: int|
-            0 <= m < kept.gives@.len() && title(t, #[trigger] kept.gives@[m]) == Some(name);
-        assert(last.filter(free).contains(kept.gives@[m]));
-        last.lemma_filter_contains_rev(free, kept.gives@[m]);
-        let n = choose|n: int| 0 <= n < last.len() && last[n] == kept.gives@[m];
+    if titled(t, given, name) {
+        let m = choose|m: int| 0 <= m < given.len() && title(t, #[trigger] given[m]) == Some(name);
+        assert(last.filter(free).contains(given[m]));
+        last.lemma_filter_contains_rev(free, given[m]);
+        let n = choose|n: int| 0 <= n < last.len() && last[n] == given[m];
         assert(title(t, last[n]) == Some(name));
     }
     if titled(t, last, name) && !titled(t, of.by@, name) {
         let n = choose|n: int| 0 <= n < last.len() && title(t, #[trigger] last[n]) == Some(name);
         assert(free(last[n]));
         last.lemma_filter_contains(free, n);
-        let m = choose|m: int| 0 <= m < kept.gives@.len() && kept.gives@[m] == last[n];
-        assert(title(t, kept.gives@[m]) == Some(name));
+        let m = choose|m: int| 0 <= m < given.len() && given[m] == last[n];
+        assert(title(t, given[m]) == Some(name));
     }
 }
 
@@ -1954,12 +1999,23 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
                     lemma_filled_known(had, texts_in(o.sets->0@), name);
                 }
             },
+            Does::Grok(o) => {
+                if is_read_here(o) {
+                    super::grok_proof::lemma_fills(
+                        had,
+                        grok_pattern(o)->0.groups,
+                        super::stages::is_single(had, o.of),
+                        name,
+                    );
+                } else {
+                    lemma_filled_known(had, texts_in(o.sets->0@), name);
+                }
+            },
             Does::Stats(stats) => {
                 let kept = before.way.kept;
-                assert(kept.by@ == last_named(t, stats.by@) && kept.gives@ == given_fields(
-                    t,
-                    stats.gives@,
-                    stats.by@,
+                assert(kept.by@ == last_named(t, stats.by@) && written_out(
+                    given_fields(t, stats.gives@, stats.by@),
+                    kept.gives@,
                 )) by {
                     reveal(stats_named::kept_so);
                 }
