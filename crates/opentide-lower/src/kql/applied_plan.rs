@@ -1207,6 +1207,54 @@ proof fn lemma_applied_expand(q: Asked, t: Tabled, x: Expand, s: Stage, expands:
     lemma_expand_covered(q, t, x, expands);
 }
 
+/// What the `mv-expand` of an `mv-apply` that ends in a `project` needs, of all that its cover says.
+#[verifier::spinoff_prover]
+proof fn lemma_projected_says(q: Asked, t: Tabled, x: Expand, s: Stage)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        covers_applied_projected(q, t, s),
+        covers_list(q, t, s),
+    ensures
+        names_once(t.columns, x),
+        x.index is None,
+        !x.as_arrays,
+        (covers_expand(q, t, x) && none_cast(x)) || covers_computed(q, t, x),
+{
+    hide(covers_computed);
+    hide(covers_expand);
+    hide(covers_adds);
+    hide(covers_extend);
+    hide(expanded);
+    assert(x.lists@.len() == 1 && x.lists@[0].1 is None);
+    assert(none_cast(x));
+}
+
+/// The `mv-expand` of such an `mv-apply` is a covered stage, and gives what the list expands to.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_projected_expand(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    s: Stage,
+    expands: Stage,
+)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        expands.is == Does::Expand(x),
+        covers_applied_projected(q, t, s),
+        covers_list(q, t, s),
+    ensures
+        covers_stage(q, t, expands),
+        after_stage(q, t, expands) == expanded(q, t, s),
+{
+    hide(covers_stage);
+    hide(after_stage);
+    hide(covers_applied_projected);
+    lemma_projected_says(q, t, x, s);
+    lemma_expand_covered(q, t, x, expands);
+    lemma_expands_alike(q, t, x, s, expands);
+}
+
 /// What the meaning says of the two stages, where the proof covers the `mv-apply`.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_applied_tables(

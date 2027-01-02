@@ -39,8 +39,8 @@ use super::meaning::{Asked, Tabled, found, kept_as};
 use super::sourced::lemma_knows_on;
 use super::spread::covers_expand;
 use super::staged::{
-    after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, lemma_eased_at, may_name, moves_on, runs, sees, stands, walks_stage, works,
+    after_stage, after_stages, all_fit, at_work, bare_rows, carries, covers_stage, fits_row, gives,
+    gives_so, lemma_eased_at, may_name, moves_on, runs, sees, stands, stood, walks_stage, works,
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
@@ -353,12 +353,14 @@ proof fn lemma_dropped_stands(
         if let Does::Project(of) = stages@.last().is {
             let items = of@;
             let went = dropped(t, x, adds, items);
+            lemma_projected_beside(q, t, s, c);
             assert(beside_of(q, t, s, adds, e) == after_stage(q, c, e)) by {
                 lemma_same_start(q, expanded(q, t, s), adds.push(e), adds, adds.len());
                 assert(adds.push(e)[adds.len() as int] == e);
             }
             assert forall|w1: World, p: means_as::Plan, at: Scope|
-                says_plan(to.plan.formal(), p) && runs(q, w1, k2.s.named()) && bare(
+                says_plan(to.plan.formal(), p) && runs(q, w1, k2.s.named()) && stood(
+                    applied(q, t, s),
                     at,
                 ) implies #[trigger] gives_so(q, applied(q, t, s), w1, p, at) by {
                 lemma_dropped_map(k2, mid, wide, to, set, gone, q, c, items, p);
