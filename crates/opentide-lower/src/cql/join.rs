@@ -9,10 +9,16 @@ use crate::form::{
 };
 use crate::words::{Dir, JoinKind, MissingKey, Place};
 
+#[cfg(verus_keep_ghost)]
+use super::flow::tables::{Told, holds_told};
 use super::named_tables::Named;
 use super::names::Names;
 use super::stats::Folds;
 use super::{Columns, Event, Flow, Lowerer, wide};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Names as Names_;
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
 /// The keys `selfJoin()` keeps unless told.
@@ -39,7 +45,24 @@ pub(super) struct Table {
     pub base: usize,
     /// Where the call stands in that text.
     pub call: ByteSpan,
+    /// What its plan gives, where it has one.
+    #[cfg(verus_keep_ghost_body)]
+    pub told: Ghost<Told>,
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+impl Table {
+    /// Whether the plan of a table that nothing has read gives what the pages say of its
+    /// call, where these plans have a name.
+    pub(super) open(super) spec fn fits(self, of: Names_) -> bool {
+        self.plan matches Some(plan) ==> holds_told(self.told@, of) && self.told@.plan
+            == plan.formal()
+    }
+}
+
+} // verus!
 
 /// Whether one of these is the name of a column that a module would keep under another
 /// name: one with a `$` before it ([`stored`]). A stage that names the columns of a table

@@ -379,12 +379,14 @@ impl<'q> Lowerer<'q> {
             decreases steps@.len() - next,
         ))]
         while next < steps.len() {
-            if let Written::Call(call) = &steps[next].is {
-                if call.name.as_str() == "defineTable" {
-                    self.shadow_table(call, at);
-                }
-            }
+            let step = &steps[next];
             next += 1;
+            let Written::Call(call) = &step.is else {
+                continue;
+            };
+            if call.name.as_str() == "defineTable" {
+                self.shadow_table(call, at);
+            }
         }
     }
 
