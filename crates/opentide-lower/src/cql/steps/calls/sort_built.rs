@@ -5,7 +5,7 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::form::{Agg, Aggregate, Constant, Keys, Order, Plan, Term};
+use crate::form::{Agg, Aggregate, Choice, Constant, Keys, Order, Plan, Term};
 use crate::placed;
 use crate::words::{Dir, DropKeep, Maps, OnEmpty, Place};
 
@@ -19,17 +19,39 @@ use opentide_semantics::json as formal;
 use opentide_semantics::module as means;
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::sort_worth::lemma_each_gives;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::lemma_group_node;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::sort_terms::{
+    either_json, folded, lemma_cast_worth, lemma_lower_worth,
+};
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{each_row, each_two, says_aggregate};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_absent, lemma_there};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, worth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alike::lemma_word;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::member;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{holds, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Fraction, Kind};
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::arrays::sort_shape::{
@@ -43,6 +65,24 @@ pub(in crate::cql) const SORTED: &str = "$sorted";
 
 /// The column of one element.
 pub(in crate::cql) const EACH: &str = "$each";
+
+/// The order of a sort of texts: by one key, which is a text without regard to case, with
+/// the rows without one last.
+pub(in crate::cql) open spec fn by_texts(by: Order, dir: Dir) -> bool {
+    &&& by.0@.len() == 1
+    &&& by.0@[0].1.formal() == dir.formal() && by.0@[0].2.formal() == Place::Last.formal()
+    &&& forall|w: World, here: Scope| #[trigger] keyed_at(w, by.0@[0].0, here)
+}
+
+/// Where an element is a text, the key's term gives it without regard to case.
+pub(in crate::cql) open spec fn keyed_at(w: World, key: Term, here: Scope) -> bool {
+    holds(here.row, "$each"@) && value_at(here.row, "$each"@) is Str ==> worth(
+        w,
+        key,
+        here,
+        folded(w.env, "cql:sort_case"@, value_at(here.row, "$each"@)),
+    )
+}
 
 /// The term is the one column of a plan of one ordered list, which is passed the list.
 pub(in crate::cql) open spec fn sorts_texts(
@@ -66,20 +106,63 @@ impl Lowerer<'_> {
     /// The elements of a list in the order of their texts, without regard to case.
     #[verus_spec(r =>
         ensures
-            exists|plan: formal::Json, order: formal::Json| #[trigger]
-                sorts_texts(plan, order, values.formal(), r.formal()),
+            exists|plan: formal::Json, by: Order| #[trigger]
+                sorts_texts(plan, by.formal(), values.formal(), r.formal()) && by_texts(by, order),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(clippy::too_many_lines, reason = "most of its lines are its proof")
     )]
     pub(in crate::cql) fn sorted_texts(&mut self, values: Term, order: Dir, at: ByteSpan) -> Term {
-        let string = placed::term(&self.s, Term::field(EACH, None), at);
-        let string = Term::call("cast", vec![string]).with("to", "string");
-        let string = placed::term(&self.s, string, at);
-        let lower = Term::call("lower", vec![string]).with("case", self.folds());
-        let lower = placed::term(&self.s, lower, at);
-        let by = Order(vec![(lower, order.into(), Place::Last.into())]);
+        let each_of = placed::term(&self.s, Term::field(EACH, None), at);
+        proof_decl! { let ghost element = each_of; }
+        let args = vec![each_of];
+        proof_decl! { let ghost cast_args = args@; }
+        let cast_call = Term::call("cast", args);
+        proof_decl! { let ghost casting = cast_call; }
+        let cast_made = cast_call.with("to", "string");
+        proof_decl! { let ghost cast_done = cast_made; }
+        let string = placed::term(&self.s, cast_made, at);
+        proof_decl! { let ghost text_of = string; }
+        let args = vec![string];
+        proof_decl! { let ghost lower_args = args@; }
+        let lower_call = Term::call("lower", args);
+        proof_decl! { let ghost lowering = lower_call; }
+        let folds = self.folds();
+        proof_decl! { let ghost case = folds.formal(); }
+        let lower_made = lower_call.with("case", folds);
+        proof_decl! { let ghost lower_done = lower_made; }
+        let lower = placed::term(&self.s, lower_made, at);
+        proof_decl! { let ghost key = lower; }
+        let by = Order(vec![(lower, Choice::of(order), Choice::of(Place::Last))]);
+        proof_decl! { let ghost by_of = by; }
+        proof! {
+            letters!["field" "cast" "call" "args" "to" "string" "lower" "case" "open" "id" "reason" "simple" "ascii"];
+            let why = choose|why: Unknown| why.name() == "cql:sort_case"@ && #[trigger] either_json(
+                why,
+                formal::Json::Str("simple"@),
+                formal::Json::Str("ascii"@),
+            ) == case;
+            Kind::Str.lemma_reads();
+            assert(cast_args =~= seq![element]);
+            assert(lower_args =~= seq![text_of]);
+            assert forall|w: World, here: Scope| #[trigger] keyed_at(w, key, here) by {
+                if holds(here.row, "$each"@) && value_at(here.row, "$each"@) is Str {
+                    let v = value_at(here.row, "$each"@);
+                    assert forall|x: means::Term| #[trigger] says_term(element.formal(), x)
+                        implies gives(w, x, here, v) by {
+                        lemma_each_gives(w, x, here, "$each"@);
+                    }
+                    assert(worth(w, element, here, v));
+                    lemma_cast_worth(w, casting, cast_done, Kind::Str, element, here, v);
+                    assert(cast(v, Kind::Str, None, Fraction::Cut) == v) by {
+                        reveal(cast);
+                    }
+                    assert(worth(w, text_of, here, v));
+                    lemma_lower_worth(w, lowering, lower_done, why, case, text_of, here, v);
+                }
+            }
+        }
         proof_decl! { let ghost ordered = by.formal(); }
         let param = placed::term(&self.s, Term::param("list"), at);
         let one = placed::term(&self.s, Term::constant(Constant::Int(1)), at);
@@ -158,6 +241,11 @@ impl Lowerer<'_> {
                     assert(bare->Object_0 =~= members);
                     assert(members[0].0 == "name"@ && members[1].0 == "agg"@ && members[2].0
                         == "of"@);
+                    lemma_there(members, 0);
+                    assert(get(bare, "name"@) == member(members, "name"@));
+                    assert(get(bare, "empty"@) == member(members, "empty"@));
+                    assert(get(aggregate, "name"@) == get(bare, "name"@));
+                    assert(get(aggregate, "empty"@) == get(bare, "empty"@));
                     lemma_there(members, 1);
                     lemma_there(members, 2);
                     lemma_absent(members);
@@ -211,6 +299,7 @@ impl Lowerer<'_> {
                 }
             }
             assert(sorts_texts(plan, ordered, values_formal, r.formal()));
+            assert(by_texts(by_of, order));
         }
         r
     }
