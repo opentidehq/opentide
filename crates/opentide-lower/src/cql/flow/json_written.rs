@@ -94,7 +94,55 @@ proof fn lemma_exponent_alone(s: Text)
     }
 }
 
+/// A start of a text that holds the digits after its sign, its fraction and its
+/// exponent has the same ones.
+#[verifier::spinoff_prover]
+proof fn lemma_number_parts(s: Text, sign: int, point: int, decimals: int, after: int, long: int)
+    requires
+        0 <= sign <= 1,
+        sign <= s.len(),
+        point == sign + leading(s.skip(sign)),
+        decimals == if point < s.len() && s[point] == '.' {
+            leading(s.skip(point + 1)) as int
+        } else {
+            0
+        },
+        after == if decimals > 0 {
+            point + 1 + decimals
+        } else {
+            point
+        },
+        long == after + exponent(s.skip(after)),
+    ensures
+        point <= after <= long <= s.len(),
+        s.take(long).len() == long,
+        leading(s.take(long).skip(sign)) == leading(s.skip(sign)),
+        (if point < long && s.take(long)[point] == '.' {
+            leading(s.take(long).skip(point + 1)) as int
+        } else {
+            0
+        }) == decimals,
+        exponent(s.take(long).skip(after)) == exponent(s.skip(after)),
+{
+    lemma_leading_take(s.skip(sign), 0);
+    if point < s.len() {
+        lemma_leading_take(s.skip(point + 1), 0);
+    }
+    assert(after <= s.len());
+    lemma_exponent_alone(s.skip(after));
+    let exp = exponent(s.skip(after)) as int;
+    let t = s.take(long);
+    lemma_leading_take(s.skip(sign), long - sign);
+    assert(t.skip(sign) =~= s.skip(sign).take(long - sign));
+    if point < long && t[point] == '.' {
+        lemma_leading_take(s.skip(point + 1), long - point - 1);
+        assert(t.skip(point + 1) =~= s.skip(point + 1).take(long - point - 1));
+    }
+    assert(t.skip(after) =~= s.skip(after).take(exp));
+}
+
 /// The text of a number with a fraction or an exponent reads as that number, alone.
+#[verifier::spinoff_prover]
 proof fn lemma_number_alone(s: Text)
     ensures
         json_number(s) matches Some((j, _)) ==> writable(j),
@@ -106,12 +154,7 @@ proof fn lemma_number_alone(s: Text)
             } else {
                 0
             };
-            lemma_leading_take(s.skip(sign), 0);
-            let whole = leading(s.skip(sign));
-            let point = sign + whole;
-            if point < s.len() {
-                lemma_leading_take(s.skip(point + 1), 0);
-            }
+            let point = sign + leading(s.skip(sign));
             let decimals: int = if point < s.len() && s[point] == '.' {
                 leading(s.skip(point + 1)) as int
             } else {
@@ -122,24 +165,9 @@ proof fn lemma_number_alone(s: Text)
             } else {
                 point
             };
-            lemma_exponent_alone(s.skip(after));
-            let exp = exponent(s.skip(after)) as int;
-            let long = after + exp;
+            let long = after + exponent(s.skip(after));
+            lemma_number_parts(s, sign, point, decimals, after, long);
             let t = s.take(long);
-            lemma_leading_take(s.skip(sign), long - sign);
-            assert(t.skip(sign) =~= s.skip(sign).take(long - sign));
-            assert(leading(t.skip(sign)) == whole);
-            if point < t.len() && t[point] == '.' {
-                lemma_leading_take(s.skip(point + 1), long - point - 1);
-                assert(t.skip(point + 1) =~= s.skip(point + 1).take(long - point - 1));
-            }
-            let again: int = if point < t.len() && t[point] == '.' {
-                leading(t.skip(point + 1)) as int
-            } else {
-                0
-            };
-            assert(again == decimals);
-            assert(t.skip(after) =~= s.skip(after).take(exp));
             assert(t.take(long) =~= t);
             assert(t.skip(long) =~= Seq::<char>::empty());
             assert(json_number(t) == Some((Json::Real(r), Seq::<char>::empty())));
