@@ -852,7 +852,7 @@ proof fn lemma_by_classes(
 
 /// The second `keep`: `max` rows of each key, a row without a key dropped.
 #[verifier::spinoff_prover]
-proof fn lemma_max_of_each(
+pub(in crate::cql) proof fn lemma_max_of_each(
     w: World,
     p: means::Plan,
     at: Scope,
@@ -990,7 +990,7 @@ proof fn lemma_text_key(g: Ground, t: Shape, by: Text, u: Record, v: Record)
 
 /// The kept places, said of the rows of the subquery.
 #[verifier::spinoff_prover]
-proof fn lemma_kept(
+pub(in crate::cql) proof fn lemma_kept(
     g: Ground,
     t: Shape,
     a: Joining,

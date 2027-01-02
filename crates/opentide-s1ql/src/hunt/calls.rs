@@ -1,13 +1,20 @@
 //! The calls of a hunt: its aggregates, what is of the whole table, the functions of
 //! an array and of its elements.
-//!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
+use vstd::prelude::*;
 
-use super::context::{Cx, Kind, Lists, parts_of};
+use super::context::{Cx, Kind, Lists, copy_of, parts_of};
+#[cfg(verus_keep_ghost)]
+use super::kinds::{
+    absent_says, aggregate_holds, choose_part, column_added, either_part, equals_part,
+    is_text_part, kind_in, kind_of_part, kind_shape, listing, lists_in, nan_part, no_number_part,
+    null_part, number_part, numbers_of, of_nothing, one_order, parts_in, percent_part,
+    sorted_first, text_flag, texts_out, whole_named, why_ordered, window_put, windows_of,
+    windows_ordered,
+};
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;
 use crate::reading::{
@@ -16,10 +23,12 @@ use crate::reading::{
 };
 use crate::syntax::SyntaxKind as K;
 
+#[verus_verify]
 impl Cx {
     /// A call of a hunt. `on` reads what it is called on, where `method` says it is
     /// called on something.
     // unproved(library): it reads a `rowan` tree or the catalogue
+    #[verus_verify(external)]
     pub(crate) fn call(
         &mut self,
         name: String,
@@ -81,6 +90,7 @@ impl Cx {
     /// function of one element, and one inside another, which SentinelOne does not take,
     /// is a call that no module computes.
     // unproved(library): it reads a `rowan` tree or the catalogue
+    #[verus_verify(external)]
     fn over(
         &mut self,
         over: Over,
@@ -123,6 +133,7 @@ impl Cx {
     /// given as it takes it is a call that SentinelOne answers.
     // unproved(library): it reads a `rowan` tree or the catalogue
     #[expect(clippy::too_many_arguments, reason = "the parts of one call")]
+    #[verus_verify(external)]
     fn aggregate(
         &mut self,
         name: String,
@@ -137,6 +148,10 @@ impl Cx {
             return Says::Other(Form::Broken);
         };
         let strict = std::mem::replace(&mut self.strict, true);
+        let after = group
+            .before
+            .take()
+            .map(|before| std::mem::replace(&mut self.scope, before));
         let mut args: Vec<Part> = on(levels, self).into_iter().collect();
         for of in written {
             args.push(part(of, levels, self));
@@ -155,7 +170,7 @@ impl Cx {
         let column = group.column(at);
         group.lists.insert(column.clone(), kind == Some(Kind::List));
         if kind == Some(Kind::Sure) {
-            group.sure.insert(column.clone());
+            group.sure.push(column.clone());
         }
         group.aggs.push(Agg {
             at,
@@ -163,6 +178,9 @@ impl Cx {
             gives,
             when,
         });
+        if let Some(after) = after {
+            group.before = Some(std::mem::replace(&mut self.scope, after));
+        }
         self.group = Some(group);
         let held = Held {
             what: kind.and_then(Kind::what),
@@ -172,74 +190,187 @@ impl Cx {
     }
 
     /// What an aggregate gives: one that picks a value gives what it picks.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_spec(r =>
+        ensures
+            name@ == "any_true"@ || name@ == "all_true"@ ==> r == Some(Kind::Bool),
+            name@ == "array_agg"@ || name@ == "array_agg_distinct"@ ==> r == Some(Kind::List),
+            windows_ordered(windows_of(*self)) ==> r == aggregate_holds(*self, name@, args@),
+    )]
     fn aggregate_kind(&self, name: &str, args: &[Part]) -> Option<Kind> {
-        match name {
-            // Of no value they are `NaN`. That of times is a time here, which is known to hold
-            // wherever every row has one.
-            "min" | "max" => match self.kind(args.first()?)? {
-                Kind::Sure => Some(Kind::Number),
-                kind => Some(kind),
-            },
-            "any" | "first" | "last" | "newest" | "oldest" | "min_by" | "max_by" => {
-                args.first().and_then(|of| self.kind(of))
-            }
-            "any_true" | "all_true" => Some(Kind::Bool),
-            "array_agg" | "array_agg_distinct" => Some(Kind::List),
-            "count" | "estimate_distinct" => Some(Kind::Sure),
-            "sum" if args.iter().all(|of| self.numbers(of)) => Some(Kind::Sure),
-            _ => Some(Kind::Number),
+        proof! {
+            reveal_strlit("min");
+            reveal_strlit("max");
+            reveal_strlit("any");
+            reveal_strlit("first");
+            reveal_strlit("last");
+            reveal_strlit("newest");
+            reveal_strlit("oldest");
+            reveal_strlit("min_by");
+            reveal_strlit("max_by");
+            reveal_strlit("any_true");
+            reveal_strlit("all_true");
+            reveal_strlit("array_agg");
+            reveal_strlit("array_agg_distinct");
+            assert("min"@[1] != "max"@[1]);
         }
+        // Of no value `min` and `max` are `NaN`. That of times is a time here, which is known
+        // to hold wherever every row has one.
+        if name == "min" || name == "max" {
+            match args.first() {
+                Some(of) => match self.kind(of) {
+                    Some(Kind::Sure) => Some(Kind::Number),
+                    kind => kind,
+                },
+                None => None,
+            }
+        } else if name == "any"
+            || name == "first"
+            || name == "last"
+            || name == "newest"
+            || name == "oldest"
+            || name == "min_by"
+            || name == "max_by"
+        {
+            match args.first() {
+                Some(of) => self.kind(of),
+                None => None,
+            }
+        } else if name == "any_true" || name == "all_true" {
+            Some(Kind::Bool)
+        } else if name == "array_agg" || name == "array_agg_distinct" {
+            Some(Kind::List)
+        } else if name == "count"
+            || name == "estimate_distinct"
+            || name == "sum" && self.all_numbers(args)
+        {
+            Some(Kind::Sure)
+        } else {
+            Some(Kind::Number)
+        }
+    }
+
+    /// Whether the values of every one are surely numbers or null.
+    #[verus_spec(r =>
+        ensures
+            windows_ordered(windows_of(*self)) ==> r == forall|i: int|
+                0 <= i < args@.len() ==> numbers_of(*self, #[trigger] args@[i]),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+    fn all_numbers(&self, args: &[Part]) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= args@.len(),
+                windows_ordered(windows_of(*self)) ==> forall|k: int|
+                    0 <= k < i ==> numbers_of(*self, #[trigger] args@[k]),
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            if !self.numbers(&args[i]) {
+                return false;
+            }
+            i += 1;
+        }
+        true
     }
 
     /// `running_sum(x)`, `overall_count()`, `percent_of_total(x)` and their like: a
     /// column of the whole table. `None` where the command takes none.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_spec(r =>
+        ensures
+            window_put(*old(self), *final(self), name@, at, args@, r),
+    )]
     fn window(&mut self, name: &str, at: ByteSpan, args: &[Part]) -> Option<Says> {
+        proof_decl! { let ghost before = *self; }
         self.windows.as_ref()?;
-        let (gives, so_far) = match (name, args.len()) {
-            ("running_count", 0) => (Whole::Count, true),
-            ("overall_count", 0) => (Whole::Count, false),
-            ("running_sum", 1) => (Whole::Sum, true),
-            ("overall_sum", 1) => (Whole::Sum, false),
-            ("overall_min", 1) => (Whole::Min, false),
-            ("overall_max", 1) => (Whole::Max, false),
-            ("overall_avg" | "overall_mean" | "overall_average", 1) => (Whole::Mean, false),
-            ("percent_of_total" | "running_percent", 1) => {
-                let value = args.first()?;
-                let part_of = if name == "running_percent" {
-                    self.column_of(name, Whole::Sum, Some(value), true)?
-                } else if parts_of(value) > MOST_COPIED {
-                    return Some(Says::Other(Form::Deep));
-                } else {
-                    value.says.clone()
-                };
-                let whole = self.column_of(name, Whole::Sum, Some(value), false)?;
-                let percent = percent_of(name, at, put(at, part_of), put(at, whole));
-                return Some(self.of_texts(name, value, false, percent)?.says);
+        let Some((gives, so_far)) = whole_of(name, args.len()) else {
+            let running = name == "running_percent";
+            if !(running || name == "percent_of_total") || args.len() != 1 {
+                return None;
             }
-            _ => return None,
+            let value = &args[0];
+            let part_of = if running {
+                self.column_of(name, Whole::Sum, Some(value), true)?
+            } else if parts_of(value) > MOST_COPIED {
+                return Some(Says::Other(Form::Deep));
+            } else {
+                let copy = copy_of(value);
+                proof! {
+                    assert(cloned(*value, copy));
+                }
+                copy.says
+            };
+            proof_decl! {
+                let ghost mid = *self;
+                let ghost first = part_of;
+            }
+            let whole = self.column_of(name, Whole::Sum, Some(value), false)?;
+            proof_decl! {
+                let ghost whole_cx = *self;
+                let ghost second = whole;
+            }
+            let percent = percent_of(name, at, put(at, part_of), put(at, whole));
+            proof_decl! { let ghost made = percent; }
+            let out = self.of_texts(name, value, false, percent)?;
+            proof! {
+                if name@ == "running_percent"@ {
+                    assert(column_added(before, mid, name@, Whole::Sum, Some(*value), true, first));
+                } else {
+                    assert(mid == before);
+                }
+                assert(column_added(mid, whole_cx, name@, Whole::Sum, Some(*value), false, second));
+                assert(percent_part(
+                    made,
+                    name@,
+                    at,
+                    Part { at, says: first },
+                    Part { at, says: second },
+                ));
+                assert(texts_out(whole_cx, *self, name@, *value, false, made, Some(out)));
+            }
+            return Some(out.says);
         };
         let of = args.first();
         let held = put(at, self.column_of(name, gives, of, so_far)?);
         let Some(of) = of else {
             return Some(held.says);
         };
+        proof_decl! {
+            let ghost mid = *self;
+            let ghost read = held;
+        }
         let made = if matches!(gives, Whole::Mean | Whole::Min | Whole::Max) {
             let null = put(at, Says::Literal(Literal::Null));
-            let none = put(at, Self::absent(at, held.clone(), null));
+            let left = copy_of(&held);
+            proof_decl! { let ghost (asked, nothing) = (left, null); }
+            let none = put(at, Self::absent(at, left, null));
             let open = either("window-of-nothing", no_number(at), not_a_number(at));
-            choose(none, open, held)
+            let made = choose(none, open, held);
+            proof! {
+                assert(cloned(read, asked));
+                assert(absent_says(at, asked, nothing, none.says));
+                assert(of_nothing(made, at, read));
+            }
+            made
         } else {
             held
         };
-        Some(self.of_texts(name, of, so_far, made)?.says)
+        proof_decl! { let ghost made_as = made; }
+        let out = self.of_texts(name, of, so_far, made)?;
+        proof! {
+            assert(column_added(before, mid, name@, gives, Some(args@[0]), so_far, read.says));
+            assert(texts_out(mid, *self, name@, args@[0], so_far, made_as, Some(out)));
+        }
+        Some(out.says)
     }
 
     /// What is computed of the table where a text may be among the values that it reads, as
     /// the `NaN` of arithmetic is: that, or `NaN` as in a `group`, which no page says.
     /// That `overall_min` and `overall_max` leave a text out, as a sum does, is no reading here.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_spec(r =>
+        ensures
+            texts_out(*old(self), *final(self), name@, *of, so_far, made, r),
+    )]
     fn of_texts(&mut self, name: &str, of: &Part, so_far: bool, made: Part) -> Option<Part> {
         let kind = self.kind(of);
         if matches!(
@@ -249,7 +380,13 @@ impl Cx {
             return Some(made);
         }
         let at = made.at;
-        let text = choose(is_text(at, of.clone()), number(at, "1"), number(at, "0"));
+        let value = copy_of(of);
+        proof_decl! { let ghost asked = value; }
+        let text = choose(is_text(at, value), number(at, "1"), number(at, "0"));
+        proof! {
+            assert(cloned(*of, asked));
+            assert(text_flag(text, at, *of));
+        }
         let texts = put(at, self.column_of(name, Whole::Sum, Some(&text), so_far)?);
         // The reading that lets the texts pass counts none.
         let counted = either("window-of-text", number(at, "0"), texts);
@@ -257,8 +394,27 @@ impl Cx {
         Some(choose(none, made, not_a_number(at)))
     }
 
-    /// The column of an aggregate over the table that is put with the others.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    /// The column of an aggregate over the table that is put with the others. `format!` has no
+    /// spec: what is proved is that the command reads the column by the name that the window
+    /// has.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(says) => column_added(
+                    *old(self),
+                    *final(self),
+                    name@,
+                    gives,
+                    match of {
+                        Some(of) => Some(*of),
+                        None => None,
+                    },
+                    so_far,
+                    says,
+                ),
+                None => old(self).windows is None && *final(self) == *old(self),
+            },
+    )]
     fn column_of(
         &mut self,
         name: &str,
@@ -268,19 +424,25 @@ impl Cx {
     ) -> Option<Says> {
         let numbers = match gives {
             Whole::Count | Whole::Sum | Whole::Mean => true,
-            Whole::Min | Whole::Max => of.is_some_and(|of| self.numbers(of)),
+            Whole::Min | Whole::Max => match of {
+                Some(of) => self.numbers(of),
+                None => false,
+            },
         };
+        let copy = of.map(copy_of);
         let windows = self.windows.as_mut()?;
+        proof_decl! { let ghost was = windows@; }
         let column = format!("$table{}", windows.len());
         windows.push(Window {
             column: column.clone(),
             name: name.to_owned(),
             gives,
-            of: of.cloned(),
+            of: copy,
             so_far,
         });
+        proof! { assert(windows@.drop_last() =~= was); }
         let held = Held {
-            what: numbers.then_some(What::Number),
+            what: if numbers { Some(What::Number) } else { None },
             own: false,
         };
         Some(Says::Column(column, held))
@@ -288,12 +450,33 @@ impl Cx {
 
     /// The keys that order a table by a value: where it may be a number on one row and a text
     /// on another, first which of them come first. The reference calls comparing the two
-    /// undefined.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    /// undefined, and says nothing of the `NaN` that stands for no number.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == 1 || r@.len() == 2,
+            r@.last() == (value, descends),
+            r@[0].1 == descends,
+            windows_ordered(windows_of(*self)) ==> (r@.len() == 1 <==>
+                one_order(kind_in(*self, value))),
+            r@.len() == 2 ==> if parts_in(value) > 100 {
+                r@[0].0 == (Part { at: value.at, says: Says::Other(Form::Deep) })
+            } else {
+                sorted_first(value, "order-of-nan"@, r@[0].0)
+                    || sorted_first(value, "order-of-texts"@, r@[0].0)
+            },
+            r@.len() == 2 && parts_in(value) <= 100 && windows_ordered(windows_of(*self)) ==>
+                sorted_first(value, why_ordered(kind_in(*self, value)), r@[0].0),
+    )]
     pub(super) fn sort_keys(&self, value: Part, descends: bool) -> Vec<(Part, bool)> {
-        if !matches!(self.kind(&value), None | Some(Kind::Mixed)) {
+        let kind = self.kind(&value);
+        if !matches!(kind, None | Some(Kind::Mixed | Kind::Number)) {
             return vec![(value, descends)];
         }
+        let why = if matches!(kind, Some(Kind::Number)) {
+            "order-of-nan"
+        } else {
+            "order-of-texts"
+        };
         let at = value.at;
         if parts_of(&value) > MOST_COPIED {
             let deep = put(at, Says::Other(Form::Deep));
@@ -301,15 +484,25 @@ impl Cx {
         }
         // A null stays where the key itself puts it.
         let null = put(at, Says::Literal(Literal::Null));
-        let absent = put(at, Self::absent(at, value.clone(), null));
+        let left = copy_of(&value);
+        let tested = copy_of(&value);
+        proof_decl! { let ghost (asked, nothing, shown) = (left, null, tested); }
+        let absent = put(at, Self::absent(at, left, null));
         let other = choose(absent, no_number(at), number(at, "1"));
-        let texts = choose(is_text(at, value.clone()), number(at, "0"), other);
-        let first = either("order-of-texts", number(at, "0"), texts);
+        let texts = choose(is_text(at, tested), number(at, "0"), other);
+        let first = either(why, number(at, "0"), texts);
+        proof! {
+            assert(cloned(value, asked));
+            assert(cloned(value, shown));
+            assert(absent_says(at, asked, nothing, absent.says));
+            assert(sorted_first(value, why@, first));
+        }
         vec![(first, descends), (value, descends)]
     }
 
     /// `x.expand()` and `expand(x)` in a `let`: the array, where the value is one.
     // unproved(library): it reads a `rowan` tree or the catalogue
+    #[verus_verify(external)]
     pub(super) fn array_of(&mut self, of: &ast::Expr, levels: u32) -> Option<Part> {
         let ast::Expr::Call(call) = of else {
             return None;
@@ -348,17 +541,52 @@ fn is_window(name: &str) -> bool {
 }
 
 /// The most parts of a value that is written more than once.
+#[verus_verify]
 const MOST_COPIED: u32 = 100;
 
+/// Which aggregate over the table a name is with so many arguments, and whether it is of the
+/// rows up to each.
+#[verus_spec(r => ensures r == whole_named(name@, count as nat))]
+fn whole_of(name: &str, count: usize) -> Option<(Whole, bool)> {
+    if count == 0 {
+        if name == "running_count" {
+            Some((Whole::Count, true))
+        } else if name == "overall_count" {
+            Some((Whole::Count, false))
+        } else {
+            None
+        }
+    } else if count == 1 {
+        if name == "running_sum" {
+            Some((Whole::Sum, true))
+        } else if name == "overall_sum" {
+            Some((Whole::Sum, false))
+        } else if name == "overall_min" {
+            Some((Whole::Min, false))
+        } else if name == "overall_max" {
+            Some((Whole::Max, false))
+        } else if name == "overall_avg" || name == "overall_mean" || name == "overall_average" {
+            Some((Whole::Mean, false))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+#[verus_spec(r => ensures r == (Part { at, says }))]
 const fn put(at: ByteSpan, says: Says) -> Part {
     Part { at, says }
 }
 
+#[verus_spec(r => ensures number_part(r, at, digits@))]
 fn number(at: ByteSpan, digits: &str) -> Part {
     put(at, Says::Literal(Literal::Number(digits.to_owned())))
 }
 
 /// The `NaN` that `number` gives, whose kind is a number's.
+#[verus_spec(r => ensures nan_part(r, at))]
 fn not_a_number(at: ByteSpan) -> Part {
     let text = put(at, Says::Literal(Literal::Text("NaN".to_owned())));
     let name = "number".to_owned();
@@ -366,22 +594,26 @@ fn not_a_number(at: ByteSpan) -> Part {
 }
 
 /// The null that `abs` gives of one, whose kind is a number's.
+#[verus_spec(r => ensures no_number_part(r, at))]
 fn no_number(at: ByteSpan) -> Part {
     let null = put(at, Says::Literal(Literal::Null));
     put(at, Says::Call(Function::Abs, "abs".to_owned(), vec![null]))
 }
 
+#[verus_spec(r => ensures is_text_part(r, at, of))]
 fn is_text(at: ByteSpan, of: Part) -> Part {
     let name = "is_text".to_owned();
     put(at, Says::Call(Function::IsText, name, vec![of]))
 }
 
+#[verus_spec(r => ensures choose_part(r, when, then, other))]
 fn choose(when: Part, then: Part, other: Part) -> Part {
     let at = when.at;
     let (when, then, other) = (Box::new(when), Box::new(then), Box::new(other));
     put(at, Says::Choose(when, then, other))
 }
 
+#[verus_spec(r => ensures equals_part(r, of, with))]
 fn equals(of: Part, with: Part) -> Part {
     let at = of.at;
     let with = Against::Part(Box::new(with));
@@ -389,6 +621,7 @@ fn equals(of: Part, with: Part) -> Part {
 }
 
 /// Two readings, by the name of what no page says.
+#[verus_spec(r => ensures either_part(r, name@, first, second))]
 fn either(name: &str, first: Part, second: Part) -> Part {
     let at = first.at;
     let (first, second) = (Box::new(first), Box::new(second));
@@ -397,10 +630,14 @@ fn either(name: &str, first: Part, second: Part) -> Part {
 
 /// What part of a hundred a value is of a sum. Of a sum of 0 it is null, or what the operator
 /// `/` gives, which no page says.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+#[verus_spec(r => ensures percent_part(r, name@, at, value, whole))]
 fn percent_of(name: &str, at: ByteSpan, value: Part, whole: Part) -> Part {
-    let is_zero = equals(whole.clone(), number(at, "0"));
-    let quotient = Says::Math(Box::new(value.clone()), Math::Over, Box::new(whole.clone()));
+    let is_zero = equals(copy_of(&whole), number(at, "0"));
+    let quotient = Says::Math(
+        Box::new(copy_of(&value)),
+        Math::Over,
+        Box::new(copy_of(&whole)),
+    );
     let of_zero = either("percent-of-zero", no_number(at), put(at, quotient));
     let percent = Says::Call(Function::Percent, name.to_owned(), vec![value, whole]);
     choose(is_zero, of_zero, put(at, percent))
@@ -438,7 +675,9 @@ fn over(name: &str) -> Option<Over> {
 
 /// The function a name is in a hunt, given so many arguments: a hunt has arrays and the
 /// edges of its time range. `len` of a list is told by what it is given.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): which function a name is, as SentinelOne's PowerQuery pages say;
+// `a_hunt_has_arrays_and_functions_of_their_elements` and
+// `the_length_of_one_of_two_lists_counts_elements` hold it
 fn hunt_function(name: &str, count: usize) -> Function {
     match name {
         "querystart" => Function::Start,
@@ -477,7 +716,10 @@ fn hunt_function(name: &str, count: usize) -> Function {
 }
 
 /// Whether a name is that of a function that gives a list.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): which of SentinelOne's functions give a list, as its PowerQuery pages say;
+// `a_name_of_a_function_that_gives_a_list_is_told` holds it
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == listing(name@))]
 pub(super) fn gives_list(name: &str) -> bool {
     let name = match name.strip_prefix("array_") {
         Some(of) if !of.starts_with("agg") && !of.starts_with("from") => of,
@@ -507,7 +749,8 @@ pub(super) fn gives_list(name: &str) -> bool {
 }
 
 /// The aggregates of a `group`.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): which functions SentinelOne's `group` page lists as aggregates;
+// `a_name_of_an_aggregate_of_a_group_is_told` holds it
 pub(super) fn is_aggregate(name: &str) -> bool {
     matches!(
         name,
@@ -545,7 +788,9 @@ pub(super) fn is_aggregate(name: &str) -> bool {
 
 /// What an aggregate gives of these arguments; `None` for one that is not given what it
 /// takes.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): what each aggregate takes and gives, as SentinelOne's `group` page says;
+// `a_group_reads_its_aggregates_from_columns` and
+// `an_aggregate_that_is_not_given_what_it_takes_is_unread_under_its_name` hold it
 fn gives(name: &str, args: &[Part]) -> Option<Gives> {
     let digits = |of: &Part| match &of.says {
         Says::Literal(Literal::Number(digits)) => Some(digits.clone()),
