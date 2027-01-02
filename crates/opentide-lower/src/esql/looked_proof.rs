@@ -27,7 +27,7 @@ use super::columns_proof::{
     apart, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_mark_begins,
     lemma_moved_at, lemma_one_one, lemma_over_flat, lemma_place_named, lemma_sort_own,
     lemma_stored_kinds, lemma_texts_in, lemma_unmarked_names, lemma_unnamed_unmarked,
-    lemma_unsorted_at, moved_row, seen, texts_in, tidy, tidy_row, unmarked,
+    lemma_unsorted_at, marked, moved_row, seen, texts_in, tidy, tidy_row, unmarked,
 };
 use super::expanded_proof::bare;
 use super::expr::open_name;
@@ -809,7 +809,7 @@ proof fn lemma_beside(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     ensures
         flat_row(beside_row(l, row, other)),
         forall|c: Text|
-            "$lookup."@.is_prefix_of(c) && !under_names(l).contains(c) ==> #[trigger] value_at(
+            marked(c) && !under_names(l).contains(c) ==> #[trigger] value_at(
                 beside_row(l, row, other),
                 c,
             ) is Missing,
@@ -824,8 +824,7 @@ proof fn lemma_beside(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     assert forall|n: Text| l.mark.is_prefix_of(#[trigger] (l.mark + n)) by {
         lemma_marked(l, cols, n);
     }
-    assert forall|c: Text|
-        "$lookup."@.is_prefix_of(c) && !under_names(l).contains(c) implies #[trigger] value_at(
+    assert forall|c: Text| marked(c) && !under_names(l).contains(c) implies #[trigger] value_at(
         r,
         c,
     ) is Missing by {
@@ -1028,10 +1027,7 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     lemma_over_flat(kept, more);
     assert(unmarked(out)) by {
         lemma_unmarked_names();
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            out,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(out, c) is Missing by {
             assert forall|x: Text| #[trigger] to(x) != c by {}
             lemma_record_none(l.read, to, of, c);
             lemma_over(kept, more, c);
@@ -2114,9 +2110,7 @@ pub(super) proof fn lemma_lookup_premises_meet(index: Text, mark: Text)
     assert forall|c: Text| #[trigger] holds(row, c) implies c == "u"@ by {}
     assert(in_order(row) && flat_row(row));
     assert(is_index(e, l));
-    assert forall|i: int| 0 <= i < row.len() implies !"$lookup."@.is_prefix_of(
-        (#[trigger] row[i]).0,
-    ) by {
+    assert forall|i: int| 0 <= i < row.len() implies !marked((#[trigger] row[i]).0) by {
         lemma_mark_begins("u"@);
     }
     lemma_unnamed_unmarked(row);
