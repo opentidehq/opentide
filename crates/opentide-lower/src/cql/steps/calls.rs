@@ -41,6 +41,7 @@ mod self_filtered_lemmas;
 mod self_joined;
 pub(in crate::cql) mod sort_asked;
 pub(in crate::cql) mod sort_built;
+mod sort_into;
 mod sort_itself;
 mod split_listed;
 mod sums;

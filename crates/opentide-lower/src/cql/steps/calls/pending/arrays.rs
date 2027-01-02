@@ -144,20 +144,29 @@ impl Lowerer<'_> {
         };
         proof! {
             lemma_list_columns_of(flow.cols.lists.of(), asked.name@);
+            lemma_list_columns_of(flow.cols.lists.of(), asked.out@);
         }
-        // The texts of one column sorted into itself are proved.
-        if asked.number || asked.out != asked.name || !flow.cols.lists.contains(&asked.name) {
+        // The texts of one column sorted into itself, or into another, are proved.
+        if asked.number
+            || !flow.cols.lists.contains(&asked.name)
+            || !flow.cols.lists.contains(&asked.out)
+        {
             self.sort_other(call, asked, flow, at);
             return;
         }
         proof_decl! {
             let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
         }
-        proof_with! { Ghost(call.at) }
-        self.sort_itself(&asked.name, asked.order, flow, at);
+        if asked.out == asked.name {
+            proof_with! { Ghost(call.at) }
+            self.sort_itself(&asked.name, asked.order, flow, at);
+        } else {
+            proof_with! { Ghost(call.at) }
+            self.sort_into(&asked.name, &asked.out, asked.order, flow, at);
+        }
         proof! {
-            let name = asked.name@;
-            let s = each_by(sort_does(query, layout, name, false, asked.order is Desc, name, call.at));
+            let (name, out) = (asked.name@, asked.out@);
+            let s = each_by(sort_does(query, layout, name, false, asked.order is Desc, out, call.at));
             reveal_strlit("split");
             reveal_strlit("splitString");
             reveal_strlit("array:filter");

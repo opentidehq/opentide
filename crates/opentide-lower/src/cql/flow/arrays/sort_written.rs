@@ -402,6 +402,99 @@ pub(in crate::cql) open spec fn sorted_in_place(
             ) && alike(made, event_of(g, query, list_in(cols, array), new))
 }
 
+/// Whether `v` is the elements of the array in an order of texts that the page allows, as a
+/// column holds what the subquery of the sort gives.
+pub(in crate::cql) open spec fn sorted_values(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+    down: bool,
+    v: Value,
+) -> bool {
+    let items = elements_of(asked(g, query, cols, row), array);
+    &&& flat(v)
+    &&& exists|turn: Seq<int>|
+        {
+            &&& #[trigger] is_order(turn, items.len())
+            &&& arranged(rows_asked(g), in_turn(items, turn), false, down)
+            &&& v == one(Value::List(in_turn(items, turn)))
+        }
+}
+
+/// What the term of the subquery of the sorted texts gives at a place is such a value.
+pub(in crate::cql) proof fn lemma_sorted_texts_turned(
+    g: Ground,
+    w: World,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+    order: Dir,
+    by: Order,
+    values: formal::Json,
+    r: formal::Json,
+    x: means::Term,
+    held_value: Value,
+    here: Scope,
+)
+    requires
+        sound(g, query, cols, row),
+        cols.lists.contains(list_column(array)),
+        rows_asked(g).env == w.env,
+        sorts_texts(
+            choose|plan: formal::Json| #[trigger] sorts_texts(plan, by.formal(), values, r),
+            by.formal(),
+            values,
+            r,
+        ),
+        by_texts(by, order),
+        says_term(r, x),
+        forall|y: means::Term, there: Scope|
+            says_term(values, y) && #[trigger] crate::told::alike(there, here) ==> #[trigger] term(
+                w,
+                y,
+                there,
+            ) == Ok::<Value, Stop>(held_value),
+        forall|maps: Maps| #[trigger]
+            elements(held_value, maps) == elements_of(asked(g, query, cols, row), array),
+    ensures
+        term(w, x, here) matches Ok(v) && sorted_values(
+            g,
+            query,
+            cols,
+            row,
+            array,
+            order is Desc,
+            v,
+        ),
+{
+    let items = elements_of(asked(g, query, cols, row), array);
+    lemma_column_reads(g, query, cols, row, array);
+    assert forall|i: int| 0 <= i < items.len() implies texted(#[trigger] items[i]) by {
+        assert(!(items[i] is Map) && !(items[i] is List) && !(items[i] is Missing));
+    }
+    lemma_sorted_texts_worth(rows_asked(g), w, order, by, values, r, x, items, held_value, here);
+    let turn = choose|turn: Seq<int>|
+        {
+            let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
+            &&& #[trigger] is_order(turn, items.len())
+            &&& arranged(rows_asked(g), sorted, false, order is Desc)
+            &&& term(w, x, here) == Ok::<Value, Stop>(one(Value::List(sorted)))
+        };
+    assert(Seq::new(items.len(), |i: int| items[turn[i]]) =~= in_turn(items, turn));
+    lemma_turned_flat(items, turn);
+    let sorted = in_turn(items, turn);
+    let v = one(Value::List(sorted));
+    assert(flat(v)) by {
+        reveal_with_fuel(one, 3);
+        if sorted.len() == 1 {
+            assert(!(sorted[0] is List) && !(sorted[0] is Map) && !(sorted[0] is Missing));
+        }
+    }
+}
+
 /// `array:sort()` of texts of one column into itself: whatever the term of the subquery
 /// gives at a place, the row with it in the list shows what the stage says.
 pub(in crate::cql) proof fn lemma_sorted_texts_gives(
@@ -452,29 +545,19 @@ pub(in crate::cql) proof fn lemma_sorted_texts_gives(
             v,
         ),
 {
+    lemma_sorted_texts_turned(g, w, query, cols, row, array, order, by, values, r, x, held_value,
+        here);
     let items = elements_of(asked(g, query, cols, row), array);
-    lemma_column_reads(g, query, cols, row, array);
-    assert forall|i: int| 0 <= i < items.len() implies texted(#[trigger] items[i]) by {
-        assert(!(items[i] is Map) && !(items[i] is List) && !(items[i] is Missing));
-    }
-    lemma_sorted_texts_worth(rows_asked(g), w, order, by, values, r, x, items, held_value, here);
+    let v = term(w, x, here)->Ok_0;
+    assert(sorted_values(g, query, cols, row, array, order is Desc, v));
     let turn = choose|turn: Seq<int>|
         {
-            let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
             &&& #[trigger] is_order(turn, items.len())
-            &&& arranged(rows_asked(g), sorted, false, order is Desc)
-            &&& term(w, x, here) == Ok::<Value, Stop>(one(Value::List(sorted)))
+            &&& arranged(rows_asked(g), in_turn(items, turn), false, order is Desc)
+            &&& v == one(Value::List(in_turn(items, turn)))
         };
-    assert(Seq::new(items.len(), |i: int| items[turn[i]]) =~= in_turn(items, turn));
-    lemma_turned_flat(items, turn);
+    lemma_column_reads(g, query, cols, row, array);
     let sorted = in_turn(items, turn);
-    let v = one(Value::List(sorted));
-    assert(flat(v)) by {
-        reveal_with_fuel(one, 3);
-        if sorted.len() == 1 {
-            assert(!(sorted[0] is List) && !(sorted[0] is Map) && !(sorted[0] is Missing));
-        }
-    }
     assert forall|new: Record| #[trigger] list_set(row, new, array, v) implies sound(
         g,
         query,

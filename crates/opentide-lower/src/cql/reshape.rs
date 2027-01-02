@@ -266,10 +266,7 @@ impl Lowerer<'_> {
             }
             self.up_to_gap(held, at)
         };
-        let most = self.whole(i64::from(i32::MAX), at);
-        let rest = self.at(Term::call("slice", vec![old, count, most]), at);
-        let merged = Term::call("list_concat", vec![written.again(), rest]);
-        let mut merged = self.at(merged, at);
+        let mut merged = self.behind_written(written.again(), old, at);
         if let Some((name, stays)) = gone {
             if let Some((longer, answer)) = stays {
                 let either = Term::choose(vec![(longer, answer)], Some(merged));

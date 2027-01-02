@@ -1165,6 +1165,107 @@ fn filter_asked(call: &Call) -> Option<(String, String, String, &Arg)> {
 
 verus! {
 
+/// What the list of some values with the rest of another behind them is: where they are
+/// more than a number counts, they stand alone.
+pub(in crate::cql) open spec fn behind_value(k: Seq<Value>, items: Seq<Value>) -> Seq<Value> {
+    if k.len() > i64::MAX {
+        k
+    } else {
+        merged(k, items)
+    }
+}
+
+/// `list_concat` of a value and of the `slice` of a list behind as many of its elements is
+/// worth [`behind_value`].
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_rest_worth(
+    w: World,
+    s: Scope,
+    old: Term,
+    count: Term,
+    cut: Term,
+    first: Term,
+    rest: Term,
+    joined: Term,
+    both: Term,
+    from: Value,
+    items: Seq<Value>,
+    f: Value,
+    k: Seq<Value>,
+)
+    requires
+        made_call(cut, means::Function::Slice, seq![old, count]),
+        made_call(joined, means::Function::ListConcat, seq![first, rest]),
+        forall|x: means::Term| #[trigger]
+            says_term(rest.formal(), x) ==> says_term(cut.formal(), x),
+        forall|x: means::Term| #[trigger]
+            says_term(both.formal(), x) ==> says_term(joined.formal(), x),
+        !(from is Missing),
+        items_of_value(from) == items,
+        !(f is Missing),
+        items_of_value(f) == k,
+        flat_items(k),
+        flat_items(items),
+        worth(w, old, s, from),
+        worth(w, count, s, how_many(f)),
+        worth(w, first, s, f),
+    ensures
+        worth(w, both, s, Value::List(behind_value(k, items))),
+{
+    let many = how_many(f);
+    let skipped = if k.len() < items.len() {
+        k.len() as int
+    } else {
+        items.len() as int
+    };
+    let tail = if k.len() <= i64::MAX {
+        Value::List(items.skip(skipped))
+    } else {
+        Value::Missing
+    };
+    if k.len() <= i64::MAX {
+        assert(many == Value::Int(k.len() as int));
+        assert(slice(items, k.len() as int, None) =~= items.skip(skipped));
+        lemma_slice_from(w.env, from, k.len() as int);
+    } else {
+        assert(many is Missing);
+        lemma_slice_of_none(w.env, from);
+    }
+    let cut_of = seq![old, count];
+    assert forall|i: int| 0 <= i < cut_of.len() implies worth(
+        w,
+        #[trigger] cut_of[i],
+        s,
+        seq![from, many][i],
+    ) by {}
+    lemma_call_worth(w, cut, means::Function::Slice, cut_of, s, seq![from, many], tail);
+    assert(worth(w, rest, s, tail));
+    lemma_two_lists_worth(w, joined, seq![first, rest], s, f, tail);
+    let all = if k.len() <= i64::MAX {
+        merged(k, items)
+    } else {
+        k
+    };
+    assert(present(k + items_of_value(tail)) =~= all) by {
+        if k.len() <= i64::MAX {
+            assert(all == k + items.skip(skipped));
+            assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Missing) by {
+                if i >= k.len() {
+                    assert(all[i] == items[skipped + (i - k.len())]);
+                } else {
+                    assert(all[i] == k[i]);
+                }
+            }
+            lemma_all_present(all);
+        } else {
+            lemma_all_present(k);
+            reveal(Seq::filter);
+            assert((k + seq![Value::Missing]).drop_last() =~= k);
+        }
+    }
+    assert(worth(w, both, s, Value::List(all)));
+}
+
 /// What the term of a list that has the rest of another behind it is worth.
 #[verifier::spinoff_prover]
 proof fn lemma_merged_worth(
@@ -1221,58 +1322,8 @@ proof fn lemma_merged_worth(
             ),
         ),
 {
-    let many = how_many(Value::List(k));
-    let skipped = if k.len() < items.len() {
-        k.len() as int
-    } else {
-        items.len() as int
-    };
-    let tail = if k.len() <= i64::MAX {
-        Value::List(items.skip(skipped))
-    } else {
-        Value::Missing
-    };
-    if k.len() <= i64::MAX {
-        assert(many == Value::Int(k.len() as int));
-        assert(slice(items, k.len() as int, None) =~= items.skip(skipped));
-        lemma_slice_from(w.env, from, k.len() as int);
-    } else {
-        assert(many is Missing);
-        lemma_slice_of_none(w.env, from);
-    }
-    let cut_of = seq![old, count];
-    assert forall|i: int| 0 <= i < cut_of.len() implies worth(
-        w,
-        #[trigger] cut_of[i],
-        s,
-        seq![from, many][i],
-    ) by {}
-    lemma_call_worth(w, cut, means::Function::Slice, cut_of, s, seq![from, many], tail);
-    assert(worth(w, rest, s, tail));
-    lemma_two_lists_worth(w, joined, seq![first, rest], s, Value::List(k), tail);
-    let all = if k.len() <= i64::MAX {
-        merged(k, items)
-    } else {
-        k
-    };
-    assert(present(k + items_of_value(tail)) =~= all) by {
-        if k.len() <= i64::MAX {
-            assert(all == k + items.skip(skipped));
-            assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Missing) by {
-                if i >= k.len() {
-                    assert(all[i] == items[skipped + (i - k.len())]);
-                } else {
-                    assert(all[i] == k[i]);
-                }
-            }
-            lemma_all_present(all);
-        } else {
-            lemma_all_present(k);
-            reveal(Seq::filter);
-            assert((k + seq![Value::Missing]).drop_last() =~= k);
-        }
-    }
-    assert(worth(w, both, s, Value::List(all)));
+    lemma_rest_worth(w, s, old, count, cut, first, rest, joined, both, from, items, Value::List(k), k);
+    let all = behind_value(k, items);
     let v = Value::List(
         if crate::told::second(w.env, "cql:eval_target"@) {
             k
