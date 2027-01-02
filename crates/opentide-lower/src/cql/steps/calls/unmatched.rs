@@ -2,7 +2,7 @@
 //! of the file has in the column.
 //!
 //! `file`, `field` and `column`, which "defaults to the field parameter"; without `mode`,
-//! `include`, `nrows` and `strict` a cell is compared "using exact string matching", in
+//! `include` and `nrows` a cell is compared "using exact string matching", in
 //! its letter case or, with `ignoreCase=true`, in any, or, with `mode=cidr`, by the field's
 //! address in a subnet of the column, and the negated function "acts as
 //! a filter and does not perform any transformation" (functions-match). Every other form, a name that the query gives a table
@@ -633,6 +633,7 @@ proof fn lemma_marks_said(
 #[verifier::spinoff_prover]
 proof fn lemma_lookup(
     h: How,
+    strict: bool,
     last: formal::Json,
     main: formal::Json,
     input: formal::Json,
@@ -686,11 +687,11 @@ proof fn lemma_lookup(
             s,
             behind(
                 may,
-                looked_up(file_rows(file), usual(h, fields, columns), false, "_now"@, true),
+                looked_up(file_rows(file), usual(h, fields, columns, strict), false, "_now"@, true),
             ),
         ),
 {
-    let stage = looked_up(file_rows(file), usual(h, fields, columns), false, "_now"@, true);
+    let stage = looked_up(file_rows(file), usual(h, fields, columns, strict), false, "_now"@, true);
     let mid = unmarked(s);
     assert(an_order(mid.by)) by {
         assert forall|g: Ground, a: Record, b: Record| #[trigger] (mid.by)(g, a, b) by {}
@@ -721,7 +722,7 @@ proof fn lemma_lookup(
             g,
             events,
             file,
-            usual(h, fields, columns),
+            usual(h, fields, columns, strict),
             fields,
             columns,
             "_now"@,
@@ -753,6 +754,7 @@ proof fn lemma_lookup(
 #[verifier::spinoff_prover]
 proof fn lemma_says_unmatched(
     h: How,
+    strict: bool,
     query: Text,
     before: Layout,
     call: Call,
@@ -779,14 +781,14 @@ proof fn lemma_says_unmatched(
         defined_table(query, file) is None,
         super::usual_words::mode_said(args_of(call), h.mode),
         switch(args_of(call), "ignoreCase"@, false) == Some(h.ignore),
-        switch(args_of(call), "strict"@, true) == Some(true),
+        switch(args_of(call), "strict"@, true) == Some(strict),
     ensures
         join_not_means(
             query,
             before,
             call,
             depth,
-            looked_up(file_rows(file), usual(h, fields, columns), false, "_now"@, true),
+            looked_up(file_rows(file), usual(h, fields, columns, strict), false, "_now"@, true),
             after,
         ),
 {
@@ -864,7 +866,7 @@ proof fn lemma_says_unmatched(
 }
 
 /// The lookup of the usual form.
-pub open spec fn usual(h: How, fields: Seq<Text>, columns: Seq<Text>) -> Lookup {
+pub open spec fn usual(h: How, fields: Seq<Text>, columns: Seq<Text>, strict: bool) -> Lookup {
     Lookup {
         fields: fields,
         columns: columns,
@@ -872,7 +874,7 @@ pub open spec fn usual(h: How, fields: Seq<Text>, columns: Seq<Text>) -> Lookup 
         ignore_case: h.ignore,
         include: Include::All,
         nrows: match_rows(),
-        strict: true,
+        strict: strict,
     }
 }
 
@@ -1249,9 +1251,11 @@ impl Lowerer<'_> {
         let Some((cidr, ignore)) = super::usual_words::mode_written(call) else {
             return false;
         };
-        let Some(true) = switched(call, "strict", true) else {
+        // `!match()` keeps the events without a row whatever `strict` says.
+        if switched(call, "strict", true).is_none() {
             return false;
-        };
+        }
+        proof_decl! { let ghost strict = switch(args_of(*call), "strict"@, true)->0; }
         let Some(file_arg) = given(call, "file") else {
             return false;
         };
@@ -1308,7 +1312,7 @@ impl Lowerer<'_> {
         proof! {
             let (file_, field_, column) = (file@, texts_of(fields@), texts_of(columns@));
             let shape = start.shape(query);
-            let stage = looked_up(file_rows(file_), usual(h, field_, column), false, "_now"@, true);
+            let stage = looked_up(file_rows(file_), usual(h, field_, column, strict), false, "_now"@, true);
             let last = flow.plan.formal();
             assert(self.plans() == plans);
             lemma_plans_vendors(*self);
@@ -1342,7 +1346,7 @@ impl Lowerer<'_> {
             lemma_marks_said(last, input, marked, none_found, keys, params_said);
             assert(row_found(true) == super::super::super::unmatched::mark());
             lemma_look_up(last, input, marked, plans, none_found, cond, file_, keys);
-            lemma_lookup(h, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
+            lemma_lookup(h, strict, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
 
@@ -1354,7 +1358,7 @@ impl Lowerer<'_> {
                 assert(column == field_);
             }
             reveal_strlit("match");
-            lemma_says_unmatched(h, query, before, *call, depth, file_, field_, column, flow.cols.layout());
+            lemma_says_unmatched(h, strict, query, before, *call, depth, file_, field_, column, flow.cols.layout());
         }
         true
     }

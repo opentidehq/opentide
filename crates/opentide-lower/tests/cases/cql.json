@@ -29954,5 +29954,28 @@
     "b": "9007199254740993"
    }
   ]
- }
+ },
+{
+ "name": "a negated match with strict=false drops the events a row has, as without it",
+ "query": "!match(file=\"m.csv\", field=u, strict=false) | table([u])",
+ "covers": [
+  "function::match"
+ ],
+ "says": "documented",
+ "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+ "events": [
+  {"fields": {"u": "Ada"}},
+  {"fields": {"u": "bob"}}
+ ],
+ "environment": {
+  "references": {
+   "m.csv": [
+    {"u": "Ada"}
+   ]
+  }
+ },
+ "rows": [
+  {"u": "bob"}
+ ]
+}
 ]
