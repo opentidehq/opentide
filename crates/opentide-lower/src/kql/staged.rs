@@ -38,6 +38,7 @@ use super::frame::{
     lemma_given_here, moment, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
+use super::kept::{are_kept, covers_kept};
 #[cfg(verus_keep_ghost)]
 use super::keyed_stage::{covers_keyed, walks_keyed};
 use super::matched::covers_join;
@@ -783,7 +784,11 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         // number gets ([`placed`]).
         Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
             let y = placed(t, x, true);
-            (covers_expand(q, t, y) && none_cast(y)) || covers_computed(q, t, y)
+            (covers_expand(q, t, y) && none_cast(y)) || covers_kept(q, t, y) || covers_computed(
+                q,
+                t,
+                y,
+            )
         },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,
@@ -1093,10 +1098,10 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             aggs@,
         )),
         // Nor is one of computed lists where a column is called as one that a list is set in.
-        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !(are_computed(
+        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !are_kept(
             known(from.columns@),
             x,
-        ) && forall|k: int|
+        ) && !(are_computed(known(from.columns@), x) && forall|k: int|
             0 <= k < x.lists@.len() ==> !has_column(
                 known(from.columns@),
                 #[trigger] hides_as(x, k),
@@ -1132,6 +1137,7 @@ proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
         ({
             let y = placed(t, x, true);
             &&& covers_expand(q, t, y) && none_cast(y) ==> are_plain_lists(t.columns, x)
+            &&& covers_kept(q, t, y) ==> are_kept(t.columns, x)
             &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
                 0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
         }),
@@ -1142,6 +1148,17 @@ proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
         assert(some_lists(t.columns, x, x.lists@.len())) by {
             assert(some_lists(t.columns, y, y.lists@.len()));
         }
+    }
+    if covers_kept(q, t, y) {
+        assert(some_lists(t.columns, x, x.lists@.len())) by {
+            assert(some_lists(t.columns, y, y.lists@.len()));
+        }
+        assert(y.later == x.later);
+        assert forall|k: int| 0 <= k < x.lists@.len() implies hides_as(y, k) == #[trigger] hides_as(
+            x,
+            k,
+        ) by {}
+        assert(are_kept(t.columns, x));
     }
     if covers_computed(q, t, y) {
         assert(some_computed(t.columns, x, x.lists@.len())) by {

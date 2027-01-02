@@ -31,7 +31,7 @@ pub struct Pin {
     /// The modules that may hold no proof and no classification yet.
     #[serde(default)]
     pub modules: Modules,
-    /// The crates whose proofs still print warnings.
+    /// What a proof that prints a warning does to the run.
     #[serde(default)]
     pub warnings: Warnings,
     /// The formatter of what stays in `verus!`.
@@ -141,8 +141,8 @@ pub struct Functions {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Warnings {
-    /// Whether a crate of `left` that is not at its number fails `cargo xtask verify`, or is only
-    /// printed.
+    /// Whether a crate of `left` that is not at its number fails `cargo xtask verify`, and so does a
+    /// trigger that the solver drops. `false`: both are only printed.
     pub enforce: bool,
     /// For each crate, how many places have a warning; a crate not listed has none, which always
     /// holds.
@@ -411,6 +411,13 @@ version = "0.0.0-1"
         assert_eq!(select(&pin, &[]).unwrap(), ["a", "b"]);
         assert_eq!(select(&pin, &["b".to_owned()]).unwrap(), ["b"]);
         assert!(select(&pin, &["z".to_owned()]).is_err());
+    }
+
+    /// #6103: a table that is taken out would read as `enforce = false` and let every warning by.
+    #[test]
+    fn the_workspace_lets_no_warning_by() {
+        let pin = Pin::parse(include_str!("../../verus.toml")).unwrap();
+        assert!(pin.warnings.enforce && pin.warnings.left.is_empty());
     }
 
     #[test]
