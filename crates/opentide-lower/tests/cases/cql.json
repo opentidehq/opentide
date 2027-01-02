@@ -33378,5 +33378,33 @@
     "most": 5
    }
   ]
+ },
+ {
+  "name": "spans start at a boundary of an offset that is no whole number of quarter hours",
+  "query": "bucket(span=5min, timezone=\"+00:07\")",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bucket.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:04:00Z",
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767225780000,
+    "_count": 1
+   }
+  ]
  }
 ]

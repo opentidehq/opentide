@@ -67,6 +67,8 @@ pub mod branches;
 #[cfg(verus_keep_ghost)]
 pub mod bridge;
 #[cfg(verus_keep_ghost)]
+pub mod buckets;
+#[cfg(verus_keep_ghost)]
 pub mod chain;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
