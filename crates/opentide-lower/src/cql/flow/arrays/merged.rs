@@ -56,8 +56,8 @@ pub(in crate::cql) proof fn lemma_merged_written(
     requires
         new.len() <= i64::MAX,
         old.len() <= i64::MAX,
-        forall|i: nat|
-            #[trigger] x(nth(to, i)) == if i < old.len() {
+        forall|i: nat| #[trigger]
+            x(nth(to, i)) == if i < old.len() {
                 old[i as int]
             } else {
                 Value::Missing
@@ -178,11 +178,12 @@ pub(in crate::cql) proof fn lemma_into_list(
     };
     if stays {
         lemma_reads_column(g, query, cols, row, to);
-        assert forall|i: nat| #[trigger] x(nth(to, i)) == if i < old.len() {
-            old[i as int]
-        } else {
-            Value::Missing
-        } by {
+        assert forall|i: nat| #[trigger]
+            x(nth(to, i)) == if i < old.len() {
+                old[i as int]
+            } else {
+                Value::Missing
+            } by {
             lemma_element_read(g, query, cols, row, to, i);
         }
         lemma_merged_written(x, to, kept, old);

@@ -3,6 +3,8 @@
 //! the tests of the function. The result overwrites the array. Where an array held as
 //! fields has more elements than are read, the output is LogScale's.
 
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::merged::{lemma_into_list, merged};
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::arg_written;
@@ -388,6 +390,179 @@ proof fn lemma_values_written(
     }
     assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
     assert(eval_does(query, cols, depth, array, var, to, tests, assignment, at)(g, x, parted));
+}
+
+/// What the function writes of values that a field holds are such values.
+proof fn lemma_out_flat(
+    q: Asked,
+    var: Text,
+    to: Text,
+    tests: Seq<Step>,
+    expr: Expr,
+    depth: nat,
+    items: Seq<Value>,
+)
+    requires
+        flat_items(items),
+        one_strings_made(q, x_array(), var, to, expr, depth),
+    ensures
+        ({
+            let out = present(
+                items.filter(passes(q, var, tests, depth)).map_values(
+                    made_of(q, var, to, expr, depth),
+                ),
+            );
+            flat_items(out) && out.len() <= items.len() && out == items.filter(
+                passes(q, var, tests, depth),
+            ).map_values(made_of(q, var, to, expr, depth)).filter(|v: Value| there(v))
+        }),
+{
+    let hold = passes(q, var, tests, depth);
+    let make = made_of(q, var, to, expr, depth);
+    let kept = items.filter(hold);
+    let all = kept.map_values(make);
+    let out = present(all);
+    lemma_present_has(all);
+    let keep = |v: Value| there(v);
+    items.lemma_filter_len(hold);
+    all.lemma_filter_len(keep);
+    assert forall|i: int| 0 <= i < out.len() implies !(#[trigger] out[i] is Map) && !(
+    out[i] is List) && !(out[i] is Missing) by {
+        assert(all.filter(keep).contains(out[i]));
+        all.lemma_filter_contains_rev(keep, out[i]);
+        all.lemma_filter_pred(keep, i);
+        let k = choose|k: int| 0 <= k < all.len() && all[k] == out[i];
+        let u = kept[k];
+        assert(kept.contains(u));
+        items.lemma_filter_contains_rev(hold, u);
+        assert(one_string(u));
+        assert(one_string(make(u)));
+    }
+}
+
+/// The same into another list column, where what it holds past the written ones may stay.
+#[verifier::spinoff_prover]
+proof fn lemma_eval_into(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    depth: nat,
+    array: Text,
+    var: Text,
+    to: Text,
+    tests: Seq<Step>,
+    assignment: Assignment,
+    at: ByteSpan,
+)
+    requires
+        sound(g, query, cols, row),
+        to != array,
+        vendors(g),
+        cols.lists.contains(list_column(array)),
+        cols.lists.contains(list_column(to)),
+        one_strings_made(
+            asked(g, query, cols, row),
+            x_array(),
+            var,
+            to,
+            *assignment.value,
+            depth + 1,
+        ),
+        list_set(
+            row,
+            new,
+            to,
+            Value::List(
+                {
+                    let q = asked(g, query, cols, row);
+                    let k = items_of_value(
+                        evals(q, array, var, to, tests, *assignment.value, depth + 1, at),
+                    );
+                    if crate::told::second(q.env, "cql:eval_target"@) || k.len() > i64::MAX {
+                        k
+                    } else {
+                        merged(k, elements_of(q, to))
+                    }
+                },
+            ),
+        ),
+    ensures
+        sound(g, query, list_in(cols, to), new),
+        exists|made: Event| #[trigger]
+            eval_does(query, cols, depth, array, var, to, tests, assignment, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, to), new)),
+{
+    let q = asked(g, query, cols, row);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, list_in(cols, to), new);
+    assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
+    let items = elements_of(q, array);
+    lemma_column_reads(g, query, cols, row, array);
+    lemma_column_reads(g, query, cols, row, to);
+    assert(eval_items(q, array) == items);
+    let hold = passes(q, var, tests, depth + 1);
+    let make = made_of(q, var, to, *assignment.value, depth + 1);
+    lemma_out_flat(q, var, to, tests, *assignment.value, depth + 1, items);
+    let out = present(items.filter(hold).map_values(make));
+    assert(items_of_value(evals(q, array, var, to, tests, *assignment.value, depth + 1, at))
+        == out);
+    let stays = rows::stays(rows_asked(g), array, to);
+    assert(stays == !crate::told::second(q.env, "cql:eval_target"@));
+    let does = eval_does(query, cols, depth, array, var, to, tests, assignment, at);
+    if unnumbered(x, array) || stays && unnumbered(x, to) {
+        let old = elements_of(q, to);
+        let all = if stays && out.len() <= i64::MAX {
+            merged(out, old)
+        } else {
+            out
+        };
+        assert(flat_items(all)) by {
+            assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Map) && !(
+            all[i] is List) && !(all[i] is Missing) by {
+                if i >= out.len() {
+                    assert(all[i] == old[old.len() - (all.len() - i)]);
+                } else {
+                    assert(all[i] == out[i]);
+                }
+            }
+        }
+        assert(flat_value(Value::List(all)));
+        lemma_still_sound(g, query, cols, row, new, to, Value::List(all));
+        assert(does(g, x, y));
+    } else {
+        lemma_reads_column(g, query, cols, row, array);
+        assert(out.len() <= i64::MAX);
+        lemma_into_list(g, query, cols, row, new, to, out, stays);
+        let body = eval_element(q, depth, var, to, tests, assignment);
+        let each = |u: Value| evaluated(x, var, body, to, u);
+        assert forall|i: int| 0 <= i < items.len() implies #[trigger] each(items[i]) == if hold(
+            items[i],
+        ) {
+            make(items[i])
+        } else {
+            Value::Missing
+        } by {
+            let u = items[i];
+            assert(one_string(u));
+            lemma_evaluated(q, x, var, to, tests, assignment, depth, u);
+        }
+        lemma_passed_made(items, hold, make, each);
+        let keep = |v: Value| there(v);
+        assert(out == items.map_values(each).filter(keep));
+        let wrote = written(x, to, 0, out, stays);
+        let parted = choose|made: Event| #[trigger]
+            but_for_the_name(wrote, made, to) && alike(made, y);
+        assert(rows::array_eval(rows_asked(g), x, array, var, body, to, wrote)) by {
+            assert(rows::reads(x, array, items));
+        }
+        assert(but_for_the_name(wrote, parted, to));
+        assert(does(g, x, parted));
+    }
 }
 
 /// The event of such a row is what the meaning asks behind the one before.
@@ -1033,7 +1208,7 @@ impl Lowerer<'_> {
         };
         if self.depth >= DEPTH - 1
             || name.as_str().unicode_len() == 0
-            || name != to
+            || name != to && (!flow.cols.lists.contains(&name) || !flow.cols.lists.contains(&to))
             || flow.cols.taken(&var)
         {
             return false;
@@ -1053,10 +1228,30 @@ impl Lowerer<'_> {
         let Some(value) = value else {
             return false;
         };
+        proof_decl! { let ghost evaluated_term = value; }
+        let value = if name != to {
+            self.merged_over(value, &to, &flow.cols, at)
+        } else {
+            value
+        };
         proof_decl! {
             let ghost (query, layout, depth) = (self.query@, flow.cols.layout(), old(self).depth as nat);
             let ghost tests = steps@.take(count as int);
-            let ghost says: spec_fn(Asked) -> Value = |q: Asked| evals(q, name@, var@, to@, tests, *assignment.value, depth + 1, call.at);
+            let ghost says: spec_fn(Asked) -> Value = |q: Asked| {
+                let all = evals(q, name@, var@, to@, tests, *assignment.value, depth + 1, call.at);
+                if name@ == to@ {
+                    all
+                } else {
+                    let k = items_of_value(all);
+                    Value::List(
+                        if crate::told::second(q.env, "cql:eval_target"@) || k.len() > i64::MAX {
+                            k
+                        } else {
+                            merged(k, elements_of(q, to@))
+                        },
+                    )
+                }
+            };
             let ghost does = eval_does(query, layout, depth, name@, var@, to@, tests, *assignment, call.at);
         }
         proof! {
@@ -1079,7 +1274,33 @@ impl Lowerer<'_> {
                 let q = asked(g, query, layout, row);
                 assert(place.sees(q, w, here));
                 assert(one_strings_made(q, x_array(), var@, to@, *assignment.value, depth + 1));
-                lemma_eval_gives(g, query, layout, row, new, depth, name@, var@, to@, tests, *assignment, call.at);
+                if name@ == to@ {
+                    lemma_eval_gives(g, query, layout, row, new, depth, name@, var@, to@, tests, *assignment, call.at);
+                } else {
+                    lemma_eval_into(g, query, layout, row, new, depth, name@, var@, to@, tests, *assignment, call.at);
+                }
+            }
+        }
+        proof! {
+            let (query, layout) = (self.query@, flow.cols.layout());
+            let depth = old(self).depth as nat;
+            assert forall|w: World, s: Scope| #[trigger] place.sees(asked(ground(w), query, layout, s.row), w, s)
+                && sound(ground(w), query, layout, s.row)
+                implies worth(w, value, s, says(asked(ground(w), query, layout, s.row))) by {
+                let g = ground(w);
+                let q = asked(g, query, layout, s.row);
+                assert(q.env == w.env);
+                let tests = steps@.take(count as int);
+                let all = evals(q, name@, var@, to@, tests, *assignment.value, depth + 1, call.at);
+                assert(worth(w, evaluated_term, s, all));
+                if name@ != to@ {
+                    assert(one_strings_made(q, x_array(), var@, to@, *assignment.value, depth + 1));
+                    lemma_column_reads(g, query, layout, s.row, name@);
+                    let items = elements_of(q, name@);
+                    lemma_out_flat(q, var@, to@, tests, *assignment.value, depth + 1, items);
+                    assert(eval_items(q, name@) == items);
+                    assert(worth(w, evaluated_term, s, Value::List(items_of_value(all))));
+                }
             }
         }
         proof_with! { Ghost(says), Ghost(does) }
