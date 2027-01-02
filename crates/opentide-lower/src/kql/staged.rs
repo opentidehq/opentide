@@ -1561,10 +1561,7 @@ proof fn lemma_invoked_beside(q: Asked, t: Tabled, s: Stage)
                             f.takes@.len(),
                             1,
                         ).insert(f.takes@[0].number as nat, super::meaning::Bound::Table(t));
-                        super::sourced::lemma_tabled_beside(
-                            Asked { given, ..outside(q) },
-                            b,
-                        );
+                        super::sourced::lemma_tabled_beside(Asked { given, ..outside(q) }, b);
                     }
                 }
             }

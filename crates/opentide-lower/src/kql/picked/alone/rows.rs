@@ -32,8 +32,8 @@ use super::super::super::narrowed::read;
 use super::super::super::projected::lemma_filled;
 use super::super::super::sourced::lemma_map_read;
 use super::super::super::staged::{
-    after_stage, all_fit, bare_rows, fits_row, gives, gives_so, lemma_summary_beside, reads_table, runs,
-    stood,
+    after_stage, all_fit, bare_rows, fits_row, gives, gives_so, lemma_summary_beside, reads_table,
+    runs, stood,
 };
 use super::super::super::tabular::picked::{is_only, order_said, picked_values};
 use super::super::super::tree::Stage;

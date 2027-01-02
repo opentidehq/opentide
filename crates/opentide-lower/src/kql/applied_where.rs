@@ -792,8 +792,8 @@ proof fn check_where_quiet_lists(q: Asked, t: Tabled, s: Stage, b: Text, l: Text
     hide(stays_on);
     check_where_one_list(t, s, b, l, new);
     reveal(quiet_lists);
-    assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger]
-        expands(q, t, s, row, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
+    assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger] expands(q, t, s, row, g) implies g
+        != Err::<Seq<Record>, Stop>(Stop::Off) by {
         lemma_beside_lists(q, t, s, row, g);
     }
 }

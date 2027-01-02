@@ -62,7 +62,10 @@ use super::staged::{
     lemma_more_named, lemma_placed_plan, lemma_stage_beside, moves_on, runs, sees, stands, stood,
     walks_stages, works,
 };
-use super::tree::{Body, Does, Expr, Join, Let, Name, Of, Primary, Query, Says, Source, Stage, Stands, Tabular, Union};
+use super::tree::{
+    Body, Does, Expr, Join, Let, Name, Of, Primary, Query, Says, Source, Stage, Stands, Tabular,
+    Union,
+};
 use super::types::{Table, Type};
 use super::united::{covers_union, lemma_union_begins, lemma_union_step};
 use super::{Held, Kql, Made};
@@ -2843,12 +2846,7 @@ proof fn lemma_called_beside(q: Asked, e: Expr)
                 if let Body::Table(t) = f.body {
                     lemma_tabled_beside(
                         Asked {
-                            given: super::meaning::bound_call(
-                                outside(q),
-                                c,
-                                f.takes@.len(),
-                                0,
-                            ),
+                            given: super::meaning::bound_call(outside(q), c, f.takes@.len(), 0),
                             ..outside(q)
                         },
                         t,

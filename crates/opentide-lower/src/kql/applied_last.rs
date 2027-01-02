@@ -302,8 +302,10 @@ proof fn lemma_row_dropped(
     let want = rows_expanded(t, x, row, cs, 1);
     assert(list_name(u, y.lists@[0].0) == Some(name));
     assert(list_name(t, x.lists@[0].0) == Some(name));
-    assert forall|j: int| 0 <= j < l.len() implies #[trigger] want(j)
-        == super::hidden::dropped_all(gone, had(j)) by {
+    assert forall|j: int| 0 <= j < l.len() implies #[trigger] want(j) == super::hidden::dropped_all(
+        gone,
+        had(j),
+    ) by {
         lemma_one_dropped(u, t, x, y, row, v, cs, j);
     }
     lemma_each_dropped(gone, l.len(), had, want);
@@ -316,13 +318,7 @@ proof fn lemma_row_dropped(
 }
 
 /// A place whose element is there has its row.
-proof fn lemma_cells_there(
-    t: Tabled,
-    x: Expand,
-    row: Record,
-    cs: Seq<Seq<Fate<Value>>>,
-    j: int,
-)
+proof fn lemma_cells_there(t: Tabled, x: Expand, row: Record, cs: Seq<Seq<Fate<Value>>>, j: int)
     requires
         cs.len() == 1,
         0 <= j < cs[0].len(),

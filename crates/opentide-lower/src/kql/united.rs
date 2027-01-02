@@ -3157,12 +3157,9 @@ pub(in crate::kql) proof fn lemma_union_source(k: Kql, after: Kql, r: Table, of:
 #[verifier::spinoff_prover]
 proof fn lemma_two_together(o: Asked, t: Tabled, u: Union, name: Text, all: Seq<Tabled>)
     requires
-        !u.inner && u.legs@.len() == 1 && (u.tag matches Some(tag)
-            ==> u.legs@[0].called is Some && tag@.len() > 0 && doubled(tag@) == tag@ && in_none(
-            columns_in(all),
-            tag@,
-        )) && (u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@
-            == name),
+        !u.inner && u.legs@.len() == 1 && (u.tag matches Some(tag) ==> u.legs@[0].called is Some
+            && tag@.len() > 0 && doubled(tag@) == tag@ && in_none(columns_in(all), tag@)) && (
+        u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name),
         covers_workspace(o, name),
         t.given == o.given,
         t.stored == Map::<Text, Text>::empty(),
@@ -3231,8 +3228,9 @@ proof fn lemma_union_covered(q: Asked, t: Tabled, s: Stage, u: Union)
 #[verifier::spinoff_prover]
 proof fn lemma_two_shared(o: Asked, t: Tabled, u: Union, name: Text, all: Seq<Tabled>)
     requires
-        u.inner && u.tag is None && u.legs@.len() == 1 && (
-        u.legs@[0].of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name),
+        u.inner && u.tag is None && u.legs@.len() == 1 && (u.legs@[0].of.is matches Primary::Named(
+            n,
+        ) && n.stands is Nothing && n.text@ == name),
         covers_workspace(o, name),
         t.given == o.given,
         t.stored == Map::<Text, Text>::empty(),

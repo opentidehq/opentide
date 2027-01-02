@@ -36,8 +36,7 @@ use super::super::super::meaning::{type_of, value};
 use super::super::super::narrowed::read as read_names;
 use super::super::super::projected::lemma_found_typed;
 use super::super::super::staged::{
-    after_stage, all_fit, at_work, bare_rows, fits_row, gives, reads_table, runs, sees,
-    stood,
+    after_stage, all_fit, at_work, bare_rows, fits_row, gives, reads_table, runs, sees, stood,
 };
 use super::super::super::tabular::picked::{is_keep_of, is_only, order_said, per_of};
 use super::super::super::tree::{Expr, Item, Stage};
