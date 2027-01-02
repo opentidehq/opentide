@@ -275,7 +275,12 @@ pub open spec fn opener(input: formal::Json, c: Text) -> Seq<(Text, formal::Json
 
 /// What such a node is read as.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_opener(j: formal::Json, input: formal::Json, c: Text, p: means::Plan)
+pub(in crate::spl) proof fn lemma_reads_opener(
+    j: formal::Json,
+    input: formal::Json,
+    c: Text,
+    p: means::Plan,
+)
     requires
         is_node(j, "expand"@, opener(input, c)),
         says_plan(j, p),
@@ -864,7 +869,7 @@ pub(in crate::spl) open spec fn left_of(row: Record, c: Text, stays: bool) -> Va
 }
 
 /// With no limit every row stays.
-proof fn lemma_all_kept(rows: Tuples, holds: spec_fn(Record) -> bool)
+pub(in crate::spl) proof fn lemma_all_kept(rows: Tuples, holds: spec_fn(Record) -> bool)
     requires
         forall|row: Record| #[trigger] holds(row),
     ensures
@@ -881,7 +886,7 @@ proof fn lemma_all_kept(rows: Tuples, holds: spec_fn(Record) -> bool)
 }
 
 /// A row that a filter keeps is one of its input.
-proof fn lemma_kept_among(rows: Tuples, holds: spec_fn(Record) -> bool, i: int)
+pub(in crate::spl) proof fn lemma_kept_among(rows: Tuples, holds: spec_fn(Record) -> bool, i: int)
     requires
         0 <= i < kept(rows, holds).len(),
     ensures

@@ -89,7 +89,8 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Dedup(dedup) if !dedup.keys.is_empty() => 1,
         Does::Counts(_) if of.name == "stats" => 1,
         Does::Counts(_) if of.name == "chart" => 0,
-        Does::Sort(_) | Does::Mvexpand(_) => 1,
+        Does::Sort(_) => 1,
+        Does::Mvexpand(_) => u8::from(before >= 1),
         Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
@@ -104,7 +105,6 @@ fn runs_at(kind: u8, of: &Stage) -> bool {
         Does::Head(_) => kind >= 2 || kind == 1 && of.name == "head",
         Does::Unread => kind >= 2 || shown_only(&of.name),
         Does::Dedup(dedup) => kind >= 1 || !dedup.keys.is_empty(),
-        Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => {
             kind >= 1
                 || of.name != "streamstats"
@@ -121,12 +121,17 @@ fn runs_at(kind: u8, of: &Stage) -> bool {
     }
 }
 
-/// Whether a name as it is listed may be this one.
+/// Whether a name as it is listed may be this one: each `*` stands for any text.
 fn may_be(listed: &str, name: &str) -> bool {
-    match listed.split_once('*') {
-        Some((head, _)) => name.starts_with(head),
-        None => listed == name,
-    }
+    let Some((head, rest)) = listed.split_once('*') else {
+        return listed == name;
+    };
+    let Some(after) = name.strip_prefix(head) else {
+        return false;
+    };
+    (after.char_indices().map(|(i, _)| i))
+        .chain([after.len()])
+        .any(|i| after.get(i..).is_some_and(|tail| may_be(rest, tail)))
 }
 
 /// Whether a term is a subsearch, or has one (`asked::no_rows`).
@@ -139,10 +144,19 @@ fn has_rows(of: &Asked) -> bool {
     }
 }
 
+/// What the stages before one have done to the columns.
+#[derive(Clone, Copy, Default)]
+struct Before {
+    /// A `table` or a `fields`.
+    columns: bool,
+    /// An `eval` of `_time`, which is a column from then on.
+    time_written: bool,
+}
+
 /// A condition of `staged::told_stage` that the lowering has no path of its own for, where a stage
 /// after the first does not meet it. Where the condition is of the columns before the stage, this
 /// says so of more stages than the proof does, so the count is never too high for that.
-fn untold_stage(of: &Stage, arrival_listed: bool) -> Option<&'static str> {
+fn untold_stage(of: &Stage, before: Before) -> Option<&'static str> {
     match &of.does {
         Does::Search(Some(search)) => {
             if !search.times.is_empty() {
@@ -156,11 +170,17 @@ fn untold_stage(of: &Stage, arrival_listed: bool) -> Option<&'static str> {
         }
         Does::Columns(columns) if of.name == "table" => {
             let names = columns.names.as_deref().unwrap_or_default();
+            // The time stands where it is only while it is the event's own (`kept::told_columns`):
+            // `table *` keeps it there, and with it `_indextime` where an earlier stage may
+            // have closed the columns.
             let all = names.iter().any(|name| name == "*");
-            if !all && names.iter().any(|name| may_be(name, "_time")) {
-                return Some("`table` of `_time`");
+            if before.time_written {
+                None
+            } else if !all && names.iter().any(|name| may_be(name, "_time")) {
+                Some("`table` of `_time`")
+            } else {
+                (all && before.columns).then_some("`table *` after `table` or `fields`")
             }
-            arrival_listed.then_some("`table` after one of `_indextime`")
         }
         Does::Dedup(_) => {
             let plain = of.options.iter().all(|option| {
@@ -212,7 +232,13 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
                         && one.value.parse::<u32>().is_ok_and(|n| n <= 1000)
                 }) =>
         {
-            kind = 0;
+            // One row has one order (`started::made_rows`).
+            let many = |one: &str| one.parse::<u32>().is_ok_and(|n| n > 1);
+            kind = if of.stages[0].options.iter().any(|one| many(&one.value)) {
+                0
+            } else {
+                2
+            };
         }
         Does::Inputlookup(Some(_)) | Does::Macro(_) => kind = 0,
         Does::Unread if is_boxed(&of.stages[0]) => kind = 0,
@@ -224,7 +250,7 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
             all.push(format!("another stage after: {}", stage.name));
         }
     }
-    let mut arrival_listed = false;
+    let mut before = Before::default();
     for (i, stage) in of.stages.iter().enumerate().skip(1) {
         if stage.name == "chart" && super::charted::is_order_read(&of, i) {
             all.push("a `chart` whose order is read".to_owned());
@@ -235,13 +261,13 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
         if !runs_at(kind, stage) {
             all.push(format!("an order that is not known: {}", stage.name));
         }
-        if let Some(what) = untold_stage(stage, arrival_listed) {
+        if let Some(what) = untold_stage(stage, before) {
             all.push(what.to_owned());
         }
         kind = order_next(kind, stage);
-        if let Does::Columns(columns) = &stage.does {
-            let names = columns.names.as_deref().unwrap_or_default();
-            arrival_listed |= names.iter().any(|name| may_be(name, "_indextime"));
+        before.columns |= matches!(stage.does, Does::Columns(_));
+        if let Does::Eval(Some(parts)) = &stage.does {
+            before.time_written |= parts.iter().any(|part| part.name == "_time");
         }
     }
     for (is, what) in [
@@ -307,7 +333,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(423, &all);
+    at_least(438, &all);
 }
 
 #[test]

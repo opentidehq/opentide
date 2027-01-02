@@ -241,7 +241,12 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             before
         },
-        Does::Sort(_) | Does::Mvexpand(_) => 1,
+        Does::Sort(_) => 1,
+        Does::Mvexpand(_) => if before >= 1 {
+            1
+        } else {
+            0
+        },
         Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
@@ -253,7 +258,6 @@ pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
         Does::Head(_) => kind >= 1 && (of.name@ == "head"@ || kind >= 2),
         Does::Unread => shown_only(of.name@) || kind >= 2 || boxed_name(of.name@),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
-        Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => kind >= 1 || of.name@ != "streamstats"@ && forall|j: int|
             0 <= j < counts.items@.len() ==> !by_order(
                 (#[trigger] all_asked(counts.items@)[j]).function,
@@ -397,6 +401,8 @@ pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
         0
     } else if of.does is Tstats {
         1
+    } else if of.does is Makeresults && super::started::made_n(of) <= 1 {
+        2
     } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro
         || of.does is Unread {
         0

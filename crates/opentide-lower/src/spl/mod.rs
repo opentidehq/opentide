@@ -204,6 +204,8 @@ mod sorted;
 mod spelled;
 mod spread;
 #[cfg(verus_keep_ghost)]
+mod spread_loose;
+#[cfg(verus_keep_ghost)]
 mod spread_read;
 #[cfg(verus_keep_ghost)]
 mod spread_said;

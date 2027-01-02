@@ -1,4 +1,5 @@
-//! What is said of an `mvexpand`: the rows of [`mvexpand_command`], in the order of the table.
+//! What is said of an `mvexpand`: the rows of [`mvexpand_command`], in the order of the table. Of
+//! a table in no known order, [`spread_loose`](super::spread_loose) says it.
 //!
 //! Left out, by name ([`told_spread`], [`spread_in_reach`]):
 //! - a `limit=` that is no whole number of 32 bits;
@@ -324,7 +325,7 @@ proof fn lemma_each_held(g: Ground, of: Whole, cols: Layout, name: Text, row: Re
 
 /// Every row that one row gives is one that an expression may be asked of, and is the meaning's.
 #[verifier::spinoff_prover]
-proof fn lemma_gives(
+pub(in crate::spl) proof fn lemma_gives(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -391,7 +392,7 @@ pub(in crate::spl) open spec fn is_like(g: Ground, of: Whole, cols: Layout, row:
 }
 
 /// What holds of each row of some tables holds of them one after the other.
-proof fn lemma_all_flat(all: Seq<Seq<Record>>, good: spec_fn(Record) -> bool)
+pub(in crate::spl) proof fn lemma_all_flat(all: Seq<Seq<Record>>, good: spec_fn(Record) -> bool)
     requires
         forall|j: int, i: int|
             0 <= j < all.len() && 0 <= i < all[j].len() ==> good(#[trigger] all[j][i]),
@@ -564,7 +565,7 @@ proof fn lemma_allowed(
 }
 
 /// Rows that are alike are the same to a search.
-proof fn lemma_alike_same(cols: Layout, a: Record, b: Record)
+pub(in crate::spl) proof fn lemma_alike_same(cols: Layout, a: Record, b: Record)
     requires
         row_alike(a, b),
     ensures

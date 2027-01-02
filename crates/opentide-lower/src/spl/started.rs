@@ -145,12 +145,21 @@ pub(in crate::spl) open spec fn made_may(whole: Whole, of: Stage) -> spec_fn(Gro
 pub(in crate::spl) open spec fn made_so(was: Lowering, me: Lowering, to: Table, of: Stage) -> bool {
     told_made(of) ==> {
         &&& goes_on(me, was)
-        &&& cols_of(to) == made_cols() && to.order is Unknown
+        &&& cols_of(to) == made_cols() && made_order(to.order, made_n(of))
         &&& was.elements() == Map::<Text, Text>::empty() && whole_seconds(was.whole()) ==> flows(
             me,
             to,
             made_may(was.whole(), of),
         )
+    }
+}
+
+/// What is said of the order of the rows: one row or none has one, by no key.
+pub(in crate::spl) open spec fn made_order(order: Running, n: nat) -> bool {
+    if n <= 1 {
+        order matches Running::By(keys) && keys@.len() == 0
+    } else {
+        order is Unknown
     }
 }
 
@@ -378,7 +387,7 @@ proof fn lemma_made_flows(me: Lowering, table: Table, of: Stage)
         me.elements() == Map::<Text, Text>::empty(),
         whole_seconds(me.whole()),
         cols_of(table) == made_cols(),
-        table.order is Unknown,
+        made_order(table.order, made_n(of)),
         forall|w: World, p: means::Plan, at: Scope| #[trigger]
             says_plan(table.plan.formal(), p) ==> (#[trigger] gives_table(w, p, at) matches Ok(rows)
                 && rows.len() == made_n(of) && forall|i: int|
@@ -403,9 +412,19 @@ proof fn lemma_made_flows(me: Lowering, table: Table, of: Stage)
             let f = Flow { rows: made_rows_of(g.run.now, made_n(of)), cols };
             lemma_the_row(g, whole, of, f);
             assert(flowing(g, whole, cols, table.order, values, may, rows)) by {
-                let found = Seq::new(rows.len(), |i: int| i);
-                assert(super::flows::may_run(g, table.order, values, rows, found));
-                assert(flow_in(cols, rows, found).rows =~= f.rows);
+                if table.order is By {
+                    assert forall|found: Seq<int>| #[trigger]
+                        super::flows::may_run(g, table.order, values, rows, found) implies may(
+                        g,
+                        flow_in(cols, rows, found),
+                    ) by {
+                        assert(flow_in(cols, rows, found).rows =~= f.rows);
+                    }
+                } else {
+                    let found = Seq::new(rows.len(), |i: int| i);
+                    assert(super::flows::may_run(g, table.order, values, rows, found));
+                    assert(flow_in(cols, rows, found).rows =~= f.rows);
+                }
             }
         }
     }
@@ -418,7 +437,7 @@ proof fn lemma_made_flows(me: Lowering, table: Table, of: Stage)
 #[verus_spec(r =>
     ensures
         r is None ==> !told_made(*of),
-        r matches Some(to) ==> told_made(*of) && cols_of(to) == made_cols() && to.order is Unknown
+        r matches Some(to) ==> told_made(*of) && cols_of(to) == made_cols() && made_order(to.order, made_n(*of))
             && forall|me: Lowering|
             me.elements() == Map::<Text, Text>::empty() && whole_seconds(me.whole())
                 ==> #[trigger] flows(me, to, made_may(me.whole(), *of)),
@@ -463,7 +482,13 @@ pub(super) fn made_rows(of: &Stage) -> Option<Table> {
     proof_decl! { let ghost columns_are = columns@; }
     let plan = Plan::values(columns, rows);
     let columns = Columns::one("_time", super::table::Column::one(Kind::Time));
-    let r = Table::of(plan, columns, Running::Unknown);
+    // One row has one order, which no key has to say.
+    let order = if n <= 1 {
+        Running::By(Vec::new())
+    } else {
+        Running::Unknown
+    };
+    let r = Table::of(plan, columns, order);
     proof! {
         assert(cols_of(r).known =~= made_cols().known);
         assert forall|w: World, p: means::Plan, at: Scope| #[trigger]

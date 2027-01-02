@@ -126,7 +126,6 @@ pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
         Does::Head(_) => runs_known(order) && (of.name@ == "head"@ || turns(order)),
         Does::Unread => shown_only(of.name@) || turns(order) || boxed_name(of.name@),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
-        Does::Mvexpand(_) => runs_known(order),
         Does::Counts(counts) => turns_known(order, all_asked(counts.items@)) && (of.name@
             == "streamstats"@ ==> order is By),
         _ => true,

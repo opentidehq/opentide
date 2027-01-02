@@ -500,15 +500,14 @@ proof fn lemma_opened_row(
         0 <= i < listed(at(t.row, c)).len(),
         set.len() == 1 && set[0].0 == c,
         is_flat(one(other)),
-        at(t.row, row_name()) == Value::Int(j),
     ensures
         ({
             let row = row_at(t, opening(c), i).row;
             let out = filled(c, set, other)(row);
             let x = or_else(listed(at(t.row, c))[i], other);
             &&& is_plain_row(row)
-            &&& is_at(row, j, i)
-            &&& is_at(out, j, i)
+            &&& at(row, place_name()) == Value::Int(i)
+            &&& at(t.row, row_name()) == Value::Int(j) ==> is_at(row, j, i) && is_at(out, j, i)
             &&& at(row, have_name()) == at(t.row, have_name())
             &&& row_alike(out, put(t.row, c, x))
         }),
@@ -600,13 +599,13 @@ proof fn lemma_one_row(
         is_read(c),
         set.len() == 1 && set[0].0 == c,
         is_flat(one(other)),
-        at(t.row, row_name()) == Value::Int(j),
     ensures
         ({
             let made = |u: Tuple| filled(c, set, other)(u.row);
             let out = kept(rows_of(t, opening(c)), is_early(most)).map_values(made);
             &&& are_alike(out, given_by(t.row, c, most, other))
-            &&& forall|i: int| 0 <= i < out.len() ==> is_at(#[trigger] out[i], j, i)
+            &&& at(t.row, row_name()) == Value::Int(j) ==> forall|i: int|
+                0 <= i < out.len() ==> is_at(#[trigger] out[i], j, i)
         }),
 {
     hide(row_at);
@@ -634,10 +633,11 @@ proof fn lemma_one_row(
     let out = all.take(m).map_values(made);
     let said = given_by(t.row, c, most, other);
     assert(said.len() == m);
-    assert forall|i: int| 0 <= i < m implies is_at(#[trigger] out[i], j, i) && row_alike(
-        out[i],
-        said[i],
-    ) by {
+    assert forall|i: int| 0 <= i < m implies (at(t.row, row_name()) == Value::Int(j) ==> is_at(
+        #[trigger] out[i],
+        j,
+        i,
+    )) && row_alike(out[i], said[i]) by {
         lemma_opened_row(t, c, set, other, i, j);
         assert(all[i] == row_at(t, o, i));
         if at(t.row, c) is Missing {
@@ -721,6 +721,73 @@ pub proof fn lemma_rows(
         lemma_alike_follow(pieces[j], given_by(rows[j].row, c, most, other), said[j]);
     }
     lemma_in_line(pieces, 1);
+    lemma_alike_tables(pieces, said);
+}
+
+/// The rows that the nodes make of a table whose rows have no number: those that the meaning says,
+/// and each that a node opens has a place.
+pub proof fn lemma_loose_rows(
+    rows: Tuples,
+    c: Text,
+    set: Seq<(Text, formal::Json)>,
+    other: Value,
+    most: nat,
+    some: bool,
+)
+    requires
+        is_read(c),
+        set.len() == 1 && set[0].0 == c,
+        is_flat(one(other)),
+        forall|j: int| 0 <= j < rows.len() ==> opens((#[trigger] rows[j]).row, c),
+        forall|j: int| 0 <= j < rows.len() ==> have_said((#[trigger] rows[j]).row, some),
+    ensures
+        forall|k: int|
+            0 <= k < spread(rows, opening(c)).len() ==> has_place(
+                (#[trigger] spread(rows, opening(c))[k]).row,
+            ) && have_said(spread(rows, opening(c))[k].row, some),
+        are_alike(
+            spread_rows(rows, c, set, other, most).map_values(|t: Tuple| t.row),
+            rows.map_values(|t: Tuple| given_by(t.row, c, most, other)).flatten(),
+        ),
+{
+    hide(given_by);
+    hide(filled);
+    hide(opens);
+    hide(is_early);
+    hide(row_at);
+    let o = opening(c);
+    let out = spread(rows, o);
+    lemma_spread_whence(rows, o);
+    assert forall|k: int| 0 <= k < out.len() implies has_place((#[trigger] out[k]).row)
+        && have_said(out[k].row, some) by {
+        assert(from_one(rows, o, k));
+        let (j, i) = choose|j: int, i: int|
+            0 <= j < rows.len() && 0 <= i < count(rows[j], o) && out[k] == #[trigger] row_at(
+                rows[j],
+                o,
+                i,
+            );
+        assert(opens(rows[j].row, c));
+        assert(have_said(rows[j].row, some));
+        lemma_how_many(rows[j], c);
+        lemma_opened_row(rows[j], c, set, other, i, 0);
+    }
+    let made = |u: Tuple| filled(c, set, other)(u.row);
+    let f = |t: Tuple| rows_of(t, o);
+    let g = |some: Tuples| kept(some, is_early(most)).map_values(made);
+    let h = |t: Tuple| given_by(t.row, c, most, other);
+    let tables = rows.map_values(f);
+    lemma_each_table(tables, is_early(most), made);
+    let pieces = tables.map_values(g);
+    let got = spread_rows(rows, c, set, other, most).map_values(|t: Tuple| t.row);
+    assert(got =~= kept(spread(rows, o), is_early(most)).map_values(made));
+    assert(got == pieces.flatten());
+    let said = rows.map_values(h);
+    assert forall|j: int| 0 <= j < rows.len() implies are_alike(#[trigger] pieces[j], said[j]) by {
+        assert(opens(rows[j].row, c));
+        lemma_one_row(rows[j], c, set, other, most, 0);
+        assert(pieces[j] == g(f(rows[j])));
+    }
     lemma_alike_tables(pieces, said);
 }
 
