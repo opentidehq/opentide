@@ -287,8 +287,7 @@ pub proof fn lemma_place_carried(
     ensures
         value_of(row_alone(q.env, after), by) == value_of(q, from),
 {
-    if from.unsaid is Some && by == from {
-    } else if from.unsaid is None && from.other is None && exists|k: int|
+    if from.unsaid is None && from.other is None && exists|k: int|
         0 <= k < out.len() && (#[trigger] out[k]).from.unsaid is None && out[k].from.other is None
             && out[k].from.name@ == from.name && by == (Named {
             name: out[k].name@,
@@ -798,6 +797,30 @@ pub proof fn lemma_names_listed(
     }
 }
 
+/// The column that is listed of a name is the first of that name.
+proof fn lemma_none_before(out: Seq<Listed>, src: Seq<int>, m: int, j: int)
+    requires
+        super::select::apart(out),
+        src.len() == out.len(),
+        forall|p: int, r: int| 0 <= p < r < src.len() ==> #[trigger] src[p] < #[trigger] src[r],
+        0 <= m < out.len(),
+        exists|p: int|
+            0 <= p < out.len() && #[trigger] src[p] <= j && meaning::lower(out[p].name@)
+                == meaning::lower(out[m].name@),
+    ensures
+        src[m] <= j,
+{
+    let p = choose|p: int|
+        0 <= p < out.len() && #[trigger] src[p] <= j && meaning::lower(out[p].name@)
+            == meaning::lower(out[m].name@);
+    if p < m {
+        assert(meaning::lower(out[p].name@) != meaning::lower(out[m].name@));
+    }
+    if m < p {
+        assert(meaning::lower(out[m].name@) != meaning::lower(out[p].name@));
+    }
+}
+
 /// Without `*`, the column of the result that is listed first has its name.
 #[verifier::spinoff_prover]
 pub proof fn lemma_has_its_name(
@@ -827,6 +850,12 @@ pub proof fn lemma_has_its_name(
     ensures
         results::has_name(q, columns, src[m], name),
 {
+    hide(results::value_shown);
+    hide(shown_value);
+    hide(super::select::listed_from);
+    hide(results::name_of);
+    hide(super::meaning::field_of);
+    hide(super::meaning::value_of);
     let i = src[m];
     let names = results::names_of(q, columns);
     assert(0 <= i < columns.len());
@@ -844,14 +873,12 @@ pub proof fn lemma_has_its_name(
                 && meaning::lower(a) == meaning::lower(b));
         assert(names[j] == results::name_of(q, columns, j));
         assert(!(columns[j].shows is Star));
-        let p = choose|p: int|
-            0 <= p < out.len() && #[trigger] src[p] <= j && meaning::lower(out[p].name@)
-                == meaning::lower(name_at(of, columns, j));
         lemma_asked(*of.shown);
         lemma_same_names(asked_of(*of.shown), q, columns);
         assert(results::name_of(asked_of(*of.shown), columns, j) == names[j]);
-        assert(meaning::lower(out[p].name@) == meaning::lower(out[m].name@));
-        assert(p == m);
+        assert(name_at(of, columns, j) == names[j]->0);
+        assert(covered(of, columns, out, src, columns.len() as int));
+        lemma_none_before(out, src, m, j);
     }
 }
 

@@ -65,7 +65,6 @@ pub open spec fn carries(
     set: Seq<(String, Term)>,
     wants: Seq<spec_fn(Asked) -> Value>,
 ) -> bool {
-    ||| from.unsaid is Some && by == from
     ||| from.unsaid is None && from.other is None && exists|k: int|
         0 <= k < out.len() && (#[trigger] out[k]).from.unsaid is None && out[k].from.other is None
             && out[k].from.name@ == from.name && by == (Named {
@@ -74,7 +73,7 @@ pub open spec fn carries(
             unsaid: None,
             other: None,
         })
-    ||| from.unsaid is None && by.unsaid is None && by.other is None && exists|p: int|
+    ||| by.unsaid is None && by.other is None && exists|p: int|
         0 <= p < set.len() && (#[trigger] set[p]).0@ == by.name && wants[p] == read_want(from)
 }
 
@@ -341,7 +340,7 @@ pub proof fn lemma_sorts_more(
         })) {
         let from = choose|from: Named| #[trigger]
             is_read_of(of, from, name) && carries(of, out, from, by, had, wanted);
-        if from.unsaid is None && by.unsaid is None && by.other is None && exists|p: int|
+        if by.unsaid is None && by.other is None && exists|p: int|
             0 <= p < had.len() && (#[trigger] had[p]).0@ == by.name && wanted[p] == read_want(
                 from,
             ) {
@@ -394,9 +393,8 @@ pub proof fn lemma_sorts_carried(
                 name,
             ),
         is_read_of(of, from.means(), name),
-        from.unsaid is Some ==> column.means() == from.means() && set == had,
-        from.unsaid is None ==> {
-            ||| set == had && from.other is None && exists|k: int|
+        ({
+            ||| set == had && from.unsaid is None && from.other is None && exists|k: int|
                 0 <= k < out.len() && (#[trigger] out[k]).from.unsaid is None
                     && out[k].from.other is None && out[k].from.name@ == from.name@
                     && column.means() == (Named {
@@ -412,7 +410,7 @@ pub proof fn lemma_sorts_carried(
                 other: None,
             }) && set.len() == had.len() + 1 && set.drop_last() == had && set.last().0@
                 == column.name@ && is_set(of, set.last().1, read_want(from.means()))
-        },
+        }),
     ensures
         sorting(of, out, first, firsts, n + 1int, set, wants),
         sorts_by(of, out, name, column.means(), set, wants),

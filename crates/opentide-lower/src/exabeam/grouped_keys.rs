@@ -10,6 +10,8 @@ use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Table, is_order};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -401,15 +403,15 @@ pub open spec fn is_any_agg(key: Named, a: means::Aggregate) -> bool {
     &&& is_simple(a)
     &&& a.agg is Any
     &&& a.of is Some
-    &&& forall|w: World, here: Scope| #[trigger] gives(w, a.of->0, here, raw(w.env, key, here.row))
+    &&& forall|w: World, here: Scope|
+        admits(w.module, w.env) ==> #[trigger] gives(w, a.of->0, here, raw(w.env, key, here.row))
 }
 
 /// Whether an aggregate, as made, is that one.
 pub open spec fn is_any_made(key: Named, made: formal::Json) -> bool {
     exists|of: Term| #[trigger]
         dressed(made, aggregate_json(key.name, Agg::Any(of))) && forall|w: World, here: Scope|
-         #[trigger]
-            worth(w, of, here, raw(w.env, key, here.row))
+            admits(w.module, w.env) ==> #[trigger] worth(w, of, here, raw(w.env, key, here.row))
 }
 
 /// An aggregate as made is read as one that picks a value of its key.
@@ -436,8 +438,7 @@ pub proof fn lemma_any_read(key: Named, made: formal::Json, a: means::Aggregate)
     reveal_strlit("any");
     let of = choose|of: Term| #[trigger]
         dressed(made, aggregate_json(key.name, Agg::Any(of))) && forall|w: World, here: Scope|
-         #[trigger]
-            worth(w, of, here, raw(w.env, key, here.row));
+            admits(w.module, w.env) ==> #[trigger] worth(w, of, here, raw(w.env, key, here.row));
     let plain = aggregate_json(key.name, Agg::Any(of));
     let members = plain->Object_0;
     lemma_absent(members);
@@ -462,8 +463,12 @@ pub proof fn lemma_any_read(key: Named, made: formal::Json, a: means::Aggregate)
     lemma_aggregate_says(made, a);
     reveal(opentide_semantics::form::agg);
     assert(a.of is Some);
-    assert forall|w: World, here: Scope| #[trigger]
-        gives(w, a.of->0, here, raw(w.env, key, here.row)) by {
+    assert forall|w: World, here: Scope| admits(w.module, w.env) implies #[trigger] gives(
+        w,
+        a.of->0,
+        here,
+        raw(w.env, key, here.row),
+    ) by {
         assert(says_term(of.formal(), a.of->0));
         assert(worth(w, of, here, raw(w.env, key, here.row)));
     }
@@ -553,6 +558,7 @@ pub(super) proof fn lemma_all_read(
     made: Seq<means::Aggregate>,
 )
     requires
+        admits(w.module, w.env),
         are_aggregates(q, keys, columns, counted, aggs),
         made.len() == aggs.len() + shown_places(keys).len(),
         forall|n: int| 0 <= n < aggs.len() ==> says_aggregate(aggs[n], #[trigger] made[n]),

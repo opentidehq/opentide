@@ -1614,6 +1614,29 @@ mod tests {
         out
     }
 
+    /// A person reads which field the rows may not have, each once, and no open value.
+    #[test]
+    fn the_notes_name_each_field_that_groups_leave_out() {
+        let query = "SELECT user, COUNT(*) AS n GROUP-BY user | SELECT Host, dest_host";
+        let notes = crate::explain::notes(lower(query, Runs::Search).unwrap().module.json());
+        let asked: Vec<_> = notes
+            .closed
+            .iter()
+            .filter(|one| !one.conversion)
+            .map(|one| (one.name.as_str(), one.why.as_str()))
+            .collect();
+        assert_eq!(
+            asked,
+            [("field host", "closed"), ("field dest_host", "closed")]
+        );
+        assert!(
+            notes
+                .open
+                .iter()
+                .all(|one| !one.id.contains("not_selected"))
+        );
+    }
+
     /// No stage that nobody can compute fails the search, nor does a column that
     /// nobody can name.
     #[test]
