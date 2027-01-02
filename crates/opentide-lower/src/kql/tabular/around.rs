@@ -1260,7 +1260,27 @@ proof fn lemma_ends(
     hide(walks_terms);
     hide(keys_so);
     hide(are_shown);
-    lemma_is_rounded(was, few, to, g, by, set, gone, made, calls, nodes, tail, terms, sets, set_types, keys, aggs, types, code, first);
+    lemma_is_rounded(
+        was,
+        few,
+        to,
+        g,
+        by,
+        set,
+        gone,
+        made,
+        calls,
+        nodes,
+        tail,
+        terms,
+        sets,
+        set_types,
+        keys,
+        aggs,
+        types,
+        code,
+        first,
+    );
 }
 
 } // verus!
@@ -1541,7 +1561,7 @@ impl Kql<'_> {
             Ghost(types): Ghost<Seq<Type>>,
             Ghost(made): Ghost<Seq<(Term, Type)>>,
             Ghost(calls): Ghost<Seq<Made>>,
-                -> end: Ghost<Ending>
+                -> end: Ghost<Ending<'_>>
         requires
             s.is matches crate::kql::tree::Does::Summarize(some, _) && some@ == aggs,
             takes_around(keys, aggs),
