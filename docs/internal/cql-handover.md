@@ -27,8 +27,8 @@ LogScale's).
 
 1. Proofs 11/25: `applied_chosen` in `kql/tabular/applied.rs` runs past the solver's limit. The
    branch does not change what it does. It only grows the crate. `spinoff_prover` was not enough: split it.
-2. Proofs 4/25: Verus itself panicked (`rust_verify/src/verifier.rs:244`) and named no proof. The cause
-   was not found.
+2. Proofs 4/25: Verus itself panicked (`rust_verify/src/verifier.rs:2238`) at an assertion about
+   `cql::flow::json_terms::blank_said`, and named no proof. The cause was not found.
    The run before, `lemma_member_value` in `cql/steps/calls/json_read.rs` ran out in this part. It has
    `spinoff_prover` since.
 3. The proofs that got `spinoff_prover` in the last commit were not proved locally: the run said nothing
