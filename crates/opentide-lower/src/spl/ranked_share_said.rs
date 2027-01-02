@@ -428,8 +428,11 @@ pub(in crate::spl) open spec fn shares_fit(
             (#[trigger] members(rows, cells_of(s, cols, of.by + of.fields), k, false).len()
                 * 100) as int,
         )
-    // With `by`, as many numbers of rows as can be counted.
-    &&& of.by.len() > 0 ==> rows.len() <= super::counted_said::most_values()
+    // With `by`, as many numbers of rows as can be counted, once the fields of `by` that hold
+    // several values are opened, none of them a list within a list.
+    &&& of.by.len() > 0 ==> super::opened_by::open_all(cols, of.by, rows, of.by.len()).len()
+        <= super::counted_said::most_values()
+    &&& super::opened_by::all_open(cols, of.by, rows)
 }
 
 /// What is known of the columns.

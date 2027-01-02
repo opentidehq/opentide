@@ -148,6 +148,7 @@ mod names;
 mod nested;
 #[cfg(verus_keep_ghost)]
 mod nested_said;
+mod opened_by;
 mod paired;
 #[cfg(verus_keep_ghost)]
 mod paired_said;
