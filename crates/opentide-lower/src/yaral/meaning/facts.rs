@@ -840,6 +840,19 @@ proof fn and_takes_all_and_or_takes_one(q: Asked, both: Part, either: Part, a: P
     }
 }
 
+/// Two of these three answers are yes.
+proof fn two_are_yes(answers: Seq<bool>)
+    requires
+        answers == seq![true, false, true],
+    ensures
+        tally(answers) == 2,
+{
+    reveal_with_fuel(tally, 4);
+    assert(answers.drop_last() =~= seq![true, false]);
+    assert(answers.drop_last().drop_last() =~= seq![true]);
+    assert(answers.drop_last().drop_last().drop_last() =~= Seq::<bool>::empty());
+}
+
 /// `2 of` three tests holds where two of them do ("N of", condition syntax).
 #[verifier::spinoff_prover]
 proof fn two_of_three(q: Asked, part: Part, a: Part, b: Part, c: Part)
@@ -855,18 +868,15 @@ proof fn two_of_three(q: Asked, part: Part, a: Part, b: Part, c: Part)
     ensures
         holds(q, part, 0),
 {
-    reveal_with_fuel(holds, 2);
-    reveal_with_fuel(tally, 4);
-    if let Kind::Of(_, parts) = part.is {
-        let answers = Seq::new(
-            parts@.len(),
-            |i: int| 0 <= i < parts@.len() && holds(q, parts@[i], 1),
-        );
+    reveal_with_fuel(holds, 1);
+    reveal_with_fuel(each_of, 2);
+    if let Kind::Of(least, parts) = part.is {
+        let answers = each_of(q, parts@, 1);
+        assert(answers.len() == 3);
+        assert(answers[0] && !answers[1] && answers[2]);
         assert(answers =~= seq![true, false, true]);
-        assert(answers.drop_last() =~= seq![true, false]);
-        assert(answers.drop_last().drop_last() =~= seq![true]);
-        assert(answers.drop_last().drop_last().drop_last() =~= Seq::<bool>::empty());
-        assert(tally(answers) == 2);
+        two_are_yes(answers);
+        assert(holds(q, part, 0) == enough(least, tally(answers), parts@.len()));
     }
 }
 
