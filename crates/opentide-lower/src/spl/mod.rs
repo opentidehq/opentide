@@ -142,6 +142,7 @@ mod mixed_keys;
 mod mixed_kinds;
 #[cfg(verus_keep_ghost)]
 mod mixed_said;
+mod mixed_typed;
 mod names;
 mod nested;
 #[cfg(verus_keep_ghost)]

@@ -59,6 +59,8 @@ use super::mixed_said::{
     double_of, lemma_address_found, lemma_address_part, lemma_digits_cast, lemma_one_text_found,
 };
 #[cfg(verus_keep_ghost)]
+use super::mixed_typed::{counted_number, infinite, num_worth};
+#[cfg(verus_keep_ghost)]
 use super::stages::NUMBER;
 #[cfg(verus_keep_ghost)]
 use super::text_kinds::{circles, goes_on as goes_on_by, spelled};
@@ -171,7 +173,8 @@ pub(in crate::spl) const NEGATIVE: &str = r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]
 pub(in crate::spl) const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,})";
 
 /// A text that starts as the word for an infinite number, which `num()` reads as one.
-const INFINITE: &str = r"^[iI][nN][fF]";
+#[verus_verify]
+pub(in crate::spl) const INFINITE: &str = r"^[iI][nN][fF]";
 
 /// Another spelling of it.
 #[verus_verify]
@@ -1618,27 +1621,244 @@ fn natural(of: &Term, mixed: Predicate, more: Predicate) -> [Term; 4] {
     r
 }
 
+/// Whether one of two things is so of a text: a number that is too large, or the word for an
+/// infinite one. Of a text that a double holds, the word.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> true_when(w, r, at, v matches Value::Str(t) && infinite(t)),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn is_infinite(of: &Term) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (large, word_of) = (has(of, HUGE), has(of, INFINITE));
+    proof_decl! { let ghost given = seq![large, word_of]; }
+    let tests = vec![large, word_of];
+    proof! { assert(tests@ =~= given); }
+    let r = Predicate::some_of(tests);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies true_when(w, r, at, v matches Value::Str(t) && infinite(t)) by {
+            let said = v matches Value::Str(t) && infinite(t);
+            if let Value::Str(t) = v {
+                lemma_kind_patterns(t);
+                lemma_not_huge(t);
+            } else {
+                lemma_missing_found(HUGE@);
+                lemma_missing_found(INFINITE@);
+            }
+            assert(!one_found(v, HUGE@));
+            assert(said == one_found(v, INFINITE@));
+            let holds = seq![false, said];
+            assert(true_when(w, given[0], at, one_found(v, HUGE@)));
+            assert(true_when(w, given[1], at, one_found(v, INFINITE@)));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] given[i], at, holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_any_of(w, at, r, given, holds);
+            assert((exists|i: int| 0 <= i < holds.len() && holds[i]) == said) by {
+                if said {
+                    assert(holds[1]);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// Whether `num()` counts a text among the numbers: it starts with one, or with the word for an
+/// infinite one.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> true_when(w, r, at, v matches Value::Str(t) && counted_number(t)),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn counts_as_number(of: &Term) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (number, word_of) = (starts_number(of), has(of, INFINITE));
+    proof_decl! { let ghost given = seq![number, word_of]; }
+    let tests = vec![number, word_of];
+    proof! { assert(tests@ =~= given); }
+    let r = Predicate::some_of(tests);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies true_when(w, r, at, v matches Value::Str(t) && counted_number(t)) by {
+            assert(v is Str || v is Missing);
+            let first = v matches Value::Str(t) && decimal_start(t) is Some;
+            let second = one_found(v, INFINITE@);
+            let said = v matches Value::Str(t) && counted_number(t);
+            if v is Missing {
+                lemma_missing_found(INFINITE@);
+            }
+            assert(said == (first || second));
+            let holds = seq![first, second];
+            assert(true_when(w, given[0], at, first));
+            assert(true_when(w, given[1], at, second));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] given[i], at, holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_any_of(w, at, r, given, holds);
+            assert((exists|i: int| 0 <= i < holds.len() && holds[i]) == said) by {
+                if first {
+                    assert(holds[0]);
+                }
+                if second {
+                    assert(holds[1]);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// The first key of `sort num(…)`: 0 for a number, 1 for an infinite one, nothing for another text.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && !one_found(v, UNREAD@) ==> worth(w, r, at, num_worth(v)[0]),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn numeric_place(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (large, one) = (is_infinite(of), whole(1));
+    let zero = whole(0);
+    proof_decl! { let ghost sizes = seq![(large, one)]; let ghost (asked, said, other) = (large, one, zero); }
+    let cases = vec![(large, one)];
+    proof! { assert(cases@ =~= sizes); }
+    let size = Term::choose(cases, Some(zero));
+    let (unread, unknown) = (has(of, UNREAD), unknown_place(of));
+    let counts = counts_as_number(of);
+    let none = nothing();
+    proof_decl! {
+        let ghost given = seq![(unread, unknown), (counts, size)];
+        let ghost (t0, t1, v1, last) = (unread, counts, size, none);
+    }
+    let cases = vec![(unread, unknown), (counts, size)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(none));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && !one_found(v, UNREAD@) implies worth(w, r, at, num_worth(v)[0]) by {
+            let counted = v matches Value::Str(t) && counted_number(t);
+            let holds = seq![false, counted];
+            assert(true_when(w, t0, at, one_found(v, UNREAD@)));
+            assert(true_when(w, t1, at, counted));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            let value = num_worth(v)[0];
+            if counted {
+                let t = v->Str_0;
+                assert(v == Value::Str(t));
+                let great = seq![infinite(t)];
+                assert(true_when(w, asked, at, infinite(t)));
+                assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] sizes[i]).0, at, great[i]) by {}
+                assert(worth(w, said, at, Value::Int(1)));
+                assert(worth(w, other, at, Value::Int(0)));
+                lemma_chosen(w, at, v1, sizes, Some(other), if infinite(t) { 0 } else { 1 }, great, value);
+                lemma_chosen(w, at, r, given, Some(last), 1, holds, value);
+            } else {
+                assert(value == Value::Missing);
+                assert(worth(w, last, at, Value::Missing));
+                lemma_chosen(w, at, r, given, Some(last), 2, holds, value);
+            }
+        }
+    }
+    r
+}
+
+/// The second key of `sort num(…)`: the number that a text starts with.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && !one_found(v, UNREAD@) ==> worth(w, r, at, num_worth(v)[1]),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn numeric_size(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); hide(sorting_worth); } };
+    let (unread, none) = (has(of, UNREAD), nothing());
+    let read = sorting_number(of);
+    proof_decl! { let ghost given = seq![(unread, none)]; let ghost (asked, last) = (unread, read); }
+    let cases = vec![(unread, none)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(read));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && !one_found(v, UNREAD@) implies worth(w, r, at, num_worth(v)[1]) by {
+            assert(v is Str || v is Missing);
+            assert(num_worth(v)[1] == sorting_worth(v)) by {
+                reveal(sorting_worth);
+            }
+            let holds = seq![false];
+            assert(true_when(w, asked, at, one_found(v, UNREAD@)));
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            assert(worth(w, last, at, sorting_worth(v)));
+            lemma_chosen(w, at, r, given, Some(last), 1, holds, num_worth(v)[1]);
+        }
+    }
+    r
+}
+
+/// The last key of `sort num(…)`: the text of what is no number.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> worth(w, r, at, num_worth(v)[2]),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn numeric_text(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (counts, empty) = (counts_as_number(of), word(""));
+    let copy = of.again();
+    proof_decl! { let ghost given = seq![(counts, empty)]; let ghost (asked, said, own) = (counts, empty, copy); }
+    let cases = vec![(counts, empty)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(copy));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies worth(w, r, at, num_worth(v)[2]) by {
+            assert(v is Str || v is Missing);
+            assert(worth(w, own, at, v)) by {
+                reveal(crate::told::worth);
+            }
+            let counted = v matches Value::Str(t) && counted_number(t);
+            let holds = seq![counted];
+            assert(true_when(w, asked, at, counted));
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            if counted {
+                assert(worth(w, said, at, Value::Str(""@)));
+            }
+            lemma_chosen(w, at, r, given, Some(own), if counted { 0 } else { 1 }, holds, num_worth(v)[2]);
+        }
+    }
+    r
+}
+
 /// The keys of `sort num(…)`: the number that a text starts with. What starts with none is after
 /// the numbers, in both directions, by the text. The place of an [`UNREAD`] one is not known.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && !one_found(v, UNREAD@)
+            ==> forall|i: int| 0 <= i < 3 ==> worth(w, #[trigger] r@[i], at, num_worth(v)[i]),
+)]
 fn numeric(of: &Term) -> [Term; 3] {
-    let has = |pattern: &str| matches(of.again(), pattern);
-    let infinite = || Predicate::some_of(vec![has(HUGE), has(INFINITE)]);
-    let counts = || {
-        let number = Predicate::present(numbered(of.again(), 1));
-        Predicate::some_of(vec![number, has(INFINITE)])
-    };
-    let size = Term::choose(vec![(infinite(), whole(1))], Some(whole(0)));
-    let place = Term::choose(
-        vec![(has(UNREAD), unknown_place(of)), (counts(), size)],
-        Some(Term::constant(Constant::Missing)),
-    );
-    let size = Term::choose(
-        vec![(has(UNREAD), Term::constant(Constant::Missing))],
-        Some(sorting_number(of)),
-    );
-    let text = Term::choose(vec![(counts(), Term::text(""))], Some(of.again()));
-    [place, size, text]
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (place, size, text) = (numeric_place(of), numeric_size(of), numeric_text(of));
+    proof_decl! { let ghost given = seq![place, size, text]; }
+    let r = [place, size, text];
+    proof! {
+        assert(r@ =~= given);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && !one_found(v, UNREAD@)
+            implies forall|i: int| 0 <= i < 3 ==> worth(w, #[trigger] r@[i], at, num_worth(v)[i]) by {
+            assert(worth(w, place, at, num_worth(v)[0]));
+            assert(worth(w, size, at, num_worth(v)[1]));
+            assert(worth(w, text, at, num_worth(v)[2]));
+        }
+    }
+    r
 }
 
 /// The keys of `sort ip(…)`: the addresses by their numbers, of which the shorter of two that begin
