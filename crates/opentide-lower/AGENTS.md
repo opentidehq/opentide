@@ -54,9 +54,8 @@ tree of an expression and `opentide_s1ql::hunt::Hunt` of a hunt's source and com
 there as what it stands for where it is written, a field of the event or a column a command made.
 Expressions go through one proved lowering (`s1ql/filter.rs` and its neighbours, against
 `s1ql/meaning.rs`). `s1ql/powerquery/` makes a hunt's commands into plans, against
-`s1ql/powerquery/meaning.rs`: `filter`, `columns`, `let`, `sort`, `limit`, `parse`, `lookup`,
-`dataset` and what reads the whole table are proved, the others and a whole hunt are not yet
-(#5731). Only `s1ql/outline.rs` reads the parser's tree, to tell the session what a query has.
+`s1ql/powerquery/meaning.rs`: every command and the whole hunt are proved (`whole.rs`, `hunts`).
+Only `s1ql/outline.rs` reads the parser's tree, to tell the session what a query has.
 
 ## How to lower a language
 
