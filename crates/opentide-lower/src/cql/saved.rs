@@ -51,6 +51,8 @@ use super::{DEPTH, Flow, Lowerer};
 use crate::told::plans::has_all;
 
 /// What a query is lowered with beside its text.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub struct Definitions {
     /// The text of each saved search, by the name a call writes after the `$`,
@@ -93,6 +95,16 @@ pub(super) struct Saved {
     /// The values each call gives, without their quotes, by the key of the
     /// stage that would start where the call does.
     pub given: BTreeMap<usize, Vec<String>>,
+}
+
+#[verus_verify]
+impl Saved {
+    /// The calls of the query itself.
+    // unproved(library): it is a field of what no proof looks into, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn of_query(&self) -> &Calls {
+        &self.query
+    }
 }
 
 impl Saved {
