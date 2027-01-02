@@ -33407,4 +33407,33 @@
    }
   ]
  }
+,
+ {
+  "name": "match negated after a sort keeps the events in their order",
+  "query": "sort(n, order=asc) | !match(\"hosts.csv\", field=ip) | select([n, ip])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {"fields": {"n": "2", "ip": "5.5.5.5"}},
+   {"fields": {"n": "1", "ip": "3.3.3.3"}},
+   {"fields": {"n": "3", "ip": "2.2.2.2"}},
+   {"fields": {"n": "4", "ip": "4.4.4.4"}}
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {"ip": "1.1.1.1", "host": "a"},
+     {"ip": "3.3.3.3", "host": "d"}
+    ]
+   }
+  },
+  "rows": [
+   {"n": "2", "ip": "5.5.5.5"},
+   {"n": "3", "ip": "2.2.2.2"},
+   {"n": "4", "ip": "4.4.4.4"}
+  ]
+ }
 ]

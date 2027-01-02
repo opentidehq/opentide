@@ -652,11 +652,15 @@ proof fn lemma_lookup(
     columns: Seq<Text>,
     fields: Seq<Text>,
     keys: Seq<Term>,
+    ways: Seq<super::super::super::flow::ways::Way>,
 )
     requires
         flows(main, names, s, may),
         closed(may),
-        s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
+        // The order is that of columns of the module's own, none of them the mark.
+        s.by == super::super::super::flow::ways::by_keys(ways, false),
+        super::super::super::flow::ways::all_own(ways),
+        !super::super::super::flow::ways::columns(ways).contains(hit()),
         forall|g: Ground, a: Record, b: Record|
             #![trigger (s.also)(g, a), (s.also)(g, b)]
             (s.also)(g, a) && (forall|c: Text|
@@ -712,13 +716,18 @@ proof fn lemma_lookup(
     );
     let mid = unmarked(s);
     assert(an_order(mid.by)) by {
-        assert forall|g: Ground, a: Record, b: Record| #[trigger] (mid.by)(g, a, b) by {}
+        super::super::super::flow::ways::lemma_by_keys(ways, false);
+        assert(mid.by == s.by);
     }
-    assert(heeds(s.by, Seq::empty())) by {
-        super::super::super::flow::ways::lemma_by_keys(Seq::empty(), false);
-        assert(super::super::super::flow::ways::columns(Seq::empty()) =~= Seq::empty());
+    let ordered = super::super::super::flow::ways::columns(ways);
+    assert(heeds(s.by, ordered)) by {
+        super::super::super::flow::ways::lemma_by_keys(ways, false);
     }
-    lemma_without_mark(input, main, names, s, may, Seq::empty());
+    assert forall|i: int| 0 <= i < ordered.len() implies own(#[trigger] ordered[i]) by {
+        assert(ordered[i] == ways[i].0);
+        assert(super::super::super::flow::ways::plain_column(ways[i].0));
+    }
+    lemma_without_mark(input, main, names, s, may, ordered);
     assert forall|g: Ground, events: super::super::super::stages::Events|
         (names.given)(g) implies #[trigger] gives_filtered(
         stage,
@@ -1554,7 +1563,8 @@ impl Lowerer<'_> {
         else {
             return false;
         };
-        if !flow.cols.sorted.is_empty() {
+        // The nodes of the step must not write what the rows are ordered by.
+        if flow.cols.sorts_by("$hit") {
             return false;
         }
         proof_decl! { let ghost nrows = _rows as nat; }
@@ -1601,8 +1611,9 @@ impl Lowerer<'_> {
             lemma_plans_files(*self);
 
             assert(shape.query == query && shape.cols == start.cols.layout());
-            assert(start.cols.kept().1 =~= Seq::empty());
-            assert(shape.by == super::super::super::flow::ways::by_keys(Seq::empty(), false));
+            let ways = start.cols.kept().1;
+            assert(shape.by == super::super::super::flow::ways::by_keys(ways, false));
+            assert(super::super::super::flow::ways::all_own(ways));
             assert forall|g: Ground, a: Record, b: Record|
                 #![trigger (shape.also)(g, a), (shape.also)(g, b)]
                 (shape.also)(g, a) && (forall|c: Text|
@@ -1628,7 +1639,7 @@ impl Lowerer<'_> {
             lemma_marks_said(last, input, marked, none_found, keys, params_said);
             assert(row_found(true) == super::super::super::unmatched::mark());
             lemma_look_up(last, input, marked, plans, none_found, cond, file_, keys);
-            lemma_lookup(h, strict, nrows, included, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys);
+            lemma_lookup(h, strict, nrows, included, last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, keys, ways);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
 
