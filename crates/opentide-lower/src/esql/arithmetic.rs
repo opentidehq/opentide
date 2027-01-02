@@ -1285,7 +1285,7 @@ fn is_32_bits(n: i64) -> bool {
         bare_term(r.term),
         exists|room: bool| #[trigger] plain_worth(left, right, r, operator, room),
 )]
-fn plain_step(left: Val, operator: Sign, right: Val, ty: Ty) -> Val {
+pub(super) fn plain_step(left: Val, operator: Sign, right: Val, ty: Ty) -> Val {
     let room = has_room(&left, operator, &right);
     let narrows = matches!(ty, Ty::Int) && !room;
     proof_decl! {

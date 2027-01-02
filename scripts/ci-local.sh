@@ -102,14 +102,16 @@ rust_jobs() {
   cargo xtask lsp parity --corpus faults
   echo "==> Engine crates package and licence scan"
   # vendor copies each crate's shared assets into it (untracked files, which
-  # a later `git add -A` would commit): `vendor --clean` removes them on any
-  # exit, an interrupted push included.
+  # a later `git add -A` would commit) and names its proofs in the `exclude` of
+  # its Cargo.toml: `vendor --clean` undoes both on any exit, an interrupted
+  # push included.
   trap 'python3 scripts/engine/release.py vendor --clean >/dev/null' EXIT
   python3 scripts/engine/release.py vendor
   # Every crate the release train publishes, from its package, as in ci.yml's
   # release job (release-pipeline.yml's sources); the unpublished members' sources are scanned, and
   # opentide-cli, which carries opentide's package data, as a product.
   cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-ci-anchor --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --exclude xtask-verus --allow-dirty --quiet
+  python3 scripts/av/sizes.py "${CARGO_TARGET_DIR:-target}/package"
   find "${CARGO_TARGET_DIR:-target}/package" -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
   bash scripts/engine/license-scan.sh --product "${CARGO_TARGET_DIR:-target}"/package/opentide-cli-*.crate
   bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-ci-anchor crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python

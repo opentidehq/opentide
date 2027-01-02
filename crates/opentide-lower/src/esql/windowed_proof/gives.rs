@@ -341,7 +341,7 @@ proof fn lemma_output_takes(
     x: means::Term,
 )
     requires
-        l.aggs is Some,
+        l.aggs matches Some(a) && a.is_grouped == (of.by@.len() > 0),
         stats_ready(t, cols_of(l.aggs->Some_0.env), of),
         estimates_ok(t, cols_of(l.aggs->Some_0.env), of, rows),
         wide_so(l, made, terms_of(outputs), of.gives@, place, owner),
@@ -404,7 +404,7 @@ proof fn lemma_mid_term(
     requires
         is_read(h, w),
         keys_made(before, of, keys, false),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         h.t.text == before.text@,
         stats_ready(h.t, cols_of(before.env), of),
         estimates_ok(h.t, cols_of(before.env), of, rows),
@@ -979,7 +979,7 @@ proof fn lemma_window_read(
 )
     requires
         keys_made(before, of, keys, false),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         l.text@ == before.text@,
         made_wide(l, made, terms_of(outputs), of.gives@),
         outputs.len() == of.gives@.len(),
@@ -1349,7 +1349,7 @@ pub(in crate::esql) proof fn lemma_window_gives(
 )
     requires
         keys_made(before, of, keys, false),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         l.text@ == before.text@,
         made_wide(l, made, terms_of(outputs), of.gives@),
         outputs.len() == of.gives@.len(),

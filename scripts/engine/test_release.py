@@ -164,7 +164,19 @@ class LegalFilesTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         files = release.legal_files()
         self.assertIn("data/catalogs/carbon_black/NOTICE", files)
+        self.assertIn("data/catalogs/unicode/LICENSE.txt", files)
         self.assertTrue(all((release.ROOT / rel).is_file() for rel in files), files)
+
+    def test_no_crate_has_a_legal_file_that_vendor_would_write_over(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        tracked = subprocess.run(
+            ["git", "ls-files", "crates/*/LICENSE", "crates/*/NOTICE"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertEqual(tracked, "")
 
 
 class ProofsLeftOutTest(unittest.TestCase):
@@ -223,6 +235,28 @@ class ProofsLeftOutTest(unittest.TestCase):
                 self.assertEqual(package, {"name": "a", "exclude": excluded})
                 self.assertEqual(release.leave_out(changed, ["/src/p.rs"]), changed)
                 self.assertEqual(release.leave_out(changed, []), manifest)
+
+    def test_vendor_names_the_proofs_in_the_manifest_and_clean_takes_them_out(self) -> None:
+        manifest = '[package]\nname = "a"\n'
+        crate = self.crate(
+            {
+                "Cargo.toml": manifest,
+                "src/lib.rs": "#[cfg(verus_keep_ghost)]\nmod proof;\n",
+                "src/proof.rs": "",
+            }
+        )
+        package = {"name": "a", "manifest_path": str(crate / "Cargo.toml")}
+        with (
+            mock.patch.object(release, "publishable_crates", return_value=[package]),
+            mock.patch.object(release, "legal_files", return_value=["LICENSE"]),
+        ):
+            release.vendor(clean=False)
+            vendored = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
+            self.assertEqual(vendored["package"]["exclude"], ["/src/proof.rs"])
+            self.assertTrue((crate / "LICENSE").is_file())
+            release.vendor(clean=True)
+        self.assertEqual((crate / "Cargo.toml").read_text(encoding="utf-8"), manifest)
+        self.assertFalse((crate / "LICENSE").exists())
 
     def test_opentide_lower_ships_without_its_proofs_and_tests(self) -> None:
         crate = Path(__file__).resolve().parents[2] / "crates" / "opentide-lower"
