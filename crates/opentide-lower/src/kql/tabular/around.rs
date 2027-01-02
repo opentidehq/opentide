@@ -62,6 +62,14 @@ use opentide_semantics::value::Text;
 /// An expression around aggregates: its name, its value and the calls within it.
 type Around<'a> = (&'a String, &'a Expr, Vec<(String, Asks<'a>)>);
 
+/// What the group is asked under each name, which of it an expression reads, with the types, and
+/// the names that the last `map` drops.
+type Apart<'a> = (Vec<(String, Asks<'a>)>, Vec<(usize, Type)>, Vec<String>);
+
+/// The expressions around aggregates, where each item's column comes from, and how many calls
+/// stand before those within an expression.
+type Places<'a> = (Vec<(String, &'a Expr)>, Vec<(bool, usize)>, usize);
+
 verus! {
 
 /// What is borrowed, as the proof has it.
@@ -997,6 +1005,7 @@ proof fn lemma_named_so(
 }
 
 /// What the group and the `map` of its rows are made of.
+#[cfg(verus_keep_ghost)]
 pub(super) ghost struct Ending<'a> {
     pub(super) few: Table,
     pub(super) by: Seq<(String, Term)>,
@@ -1182,11 +1191,7 @@ proof fn lemma_is_rounded(
     ensures
         stand_so(asks@, walked@, first as int, r.0@, r.1@, r.2@),
 )]
-fn named_apart<'a>(
-    asks: Vec<(String, Asks<'a>)>,
-    walked: &[Walk],
-    first: usize,
-) -> (Vec<(String, Asks<'a>)>, Vec<(usize, Type)>, Vec<String>) {
+fn named_apart<'a>(asks: Vec<(String, Asks<'a>)>, walked: &[Walk], first: usize) -> Apart<'a> {
     let mut named: Vec<(String, Asks<'a>)> = Vec::new();
     let mut list: Vec<(usize, Type)> = Vec::new();
     let mut gone: Vec<String> = Vec::new();
@@ -1266,11 +1271,7 @@ fn named_apart<'a>(
             &&& asks@.map_values(|a: (String, Asks<'_>)| a.1.said()) == asked_of(g.sums)
         }),
 )]
-fn named_so<'a>(
-    asks: Vec<(String, Asks<'a>)>,
-    walked: &[Walk],
-    first: usize,
-) -> (Vec<(String, Asks<'a>)>, Vec<(usize, Type)>, Vec<String>) {
+fn named_so<'a>(asks: Vec<(String, Asks<'a>)>, walked: &[Walk], first: usize) -> Apart<'a> {
     proof_decl! { let ghost all = asks@; }
     let (named, list, gone) = named_apart(asks, walked, first);
     proof_decl! {
@@ -1466,8 +1467,7 @@ impl Kql<'_> {
             asked.2@.map_values(|x: String| x@) == hidden_names(rounding(keys, aggs, types)),
             are_sets(places.0@, sets_to(aggs, aggs.len())),
             are_codes(places.1@, codes_to(aggs, aggs.len())),
-            counts.0 == keys.len(),
-            counts.1 == asks_to(aggs, aggs.len()).len(),
+            places.2 == asks_to(aggs, aggs.len()).len(),
             by@.len() == keys.len() && columns@.len() == keys.len() && made.len() == keys.len(),
             forall|j: int| 0 <= j < keys.len() ==> Some((#[trigger] by@[j]).0@) == key_name(keys[j]) && by@[j].1 == made[j].0,
             forall|j: int| 0 <= j < keys.len() ==> Some((#[trigger] columns@[j]).0@) == key_name(keys[j]) && columns@[j].1 == made[j].1,
@@ -1483,12 +1483,12 @@ impl Kql<'_> {
         table: Table,
         by: Vec<(String, Term)>,
         columns: Columns,
-        asked: (Vec<(String, Asks<'_>)>, Vec<(usize, Type)>, Vec<String>),
+        asked: Apart<'_>,
         walked: Vec<Walk>,
-        places: (Vec<(String, &Expr)>, Vec<(bool, usize)>),
-        counts: (usize, usize),
+        places: Places<'_>,
     ) -> Table {
-        let ((named, list, gone), (sets, places), (keyed, first)) = (asked, places, counts);
+        let ((named, list, gone), (sets, places, first)) = (asked, places);
+        let keyed = by.len();
         proof_decl! {
             let ghost was = table;
             let ghost g = rounding(keys, aggs, types);
@@ -1548,10 +1548,6 @@ impl Kql<'_> {
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(unused_variables, reason = "only the contract reads the stage")
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one group and one map, with their proof between"
     )]
     pub(super) fn around_rows(
         &mut self,
@@ -1627,8 +1623,7 @@ impl Kql<'_> {
             columns,
             (named, list, gone),
             walked,
-            (sets, places),
-            (keys.len(), first),
+            (sets, places, first),
         );
         proof! {
             lemma_walks_around(*old(self), was, row0, half, row1, rowb, mid, row2, end.by, made, calls, end.nodes, end.tail, end.few, end.rowg, *self, end.rowh, end.set, end.gone, end.terms, r, keys@, aggs@, types, *s);
