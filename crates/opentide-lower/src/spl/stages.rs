@@ -995,7 +995,8 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 }
 
 /// The number that a text starts with, after the blanks at its start.
-const NUMBER: &str = r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
+#[verus_verify]
+pub(in crate::spl) const NUMBER: &str = r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
 /// The part of a text that [`NUMBER`] finds, or its group.
 pub(super) fn numbered(of: Term, group: u32) -> Term {

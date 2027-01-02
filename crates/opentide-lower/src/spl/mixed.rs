@@ -13,6 +13,8 @@
 //! Measured on Splunk 10.6.1, of each two of 40 texts and of some 34,000 pairs more, both ways. The
 //! columns in `tests/cases/spl.json` are of those.
 
+use vstd::prelude::*;
+
 use super::expression::lines::in_lines;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
@@ -29,23 +31,45 @@ use crate::words::{
 };
 
 /// A text that is a number and nothing else.
-const ALONE: &str = r"^[\t-\r ]*[+-]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\z";
+#[verus_verify]
+pub(in crate::spl) const ALONE: &str =
+    r"^[\t-\r ]*[+-]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\z";
 
 /// A hexadecimal number at the start of a text: its sign and its digits.
-const HEX: &str = r"^[\t-\r ]*([+-]?)0[xX]([0-9a-fA-F]+)";
+#[verus_verify]
+pub(in crate::spl) const HEX: &str = r"^[\t-\r ]*([+-]?)0[xX]([0-9a-fA-F]+)";
 
 /// An address: four numbers, of any size (a version such as 10.0.19041.1 is one to Splunk).
-const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
+#[verus_verify]
+pub(in crate::spl) const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
 
 /// A whole number as it is mostly written, or no text at all: they go together with every other.
-const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
+#[verus_verify]
+pub(in crate::spl) const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
+
+/// A hexadecimal number of 14 digits or more, with its sign: from 2^52.
+#[verus_verify]
+pub(in crate::spl) const LONG_HEX: &str = r"^[\t-\r ]*[+-]?0[xX]0*[1-9a-fA-F][0-9a-fA-F]{13}";
+
+/// The least whole number beside which another is the same double: 2^53.
+const LEAST_LONG: i64 = 0x20_0000_0000_0000;
+
+/// Digits and nothing else.
+#[verus_verify]
+pub(in crate::spl) const DIGITS: &str = r"^\d+\z";
+
+/// The start of an address whose first number has a zero before it.
+#[verus_verify]
+pub(in crate::spl) const PADDED: &str = r"^0\d";
 
 /// What a number that is less than 0 starts with.
-const NEGATIVE: &str = r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]0*[1-9a-fA-F])";
+#[verus_verify]
+pub(in crate::spl) const NEGATIVE: &str = r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]0*[1-9a-fA-F])";
 
 /// A number that is too large for a double, which Splunk has as infinite: `1e400`, and a hash that
 /// starts with `7e8901`.
-const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,})";
+#[verus_verify]
+pub(in crate::spl) const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,})";
 
 /// A text that starts as the word for an infinite number, which `num()` reads as one.
 const INFINITE: &str = r"^[iI][nN][fF]";
@@ -54,21 +78,19 @@ const INFINITE: &str = r"^[iI][nN][fF]";
 const SPELLED: [&str; 5] = ["inf", "INF", "Inf", "Infinity", "INFINITY"];
 
 /// Another spelling of it.
-const MISSPELLED: &str =
+#[verus_verify]
+pub(in crate::spl) const MISSPELLED: &str =
     r"^(?!(?:inf|INF|Inf|Infinity|INFINITY)\z)[iI][nN][fF](?:[iI][nN][iI][tT][yY])?\z";
-
-/// A start that puts a text before the same number in [`PLAIN`] digits: a blank, a sign, a point or
-/// a 0. `0.0.1` starts with the number 0, so it has none.
-const EARLY: &str = r"^(?:[\t-\r +.]|-[0.]|0(?:0*(?:\.0*)?[1-9]|[xX]0*[1-9a-fA-F]))";
 
 /// The start of a number that a text without one may stand beside: a blank, a plus or a point, and a
 /// zero with a minus.
-const SIGNED: &str =
-    r"^(?:[\t-\r +.]|-\.|-0+(?:\z|[^0-9xX.]|\.0*(?:\z|[^0-9])|[xX]0*(?:\z|[^0-9a-fA-F])))";
+#[verus_verify]
+pub(in crate::spl) const SIGNED: &str = r"^(?:[\t-\r +.]|-(?:\.|0+(?:\z|[^0-9xX.]|\.0*(?:\z|[^0-9]))|00+[xX]|0[xX]0*(?:\z|[^0-9a-fA-F])))";
 
 /// A number that is not read here: hexadecimal with a point or a power (`0x1p3` is 8), infinite or none
 /// with a sign or a blank before it (`-info`, `+nan`), and one too large below 0.
-const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
+#[verus_verify]
+pub(in crate::spl) const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
 
 /// A part of a text that a pattern finds.
 fn part(of: &Term, pattern: &str, group: u32) -> Term {
@@ -123,10 +145,24 @@ fn sorting_number(of: &Term) -> Term {
     )
 }
 
+/// Whether the number that a text starts with is so large that a double has others as the same one.
+// unproved(pending #5244)
+fn is_long(of: &Term) -> Predicate {
+    let than = |op: Op, n: i64| is(number(numbered(of.again(), 1)), op, whole(n));
+    Predicate::some_of(vec![
+        than(Op::Ge, LEAST_LONG),
+        than(Op::Le, -LEAST_LONG),
+        matches(of.again(), LONG_HEX),
+    ])
+}
+
 /// What kind of text one is, by what it goes together with. None of one that goes with all.
 ///
 /// - `address`: 10.2.0.1, and `padded address`: 010.2.0.1;
 /// - `whole`: 10, and `number`: one that is written another way, `10.0`, `1e1`, `010`, `0xA`;
+/// - `long`: a whole number as it is mostly written, from 2^53: 9007199254740993 is tied with
+///   9007199254740992, and `9007199254740992 a` stands between them. So it does not go together with a
+///   `long started` text or a `signed long started` one, which start with a number of that size;
 /// - `huge`: one that is too large, `1e400`, with which the five of [`SPELLED`] are tied;
 /// - `started`: what starts with a number and goes on, `10 a`, `10.2.0.1:80`;
 /// - `signed`: a number that starts with a blank, a plus or a point; `signed started` one that goes on;
@@ -137,12 +173,17 @@ fn kind(of: &Term) -> Term {
     let has = |pattern: &str| matches(of.again(), pattern);
     let a = |word: &str| Term::text(word);
     let digits = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
-    let signed = Term::choose(vec![(has(ALONE), a("signed"))], Some(a("signed started")));
+    let goes_on =
+        |short: &str, long: &str| Term::choose(vec![(is_long(of), a(long))], Some(a(short)));
+    let signed = Term::choose(
+        vec![(has(ALONE), a("signed"))],
+        Some(goes_on("signed started", "signed long started")),
+    );
     let words = SPELLED.iter().map(|word| a(word)).collect();
     let spelled =
         Predicate::test(of.again(), Op::Eq(None), words, Truth::False).with("case", Case::Exact);
     let whole = Term::choose(vec![(has(PLAIN), a("whole"))], Some(a("number")));
-    let padded = vec![(has(r"^0\d"), a("padded address"))];
+    let padded = vec![(has(PADDED), a("padded address"))];
     let address = Term::choose(padded, Some(a("address")));
     let started = Term::choose(
         vec![
@@ -150,11 +191,12 @@ fn kind(of: &Term) -> Term {
             (Predicate::all(vec![has(ALONE), has(HUGE)]), a("huge")),
             (has(ALONE), a("number")),
         ],
-        Some(a("started")),
+        Some(goes_on("started", "long started")),
     );
     Term::choose(
         vec![
-            (has(r"^\d+\z"), whole),
+            (Predicate::all(vec![has(PLAIN), is_long(of)]), a("long")),
+            (has(DIGITS), whole),
             (has(PLAIN), Term::constant(Constant::Missing)),
             (has(UNREAD), a("unread")),
             (has(MISSPELLED), a("unread")),
@@ -167,17 +209,42 @@ fn kind(of: &Term) -> Term {
     )
 }
 
+/// Whether a column has one of these [`kind`]s.
+// unproved(pending #5244)
+fn has_kind(kinds: &Term, words: &[&str]) -> Predicate {
+    let words = words.iter().map(|word| Term::text(word)).collect();
+    let is = Predicate::test(Term::element("kind"), Op::Eq(None), words, Truth::False)
+        .with("case", Case::Exact);
+    Predicate::some(kinds.again(), "kind", is)
+}
+
+/// Whether a column has a text that starts with a number and goes on behind it, of the [`kind`]s it
+/// has.
+// unproved(pending #5244)
+fn goes_on(kinds: &Term) -> Predicate {
+    has_kind(
+        kinds,
+        &[
+            "started",
+            "long started",
+            "signed started",
+            "signed long started",
+        ],
+    )
+}
+
 /// Whether a column has two kinds whose order goes in a circle, of the [`kind`]s it has.
 // unproved(pending #5244)
 fn mixes(kinds: &Term) -> Predicate {
-    let has = |words: &[&str]| {
-        let words = words.iter().map(|word| Term::text(word)).collect();
-        let is = Predicate::test(Term::element("kind"), Op::Eq(None), words, Truth::False)
-            .with("case", Case::Exact);
-        Predicate::some(kinds.again(), "kind", is)
-    };
+    let has = |words: &[&str]| has_kind(kinds, words);
     let both = |one: &str, others: &[&str]| Predicate::all(vec![has(&[one]), has(others)]);
-    let besides = ["number", "huge", "started", "signed", "signed started"];
+    let signed = ["signed started", "signed long started"];
+    let besides = [
+        &["number", "huge", "started", "long started", "signed"][..],
+        &signed,
+    ]
+    .concat();
+    let beside_started = [&["number", "huge", "signed"][..], &signed].concat();
     // A text may stand between `1e400` and `inf`, or between `INF` and `inf`, which are tied.
     let tied = SPELLED.iter().enumerate().map(|(at, word)| {
         let others = [&SPELLED[at + 1..], &["huge", "signed"]].concat();
@@ -188,10 +255,16 @@ fn mixes(kinds: &Term) -> Predicate {
         both("address", &besides),
         both("padded address", &besides),
         // `010.0.0.1` is before 10, which is before 10.0.0.1, and the two addresses are tied.
-        both("padded address", &["whole"]),
-        both("started", &["number", "huge", "signed", "signed started"]),
-        both("early", &["signed", "signed started"]),
+        both("padded address", &["whole", "long"]),
+        both("started", &beside_started),
+        both("long started", &beside_started),
+        both(
+            "early",
+            &["signed", "signed started", "signed long started"],
+        ),
         both("signed started", &["number", "huge", "signed"]),
+        both("signed long started", &["number", "huge", "signed"]),
+        both("long", &["long started", "signed long started"]),
     ];
     Predicate::some_of(circles.into_iter().chain(tied).collect())
 }
@@ -223,10 +296,13 @@ fn address(of: &Term) -> Term {
 ///
 /// Two numbers stand by their size, and tie where both are numbers and nothing else (`10`, `010`,
 /// `10.0`, `1e1`, `0xA`). Else, where the numbers are the same, and where a text starts with none, they
-/// stand as texts. Two addresses stand by their four numbers, and an address beside anything else by
-/// the number it starts with, `10.2`.
+/// stand as texts: `1.0e1 x` is before `10`, and `10 a` after it. So numbers of one size stand as texts
+/// where `more` holds, that a text of the column goes on behind one; two ways to write a number are
+/// then not both in the column, or it is `mixed`. Two whole numbers that are the same double tie in
+/// every column. Two addresses stand by their four numbers, and an
+/// address beside anything else by the number it starts with, `10.2`.
 // unproved(pending #5244)
-fn natural(of: &Term, mixed: Predicate) -> [Term; 4] {
+fn natural(of: &Term, mixed: Predicate, more: Predicate) -> [Term; 4] {
     let before = |text: &str| is(of.again(), Op::Lt, Term::text(text)).with("case", Case::Exact);
     let counts = || Predicate::present(numbered(of.again(), 1));
     let mut places = vec![
@@ -248,19 +324,10 @@ fn natural(of: &Term, mixed: Predicate) -> [Term; 4] {
     let first = Term::call("add", vec![number(part(of, ADDRESS, 1)), half]);
     let size = Term::choose(vec![(has(ADDRESS), first)], Some(sorting_number(of)));
     let address = address(of);
-    // A number alone ties with the same one, and is between the texts that start with it.
-    let after = |mark: &str| Term::call("concat", vec![Term::text(mark), of.again()]);
-    let text = Term::choose(
-        vec![
-            (
-                Predicate::some_of(vec![has(ALONE), has(ADDRESS)]),
-                Term::text("1"),
-            ),
-            (Predicate::not(counts()), of.again()),
-            (has(EARLY), after("0")),
-        ],
-        Some(after("2")),
-    );
+    let long = Predicate::all(vec![has(PLAIN), is_long(of)]);
+    let ties = Predicate::some_of(vec![long, Predicate::not(more)]);
+    let alone = Predicate::all(vec![counts(), ties]);
+    let text = Term::choose(vec![(alone, Term::text("1"))], Some(of.again()));
     [place, size, address, text]
 }
 
@@ -306,17 +373,17 @@ struct Look {
 }
 
 impl Look {
-    /// A look at a text, by its number among those of a stage, and the keys that go by it.
+    /// A look at a value as a text, by its number among those of a stage, and the keys that go by it.
     // unproved(pending #5244)
     fn of(at: usize, of: Term) -> (Self, [Term; 4]) {
         let (name, kinds) = (format!("$text{at}"), format!("$kinds{at}"));
         let (text, had) = (Term::field(&name, None), Term::field(&kinds, None));
         let look = Self {
             agg: Aggregate::new(&kinds, Agg::Set(kind(&text))),
-            text: (name, of),
+            text: (name, Term::call("cast", vec![of]).with("to", "string")),
             kinds,
         };
-        (look, natural(&text, mixes(&had)))
+        (look, natural(&text, mixes(&had), goes_on(&had)))
     }
 }
 
