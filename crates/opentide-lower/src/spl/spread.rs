@@ -142,6 +142,10 @@ pub(super) fn spread(
         forall|of: Stage| most_of(of) == Some(most as nat) ==> #[trigger] is_told(*me, table, r, of, name@),
         carries(*me, table, *me, r),
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof of each node stands beside it"
+)]
 fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     proof_decl! { let ghost from = table; }
     let field = own(name);
