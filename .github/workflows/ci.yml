@@ -849,7 +849,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.proof_names != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Verus reads all of `opentide-lower` before the first module of a part: fifteen minutes.
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:

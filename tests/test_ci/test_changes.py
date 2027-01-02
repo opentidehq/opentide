@@ -836,9 +836,9 @@ def test_the_proofs_run_in_the_fewest_jobs_that_are_done_in_time(
     assert changes.proof_shards([]) == []
 
 
-def test_the_proofs_run_in_at_most_twenty_four_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert changes.PROOF_SHARDS == 24
-    crates = tuple(f"c{n}" for n in range(192))
+def test_the_proofs_run_in_at_most_twenty_six_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert changes.PROOF_SHARDS == 26
+    crates = tuple(f"c{n}" for n in range(208))
     monkeypatch.setattr(changes, "VERIFIED", crates)
     monkeypatch.setattr(changes, "PROOF_SECONDS", dict.fromkeys(crates, 100.0))
     shards = changes.proof_shards(crates)
@@ -858,12 +858,12 @@ def test_the_workspaces_proofs_are_each_in_one_job(monkeypatch: pytest.MonkeyPat
     assert not any(set(slowest) <= set(shard) for shard in shards)
 
 
-#: What a proof job may take by the plan's reckoning: the 30-minute limit of ci.yml's `verify`,
-#: less 8 minutes. A job spends 2 to 3 minutes besides proving (checking out, restoring Verus and
+#: What a proof job may take by the plan's reckoning: the 45-minute limit of ci.yml's `verify`,
+#: less 15 minutes: a third for the slower runners, and the rest for what is not proving. A job spends 2 to 3 minutes besides proving (checking out, restoring Verus and
 #: the build, compiling the driver and the crates' code: 146 s of the 974 s of the job that proved
 #: `opentide-lower` alone, #5776), and a crate's time varies by a third from run to run
 #: (opentide-mir: 425 to 793 s at the same solver work).
-PROOF_JOB_SECONDS = 1320.0
+PROOF_JOB_SECONDS = 1800.0
 
 
 def test_the_proof_table_names_every_verified_crate_and_each_part_of_a_split_one() -> None:

@@ -166,13 +166,13 @@ change to the pin (`xtask/verus.toml`), the command or the budgets. `changes.py`
 the fewest jobs that each take about five minutes, or what the slowest crate takes where that is more
 (`[seconds]` in `tests/bench/verus.toml`), at most `PROOF_SHARDS`. On one machine a crate waits for the proofs
 of the crates below it, while a job that does not prove those only compiles them, so the slowest
-crates are kept apart, and a crate that takes longer than the target has a job of its own. The job's limit is 30 minutes: **refresh `[seconds]` from the
+crates are kept apart, and a crate that takes longer than the target has a job of its own. The job's limit is 45 minutes: **refresh `[seconds]` from the
 jobs' logs (the `opentide-<crate>  <s> s` rows) whenever a crate's time has clearly changed**. A stale
 table lets a crate that grew share a job with others, and that job hits the limit.
 A crate too long for a job, `opentide-lower`, is proved in parts (`[parts]` of `xtask/verus.toml`, `cargo
 xtask verify -p <crate> --part N`): each part is a job of its own, with its own budget and time
 (`opentide-lower:1`) in `tests/bench/verus.toml`. `tests/test_ci/test_changes.py` fails when the table
-leaves no plan under 22 minutes of proving (`PROOF_JOB_SECONDS`): move a module between the parts, or
+leaves no plan under 30 minutes of proving (`PROOF_JOB_SECONDS`): move a module between the parts, or
 add one. A part also takes a module inside another (`esql::condition`): what is left of `esql`, and a
 module added to it later, stays in the part that lists `esql`. Verus loads the whole crate for every part,
 so every part needs the memory of the whole crate. The job adds swap, and its step `What was swapped` prints how
