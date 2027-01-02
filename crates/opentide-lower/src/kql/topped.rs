@@ -962,7 +962,7 @@ proof fn lemma_top_node(
         );
     lemma_drops(to.plan.formal(), cut.plan.formal(), gone, p);
     assert(gone.map_values(|n: String| n@) =~= key_names(es.len())) by {
-        assert forall|j: int| 0 <= j < gone.len() implies gone[j]@ == key_name(j) by {
+        assert forall|j: int| 0 <= j < gone.len() implies (#[trigger] gone[j])@ == key_name(j) by {
             assert(keyed_by.order@[j].0@ == key_name(j));
         }
     }
@@ -990,9 +990,8 @@ proof fn lemma_top_node(
         lemma_set::<Place>(by.2, keys[j].missing);
     }
     assert(directions(w.env, keys) =~= by_ways(ways)) by {
-        assert forall|j: int| 0 <= j < keys.len() implies directions(w.env, keys)[j] == by_ways(
-            ways,
-        )[j] by {
+        assert forall|j: int| 0 <= j < keys.len() implies #[trigger] directions(w.env, keys)[j]
+            == by_ways(ways)[j] by {
             assert(keys[j].by == means_as::Term::Field(key_name(j), None));
         }
     }

@@ -457,6 +457,32 @@ fn an_operator_over_an_operand_too_large_to_write_is_asked_of_the_engine() {
     }
 }
 
+/// Without a key, Elasticsearch takes a row that meets the condition of a `PRESENT` for a value
+/// of it, or does not, as the rows are split: it is asked (#6242). With a key, or without a
+/// condition, it looks at the value.
+#[test]
+fn a_present_with_a_condition_and_no_key_is_asked_of_the_engine() {
+    let module = |stats: &str| {
+        let query = format!("FROM t | {stats}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    for name in ["PRESENT", "ABSENT"] {
+        let box_of = format!(r#""box":"{name}""#);
+        for stats in [
+            format!("STATS p = {name}(a) WHERE id == 5, n = COUNT(*)"),
+            format!("INLINE STATS p = {name}(a) WHERE id == 5, n = COUNT(*)"),
+            format!(
+                "STATS p = {name}(a) WHERE id == 5, n = COUNT(*) BY BUCKET(@timestamp, 1 hour)"
+            ),
+            format!("STATS p = {name}(a), n = COUNT(*)"),
+        ] {
+            let of = module(&stats);
+            let asked = stats.contains("WHERE") && !stats.contains(" BY ");
+            assert_eq!(of.contains(&box_of), asked, "{stats}: {of}");
+        }
+    }
+}
+
 /// A box of a call says that its arguments decide it, unless the function reads
 /// more: then it says so, or has the event's row among its arguments.
 #[test]

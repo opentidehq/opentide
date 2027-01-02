@@ -1506,7 +1506,7 @@ impl Kql<'_> {
             r.0@.len() == sets@.len() && r.1@.len() == sets@.len() && terms@.len() == sets@.len(),
             forall|j: int| 0 <= j < sets@.len() ==> (#[trigger] r.0@[j]).0@ == sets@[j].0@ && r.0@[j].1 == terms@[j].0,
             forall|j: int| 0 <= j < sets@.len() ==> #[trigger] r.1@[j] == terms@[j].1,
-        decreases s, 4nat,
+        decreases s, 3nat,
     )]
     pub(super) fn sets_walked(
         &mut self,

@@ -767,7 +767,7 @@ proof fn lemma_rounds_gives(
 /// The map of a record whose names differ.
 proof fn lemma_pairs_map(r: Record)
     requires
-        forall|i: int, j: int| 0 <= i < j < r.len() ==> r[i].0 != r[j].0,
+        forall|i: int, j: int| 0 <= i < j < r.len() ==> (#[trigger] r[i]).0 != (#[trigger] r[j]).0,
     ensures
         forall|i: int|
             0 <= i < r.len() ==> as_map(r).contains_key((#[trigger] r[i]).0) && as_map(r)[r[i].0]
@@ -822,7 +822,8 @@ proof fn lemma_found_among(columns: Seq<(Text, Type)>, name: Text, ty: Type)
 proof fn lemma_found_there(columns: Seq<(Text, Type)>, i: int)
     requires
         0 <= i < columns.len(),
-        forall|a: int, b: int| 0 <= a < b < columns.len() ==> columns[a].0 != columns[b].0,
+        forall|a: int, b: int|
+            0 <= a < b < columns.len() ==> (#[trigger] columns[a]).0 != (#[trigger] columns[b]).0,
     ensures
         found(columns, columns[i].0) == Some(columns[i].1),
     decreases columns.len(),
@@ -831,7 +832,8 @@ proof fn lemma_found_there(columns: Seq<(Text, Type)>, i: int)
         let rest = columns.drop_first();
         assert(columns[0].0 != columns[i].0);
         assert(rest[i - 1] == columns[i]);
-        assert forall|a: int, b: int| 0 <= a < b < rest.len() implies rest[a].0 != rest[b].0 by {
+        assert forall|a: int, b: int| 0 <= a < b < rest.len() implies (#[trigger] rest[a]).0 != (
+        #[trigger] rest[b]).0 by {
             assert(columns[a + 1].0 != columns[b + 1].0);
         }
         lemma_found_there(rest, i - 1);
@@ -1202,7 +1204,8 @@ proof fn lemma_set_fits(
     let first = shown(g);
     assert(sum_names(g.sums).skip(first).len() == sum_names(g.sums).len() - first);
     assert(g.from.len() == first + g.sets.len());
-    assert forall|k: int, l: int| 0 <= k < l < zip.len() implies zip[k].0 != zip[l].0 by {
+    assert forall|k: int, l: int| 0 <= k < l < zip.len() implies (#[trigger] zip[k]).0 != (
+    #[trigger] zip[l]).0 by {
         assert(round_name(g, first + k) != round_name(g, first + l));
     }
     lemma_pairs_map(zip);
@@ -1221,8 +1224,8 @@ proof fn lemma_set_fits(
         if i < first {
             assert(doubled(sum_names(g.sums)[i]) == sum_names(g.sums)[i]);
             assert(u.columns[i] == (name, Type::Str));
-            assert forall|a: int, b: int| 0 <= a < b < u.columns.len() implies u.columns[a].0
-                != u.columns[b].0 by {
+            assert forall|a: int, b: int| 0 <= a < b < u.columns.len() implies (
+            #[trigger] u.columns[a]).0 != (#[trigger] u.columns[b]).0 by {
                 assert(sum_names(g.sums)[a] != sum_names(g.sums)[b]);
             }
             lemma_found_there(u.columns, i);

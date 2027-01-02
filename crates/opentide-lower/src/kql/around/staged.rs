@@ -132,7 +132,7 @@ proof fn lemma_all_places(from: Seq<int>, i: int) -> (j: int)
     let all = vstd::set_lib::set_int_range(0, from.len() as int);
     vstd::set_lib::lemma_int_range(0, from.len() as int);
     assert(from.to_set().subset_of(all)) by {
-        assert forall|x: int| from.to_set().contains(x) implies all.contains(x) by {
+        assert forall|x: int| #[trigger] from.to_set().contains(x) implies all.contains(x) by {
             let j = choose|j: int| 0 <= j < from.len() && from[j] == x;
         }
     }
