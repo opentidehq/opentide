@@ -21,6 +21,7 @@ use super::stages::single_keys;
 use super::stats_made::{is_computed, is_folded, is_name_or_constant};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::stats_ready;
+use super::stats_weighed;
 use super::stats_whole::keyed;
 #[cfg(verus_keep_ghost)]
 use super::stats_whole::{known_single, quiet_keys};
