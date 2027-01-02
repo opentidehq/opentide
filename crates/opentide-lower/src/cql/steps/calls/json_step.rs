@@ -16,6 +16,8 @@ use super::super::super::flow::columns::{lemma_columns_apart, lemma_field_settle
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::filters::lemma_filtered_fit;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::json_plain::mark_text;
+#[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::json_stage::{
     Held, an_object, lemma_json_nodes, lemma_object_gone, lemma_object_put, marked, object,
@@ -823,19 +825,21 @@ fn none_under(columns: &[String], prefix: &str) -> bool {
 }
 
 /// The field and the prefix of a `parseJson()` without `exclude`, `include` and
-/// `removePrefixes`, and whether it is written with `handleNull=discard` and with
-/// `excludeEmpty=true`.
+/// `removePrefixes`, the text that `handleNull` gives a `null` where it does not discard
+/// it, and whether it is written with `excludeEmpty=true`.
 #[verus_spec(r =>
     ensures
         r matches Some(asked) ==> {
             &&& asked.0@.len() > 0
             &&& asked_some(*call, asked.0@, asked.1@)
             &&& forall|nulls: Nulls, exclude: bool| #[trigger]
-                asked_as(*call, asked.0@, asked.1@, nulls, exclude) ==> (asked.2 <==> nulls
-                    == Nulls::Discard) && asked.3 == exclude
+                asked_as(*call, asked.0@, asked.1@, nulls, exclude) ==> (match asked.2 {
+                    Some(mark) => nulls != Nulls::Discard && mark@ == mark_text(nulls),
+                    None => nulls == Nulls::Discard,
+                }) && asked.3 == exclude
         },
 )]
-pub(super) fn json_asked(call: &Call) -> Option<(String, String, bool, bool)> {
+pub(super) fn json_asked(call: &Call) -> Option<(String, String, Option<&'static str>, bool)> {
     let parameters = ["excludeEmpty", "field", "handleNull", "prefix"];
     proof! {
         reveal_strlit("keep");
@@ -846,6 +850,8 @@ pub(super) fn json_asked(call: &Call) -> Option<(String, String, bool, bool)> {
         reveal_strlit("handleNull");
         reveal_strlit("excludeEmpty");
         reveal_strlit("@rawstring");
+        reveal_strlit("null");
+        reveal_strlit("");
     }
     if call.stray || !each_once(call, &parameters) {
         return None;
@@ -857,7 +863,7 @@ pub(super) fn json_asked(call: &Call) -> Option<(String, String, bool, bool)> {
         _ => return None,
     }
     proof_decl! { let ghost mut nulls = Nulls::Keep; }
-    let mut discards = false;
+    let mut mark: Option<&'static str> = Some("null");
     if let Some(arg) = given(call, "handleNull") {
         let word = text_written(arg)?.as_str();
         let read = call.literal("handleNull")?;
@@ -865,9 +871,10 @@ pub(super) fn json_asked(call: &Call) -> Option<(String, String, bool, bool)> {
             return None;
         }
         if word == "discard" {
-            discards = true;
+            mark = None;
             proof! { nulls = Nulls::Discard; }
         } else if word == "empty" {
+            mark = Some("");
             proof! { nulls = Nulls::Empty; }
         } else if word != "keep" {
             return None;
@@ -915,9 +922,13 @@ pub(super) fn json_asked(call: &Call) -> Option<(String, String, bool, bool)> {
         assert(json_args(*call) == Some((from@, prefix@, nulls, exclude)));
         assert(asked_as(*call, from@, prefix@, nulls, exclude));
         assert(asked_some(*call, from@, prefix@));
-        assert(discards <==> nulls == Nulls::Discard);
+        assert(""@ =~= Seq::<char>::empty());
+        assert(match mark {
+            Some(mark) => nulls != Nulls::Discard && mark@ == mark_text(nulls),
+            None => nulls == Nulls::Discard,
+        });
     }
-    Some((from, prefix, discards, exclude))
+    Some((from, prefix, mark, exclude))
 }
 
 verus! {

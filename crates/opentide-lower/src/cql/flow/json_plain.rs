@@ -181,10 +181,7 @@ pub(in crate::cql) open spec fn marks_of(of: Value, paths: Seq<Seq<Text>>, nulls
     if nulls is Discard {
         Seq::empty()
     } else {
-        Seq::new(
-            paths.len(),
-            |i: int| null_along(of, paths[i], mark_text(nulls), paths.len() == 1),
-        )
+        Seq::new(paths.len(), |i: int| null_along(of, paths[i], mark_text(nulls), paths.len() == 1))
     }
 }
 
@@ -866,7 +863,14 @@ proof fn lemma_written_name(
         }
         assert forall|i: int| 0 <= i < marks.len() implies (#[trigger] marks[i]) is Missing by {
             if !(marks[i] is Missing) {
-                let m = lemma_mark_is_leaf(x, from, j, paths[i], mark_text(nulls), paths.len() == 1);
+                let m = lemma_mark_is_leaf(
+                    x,
+                    from,
+                    j,
+                    paths[i],
+                    mark_text(nulls),
+                    paths.len() == 1,
+                );
                 assert(leaves[m].0 == rest);
             }
         }
