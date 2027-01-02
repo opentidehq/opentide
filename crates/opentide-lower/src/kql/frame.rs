@@ -4044,11 +4044,12 @@ proof fn lemma_extract_ways(q: Asked, of: Expr, c: Call)
         meaning::own_function(c) is None,
         asks_type(c),
     ensures
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         forall|i: int|
             0 <= i < 3 ==> (#[trigger] c.args@[i] matches Argument::Of(a) && covered(q, a)),
         extract_ways(q, of, c),
 {
+    super::stands::lemma_are_of_a_row();
 }
 
 /// Of these it is the last.
@@ -4091,7 +4092,7 @@ proof fn lemma_extract_apart(q: Asked, of: Expr, c: Call)
         all_values(c.args@),
         asks_type(c),
     ensures
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         forall|i: int| 0 <= i < 3 ==> covered(q, #[trigger] values_of(c.args@)[i]),
         fits_word(
             q,
@@ -4161,7 +4162,7 @@ proof fn lemma_typed_means(q: Asked, of: Expr, c: Call, to: Type)
         all_values(c.args@),
         asks_type(c),
         bare_typeof(c.args@[3]) == Some(to),
-        q.group is None,
+        q.group is None || !is_aggregate(c.name@),
         fits_word(
             q,
             Wording::Extract,
@@ -4297,6 +4298,7 @@ pub(in crate::kql) proof fn lemma_builtin_type(q: Asked, of: Expr, c: Call)
     requires
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
+        q.group is None || !is_aggregate(c.name@),
     ensures
         type_of(q, of) == meaning::calls::builtin_type(
             q.rows,
@@ -5157,6 +5159,7 @@ pub(in crate::kql) proof fn lemma_long_sum(
 /// What is covered is met: `N == 5`, `N` a column of type `long` whose value is no list, is.
 proof fn lemma_a_number_is_covered(q: Asked, e: Expr, left: Expr, right: Expr)
     requires
+        q.group is None,
         e.says matches Says::Compare(op, l, h) && op@ == "=="@ && *l == left && *h == right,
         left.says matches Says::Name(name) && found(q.columns, name.text@) == Some(Type::Long)
             && doubled(name.text@) == name.text@,

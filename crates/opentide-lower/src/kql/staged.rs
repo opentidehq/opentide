@@ -25,6 +25,8 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::around::rounds::covers_around;
+use super::around::taken::takes_around;
 use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::captured::{covers_parse, walks_parse};
 use super::computed::{are_computed, covers_computed, hides_as, lists_apart, some_computed};
@@ -783,7 +785,12 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             t,
             keys@,
             aggs@,
-        ) || covers_beside(q, t, keys@, aggs@) || covers_alone(q, t, keys@, aggs@),
+        ) || covers_beside(q, t, keys@, aggs@) || covers_alone(q, t, keys@, aggs@) || covers_around(
+            q,
+            t,
+            keys@,
+            aggs@,
+        ),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Search(exact, Some(e), called) => super::found_alone::covers_searched(
             q,
@@ -1111,7 +1118,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             star,
             items@,
         ),
-        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
+        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !takes_around(keys@, aggs@) && !(picks_rows(keys@, aggs@)
             && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@)))
             && !(picks_alone(keys@, aggs@) && can_pick(
             from.open,
@@ -1207,7 +1214,7 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Expand(x) => if names_once(t.columns, x) {
             lemma_open_expand(q, t, x);
         },
-        Does::Summarize(..) => {
+        Does::Summarize(aggs, keys) => {
             if forall|i: int|
                 0 <= i < t.columns.len() ==> crate::esql::value::doubled(
                     (#[trigger] t.columns[i]).0,

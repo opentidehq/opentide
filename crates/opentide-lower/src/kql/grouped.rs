@@ -1314,7 +1314,7 @@ proof fn lemma_picks_ends(q: Asked, t: Tabled, sg: Summing, tail: Tail, calls: S
 }
 
 /// The walk of covered keys goes on, whatever rows there are, and gives each its type.
-proof fn lemma_groups_go_on(
+pub(in crate::kql) proof fn lemma_groups_go_on(
     k: Kql,
     row0: Row,
     mid: Kql,
@@ -1619,7 +1619,7 @@ pub(in crate::kql) proof fn lemma_sums(
 }
 
 /// A plan gives what a wider meaning with the same columns allows.
-proof fn lemma_gives_wider(
+pub(in crate::kql) proof fn lemma_gives_wider(
     j: formal::Json,
     named: Seq<(Text, formal::Json)>,
     q: Asked,

@@ -75,7 +75,7 @@ pub(super) mod grouped;
 mod held;
 mod join;
 mod keyed;
-mod less;
+pub(in crate::kql) mod less;
 mod lists;
 mod narrowed;
 mod parse;
@@ -518,6 +518,11 @@ impl Kql<'_> {
                             lemma_alone(*old(self), was, *self, *of, walked, r);
                             lemma_walked(ordered, *old(self), was, *self, r, *of);
                         }
+                        return r;
+                    }
+                    if let Some(taken) = around::taken(keys, aggs) {
+                        let r = self.around_rows(table, keys, aggs, taken, of);
+                        proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                         return r;
                     }
                     let r = self.other_stage(of, table);

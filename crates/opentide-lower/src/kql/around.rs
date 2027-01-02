@@ -26,6 +26,8 @@ pub(in crate::kql) mod given;
 pub(in crate::kql) mod percentiles;
 pub(in crate::kql) mod rounds;
 pub(in crate::kql) mod staged;
+pub(in crate::kql) mod taken;
+pub(in crate::kql) mod walked;
 
 verus! {
 
@@ -35,6 +37,7 @@ verus! {
 pub(in crate::kql) proof fn lemma_type_alike(a: Asked, b: Asked, e: Expr)
     requires
         a == (Asked { row: a.row, group: a.group, ..b }),
+        a.group is Some <==> b.group is Some,
     ensures
         type_of(a, e) == type_of(b, e),
     decreases e, 2nat, 0nat,
@@ -57,6 +60,10 @@ pub(in crate::kql) proof fn lemma_type_alike(a: Asked, b: Asked, e: Expr)
                     lemma_declared_alike(a, b, f, f.takes@.len());
                 },
                 None => {
+                    assert(super::meaning::tables::grouped::first_type(a, e)
+                        == super::meaning::tables::grouped::first_type(b, e)) by {
+                        assert(member(a, Seq::empty()) == member(b, Seq::empty()));
+                    }
                     assert forall|i: int| 0 <= i < c.args@.len() implies #[trigger] argument_type(
                         a,
                         e,
@@ -66,15 +73,7 @@ pub(in crate::kql) proof fn lemma_type_alike(a: Asked, b: Asked, e: Expr)
                             lemma_type_alike(a, b, x);
                         }
                     }
-                    reveal_with_fuel(argument_types, 2);
-                    assert forall|i: int| 0 <= i < c.args@.len() implies #[trigger] argument_types(
-                        a,
-                        e,
-                    )[i] == argument_types(b, e)[i] by {
-                        assert(argument_types(a, e)[i] == argument_type(a, e, i));
-                        assert(argument_types(b, e)[i] == argument_type(b, e, i));
-                    }
-                    assert(argument_types(a, e) =~= argument_types(b, e));
+                    lemma_arguments_alike(a, b, e, c);
                     if c.args@.len() > 0 {
                         if let Argument::Of(x) = c.args@[0] {
                             lemma_constant_alike(a, b, x);
@@ -88,9 +87,28 @@ pub(in crate::kql) proof fn lemma_type_alike(a: Asked, b: Asked, e: Expr)
     }
 }
 
+/// The same types of each argument are the same types of all.
+proof fn lemma_arguments_alike(a: Asked, b: Asked, e: Expr, c: super::tree::Call)
+    requires
+        e.says == Says::Call(c),
+        forall|i: int|
+            0 <= i < c.args@.len() ==> #[trigger] argument_type(a, e, i) == argument_type(b, e, i),
+    ensures
+        argument_types(a, e) == argument_types(b, e),
+{
+    reveal_with_fuel(argument_types, 2);
+    assert forall|i: int| 0 <= i < c.args@.len() implies #[trigger] argument_types(a, e)[i]
+        == argument_types(b, e)[i] by {
+        assert(argument_types(a, e)[i] == argument_type(a, e, i));
+        assert(argument_types(b, e)[i] == argument_type(b, e, i));
+    }
+    assert(argument_types(a, e) =~= argument_types(b, e));
+}
+
 proof fn lemma_chain_alike(a: Asked, b: Asked, e: Expr, n: nat)
     requires
         a == (Asked { row: a.row, group: a.group, ..b }),
+        a.group is Some <==> b.group is Some,
     ensures
         chain_type(a, e, n) == chain_type(b, e, n),
     decreases e, 1nat, n,

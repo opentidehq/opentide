@@ -28,6 +28,7 @@ use super::super::stands::stand_name;
 use super::super::tree::{Argument, Call, Expr, Gives, Item, Says};
 use super::super::types::{Table, Type};
 use super::percentiles::{percentile_said, reads_apart};
+use super::taken::{hidden_to, start_of, takes_around};
 use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
@@ -354,6 +355,15 @@ pub(in crate::kql) open spec fn is_rounding(
     &&& parts.len() == aggs.len()
     &&& forall|k: int| 0 <= k < aggs.len() ==> is_part(g, #[trigger] aggs[k], parts[k])
     &&& g.from == Seq::new(keys.len(), |i: int| i) + parts.flatten()
+    &&& asks_hidden(g, hidden_to(aggs, aggs.len()))
+}
+
+/// Whether the hidden columns are these calls, in the order that they are written.
+pub(in crate::kql) open spec fn asks_hidden(g: Rounding, calls: Seq<Expr>) -> bool {
+    &&& g.list.len() == calls.len()
+    &&& forall|i: int|
+        0 <= i < calls.len() ==> (#[trigger] g.list[i]).0 == start_of(calls[i]) && said(calls[i])
+            == Some(g.sums.asks[shown(g) - g.sums.keys.len() + i].said)
 }
 
 /// What the first column of a `percentiles` asks.
@@ -382,7 +392,10 @@ pub(in crate::kql) open spec fn covers_around(
     aggs: Seq<Item>,
 ) -> bool {
     &&& reads_one_way(q, t, aggs)
-    &&& exists|g: Rounding, parts: Seq<Seq<int>>| #[trigger] is_rounding(keys, aggs, g, parts)
+    &&& takes_around(keys, aggs)
+    // What the group is asked is covered whatever types the hidden columns are named after.
+    &&& forall|g: Rounding, parts: Seq<Seq<int>>| #[trigger]
+        is_rounding(keys, aggs, g, parts) ==> covers_sums(q, t, g.sums)
     &&& forall|g: Rounding, parts: Seq<Seq<int>>| #[trigger]
         is_rounding(keys, aggs, g, parts) && types_right(q, t, g) ==> covers_rounds(q, t, g)
 }

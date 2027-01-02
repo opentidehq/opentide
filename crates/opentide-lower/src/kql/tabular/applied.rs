@@ -467,7 +467,7 @@ impl Kql<'_> {
             r matches Err(left) ==> left == table && *final(self) == *old(self),
             forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@ == stages@)
                 ==> #[trigger] walks_chosen(ordered, *old(self), table, *final(self), r, s),
-        decreases whole, 6nat,
+        decreases whole, 5nat,
     )]
     pub(super) fn applied_chosen(
         &mut self,

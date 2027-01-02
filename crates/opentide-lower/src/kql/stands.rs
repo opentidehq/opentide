@@ -83,10 +83,11 @@ pub(in crate::kql) proof fn lemma_stand_names_apart(a: Type, m: nat, b: Type, n:
     }
 }
 
-/// `tostring` is no aggregate.
-pub(in crate::kql) proof fn lemma_tostring_is_of_a_row()
+/// `tostring` and `extract` are no aggregates.
+pub(in crate::kql) proof fn lemma_are_of_a_row()
     ensures
         !is_aggregate("tostring"@),
+        !is_aggregate("extract"@),
 {
     reveal(is_aggregate);
     reveal(boxed_aggregate);
@@ -149,6 +150,7 @@ pub(in crate::kql) proof fn lemma_tostring_is_of_a_row()
     reveal_strlit("percentilew");
     reveal_strlit("percentiles_array");
     reveal_strlit("tostring");
+    reveal_strlit("extract");
 }
 
 } // verus!

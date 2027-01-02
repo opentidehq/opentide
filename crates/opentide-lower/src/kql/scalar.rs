@@ -222,7 +222,7 @@ impl Expressed {
     ensures
         r == (own_function(*call) is Some),
 )]
-fn is_own(call: &Call) -> bool {
+pub(super) fn is_own(call: &Call) -> bool {
     match &call.stands {
         Stands::Let(one) => matches!(&one.of, Of::Function(_)),
         _ => false,

@@ -34,7 +34,7 @@ use super::rows::{computed, given};
 #[cfg(verus_keep_ghost)]
 use super::scalar::{Expressed, Row};
 #[cfg(verus_keep_ghost)]
-use super::stands::lemma_tostring_is_of_a_row;
+use super::stands::lemma_are_of_a_row;
 #[cfg(verus_keep_ghost)]
 use super::tree::Call;
 use super::tree::{Argument, Expr, Says, Stands};
@@ -153,7 +153,7 @@ proof fn lemma_text_covered(q: Asked, a: Expr, x: Expr)
     ensures
         covered(q, x),
 {
-    lemma_tostring_is_of_a_row();
+    lemma_are_of_a_row();
     if let Says::Call(c) = a.says {
         assert(c.args@[0] is Of);
     }

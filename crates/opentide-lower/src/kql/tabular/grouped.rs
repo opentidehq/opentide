@@ -90,7 +90,7 @@ fn name_of(of: &Expr) -> Option<&String> {
         r is Some == key_name(*of) is Some,
         r matches Some((name, value)) ==> key_name(*of) == Some(name@) && *value == item_value(*of),
 )]
-fn key_of(of: &Item) -> Option<(&String, &Expr)> {
+pub(super) fn key_of(of: &Item) -> Option<(&String, &Expr)> {
     match &of.gives {
         Gives::Named(name, Some(value)) => Some((name, value)),
         Gives::Unnamed(value) => {
@@ -157,10 +157,10 @@ pub(super) fn title_of(call: &Call) -> Option<&str> {
     ensures
         r@ == "arg_"@ + number_text(at as nat),
 )]
-fn by_place(at: u32) -> String {
+fn by_place(at: usize) -> String {
     let mut out = String::new();
     out.push_str("arg_");
-    out.push_str(&decimal_of(u64::from(at)));
+    out.push_str(&decimal_of(at as u64));
     proof! {
         assert(out@ =~= "arg_"@ + number_text(at as nat));
     }
@@ -172,7 +172,7 @@ fn by_place(at: u32) -> String {
     ensures
         r@ == percent_text(*of, at as int),
 )]
-pub(in crate::kql) fn percent_title(of: &Expr, at: u32) -> String {
+pub(in crate::kql) fn percent_title(of: &Expr, at: usize) -> String {
     let says = match &of.says {
         Says::Name(name) => match &name.stands {
             Stands::Let(one) => match &one.of {
@@ -683,6 +683,7 @@ impl Kql<'_> {
             forall|j: int| 0 <= j < asks@.len() ==> is_whole(#[trigger] calls[j], asked_of(sg)[j]),
         ensures
             keys_so(by@, sg.keys, made),
+            r.columns@.len() == sg.keys.len() + sg.asks.len(),
             table.order@.len() == 0 && all_suit(calls, asked_of(sg)) ==> makes_groups(table, r, sg, by@, made, calls, node@.0, node@.1),
     )]
     #[expect(

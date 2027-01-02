@@ -14,7 +14,7 @@ use super::super::grouped::{
     Ask, Summing, aggregate_name, all_differ, argument_title, as_fates, ask_says, covers_sums,
     has_a_value, has_its_own, item_type, key_name, lemma_aggregate_at, lemma_asked_may_say,
     lemma_covered_said, lemma_flat_ok, lemma_gives_percentiles, lemma_key_names, lemma_key_types,
-    lemma_named_alone, lemma_own_name, lemma_types_given, lemma_types_go_on, own_name, result_type,
+    lemma_named_alone, lemma_own_name, lemma_types_given, lemma_types_go_on, own_name, reads_ty, result_type,
     row_values, said, sum_columns, sum_names,
 };
 use super::super::meaning::tables::grouped::{
@@ -204,6 +204,29 @@ proof fn lemma_alone(q: Asked, t: Tabled, keys: Seq<Item>, g: Rounding, it: Item
     assert(tys =~= seq![item_type(on_row(q, t, Seq::empty()), it)]);
 }
 
+/// A column that the group is asked has the type of what is asked.
+proof fn lemma_asked_type(q: Asked, t: Tabled, g: Rounding, i: int)
+    requires
+        g.sums.keys.len() <= i < shown(g),
+    ensures
+        types_of(q, t, g)(i) == ({
+            let of = g.sums.asks[i - g.sums.keys.len()].said;
+            result_type(of.which, reads_ty(q, t, of))
+        }),
+{
+    assert(round_type(q, t, g, i) == sum_columns(q, t, g.sums)[i].1);
+}
+
+/// A column that the group is asked has the name it is asked under.
+proof fn lemma_asked_name(g: Rounding, i: int)
+    requires
+        g.sums.keys.len() <= i < shown(g),
+    ensures
+        names_of(g)(i) == g.sums.asks[i - g.sums.keys.len()].name,
+{
+    assert(round_name(g, i) == sum_names(g.sums)[i]);
+}
+
 /// The part of a `percentiles` has the names and the types of its columns.
 proof fn lemma_several(q: Asked, t: Tabled, keys: Seq<Item>, g: Rounding, it: Item, part: Seq<int>)
     requires
@@ -237,6 +260,7 @@ proof fn lemma_several(q: Asked, t: Tabled, keys: Seq<Item>, g: Rounding, it: It
         )[i] by {
             assert(part[i] < shown(g));
             assert(percentile_said(c, i) is Some);
+            lemma_asked_name(g, part[i]);
         }
     }
     assert(tys =~= types_given(q, t, keys, e)) by {
@@ -248,6 +272,7 @@ proof fn lemma_several(q: Asked, t: Tabled, keys: Seq<Item>, g: Rounding, it: It
         )[i] by {
             assert(part[i] < shown(g));
             assert(percentile_said(c, i) is Some);
+            lemma_asked_type(q, t, g, part[i]);
         }
     }
 }
@@ -350,14 +375,68 @@ proof fn lemma_items(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Seq<
     }
 }
 
-/// The stage has the columns of the result.
-proof fn lemma_columns(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Seq<int>>)
+/// No two columns of the result have one name.
+proof fn lemma_names_differ(g: Rounding)
+    requires
+        tells_rounds(g),
+    ensures
+        all_differ(g.from.map_values(names_of(g))),
+{
+    let named = g.from.map_values(names_of(g));
+    assert forall|i: int, j: int| 0 <= i < j < named.len() implies #[trigger] named[i]
+        != #[trigger] named[j] by {
+        let (a, b) = (g.from[i], g.from[j]);
+        assert(a != b);
+        if a < b {
+            assert(round_name(g, a) != round_name(g, b));
+        } else {
+            assert(round_name(g, b) != round_name(g, a));
+        }
+    }
+}
+
+/// The types that the stage's columns have are those of the result.
+proof fn lemma_all_types(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Seq<int>>)
     requires
         s.is is Summarize,
         is_rounding(keys_of(s), aggregates_of(s), g, parts),
     ensures
-        summary_names(t, s) == g.from.map_values(names_of(g)),
-        super::super::meaning::tables::grouped::summary_columns(q, t, s) == round_columns(q, t, g),
+        key_types(q, t, s, keys_of(s).len()) + aggregate_types(q, t, s, aggregates_of(s).len())
+            == g.from.map_values(types_of(q, t, g)),
+{
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    let n = keys.len();
+    lemma_key_types(q, t, s, n);
+    lemma_items(q, t, s, g, parts, aggs.len());
+    assert(parts.take(aggs.len() as int) =~= parts);
+    assert(g.from =~= Seq::new(n, |i: int| i) + parts.flatten());
+    assert(key_types(q, t, s, n) + aggregate_types(q, t, s, aggs.len()) =~= g.from.map_values(
+        types_of(q, t, g),
+    )) by {
+        assert forall|i: int| 0 <= i < n implies #[trigger] key_types(q, t, s, n)[i] == round_type(
+            q,
+            t,
+            g,
+            i,
+        ) by {
+            assert(i < shown(g));
+        }
+    }
+}
+
+/// The names that the stage gives its columns are those of the result.
+#[verifier::spinoff_prover]
+proof fn lemma_all_names(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Seq<int>>)
+    requires
+        s.is is Summarize,
+        is_rounding(keys_of(s), aggregates_of(s), g, parts),
+    ensures
+        first_names(t.columns, t.columns, keys_of(s), keys_of(s).len()) + aggregate_names(
+            t,
+            keys_of(s),
+            aggregates_of(s),
+            aggregates_of(s).len(),
+        ).flatten() == g.from.map_values(names_of(g)),
 {
     let (keys, aggs) = (keys_of(s), aggregates_of(s));
     let n = keys.len();
@@ -367,7 +446,6 @@ proof fn lemma_columns(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Se
         assert(key_name(g.sums.keys[j]) is Some);
     }
     lemma_key_names(t.columns, keys, n);
-    lemma_key_types(q, t, s, n);
     lemma_items(q, t, s, g, parts, aggs.len());
     assert(parts.take(aggs.len() as int) =~= parts);
     lemma_flat_map(parts, names_of(g));
@@ -379,37 +457,28 @@ proof fn lemma_columns(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Se
             assert(i < shown(g));
         }
     }
-    let all = first_names(t.columns, t.columns, keys, n) + aggregate_names(
-        t,
-        keys,
-        aggs,
-        aggs.len(),
-    ).flatten();
-    let named = g.from.map_values(names_of(g));
-    assert(all =~= named);
-    assert forall|i: int, j: int| 0 <= i < j < named.len() implies #[trigger] named[i]
-        != #[trigger] named[j] by {
-        let (a, b) = (g.from[i], g.from[j]);
-        assert(a != b);
-        if a < b {
-            assert(round_name(g, a) != round_name(g, b));
-        } else {
-            assert(round_name(g, b) != round_name(g, a));
-        }
-    }
+    assert(g.from.map_values(names_of(g)) =~= first.map_values(names_of(g)) + flat.map_values(
+        names_of(g),
+    ));
+}
+
+/// The stage has the columns of the result.
+#[verifier::spinoff_prover]
+proof fn lemma_columns(q: Asked, t: Tabled, s: Stage, g: Rounding, parts: Seq<Seq<int>>)
+    requires
+        s.is is Summarize,
+        is_rounding(keys_of(s), aggregates_of(s), g, parts),
+    ensures
+        summary_names(t, s) == g.from.map_values(names_of(g)),
+        super::super::meaning::tables::grouped::summary_columns(q, t, s) == round_columns(q, t, g),
+{
+    let all = g.from.map_values(names_of(g));
+    lemma_all_names(q, t, s, g, parts);
+    lemma_all_types(q, t, s, g, parts);
+    lemma_names_differ(g);
+    hide(is_rounding);
     lemma_apart(all, all.len());
     assert(all.take(all.len() as int) =~= all);
-    let types = key_types(q, t, s, n) + aggregate_types(q, t, s, aggs.len());
-    assert(types =~= g.from.map_values(types_of(q, t, g))) by {
-        assert forall|i: int| 0 <= i < n implies #[trigger] key_types(q, t, s, n)[i] == round_type(
-            q,
-            t,
-            g,
-            i,
-        ) by {
-            assert(i < shown(g));
-        }
-    }
     assert(super::super::meaning::tables::grouped::summary_columns(q, t, s) =~= round_columns(
         q,
         t,
