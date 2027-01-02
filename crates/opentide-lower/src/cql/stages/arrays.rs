@@ -845,20 +845,28 @@ pub open spec fn sort_does(
     at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-     // Into another array that is fields, from one column, the old elements are lost.
-
-        if longer_than_read(cols, x, array, to) || to != array && cols.lists.contains(
-            list_column(array),
-        ) && (longer_than_read(cols, x, to, to) || behind_gap(cols, x, to)) {
-            exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && as_a_whole(
-                    x,
-                    y,
-                    to,
-                    unsaid_value(q, "array:sort"@, at),
-                )
-        } else {
-            rows::array_sort(rows_asked(g), x, array, number, down, to, y)
+        {
+            // Of an array with more elements than a number names nothing is said.
+            ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| cols.lists.contains(list_column(to)) && unnumbered(
+                x,
+                to,
+            )
+            // Into another array that is fields, from one column, the old elements are
+            // lost.
+            ||| if longer_than_read(cols, x, array, to) || to != array && cols.lists.contains(
+                list_column(array),
+            ) && (longer_than_read(cols, x, to, to) || behind_gap(cols, x, to)) {
+                exists|q: meaning::Asked| #[trigger]
+                    row_asked(g, query, cols, x, q) && as_a_whole(
+                        x,
+                        y,
+                        to,
+                        unsaid_value(q, "array:sort"@, at),
+                    )
+            } else {
+                rows::array_sort(rows_asked(g), x, array, number, down, to, y)
+            }
         }
 }
 

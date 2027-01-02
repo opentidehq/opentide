@@ -135,12 +135,8 @@ pub proof fn lemma_mapped_by(
             let rows = table(w, *q, at.part(0))->Ok_0;
             let of = |row: Record, k: int, v: Value| may_be(g, row, k, v);
             let good = |row: Record| fit(g, s, row);
-            assert forall|here: Scope, k: int|
-                good(here.row) && 0 <= k < set.len() implies (#[trigger] term(
-                w,
-                set[k].1,
-                here,
-            ) matches Ok(v) && of(here.row, k, v)) by {}
+            assert forall|here: Scope, k: int| good(here.row) && 0 <= k < set.len() implies (
+            #[trigger] term(w, set[k].1, here) matches Ok(v) && of(here.row, k, v)) by {}
             lemma_map_some(w, p, at, of, good);
             let out = table(w, p, at)->Ok_0;
             let (old, new) = (events(g, s, rows), events(g, t, out));

@@ -489,18 +489,10 @@ pub proof fn lemma_map_some(
             at.part(0),
         ) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
-            Ok(rows) => table(w, p, at) matches Ok(out) && out.len() == rows.len() && forall|
-                i: int,
-            |
+            Ok(rows) => table(w, p, at) matches Ok(out) && out.len() == rows.len() && forall|i: int|
+
                 #![trigger out[i]]
-                0 <= i < rows.len() ==> with_some_values(
-                    out[i],
-                    rows[i],
-                    set,
-                    keep,
-                    drop,
-                    may_be,
-                ),
+                0 <= i < rows.len() ==> with_some_values(out[i], rows[i], set, keep, drop, may_be),
         },
 {
     map_is(w, p, at);
@@ -539,8 +531,7 @@ pub proof fn lemma_map_some(
                 );
             let want = Seq::new(
                 rows.len(),
-                |i: int|
-                    Tuple { row: set_on(rows[i].row, set, keep, drop, chosen(i)), ..rows[i] },
+                |i: int| Tuple { row: set_on(rows[i].row, set, keep, drop, chosen(i)), ..rows[i] },
             );
             assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == Ok::<Table, Stop>(
                 seq![want[i]],

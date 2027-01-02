@@ -27,6 +27,8 @@ use super::super::super::flow::sort_terms::{
     either_json, folded, lemma_cast_worth, lemma_lower_worth,
 };
 #[cfg(verus_keep_ghost)]
+use crate::cql::stages::text_of;
+#[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads;
@@ -45,11 +47,13 @@ use opentide_semantics::canonical::member;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{holds, value_at};
+use opentide_semantics::value::{Value, holds, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Fraction, Kind};
 
@@ -74,13 +78,19 @@ pub(in crate::cql) open spec fn by_texts(by: Order, dir: Dir) -> bool {
     &&& forall|w: World, here: Scope| #[trigger] keyed_at(w, by.0@[0].0, here)
 }
 
-/// Where an element is a text, the key's term gives it without regard to case.
+/// A value that is one thing with a text: what a text, a number or a boolean is.
+pub(in crate::cql) open spec fn texted(v: Value) -> bool {
+    &&& !(v is List) && !(v is Map) && !(v is Missing)
+    &&& as_text(v) is Some
+}
+
+/// Where an element has a text, the key's term gives that without regard to case.
 pub(in crate::cql) open spec fn keyed_at(w: World, key: Term, here: Scope) -> bool {
-    holds(here.row, "$each"@) && value_at(here.row, "$each"@) is Str ==> worth(
+    holds(here.row, "$each"@) && texted(value_at(here.row, "$each"@)) ==> worth(
         w,
         key,
         here,
-        folded(w.env, "cql:sort_case"@, value_at(here.row, "$each"@)),
+        folded(w.env, "cql:sort_case"@, Value::Str(text_of(value_at(here.row, "$each"@)))),
     )
 }
 
@@ -113,7 +123,7 @@ impl Lowerer<'_> {
         not(verus_keep_ghost),
         expect(clippy::too_many_lines, reason = "most of its lines are its proof")
     )]
-    pub(in crate::cql) fn sorted_texts(&mut self, values: Term, order: Dir, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn sorted_texts(&self, values: Term, order: Dir, at: ByteSpan) -> Term {
         let each_of = placed::term(&self.s, Term::field(EACH, None), at);
         proof_decl! { let ghost element = each_of; }
         let operand = vec![each_of];
@@ -123,7 +133,7 @@ impl Lowerer<'_> {
         let cast_made = cast_call.with("to", "string");
         proof_decl! { let ghost cast_done = cast_made; }
         let string = placed::term(&self.s, cast_made, at);
-        proof_decl! { let ghost text_of = string; }
+        proof_decl! { let ghost text_of_element = string; }
         let text_in = vec![string];
         proof_decl! { let ghost lower_args = text_in@; }
         let lower_call = Term::call("lower", text_in);
@@ -145,21 +155,23 @@ impl Lowerer<'_> {
             ) == case;
             Kind::Str.lemma_reads();
             assert(cast_args =~= seq![element]);
-            assert(lower_args =~= seq![text_of]);
+            assert(lower_args =~= seq![text_of_element]);
             assert forall|w: World, here: Scope| #[trigger] keyed_at(w, key, here) by {
-                if holds(here.row, "$each"@) && value_at(here.row, "$each"@) is Str {
+                if holds(here.row, "$each"@) && texted(value_at(here.row, "$each"@)) {
                     let v = value_at(here.row, "$each"@);
+                    let t = Value::Str(text_of(v));
                     assert forall|x: means::Term| #[trigger] says_term(element.formal(), x)
                         implies gives(w, x, here, v) by {
                         lemma_each_gives(w, x, here, "$each"@);
                     }
                     assert(worth(w, element, here, v));
                     lemma_cast_worth(w, casting, cast_done, Kind::Str, element, here, v);
-                    assert(cast(v, Kind::Str, None, Fraction::Cut) == v) by {
+                    assert(cast(v, Kind::Str, None, Fraction::Cut) == t) by {
                         reveal(cast);
+                        reveal_with_fuel(one, 2);
                     }
-                    assert(worth(w, text_of, here, v));
-                    lemma_lower_worth(w, lowering, lower_done, why, case, text_of, here, v);
+                    assert(worth(w, text_of_element, here, t));
+                    lemma_lower_worth(w, lowering, lower_done, why, case, text_of_element, here, t);
                 }
             }
         }
