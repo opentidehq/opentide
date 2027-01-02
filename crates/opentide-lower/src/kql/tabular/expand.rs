@@ -191,11 +191,13 @@ fn numbered(plan: Plan, place: &str, most: Option<i64>, kept: &[(String, String)
 }
 
 /// Whether a stage is a `summarize` of all its rows with an aggregate of every column, as
-/// `arg_max(x, *)`.
+/// `arg_max(x, *)`, or a `mv-apply` with one in it.
 // unproved(pending #5243)
 fn takes_every_column(stage: &Stage) -> bool {
-    let Does::Summarize(aggregates, keys) = &stage.is else {
-        return false;
+    let (aggregates, keys) = match &stage.is {
+        Does::Summarize(aggregates, keys) => (aggregates, keys),
+        Does::Apply(_, inner, _) => return inner.iter().any(takes_every_column),
+        _ => return false,
     };
     let is_star = |item: &tree::Item| {
         (item.call()).is_some_and(|(call, _)| call.args.iter().any(tree::Argument::is_star))
