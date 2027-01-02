@@ -551,6 +551,13 @@ pub(super) open spec fn names_known(parts: Seq<Part>, ctx: Ctx) -> bool {
 }
 
 /// Whether some columns are those of the listed parts, each under a name of its own and with
+/// Whether no two of the parts can be listed under one column name.
+pub(super) open spec fn distinct_columns(l: Lowering, parts: Seq<Part>) -> bool {
+    forall|i: int, k: int, name: Text|
+        0 <= i < k < parts.len() ==> !(#[trigger] names_column(l, parts[i], name)
+            && #[trigger] names_column(l, parts[k], name))
+}
+
 /// its value.
 pub(super) open spec fn set_listed(
     first: Lowering,
