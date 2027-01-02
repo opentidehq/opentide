@@ -733,6 +733,33 @@ pub(in crate::kql) proof fn lemma_toscalar_unread(
     lemma_goes_then(k, mid, after);
 }
 
+/// Such a pipeline is one that the walk of it reads, and its table has a column.
+proof fn lemma_unnamed_read(
+    k: Kql,
+    mid: Kql,
+    row: Row,
+    of: Expr,
+    table: Table,
+    body: Tabular,
+    q: Asked,
+    w: World,
+)
+    requires
+        of.says matches Says::Scalar(one) && *one == body,
+        walks_body(k, mid, table, body),
+        asked(k, row, q),
+        sees(q, w),
+        covered(q, of),
+    ensures
+        goes_with(unbound(q), k, mid),
+        table.columns@.len() > 0,
+{
+    lemma_body_read(k, row, q, of, body);
+    let u = piped(outside(q), body);
+    assert(goes_with(unbound(q), k, mid));
+    assert(u.columns == known(table.columns@));
+}
+
 /// The same where the walk named no plan of the table's.
 pub(in crate::kql) proof fn lemma_toscalar_unnamed(
     k: Kql,
@@ -750,6 +777,8 @@ pub(in crate::kql) proof fn lemma_toscalar_unnamed(
     ensures
         walks(k, row, after, row, of, r),
 {
+    hide(covered);
+    hide(walks_body);
     if let Says::Scalar(body) = of.says {
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger asked(k, row, q), asks(q, w, at)]
@@ -757,12 +786,8 @@ pub(in crate::kql) proof fn lemma_toscalar_unnamed(
             &&& goes_with(unbound(q), k, after)
             &&& !ready(q, w, k, after)
         } by {
-            lemma_body_read(k, row, q, of, *body);
             assert(sees(q, w));
-            let u = piped(outside(q), *body);
-            assert(goes_with(unbound(q), k, mid));
-            assert(u.columns == known(table.columns@));
-            assert(table.columns@.len() > 0);
+            lemma_unnamed_read(k, mid, row, of, table, *body, q, w);
         }
     }
 }
