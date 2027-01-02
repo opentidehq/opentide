@@ -471,4 +471,194 @@ proof fn lemma_picked_aggregate(
     reveal(opentide_semantics::form::agg);
 }
 
+
+/// Every row number that passes stands once among those that pass, and no other.
+proof fn lemma_as_ordered_those(order: Seq<int>, n: nat, pass: spec_fn(int) -> bool)
+    requires
+        forall|k: int| 0 <= k < order.len() ==> 0 <= #[trigger] order[k] < n,
+    ensures
+        as_ordered(order, those_that(every(n), pass)) == those_that(
+            as_ordered(order, every(n)),
+            pass,
+        ),
+    decreases order.len(),
+{
+    reveal_with_fuel(as_ordered, 2);
+    reveal_with_fuel(those_that, 2);
+    let some = those_that(every(n), pass);
+    if order.len() > 0 {
+        let (less, last) = (order.drop_last(), order.last());
+        assert forall|k: int| 0 <= k < less.len() implies 0 <= #[trigger] less[k] < n by {
+            assert(less[k] == order[k]);
+        }
+        lemma_as_ordered_those(less, n, pass);
+        assert(0 <= order[order.len() - 1] < n);
+        lemma_times_every(n, last);
+        lemma_times_those(n, pass, last);
+        let front = as_ordered(less, every(n));
+        assert(as_ordered(order, every(n)) =~= front.push(last));
+        assert(front.push(last).drop_last() =~= front);
+        if pass(last) {
+            assert(as_ordered(order, some) =~= as_ordered(less, some).push(last));
+        } else {
+            assert(as_ordered(order, some) =~= as_ordered(less, some));
+        }
+    }
+}
+
+proof fn lemma_times_every(n: nat, x: int)
+    ensures
+        times_in(every(n), x) == if 0 <= x < n {
+            1nat
+        } else {
+            0nat
+        },
+    decreases n,
+{
+    reveal_with_fuel(times_in, 2);
+    if n > 0 {
+        lemma_times_every((n - 1) as nat, x);
+        assert(every(n).drop_last() =~= every((n - 1) as nat));
+        assert(every(n).last() == n - 1);
+    }
+}
+
+proof fn lemma_times_those(n: nat, pass: spec_fn(int) -> bool, x: int)
+    ensures
+        times_in(those_that(every(n), pass), x) == if 0 <= x < n && pass(x) {
+            1nat
+        } else {
+            0nat
+        },
+    decreases n,
+{
+    reveal_with_fuel(times_in, 2);
+    reveal_with_fuel(those_that, 2);
+    if n > 0 {
+        let less = (n - 1) as nat;
+        lemma_times_those(less, pass, x);
+        assert(every(n).drop_last() =~= every(less));
+        assert(every(n).last() == n - 1);
+        let front = those_that(every(less), pass);
+        if pass(n - 1) {
+            assert(front.push(n - 1).drop_last() =~= front);
+        }
+    }
+}
+
+/// What stands among those that pass, passes and is a row number.
+proof fn lemma_those_are(n: nat, pass: spec_fn(int) -> bool)
+    ensures
+        forall|k: int|
+            #![trigger those_that(every(n), pass)[k]]
+            0 <= k < those_that(every(n), pass).len() ==> 0 <= those_that(every(n), pass)[k] < n
+                && pass(those_that(every(n), pass)[k]),
+    decreases n,
+{
+    reveal_with_fuel(those_that, 2);
+    if n > 0 {
+        let less = (n - 1) as nat;
+        lemma_those_are(less, pass);
+        assert(every(n).drop_last() =~= every(less));
+        assert(every(n).last() == n - 1);
+        let front = those_that(every(less), pass);
+        let all = those_that(every(n), pass);
+        assert forall|k: int| #![trigger all[k]] 0 <= k < all.len() implies 0 <= all[k] < n
+            && pass(all[k]) by {
+            if k < front.len() {
+                assert(all[k] == front[k]);
+            }
+        }
+    }
+}
+
+/// A predicate that is true of the rows that pass, and of no other, keeps them.
+proof fn lemma_kept(
+    says: opentide_semantics::keys::Says,
+    table: Table,
+    n: nat,
+    at: Scope,
+    pass: spec_fn(int) -> bool,
+)
+    requires
+        n <= table.len(),
+        forall|here: Scope, i: int|
+            #![trigger says(here), table[i]]
+            0 <= i < table.len() && here.row == table[i].row ==> says(here) == Ok::<
+                opentide_semantics::truth::Truth,
+                opentide_semantics::env::Stop,
+            >(
+                if pass(i) {
+                    opentide_semantics::truth::Truth::True
+                } else {
+                    opentide_semantics::truth::Truth::False
+                },
+            ),
+    ensures
+        passing(says, table, every(n), at) == Ok::<Seq<int>, opentide_semantics::env::Stop>(
+            those_that(every(n), pass),
+        ),
+{
+    let rows = every(n);
+    let each = |k: int|
+        match says(at.on(rows[k] as nat, table[rows[k]].row)) {
+            Ok(opentide_semantics::truth::Truth::True) => Ok(seq![rows[k]]),
+            Ok(_) => Ok(Seq::empty()),
+            Err(stop) => Err(stop),
+        };
+    assert forall|k: int| 0 <= k < n implies #[trigger] each(k) == Ok::<
+        Seq<int>,
+        opentide_semantics::env::Stop,
+    >(
+        if pass(k) {
+            seq![k]
+        } else {
+            Seq::empty()
+        },
+    ) by {
+        let here = at.on(rows[k] as nat, table[rows[k]].row);
+        assert(rows[k] == k);
+        assert(here.row == table[k].row);
+        assert(says(here) is Ok);
+    }
+    lemma_each_kept(n, each, pass);
+    assert(passing(says, table, rows, at) =~= opentide_semantics::env::each_row(n, each));
+}
+
+proof fn lemma_each_kept(
+    n: nat,
+    each: spec_fn(int) -> opentide_semantics::env::Fate<Seq<int>>,
+    pass: spec_fn(int) -> bool,
+)
+    requires
+        forall|k: int|
+            0 <= k < n ==> #[trigger] each(k) == Ok::<Seq<int>, opentide_semantics::env::Stop>(
+                if pass(k) {
+                    seq![k]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    ensures
+        opentide_semantics::env::each_row(n, each) == Ok::<
+            Seq<int>,
+            opentide_semantics::env::Stop,
+        >(those_that(every(n), pass)),
+    decreases n,
+{
+    reveal_with_fuel(opentide_semantics::env::each_row, 2);
+    reveal_with_fuel(those_that, 2);
+    if n == 0 {
+        assert(those_that(every(n), pass) =~= Seq::empty());
+    } else {
+        let less = (n - 1) as nat;
+        lemma_each_kept(less, each, pass);
+        assert(every(n).drop_last() =~= every(less));
+        assert(every(n).last() == n - 1);
+        assert(each(n - 1) is Ok);
+        let done = those_that(every(less), pass);
+        assert(done + seq![n - 1] =~= done.push(n - 1));
+        assert(done + Seq::<int>::empty() =~= done);
+    }
+}
 } // verus!
