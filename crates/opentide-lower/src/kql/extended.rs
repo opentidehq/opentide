@@ -1123,6 +1123,7 @@ pub(in crate::kql) proof fn lemma_beside(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         sets_so(set, of, made),
         row1 == row0 && from.copies.keeps_none() ==> is_wider(from, to, set, columns),
     ensures
