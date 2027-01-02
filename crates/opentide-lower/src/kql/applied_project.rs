@@ -27,7 +27,7 @@ use super::extended::{all_new, covers_extend, is_new, item_name, may_be_column};
 use super::meaning::tables::expanded::{
     applied, applied_stages, applies, apply_at, apply_rows, expand_at, expanded, expands,
     expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
-    merged, outcomes, rows_expanded, stages_of, sub_table,
+    merged, names_once, outcomes, rows_expanded, stages_of, sub_table,
 };
 use super::meaning::tables::named::{
     apart, first_names, gives_many, item_row, items_at, items_of, made_at, made_names, made_rows,
@@ -113,8 +113,8 @@ pub(in crate::kql) open spec fn plain_names(
 ) -> bool {
     forall|name: Text|
         #![trigger kept_as(Map::empty(), name)]
-        touched(t, x, adds, name) || given(items, name) ==> kept_as(Map::empty(), name) == name
-            && dotless(name)
+        #![trigger doubled(name)]
+        touched(t, x, adds, name) || given(items, name) ==> doubled(name) == name && dotless(name)
 }
 
 /// Whether no row of the table has a value under a name that goes and is no list's: such a row
@@ -459,6 +459,8 @@ proof fn lemma_expansion_but(
         expands(q, t, s, row, Ok(r)),
         t.stored == Map::<Text, Text>::empty(),
         plain_names(t, x, adds, items),
+        names_once(t.columns, x),
+        x.index is None,
     ensures
         each_but_for(row, r, |name: Text| touched(t, x, adds, name)),
 {
@@ -472,11 +474,6 @@ proof fn lemma_expansion_but(
         s[0],
     )) by {
         lemma_listed_but(t, x, adds, items, row, cs, j, n);
-        if let Some(index) = x.index {
-            assert(set(index@));
-            assert(kept_as(Map::empty(), index@) == index@);
-            lemma_but_with(row, listed_row(t, x, row, cs, j, n), set, index@, Value::Int(j));
-        }
     }
     let many = choose|many: nat| Ok::<Seq<Record>, Stop>(r) == #[trigger] each_row(many, f);
     assert forall|j: int| 0 <= j < many implies (#[trigger] f(j) matches Ok(s) ==> forall|i: int|
@@ -679,11 +676,11 @@ proof fn lemma_merged_less(
         assert(item_name(items[i]) != item_name(items[j]));
     }
     assert(plain_columns(sub.columns)) by {
-        assert forall|i: int| 0 <= i < sub.columns.len() implies kept_as(
-            Map::empty(),
+        assert forall|i: int| 0 <= i < sub.columns.len() implies doubled(
             #[trigger] sub.columns[i].0,
         ) == sub.columns[i].0 && dotless(sub.columns[i].0) by {
             assert(sub.columns[i].0 == names[i]);
+            assert(given(items, names[i]));
         }
     }
     assert forall|name: Text| #[trigger] lists(name) == is_listed(t, x, name) by {

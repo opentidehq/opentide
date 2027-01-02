@@ -30,7 +30,8 @@ use super::extended::{
 use super::frame::reads_alike;
 use super::frame::{had_room, known};
 use super::meaning::tables::expanded::{
-    applied, applied_columns, applied_stages, expanded, stages_of, sub_table, well_listed,
+    applied, applied_columns, applied_stages, expanded, names_once, stages_of, sub_table,
+    well_listed,
 };
 use super::meaning::tables::shapes::{shape_applied, shape_step};
 use super::meaning::{Asked, Tabled, found, kept_as};
@@ -706,6 +707,7 @@ proof fn lemma_shape_is(
         was.given == t.given,
         well_listed(t, x),
         well_listed(was, x),
+        names_once(t.columns, x),
     ensures
         shape_step(q, was, s).columns == applied(q, t, s).columns,
         shape_step(q, was, s).open == applied(q, t, s).open,
