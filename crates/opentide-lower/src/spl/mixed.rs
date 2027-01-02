@@ -35,9 +35,15 @@ use super::mixed_hex::{
 #[cfg(verus_keep_ghost)]
 use super::mixed_hex::{lemma_constant_text, lemma_number_part};
 #[cfg(verus_keep_ghost)]
+use super::mixed_keys::{
+    HALF, known_at, lemma_address_small, lemma_half_added, lemma_not_known, natural_worth,
+    size_worth,
+};
+#[cfg(verus_keep_ghost)]
 use super::mixed_kinds::{
-    are_kinds, circle_holds, has_word, kind_value, lemma_all_of, lemma_any_of, lemma_before_text,
-    lemma_circles, lemma_kind_among, lemma_kind_patterns, lemma_missing_found, lemma_not_long,
+    are_kinds, circle_holds, has_word, kind_value, lemma_absent_of, lemma_added_worth,
+    lemma_all_of, lemma_any_of, lemma_before_text, lemma_circles, lemma_kind_among,
+    lemma_kind_patterns, lemma_missing_found, lemma_not_huge, lemma_not_long, lemma_place_patterns,
     lemma_present_of, lemma_size_test, lemma_start_sized, lemma_words_test, signed_name, some_kind,
     started_name,
 };
@@ -49,11 +55,17 @@ use super::mixed_said::{
     sortable,
 };
 #[cfg(verus_keep_ghost)]
+use super::mixed_said::{
+    double_of, lemma_address_found, lemma_address_part, lemma_digits_cast, lemma_one_text_found,
+};
+#[cfg(verus_keep_ghost)]
 use super::stages::NUMBER;
 #[cfg(verus_keep_ghost)]
 use super::text_kinds::{circles, goes_on as goes_on_by, spelled};
 #[cfg(verus_keep_ghost)]
 use super::text_shapes::in_double;
+#[cfg(verus_keep_ghost)]
+use super::text_shapes::negative;
 #[cfg(verus_keep_ghost)]
 use super::text_shapes::rest;
 #[cfg(verus_keep_ghost)]
@@ -92,6 +104,7 @@ use crate::form::{Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Pr
 #[cfg(verus_keep_ghost)]
 use crate::made::{each, plainly, says_term};
 use crate::profile::Profile;
+use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
 use crate::told::true_when;
 #[cfg(verus_keep_ghost)]
@@ -800,27 +813,27 @@ fn is_spelled(of: &Term) -> Predicate {
     r
 }
 
-/// Whether a text stands before the digits.
+/// Whether a text stands before another.
 #[verus_spec(r =>
     ensures
-        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
-            ==> true_when(w, r, at, texts(t, "0"@) is Before),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            ==> true_when(w, r, at, v matches Value::Str(t) && texts(t, before@) is Before),
 )]
-fn is_early(of: &Term) -> Predicate {
+fn is_before(of: &Term, before: &str) -> Predicate {
     verus_exec_expr! { { hide(crate::told::worth); } };
-    let (copy, zero) = (of.again(), word("0"));
-    proof_decl! { let ghost own = copy; let ghost given = zero; }
-    let asked = is(copy, Op::Lt, zero);
-    proof_decl! { let ghost before = asked; }
+    let (copy, other) = (of.again(), word(before));
+    proof_decl! { let ghost own = copy; let ghost given = other; }
+    let asked = is(copy, Op::Lt, other);
+    proof_decl! { let ghost first = asked; }
     let r = asked.with("case", Case::Exact);
     proof! {
-        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
-            implies true_when(w, r, at, texts(t, "0"@) is Before) by {
-            assert(worth(w, own, at, Value::Str(t))) by {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            implies true_when(w, r, at, v matches Value::Str(t) && texts(t, before@) is Before) by {
+            assert(worth(w, own, at, v)) by {
                 reveal(crate::told::worth);
             }
-            assert(worth(w, given, at, Value::Str("0"@)));
-            lemma_before_text(w, at, before, r, own, given, t, "0"@);
+            assert(worth(w, given, at, Value::Str(before@)));
+            lemma_before_text(w, at, first, r, own, given, v, before@);
         }
     }
     r
@@ -829,8 +842,8 @@ fn is_early(of: &Term) -> Predicate {
 /// Whether a text starts with a number.
 #[verus_spec(r =>
     ensures
-        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
-            ==> true_when(w, r, at, decimal_start(t) is Some),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            ==> true_when(w, r, at, v matches Value::Str(t) && decimal_start(t) is Some),
 )]
 fn starts_number(of: &Term) -> Predicate {
     verus_exec_expr! { { hide(crate::told::worth); hide(part_value); } };
@@ -840,14 +853,18 @@ fn starts_number(of: &Term) -> Predicate {
     proof_decl! { let ghost started = start; }
     let r = Predicate::present(start);
     proof! {
-        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t))
-            implies true_when(w, r, at, decimal_start(t) is Some) by {
-            let first = part_value(NUMBER@, 1, Value::Str(t));
-            assert(worth(w, own, at, Value::Str(t))) by {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            implies true_when(w, r, at, v matches Value::Str(t) && decimal_start(t) is Some) by {
+            let first = part_value(NUMBER@, 1, v);
+            assert(worth(w, own, at, v)) by {
                 reveal(crate::told::worth);
             }
             assert(worth(w, started, at, first));
-            lemma_number_part(t);
+            if let Value::Str(t) = v {
+                lemma_number_part(t);
+            } else {
+                reveal(part_value);
+            }
             lemma_present_of(w, at, r, started, first);
         }
     }
@@ -890,7 +907,7 @@ fn kind(of: &Term) -> Term {
         either_word(of, PADDED, "padded address", "address"),
     );
     let (t7, v7) = (starts_number(of), started_kind(of));
-    let (t8, v8) = (is_early(of), word("early"));
+    let (t8, v8) = (is_before(of, "0"), word("early"));
     proof_decl! {
         let ghost tests = seq![t0, t1, t2, t3, t4, t5, t6, t7, t8];
         let ghost values = seq![v0, v1, v2, v3, v4, v5, v6, v7, v8];
@@ -975,7 +992,8 @@ fn kind(of: &Term) -> Term {
         words@.len() > 0,
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
-            ==> true_when(w, r, at, some_kind(v, words@.map_values(|s: &str| s@))),
+            ==> true_when(w, r, at, some_kind(v, words@.map_values(|s: &str| s@)))
+                && (!(v is Missing) ==> known_at(w, r, at)),
 )]
 fn has_kind(kinds: &Term, words: &[&str]) -> Predicate {
     verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); } };
@@ -1006,7 +1024,8 @@ fn has_kind(kinds: &Term, words: &[&str]) -> Predicate {
     let r = Predicate::some(copy, "kind", is);
     proof! {
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
-            implies true_when(w, r, at, some_kind(v, words@.map_values(|s: &str| s@))) by {
+            implies true_when(w, r, at, some_kind(v, words@.map_values(|s: &str| s@)))
+                && (!(v is Missing) ==> known_at(w, r, at)) by {
             assert(worth(w, listing, at, v)) by {
                 reveal(crate::told::worth);
             }
@@ -1025,7 +1044,8 @@ fn has_kind(kinds: &Term, words: &[&str]) -> Predicate {
 #[verus_spec(r =>
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
-            ==> true_when(w, r, at, goes_on_by(|k: Text| has_word(v, k))),
+            ==> true_when(w, r, at, goes_on_by(|k: Text| has_word(v, k)))
+                && (!(v is Missing) ==> known_at(w, r, at)),
 )]
 fn goes_on(kinds: &Term) -> Predicate {
     verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); } };
@@ -1039,7 +1059,8 @@ fn goes_on(kinds: &Term) -> Predicate {
     let r = has_kind(kinds, &words);
     proof! {
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *kinds, at, v) && are_kinds(v)
-            implies true_when(w, r, at, goes_on_by(|k: Text| has_word(v, k))) by {
+            implies true_when(w, r, at, goes_on_by(|k: Text| has_word(v, k)))
+                && (!(v is Missing) ==> known_at(w, r, at)) by {
             assert(texts =~= seq!["started"@, "long started"@, "signed started"@, "signed long started"@]);
             reveal_with_fuel(some_kind, 5);
             assert(some_kind(v, texts) == goes_on_by(|k: Text| has_word(v, k)));
@@ -1214,6 +1235,7 @@ fn mixes(kinds: &Term) -> Predicate {
 
 /// The place of a text in an order that is not known: the same for the same text.
 // unproved(pending #5244)
+#[verus_spec]
 fn unknown_place(of: &Term) -> Term {
     let mut place = Boxed::new(
         "sort of mixed values",
@@ -1264,6 +1286,296 @@ fn address(of: &Term) -> Term {
     r
 }
 
+/// Whether there is no value.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            ==> true_when(w, r, at, v is Missing),
+)]
+fn is_absent(of: &Term) -> Predicate {
+    verus_exec_expr! { { hide(crate::told::worth); } };
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let present = Predicate::present(copy);
+    proof_decl! { let ghost there = present; }
+    let r = Predicate::not(present);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            implies true_when(w, r, at, v is Missing) by {
+            assert(worth(w, own, at, v)) by {
+                reveal(crate::told::worth);
+            }
+            lemma_absent_of(w, at, r, there, own, v);
+        }
+    }
+    r
+}
+
+/// Where the number of a text stands: below 0, too large, or else.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            ==> worth(w, r, at, Value::Int(if negative(t) { 1 } else { 3 })),
+)]
+fn signed_place(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
+    let (minus, huge_one) = (has(of, NEGATIVE), has(of, HUGE));
+    let (first, fourth, third) = (whole(1), whole(4), whole(3));
+    proof_decl! { let ghost given = seq![(minus, first), (huge_one, fourth)]; let ghost (t0, t1, v0, last) = (minus, huge_one, first, third); }
+    let cases = vec![(minus, first), (huge_one, fourth)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(third));
+    proof! {
+        assert forall|w: World, at: Scope, t: Text| #[trigger] worth(w, *of, at, Value::Str(t)) && in_double(t)
+            implies worth(w, r, at, Value::Int(if negative(t) { 1 } else { 3 })) by {
+            lemma_place_patterns(t);
+            lemma_kind_patterns(t);
+            lemma_not_huge(t);
+            let holds = seq![negative(t), false];
+            assert(true_when(w, t0, at, one_found(Value::Str(t), NEGATIVE@)));
+            assert(true_when(w, t1, at, one_found(Value::Str(t), HUGE@)));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            assert(worth(w, v0, at, Value::Int(1)));
+            assert(worth(w, last, at, Value::Int(3)));
+            lemma_chosen(w, at, r, given, Some(last), if negative(t) { 0 } else { 2 }, holds,
+                Value::Int(if negative(t) { 1 } else { 3 }));
+        }
+    }
+    r
+}
+
+/// The first key: where a text stands among the numbers.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && true_when(w, mixed, at, false)
+            ==> worth(w, r, at, natural_worth(v, true)[0]),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn natural_place(of: &Term, mixed: Predicate) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); } };
+    proof_decl! { let ghost unmixed = mixed; }
+    let (absent, none) = (is_absent(of), nothing());
+    let unknown = unknown_place(of);
+    let (counts, size) = (starts_number(of), signed_place(of));
+    // `-:` is after each minus that a digit follows.
+    let (signs, first) = (is_before(of, "-:"), whole(0));
+    let (early, third) = (is_before(of, "0"), whole(2));
+    let last = whole(5);
+    proof_decl! {
+        let ghost given = seq![(absent, none), (mixed, unknown), (counts, size), (signs, first), (early, third)];
+        let ghost (t0, t2, t3, t4) = (absent, counts, signs, early);
+        let ghost (v0, v2, v3, v4, otherwise) = (none, size, first, third, last);
+    }
+    let places = vec![
+        (absent, none),
+        (mixed, unknown),
+        (counts, size),
+        (signs, first),
+        (early, third),
+    ];
+    proof! { assert(places@ =~= given); }
+    let r = Term::choose(places, Some(last));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && true_when(w, unmixed, at, false)
+            implies worth(w, r, at, natural_worth(v, true)[0]) by {
+            assert(v is Str || v is Missing);
+            let counted = v matches Value::Str(t) && decimal_start(t) is Some;
+            let before_signs = v matches Value::Str(t) && texts(t, "-:"@) is Before;
+            let before_digits = v matches Value::Str(t) && texts(t, "0"@) is Before;
+            let holds = seq![v is Missing, false, counted, before_signs, before_digits];
+            assert(true_when(w, t0, at, v is Missing));
+            assert(true_when(w, t2, at, counted));
+            assert(true_when(w, t3, at, before_signs));
+            assert(true_when(w, t4, at, before_digits));
+            assert forall|i: int| 0 <= i < 5 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+            }
+            let k: int = if v is Missing { 0 } else if counted { 2 } else if before_signs { 3 } else if before_digits { 4 } else { 5 };
+            let value = natural_worth(v, true)[0];
+            if k == 0 {
+                assert(worth(w, v0, at, Value::Missing));
+            } else if k == 2 {
+                let t = v->Str_0;
+                assert(v == Value::Str(t));
+                assert(worth(w, v2, at, Value::Int(if negative(t) { 1 } else { 3 })));
+            } else if k == 3 {
+                assert(worth(w, v3, at, Value::Int(0)));
+            } else if k == 4 {
+                assert(worth(w, v4, at, Value::Int(2)));
+            } else {
+                assert(worth(w, otherwise, at, Value::Int(5)));
+            }
+            assert(k < 5 ==> worth(w, given[k].1, at, value));
+            lemma_chosen(w, at, r, given, Some(otherwise), k, holds, value);
+        }
+    }
+    r
+}
+
+/// The second key: the number that a text starts with, and of an address the first one and a half.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            ==> worth(w, r, at, size_worth(v)),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn natural_size(of: &Term) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(part_value); hide(in_double); hide(one_found); hide(as_kind); hide(sorting_worth); } };
+    // After `10`, and before 11.
+    let of_half = Constant::Real(double(0x3FE0_0000_0000_0000));
+    let half = Term::constant(of_half);
+    proof_decl! { let ghost added = half; }
+    let digits = part(of, ADDRESS, 1);
+    proof_decl! { let ghost held = digits; }
+    let leading = number(digits);
+    proof_decl! { let ghost read = leading; let ghost terms = seq![leading, half]; }
+    let args = vec![leading, half];
+    proof! { assert(args@ =~= terms); reveal_strlit("add"); reveal_strlit("reverse"); reveal_strlit("index_of"); reveal_strlit("coalesce"); reveal_strlit("multiply"); reveal_strlit("list_sum"); }
+    let first = called("add", args);
+    let test = has(of, ADDRESS);
+    let other = sorting_number(of);
+    proof_decl! { let ghost given = seq![(test, first)]; let ghost (asked, sum, otherwise) = (test, first, other); }
+    let cases = vec![(test, first)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(other));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && sortable(v)
+            implies worth(w, r, at, size_worth(v)) by {
+            assert(v is Str || v is Missing);
+            let listed_one = v matches Value::Str(t) && octets(t) is Some;
+            assert(one_found(v, ADDRESS@) == listed_one) by {
+                if let Value::Str(t) = v {
+                    lemma_address_found(t);
+                    lemma_one_text_found(t, ADDRESS@);
+                } else {
+                    lemma_missing_found(ADDRESS@);
+                }
+            }
+            let holds = seq![listed_one];
+            assert(true_when(w, asked, at, one_found(v, ADDRESS@)));
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            if listed_one {
+                let t = v->Str_0;
+                assert(v == Value::Str(t));
+                let text = part_value(ADDRESS@, 1, v);
+                let n = octets(t)->0[0];
+                lemma_address_small(t);
+                lemma_address_part(t, 1);
+                lemma_digits_cast(text->Str_0, n);
+                assert(worth(w, held, at, text));
+                assert(worth(w, read, at, as_kind(text, Cast::Real, None)));
+                assert(text == Value::Str(text->Str_0));
+                lemma_constant_worth(w, of_half, added, at);
+                assert(worth(w, added, at, Value::Real(HALF)));
+                lemma_half_added(n, double_of(n));
+                lemma_added_worth(w, at, sum, terms, double_of(n), Value::Real(HALF));
+                assert(worth(w, given[0].1, at, size_worth(v)));
+            } else {
+                assert(size_worth(v) == sorting_worth(v)) by {
+                    reveal(sorting_worth);
+                }
+                assert(worth(w, otherwise, at, sorting_worth(v)));
+            }
+            lemma_chosen(w, at, r, given, Some(otherwise), if listed_one { 0 } else { 1 }, holds, size_worth(v));
+        }
+    }
+    r
+}
+
+/// The last key: the text, and one text for a number of a column where none goes on behind one.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, b: bool| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && #[trigger] true_when(w, more, at, b) && known_at(w, more, at)
+            ==> worth(w, r, at, natural_worth(v, b)[3]),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn natural_text(of: &Term, more: Predicate) -> Term {
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); hide(known_at); } };
+    proof_decl! { let ghost gone = more; }
+    let (plain_one, long_one) = (has(of, PLAIN), is_long(of));
+    proof_decl! { let ghost both = seq![plain_one, long_one]; }
+    let two = vec![plain_one, long_one];
+    proof! { assert(two@ =~= both); }
+    let long = Predicate::all(two);
+    let none_goes_on = Predicate::not(more);
+    proof_decl! { let ghost either = seq![long, none_goes_on]; let ghost (long_too, not_more) = (long, none_goes_on); }
+    let two = vec![long, none_goes_on];
+    proof! { assert(two@ =~= either); }
+    let ties = Predicate::some_of(two);
+    let counts = starts_number(of);
+    proof_decl! { let ghost joined = seq![counts, ties]; let ghost (counted_too, tied_too) = (counts, ties); }
+    let two = vec![counts, ties];
+    proof! { assert(two@ =~= joined); }
+    let (alone_one, one_word) = (Predicate::all(two), word("1"));
+    let copy = of.again();
+    proof_decl! { let ghost given = seq![(alone_one, one_word)]; let ghost (asked, said, own) = (alone_one, one_word, copy); }
+    let cases = vec![(alone_one, one_word)];
+    proof! { assert(cases@ =~= given); }
+    let r = Term::choose(cases, Some(copy));
+    proof! {
+        assert forall|w: World, at: Scope, v: Value, b: bool| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && #[trigger] true_when(w, gone, at, b) && known_at(w, gone, at)
+            implies worth(w, r, at, natural_worth(v, b)[3]) by {
+            assert(v is Str || v is Missing);
+            assert(worth(w, own, at, v)) by {
+                reveal(crate::told::worth);
+            }
+            lemma_not_known(w, at, not_more, gone, b);
+            if let Value::Str(t) = v {
+                lemma_kind_patterns(t);
+                lemma_not_long(t);
+            } else {
+                lemma_missing_found(PLAIN@);
+            }
+            let long_holds = seq![one_found(v, PLAIN@), false];
+            assert(true_when(w, both[0], at, one_found(v, PLAIN@)));
+            assert(true_when(w, both[1], at, false));
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] both[i], at, long_holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_all_of(w, at, long_too, both, long_holds);
+            assert(!(forall|i: int| 0 <= i < long_holds.len() ==> long_holds[i])) by {
+                assert(!long_holds[1]);
+            }
+            let tie_holds = seq![false, !b];
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] either[i], at, tie_holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_any_of(w, at, tied_too, either, tie_holds);
+            assert((exists|i: int| 0 <= i < tie_holds.len() && tie_holds[i]) == !b) by {
+                if !b {
+                    assert(tie_holds[1]);
+                }
+            }
+            let counted = v matches Value::Str(t) && decimal_start(t) is Some;
+            assert(true_when(w, counted_too, at, counted));
+            let alone_holds = seq![counted, !b];
+            assert forall|i: int| 0 <= i < 2 implies true_when(w, #[trigger] joined[i], at, alone_holds[i]) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_all_of(w, at, asked, joined, alone_holds);
+            let yes = counted && !b;
+            assert((forall|i: int| 0 <= i < alone_holds.len() ==> alone_holds[i]) == yes) by {
+                if forall|i: int| 0 <= i < alone_holds.len() ==> alone_holds[i] {
+                    assert(alone_holds[0] && alone_holds[1]);
+                }
+            }
+            let holds = seq![yes];
+            assert forall|i: int| 0 <= i < 1 implies true_when(w, (#[trigger] given[i]).0, at, holds[i]) by {}
+            if yes {
+                assert(worth(w, said, at, Value::Str("1"@)));
+            }
+            lemma_chosen(w, at, r, given, Some(own), if yes { 0 } else { 1 }, holds, natural_worth(v, b)[3]);
+        }
+    }
+    r
+}
+
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or else the text. Where
 /// `mixed` holds, its order is not known.
 ///
@@ -1274,34 +1586,36 @@ fn address(of: &Term) -> Term {
 /// then not both in the column, or it is `mixed`. Two whole numbers that are the same double tie in
 /// every column. Two addresses stand by their four numbers, and an
 /// address beside anything else by the number it starts with, `10.2`.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, b: bool| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && true_when(w, mixed, at, false) && #[trigger] true_when(w, more, at, b) && known_at(w, more, at)
+            ==> forall|i: int| 0 <= i < 4 ==> worth(w, #[trigger] r@[i], at, natural_worth(v, b)[i]),
+)]
 fn natural(of: &Term, mixed: Predicate, more: Predicate) -> [Term; 4] {
-    let before = |text: &str| is(of.again(), Op::Lt, Term::text(text)).with("case", Case::Exact);
-    let counts = || Predicate::present(numbered(of.again(), 1));
-    let mut places = vec![
-        (
-            Predicate::not(Predicate::present(of.again())),
-            Term::constant(Constant::Missing),
-        ),
-        (mixed, unknown_place(of)),
-    ];
-    let has = |pattern: &str| matches(of.again(), pattern);
-    let size = vec![(has(NEGATIVE), whole(1)), (has(HUGE), whole(4))];
-    places.push((counts(), Term::choose(size, Some(whole(3)))));
-    // `-:` is after each minus that a digit follows.
-    places.push((before("-:"), whole(0)));
-    places.push((before("0"), whole(2)));
-    let place = Term::choose(places, Some(whole(5)));
-    // After `10`, and before 11.
-    let half = Term::constant(Constant::Real(0.5));
-    let first = Term::call("add", vec![number(part(of, ADDRESS, 1)), half]);
-    let size = Term::choose(vec![(has(ADDRESS), first)], Some(sorting_number(of)));
+    verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(known_at); } };
+    proof_decl! { let ghost (unmixed, gone) = (mixed, more); }
+    let place = natural_place(of, mixed);
+    let size = natural_size(of);
     let address = address(of);
-    let long = Predicate::all(vec![has(PLAIN), is_long(of)]);
-    let ties = Predicate::some_of(vec![long, Predicate::not(more)]);
-    let alone = Predicate::all(vec![counts(), ties]);
-    let text = Term::choose(vec![(alone, Term::text("1"))], Some(of.again()));
-    [place, size, address, text]
+    let text = natural_text(of, more);
+    proof_decl! { let ghost given = seq![place, size, address, text]; }
+    let r = [place, size, address, text];
+    proof! {
+        assert(r@ =~= given);
+        assert forall|w: World, at: Scope, v: Value, b: bool| #[trigger] worth(w, *of, at, v) && sortable(v)
+            && true_when(w, unmixed, at, false) && #[trigger] true_when(w, gone, at, b) && known_at(w, gone, at)
+            implies forall|i: int| 0 <= i < 4 ==> worth(w, #[trigger] r@[i], at, natural_worth(v, b)[i]) by {
+            assert(natural_worth(v, true)[0] == natural_worth(v, b)[0]);
+            assert(natural_worth(v, b)[1] == size_worth(v));
+            assert(natural_worth(v, b)[2] == address_worth(v));
+            assert(worth(w, place, at, natural_worth(v, b)[0]));
+            assert(worth(w, size, at, natural_worth(v, b)[1]));
+            assert(worth(w, address, at, natural_worth(v, b)[2]));
+            assert(worth(w, text, at, natural_worth(v, b)[3]));
+        }
+    }
+    r
 }
 
 /// The keys of `sort num(…)`: the number that a text starts with. What starts with none is after

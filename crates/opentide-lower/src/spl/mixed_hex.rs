@@ -112,6 +112,8 @@ pub(in crate::spl) open spec fn plain_function(name: Text) -> Option<means::Func
         Some(means::Function::Multiply)
     } else if name == "list_sum"@ {
         Some(means::Function::ListSum)
+    } else if name == "add"@ {
+        Some(means::Function::Add)
     } else {
         None
     }
@@ -721,6 +723,7 @@ pub(in crate::spl) proof fn lemma_char_worth(
     lemma_call_worth(w, r, f, args, at, values, out);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_substring_called(
     e: Env,
     s: Text,
@@ -901,6 +904,7 @@ proof fn lemma_coalesced(e: Env, x: Value, d: int, inner: spec_fn(int, Value) ->
     assert(seq![x].drop_last() =~= Seq::<Value>::empty());
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_times(e: Env, a: int, b: int, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
         -0x100_0000_0000_0000 <= a * b <= 0x100_0000_0000_0000,

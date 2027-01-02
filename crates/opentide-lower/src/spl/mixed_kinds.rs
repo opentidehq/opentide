@@ -13,11 +13,15 @@ use super::expression::{asks, base_test, one_value};
 #[cfg(verus_keep_ghost)]
 use super::mixed::LEAST_LONG;
 #[cfg(verus_keep_ghost)]
+use super::mixed::NEGATIVE;
+#[cfg(verus_keep_ghost)]
 use super::mixed::{
     ADDRESS, ALONE, DIGITS, HUGE, LONG_HEX, MISSPELLED, PADDED, PLAIN, SIGNED, UNREAD,
 };
 #[cfg(verus_keep_ghost)]
 use super::mixed_hex::{lemma_number_part, lemma_real_keeps};
+#[cfg(verus_keep_ghost)]
+use super::mixed_keys::known_at;
 #[cfg(verus_keep_ghost)]
 use super::mixed_said::{lemma_address_found, lemma_one_text_found};
 #[cfg(verus_keep_ghost)]
@@ -33,11 +37,13 @@ use super::text_kinds::{circles, kind_of, spelled};
 #[cfg(verus_keep_ghost)]
 use super::text_patterns::{
     lemma_alone_leads, lemma_alone_written, lemma_digits_leads, lemma_digits_written,
-    lemma_padded_leads, lemma_padded_written, lemma_plain_leads, lemma_plain_written,
-    lemma_signed_leads, lemma_signed_written,
+    lemma_negative_leads, lemma_negative_written, lemma_padded_leads, lemma_padded_written,
+    lemma_plain_leads, lemma_plain_written, lemma_signed_leads, lemma_signed_written,
 };
 #[cfg(verus_keep_ghost)]
 use super::text_shapes::*;
+#[cfg(verus_keep_ghost)]
+use crate::called::{comes_out, lemma_call_worth, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
@@ -54,11 +60,13 @@ use crate::tested::{
     against, asking, beside, comes_to, decided, lemma_made_so_tells, made_so, passes,
 };
 #[cfg(verus_keep_ghost)]
+use crate::told::lemma_each;
+#[cfg(verus_keep_ghost)]
 use crate::told::{alike, lemma_compared};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    gives, lemma_all_tells, lemma_any_tells, lemma_plain_gives, lemma_present_tells,
-    lemma_some_tells, tells, there, true_when, worth,
+    gives, lemma_all_tells, lemma_any_tells, lemma_not_present_tells, lemma_plain_gives,
+    lemma_present_tells, lemma_some_tells, tells, there, true_when, worth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Kind;
@@ -69,9 +77,19 @@ use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Stop, each};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call, function, some_list, some_missing};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{over_elements, pred, term};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_pred;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
@@ -152,7 +170,12 @@ pub(in crate::spl) proof fn lemma_all_of(
         true_when(w, r, at, forall|i: int| 0 <= i < hold.len() ==> hold[i]),
 {
     let holds = forall|i: int| 0 <= i < hold.len() ==> hold[i];
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, holds) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        holds,
+    ) by {
         let ps = p->All_0;
         assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], at, hold[i]) by {
             assert(says(of[i].formal(), ps[i]));
@@ -178,7 +201,12 @@ pub(in crate::spl) proof fn lemma_any_of(
         true_when(w, r, at, exists|i: int| 0 <= i < hold.len() && hold[i]),
 {
     let holds = exists|i: int| 0 <= i < hold.len() && hold[i];
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, holds) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        holds,
+    ) by {
         let ps = p->Any_0;
         assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], at, hold[i]) by {
             assert(says(of[i].formal(), ps[i]));
@@ -188,13 +216,7 @@ pub(in crate::spl) proof fn lemma_any_of(
 }
 
 /// `present` holds where the term has a value.
-pub(in crate::spl) proof fn lemma_present_of(
-    w: World,
-    at: Scope,
-    r: Predicate,
-    of: Term,
-    v: Value,
-)
+pub(in crate::spl) proof fn lemma_present_of(w: World, at: Scope, r: Predicate, of: Term, v: Value)
     requires
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
@@ -419,16 +441,8 @@ proof fn lemma_passes_words(e: Env, own: Map<Text, Text>, u: Value, texts: Seq<T
             assert(decided(e, own, means::Op::Eq, Case::Exact, None, u, bs[j], true));
         }
     }
-    assert(comes_to(
-        e,
-        own,
-        means::Op::Eq,
-        Case::Exact,
-        plainly_how(None, false),
-        u,
-        bs,
-        true,
-    ) == some) by {
+    assert(comes_to(e, own, means::Op::Eq, Case::Exact, plainly_how(None, false), u, bs, true)
+        == some) by {
         if some {
             assert(all[0] == u);
         }
@@ -526,19 +540,20 @@ pub(in crate::spl) proof fn lemma_before_text(
     r: Predicate,
     of: Term,
     given: Term,
-    s: Text,
+    v: Value,
     t: Text,
 )
     requires
+        v is Str || v is Missing,
         asks(before.formal(), of.formal(), Op::Lt, given.formal()),
         put_in(before.formal(), "case"@, Case::Exact.formal(), r.formal()),
-        worth(w, of, at, Value::Str(s)),
+        worth(w, of, at, v),
         worth(w, given, at, Value::Str(t)),
     ensures
-        true_when(w, r, at, texts(s, t) is Before),
+        true_when(w, r, at, v matches Value::Str(s) && texts(s, t) is Before),
 {
     lemma_asked(before.formal(), of.formal(), Op::Lt, given.formal());
-    let (u, b) = (Value::Str(s), Value::Str(t));
+    let (u, b) = (v, Value::Str(t));
     lemma_cased_test(w, at, before.formal(), r, of, Op::Lt, given, means::Op::Lt, u, b);
     assert(one(u) == u);
     assert(one(b) == b);
@@ -546,9 +561,11 @@ pub(in crate::spl) proof fn lemma_before_text(
     assert(all =~= seq![u]);
     let asked = asking(means::Op::Lt, Case::Exact, None);
     let holds = compare(w.env, w.module.tokenizers, asked, u, b) is True;
-    assert(holds == (texts(s, t) is Before)) by {
-        assert(key(u) == Key::Str(s));
-        assert(key(b) == Key::Str(t));
+    assert(holds == (v matches Value::Str(s) && texts(s, t) is Before)) by {
+        if let Value::Str(s) = v {
+            assert(key(u) == Key::Str(s));
+            assert(key(b) == Key::Str(t));
+        }
     }
     assert((exists|i: int|
         0 <= i < all.len() && compare(
@@ -644,8 +661,10 @@ pub(in crate::spl) proof fn lemma_kind_among(
         are_kinds(v),
     ensures
         true_when(w, r, at, some_kind(v, texts)),
+        !(v is Missing) ==> known_at(w, r, at),
 {
-    let hold = |e: Value| exists|j: int| 0 <= j < texts.len() && e == Value::Str(#[trigger] texts[j]);
+    let hold = |e: Value|
+        exists|j: int| 0 <= j < texts.len() && e == Value::Str(#[trigger] texts[j]);
     let holds = !(v is Missing) && exists|i: int|
         0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i]);
     lemma_some_kind(v, texts);
@@ -703,23 +722,175 @@ pub(in crate::spl) proof fn lemma_kind_among(
         }
         lemma_some_tells(w, x, "kind"@, q, at, v, hold);
     }
+    if !(v is Missing) {
+        assert forall|p: means::Predicate, here: Scope| #[trigger]
+            says(r.formal(), p) && #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(
+            t,
+        ) && !(t is Unknown)) by {
+            assert(tells(w, p, at, holds));
+            let x = p->Some_0;
+            let q = *p->Some_2;
+            lemma_test_cased(
+                before.formal(),
+                is.formal(),
+                element.formal(),
+                Op::Eq(None),
+                crate::made::each(words),
+                Truth::False.formal(),
+                Case::Exact.formal(),
+                q,
+            );
+            lemma_plain_options(
+                before.formal(),
+                element.formal(),
+                Op::Eq(None),
+                crate::made::each(words),
+                Truth::False.formal(),
+            );
+            Truth::False.lemma_reads();
+            assert(get(is.formal(), "both_missing"@) is None);
+            assert(gives(w, x, at, v));
+            assert(term(w, x, here.part(0)) == Ok::<Value, Stop>(v)) by {
+                reveal(gives);
+                assert(alike(here.part(0), at));
+            }
+            assert(q->Test_0.missing == means::Choice::Set(Truth::False));
+            assert(q->Test_0.both_missing == means::Choice::Set(Truth::False));
+            assert forall|i: int| 0 <= i < listed(v).len() implies (pred(
+                w,
+                q,
+                #[trigger] here.part(1).element(i as nat, "kind"@, listed(v)[i]),
+            ) matches Ok(s) && !(s is Unknown)) by {
+                let there = here.part(1).element(i as nat, "kind"@, listed(v)[i]);
+                let u = listed(v)[i];
+                assert(worth(w, element, there, u)) by {
+                    assert forall|y: means::Term| #[trigger]
+                        says_term(element.formal(), y) implies gives(w, y, there, u) by {
+                        lemma_plain_gives(w, y, there, u);
+                    }
+                }
+                assert forall|k: int| 0 <= k < words.len() implies worth(
+                    w,
+                    #[trigger] words[k],
+                    there,
+                    Value::Str(texts[k]),
+                ) by {}
+                lemma_words_test(w, there, before, is, element, words, texts, u);
+                reveal(tells);
+                assert(tells(
+                    w,
+                    q,
+                    there,
+                    exists|j: int| 0 <= j < texts.len() && u == Value::Str(#[trigger] texts[j]),
+                ));
+                assert(pred(w, q, there) matches Ok(s) && !(s is Unknown)) by {
+                    assert(alike(there, there));
+                    lemma_pred(w, q, there);
+                    reveal(opentide_semantics::test::test);
+                }
+                assert(there == here.part(1).element(i as nat, "kind"@, listed(v)[i]));
+            }
+            lemma_some_known(w, x, "kind"@, q, here, v);
+        }
+    }
+}
+
+/// `some` element of a list meets a test that is never unknown: it is not.
+proof fn lemma_some_known(
+    w: World,
+    x: means::Term,
+    name: Text,
+    q: means::Predicate,
+    here: Scope,
+    v: Value,
+)
+    requires
+        term(w, x, here.part(0)) == Ok::<Value, Stop>(v),
+        !(v is Missing),
+        forall|i: int|
+            0 <= i < listed(v).len() ==> (pred(
+                w,
+                q,
+                #[trigger] here.part(1).element(i as nat, name, listed(v)[i]),
+            ) matches Ok(s) && !(s is Unknown)),
+    ensures
+        pred(w, means::Predicate::Some(x, name, Box::new(q)), here) matches Ok(t) && !(
+        t is Unknown),
+{
+    let whole = means::Predicate::Some(x, name, Box::new(q));
+    lemma_pred(w, whole, here);
+    reveal(over_elements);
+    let says = opentide_semantics::equation::saying(w, q);
+    let f = |i: int| says(here.part(1).element(i as nat, name, listed(v)[i]));
+    lemma_each(listed(v).len(), f);
+    assert forall|i: int| 0 <= i < listed(v).len() implies (#[trigger] f(i)) is Ok by {
+        assert(pred(w, q, here.part(1).element(i as nat, name, listed(v)[i])) is Ok);
+    }
+    if let Ok(of) = each(listed(v).len(), f) {
+        assert(over_elements(term(w, x, here.part(0)), name, says, here) == Ok::<
+            Option<Seq<opentide_semantics::truth::Truth>>,
+            Stop,
+        >(Some(of)));
+        assert forall|i: int| 0 <= i < of.len() implies !((#[trigger] of[i]) is Unknown) by {
+            assert(f(i) == Ok::<opentide_semantics::truth::Truth, Stop>(of[i]));
+            assert(pred(w, q, here.part(1).element(i as nat, name, listed(v)[i])) is Ok);
+        }
+        assert(!of.contains(opentide_semantics::truth::Truth::Unknown));
+    }
 }
 
 /// What each of the tests of [`mixed::mixes`](super::mixed) says, in their order.
 pub(in crate::spl) open spec fn circle_holds(v: Value) -> Seq<bool> {
     seq![
         has_word(v, "unread"@),
-        has_word(v, "address"@) && some_kind(v, seq!["number"@, "huge"@, "started"@, "long started"@, "signed"@, "signed started"@, "signed long started"@]),
-        has_word(v, "padded address"@) && some_kind(v, seq!["number"@, "huge"@, "started"@, "long started"@, "signed"@, "signed started"@, "signed long started"@]),
+        has_word(v, "address"@) && some_kind(
+            v,
+            seq![
+                "number"@,
+                "huge"@,
+                "started"@,
+                "long started"@,
+                "signed"@,
+                "signed started"@,
+                "signed long started"@,
+            ],
+        ),
+        has_word(v, "padded address"@) && some_kind(
+            v,
+            seq![
+                "number"@,
+                "huge"@,
+                "started"@,
+                "long started"@,
+                "signed"@,
+                "signed started"@,
+                "signed long started"@,
+            ],
+        ),
         has_word(v, "padded address"@) && some_kind(v, seq!["whole"@, "long"@]),
-        has_word(v, "started"@) && some_kind(v, seq!["number"@, "huge"@, "signed"@, "signed started"@, "signed long started"@]),
-        has_word(v, "long started"@) && some_kind(v, seq!["number"@, "huge"@, "signed"@, "signed started"@, "signed long started"@]),
-        has_word(v, "early"@) && some_kind(v, seq!["signed"@, "signed started"@, "signed long started"@]),
+        has_word(v, "started"@) && some_kind(
+            v,
+            seq!["number"@, "huge"@, "signed"@, "signed started"@, "signed long started"@],
+        ),
+        has_word(v, "long started"@) && some_kind(
+            v,
+            seq!["number"@, "huge"@, "signed"@, "signed started"@, "signed long started"@],
+        ),
+        has_word(v, "early"@) && some_kind(
+            v,
+            seq!["signed"@, "signed started"@, "signed long started"@],
+        ),
         has_word(v, "signed started"@) && some_kind(v, seq!["number"@, "huge"@, "signed"@]),
         has_word(v, "signed long started"@) && some_kind(v, seq!["number"@, "huge"@, "signed"@]),
         has_word(v, "long"@) && some_kind(v, seq!["long started"@, "signed long started"@]),
-        has_word(v, "inf"@) && some_kind(v, seq!["INF"@, "Inf"@, "Infinity"@, "INFINITY"@, "huge"@, "signed"@]),
-        has_word(v, "INF"@) && some_kind(v, seq!["Inf"@, "Infinity"@, "INFINITY"@, "huge"@, "signed"@]),
+        has_word(v, "inf"@) && some_kind(
+            v,
+            seq!["INF"@, "Inf"@, "Infinity"@, "INFINITY"@, "huge"@, "signed"@],
+        ),
+        has_word(v, "INF"@) && some_kind(
+            v,
+            seq!["Inf"@, "Infinity"@, "INFINITY"@, "huge"@, "signed"@],
+        ),
         has_word(v, "Inf"@) && some_kind(v, seq!["Infinity"@, "INFINITY"@, "huge"@, "signed"@]),
         has_word(v, "Infinity"@) && some_kind(v, seq!["INFINITY"@, "huge"@, "signed"@]),
         has_word(v, "INFINITY"@) && some_kind(v, seq!["huge"@, "signed"@]),
@@ -740,6 +911,127 @@ pub(in crate::spl) proof fn lemma_circles(v: Value)
     assert((exists|i: int| 0 <= i < h.len() && #[trigger] h[i]) == (h[0] || h[1] || h[2] || h[3]
         || h[4] || h[5] || h[6] || h[7] || h[8] || h[9] || h[10] || h[11] || h[12] || h[13]
         || h[14]));
+}
+
+// ---- What the keys ask
+/// What the patterns of a text's place find.
+pub(in crate::spl) proof fn lemma_place_patterns(t: Text)
+    ensures
+        one_found(Value::Str(t), NEGATIVE@) == negative(t),
+{
+    lemma_negative_written();
+    lemma_found_leads(negative_pat(), NEGATIVE@, t);
+    lemma_negative_leads(t);
+}
+
+/// A text that a double holds is not too large for one.
+pub(in crate::spl) proof fn lemma_not_huge(t: Text)
+    requires
+        in_double(t),
+    ensures
+        !huge(t),
+{
+}
+
+/// `not` of `present` holds where there is no value.
+pub(in crate::spl) proof fn lemma_absent_of(
+    w: World,
+    at: Scope,
+    r: Predicate,
+    present: Predicate,
+    of: Term,
+    v: Value,
+)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                present.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(present.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(of.formal(), x) && empty == means::Choice::Set(false)),
+        worth(w, of, at, v),
+        v is Str || v is Missing,
+    ensures
+        true_when(w, r, at, v is Missing),
+{
+    assert(there(v) == !(v is Missing));
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        v is Missing,
+    ) by {
+        let q = *p->Not_0;
+        assert(says(present.formal(), q));
+        let x = q->Present_0;
+        assert(gives(w, x, at, v));
+        lemma_not_present_tells(w, x, at, v);
+    }
+}
+
+/// The call `add` of two doubles is their sum.
+#[verifier::spinoff_prover]
+proof fn lemma_plus(e: Env, a: Value, b: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        a is Real,
+        b is Real,
+    ensures
+        call(e, means::Function::Add, seq![a, b], false, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Add, a, b),
+        ),
+{
+    hide(arithmetic);
+    reveal(call);
+    reveal(function);
+    let values = seq![a, b];
+    let own = values.map_values(|v: Value| one(v));
+    assert(own =~= values);
+    assert(!some_missing(own));
+    assert(!some_list(own, 0));
+}
+
+/// `add` of two terms is worth the sum of theirs.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_added_worth(
+    w: World,
+    at: Scope,
+    r: Term,
+    given: Seq<Term>,
+    a: Value,
+    b: Value,
+)
+    requires
+        made_call(r, means::Function::Add, given),
+        given.len() == 2,
+        worth(w, given[0], at, a),
+        worth(w, given[1], at, b),
+        a is Real,
+        b is Real,
+    ensures
+        worth(w, r, at, arithmetic(Operation::Add, a, b)),
+{
+    let values = seq![a, b];
+    assert forall|i: int| 0 <= i < 2 implies worth(w, #[trigger] given[i], at, values[i]) by {
+        assert(i == 0 || i == 1);
+    }
+    let sum = arithmetic(Operation::Add, a, b);
+    assert(comes_out(w.env, means::Function::Add, values, sum)) by {
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(w.env, means::Function::Add, values, false, inner) == Ok::<Value, Stop>(sum) by {
+            lemma_plus(w.env, a, b, inner);
+        }
+    }
+    lemma_call_worth(
+        w,
+        r,
+        means::Function::Add,
+        given,
+        at,
+        values,
+        arithmetic(Operation::Add, a, b),
+    );
 }
 
 } // verus!
