@@ -10660,11 +10660,11 @@
   "rows": [
    {
     "_bucket": 1767225600000,
-    "m": 1.0
+    "m": 1
    },
    {
     "_bucket": 1767225900000,
-    "m": 2.0
+    "m": 2
    }
   ]
  },
@@ -13513,7 +13513,7 @@
    },
    {
     "cookie_id": "user123",
-    "_max": 150.0,
+    "_max": 150,
     "_min": 99.99
    },
    {
@@ -21533,8 +21533,8 @@
   ],
   "rows": [
    {
-    "min_response": 78.0,
-    "max_response": 1290.0
+    "min_response": 78,
+    "max_response": 1290
    }
   ]
  },
@@ -26849,8 +26849,8 @@
    {
     "u": "a",
     "_avg": 4.0,
-    "_min": 3.0,
-    "_max": 5.0,
+    "_min": 3,
+    "_max": 5,
     "_range": 2.0,
     "_count": 3
    },
@@ -30151,6 +30151,58 @@
   "rows": [
    {
     "h": "small"
+   }
+  ]
+ },
+ {
+  "name": "[max(n)] reads a whole number above 2^53 exactly",
+  "query": "[max(n)]",
+  "covers": [
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_max": 9007199254740993
+   }
+  ]
+ },
+ {
+  "name": "stats([min(n)]) reads a whole number above 2^53 exactly",
+  "query": "stats([min(n)])",
+  "covers": [
+   "function::min"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-min.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_min": 9007199254740992
    }
   ]
  }
