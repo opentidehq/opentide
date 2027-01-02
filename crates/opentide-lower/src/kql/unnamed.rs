@@ -101,8 +101,8 @@ pub(in crate::kql) open spec fn like_for(a: Asked, b: Asked, n: vstd::set::Set<T
         n.contains(name) ==> found(a.columns, name) == found(b.columns, name)
     &&& rows_alike(a.row, b.row, a.stored, n)
     &&& match (a.group, b.group) {
-        (Some(x), Some(y)) => x.len() == y.len() && forall|i: int|
-            0 <= i < x.len() ==> rows_alike(#[trigger] x[i], y[i], a.stored, n),
+        (Some(x), Some(y)) => x.free == y.free && x.of.len() == y.of.len() && forall|i: int|
+            0 <= i < x.of.len() ==> rows_alike(#[trigger] x.of[i], y.of[i], a.stored, n),
         (None, None) => true,
         _ => false,
     }

@@ -12,7 +12,7 @@ use vstd::prelude::*;
 
 use super::meaning::tables::grouped::{self, aggregates_of, gives_several, keys_of};
 use super::meaning::tables::named::{argument_name, name_by};
-use super::meaning::tables::rows::in_any_order;
+use super::meaning::tables::rows::{in_any_order, with_rows};
 use super::meaning::own_function;
 use super::meaning::tables::step;
 use super::beside::{cell, lemma_with_cell};
@@ -31,7 +31,7 @@ use super::types::Type;
 use super::meaning::tables::rows::{
     Rows, exactly, in_order_of, picks, reorders, row_by_row, set_value, then,
 };
-use super::meaning::tables::{after, at_row, count_of, kept_row, where_at, where_rows, with_rows};
+use super::meaning::tables::{after, at_row, count_of, kept_row, where_at, where_rows};
 use super::meaning::{Asked, Tabled, constant, found, test};
 use super::staged::{after_stage, after_stages};
 use super::tree::{Does, Expr, Stage};
@@ -861,7 +861,8 @@ proof fn lemma_group_values(
     reveal(grouped::values_at);
     reveal_with_fuel(value, 2);
     if let (Some(x), Says::Call(c)) = (a.group, e.says) {
-        let y = b.group->0;
+        let y = b.group->0.of;
+        let x = x.of;
         assert(b.group is Some && y.len() == x.len());
         assert(fates.len() == y.len() && 0 <= k < c.args@.len());
         if y.len() > 0 {
@@ -924,7 +925,8 @@ proof fn lemma_group_tests(
     reveal(grouped::tests_at);
     reveal_with_fuel(test, 2);
     if let (Some(x), Says::Call(c)) = (a.group, e.says) {
-        let y = b.group->0;
+        let y = b.group->0.of;
+        let x = x.of;
         assert(b.group is Some && y.len() == x.len());
         assert(fates.len() == y.len() && 0 <= k < c.args@.len());
         if y.len() > 0 {
@@ -1090,7 +1092,7 @@ proof fn lemma_aggregate_goes(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Tex
 {
     reveal_with_fuel(grouped::aggregate, 2);
     if let (Some(x), Says::Call(c)) = (a.group, e.says) {
-        let (name, args, k) = (c.name@, c.args@.len(), x.len());
+        let (name, args, k) = (c.name@, c.args@.len(), x.of.len());
         assert(grouped::aggregate_box(a, name) =~= grouped::aggregate_box(b, name));
         if !grouped::boxed_aggregate(name) && !(name == "count"@ && args == 0) {
             assert(grouped::limit_of(a, c) == grouped::limit_of(b, c)) by {
