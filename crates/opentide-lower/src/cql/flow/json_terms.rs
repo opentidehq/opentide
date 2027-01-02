@@ -1034,4 +1034,111 @@ pub proof fn lemma_index_term(
     );
 }
 
+// ---- The test of an empty text
+/// Whether `= ""` holds of a value: of an empty text, and of a list that holds one.
+pub open spec fn blank_said(w: World, v: Value) -> bool {
+    one_meets(
+        w.env,
+        w.module.tokenizers,
+        means::Op::Eq,
+        opentide_semantics::words::Case::Exact,
+        v,
+        seq![Value::Str(Seq::empty())],
+    )
+}
+
+/// Of a value that is no list, that is of an empty text alone.
+pub proof fn lemma_blank_said(w: World, v: Value)
+    requires
+        !(v is List),
+    ensures
+        blank_said(w, v) == (v == Value::Str(Seq::empty())),
+{
+    let values = seq![Value::Str(Seq::empty())];
+    let p = crate::told::plain(means::Op::Eq, opentide_semantics::words::Case::Exact);
+    reveal_with_fuel(one, 2);
+    assert(opentide_semantics::value::listed(one(v)) =~= seq![v]);
+    assert(opentide_semantics::test::compare(w.env, w.module.tokenizers, p, v, values[0]) is True
+        == (v == Value::Str(Seq::empty()))) by {
+        lemma_compare_blank(w.env, w.module.tokenizers, v);
+    }
+    assert(blank_said(w, v) == (v == Value::Str(Seq::empty()))) by {
+        let all = seq![v];
+        if v == Value::Str(Seq::empty()) {
+            assert(all[0] == v);
+        }
+    }
+}
+
+proof fn lemma_compare_blank(e: Env, own: Map<Text, Text>, v: Value)
+    requires
+        !(v is List),
+    ensures
+        opentide_semantics::test::compare(
+            e,
+            own,
+            crate::told::plain(means::Op::Eq, opentide_semantics::words::Case::Exact),
+            v,
+            Value::Str(Seq::empty()),
+        ) is True <==> v == Value::Str(Seq::empty()),
+{
+    if v is Missing || v is Str {
+        lemma_equal_text(e, own, v, Seq::empty());
+    } else {
+        let p = crate::told::plain(means::Op::Eq, opentide_semantics::words::Case::Exact);
+        reveal_with_fuel(one, 2);
+        reveal_with_fuel(key, 2);
+        assert(taken(e, p.case) == opentide_semantics::words::Case::Exact);
+        assert(opentide_semantics::test::conversion(
+            p.op,
+            opentide_semantics::env::taken_if(e, p.convert),
+        ) is None);
+    }
+}
+
+/// The test of a value for an empty text.
+pub proof fn lemma_blank_test(w: World, r: Predicate, value: Term, empty: Term, at: Scope, v: Value)
+    requires
+        forall|q: means::Predicate| #[trigger]
+            says_predicate(r.formal(), q) ==> tests(q, value, Op::Eq(None), seq![empty]),
+        worth(w, value, at, v),
+        worth(w, empty, at, Value::Str(Seq::empty())),
+    ensures
+        true_when(w, r, at, blank_said(w, v)),
+{
+    let values = seq![Value::Str(Seq::empty())];
+    let given = seq![empty];
+    Reads::lemma_reads(Case::Exact);
+    assert forall|q: means::Predicate| #[trigger] says_predicate(r.formal(), q) implies tells(
+        w,
+        q,
+        at,
+        blank_said(w, v),
+    ) by {
+        assert(tests(q, value, Op::Eq(None), given));
+        assert forall|i: int| 0 <= i < given.len() implies worth(
+            w,
+            #[trigger] given[i],
+            at,
+            values[i],
+        ) && !(values[i] is List) by {}
+        lemma_tests_tell(w, q, value, Op::Eq(None), given, at, v, values);
+        let t = q->Test_0;
+        assert(t.op is Eq);
+        assert(taken(w.env, t.case) == opentide_semantics::words::Case::Exact);
+    }
+}
+
+/// The text of a list opens with `[`.
+pub proof fn lemma_list_bracketed(v: Value)
+    requires
+        v is List,
+    ensures
+        bracketed(v),
+{
+    let j = shown(v);
+    assert(j is List);
+    assert(json_text(j).len() > 0 && json_text(j)[0] == '[');
+}
+
 } // verus!
