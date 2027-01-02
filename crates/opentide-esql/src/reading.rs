@@ -2884,7 +2884,7 @@ impl Reader<'_> {
             }
             None => {
                 let mut of = self.boxed(&left, depth);
-                let values = self.each(rest.into_iter(), depth);
+                let mut values = self.each(rest.into_iter(), depth);
                 if is_not {
                     null_beside_null(&mut of, &values);
                 }
