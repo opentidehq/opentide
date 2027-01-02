@@ -355,7 +355,7 @@ proof fn lemma_run_so(ctx: Pages, w: World)
 {
 }
 
-proof fn lemma_lone_plain(ctx: Pages)
+pub(super) proof fn lemma_lone_plain(ctx: Pages)
     requires
         plain_lines(ctx.query),
         sources_plain(ctx.query),
