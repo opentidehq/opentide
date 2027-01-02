@@ -2,8 +2,8 @@
 //! ([`csv_read`]): the text split at the delimiter, each part with `trim` without the
 //! spaces around it. That is what the lowering reads of such a text.
 //!
-//! The stage of `parseCsv()` is not proved with these yet, and a text with quotes is
-//! not here.
+//! The stage of `parseCsv()` is proved ([`super::csv_stage`]) with the term of a
+//! column's value stated and not proved; the proof of that term takes these.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
