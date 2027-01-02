@@ -538,6 +538,7 @@ impl Lowerer<'_> {
                 plans == old(self).plans(),
                 cols == flow.cols.layout(),
                 number == field@,
+                number.len() > 0,
                 named == texts_of(names@),
                 wide == as_widths(widths@),
                 widths@.len() == names@.len(),

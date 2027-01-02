@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
-use opentide_cql::reading::{self, Step, span, text, unquote};
+use opentide_cql::reading::{self, Stage as Written, Step, span, text, unquote};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_parse::ast::AstNode;
 
@@ -51,6 +51,8 @@ use super::{DEPTH, Flow, Lowerer};
 use crate::told::plans::has_all;
 
 /// What a query is lowered with beside its text.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub struct Definitions {
     /// The text of each saved search, by the name a call writes after the `$`,
@@ -93,6 +95,16 @@ pub(super) struct Saved {
     /// The values each call gives, without their quotes, by the key of the
     /// stage that would start where the call does.
     pub given: BTreeMap<usize, Vec<String>>,
+}
+
+#[verus_verify]
+impl Saved {
+    /// The calls of the query itself.
+    // unproved(library): it is a field of what no proof looks into, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn of_query(&self) -> &Calls {
+        &self.query
+    }
 }
 
 impl Saved {
@@ -348,6 +360,36 @@ impl<'q> Lowerer<'q> {
         })
     }
 
+    /// No lookup file is meant where the name of a table is read that a saved search defines
+    /// whose call is a box.
+    #[verus_spec(
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+    )]
+    fn shadow_tables(&mut self, steps: &[Step], at: ByteSpan) {
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= steps@.len(),
+                self.query == old(self).query,
+                self.depth == old(self).depth,
+                self.plans() == old(self).plans(),
+            decreases steps@.len() - next,
+        ))]
+        while next < steps.len() {
+            let step = &steps[next];
+            next += 1;
+            let Written::Call(call) = &step.is else {
+                continue;
+            };
+            if call.name.as_str() == "defineTable" {
+                self.shadow_table(call, at);
+            }
+        }
+    }
+
     /// What the context is told a saved search was read.
     // unproved(library): `format!`; it claims nothing
     #[verus_verify(external_body)]
@@ -429,6 +471,7 @@ impl<'q> Lowerer<'q> {
                     }
                     return;
                 }
+                self.shadow_tables(one.steps, at);
                 self.opaque(flow, at, "saved search", Why::Unsupported);
             }
             Err(why) => self.opaque(flow, at, "saved search", why),

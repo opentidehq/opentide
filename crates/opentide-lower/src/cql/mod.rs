@@ -80,6 +80,7 @@ mod transform;
 mod unmatched;
 mod unmatched_said;
 mod values;
+pub mod whole;
 mod wide;
 
 use std::collections::BTreeMap;
@@ -97,7 +98,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Aggregate, From, Json, Limit, Plan, Predicate, Term};
+use crate::form::{Aggregate, Json, Plan, Predicate, Term};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
@@ -120,6 +121,7 @@ const PLANS: usize = 20;
 const SOURCE: &str = "events";
 
 /// How many events a search without an aggregate function shows.
+#[verus_verify]
 const TAIL: u32 = 200;
 
 static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
@@ -152,36 +154,96 @@ fn read_written(query: &str) -> Option<Pipeline> {
     reading::pipeline(query, &tree)
 }
 
-/// A CQL query as a module. A call of a saved search that `definitions` has is
-/// read as the stages of that search.
-///
-/// # Errors
-///
-/// When the query does not parse, has nothing to run, or is too long to say
-/// places in.
-pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused> {
+/// The tree of a query's text, which no proof looks into.
+#[verus_verify(external_body)]
+struct Tree(SyntaxNode);
+
+/// The tree of a query and the stages it is read as, which are at least one.
+// unproved(library): `opentide_cql` parses it into a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok((_, p)) ==> p == stages::read::joins::read_as(query@),
+)]
+fn parsed(query: &str) -> Result<(Tree, Pipeline), Refused> {
     let (tree, parse) = opentide_cql::parser::parse(query);
     if let Some(error) = parse.errors.first() {
         let at = ByteSpan::new(usize::from(error.gap.start()), usize::from(error.gap.end()));
         return Err(Refused::Syntax(Some(at), error.message.clone()));
     }
-    let Some(pipeline) = read_written(query) else {
-        return Err(Refused::Empty);
-    };
-    if pipeline.steps.is_empty() {
-        return Err(Refused::Empty);
+    match reading::pipeline(query, &tree) {
+        Some(pipeline) if !pipeline.steps.is_empty() => Ok((Tree(tree), pipeline)),
+        _ => Err(Refused::Empty),
     }
-    let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
-    let saved = saved::Saved::of(query, &tree, definitions);
+}
+
+/// The profile, or why there is none.
+// unproved(library): std reads a profile when it is first asked for; it claims nothing
+#[verus_verify(external_body)]
+fn profiled() -> Result<&'static Profile, Refused> {
+    profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))
+}
+
+/// The saved searches that a query calls, written out.
+// unproved(library): it walks the tree; what it finds is claimed where it is looked up
+// (`Lowerer::expansion`)
+#[verus_verify(external_body)]
+fn called(query: &str, tree: &Tree, definitions: &Definitions) -> saved::Saved {
+    saved::Saved::of(query, &tree.0, definitions)
+}
+
+/// Tells the session what the tree has.
+// unproved(library): it walks the tree; `seal` holds the module to what it finds
+#[verus_verify(external_body)]
+fn outlined(s: &mut Session<'_>, tree: &Tree) {
+    outline(s, &tree.0);
+}
+
+/// The columns that a query reads of its files, where a first lowering met a stage that
+/// adds them all.
+// unproved(library): it reads a `RefCell`, and claims nothing
+#[verus_verify(external_body)]
+fn files_read(reads: wide::Kept) -> Option<wide::Files> {
+    let reads = reads.into_reads();
+    if reads.known() {
+        None
+    } else {
+        Some(reads.files())
+    }
+}
+
+/// A CQL query as a module. A call of a saved search that `definitions` has is
+/// read as the stages of that search.
+///
+/// Its module gives what the query's stages give ([`whole::answers`]), as far as
+/// `pending_holds` stands for what is true.
+///
+/// # Errors
+///
+/// When the query does not parse, has nothing to run, or is too long to say
+/// places in.
+#[verus_spec(r =>
+    requires
+        steps::pending_holds(),
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> whole::answers(it.module@, query@),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused> {
+    let (tree, pipeline) = parsed(query)?;
+    let profile = profiled()?;
+    let saved = called(query, &tree, definitions);
     let mut of = Lowerer::new(profile, query, &saved, None);
-    let done = of.read_query(&tree, &pipeline);
+    outlined(&mut of.s, &tree);
+    let done = of.answered(&pipeline);
     // A stage that adds all columns of a file was met. What the query reads of
     // them is known now, so it is lowered again with that.
-    let files = match of.reads.into_reads() {
-        reads if reads.known() => return done,
-        reads => reads.files(),
+    let Some(files) = files_read(of.reads) else {
+        return done;
     };
-    Lowerer::new(profile, query, &saved, Some(files)).read_query(&tree, &pipeline)
+    let mut of = Lowerer::new(profile, query, &saved, Some(files));
+    outlined(&mut of.s, &tree);
+    of.answered(&pipeline)
 }
 
 /// Whether more than [`PLANS`] plans nest, by the inputs of the nodes.
@@ -1401,7 +1463,23 @@ macro_rules! located {
 
 located!(Term, Predicate, Plan, Aggregate);
 
+/// The text of a query and of each saved search it calls.
+// unproved(library): it collects an iterator, and claims nothing
+#[verus_verify(external_body)]
+fn all_texts<'q>(query: &'q str, saved: &'q saved::Saved) -> Vec<&'q str> {
+    std::iter::once(query)
+        .chain(saved.all.iter().map(|one| one.text.as_str()))
+        .collect()
+}
+
+#[verus_verify]
 impl<'q> Lowerer<'q> {
+    /// A lowering of a query of which no stage is read.
+    #[verus_spec(r =>
+        ensures
+            r.query == query,
+            r.depth == 0,
+    )]
     fn new(
         profile: &'static Profile,
         query: &'q str,
@@ -1413,10 +1491,8 @@ impl<'q> Lowerer<'q> {
             query,
             whole: query,
             saved,
-            texts: std::iter::once(query)
-                .chain(saved.all.iter().map(|one| one.text.as_str()))
-                .collect(),
-            calls: &saved.query,
+            texts: all_texts(query, saved),
+            calls: saved.of_query(),
             base: 0,
             profile,
             depth: 0,
@@ -1426,25 +1502,13 @@ impl<'q> Lowerer<'q> {
             orders: 0,
             ahead: false,
             arrays: false,
-            reads: wide::Kept::default(),
+            reads: wide::Kept::none(),
             files,
         }
     }
+}
 
-    /// The whole query, once.
-    fn read_query(&mut self, tree: &SyntaxNode, pipeline: &Pipeline) -> Result<Lowered, Refused> {
-        outline(&mut self.s, tree);
-        let mut flow = self.first_flow();
-        self.pipeline(pipeline, &mut flow);
-        for table in std::mem::take(&mut self.tables).into_values() {
-            self.unread(&table);
-        }
-        self.everything(&flow.cols);
-        let main = self.tail(flow);
-        let session = std::mem::replace(&mut self.s, Session::new(self.profile, self.query));
-        session.finish_boxing(main)
-    }
-
+impl<'q> Lowerer<'q> {
     /// A part with its place.
     fn at<P: Located>(&self, part: P, at: ByteSpan) -> P {
         part.located(&self.s, at)
@@ -1471,20 +1535,6 @@ impl<'q> Lowerer<'q> {
     /// The next node of a pipeline, at its place.
     fn node(&self, flow: &mut Flow, at: ByteSpan, make: impl FnOnce(Plan) -> Plan) {
         flow.then(|plan| self.at(make(plan), at));
-    }
-
-    /// A search without an aggregate function shows its newest events, as if
-    /// `tail(200)` ended it. A filter alert raises every event all the same, so
-    /// it is of the way the query is run: a bound says it, not a node.
-    fn tail(&mut self, flow: Flow) -> Plan {
-        if !flow.aggregated {
-            self.s.bound(
-                "events of a search",
-                Limit::by(From::Default, TAIL),
-                "A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event.",
-            );
-        }
-        flow.plan
     }
 }
 

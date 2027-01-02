@@ -31701,6 +31701,199 @@
   ]
  },
  {
+  "name": "a saved search that reads a table of the query is the vendor's",
+  "query": "defineTable(query={t=def}, name=\"roles\", include=[u, role]) | $use() | table([role])",
+  "with": {
+   "saved_searches": {
+    "use": "match(file=\"roles\", field=u, include=role)"
+   }
+  },
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "hand",
+  "source": "our reading: a table is for \"other functions within the primary query\", and comes before it (https://library.humio.com/crowdstrike-query-language/functions-definetable.html); no page says whether a saved search is within it, so the stage is the vendor's",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "roles": [
+     {
+      "u": "amy",
+      "role": "guest"
+     }
+    ]
+   },
+   "boxes": {
+    "match": {
+     "else": [
+      {
+       "role": "one"
+      },
+      {
+       "role": "two"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "role": "one"
+   },
+   {
+    "role": "two"
+   }
+  ]
+ },
+ {
+  "name": "a stage that reads a table of a saved search is the vendor's",
+  "query": "$made() | match(file=\"roles\", field=u, include=role) | table([role])",
+  "with": {
+   "saved_searches": {
+    "made": "defineTable(query={t=def}, name=\"roles\", include=[u, role]) | t=*"
+   }
+  },
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "hand",
+  "source": "our reading: a table is for \"other functions within the primary query\", and comes before it (https://library.humio.com/crowdstrike-query-language/functions-definetable.html); no page says whether the table of a saved search is one of the query, so the stage is the vendor's",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "roles": [
+     {
+      "u": "amy",
+      "role": "guest"
+     }
+    ]
+   },
+   "boxes": {
+    "match": {
+     "else": [
+      {
+       "role": "one"
+      },
+      {
+       "role": "two"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "role": "one"
+   },
+   {
+    "role": "two"
+   }
+  ]
+ },
+ {
+  "name": "a name that two tables of the query have is the vendor's",
+  "query": "defineTable(query={t=def}, name=\"roles\", include=[u, role]) | match(file=\"roles\", field=u, include=role) | defineTable(query={t=use}, name=\"roles\", include=[u, role]) | table([role])",
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "hand",
+  "source": "our reading: a table is for \"other functions within the primary query\", and comes before it (https://library.humio.com/crowdstrike-query-language/functions-definetable.html); no page says which of two tables with one name is read, so the stage is the vendor's",
+  "events": [
+   {
+    "fields": {
+     "t": "def",
+     "u": "bob",
+     "role": "admin"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "use",
+     "u": "amy"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "roles": [
+     {
+      "u": "amy",
+      "role": "guest"
+     }
+    ]
+   },
+   "boxes": {
+    "match": {
+     "else": [
+      {
+       "role": "one"
+      },
+      {
+       "role": "two"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "role": "one"
+   },
+   {
+    "role": "two"
+   }
+  ]
+ },
+ {
   "name": "parseJson that replaces fields starting with an at sign gives each its own member",
   "query": "parseJson() | select([\"@a\", \"@b\"])",
   "covers": [
