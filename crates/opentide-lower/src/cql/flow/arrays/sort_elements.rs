@@ -60,6 +60,19 @@ use vstd::prelude::*;
 
 verus! {
 
+/// One constant gives one value.
+#[verifier::spinoff_prover]
+proof fn lemma_one_term(w: World, of: Seq<means::Term>, at: Scope)
+    requires
+        of.len() == 1 && of[0] is Const,
+    ensures
+        terms(w, of, at) matches Ok(values) && values.len() == 1,
+{
+    reveal(terms);
+    reveal(term);
+    reveal_with_fuel(each, 2);
+}
+
 /// One row of one constant, written, is one row.
 #[verifier::spinoff_prover]
 proof fn lemma_written_constant(
@@ -75,9 +88,7 @@ proof fn lemma_written_constant(
 {
     let row_at = at.part(0);
     assert(terms(w, rows[0], row_at) matches Ok(values) && values.len() == 1) by {
-        reveal(terms);
-        reveal(term);
-        reveal_with_fuel(each, 2);
+        lemma_one_term(w, rows[0], row_at);
     }
     reveal(written);
     reveal_with_fuel(each_row, 2);

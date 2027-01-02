@@ -411,15 +411,16 @@ pub(in crate::cql) proof fn lemma_sorted_texts_itself(
         by_texts(by, order),
         says_term(r, x),
         forall|y: means::Term, there: Scope|
-            says_term(values, y) && #[trigger] crate::told::alike(there, here)
-                ==> #[trigger] term(w, y, there) == Ok::<Value, Stop>(held),
+            says_term(values, y) && #[trigger] crate::told::alike(there, here) ==> #[trigger] term(
+                w,
+                y,
+                there,
+            ) == Ok::<Value, Stop>(held),
         forall|maps: Maps| #[trigger]
             elements(held, maps) == elements_of(asked(g, query, cols, row), array),
         forall|i: int|
-            0 <= i < elements_of(asked(g, query, cols, row), array).len() ==> #[trigger] elements_of(
-                asked(g, query, cols, row),
-                array,
-            )[i] is Str,
+            0 <= i < elements_of(asked(g, query, cols, row), array).len()
+                ==> #[trigger] elements_of(asked(g, query, cols, row), array)[i] is Str,
         term(w, x, here) matches Ok(made) && list_set(row, new, array, made),
     ensures
         sound(g, query, list_in(cols, array), new),
