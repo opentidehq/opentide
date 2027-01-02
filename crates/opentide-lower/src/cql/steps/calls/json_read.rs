@@ -122,7 +122,7 @@ verus! {
 type Named = spec_fn(Text) -> bool;
 
 /// What LogScale answers from values alone, of one event, is one string.
-proof fn lemma_flat_answer(e: Env, name: Text, values: Seq<Value>)
+pub(in crate::cql) proof fn lemma_flat_answer(e: Env, name: Text, values: Seq<Value>)
     requires
         super::super::super::seen::vendors(e),
     ensures
@@ -2068,6 +2068,57 @@ fn cuts_of(parts: &[String]) -> Vec<Vec<String>> {
     all
 }
 
+verus! {
+
+/// A member that is a text or a whole number has its cast as its case's value.
+proof fn lemma_case_text(
+    r: (Predicate, Term),
+    member: Term,
+    path: Seq<String>,
+    kinds: Seq<Text>,
+    names: crate::told::plans::Names,
+)
+    requires
+        kinds == seq!["string"@, "int"@],
+        forall|w: World, s: Scope, q: Asked|
+            #![trigger true_when(w, r.0, s, of_kind(got(held(q), views(path)), kinds))]
+            q.row == s.row ==> true_when(w, r.0, s, of_kind(got(held(q), views(path)), kinds)),
+        forall|w: World, s: Scope, q: Asked|
+            #![trigger worth(w, member, s, got(held(q), views(path)))]
+            q.row == s.row ==> worth(w, member, s, got(held(q), views(path))),
+        forall|w: World, s: Scope, v: Value| #[trigger]
+            worth(w, member, s, v) ==> worth(w, r.1, s, cast(v, Kind::Str, None, Fraction::Cut)),
+    ensures
+        any_case(
+            r,
+            |o: Value| of_kind(got(o, views(path)), seq!["string"@, "int"@]),
+            |e: Env, o: Value, v: Value| cast(got(o, views(path)), Kind::Str, None, Fraction::Cut),
+            names,
+        ),
+{
+    let keys = views(path);
+    let holds = |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]);
+    let gives = |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut);
+    assert forall|long: Term| #[trigger] is_case(r, holds, gives, names, long) by {
+        reveal(is_case);
+        assert forall|w: World, s: Scope, q: Asked, v: Value|
+            #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
+            q.row == s.row && has_plans(w, names) && worth(w, long, s, v) implies true_when(
+            w,
+            r.0,
+            s,
+            holds(held(q)),
+        ) && worth(w, r.1, s, gives(w.env, held(q), v)) by {
+            let u = got(held(q), keys);
+            assert(worth(w, member, s, u));
+            assert(worth(w, r.1, s, cast(u, Kind::Str, None, Fraction::Cut)));
+            assert(true_when(w, r.0, s, of_kind(u, seq!["string"@, "int"@])));
+        }
+    }
+}
+
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// `parseJson()` with `handleNull=discard` where the columns read later under the prefix
@@ -2792,22 +2843,8 @@ impl Lowerer<'_> {
         let value = self.text_of(got_value, at);
         let r = (test, value);
         proof! {
-            let keys = views(path@);
-            let holds = |o: Value| of_kind(got(o, keys), seq!["string"@, "int"@]);
-            let gives = |e: Env, o: Value, v: Value| cast(got(o, keys), Kind::Str, None, Fraction::Cut);
-            assert(keys.take(path@.len() as int) =~= keys);
-            assert forall|long: Term| #[trigger] is_case(r, holds, gives, self.plans(), long) by {
-                reveal(is_case);
-                assert forall|w: World, s: Scope, q: Asked, v: Value|
-                    #![trigger true_when(w, r.0, s, holds(held(q))), worth(w, long, s, v)]
-                    q.row == s.row && has_plans(w, self.plans()) && worth(w, long, s, v) implies true_when(w, r.0, s, holds(held(q)))
-                        && worth(w, r.1, s, gives(w.env, held(q), v)) by {
-                    let u = got(held(q), keys);
-                    assert(worth(w, got_term, s, got(held(q), keys.take(path@.len() as int))));
-                    assert(worth(w, r.1, s, cast(u, Kind::Str, None, Fraction::Cut)));
-                    assert(true_when(w, r.0, s, of_kind(u, seq!["string"@, "int"@])));
-                }
-            }
+            assert(views(path@).take(path@.len() as int) =~= views(path@));
+            lemma_case_text(r, got_term, path@, kinds, self.plans());
         }
         r
     }

@@ -148,7 +148,7 @@ pub open spec fn lower_given(q: Asked, up: bool, args: Seq<(Text, Arg)>) -> Opti
 // ---- Arguments that are written
 /// The text that an argument writes, where it writes one: a literal, a bare name or a
 /// word. A parameter `?p` writes none: "a parameter's value is given when the query
-/// runs" (profile, `parameter_value`), so a function that needs the text of its
+/// runs", so a function that needs the text of its
 /// argument has the vendor's answer for it.
 pub open spec fn written_of(args: Seq<(Text, Arg)>, name: Text) -> Option<Text> {
     match argument(args, name) {

@@ -14,8 +14,9 @@ use opentide_semantics::function::numbered_group;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, regex_matches};
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, regex_matches};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
@@ -135,9 +136,19 @@ pub open spec fn first_group(q: Asked, v: Value, pattern: Text, flags: Text, n: 
     }
 }
 
+/// The event as a search that names no field has it: every column of the row with its
+/// name, or the values alone where they were kept before a stage that changed the rows.
+pub open spec fn named_event(q: Asked) -> Value {
+    if q.cols.event is Kept {
+        event_value(q)
+    } else {
+        Value::Map(visible(q.row))
+    }
+}
+
 /// What a group has where no page says from which field it is taken: LogScale's answer
-/// for the `@rawstring` of the row, the expression, the group and every value
-/// that free text reads, so two events that differ in any of them are each asked for.
+/// for the `@rawstring` of the row, the expression, the group and the event
+/// ([`named_event`]), so two events that differ in any of them are each asked for.
 pub open spec fn said_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Value {
     one(
         answer(
@@ -148,7 +159,7 @@ pub open spec fn said_group(q: Asked, pattern: Text, flags: Text, n: nat) -> Val
                 Value::Str(read_pattern(pattern)->0),
                 Value::Bool(all_flags(pattern, flags).contains('i')),
                 Value::Int(n as int),
-                event_value(q),
+                named_event(q),
             ],
         ),
     )

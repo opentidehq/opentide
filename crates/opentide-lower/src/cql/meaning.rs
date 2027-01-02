@@ -600,7 +600,7 @@ pub open spec fn parameter_text(q: Asked, p: Parameter) -> Text {
 }
 
 /// The same where a number is needed: "open … where a number is needed". "A
-/// parameter's value is given when the query runs" (profile, `parameter_value`).
+/// parameter's value is given when the query runs".
 pub open spec fn needed_number(q: Asked, p: Parameter) -> Value {
     if writes_number(parameter_text(q, p)) {
         Value::Str(parameter_text(q, p))

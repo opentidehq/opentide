@@ -69,8 +69,7 @@ pub open spec fn parameter_said(e: Env, name: Text) -> Value {
 }
 
 /// What is taken for granted of LogScale's answers about one event: it always answers,
-/// with one string; and a parameter's value is one text, or none (the profile's
-/// `parameter_value`).
+/// with one string; and a parameter's value is one text, or none.
 ///
 /// A box for which something is vouched (`holds`) is left out of the second, since it
 /// may only answer what meets that, and what meets it may be a map alone. Asking for

@@ -17090,11 +17090,11 @@
     "kvParse() value": {
      "cases": [
       {
-       "args": ["a=1.", "a"],
+       "args": ["a=1.", "a", false, false, true],
        "gives": "first"
       },
       {
-       "args": ["a=1; b=2", "a"],
+       "args": ["a=1; b=2", "a", false, false, true],
        "gives": "second"
       }
      ],
@@ -32207,39 +32207,19 @@
     "parseCsv() value": {
      "cases": [
       {
-       "args": [
-        "\"x,1",
-        0,
-        ",",
-        false
-       ],
+       "args": ["\"x,1", 0, ",", false, false],
        "gives": "x"
       },
       {
-       "args": [
-        "\"x,1",
-        1,
-        ",",
-        false
-       ],
+       "args": ["\"x,1", 1, ",", false, false],
        "gives": "1"
       },
       {
-       "args": [
-        "\"y,2",
-        0,
-        ",",
-        false
-       ],
+       "args": ["\"y,2", 0, ",", false, false],
        "gives": "y"
       },
       {
-       "args": [
-        "\"y,2",
-        1,
-        ",",
-        false
-       ],
+       "args": ["\"y,2", 1, ",", false, false],
        "gives": "2"
       }
      ]
@@ -32432,7 +32412,7 @@
    "function::regex"
   ],
   "says": "hand",
-  "source": "The expression is found in a field and not in @rawstring: two lines of a run with the same @rawstring are each asked for.",
+  "source": "The expression is found in a field and not in @rawstring: lines with the same @rawstring are each asked for, also two that differ in the name of a field alone.",
   "events": [
    {
     "fields": {
@@ -32445,6 +32425,12 @@
      "@rawstring": "first",
      "m": "bob@x"
     }
+   },
+   {
+    "fields": {
+     "@rawstring": "first",
+     "k": "ann@x"
+    }
    }
   ],
   "rows": [
@@ -32453,6 +32439,9 @@
    },
    {
     "n": "bob"
+   },
+   {
+    "n": "cid"
    }
   ],
   "environment": {
@@ -32460,12 +32449,43 @@
     "a free-text group": {
      "cases": [
       {
-       "args": ["first", "(\\w+)@x", false, 1, ["first", "ann@x"]],
+       "args": [
+        "first",
+        "(\\w+)@x",
+        false,
+        1,
+        {
+         "@rawstring": "first",
+         "m": "ann@x"
+        }
+       ],
        "gives": "ann"
       },
       {
-       "args": ["first", "(\\w+)@x", false, 1, ["first", "bob@x"]],
+       "args": [
+        "first",
+        "(\\w+)@x",
+        false,
+        1,
+        {
+         "@rawstring": "first",
+         "m": "bob@x"
+        }
+       ],
        "gives": "bob"
+      },
+      {
+       "args": [
+        "first",
+        "(\\w+)@x",
+        false,
+        1,
+        {
+         "@rawstring": "first",
+         "k": "ann@x"
+        }
+       ],
+       "gives": "cid"
       }
      ]
     }
@@ -32966,6 +32986,56 @@
     "ip": "1.1.1.1"
    }
   ]
+ },
+ {
+  "name": "kvParse asks a line it cannot read for what excludeEmpty it has",
+  "query": "kvParse(c, as=p, excludeEmpty=true) | kvParse(c, as=q) | select([p.a, q.a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "hand",
+  "source": "A quote that is not closed is LogScale's to read, and the two calls differ in excludeEmpty.",
+  "events": [
+   {
+    "fields": {
+     "c": "a=\" b=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "p.a": "without",
+    "q.a": "with"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "kvParse() value": {
+     "cases": [
+      {
+       "args": [
+        "a=\" b=2",
+        "a",
+        true,
+        false,
+        true
+       ],
+       "gives": "without"
+      },
+      {
+       "args": [
+        "a=\" b=2",
+        "a",
+        false,
+        false,
+        true
+       ],
+       "gives": "with"
+      }
+     ]
+    }
+   }
+  }
  },
  {
   "name": "selectFromMax(@timestamp) gives the fields of the most recent event",
