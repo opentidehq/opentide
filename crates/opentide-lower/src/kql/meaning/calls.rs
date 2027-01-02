@@ -1226,7 +1226,7 @@ pub(in crate::kql) open spec fn by_its_row(
 /// Whether a function reads this argument as a list: both of the set and the array that it
 /// puts together, else the one it looks into (#6021).
 pub(in crate::kql) open spec fn reads_a_list(name: Text, i: int) -> bool {
-    ||| name == "array_concat"@ || name == "set_union"@
+    ||| name == "array_concat"@ || name == "array_concat::made"@ || name == "set_union"@
     ||| i == 0 && (name == "array_length"@ || name == "arraylength"@ || name == "array_index_of"@
         || name == "set_has_element"@)
 }

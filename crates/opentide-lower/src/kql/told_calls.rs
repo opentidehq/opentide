@@ -796,6 +796,7 @@ pub(super) fn called(
 )]
 fn reads_list_at(name: &str, i: usize) -> bool {
     name == "array_concat"
+        || name == "array_concat::made"
         || name == "set_union"
         || (i == 0
             && (name == "array_length"

@@ -2034,6 +2034,7 @@ pub(super) fn reads_stored(name: &str, i: usize) -> bool {
     matches!(
         name,
         "array_concat"
+            | "array_concat::made"
             | "set_union"
             | "strcat"
             | "strcat_delim"

@@ -593,7 +593,8 @@ impl Kql<'_> {
         let made = Self::unordered(made);
         // An `apply` gives the row's value where the plan's is missing, and here null is the value.
         for (name, _) in &made.columns {
-            if table.find(name).is_some() && !gone.contains(name) {
+            let may_be = table.open || table.find(name).is_some();
+            if may_be && !gone.contains(name) {
                 gone.push(name.clone());
             }
         }

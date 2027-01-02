@@ -16,7 +16,8 @@ use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
 use super::copies::{
-    LetLists, LostLets, keep_asked, list_for, listed_lets, mark_copied, read_by_table,
+    LetLists, LostLets, keep_asked, list_for, listed_lets, mark_copied, read_by_function,
+    read_by_table,
 };
 use super::kinds::Kinds;
 use super::shown::shown_before;
@@ -55,7 +56,7 @@ pub(super) fn query(
         named: BTreeSet::new(),
         listed,
         read: LetLists::new(),
-        lost: LostLets::new(),
+        lost: LostLets::new(catalog),
         lets: tree::Lets::default(),
     };
     let (query, read) = reader(LetLists::new()).file(&file, last)?;
@@ -442,7 +443,7 @@ struct Reader<'q> {
     /// value, as in a `toscalar`.
     read: LetLists,
     /// The columns that lose a list of one in each `let`.
-    lost: LostLets,
+    lost: LostLets<'q>,
     lets: tree::Lets,
 }
 
@@ -843,22 +844,27 @@ impl Reader<'_> {
             Some((_, of)) => of.takes.iter().any(|one| one.is_table),
             None => self.catalog.function(&name).is_none(),
         };
-        let args = of
+        let args: Vec<_> = of
             .arguments()
             .map(|a| self.argument(&a, of_table))
             .collect();
+        if of_table && stands.function().is_some() {
+            read_by_function(&args, &mut self.lost, &mut self.read);
+        }
         let reach = if name == "table" {
             self.reach.clone()
         } else {
             Reach::default()
         };
-        Some(tree::Call {
+        let mut call = tree::Call {
             at: span(of.syntax()),
             name,
             stands,
             args,
             reach,
-        })
+        };
+        put_together(&mut call);
+        Some(call)
     }
 
     /// An argument, of a function that may take a table or takes none.
@@ -1503,6 +1509,48 @@ fn called_by(source: &tree::Source, stages: &mut [tree::Stage]) -> Called {
         }
     }
     called
+}
+
+/// Gives `array_concat` and `set_union` the lists that such a call among their arguments is given,
+/// in place of it: that nests less, and gives the same. A union of a union is one union, and so is
+/// one of lists put together. Only a null is told apart: `array_concat` counts one that such a call
+/// gives as `[]`, so the call that had one has another name.
+// unproved(pending #5243): how the query is read
+fn put_together(call: &mut tree::Call) {
+    let puts = |of: &tree::Call| {
+        matches!(of.stands, Stands::Nothing)
+            && matches!(
+                of.name.as_str(),
+                "array_concat" | "array_concat::made" | "set_union"
+            )
+    };
+    let has = |of: &tree::Argument| match of {
+        tree::Argument::Of(of) => matches!(&of.says, Says::Call(inner) if puts(inner)),
+        _ => false,
+    };
+    if !puts(call) || !call.args.iter().any(has) {
+        return;
+    }
+    let is_union = call.name == "set_union";
+    let plain = |of: &tree::Call| {
+        (is_union || of.name != "set_union")
+            && !of.args.is_empty()
+            && (of.args.iter()).all(|one| matches!(one, tree::Argument::Of(_)))
+    };
+    let mut all = Vec::with_capacity(call.args.len());
+    for one in call.args.drain(..) {
+        match one {
+            tree::Argument::Of(tree::Expr {
+                says: Says::Call(inner),
+                ..
+            }) if puts(&inner) && plain(&inner) => all.extend(inner.args),
+            one => all.push(one),
+        }
+    }
+    call.args = all;
+    if !is_union {
+        call.name = String::from("array_concat::made");
+    }
 }
 
 /// What `search` calls the rows that a pipeline begins with. A pipeline that

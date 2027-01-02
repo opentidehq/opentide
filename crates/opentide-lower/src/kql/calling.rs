@@ -751,8 +751,10 @@ impl Kql<'_> {
     /// A table that a parameter is given, as a plan of its own.
     fn rows_argument(&mut self, table: Table) -> Held {
         let argument = convert::numbered("argument", self.number());
-        let argument = self.s.plan(&argument, table.plan, false);
-        Held::Rows(argument, table.columns, table.open, table.order)
+        // A column that the rows have for a copy only is no column of the parameter.
+        let table = Self::let_go(table, true);
+        let plan = self.s.plan(&argument, table.plan, false);
+        Held::Rows(plan, table.columns, table.open, table.order, table.copies)
     }
 
     /// A table that an argument gives a parameter.

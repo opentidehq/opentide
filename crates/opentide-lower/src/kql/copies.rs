@@ -21,12 +21,13 @@ use super::scalar::{looks, searches, writes_text};
 use super::staged::{expands, lemma_expands};
 use super::tabular::field_of;
 use super::tree::{
-    Argument, Body, Does, Expand, Expr, Gives, Item, Name, Of, Primary, Query, Says, Set, Source,
-    Stage, Stands, Tabular, Union,
+    Argument, Body, Call, Does, Expand, Expr, Function, Gives, Item, Name, Of, Primary, Query,
+    Says, Set, Source, Stage, Stands, Tabular, Union,
 };
 use super::types::{Table, Type};
 use crate::form::{Term, under};
 use opentide_core::ByteSpan;
+use opentide_kql::Catalog;
 
 /// What a stage gives a column.
 #[verus_verify]
@@ -207,6 +208,11 @@ impl Copies {
         self.kept = kept;
         for name in &gone {
             self.forget(name);
+            // No column of this name is left. Beside a table that has one, as in a `union`, this
+            // one says nothing of it.
+            if self.lists {
+                self.says(name, true);
+            }
         }
         gone
     }
@@ -935,12 +941,13 @@ fn given(of: &Expr, found: &mut BTreeSet<String>) {
 // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
 #[verus_verify(external_body)]
 fn asks_lists(name: &str, i: usize) -> bool {
-    matches!(name, "array_concat" | "set_union")
+    matches!(name, "array_concat" | "array_concat::made" | "set_union")
         || (looks(name, i) && !writes_text(name))
         || (name, i) == ("array_slice", 0)
 }
 
-/// Whether a function tells a list of one from its element in what it is given, and is on columns of every kind: one that converts the value, or writes it as a text.
+/// Whether a function may tell a list of one from its element in what it is given, as one that
+/// converts the value or writes it as a text does: each that is no aggregate and no search.
 // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
 #[verus_verify(external_body)]
 fn asks_values(name: &str) -> bool {
@@ -962,6 +969,12 @@ pub(super) struct Lost {
     /// Whether these are the rows that a `mv-apply` makes, where a column that is set to one of
     /// the rows around them may have too.
     within: bool,
+    /// The columns that are known to be `dynamic`. Only these are kept for what compares or
+    /// converts them: a column of another type holds no list, and one whose type nobody knows is
+    /// read as a value there.
+    dynamic: BTreeSet<String>,
+    /// Whether any column may be, for the rows are those of a parameter or of a function.
+    any: bool,
 }
 
 impl Lost {
@@ -977,9 +990,18 @@ impl Lost {
         lists.retain(|name| self.has(name));
         if !self.within {
             let told = |name: &String| self.all || self.told.contains(name);
-            lists.extend(values.into_iter().filter(told));
+            let may = |name: &String| self.any || self.dynamic.contains(name);
+            lists.extend(values.into_iter().filter(|name| told(name) && may(name)));
         }
         lists
+    }
+
+    /// The columns that are kept for a function that the rows are given to: it may ask for any.
+    // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
+    // of it
+    fn for_function(&self) -> BTreeSet<String> {
+        let told = |name: &&String| self.all || self.told.contains(*name);
+        self.dynamic.iter().filter(told).cloned().collect()
     }
 
     /// Notes that a column has lost a list, `told` by another stage than one of elements.
@@ -996,11 +1018,14 @@ impl Lost {
     /// that nobody has lost.
     // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
     // of it
-    fn after(&mut self, stage: &Does, lets: &mut LostLets) {
+    fn after(&mut self, stage: &Does, lets: &mut LostLets<'_>) {
         match stage {
             Does::Rename(pairs) => {
-                for (new, _) in pairs {
+                for (new, old) in pairs {
                     self.lose(new, true);
+                    if self.dynamic.contains(old) {
+                        self.dynamic.insert(new.clone());
+                    }
                 }
             }
             Does::Expand(of) => self.elements(of),
@@ -1025,6 +1050,8 @@ impl Lost {
                 }
             }
             Does::Union(union) => self.union(union, lets),
+            Does::Invoke(call) => self.joined(Self::of_call(call, lets), false),
+            Does::Unread(..) => self.any = true,
             _ => {}
         }
     }
@@ -1032,7 +1059,7 @@ impl Lost {
     /// What the tables of a `union` lost.
     // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
     // of it
-    fn union(&mut self, union: &Union, lets: &mut LostLets) {
+    fn union(&mut self, union: &Union, lets: &mut LostLets<'_>) {
         for leg in &union.legs {
             self.joined(Self::of_source(&leg.of, lets), false);
         }
@@ -1044,7 +1071,12 @@ impl Lost {
     // of it
     fn joined(&mut self, other: Self, numbered: bool) {
         self.all |= other.all;
-        for (theirs, ours) in [(other.names, &mut self.names), (other.told, &mut self.told)] {
+        self.any |= other.any;
+        for (theirs, ours) in [
+            (other.names, &mut self.names),
+            (other.told, &mut self.told),
+            (other.dynamic, &mut self.dynamic),
+        ] {
             for name in theirs {
                 if numbered {
                     let base = of_right(&name).unwrap_or(&name);
@@ -1059,8 +1091,48 @@ impl Lost {
     // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
     // of it
     fn elements(&mut self, of: &Expand) {
-        let names = element_names(of).into_iter().map(str::to_owned);
-        self.names.extend(names);
+        for name in element_names(of) {
+            self.names.insert(name.to_owned());
+            self.dynamic.insert(name.to_owned());
+        }
+    }
+
+    /// Whether a value may be `dynamic`, as far as its columns and its function say.
+    // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
+    // of it
+    fn is_dynamic(&self, of: &Expr) -> bool {
+        match &of.says {
+            Says::Name(name) => self.any || self.dynamic.contains(&name.text),
+            Says::Call(call) => {
+                let passes = passes_on(&call.name);
+                let args = call.args.iter().any(|one| match one {
+                    Argument::Of(of) | Argument::Named(_, Some(of), _) => self.is_dynamic(of),
+                    _ => false,
+                });
+                if passes {
+                    args
+                } else {
+                    !gives_plain(&call.name)
+                }
+            }
+            Says::Side(..)
+            | Says::Member(..)
+            | Says::Index(..)
+            | Says::Dynamic(_)
+            | Says::Scalar(_)
+            | Says::Star
+            | Says::Unread(_) => true,
+            Says::All(_)
+            | Says::Any(_)
+            | Says::Not(_)
+            | Says::Compare(..)
+            | Says::Among(..)
+            | Says::Between(..)
+            | Says::Chain(..)
+            | Says::Minus(_)
+            | Says::Plus(_)
+            | Says::Literal(_) => false,
+        }
     }
 
     /// The columns of some items: each that loses a list, and each of a value that has.
@@ -1075,6 +1147,15 @@ impl Lost {
             let Some(value) = value else {
                 continue;
             };
+            if self.is_dynamic(value) {
+                let given = named_arguments(value).map(|(name, _)| name.clone());
+                self.dynamic.extend(given.collect::<Vec<_>>());
+                match &item.gives {
+                    Gives::Named(name, _) => drop(self.dynamic.insert(name.clone())),
+                    Gives::Several(each, _) => self.dynamic.extend(each.iter().cloned()),
+                    Gives::Unnamed(_) => {}
+                }
+            }
             let mut read = BTreeSet::new();
             mentioned(value, &mut read);
             if let Says::Call(call) = &value.says {
@@ -1106,7 +1187,7 @@ impl Lost {
     /// Of the rows of a source: what the stages lose of the table that it is.
     // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
     // of it
-    fn of_source(source: &Source, lets: &mut LostLets) -> Self {
+    fn of_source(source: &Source, lets: &mut LostLets<'_>) -> Self {
         match &source.is {
             Primary::Of(of) | Primary::Once(of) => Self::of_table(of, lets),
             Primary::Union(union) => {
@@ -1118,23 +1199,87 @@ impl Lost {
                 stands: Stands::Let(one),
                 ..
             }) => {
-                if let Some(lost) = lets.get(&one.at.start) {
+                if let Some(lost) = lets.found.get(&one.at.start) {
                     return lost.clone();
                 }
                 let Of::Table(of) = &one.of else {
-                    return Self::default();
+                    return Self::of_any();
                 };
                 let lost = Self::of_table(of, lets);
-                lets.insert(one.at.start, lost.clone());
+                lets.found.insert(one.at.start, lost.clone());
                 lost
             }
-            _ => Self::default(),
+            Primary::Named(Name {
+                text,
+                stands: Stands::Nothing,
+                ..
+            })
+            | Primary::Elsewhere(_, text) => Self {
+                dynamic: lets.dynamic_of(text),
+                ..Self::default()
+            },
+            Primary::Written(columns, _) | Primary::External(columns, _) => {
+                let lists = columns.iter().filter(|(_, ty)| matches!(ty, Type::Dyn));
+                Self {
+                    dynamic: lists.map(|(name, _)| name.clone()).collect(),
+                    ..Self::default()
+                }
+            }
+            Primary::Print(items) => {
+                let mut lost = Self::default();
+                lost.items(items, false);
+                lost
+            }
+            Primary::Points(..) | Primary::Search(_) => Self::default(),
+            Primary::Call(of) => Self::of_called(of, lets),
+            Primary::Value(of) => Self::of_called(of, lets),
+            _ => Self::of_any(),
         }
     }
 
     // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
     // of it
-    fn of_table(of: &Tabular, lets: &mut LostLets) -> Self {
+    fn of_called(of: &Expr, lets: &mut LostLets<'_>) -> Self {
+        match of.call() {
+            Some(call) => Self::of_call(call, lets),
+            None => Self::of_any(),
+        }
+    }
+
+    // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
+    // of it
+    fn of_call(call: &Call, lets: &mut LostLets<'_>) -> Self {
+        let (at, of) = match call.stands.function() {
+            Some((
+                one,
+                Function {
+                    body: Body::Table(of),
+                    ..
+                },
+            )) => (one.at.start, of),
+            _ => return Self::of_any(),
+        };
+        if let Some(lost) = lets.found.get(&at) {
+            return lost.clone();
+        }
+        let mut lost = Self::of_table(of, lets);
+        lost.any = true;
+        lets.found.insert(at, lost.clone());
+        lost
+    }
+
+    // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
+    // of it
+    fn of_any() -> Self {
+        Self {
+            any: true,
+            ..Self::default()
+        }
+    }
+
+    // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
+    // of it
+    fn of_table(of: &Tabular, lets: &mut LostLets<'_>) -> Self {
         let mut lost = Self::of_source(&of.source, lets);
         for stage in &of.stages {
             lost.after(&stage.is, lets);
@@ -1144,19 +1289,134 @@ impl Lost {
 }
 
 /// What each `let` that was read so far loses, by where the query writes it.
-pub(super) type LostLets = BTreeMap<usize, Lost>;
+#[derive(Default)]
+pub(super) struct LostLets<'q> {
+    found: BTreeMap<usize, Lost>,
+    /// What knows the columns of the workspace's tables.
+    catalog: Option<&'q Catalog>,
+}
+
+impl<'q> LostLets<'q> {
+    pub(super) fn new(catalog: &'q Catalog) -> Self {
+        Self {
+            found: BTreeMap::new(),
+            catalog: Some(catalog),
+        }
+    }
+
+    /// The columns of a table of the workspace that the catalogue says are `dynamic`.
+    // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed
+    // of it
+    fn dynamic_of(&self, table: &str) -> BTreeSet<String> {
+        let Some(catalog) = self.catalog else {
+            return BTreeSet::new();
+        };
+        // Of these nobody knows all the columns, and no type is taken for known.
+        if catalog.asim_parser(table).is_some() || table.contains('*') || table.ends_with("_CL") {
+            return BTreeSet::new();
+        }
+        let columns = catalog.columns_for_table(table).into_iter();
+        let lists = columns.filter(|one| {
+            let ty = one.type_name.as_deref().map(Type::named);
+            matches!(ty, Some(Type::Dyn))
+        });
+        lists.map(|one| one.name.to_string()).collect()
+    }
+}
+
+/// Whether a function or an aggregate gives one of its arguments, or a value of a column, as it is.
+// unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
+#[verus_verify(external_body)]
+fn passes_on(name: &str) -> bool {
+    matches!(
+        name,
+        "take_any"
+            | "take_anyif"
+            | "any"
+            | "anyif"
+            | "arg_max"
+            | "arg_min"
+            | "max"
+            | "maxif"
+            | "min"
+            | "minif"
+            | "coalesce"
+            | "iff"
+            | "iif"
+            | "case"
+            | "prev"
+            | "next"
+            | "materialize"
+    )
+}
+
+/// Whether a function or an aggregate never gives a `dynamic`, as far as its name says. The others
+/// may.
+// unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
+#[verus_verify(external_body)]
+fn gives_plain(name: &str) -> bool {
+    let converts = name.starts_with("to") && !matches!(name, "todynamic" | "toobject" | "toscalar");
+    let starts = [
+        "avg",
+        "count",
+        "dcount",
+        "sum",
+        "stdev",
+        "variance",
+        "str",
+        "is",
+        "not",
+        "replace",
+        "trim",
+        "format_",
+        "datetime_",
+        "startof",
+        "endof",
+        "dayof",
+        "hash",
+        "ipv4_is_",
+        "base64_encode",
+        "base64_decode_tostring",
+        "url_",
+    ];
+    converts
+        || starts.iter().any(|start| name.starts_with(start))
+        || matches!(
+            name,
+            "now"
+                | "ago"
+                | "bin"
+                | "floor"
+                | "ceiling"
+                | "round"
+                | "abs"
+                | "substring"
+                | "extract"
+                | "indexof"
+                | "array_length"
+                | "array_index_of"
+                | "set_has_element"
+                | "gettype"
+                | "percentile"
+                | "hourofday"
+                | "row_number"
+                | "row_cumsum"
+                | "make_datetime"
+                | "make_timespan"
+        )
+}
 
 /// Puts [`Does::Listed`] before each stage that asks for the list of a column which an earlier
 /// stage would leave as its element: `project-rename`, an aggregate, a key or `mv-expand`. Those
 /// stages then set the column as it stands.
 // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
-pub(super) fn keep_asked(source: &Source, stages: &mut Vec<Stage>, lets: &mut LostLets) {
+pub(super) fn keep_asked(source: &Source, stages: &mut Vec<Stage>, lets: &mut LostLets<'_>) {
     keep_after(Lost::of_source(source, lets), stages, lets);
 }
 
 /// [`keep_asked`] of stages over rows that have lost these. It says whether there is such a stage.
 // unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
-fn keep_after(mut lost: Lost, stages: &mut Vec<Stage>, lets: &mut LostLets) -> bool {
+fn keep_after(mut lost: Lost, stages: &mut Vec<Stage>, lets: &mut LostLets<'_>) -> bool {
     let mut found = false;
     let mut out = Vec::with_capacity(stages.len());
     for mut stage in stages.drain(..) {
@@ -1190,6 +1450,9 @@ fn keep_after(mut lost: Lost, stages: &mut Vec<Stage>, lets: &mut LostLets) -> b
         }
         let mut names = lost.of_asked(reads);
         names.append(&mut around);
+        if matches!(stage.is, Does::Invoke(_)) {
+            names.append(&mut lost.for_function());
+        }
         if !names.is_empty() {
             found = true;
             let at = ByteSpan::new(stage.at.start, stage.at.start);
@@ -1293,7 +1556,7 @@ fn tell(inner: &mut Vec<Stage>, after: &BTreeSet<String>) {
         within: true,
         ..Lost::default()
     };
-    let mut lets = LostLets::new();
+    let mut lets = LostLets::default();
     for stage in inner.iter() {
         lost.after(&stage.is, &mut lets);
     }
@@ -1471,6 +1734,7 @@ fn read_by_stages(stages: &[Stage], wanted: &mut BTreeSet<String>, read: &mut Le
                 }
             }
             Does::Apply(_, inner, _) => read_by_stages(inner, &mut wanted.clone(), read),
+            Does::Invoke(call) => read_by_let(&call.stands, wanted, read),
             _ => {}
         }
         want_back(std::slice::from_ref(stage), wanted);
@@ -1503,9 +1767,37 @@ fn read_by_source(of: &Source, wanted: &BTreeSet<String>, read: &mut LetLists) {
         }
         _ => return,
     };
-    if let Stands::Let(one) = stands {
+    read_by_let(stands, wanted, read);
+}
+
+/// Notes the columns of a `let` whose lists are read.
+// unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
+#[verus_verify(external_body)]
+fn read_by_let(stands: &Stands, wanted: &BTreeSet<String>, read: &mut LetLists) {
+    if let (Stands::Let(one), false) = (stands, wanted.is_empty()) {
         let all = read.entry(one.at.start).or_default();
         all.extend(wanted.iter().cloned());
+    }
+}
+
+/// Notes the same of the tables that a function of the query is given: it may ask for any.
+// unproved(pending #5243): which columns a later stage keeps the lists of; nothing is claimed of it
+pub(super) fn read_by_function(args: &[Argument], lets: &mut LostLets<'_>, read: &mut LetLists) {
+    for one in args {
+        let (Argument::Of(of) | Argument::Named(_, Some(of), _)) = one else {
+            continue;
+        };
+        let Says::Name(Name {
+            stands: stands @ Stands::Let(one),
+            ..
+        }) = &of.says
+        else {
+            continue;
+        };
+        if let Of::Table(table) = &one.of {
+            let wanted = Lost::of_table(table, lets).for_function();
+            read_by_let(stands, &wanted, read);
+        }
     }
 }
 
@@ -1761,8 +2053,120 @@ mod tests {
                 vec![],
             ),
         ] {
-            assert_eq!(kept(&stages(query)), notes, "{query}");
+            let query =
+                query.replacen('T', "datatable(k:int, d:dynamic, e:dynamic, s:string)[]", 1);
+            assert_eq!(kept(&stages(&query)), notes, "{query}");
         }
+    }
+
+    /// A column that is known to hold no list, and one that nobody knows the type of, has no note
+    /// before a stage that compares it: a pipeline with a note is outside what is proved.
+    #[test]
+    fn a_column_that_may_hold_no_list_is_not_kept() {
+        let table = "datatable(k:int, d:dynamic, s:string)[]";
+        for query in [
+            "T | project-rename b=s | where b == 'a'",
+            "T | summarize c=count(), s=take_any(s) by k | where c > 5 and s == 'a'",
+            "T | summarize c=dcount(d), m=max(k) by s | where c > 5 or m + 1 > 2",
+            "T | project-rename b=d | extend t=tostring(b.x) | summarize c=count() by t | where t == 'a'",
+            "T | summarize arg_max(k, *) by s | where s == 'a'",
+        ] {
+            let query = query.replacen('T', table, 1);
+            assert_eq!(kept(&stages(&query)), vec![], "{query}");
+        }
+        for query in [
+            "T_CL | project-rename b=d | where b == 'a'",
+            "T_CL | summarize c=count(), s=take_any(s) by k | where c > 5 and s == 'a'",
+            "SigninLogs | summarize c=count() by UserPrincipalName | where c > 5",
+        ] {
+            assert_eq!(kept(&stages(query)), vec![], "{query}");
+        }
+    }
+
+    /// What a `join`, a `union` and a function bring has lost what it lost there, a column of the
+    /// right of a `join` under its number too.
+    #[test]
+    fn what_another_table_lost_is_lost() {
+        let lost = "datatable(k:int, d:dynamic)[] | summarize d=take_any(d) by k";
+        let own = "datatable(k:int, d:dynamic)[]";
+        let asks = "array_length(d1)";
+        for (query, notes) in [
+            (
+                format!("{own} | join ({lost}) on k | where {asks} > 1"),
+                vec![(1, vec![text("d1")])],
+            ),
+            (
+                format!("{own} | join ({own}) on k | where {asks} > 1"),
+                vec![],
+            ),
+            (
+                format!("{own} | join ({lost}) on k | where d1 == 'a'"),
+                vec![(1, vec![text("d1")])],
+            ),
+            (
+                format!("{own} | join ({lost}) on k | where k1 == 1"),
+                vec![],
+            ),
+            (
+                format!("{own} | union ({lost}) | where d == 'a'"),
+                vec![(1, vec![text("d")])],
+            ),
+            (format!("{own} | union ({own}) | where d == 'a'"), vec![]),
+            (
+                format!("union ({own}), ({lost}) | where d == 'a'"),
+                vec![(0, vec![text("d")])],
+            ),
+            (format!("union ({own}), ({own}) | where d == 'a'"), vec![]),
+        ] {
+            assert_eq!(kept(&stages(&query)), notes, "{query}");
+        }
+    }
+
+    /// Each way to compare, to convert or to compute asks, and so does a test of the whole text; a search for words does not.
+    #[test]
+    fn every_comparison_asks_for_the_list() {
+        for (test, asks) in [
+            ("b in ('a', 'b')", true),
+            ("b !in ('a')", true),
+            ("b between (1 .. 2)", true),
+            ("1 between (b .. 2)", true),
+            ("1 + 2 * b > 3", true),
+            ("-b > 3", true),
+            ("not(b == 1)", true),
+            ("toint(b) > 3", true),
+            ("b contains 'a'", false),
+            ("b has_any ('a', 'b')", false),
+            ("b startswith 'a'", true),
+            ("b matches regex 'a'", true),
+            ("b.x == 'a'", false),
+        ] {
+            let query =
+                format!("datatable(k:int, d:dynamic)[] | project-rename b=d | where {test}");
+            let notes = if asks {
+                vec![(1, vec![text("b")])]
+            } else {
+                vec![]
+            };
+            assert_eq!(kept(&stages(&query)), notes, "{query}");
+        }
+    }
+
+    /// A column that no row has any more says nothing of the column of that name of another
+    /// table, and a renamed column of a type that holds no list needs no copy.
+    #[test]
+    fn a_column_that_is_gone_says_nothing_of_another() {
+        let mut copies = Copies::of_source();
+        copies.kept.push(text("d"));
+        assert_eq!(copies.let_go(true), vec![text("d")]);
+        assert!(copies.has_list("d"), "a list");
+        let set = [
+            (text("a"), Term::field("s", None)),
+            (text("b"), Term::field("d", None)),
+        ];
+        let columns = [(text("s"), Type::Str), (text("d"), Type::Dyn)];
+        let made = Copies::of_source().renamed(&set, &columns);
+        assert!(matches!(made[0].1, Gets::List), "a text is as it came");
+        assert!(matches!(&made[1].1, Gets::Copy(of) if of == "d"), "a copy");
     }
 
     /// The pipeline of a `mv-apply` keeps what it asks for, and so does the row around it.
