@@ -939,7 +939,7 @@ proof fn lemma_order_has(turn: Seq<int>, n: nat, r: int)
     turn.unique_seq_to_set();
     let all = vstd::set_lib::set_int_range(0, n as int);
     vstd::set_lib::lemma_int_range(0, n as int);
-    assert forall|x: int| turn.to_set().contains(x) implies all.contains(x) by {
+    assert forall|x: int| turn.to_set().contains(x) implies #[trigger] all.contains(x) by {
         let i = choose|i: int| 0 <= i < turn.len() && turn[i] == x;
         assert(0 <= turn[i] < n);
     }

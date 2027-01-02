@@ -63,10 +63,6 @@ use crate::told::groups::{counted, is_grouped, keys_by};
 use crate::told::rows::{set_on, within};
 use crate::words::{ListKey, MissingKey};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What is written ------------------------------------------------------------------------
@@ -345,7 +341,7 @@ proof fn lemma_output_takes(
     x: means::Term,
 )
     requires
-        l.aggs is Some,
+        l.aggs matches Some(a) && a.is_grouped == (of.by@.len() > 0),
         stats_ready(t, cols_of(l.aggs->Some_0.env), of),
         estimates_ok(t, cols_of(l.aggs->Some_0.env), of, rows),
         wide_so(l, made, terms_of(outputs), of.gives@, place, owner),
@@ -408,7 +404,7 @@ proof fn lemma_mid_term(
     requires
         is_read(h, w),
         keys_made(before, of, keys, false),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         h.t.text == before.text@,
         stats_ready(h.t, cols_of(before.env), of),
         estimates_ok(h.t, cols_of(before.env), of, rows),
@@ -718,7 +714,7 @@ proof fn lemma_done(
     let values = fields_told(of, place, said[g]);
     let sets = mid_sets(t, cols, of, picks, aggs, place)(out.row);
     assert(sets =~= window_vals(own, picks, values)) by {
-        assert forall|j: int| 0 <= j < sets.len() implies sets[j] == window_vals(
+        assert forall|j: int| 0 <= j < sets.len() implies #[trigger] sets[j] == window_vals(
             own,
             picks,
             values,
@@ -813,7 +809,7 @@ proof fn lemma_mapped(
         assert(sets[picks.len() + n].0 == set[picks.len() + n].0@);
     }
     assert(gone.names =~= names) by {
-        assert forall|k: int| 0 <= k < names.len() implies gone.names[k] == names[k] by {
+        assert forall|k: int| 0 <= k < names.len() implies gone.names[k] == #[trigger] names[k] by {
             assert(name_in(made[k].formal()) == Some(drop[k]@));
             assert(name_in(made[k].formal()) == Some(aggs[k].name));
         }
@@ -983,7 +979,7 @@ proof fn lemma_window_read(
 )
     requires
         keys_made(before, of, keys, false),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         l.text@ == before.text@,
         made_wide(l, made, terms_of(outputs), of.gives@),
         outputs.len() == of.gives@.len(),
@@ -1353,7 +1349,7 @@ pub(in crate::esql) proof fn lemma_window_gives(
 )
     requires
         keys_made(before, of, keys, false),
-        l.aggs matches Some(a) && a.env == before.env,
+        l.aggs matches Some(a) && a.env == before.env && a.is_grouped == (of.by@.len() > 0),
         l.text@ == before.text@,
         made_wide(l, made, terms_of(outputs), of.gives@),
         outputs.len() == of.gives@.len(),

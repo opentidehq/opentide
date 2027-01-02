@@ -43,14 +43,14 @@ use super::super::super::meaning::{DEPTH, Layout, args_of, argument, is_array, r
 #[cfg(verus_keep_ghost)]
 use super::super::joins::{
     Anchor, Correlate, Extra, Include, Link, Lookup, Mode, Node, by_time, file_row, join_limit,
-    join_max, match_most_rows, match_rows, meets_all, per_root, self_join_keys,
+    join_max, match_most_rows, match_rows, per_root, self_join_keys,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Event, Events, aggregates, joins};
 #[cfg(verus_keep_ghost)]
 use super::branches::chain_tried;
 #[cfg(verus_keep_ghost)]
-use super::calls::{call_means, composed, stats_means};
+use super::calls::{call_means, composed, stats_means, then};
 #[cfg(verus_keep_ghost)]
 use super::chain::{reads_chain, searched, step_means};
 #[cfg(verus_keep_ghost)]
@@ -59,6 +59,9 @@ use super::columns::{
 };
 #[cfg(verus_keep_ghost)]
 use super::orders::counted;
+
+#[cfg(verus_keep_ghost)]
+use super::super::arrays::in_any_order;
 
 verus! {
 
@@ -594,8 +597,8 @@ pub open spec fn kept_by(collect: bool) -> Text {
 /// `selfJoinFilter()`; `postfilter`, false; `limit`, 20000, at least 1, and no more
 /// than "GroupMaxLimit … 1,000,000"; and one of `collect` and `select`, the fields that
 /// the embedded `groupBy()` takes with `collect()` or `selectLast()`. With neither, or
-/// both, no page says what it gives. The clauses of `postfilter` are asked of the rows,
-/// whose columns are those behind the stage.
+/// both, no page says what it gives. The clauses of `postfilter` are read from the columns
+/// behind the stage, and are stages over its rows.
 pub open spec fn self_join_says(
     query: Text,
     before: Layout,
@@ -637,7 +640,7 @@ pub open spec fn self_join_says(
             &&& clauses.len() > 0
             &&& kept.len() > 0
             &&& exists|stages: Seq<Stage>, again: Seq<Stage>|
-                #![trigger inners(query, before, clauses, depth, stages), inners(query, after, clauses, depth, again)]
+                #![trigger self_joined(stages, again, fields, pre, post, limit, kept, collect)]
                 inners(query, before, clauses, depth, stages) && (post ==> inners(
                     query,
                     after,
@@ -648,6 +651,81 @@ pub open spec fn self_join_says(
         },
         _ => false,
     }
+}
+
+/// [`self_join_says`] of the parts that it reads.
+pub proof fn lemma_self_join_of(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    fields: Seq<Text>,
+    clauses: Seq<Pipeline>,
+    pre: bool,
+    post: bool,
+    limit: nat,
+    kept: Seq<Text>,
+    stages: Seq<Stage>,
+    again: Seq<Stage>,
+    stage: Stage,
+    after: Layout,
+)
+    requires
+        names_given(args_of(call), "field"@) == Some(fields),
+        braced_given(args_of(call), "where"@) == Some(clauses),
+        switch(args_of(call), "prefilter"@, false) == Some(pre),
+        switch(args_of(call), "postfilter"@, false) == Some(post),
+        number_given(args_of(call), "limit"@, self_join_keys(), 1, Some(1000000)) == Some(limit),
+        names_given(args_of(call), kept_by(argument(args_of(call), "collect"@) is Some)) == Some(
+            kept,
+        ),
+        !call.stray,
+        once_each(args_of(call)),
+        of_parameters(
+            args_of(call),
+            seq!["collect"@, "field"@, "limit"@, "postfilter"@, "prefilter"@, "select"@, "where"@],
+        ),
+        (argument(args_of(call), "collect"@) is Some) != (argument(
+            args_of(call),
+            "select"@,
+        ) is Some),
+        fields.len() > 0,
+        clauses.len() > 0,
+        kept.len() > 0,
+        inners(query, before, clauses, depth, stages),
+        post ==> inners(query, after, clauses, depth, again),
+        stage == self_joined(
+            stages,
+            again,
+            fields,
+            pre,
+            post,
+            limit,
+            kept,
+            argument(args_of(call), "collect"@) is Some,
+        ),
+    ensures
+        self_join_says(query, before, call, depth, stage, after),
+{
+    let args = args_of(call);
+    let collect = argument(args, "collect"@) is Some;
+    // The terms that the match of the meaning reads, and the witness of its quantifier.
+    assert(names_given(args, "field"@)->0 == fields);
+    assert(braced_given(args, "where"@)->0 == clauses);
+    assert(switch(args, "prefilter"@, false)->0 == pre);
+    assert(switch(args, "postfilter"@, false)->0 == post);
+    assert(number_given(args, "limit"@, self_join_keys(), 1, Some(1000000))->0 == limit);
+    assert(names_given(args, kept_by(collect))->0 == kept);
+    assert(exists|a: Seq<Stage>, b: Seq<Stage>|
+        #![trigger self_joined(a, b, fields, pre, post, limit, kept, collect)]
+        inners(query, before, clauses, depth, a) && (post ==> inners(
+            query,
+            after,
+            clauses,
+            depth,
+            b,
+        )) && stage == self_joined(a, b, fields, pre, post, limit, kept, collect));
+    reveal(self_join_says);
 }
 
 /// The one row the embedded `groupBy()` gives for the events of a key.
@@ -675,8 +753,24 @@ pub open spec fn kept_row(
     }
 }
 
-/// The stage of `selfJoin()` whose clauses are `stages`, and `again` as asked of its
-/// rows.
+/// The embedded `groupBy()` of `selfJoin()`: one row for each key of the events that it is
+/// given, in any order, with what `collect()` or `selectLast()` gives of them.
+pub open spec fn key_rows(fields: Seq<Text>, limit: nat, kept: Seq<Text>, collect: bool) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        exists|read: Events| #[trigger]
+            super::super::in_any_order(before, read) && joins::grouped(
+                read,
+                fields,
+                limit,
+                |events: Events, row: Event| kept_row(rows_asked(g), events, kept, collect, row),
+                after,
+            )
+}
+
+/// The stage of `selfJoin()` whose clauses are `stages`: the events of the keys that meet
+/// every clause, exactly as [`keys_filtered`] takes them, grouped by their keys. With `post`
+/// the rows then pass `again`, the clauses as stages over the columns behind the grouping:
+/// "re-run the and of the where clauses after collating results" (functions-selfjoin).
 pub open spec fn self_joined(
     stages: Seq<Stage>,
     again: Seq<Stage>,
@@ -687,22 +781,15 @@ pub open spec fn self_joined(
     kept: Seq<Text>,
     collect: bool,
 ) -> Stage {
-    |g: Ground, before: Events, after: Events|
-        exists|holds: Seq<spec_fn(Event) -> bool>, checks: Seq<spec_fn(Event) -> bool>|
-            #![trigger decided_all(g, stages, holds), decided_all(g, again, checks)]
-            decided_all(g, stages, holds) && (post ==> decided_all(g, again, checks))
-                && joins::self_join(
-                rows_asked(g),
-                before,
-                fields,
-                holds,
-                pre,
-                post,
-                limit,
-                |events: Events, row: Event| kept_row(rows_asked(g), events, kept, collect, row),
-                |r: Event| meets_all(r, checks),
-                after,
-            )
+    let collated = then(
+        keys_filtered(stages, fields, pre, false),
+        key_rows(fields, limit, kept, collect),
+    );
+    if post {
+        then(collated, piped(again))
+    } else {
+        collated
+    }
 }
 
 // ---- Files and tables
@@ -1114,7 +1201,7 @@ pub open spec fn read_file_says(query: Text, call: Call, depth: nat, stage: Stag
                         spelled(named[i])->0,
                         depth,
                         #[trigger] tables[i],
-                    )) && stage == read_stage(tables, include, limit)
+                    )) && stage == in_any_order(read_stage(tables, include, limit))
         },
         _ => false,
     }
@@ -1128,7 +1215,9 @@ pub open spec fn named_text(arg: Arg) -> bool {
     }
 }
 
-/// The stage of `readFile()` of these files and tables.
+/// The stage of `readFile()` of these files and tables, in the order of their rows.
+/// The rows of a module's table of a file stand in no order that it keeps, so the
+/// stages behind take them in any (`in_any_order`, as behind a sort).
 pub open spec fn read_stage(tables: Seq<Rows>, include: Include, limit: Option<nat>) -> Stage {
     |g: Ground, before: Events, after: Events|
         exists|files: Seq<Events>| #[trigger]

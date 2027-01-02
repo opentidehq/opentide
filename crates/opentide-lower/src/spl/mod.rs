@@ -69,7 +69,7 @@ mod counted_shares;
 #[cfg(verus_keep_ghost)]
 mod counted_spreads;
 #[cfg(verus_keep_ghost)]
-mod counted_sums;
+pub(crate) mod counted_sums;
 #[cfg(verus_keep_ghost)]
 mod counted_table;
 mod counted_tests;
@@ -104,7 +104,7 @@ mod covers_tallied_whole;
 mod covers_whole;
 mod cuts;
 mod deduped;
-mod expression;
+pub(crate) mod expression;
 mod extracted;
 #[cfg(verus_keep_ghost)]
 mod extracted_said;

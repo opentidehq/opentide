@@ -236,7 +236,7 @@ pub proof fn lemma_has_text(v: Value)
 }
 
 /// All of some have a text, or one has none.
-proof fn lemma_all_texts(values: Seq<Value>)
+pub(crate) proof fn lemma_all_texts(values: Seq<Value>)
     ensures
         all_texts(values.map_values(|v: Value| one(v))) == all_texts(values),
         all_texts(values) matches Some(of) ==> of.len() == values.len() && forall|i: int|
@@ -984,7 +984,7 @@ pub open spec fn bare_of_lists(name: Text) -> Option<means::Function> {
 }
 
 /// A call of one of them is one.
-proof fn lemma_bare(name: Text, args: formal::Json, f: means::Function)
+pub(crate) proof fn lemma_bare(name: Text, args: formal::Json, f: means::Function)
     requires
         bare(name) is Some,
         says_function(call_json(name, args), f),
