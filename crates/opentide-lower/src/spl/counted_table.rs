@@ -996,7 +996,7 @@ proof fn lemma_layout(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, after: Flow
         |name: Text| !(name == "_time"@ && to.clock is Own),
     )) by {
         assert forall|name: Text|
-            to.known.dom().contains(name) <==> names.to_set().contains(name) by {
+            to.known.dom().contains(name) <==> #[trigger] names.to_set().contains(name) by {
             assert(names.contains(name) <==> to.known.contains_key(name));
         }
     }

@@ -90,6 +90,15 @@ pub(in crate::spl) closed spec fn names(me: Lowering) -> Names {
     }
 }
 
+/// And its run is one of those that the proof is of.
+pub(in crate::spl) proof fn lemma_given_runs(me: Lowering, w: World)
+    requires
+        has_plans(w, names(me)),
+    ensures
+        (me.whole().runs)(ground(w)),
+{
+}
+
 /// A module that is asked of a lowering declares its tokenizers.
 pub(in crate::spl) proof fn lemma_declared(me: Lowering, w: World)
     requires

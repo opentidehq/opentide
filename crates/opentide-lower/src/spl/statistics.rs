@@ -1,6 +1,8 @@
 //! The commands that count: `stats`, `eventstats`, `streamstats`, `top`,
 //! `tstats` and `bin`.
 
+use vstd::prelude::*;
+
 use super::aggregates::Aggregates;
 use super::columns::Columns;
 use super::mixed::charted;
@@ -42,7 +44,16 @@ fn key(of: &super::expression::Val) -> Term {
 }
 
 /// What is known of a key's column after.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r.kind == (if of.kind is Num {
+            Kind::Text
+        } else {
+            of.kind
+        }),
+        !r.list,
+        r.evaluated == of.evaluated,
+)]
 fn key_column(of: Column) -> Column {
     let kind = match of.kind {
         Kind::Num => Kind::Text,
@@ -56,14 +67,15 @@ fn key_column(of: Column) -> Column {
 }
 
 /// The rows of a stats command by its keys, as texts.
-// unproved(pending #5244)
+// unproved(pending #5244): only `grouped` calls it: the old `stats` and `tstats`
 fn sorted(keys: &[String]) -> Running {
     let read = |name: &String| (Term::field(&own(name), None), false);
     Running::By(keys.iter().map(read).collect())
 }
 
 /// The rows with what the aggregates are computed into.
-// unproved(pending #5244)
+// unproved(pending #5244): only `grouped` and `windowed` call it: the old `stats`, `tstats`,
+// `eventstats` and `streamstats`
 fn finished(plan: Plan, made: Aggregates) -> Plan {
     if made.hidden().is_empty() {
         return plan;
@@ -267,7 +279,8 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244): `beside` has the proof; a `window` with `by`, `earliest` or `latest`, and `first`, `last` and `list`, are left
+    // unproved(pending #5244): only a `streamstats` that `counted`, `charted` and `beside` give
+    // back comes here, as `beside::told_besides` leaves out
     pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -299,6 +312,9 @@ impl Lowering<'_> {
         let Some(made) = self.aggregates(&counts.items, &table, rows > 0) else {
             return Err(table);
         };
+        if !current && made.reads_back(&table) {
+            return Err(table);
+        }
         let last = if current { 0 } else { -1 };
         let from = (rows > 0).then(|| last - rows + 1);
         Ok(self.windowed(
@@ -521,7 +537,9 @@ impl Lowering<'_> {
 
     /// `bin` of a number, and of a time that is not `_time`: [`binned`](super::binned) has the
     /// rest.
-    // unproved(pending #5244): the text of a range of numbers has no lemma yet
+    // unproved(pending #5244): `bucket`, `discretize` and `bin` that `binned::binned` gives back
+    // come here: any options but one `span`, a field but `_time`, or a `_time` that is no time;
+    // and those whose words were not read
     pub(super) fn bin(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let [option] = of.options.as_slice() else {
             return Err(table);
@@ -571,7 +589,8 @@ impl Lowering<'_> {
 }
 
 /// An aggregate's name as the module writes it.
-// unproved(pending #5244)
+// unproved(pending #5244): only `grouped` and `windowed` call it: the old `stats`, `tstats`,
+// `eventstats` and `streamstats`
 fn named(of: Aggregate) -> Aggregate {
     let name = match crate::form::under(of.draft(), "name").map(|j| &j.kind) {
         Some(opentide_mir::Kind::Str(name)) if name.starts_with("$a") => return of,

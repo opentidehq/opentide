@@ -474,11 +474,16 @@ impl World {
                 let (other, same): (Vec<_>, Vec<_>) = of_it.partition(|copy| is_other(copy, rule));
                 if same.is_empty() {
                     // A production job that retires or disables the rule leaves a
-                    // copy of the other kind to a person only when it says which.
+                    // copy of the other kind to a person only when it says which,
+                    // and where: by the tenant's name in the platform's file.
+                    let named = |line: &str| {
+                        let mut names = tenant.names();
+                        names.any(|name| line.contains(&format!("tenant {name} ")))
+                    };
                     let told = |copy: &&&Remote| {
                         ran.text.lines().any(|line| {
                             line.contains("harfanglab_rule_leftover")
-                                && line.contains(&format!("tenant {} ", tenant.host))
+                                && named(line)
                                 && line.contains(&copy.id)
                         })
                     };

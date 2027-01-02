@@ -19,6 +19,8 @@ use super::beside_seen::is_beside_stage;
 #[cfg(verus_keep_ghost)]
 use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
+use super::boxed::{box_cols, boxed_name};
+#[cfg(verus_keep_ghost)]
 use super::charted::chart_by;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
@@ -34,6 +36,8 @@ use super::flows::cols_of;
 use super::kept::kept_layout;
 #[cfg(verus_keep_ghost)]
 use super::looked_said::{looks_of, texts_after};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::joined::file_cols;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     conversions, converted_layout, eval_layout, group_names, rename_items, rename_layout,
@@ -60,7 +64,11 @@ use super::spread_told::spread_cols;
 #[cfg(verus_keep_ghost)]
 use super::staged::runs_for;
 #[cfg(verus_keep_ghost)]
+use super::started::made_cols;
+#[cfg(verus_keep_ghost)]
 use super::table::{Clock, Kind, Running, Table, any_text, one_of};
+#[cfg(verus_keep_ghost)]
+use super::tallied::spanning;
 #[cfg(verus_keep_ghost)]
 use super::turned::turns;
 
@@ -74,7 +82,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Sort(_) | Does::Dedup(_) | Does::Unread | Does::Eval(_) => true,
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
-        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) => true,
+        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) | Does::Macro(_) => true,
         Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "chart"@ || is_beside_stage(of),
         _ => false,
     }
@@ -137,6 +145,12 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
         },
         Does::Makemv(makemv) => set_layout(cols, makemv.field->0@, any_text()),
         Does::Mvexpand(Some(name)) => spread_cols(cols, name@),
+        Does::Macro(_) => box_cols(),
+        Does::Unread => if boxed_name(of.name@) {
+            box_cols()
+        } else {
+            cols
+        },
         Does::Convert(words) => {
             let all = conversions(words@)->0;
             converted_layout(cols, all, all.len())
@@ -196,7 +210,9 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             turned_kind(before)
         },
-        Does::Unread => if shown_only(of.name@) {
+        Does::Unread => if boxed_name(of.name@) {
+            0
+        } else if shown_only(of.name@) {
             before
         } else {
             turned_kind(before)
@@ -214,7 +230,7 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
             before
         },
         Does::Sort(_) | Does::Mvexpand(_) => 1,
-        Does::Convert(_) | Does::Top(_) => 0,
+        Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
 }
@@ -223,7 +239,7 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
 pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
     match of.does {
         Does::Head(_) => kind >= 1 && (of.name@ == "head"@ || kind >= 2),
-        Does::Unread => shown_only(of.name@) || kind >= 2,
+        Does::Unread => shown_only(of.name@) || kind >= 2 || boxed_name(of.name@),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => kind >= 1 || of.name@ != "streamstats"@ && forall|j: int|
@@ -349,6 +365,10 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
 /// `tstats`.
 pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
     match of.does {
+        Does::Unread => box_cols(),
+        Does::Makeresults(_) => made_cols(),
+        Does::Inputlookup(_) => file_cols(),
+        Does::Macro(_) => box_cols(),
         Does::Tstats(tstats) => stats_layout(
             of_events(),
             texts_of(tstats.by->0@),
@@ -361,8 +381,13 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
 /// What is known of the order after the first stage: the events come newest first, and the groups
 /// of a `tstats` by their keys.
 pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
-    if of.does is Tstats {
+    if of.does is Tstats && spanning(of) is Some {
+        0
+    } else if of.does is Tstats {
         1
+    } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro
+        || of.does is Unread {
+        0
     } else {
         2
     }

@@ -644,8 +644,14 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*_cols).sees(q, w, s)
                 ==> exists|v: Value| #[trigger] worth(w, r, s, v) && holds_elements(q, name@, v),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*_cols).sees(q, w, s)
+                ==> worth(w, r, s, if read(q, list_column(name@)) is Missing {
+                    Value::List(Seq::empty())
+                } else {
+                    read(q, list_column(name@))
+                }),
     )]
-    fn elements_of_column(&self, name: &str, _cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn elements_of_column(&self, name: &str, _cols: &Columns, at: ByteSpan) -> Term {
         let list = self.column_of_row(&list_named(name), at);
         let made = list_call("list", Vec::new());
         proof_decl! { let ghost first = made; }
@@ -671,6 +677,22 @@ impl Lowerer<'_> {
                 let is = if v is Missing { nothing } else { v };
                 lemma_column_is_elements(q, name@, is);
                 assert(worth(w, r, s, is));
+            }
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*_cols).sees(q, w, s)
+                implies worth(w, r, s, if read(q, list_column(name@)) is Missing {
+                    Value::List(Seq::empty())
+                } else {
+                    read(q, list_column(name@))
+                }) by {
+                lemma_seen(self.place(*_cols), q, w, s);
+                let v = read(q, list_column(name@));
+                let nothing = Value::List(Seq::empty());
+                assert(worth(w, column, s, v));
+                lemma_list(w.env, Seq::empty());
+                assert(present(Seq::<Value>::empty()) =~= Seq::empty()) by { reveal(Seq::filter); }
+                lemma_call_worth(w, first, means::Function::List, Seq::empty(), s, Seq::empty(), nothing);
+                assert(worth(w, empty, s, nothing));
+                lemma_first_there(w, called, column, empty, s, v, nothing);
             }
         }
         r
