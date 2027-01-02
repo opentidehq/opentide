@@ -1179,7 +1179,8 @@ proof fn lemma_count_names(a: Tabled, b: Tabled, keys: Seq<Item>, aggs: Seq<Item
             Gives::Named(_, Some(e)) => e,
             _ => arbitrary(),
         };
-        lemma_count_is(Asked { group: Some(Members { of: Seq::empty(), free: false }), ..arbitrary() }, e);
+        let none = Members { of: Seq::empty(), free: false };
+        lemma_count_is(Asked { group: Some(none), ..arbitrary() }, e);
         if let Says::Call(c) = e.says {
             assert(one_name(a, c) == one_name(b, c));
         }
