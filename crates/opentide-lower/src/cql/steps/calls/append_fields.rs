@@ -1,7 +1,8 @@
 //! `array:append()` of an array held as fields, whose new values are literals and field
 //! names: a `map` that counts the elements there are, one that holds the new values, one
-//! that sets the fields, and one that drops the two columns. Every other case is left to
-//! the code behind the entry.
+//! that sets the fields, and one that drops the two columns. Of an array that is one
+//! column it is a `map` that sets the column to the list with the new values behind it.
+//! Every other case is left to the code behind the entry.
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -20,6 +21,35 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, listed, own, value_at};
 use vstd::prelude::*;
+
+use super::super::super::Columns;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::arrays::split_written::{
+    holds_parts, lemma_column_of_the_name, lemma_element_name, lemma_last_open, lemma_parts_set,
+    lemma_still_sound, list_set,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::columns::list_in;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::{alike, event_of, flat as flat_value, is_row};
+#[cfg(verus_keep_ghost)]
+use super::super::super::meaning::{last_open, list_of, numbered};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::Event;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::arrays::{full_with, longer_than_read, parts_written};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::parsed::row_asked;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::columns::rows_asked;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::rows::{self, written};
+#[cfg(verus_keep_ghost)]
+use super::array_filter::{
+    Says, elements_of, lemma_column_reads, lemma_element_read, lemma_reads_column,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::present;
 
 use super::super::super::elements::{ELEMENTS, field_at, flat};
 use super::super::super::names::has_char;
@@ -277,7 +307,7 @@ spec fn first_says(
 }
 
 /// The operator that a comparison is read with.
-spec fn op_of(op: Op) -> means::Op {
+pub(super) open spec fn op_of(op: Op) -> means::Op {
     match op {
         Op::Ge => means::Op::Ge,
         Op::Lt => means::Op::Lt,
@@ -286,7 +316,14 @@ spec fn op_of(op: Op) -> means::Op {
 }
 
 /// Whether a predicate holds or not, and as the numbers stand where both are whole.
-spec fn compares(w: World, p: Predicate, s: Scope, op: means::Op, x: int, v: Value) -> bool {
+pub(super) open spec fn compares(
+    w: World,
+    p: Predicate,
+    s: Scope,
+    op: means::Op,
+    x: int,
+    v: Value,
+) -> bool {
     exists|h: bool| #[trigger]
         true_when(w, p, s, h) && (v is Int ==> h == int_meets(op, x, v->Int_0))
 }
@@ -348,7 +385,7 @@ spec fn lists_those(r: Term, values: Seq<Term>) -> bool {
 
 /// The term counts the elements there are.
 #[verifier::opaque]
-spec fn counts_first(place: Place, r: Term, array: Text) -> bool {
+pub(super) open spec fn counts_first(place: Place, r: Term, array: Text) -> bool {
     forall|q: Asked, w: World, s: Scope| #[trigger]
         place.sees(q, w, s) ==> worth(w, r, s, count_says(q, array))
 }
@@ -446,7 +483,7 @@ spec fn takes_away(r: Term, a: Term, b: Term) -> bool {
 
 /// The predicate of a comparison.
 #[verifier::opaque]
-spec fn compares_to(r: Predicate, a: Term, op: means::Op, b: Term) -> bool {
+pub(super) open spec fn compares_to(r: Predicate, a: Term, op: means::Op, b: Term) -> bool {
     forall|w: World, s: Scope, x: int, v: Value|
         #![trigger worth(w, a, s, Value::Int(x)), worth(w, b, s, v)]
         worth(w, a, s, Value::Int(x)) && worth(w, b, s, v) && !(v is List) ==> compares(
@@ -602,7 +639,7 @@ proof fn lemma_place_worth(
 }
 
 /// A comparison of two whole numbers.
-spec fn int_meets(op: means::Op, a: int, b: int) -> bool {
+pub(super) open spec fn int_meets(op: means::Op, a: int, b: int) -> bool {
     match op {
         means::Op::Ge => a >= b,
         means::Op::Lt => a < b,
@@ -620,7 +657,7 @@ proof fn lemma_positive(n: nat)
     }
 }
 
-proof fn lemma_ints(
+pub(super) proof fn lemma_ints(
     e: opentide_semantics::env::Env,
     own: Map<Text, Text>,
     op: means::Op,
@@ -657,7 +694,23 @@ proof fn lemma_ints(
     }
 }
 
+/// What is read of the two columns that hold the count and the values.
+proof fn lemma_the_two_read(q: Asked, row: Record)
+    requires
+        q.row == row,
+        placeable(row),
+    ensures
+        read(q, "$first"@) == value_at(row, "$first"@),
+        read(q, "$written"@) == opentide_semantics::value::one(value_at(row, "$written"@)),
+{
+    reveal_strlit("$first");
+    reveal_strlit("$written");
+    lemma_cell(row, "$first"@);
+    lemma_cell(row, "$written"@);
+}
+
 /// The terms of one place set it.
+#[verifier::spinoff_prover]
 proof fn lemma_place_set(
     at_place: Place,
     r: Term,
@@ -716,17 +769,10 @@ proof fn lemma_place_set(
             k as nat,
         ),
     ) by {
-        reveal_strlit("$first");
-        reveal_strlit("$written");
-        assert(q.row == s.row);
-        lemma_cell(s.row, "$first"@);
-        lemma_cell(s.row, "$written"@);
+        lemma_the_two_read(q, s.row);
         assert(worth(w, first, s, read(q, "$first"@)));
-        assert(read(q, "$first"@) == value_at(s.row, "$first"@));
         assert(worth(w, written, s, read(q, "$written"@)));
-        assert(read(q, "$written"@) == opentide_semantics::value::one(
-            value_at(s.row, "$written"@),
-        ));
+        assert(worth(w, nought, s, Value::Int(0)) && worth(w, past, s, Value::Int(17)));
         lemma_place_worth(
             w,
             s,
@@ -1007,6 +1053,311 @@ fn plain_arg(arg: &Arg) -> bool {
     }
 }
 
+/// `list_concat` of two lists.
+#[verus_spec(r =>
+    ensures
+        made_call(r, means::Function::ListConcat, of@),
+)]
+fn plain_joined(of: Vec<Term>) -> Term {
+    proof! {
+        reveal_strlit("split");
+        reveal_strlit("get");
+        reveal_strlit("join");
+        reveal_strlit("size");
+        reveal_strlit("list");
+        reveal_strlit("list_concat");
+        reveal_strlit("least");
+        reveal_strlit("slice");
+        reveal_strlit("list_sort");
+        reveal_strlit("list_distinct");
+    }
+    plain_call("list_concat", of)
+}
+
+verus! {
+
+/// Values of which each is there are all there.
+proof fn lemma_all_present(of: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> !(#[trigger] of[i] is Missing),
+    ensures
+        present(of) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        lemma_all_present(of.drop_last());
+        assert(of.drop_last().push(of.last()) =~= of);
+    }
+}
+
+/// A new value is there.
+proof fn lemma_new_there(q: Asked, args: Seq<Arg>, depth: nat, i: int)
+    requires
+        0 <= i < new_values(q, args, depth).len(),
+    ensures
+        there(new_values(q, args, depth)[i]),
+{
+    let all = args.map_values(|v: Arg| arg_value(q, v, depth));
+    let keep = |v: Value| there(v);
+    let found = new_values(q, args, depth)[i];
+    assert(all.filter(keep).contains(found));
+    all.lemma_filter_contains_rev(keep, found);
+}
+
+/// The elements of two lists, one after the other.
+proof fn lemma_two_flat(a: Value, b: Value)
+    ensures
+        seq![a, b].map_values(|x: Value| listed(x)).flatten() == listed(a) + listed(b),
+{
+    let each = seq![a, b].map_values(|x: Value| listed(x));
+    assert(each =~= seq![listed(a), listed(b)]);
+    reveal_with_fuel(Seq::flatten, 3);
+    assert(each.drop_first() =~= seq![listed(b)]);
+    assert(each.drop_first().drop_first() =~= Seq::<Seq<Value>>::empty());
+    assert(each.flatten() =~= listed(a) + listed(b));
+}
+
+/// The call of `list_concat` of two lists is their elements in a row.
+#[verifier::spinoff_prover]
+proof fn lemma_two_lists_worth(w: World, r: Term, args: Seq<Term>, s: Scope, a: Value, b: Value)
+    requires
+        made_call(r, means::Function::ListConcat, args),
+        args.len() == 2,
+        worth(w, args[0], s, a),
+        worth(w, args[1], s, b),
+    ensures
+        worth(w, r, s, Value::List(present(listed(a) + listed(b)))),
+{
+    let of = seq![a, b];
+    let v = Value::List(present(listed(a) + listed(b)));
+    assert(comes_out(w.env, means::Function::ListConcat, of, v)) by {
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call_of(w.env, means::Function::ListConcat, of, false, inner) == Ok::<Value, Stop>(
+                v,
+            ) by {
+            reveal(call_of);
+            reveal(function);
+            lemma_two_flat(a, b);
+        }
+    }
+    assert forall|i: int| 0 <= i < args.len() implies worth(w, #[trigger] args[i], s, of[i]) by {}
+    lemma_call_worth(w, r, means::Function::ListConcat, args, s, of, v);
+}
+
+/// The event of a row with the new values behind the list is what the meaning asks
+/// behind the one before.
+proof fn lemma_append_gives(
+    g: Ground,
+    query: Text,
+    cols: super::super::super::meaning::Layout,
+    row: Record,
+    new: Record,
+    depth: nat,
+    array: Text,
+    args: Seq<Arg>,
+    at: ByteSpan,
+)
+    requires
+        sound(g, query, cols, row),
+        cols.lists.contains(list_column(array)),
+        args.len() <= 64,
+        forall|i: int|
+            0 <= i < new_values(asked(g, query, cols, row), args, depth).len() ==> one_string(
+                #[trigger] new_values(asked(g, query, cols, row), args, depth)[i],
+            ),
+        list_set(
+            row,
+            new,
+            array,
+            Value::List(
+                elements_of(asked(g, query, cols, row), array) + new_values(
+                    asked(g, query, cols, row),
+                    args,
+                    depth,
+                ),
+            ),
+        ),
+    ensures
+        sound(g, query, list_in(cols, array), new),
+        exists|made: Event| #[trigger]
+            append_does(query, cols, depth, array, args, at)(g, event_of(g, query, cols, row), made)
+                && alike(made, event_of(g, query, list_in(cols, array), new)),
+{
+    let q = asked(g, query, cols, row);
+    let x = event_of(g, query, cols, row);
+    let y = event_of(g, query, list_in(cols, array), new);
+    let old = elements_of(q, array);
+    let more = new_values(q, args, depth);
+    let all = old + more;
+    let v = Value::List(all);
+    lemma_column_reads(g, query, cols, row, array);
+    assert(flat_value(v)) by {
+        assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Map) && !(
+        all[i] is List) && !(all[i] is Missing) by {
+            if i >= old.len() {
+                lemma_new_there(q, args, depth, i - old.len());
+                assert(one_string(more[i - old.len()]));
+            }
+        }
+    }
+    lemma_still_sound(g, query, cols, row, new, array, v);
+    let does = append_does(query, cols, depth, array, args, at);
+    let keep = |v: Value| there(v);
+    let found = args.map_values(|a: Arg| arg_value(q, a, depth));
+    assert(more == found.filter(keep));
+    found.lemma_filter_len(keep);
+    if full_with(cols, x, array, args.len()) {
+        assert(does(g, x, y));
+    } else {
+        let most = (i64::MAX - args.len()) as nat;
+        if old.len() > most {
+            lemma_element_read(g, query, cols, row, array, most);
+            assert(x(nth(array, most)) == old[most as int]);
+        }
+        lemma_element_read(g, query, cols, row, array, i64::MAX as nat);
+        lemma_reads_column(g, query, cols, row, array);
+        assert(holds_parts(v, all));
+        lemma_parts_set(g, query, cols, row, new, array, v, all);
+        let parted = choose|parted: Event| #[trigger]
+            parts_written(x, parted, array, all) && alike(parted, y);
+        let stays = choose|stays: bool|
+            forall|name: Text|
+                name != array + seq!['[', ']'] ==> #[trigger] parted(name) == (#[trigger] written(
+                    x,
+                    array,
+                    0,
+                    all,
+                    stays,
+                ))(name);
+        let made = written(x, array, old.len(), more, true);
+        let whole = array + seq!['[', ']'];
+        assert forall|name: Text| name.len() > 0 implies #[trigger] made(name) == y(name) by {
+            if name == whole {
+                lemma_no_whole(asked(g, query, cols, row), array);
+                lemma_no_whole(asked(g, query, list_in(cols, array), new), array);
+                assert(made(name) == x(name));
+                assert forall|i: nat| whole != #[trigger] nth(array, i) by {
+                    lemma_element_name(array, i);
+                }
+            } else {
+                assert(parted(name) == written(x, array, 0, all, stays)(name));
+                assert(alike(parted, y));
+                assert(parted(name) == y(name));
+                lemma_written_behind(g, query, cols, row, array, more, stays, name);
+            }
+        }
+        let fns = args.map_values(|a: Arg| |e: Event| arg_value(q, a, depth));
+        let each = fns.map_values(|f: spec_fn(Event) -> Value| f(x));
+        assert(each =~= found);
+        assert(rows::reads(x, array, old));
+        assert(rows::array_append(rows_asked(g), x, array, fns, made)) by {
+            assert(each.filter(|v: Value| there(v)) =~= more) by {
+                assert((|v: Value| there(v)) =~= keep);
+            }
+        }
+        assert(is_row(g, q, x) && row_asked(g, query, cols, x, q));
+        assert(!longer_than_read(cols, x, array, array));
+        assert(does(g, x, made));
+    }
+}
+
+/// The field named `a[]` is none where `a` is one column.
+proof fn lemma_no_whole(q: Asked, array: Text)
+    requires
+        q.cols.elements == Map::<Text, Text>::empty(),
+        q.cols.lists.contains(list_column(array)),
+    ensures
+        field(q, array + seq!['[', ']']) is Missing,
+{
+    let whole = array + seq!['[', ']'];
+    lemma_column_of_the_name(array);
+    assert(whole.len() == array.len() + 2);
+    assert(array.push('[') + seq![']'] =~= whole);
+    lemma_last_open(array, seq![']']);
+    assert(whole.subrange(array.len() + 1int, whole.len() - 1) =~= Seq::<char>::empty());
+    assert(!numbered(whole));
+    assert(list_of(q, whole) is None);
+    assert(q.cols.lists.contains(column_of(whole)));
+}
+
+/// Writing the whole list from its start or the new values behind it is one event.
+proof fn lemma_written_behind(
+    g: Ground,
+    query: Text,
+    cols: super::super::super::meaning::Layout,
+    row: Record,
+    array: Text,
+    more: Seq<Value>,
+    stays: bool,
+    name: Text,
+)
+    requires
+        sound(g, query, cols, row),
+        cols.lists.contains(list_column(array)),
+        name.len() > 0,
+        elements_of(asked(g, query, cols, row), array).len() + more.len() <= i64::MAX,
+    ensures
+        written(
+            event_of(g, query, cols, row),
+            array,
+            0,
+            elements_of(asked(g, query, cols, row), array) + more,
+            stays,
+        )(name) == written(
+            event_of(g, query, cols, row),
+            array,
+            elements_of(asked(g, query, cols, row), array).len(),
+            more,
+            true,
+        )(name),
+{
+    let x = event_of(g, query, cols, row);
+    let old = elements_of(asked(g, query, cols, row), array);
+    let all = old + more;
+    let n = old.len();
+    if exists|i: nat| i < all.len() && name == #[trigger] nth(array, 0 + i) {
+        let i = choose|i: nat| i < all.len() && name == #[trigger] nth(array, 0 + i);
+        assert(name == nth(array, i));
+        if i < n {
+            lemma_element_read(g, query, cols, row, array, i);
+            assert forall|k: nat| k < more.len() implies name != #[trigger] nth(array, n + k) by {
+                lemma_names_differ(array, i, n + k);
+            }
+        } else {
+            let k = (i - n) as nat;
+            assert(name == nth(array, n + k));
+            let j = choose|j: nat| j < more.len() && name == #[trigger] nth(array, n + j);
+            if j != k {
+                lemma_names_differ(array, n + j, n + k);
+            }
+        }
+    } else {
+        assert forall|k: nat| k < more.len() implies name != #[trigger] nth(array, n + k) by {
+            assert(nth(array, 0 + (n + k)) == nth(array, n + k));
+        }
+        if exists|i: nat| i >= 0 + all.len() && name == #[trigger] nth(array, i) {
+            let i = choose|i: nat| i >= 0 + all.len() && name == #[trigger] nth(array, i);
+            lemma_element_read(g, query, cols, row, array, i);
+        }
+    }
+}
+
+/// Two places of an array have two names.
+proof fn lemma_names_differ(array: Text, i: nat, j: nat)
+    requires
+        i != j,
+        i <= i64::MAX,
+        j <= i64::MAX,
+    ensures
+        nth(array, i) != nth(array, j),
+{
+    lemma_element_name(array, i);
+    lemma_element_name(array, j);
+}
+
+} // verus!
+
 /// The array of an `array:append()` and its values, where the proof takes them.
 #[verus_spec(r =>
     ensures
@@ -1270,6 +1621,200 @@ impl Lowerer<'_> {
         true
     }
 
+    /// `array:append()` of an array that is one column, where it is proved; else nothing
+    /// is changed.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+            call.name@ == "array:append"@,
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow)),
+            r ==> exists|s: Stage|
+                array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn append_listed(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        let Some((name, items)) = append_asked(call) else {
+            return false;
+        };
+        let name = name.as_str();
+        if self.depth >= super::super::super::DEPTH || !flow.cols.lists.contains(name) {
+            return false;
+        }
+        proof_decl! {
+            let ghost (query, before) = (self.query@, flow.cols.layout());
+            let ghost depth = self.depth as nat;
+        }
+        let kept = self.joined_term(name, items, &flow.cols, call.at);
+        proof_decl! {
+            let ghost says: Says = |q: Asked| Value::List(elements_of(q, name@) + new_values(q, items@, depth));
+            let ghost does = append_does(query, before, depth, name@, items@, call.at);
+        }
+        proof! {
+            assert forall|g: Ground, row: Record, new: Record|
+                #![trigger list_set(row, new, name@, says(asked(g, query, before, row))), sound(g, query, before, row)]
+                sound(g, query, before, row) && list_set(row, new, name@, says(asked(g, query, before, row)))
+                    implies sound(g, query, list_in(before, name@), new) && exists|made: Event| #[trigger]
+                    does(g, event_of(g, query, before, row), made) && alike(
+                        made,
+                        event_of(g, query, list_in(before, name@), new),
+                    ) by {
+                lemma_values(query, before, items@, depth);
+                lemma_append_gives(g, query, before, row, new, depth, name@, items@, call.at);
+            }
+        }
+        proof_with! { Ghost(says), Ghost(does) }
+        self.list_node(flow, name, kept, at);
+        proof! {
+            let s = each_by(does);
+            reveal_strlit("split");
+            reveal_strlit("splitString");
+            reveal_strlit("array:filter");
+            reveal_strlit("array:eval");
+            reveal_strlit("array:append");
+            assert("split"@.len() != "array:append"@.len());
+            assert("splitString"@.len() != "array:append"@.len());
+            assert("array:filter"@ != "array:append"@) by {
+                assert("array:filter"@[6] != "array:append"@[6]);
+            }
+            assert("array:eval"@.len() != "array:append"@.len());
+            assert(array_append_means(query, before, *call, depth, s));
+            assert(array_means(query, before, *call, depth, s, flow.cols.layout()));
+            assert(list_in(before, name@).lists =~= before.lists);
+            assert(list_in(before, name@).elements =~= before.elements);
+        }
+        true
+    }
+
+    /// The elements of the column with the new values behind them.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < super::super::super::DEPTH,
+            name@.len() > 0,
+            cols.layout().lists.contains(list_column(name@)),
+            forall|k: int| 0 <= k < items@.len() ==> plain(#[trigger] items@[k]),
+        ensures
+            final(self).as_before(*old(self)),
+            forall|w: World, s: Scope|
+                #![trigger old(self).place(*cols).sees(asked(ground(w), old(self).query@, cols.layout(), s.row), w, s)]
+                old(self).place(*cols).sees(asked(ground(w), old(self).query@, cols.layout(), s.row), w, s)
+                    && sound(ground(w), old(self).query@, cols.layout(), s.row) ==> worth(
+                    w,
+                    r,
+                    s,
+                    Value::List(
+                        elements_of(asked(ground(w), old(self).query@, cols.layout(), s.row), name@)
+                            + new_values(
+                            asked(ground(w), old(self).query@, cols.layout(), s.row),
+                            items@,
+                            old(self).depth as nat,
+                        ),
+                    ),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn joined_term(&mut self, name: &str, items: &[Arg], cols: &Columns, at: ByteSpan) -> Term {
+        let list = self.elements_of_column(name, cols, at);
+        proof_decl! { let ghost source = list; }
+        let values = self.new_terms(items, cols);
+        proof_decl! { let ghost given_values = values@; }
+        let more = self.listed_values(values, at);
+        proof_decl! { let ghost added = more; }
+        let both = vec![list, more];
+        proof_decl! { let ghost parts = both@; }
+        let made = plain_joined(both);
+        proof_decl! { let ghost called = made; }
+        let kept = term(&self.s, made, at);
+        proof! {
+            let (query, before) = (self.query@, cols.layout());
+            let depth = old(self).depth as nat;
+            assert forall|w: World, s: Scope| #[trigger] old(self).place(*cols).sees(asked(ground(w), query, before, s.row), w, s)
+                && sound(ground(w), query, before, s.row)
+                implies worth(w, kept, s, Value::List(elements_of(asked(ground(w), query, before, s.row), name@) + new_values(asked(ground(w), query, before, s.row), items@, depth))) by {
+                let g = ground(w);
+                let q = asked(g, query, before, s.row);
+                let from = if read(q, list_column(name@)) is Missing { Value::List(Seq::empty()) } else { read(q, list_column(name@)) };
+                assert(worth(w, source, s, from));
+                let all = items@.map_values(|a: Arg| arg_value(q, a, depth));
+                assert forall|i: int| 0 <= i < given_values.len() implies worth(w, #[trigger] given_values[i], s, all[i]) by {
+                    assert(of_the_arg(Place { query, cols: before }, given_values[i], items@[i], depth));
+                    reveal(of_the_arg);
+                }
+                let new = Value::List(those(all));
+                assert(worth(w, added, s, new)) by {
+                    reveal(lists_those);
+                }
+                assert(those(all) =~= new_values(q, items@, depth));
+                lemma_column_reads(g, query, before, s.row, name@);
+                assert(listed(from) =~= elements_of(q, name@));
+                assert forall|i: int| 0 <= i < parts.len() implies worth(w, #[trigger] parts[i], s, seq![from, new][i]) by {}
+                lemma_two_lists_worth(w, called, parts, s, from, new);
+                let joined = listed(from) + listed(new);
+                lemma_values(query, before, items@, depth);
+                assert(present(joined) =~= joined) by {
+                    assert forall|i: int| 0 <= i < joined.len() implies !(#[trigger] joined[i] is Missing) by {
+                        if i >= listed(from).len() {
+                            lemma_new_there(q, items@, depth, i - listed(from).len());
+                        }
+                    }
+                    lemma_all_present(joined);
+                }
+            }
+        }
+        kept
+    }
+
+    /// The terms of the new values.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < super::super::super::DEPTH,
+            forall|k: int| 0 <= k < items@.len() ==> plain(#[trigger] items@[k]),
+        ensures
+            final(self).as_before(*old(self)),
+            r@.len() == items@.len(),
+            forall|k: int| 0 <= k < items@.len() ==> of_the_arg(
+                old(self).place(*cols), #[trigger] r@[k], items@[k], old(self).depth as nat),
+    )]
+    fn new_terms(&mut self, items: &[Arg], cols: &Columns) -> Vec<Term> {
+        proof_decl! { let ghost (place, depth) = (self.place(*cols), self.depth as nat); }
+        let mut values: Vec<Term> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= items@.len(),
+                values@.len() == i,
+                self.as_before(*old(self)),
+                place == old(self).place(*cols),
+                depth == old(self).depth,
+                depth < super::super::super::meaning::DEPTH,
+                crate::cql::steps::pending_holds(),
+                forall|k: int| 0 <= k < items@.len() ==> plain(#[trigger] items@[k]),
+                forall|k: int| 0 <= k < i ==> of_the_arg(place, #[trigger] values@[k], items@[k], depth),
+            decreases items@.len() - i,
+        ))]
+        while i < items.len() {
+            let value = self.arg_value(&items[i], cols).0;
+            proof! {
+                reveal(of_the_arg);
+                assert(plain(items@[i as int]));
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                    implies worth(w, value, s, arg_value(q, items@[i as int], depth)) by {}
+            }
+            values.push(value);
+            i += 1;
+        }
+        values
+    }
+
     /// The list of the new values, those without one left out.
     #[verus_spec(r =>
         ensures
@@ -1318,7 +1863,12 @@ impl Lowerer<'_> {
         ensures
             counts_first(self.place(*cols), r, name@),
     )]
-    fn first_missing(&self, name: &str, cols: &super::super::super::Columns, at: ByteSpan) -> Term {
+    pub(super) fn first_missing(
+        &self,
+        name: &str,
+        cols: &super::super::super::Columns,
+        at: ByteSpan,
+    ) -> Term {
         let mut starts: Vec<(Predicate, Term)> = Vec::new();
         let mut k: u32 = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1700,7 +2250,7 @@ impl Lowerer<'_> {
         ensures
             compares_to(r, *a, op_of(op), b),
     )]
-    fn compared_whole(&self, a: &Term, op: Op, b: Term, at: ByteSpan) -> Predicate {
+    pub(super) fn compared_whole(&self, a: &Term, op: Op, b: Term, at: ByteSpan) -> Predicate {
         let one = a.again();
         proof_decl! { let ghost (g, h, how) = (one, b, op); }
         let r = self.holds(one, op, b, at);

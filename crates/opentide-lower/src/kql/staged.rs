@@ -74,7 +74,7 @@ use super::spread::{are_plain_lists, covers_expand, none_cast, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
-use super::tree::{Does, Expand, Expr, Item, Stage};
+use super::tree::{Body, Does, Expand, Expr, Item, Of, Stage, Stands};
 use super::types::{Table, Type};
 use super::united::covers_union;
 use crate::form::{Plan, Predicate, Value as _};
@@ -1475,8 +1475,14 @@ pub(in crate::kql) proof fn lemma_eased_at(
             }
         }
     }
-    if had_room(k, after) && stands(k, given, q, t) {
+    if had_room(k, after) && stands(k, given, q, t) && may_name(k, after, t) {
         assert(had_room(k, done));
+        if t.beside is Some {
+            assert(extends(k.s.named(), done.s.named()));
+            assert(done.s.named().len() == after.s.named().len());
+            assert(done.s.named() =~= k.s.named());
+        }
+        assert(may_name(k, done, t));
         assert(stands(done, bare, q, u));
         lemma_placed_plan(placed.formal(), bare.plan.formal(), done.s.named(), q, u);
         if !(to.plan == placed && after.s.named() == done.s.named()) {
@@ -1539,12 +1545,144 @@ pub(in crate::kql) proof fn lemma_no_stage(ordered: bool, k: Kql, table: Table, 
 {
 }
 
-/// A stage gives its table in the same place as the one before it, or in any.
+/// A `summarize` gives its table in the same place as the one before it.
+pub(in crate::kql) proof fn lemma_summary_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+    ensures
+        after_stage(q, t, s).beside == t.beside,
+{
+    hide(shape_step);
+    assert(super::meaning::tables::grouped::summarized(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
 #[verifier::spinoff_prover]
+proof fn lemma_distinct_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Distinct,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::distinct(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_items_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Project || s.is is Extend,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::projected(q, t, s).beside == t.beside);
+    assert(super::meaning::tables::extended(q, t, s).beside == t.beside);
+}
+
+/// What a function's body gives is in any place.
+#[verifier::spinoff_prover]
+proof fn lemma_invoked_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Invoke,
+    ensures
+        super::meaning::tables::invoked(q, t, s).beside is None || super::meaning::tables::invoked(
+            q,
+            t,
+            s,
+        ).beside == t.beside,
+{
+    if let Does::Invoke(c) = s.is {
+        if let Stands::Let(l) = c.stands {
+            if let Of::Function(f) = l.of {
+                if f.takes@.len() > 0 && f.takes@[0].is_table {
+                    if let Body::Table(b) = f.body {
+                        let given = super::meaning::bound_call(
+                            super::meaning::tables::after(q, t),
+                            c,
+                            f.takes@.len(),
+                            1,
+                        ).insert(f.takes@[0].number as nat, super::meaning::Bound::Table(t));
+                        super::sourced::lemma_tabled_beside(Asked { given, ..outside(q) }, b);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_invoke_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Invoke,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    lemma_invoked_beside(q, t, s);
+    assert(step(q, t, s) == super::meaning::tables::invoked(q, t, s));
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_union_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Union,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::joined::union_stage(q, t, s).beside is None
+        || super::meaning::tables::joined::union_stage(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_join_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Join,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::joined::joined(q, t, s).beside == t.beside);
+}
+
+/// What a stage gives is in the place of the table before it, or in any: one kind of stage.
+#[verifier::spinoff_prover]
+proof fn lemma_groups_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+    assert(super::meaning::tables::grouped::summarized(q, t, s).beside == t.beside);
+}
+
+/// The same of the stages that no lemma of their own takes.
+#[verifier::spinoff_prover]
+proof fn lemma_other_beside(q: Asked, t: Tabled, s: Stage)
+    requires
+        !(s.is is Distinct) && !(s.is is Project) && !(s.is is Extend) && !(s.is is Invoke),
+        !(s.is is Union) && !(s.is is Join) && !(s.is is Summarize),
+    ensures
+        step(q, t, s).beside is None || step(q, t, s).beside == t.beside,
+{
+}
+
+/// A stage gives its table in the same place as the one before it, or in any.
 pub(in crate::kql) proof fn lemma_stage_beside(q: Asked, t: Tabled, s: Stage)
     ensures
         after_stage(q, t, s).beside is None || after_stage(q, t, s).beside == t.beside,
 {
+    hide(shape_step);
+    hide(step);
+    match s.is {
+        Does::Distinct(..) => lemma_distinct_beside(q, t, s),
+        Does::Project(_) | Does::Extend(_) => lemma_items_beside(q, t, s),
+        Does::Invoke(_) => lemma_invoke_beside(q, t, s),
+        Does::Union(_) => lemma_union_beside(q, t, s),
+        Does::Join(_) => lemma_join_beside(q, t, s),
+        Does::Summarize(..) => lemma_groups_beside(q, t, s),
+        _ => lemma_other_beside(q, t, s),
+    }
 }
 
 /// So do some stages.
@@ -1557,6 +1695,41 @@ pub(in crate::kql) proof fn lemma_beside_on(q: Asked, t: Tabled, of: Seq<Stage>,
     if 0 < n <= of.len() {
         lemma_beside_on(q, t, of, (n - 1) as nat);
         lemma_stage_beside(q, after_stages(q, t, of, (n - 1) as nat), of[n - 1]);
+    }
+}
+
+/// One step after another.
+pub(in crate::kql) proof fn lemma_carries_on(
+    k: Kql,
+    from: Table,
+    k1: Kql,
+    mid: Table,
+    k2: Kql,
+    to: Table,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    v: Tabled,
+)
+    requires
+        carries(k, from, k1, mid, q, t, u),
+        carries(k1, mid, k2, to, q, u, v),
+        k1.s.large().len() == k.s.large().len(),
+        k2.s.large().len() == k1.s.large().len(),
+        u.beside is None || u.beside == t.beside,
+    ensures
+        carries(k, from, k2, to, q, t, v),
+{
+    hide(works);
+    hide(stands);
+    let (a, b, c) = (k.s.named(), k1.s.named(), k2.s.named());
+    assert(extends(a, c)) by {
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] c[i] == a[i] by {
+            assert(b[i] == a[i]);
+        }
+    }
+    if t.beside is Some && a == c {
+        assert(b =~= a);
     }
 }
 
@@ -1581,6 +1754,11 @@ pub(in crate::kql) proof fn lemma_one_stage(
     ensures
         walks_first(ordered, k, from, after, to, of, n + 1),
 {
+    hide(after_stage);
+    hide(covers_stage);
+    hide(stands);
+    hide(knows);
+    hide(given_everywhere);
     reveal(walks_stage_by);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
@@ -1601,7 +1779,11 @@ pub(in crate::kql) proof fn lemma_one_stage(
         lemma_beside_on(q, t, of, n);
         if mid.s.large().len() == k.s.large().len() {
             assert(at_work(mid, between, q, u));
-            assert(carries(mid, between, after, to, q, u, after_stage(q, u, of[n as int])));
+            let v = after_stage(q, u, of[n as int]);
+            assert(carries(mid, between, after, to, q, u, v));
+            if after.s.large().len() == mid.s.large().len() {
+                lemma_carries_on(k, from, mid, between, after, to, q, t, u, v);
+            }
         }
     }
 }

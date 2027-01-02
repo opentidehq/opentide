@@ -309,6 +309,7 @@ pub(in crate::kql) proof fn lemma_scalar_made(
         runs(q, w, named),
         bare(at),
         any_order(t),
+        t.beside is None,
         t.columns.len() > 0,
         t.columns[0] == (name, ty),
         !loose(ty),
@@ -1041,8 +1042,10 @@ pub(in crate::kql) open spec fn reads_texts(
         gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
             after.s.named(),
             w,
-        ) && t.columns == known(table.columns@) && t.stored == Map::<Text, Text>::empty()
-            && doubled(t.columns[0].0) == t.columns[0].0 && q.names.contains(t.columns[0].0)
+        ) && t.columns == known(table.columns@) && t.beside is None && t.stored == Map::<
+            Text,
+            Text,
+        >::empty() && doubled(t.columns[0].0) == t.columns[0].0 && q.names.contains(t.columns[0].0)
             && holds_texts(q, t) ==> worth_any(w, x, at, texts_listed(q, t, t.columns[0].0))
 }
 

@@ -1283,6 +1283,8 @@ proof fn lemma_under_texts(
     at: Scope,
 ) -> (f: Fate<Seq<Record>>)
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
@@ -1494,6 +1496,8 @@ pub(in crate::kql) proof fn lemma_abreast(
     named: Seq<(Text, formal::Json)>,
 )
     requires
+        t.beside is None,
+        u.beside is None,
         !keeps_one(kind),
         covers_beside(q, t, u, Some(pairs)),
         q.names == names_of_query(writes),

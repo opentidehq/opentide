@@ -1,0 +1,1 @@
+- **ES|QL: a `NOT` around an `IN` with a null, or around a sum, finds the events that Elasticsearch finds** ([#6249](https://github.com/opentidehq/opentide/issues/6249)). `WHERE NOT (n IN (1, null) OR m == 1)` found no event, and `WHERE NOT (n + 1 == 3 AND n == 3)` left out events without `n`. `EVAL x = n NOT IN (1, null)` is null now, and was false where `n` is 1.

@@ -34,7 +34,7 @@ use super::super::super::meaning::tables::grouped::{aggregates_of, keys_of, rows
 use super::super::super::meaning::tables::on_row;
 use super::super::super::meaning::{Asked, Tabled};
 use super::super::super::staged::{
-    all_fit, at_work, bare, bare_rows, fits_row, gives, gives_so, reads_table, runs, sees, stood,
+    all_fit, at_work, bare_rows, fits_row, gives, gives_so, reads_table, runs, sees, stood,
 };
 use super::super::super::tabular::picked::per_of;
 use super::super::super::tree::{Item, Stage};
@@ -219,7 +219,7 @@ proof fn lemma_window_reads(
         are_aggs(said_as, other_names(aggs), saids_of(values_in(others_of(aggs))), calls),
         sees(q, w),
         crate::kql::frame::plans_said(after.s.named(), w),
-        bare(at),
+        stood(t, at),
         own.len() == said_as.len(),
         forall|k: int| 0 <= k < said_as.len() ==> says_aggregate(said_as[k], #[trigger] own[k]),
         read == Seq::new(
@@ -336,7 +336,7 @@ proof fn lemma_window_own(
         had_room(mid, after),
         sees(q, w),
         crate::kql::frame::plans_said(after.s.named(), w),
-        bare(at),
+        stood(t, at),
         0 <= n < others_of(aggs).len(),
         calls.len() == others_of(aggs).len(),
         own.len() == others_of(aggs).len(),
@@ -729,7 +729,7 @@ proof fn lemma_window_given(
         had_room(mid, after),
         sees(q, w),
         crate::kql::frame::plans_said(after.s.named(), w),
-        bare(at),
+        stood(t, at),
         calls.len() == others_of(aggs).len(),
         own.len() == others_of(aggs).len(),
         read == Seq::new(

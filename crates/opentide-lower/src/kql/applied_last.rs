@@ -140,6 +140,114 @@ proof fn lemma_list_value(q: Asked, t: Tabled, x: Expand, s: Stage, row: Record,
     reveal_with_fuel(list_values, 2);
 }
 
+/// One row that it expands to, without the hidden column.
+#[verifier::spinoff_prover]
+proof fn lemma_one_dropped(
+    u: Tabled,
+    t: Tabled,
+    x: Expand,
+    y: Expand,
+    row: Record,
+    v: Value,
+    cs: Seq<Seq<Fate<Value>>>,
+    j: int,
+)
+    requires
+        x.lists@.len() == 1 && y.lists@.len() == 1,
+        list_name(u, y.lists@[0].0) == Some(name_of(x.lists@[0].0)),
+        list_name(t, x.lists@[0].0) == Some(name_of(x.lists@[0].0)),
+        u.stored == t.stored,
+        t.stored == Map::<Text, Text>::empty(),
+        x.index is None,
+        y.index is None,
+        hidden_of(x) != name_of(x.lists@[0].0),
+        in_order(row),
+        !holds(row, hidden_of(x)),
+    ensures
+        rows_expanded(t, x, row, cs, 1)(j) == super::hidden::dropped_all(
+            all_hidden(x),
+            rows_expanded(u, y, with(row, hidden_of(x), v), cs, 1)(j),
+        ),
+{
+    let (name, h, gone) = (name_of(x.lists@[0].0), hidden_of(x), all_hidden(x));
+    let urow = with(row, h, v);
+    let c = cs[0][j]->Ok_0;
+    assert(gone =~= seq![h]);
+    reveal_with_fuel(listed_row, 2);
+    assert(expanded_row(u, y, urow, cs, j, 1) == with(urow, name, c));
+    assert(expanded_row(t, x, row, cs, j, 1) == with(row, name, c));
+    lemma_dropped_beside(row, h, v, name, c);
+    assert(all_without(seq![with(urow, name, c)], gone) =~= seq![with(row, name, c)]);
+}
+
+/// What one list expands to whose elements are taken as they are, with no limit.
+spec fn one_list_gives(
+    t: Tabled,
+    x: Expand,
+    row: Record,
+    l: Seq<Value>,
+    cs: Seq<Seq<Fate<Value>>>,
+    g: Fate<Seq<Record>>,
+) -> bool {
+    &&& cs.len() == 1 && cs[0].len() == l.len()
+    &&& forall|j: int|
+        0 <= j < l.len() ==> super::meaning::tables::expanded::as_it_is(l[j])(#[trigger] cs[0][j])
+    &&& g == each_row(l.len(), rows_expanded(t, x, row, cs, 1))
+}
+
+/// Such an expansion is what it says.
+#[verifier::spinoff_prover]
+proof fn lemma_one_list(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    row: Record,
+    v: Value,
+    cs: Seq<Seq<Fate<Value>>>,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        x.lists@.len() == 1,
+        x.lists@[0].1 is None,
+        x.limit is None,
+    ensures
+        expansion(q, t, x, row, seq![Ok::<Value, Stop>(v)], cs, g) == one_list_gives(
+            t,
+            x,
+            row,
+            super::meaning::tables::expanded::elements(v, x.as_arrays),
+            cs,
+            g,
+        ),
+{
+    hide(rows_expanded);
+    hide(each_row);
+    let vs = seq![Ok::<Value, Stop>(v)];
+    let l = super::meaning::tables::expanded::elements(v, x.as_arrays);
+    let lists = Seq::new(
+        1,
+        |k: int| super::meaning::tables::expanded::elements(vs[k]->Ok_0, x.as_arrays),
+    );
+    assert(lists =~= seq![l]);
+    assert(vs[0] == Ok::<Value, Stop>(v));
+    assert(count_of(after(q, t), x.limit) is None);
+    assert(longest(lists, None) == l.len()) by {
+        reveal_with_fuel(longest, 3);
+        assert(lists.drop_last() =~= Seq::empty());
+    }
+    if expansion(q, t, x, row, vs, cs, g) {
+        assert(cs[0].len() == l.len());
+        assert forall|j: int| 0 <= j < l.len() implies super::meaning::tables::expanded::as_it_is(
+            l[j],
+        )(#[trigger] cs[0][j]) by {
+            assert(lists[0][j] == l[j]);
+        }
+    }
+    if one_list_gives(t, x, row, l, cs, g) {
+        assert(expansion(q, t, x, row, vs, cs, g));
+    }
+}
+
 /// What a row expands to of the column that has its list, without that column, it expands to
 /// of the list itself.
 proof fn lemma_row_dropped(
@@ -163,6 +271,8 @@ proof fn lemma_row_dropped(
     ensures
         expands(q, t, s, row, super::hidden::dropped_all(all_hidden(x), o)),
 {
+    hide(expansion);
+    hide(rows_expanded);
     let u = listed_table(q, t, x);
     let name = name_of(x.lists@[0].0);
     let h = hidden_of(x);
@@ -183,48 +293,42 @@ proof fn lemma_row_dropped(
         reveal(column);
     }
     assert(held(y, urow, 0) == v);
-    let vs_held = values_held(y, urow);
-    assert(vs_held =~= seq![Ok::<Value, Stop>(v)]);
+    assert(values_held(y, urow) =~= seq![Ok::<Value, Stop>(v)]);
     let cs = choose|cs: Seq<Seq<Fate<Value>>>| #[trigger]
         expansion(q, u, y, urow, values_held(y, urow), cs, o);
-    let lists = Seq::new(1, |k: int| super::meaning::tables::expanded::elements(v, x.as_arrays));
-    let lists_y = Seq::new(
-        y.lists@.len(),
-        |k: int| super::meaning::tables::expanded::elements(vs_held[k]->Ok_0, y.as_arrays),
-    );
-    assert(lists_y =~= lists);
-    assert(y.limit is None);
-    let many = longest(lists, count_of(after(q, u), y.limit));
-    assert(count_of(after(q, u), y.limit) == count_of(after(q, t), x.limit));
-    assert(y.lists@[0].1 == x.lists@[0].1);
-    assert(y.index is None);
+    let l = super::meaning::tables::expanded::elements(v, x.as_arrays);
+    lemma_one_list(q, u, y, urow, v, cs, o);
     let had = rows_expanded(u, y, urow, cs, 1);
     let want = rows_expanded(t, x, row, cs, 1);
     assert(list_name(u, y.lists@[0].0) == Some(name));
     assert(list_name(t, x.lists@[0].0) == Some(name));
-    assert forall|j: int| 0 <= j < many implies #[trigger] want(j) == super::hidden::dropped_all(
+    assert forall|j: int| 0 <= j < l.len() implies #[trigger] want(j) == super::hidden::dropped_all(
         gone,
         had(j),
     ) by {
-        let c = cs[0][j]->Ok_0;
-        reveal_with_fuel(listed_row, 2);
-        assert(expanded_row(u, y, urow, cs, j, 1) == with(urow, name, c));
-        assert(expanded_row(t, x, row, cs, j, 1) == with(row, name, c));
-        lemma_dropped_beside(row, h, v, name, c);
-        assert(all_without(seq![with(urow, name, c)], gone) =~= seq![with(row, name, c)]);
+        lemma_one_dropped(u, t, x, y, row, v, cs, j);
     }
-    lemma_each_dropped(gone, many, had, want);
+    lemma_each_dropped(gone, l.len(), had, want);
     let g = super::hidden::dropped_all(gone, o);
     let vs = seq![Ok::<Value, Stop>(v)];
-    assert(expansion(q, t, x, row, vs, cs, g)) by {
-        assert(Seq::new(
-            1,
-            |k: int| super::meaning::tables::expanded::elements(vs[k]->Ok_0, x.as_arrays),
-        ) =~= lists);
-    }
+    lemma_one_list(q, t, x, row, v, cs, g);
     lemma_list_value(q, t, x, s, row, Ok(v));
     reveal(names_once);
     lemma_expands(q, t, s, row, vs, cs, g);
+}
+
+/// A place whose element is there has its row.
+proof fn lemma_cells_there(t: Tabled, x: Expand, row: Record, cs: Seq<Seq<Fate<Value>>>, j: int)
+    requires
+        cs.len() == 1,
+        0 <= j < cs[0].len(),
+        cs[0][j] is Ok,
+    ensures
+        rows_expanded(t, x, row, cs, 1)(j) is Ok,
+{
+    let at = super::meaning::tables::expanded::cells_at(cs, j, 1);
+    assert(at =~= seq![cs[0][j]]);
+    reveal_with_fuel(opentide_semantics::env::each, 3);
 }
 
 /// A row whose list stops the query expands to that stop, and one whose list does not has rows.
@@ -258,32 +362,16 @@ proof fn lemma_some_expansion(
             g
         },
         Ok(value) => {
-            let lists = Seq::new(
-                1,
-                |k: int| super::meaning::tables::expanded::elements(vs[k]->Ok_0, x.as_arrays),
-            );
-            let many = longest(lists, count_of(after(q, t), x.limit));
-            let cells = Seq::new(
-                many,
-                |j: int|
-                    Ok::<Value, Stop>(
-                        if j < lists[0].len() {
-                            lists[0][j]
-                        } else {
-                            Value::Missing
-                        },
-                    ),
-            );
+            let l = super::meaning::tables::expanded::elements(value, x.as_arrays);
+            let cells = Seq::new(l.len(), |j: int| Ok::<Value, Stop>(l[j]));
             let cs = seq![cells];
             let f = rows_expanded(t, x, row, cs, 1);
-            assert forall|j: int| 0 <= j < many implies (#[trigger] f(j)) is Ok by {
-                let at = super::meaning::tables::expanded::cells_at(cs, j, 1);
-                assert(at =~= seq![cells[j]]);
-                reveal_with_fuel(opentide_semantics::env::each, 3);
+            assert forall|j: int| 0 <= j < l.len() implies (#[trigger] f(j)) is Ok by {
+                lemma_cells_there(t, x, row, cs, j);
             }
-            lemma_each_there(many, f);
-            let g = each_row(many, f);
-            assert(expansion(q, t, x, row, vs, cs, g));
+            lemma_each_there(l.len(), f);
+            let g = each_row(l.len(), f);
+            lemma_one_list(q, t, x, row, value, cs, g);
             reveal(names_once);
             lemma_expands(q, t, s, row, vs, cs, g);
             g

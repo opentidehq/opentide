@@ -1,0 +1,1 @@
+- **CQL: `readFile()` with a `limit` is not run offline.** The offline module took any rows up to the limit, where LogScale gives the first rows of the file, so a rule could pass or fail on rows it would never see. LogScale now has to be asked for such a call. ([#5245](https://github.com/opentidehq/opentide/issues/5245))

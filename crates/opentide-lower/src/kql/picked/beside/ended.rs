@@ -22,7 +22,7 @@ use super::super::super::meaning::tables::grouped::{aggregates_of, keys_of, rows
 use super::super::super::meaning::{Asked, Tabled};
 use super::super::super::projected::lemma_filled;
 use super::super::super::sourced::lemma_map_read;
-use super::super::super::staged::{at_work, bare, bare_rows, gives, runs};
+use super::super::super::staged::{at_work, bare_rows, gives, runs, stood};
 use super::super::super::tabular::after::{finishes, has_there};
 use super::super::super::tabular::picked::per_of;
 use super::super::super::tree::{Item, Stage};
@@ -600,7 +600,7 @@ pub(super) proof fn lemma_beside_completed(
         is_completed(node, window, walked.set),
         says_plan(node, p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
     ensures
         match table(w, p, at) {
             Err(stop) => (t.may)(Err(stop)),

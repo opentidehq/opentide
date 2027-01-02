@@ -1135,6 +1135,7 @@ pub(in crate::kql) proof fn lemma_beside(
             && had_room(k, after) implies exists|set: Seq<(String, Term)>| #[trigger]
         sets_beside(after, from, to, set, q, t, of) by {
         assert(items_of(s) == of);
+        super::sourced::lemma_at_hand(k, q);
         assert(reads_table(k, row0, q, t));
         lemma_extend_goes_on(k, row0, after, row1, s, made, q, w, t);
         assert forall|s2: Stage, w2: World, p: means_as::Plan, at: Scope|

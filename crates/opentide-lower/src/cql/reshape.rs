@@ -136,7 +136,7 @@ impl Lowerer<'_> {
             self.node(flow, at, |plan| plan.map(vec![(listed(&out), sorted)]));
             return;
         }
-        self.write_over(flow, &out, sorted, None, at);
+        self.write_over(flow, &out, sorted, (None, None), at);
     }
 
     /// Writes values to the fields of an array, for an event's array that is fields
@@ -216,13 +216,14 @@ impl Lowerer<'_> {
     }
 
     /// Writes values to an array that may have elements: those past the
-    /// written ones stay, or, where `replaces` names an open value, may be gone.
+    /// written ones stay, or, where `gone` names an open value, may be gone.
+    /// Where `instead` holds, what it gives is written and nothing else.
     pub(super) fn write_over(
         &mut self,
         flow: &mut Flow,
         out: &str,
         values: Term,
-        replaces: Option<&str>,
+        (gone, instead): (Option<&str>, Option<(Predicate, Term)>),
         at: ByteSpan,
     ) {
         self.node(flow, at, |plan| {
@@ -249,8 +250,12 @@ impl Lowerer<'_> {
         let rest = self.at(Term::call("slice", vec![old, count, most]), at);
         let merged = Term::call("list_concat", vec![written.again(), rest]);
         let mut merged = self.at(merged, at);
-        if let Some(name) = replaces {
+        if let Some(name) = gone {
             let either = Term::open(&self.profile.unknown(name), merged, written);
+            merged = self.at(either, at);
+        }
+        if let Some((holds, answer)) = instead {
+            let either = Term::choose(vec![(holds, answer)], Some(merged));
             merged = self.at(either, at);
         }
         flow.cols.set_list(out);
@@ -299,7 +304,7 @@ impl Lowerer<'_> {
         let lower = Term::call("lower", vec![string]).with("case", self.folds());
         let lower = self.at(lower, at);
         let by = if number {
-            let real = self.real_of_key(&each(self), at);
+            let real = self.number_of_key(&each(self), at);
             let present = self.at(Predicate::present(real.again()), at);
             let none = self.at(Predicate::not(present), at);
             let text = self.at(Term::choose(vec![(none, lower)], None), at);

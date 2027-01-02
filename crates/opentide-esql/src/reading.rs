@@ -545,8 +545,7 @@ pub fn read(source: &str) -> Result<Option<Query>, Unread> {
             let (start, end) = (usize::from(of.start()), usize::from(of.end()));
             let text = token.kind().keyword_text();
             let text = text.unwrap_or_else(|| crate::cut(source, start, end));
-            reader.words.push((token.kind(), text));
-            reader.starts.push(start);
+            reader.take_word(token.kind(), text, start);
         }
     }
     let mut names = Vec::new();
@@ -826,6 +825,10 @@ fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
 }
 
 /// What a side of an `AND` or an `OR` tests, to find another that says the same or denies it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says another thing of the side"
+)]
 struct Test<'a> {
     /// The two that `==` or `!=` compares, or all that the side says.
     left: &'a [Word<'a>],
@@ -833,6 +836,9 @@ struct Test<'a> {
     is_not: bool,
     /// Whether it is `==` or `!=`.
     is_equal: bool,
+    /// Whether it compares with a constant: only then are two that deny each other false to the
+    /// engine, and not `n == m` beside `n != m`.
+    has_constant: bool,
     has_parameter: bool,
 }
 
@@ -841,14 +847,34 @@ impl Test<'_> {
     /// and `!=`, and never for a parameter, since two `?` are two values.
     // unproved(library): it compares tokens of the query
     fn is_of(&self, other: &Self) -> bool {
-        let is_same = self.left == other.left && self.right == other.right
-            || self.is_equal && self.left == other.right && self.right == other.left;
+        let is_same = alike(self.left, other.left) && alike(self.right, other.right)
+            || self.is_equal && alike(self.left, other.right) && alike(self.right, other.left);
         is_same
             && self.is_equal == other.is_equal
             && (self.is_equal || self.is_not == other.is_not)
             && !self.has_parameter
             && !other.has_parameter
     }
+}
+
+/// Whether two parts of a query say the same: the same words, or one number, as `2` and `2.0`.
+// unproved(library): `std` reads the numbers
+fn alike(one: &[Word<'_>], two: &[Word<'_>]) -> bool {
+    let is_one_number = || match (one, two) {
+        ([(K::NUMBER_LIT, one)], [(K::NUMBER_LIT, two)]) => {
+            matches!((one.parse::<f64>(), two.parse::<f64>()), (Ok(one), Ok(two)) if one.total_cmp(&two).is_eq())
+                && (one.parse::<i64>().is_err() || two.parse::<i64>().is_err())
+        }
+        _ => false,
+    };
+    one == two || is_one_number()
+}
+
+/// Whether a node is an `IN` with a null among its values, and not all of them.
+// unproved(library): it reads a `rowan` node
+fn lists_null(node: &SyntaxNode) -> bool {
+    let mut values = node.children().skip(1).map(|of| bare(&of).kind());
+    node.kind() == K::IN_EXPRESSION && values.any(|of| of == K::NULL)
 }
 
 /// The most sides of an `AND` or an `OR` that are compared with each other.
@@ -869,6 +895,9 @@ struct Parts<'a> {
     things: RefCell<Vec<ByteSpan>>,
     /// Each side as the query writes it, also those of the same words.
     read: Vec<Expr>,
+    /// Whether a side asks for a null, which the engine puts for the column in the others before
+    /// it solves a sum in them.
+    asks_null: bool,
 }
 
 impl Parts<'_> {
@@ -885,6 +914,16 @@ impl Parts<'_> {
             self.sides.push(Part { of, from: None });
             self.sides.len() - 1
         })
+    }
+
+    /// The number of a test of null; one that says the same has it too, also where only one of
+    /// them is written with a `NOT` before it.
+    // unproved(library): it compares tokens of the query
+    fn null_test(&mut self, of: Expr) -> usize {
+        let n = self.number(of);
+        let role = self.kind(n);
+        let is_same = |other: &usize| matches!(role, Role::IsNull(..)) && self.kind(*other) == role;
+        (0..n).find(is_same).unwrap_or(n)
     }
 
     /// The number of what a side reads or compares; those of the same words have one.
@@ -933,6 +972,13 @@ impl Told for Parts<'_> {
             Says::IsNull(of, is_not) if matches!(of.says, Says::Name(Some(_))) => {
                 Role::IsNull(self.thing(of), !is_not)
             }
+            // `NOT n IS NULL`, which `Sides::Denied` tells from `n IS NOT NULL`.
+            Says::Not(test) => match &test.says {
+                Says::IsNull(of, is_not) if matches!(of.says, Says::Name(Some(_))) => {
+                    Role::IsNull(self.thing(of), *is_not)
+                }
+                _ => Role::Other,
+            },
             _ => Role::Other,
         }
     }
@@ -1069,6 +1115,79 @@ fn null_beside_null(of: &mut Expr, values: &[Expr]) {
     }
 }
 
+/// Takes the nulls from the `IN`s of a condition that the index answers: it looks for the other
+/// values, so `n IN (1, null)` is false there for any other `n`, and not null. Only the whole
+/// condition is asked of it, or nothing: not one with a function, two columns or a bare boolean
+/// column in it. Measured on 9.5.6.
+// unproved(library): only the reader reads it
+fn asked_of_index(of: &mut Expr, computed: &[String]) {
+    // An `IN` by itself finds the same rows either way.
+    if !matches!(of.says, Says::In(..)) && is_in_index(of, computed, 0) {
+        without_listed_nulls(of);
+    }
+}
+
+/// Whether a column holds texts that the index has only the words of, so that the engine reads
+/// each. The query doesn't say so: a column is taken to hold keywords unless ECS says otherwise.
+// unproved(library): it searches the catalog
+fn is_text(name: &str) -> bool {
+    let ty = opentide_ecs::field_type(name).map(|(_, ty)| ty);
+    matches!(ty, Some("text" | "match_only_text"))
+}
+
+/// Whether the index can answer a condition.
+// unproved(library): only the reader reads it
+fn is_in_index(of: &Expr, computed: &[String], depth: usize) -> bool {
+    let is_column = |of: &Expr| matches!(&of.says, Says::Name(Some(name)) if !computed.contains(name) && !is_text(name));
+    let is_constant = |of: &Expr| !of.has_name && !of.has_parameter;
+    let is_in_index = |of: &Expr| depth < DEEPEST && is_in_index(of, computed, depth + 1);
+    match &of.says {
+        Says::All(parts) | Says::Any(parts) => parts.iter().all(is_in_index),
+        Says::Not(of) => is_in_index(of),
+        // `(n == 1 AND m == 2) == false` is a `NOT`.
+        Says::Compare(Compare::Eq | Compare::Ne, of, value)
+        | Says::Compare(Compare::Eq | Compare::Ne, value, of)
+            if matches!(value.says, Says::Bool(_)) && !is_column(of) =>
+        {
+            is_in_index(of)
+        }
+        Says::Null => true,
+        Says::Compare(_, left, right) => {
+            is_column(left) && is_constant(right)
+                || is_constant(left) && is_column(right)
+                || solved(of).is_some_and(|of| is_in_index(&of))
+        }
+        Says::In(of, _, values) => is_column(of) && values.iter().all(is_constant),
+        Says::IsNull(of, _) => is_column(of),
+        Says::Like(like) => is_column(&like.of),
+        _ => false,
+    }
+}
+
+/// An expression without the nulls that an `IN` in it lists beside other values.
+// unproved(library): only the reader reads it
+fn without_listed_nulls(of: &mut Expr) {
+    match &mut of.says {
+        Says::All(parts) | Says::Any(parts) => parts.iter_mut().for_each(without_listed_nulls),
+        Says::Not(of) => without_listed_nulls(of),
+        Says::Compare(Compare::Eq | Compare::Ne, of, value)
+        | Says::Compare(Compare::Eq | Compare::Ne, value, of)
+            if matches!(value.says, Says::Bool(_)) =>
+        {
+            without_listed_nulls(of);
+        }
+        Says::In(_, false, values) if values.iter().any(|value| !is_null(value, 0)) => {
+            values.retain(|value| !is_null(value, 0));
+            // One value is a `==` to the translation, which looks for another that it excludes.
+            // The engine has an `IN` with a null there, and looks for none.
+            if let [value] = values.as_slice() {
+                values.push(value.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
 /// What denies an expression.
 // unproved(library): only the reader reads it
 fn denying(of: Expr) -> Expr {
@@ -1167,6 +1286,131 @@ fn denied(node: &SyntaxNode) -> Option<SyntaxNode> {
     of.map(|of| bare(&of))
 }
 
+/// What stands behind each `NOT` before a node, and whether they deny it.
+// unproved(library): it walks a `rowan` node
+fn plainly(node: &SyntaxNode) -> (SyntaxNode, bool) {
+    let (mut of, mut is_not) = (bare(node), false);
+    while let Some(next) = denied(&of) {
+        (of, is_not) = (next, !is_not);
+    }
+    (of, is_not)
+}
+
+/// Whether a node is a sum, a product or a `-a`.
+// unproved(library): it reads a `rowan` node
+fn is_sum(node: &SyntaxNode) -> bool {
+    node.kind() == K::BINARY_EXPRESSION
+        || node.kind() == K::UNARY_EXPRESSION
+            && !matches!(
+                node.children().next().map(|of| bare(&of).kind()),
+                Some(K::NUMBER)
+            )
+}
+
+/// Whether an expression can be taken for whole numbers, whose sums the engine solves, and not
+/// those of a `double`. The query doesn't say the type of a column: one is taken to be whole
+/// unless ECS says otherwise.
+// unproved(library): it searches the catalog
+fn is_whole(of: &Expr) -> bool {
+    match &of.says {
+        Says::Name(Some(name)) => {
+            let ty = opentide_ecs::field_type(name).map(|(_, ty)| ty);
+            !matches!(ty, Some("double" | "float" | "half_float" | "scaled_float"))
+        }
+        Says::Call(call) if call.name == "abs" => call.args.iter().all(is_whole),
+        Says::Call(call) => call.name == "length",
+        _ => false,
+    }
+}
+
+/// A whole number as the query writes it, with a `-` before it or without.
+// unproved(library): `std` reads the number
+fn whole(of: &Expr) -> Option<i64> {
+    match &of.says {
+        Says::Number(written) => written.parse().ok(),
+        Says::Minus(of) => match &of.says {
+            Says::Number(written) => written.parse::<i64>().ok()?.checked_neg(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `n == 2` for `n + 1 == 3`, as the engine writes a comparison of a sum or a product with
+/// whole numbers (`SimplifyComparisonsArithmetics.java`); it leaves `n * 2 == 5` and a number
+/// with a point. Measured on 9.5.6. Of a column of `double`s it leaves a sum too; that the
+/// column has whole numbers is taken for granted. None for any other.
+// unproved(pending #5242)
+fn solved(of: &Expr) -> Option<Expr> {
+    let Says::Compare(op, left, right) = &of.says else {
+        return None;
+    };
+    let (mut op, mut side, mut value): (_, &Expr, _) = match (whole(left), whole(right)) {
+        (None, Some(value)) => (*op, left, value),
+        (Some(value), None) => (turned(*op), right, value),
+        _ => return None,
+    };
+    let mut is_sum = false;
+    loop {
+        side = match &side.says {
+            Says::Minus(of) => {
+                (op, value) = (turned(op), value.checked_neg()?);
+                of
+            }
+            Says::Chain(first, rest) => {
+                let places = std::iter::once((Sign::Plus, &**first));
+                let places = places.chain(rest.iter().map(|(sign, of)| (*sign, of)));
+                let (mut open, mut numbers) = (None, Vec::new());
+                for (sign, of) in places {
+                    match whole(of) {
+                        Some(number) => numbers.push((sign, number)),
+                        None if open.is_none() => open = Some((sign, of)),
+                        None => return None,
+                    }
+                }
+                let (place, of) = open?;
+                let is_product = rest.iter().all(|(sign, _)| *sign == Sign::Times);
+                let adds = |sign: &Sign| matches!(sign, Sign::Plus | Sign::Minus);
+                if is_product {
+                    for (_, number) in numbers {
+                        if number == 0 || value.checked_rem(number)? != 0 {
+                            return None;
+                        }
+                        value = value.checked_div(number)?;
+                        if number < 0 {
+                            op = turned(op);
+                        }
+                    }
+                } else if rest.iter().all(|(sign, _)| adds(sign)) {
+                    for (sign, number) in numbers {
+                        value = match sign {
+                            Sign::Minus => value.checked_add(number)?,
+                            _ => value.checked_sub(number)?,
+                        };
+                    }
+                    if place == Sign::Minus {
+                        (op, value) = (turned(op), value.checked_neg()?);
+                    }
+                } else {
+                    return None;
+                }
+                of
+            }
+            _ if is_sum && is_whole(side) => break,
+            _ => return None,
+        };
+        is_sum = true;
+    }
+    let number = made(of.at, Says::Number(value.unsigned_abs().to_string()));
+    let number = if value < 0 {
+        made(of.at, Says::Minus(Box::new(number)))
+    } else {
+        number
+    };
+    let says = Says::Compare(op, Box::new(side.clone()), Box::new(number));
+    Some(Expr { says, ..of.clone() })
+}
+
 /// The name of a command in the catalogue.
 // unproved(library): it walks a `rowan` node
 fn called(command: &SyntaxNode) -> String {
@@ -1227,6 +1471,34 @@ struct Reader<'q> {
     /// Sides that were read to look at their `AND` or `OR`, which stays as it is: each is
     /// taken from here, and not read again with all that is in it.
     seen: RefCell<BTreeMap<(usize, usize), Expr>>,
+}
+
+impl<'q> Reader<'q> {
+    /// Adds a token to the words. A name in backquotes is the words of the name without them:
+    /// `` `a.b` `` is `a.b` to the engine.
+    // unproved(library): it splits a text
+    fn take_word(&mut self, kind: K, text: &'q str, start: usize) {
+        let plain = text
+            .strip_prefix('`')
+            .and_then(|text| text.strip_suffix('`'))
+            .filter(|name| kind == K::QUOTED_IDENT && !name.contains('`'));
+        let Some(name) = plain else {
+            self.words.push((kind, text));
+            self.starts.push(start);
+            return;
+        };
+        let mut start = start;
+        for (n, part) in name.split('.').enumerate() {
+            if n > 0 {
+                self.words.push((K::DOT, "."));
+                self.starts.push(start);
+                start += 1;
+            }
+            self.words.push((K::IDENT, part));
+            self.starts.push(start);
+            start += part.len();
+        }
+    }
 }
 
 impl Reader<'_> {
@@ -1780,7 +2052,7 @@ impl Reader<'_> {
     fn condition(&self, node: &SyntaxNode, depth: usize) -> Expr {
         let was_where = self.is_where.replace(true);
         let of = self.beside_a_list(&bare(node), depth, true);
-        let of = match of {
+        let mut of = match of {
             Some(of) => Expr {
                 outer: at(node),
                 ..of
@@ -1788,7 +2060,59 @@ impl Reader<'_> {
             None => self.expr(node, depth),
         };
         self.is_where.set(was_where);
+        if node.descendants().any(|of| lists_null(&of))
+            && let Some(computed) = self.computed_before(node)
+        {
+            match &mut of.says {
+                Says::All(parts) => parts
+                    .iter_mut()
+                    .for_each(|of| asked_of_index(of, &computed)),
+                _ => asked_of_index(&mut of, &computed),
+            }
+        }
         of
+    }
+
+    /// The columns that are computed before the command of a condition, where nothing before it
+    /// keeps its tests from the index: the engine puts a `WHERE` before an `EVAL` and a `SORT`,
+    /// and not before a `LIMIT`. None where the index is not asked. Measured on 9.5.6.
+    // unproved(library): it walks `rowan` nodes
+    fn computed_before(&self, node: &SyntaxNode) -> Option<Vec<String>> {
+        let of =
+            |command: &SyntaxNode| matches!(command.kind(), K::WHERE_COMMAND | K::STATS_COMMAND);
+        let mut command = node.ancestors().find(of)?;
+        let mut computed = Vec::new();
+        // The reader asks this of every `WHERE`, so a query of thousands is not walked for each.
+        for _ in 0..MOST_SIDES {
+            let before = command.prev_sibling()?;
+            match before.kind() {
+                K::FROM_COMMAND => {
+                    let is_plain = !before
+                        .descendants()
+                        .any(|of| of.kind() == K::SOURCE_SUBQUERY);
+                    // The index has no `_id` and its like to search, but the name of the index.
+                    let metadata = before
+                        .descendants()
+                        .filter(|of| of.kind() == K::METADATA_FIELD);
+                    let metadata = metadata.map(|of| self.text(&of).to_owned());
+                    computed.extend(metadata.filter(|name| name != "_index"));
+                    return is_plain.then_some(computed);
+                }
+                K::WHERE_COMMAND | K::KEEP_COMMAND | K::DROP_COMMAND | K::SORT_COMMAND => {}
+                K::EVAL_COMMAND => {
+                    for field in before.children() {
+                        // One without a name is called by its words.
+                        if !has(&field, K::EQ) {
+                            return None;
+                        }
+                        computed.push(self.name(&field.children().next()?)?);
+                    }
+                }
+                _ => return None,
+            }
+            command = before;
+        }
+        None
     }
 
     /// An expression that is in `depth` expressions and pipelines.
@@ -1831,7 +2155,9 @@ impl Reader<'_> {
     // unproved(library): it walks a `rowan` node
     fn inside(&self, node: &SyntaxNode, depth: usize) -> Option<Expr> {
         let (of, _) = self.without_nots(node, false);
-        (depth <= DEEPEST && is_logic(&of)).then(|| self.canonical(node, false, depth))
+        // `NOT n NOT IN (1, null)` is `n IN (1, null)`.
+        let is_some = is_logic(&of) || lists_null(&of) && denied(&bare(node)).is_some();
+        (depth <= DEEPEST && is_some).then(|| self.canonical(node, false, depth))
     }
 
     /// What the `NOT`s and the parentheses of a part stand before, and whether it is denied.
@@ -1851,8 +2177,23 @@ impl Reader<'_> {
         let here = at(node);
         let (of, is_not) = self.without_nots(node, is_not);
         if depth > DEEPEST || !is_logic(&of) {
-            let of = self.expr(&of, depth);
-            return if is_not { denying(of) } else { of };
+            // `NOT n NOT IN (1, null)` is `n IN (1, null)` here, and no null yet.
+            if is_not && depth <= DEEPEST && has(&of, K::NOT_KW) && lists_null(&of) {
+                let here = at(&of);
+                return Expr {
+                    at: here,
+                    outer: here,
+                    has_parameter: holds(&self.parameters, here),
+                    has_name: holds(&self.columns, here),
+                    says: self.within_of(&of, is_not, depth),
+                };
+            }
+            let mut of = self.expr(&of, depth);
+            if is_not {
+                self.null_under_not(&mut of, false);
+                return denying(of);
+            }
+            return of;
         }
         let is_and = (of.kind() == K::AND_EXPRESSION) != is_not;
         let mut sides: Vec<(SyntaxNode, bool)> = Vec::new();
@@ -1866,10 +2207,14 @@ impl Reader<'_> {
                 if let Some(next) = stack.get_mut(first..) {
                     next.reverse();
                 }
+            } else if let Some(only) = self.only_side(&part, is_not, depth) {
+                self.simplified.borrow_mut().push(at(&part));
+                stack.push(only);
             } else {
                 sides.push((part, is_not));
             }
         }
+        self.without_wider(&mut sides);
         let mut tests: Vec<Test<'_>> = Vec::new();
         let mut parts = Vec::new();
         for (side, is_not) in sides {
@@ -1883,7 +2228,10 @@ impl Reader<'_> {
                 return made(here, Says::Bool(value));
             }
             let test = self.test(&side, is_not);
-            if let Some(seen) = tests.iter().find(|seen| seen.is_of(&test)) {
+            let settles = |seen: &&Test<'_>| {
+                seen.is_of(&test) && (seen.is_not == test.is_not || test.has_constant)
+            };
+            if let Some(seen) = tests.iter().find(settles) {
                 self.dropped.borrow_mut().push(at(&side));
                 if seen.is_not == test.is_not {
                     continue;
@@ -1913,6 +2261,98 @@ impl Reader<'_> {
         }
     }
 
+    /// Takes away each side that another is a part of: `(l OR t) AND t` is `t`, also where `l` is
+    /// a list, for which the `OR` would be null. Measured on 9.5.6.
+    // unproved(library): it walks `rowan` nodes
+    fn without_wider(&self, sides: &mut Vec<(SyntaxNode, bool)>) {
+        if !sides.iter().any(|(side, _)| is_logic(side)) {
+            return;
+        }
+        let is_one = |(side, _): &&(SyntaxNode, bool)| !is_logic(side);
+        let plain: Vec<_> = sides
+            .iter()
+            .filter(is_one)
+            .take(MOST_SIDES)
+            .cloned()
+            .collect();
+        let plain: Vec<Test<'_>> = plain
+            .iter()
+            .map(|(of, is_not)| self.test(of, *is_not))
+            .collect();
+        sides.retain(|(side, is_not)| {
+            let is_wider = is_logic(side)
+                && chain(side, side.kind())
+                    .iter()
+                    .take(MOST_SIDES)
+                    .any(|part| {
+                        let (of, denies) = plainly(part);
+                        let test = self.test(&of, denies != *is_not);
+                        let mut plain = plain.iter();
+                        !is_logic(&of)
+                            && plain.any(|one| one.is_of(&test) && one.is_not == test.is_not)
+                    });
+            if is_wider {
+                self.dropped.borrow_mut().push(at(side));
+            }
+            !is_wider
+        });
+    }
+
+    /// The one side that an `AND` or an `OR` comes to, if it does: `n == 2 AND true`, and
+    /// `n == 2 AND n == 2`. The engine works the innermost out first, so what stands around it
+    /// is beside that side.
+    // unproved(library): it walks a `rowan` node
+    fn only_side(
+        &self,
+        node: &SyntaxNode,
+        is_not: bool,
+        depth: usize,
+    ) -> Option<(SyntaxNode, bool)> {
+        if depth > DEEPEST || !is_logic(node) {
+            return None;
+        }
+        let is_and = (node.kind() == K::AND_EXPRESSION) != is_not;
+        let mut only: Option<(SyntaxNode, bool)> = None;
+        let (mut gone, mut passed) = (Vec::new(), Vec::new());
+        for side in chain(node, node.kind()) {
+            let (of, denies) = plainly(&side);
+            let denies = denies != is_not;
+            if of.kind() == K::BOOLEAN {
+                if (self.text(&of).eq_ignore_ascii_case("true") != denies) != is_and {
+                    return None;
+                }
+                gone.push(at(&bare(&side)));
+                continue;
+            }
+            let (of, denies) = self
+                .only_side(&of, denies, depth + 1)
+                .unwrap_or((of, denies));
+            match &only {
+                None => {
+                    let nots = std::iter::successors(denied(&bare(&side)), denied);
+                    passed.push(at(&bare(&side)));
+                    passed.extend(nots.map(|of| at(&of)));
+                    only = Some((of, denies));
+                }
+                Some((seen, seen_denies)) => {
+                    let test = self.test(&of, denies);
+                    let seen = self.test(seen, *seen_denies);
+                    if !seen.is_of(&test) || seen.is_not != test.is_not {
+                        return None;
+                    }
+                    gone.push(at(&bare(&side)));
+                }
+            }
+        }
+        self.dropped.borrow_mut().extend(gone);
+        if let Some((of, _)) = &only {
+            // The side itself stays, and what it stands in goes.
+            passed.retain(|part| *part != at(of));
+        }
+        self.simplified.borrow_mut().extend(passed);
+        only
+    }
+
     /// What a side of an `AND` or an `OR` tests.
     // unproved(library): it walks a `rowan` node
     fn test(&self, side: &SyntaxNode, is_not: bool) -> Test<'_> {
@@ -1924,6 +2364,7 @@ impl Reader<'_> {
             _ => None,
         };
         let has_parameter = holds(&self.parameters, at(side));
+        let has_constant = side.children().any(|of| !holds(&self.columns, at(&of)));
         let ((left, right), is_not, is_equal) = match two {
             Some((of, is_not)) => (of, is_not, true),
             None => ((self.said(side), &[][..]), is_not, false),
@@ -1933,6 +2374,7 @@ impl Reader<'_> {
             right,
             is_not,
             is_equal,
+            has_constant,
             has_parameter,
         }
     }
@@ -2053,15 +2495,17 @@ impl Reader<'_> {
         }
         let (sides, around) = every_side(node);
         if sides.len() > MOST_SIDES
-            || !(sides.iter().any(can_be_list) || is_where && self.has_null(node))
+            || !(sides.iter().any(can_be_list)
+                || is_where && self.has_null(node)
+                || self.has_settled(node))
         {
             return None;
         }
         self.simplify(node, &sides, around, depth, is_where)
     }
 
-    /// Whether a side of a condition gives null to a function or a list, or an `AND` in it asks for the null of a column
-    /// that another side reads. The engine makes `n == 1` beside `n IS NULL` null, and in a
+    /// Whether a side of a condition gives null to a function or a list, or an `AND` in it asks
+    /// for the null of a column that another side reads. The engine makes `n == 1` beside `n IS NULL` null, and in a
     /// `WHERE` an `AND` with a null is null: no row passes `NOT (n IS NULL AND n == 1)`
     /// (`PropagateNullable.java`, and then `PruneFilters.java`).
     // unproved(library): it walks a `rowan` node
@@ -2107,6 +2551,50 @@ impl Reader<'_> {
         false
     }
 
+    /// Whether an `AND` in a condition asks for the null of one column twice, as `n IS NOT NULL`
+    /// and as `NOT n IS NULL`, of which the engine leaves none beside a third side; or compares
+    /// something with a constant and a sum or product of it with another, as `n == 3` and
+    /// `n + 1 == 3`, which is `n == 2` to the engine (`SimplifyComparisonsArithmetics.java`).
+    // unproved(library): it walks a `rowan` node
+    fn has_settled(&self, node: &SyntaxNode) -> bool {
+        let mut stack = vec![node.clone()];
+        while let Some(part) = stack.pop() {
+            let part = bare(&part);
+            if let Some(of) = denied(&part) {
+                stack.push(of);
+                continue;
+            }
+            if !is_logic(&part) {
+                continue;
+            }
+            let sides = chain(&part, part.kind());
+            if part.kind() == K::AND_EXPRESSION {
+                let (mut tests, mut compared, mut has_sum) = (Vec::new(), 0, false);
+                for side in &sides {
+                    let (of, is_not) = plainly(side);
+                    if of.kind() == K::COMPARISON {
+                        compared += 1;
+                        has_sum |= of.children().any(|of| is_sum(&bare(&of)));
+                    } else if of.kind() == K::IS_NULL_EXPRESSION
+                        && let Some(name) = of.children().next()
+                    {
+                        let asks = has(&of, K::NOT_KW) != is_not;
+                        tests.push((self.words(at(&bare(&name))), asks, is_not));
+                    }
+                }
+                let is_twice = tests.iter().enumerate().any(|(n, (name, asks, is_not))| {
+                    let mut later = tests.iter().skip(n + 1);
+                    later.any(|of| of.0 == *name && of.1 == *asks && of.2 != *is_not)
+                });
+                if has_sum && compared > 1 || is_twice {
+                    return true;
+                }
+            }
+            stack.extend(sides);
+        }
+        false
+    }
+
     /// A condition that every aggregate of a `STATS` has among others, as Elasticsearch reads
     /// it in the `WHERE` that it makes of it: without the nulls of its `OR`s.
     // unproved(library): it walks a `rowan` node
@@ -2134,6 +2622,10 @@ impl Reader<'_> {
             sides: Vec::new(),
             things: RefCell::new(Vec::new()),
             read: Vec::new(),
+            asks_null: sides.iter().any(|side| {
+                let (of, is_not) = plainly(side);
+                of.kind() == K::IS_NULL_EXPRESSION && has(&of, K::NOT_KW) == is_not
+            }),
         };
         let written = self.sides(node, &mut told, depth);
         let of = written.simplified(&mut told, is_where);
@@ -2184,9 +2676,18 @@ impl Reader<'_> {
         }
         let of = self.expr(&node, depth);
         told.read.push(of.clone());
-        // `NOT n != 1` is a test of one value too.
-        let plain = self.plain_test(&of);
-        Sides::One(told.number(plain.unwrap_or(of)))
+        if let Says::IsNull(..) = &of.says {
+            return Sides::One(told.null_test(of));
+        }
+        if let Says::Not(test) = &of.says
+            && matches!(&test.says, Says::IsNull(of, _) if matches!(of.says, Says::Name(Some(_))))
+        {
+            return Sides::Denied(told.null_test(of));
+        }
+        // `NOT n != 1` is a test of one value too, and `n + 1 == 3` is `n == 2`.
+        let plain = self.plain_test(&of).unwrap_or(of);
+        let of = (!told.asks_null).then(|| solved(&plain)).flatten();
+        Sides::One(told.number(of.unwrap_or(plain)))
     }
 
     /// Puts null for a column in an expression, and says whether the expression reads it.
@@ -2235,9 +2736,21 @@ impl Reader<'_> {
                 Some(part) => return part.of.clone(),
                 None => (within, Says::Broken),
             },
+            Sides::Denied(n) => match told.get(*n).map(|part| &part.of) {
+                Some(of) => return of.clone(),
+                None => (within, Says::Broken),
+            },
             Sides::Constant(of) => (within, Says::Bool(*of)),
             Sides::Not(of) => {
-                let of = self.side(of, told, within);
+                let (mut of, mut nots) = (&**of, 1_usize);
+                while let Sides::Not(next) = of {
+                    (of, nots) = (next, nots.saturating_add(1));
+                }
+                let mut of = self.side(of, told, within);
+                self.null_under_not(&mut of, nots % 2 == 0);
+                for _ in 1..nots {
+                    of = made(of.outer, Says::Not(Box::new(of)));
+                }
                 (of.outer, Says::Not(Box::new(of)))
             }
             Sides::Two(and, ..) | Sides::Taken(_, _, and, ..) => {
@@ -2302,13 +2815,11 @@ impl Reader<'_> {
             K::OR_EXPRESSION => Says::Any(self.each(chain(node, node.kind()).into_iter(), depth)),
             K::NOT_EXPRESSION => node.children().next().map_or(Says::Broken, |of| {
                 let mut of = self.boxed(&of, depth);
-                if let Says::In(value, false, values) = &mut of.says {
-                    null_beside_null(value, values);
-                }
+                self.null_under_not(&mut of, self.is_denied(node));
                 Says::Not(of)
             }),
             K::COMPARISON => self.comparison(node, depth),
-            K::IN_EXPRESSION => self.within_of(node, depth),
+            K::IN_EXPRESSION => self.within_of(node, false, depth),
             K::IS_NULL_EXPRESSION => node.children().next().map_or(Says::Broken, |of| {
                 Says::IsNull(self.boxed(&of, depth), has(node, K::NOT_KW))
             }),
@@ -2415,22 +2926,107 @@ impl Reader<'_> {
     fn comparison(&self, node: &SyntaxNode, depth: usize) -> Says {
         let mut parts = node.children();
         match (parts.next(), parts.next(), parts.next()) {
-            (Some(left), Some(right), None) => Says::Compare(
-                compares(node),
-                self.boxed(&left, depth),
-                self.boxed(&right, depth),
-            ),
+            (Some(left), Some(right), None) => {
+                let op = compares(node);
+                let (mut left, mut right) = (self.boxed(&left, depth), self.boxed(&right, depth));
+                // `a == false` and `a != true` are `NOT a` to the engine
+                // (`BooleanFunctionEqualsElimination.java`).
+                let denies = Says::Bool(op == Compare::Ne);
+                if matches!(op, Compare::Eq | Compare::Ne) {
+                    let is_denied = self.is_denied(node);
+                    if right.says == denies {
+                        self.null_under_not(&mut left, is_denied);
+                    } else if left.says == denies {
+                        self.null_under_not(&mut right, is_denied);
+                    }
+                }
+                Says::Compare(op, left, right)
+            }
             _ => Says::Broken,
         }
     }
 
+    /// Whether what stands around a node denies it: an odd number of `NOT`s and `== false`.
+    /// The engine takes two of them away before it makes one of the sides of an `OR`.
     // unproved(library): it walks a `rowan` node
-    fn within_of(&self, node: &SyntaxNode, depth: usize) -> Says {
+    fn is_denied(&self, node: &SyntaxNode) -> bool {
+        let (mut is_denied, mut of) = (false, node.clone());
+        while let Some(around) = of.parent() {
+            match around.kind() {
+                K::PARENTHESIZED_EXPRESSION => {}
+                K::NOT_EXPRESSION => is_denied = !is_denied,
+                K::COMPARISON => {
+                    let mut others = around.children().filter(|side| *side != of);
+                    let value = others.next().map(|side| bare(&side));
+                    let Some(value) = value.filter(|side| side.kind() == K::BOOLEAN) else {
+                        break;
+                    };
+                    let is_true = self.text(&value).eq_ignore_ascii_case("true");
+                    match compares(&around) {
+                        Compare::Eq => is_denied ^= !is_true,
+                        Compare::Ne => is_denied ^= is_true,
+                        _ => break,
+                    }
+                }
+                _ => break,
+            }
+            of = around;
+        }
+        is_denied
+    }
+
+    /// What a `NOT` makes null whatever the row is: `n IN (1, null)`, and `n IN (1, null) OR n
+    /// == 2`, which is one `IN` to the engine (`CombineDisjunctions.java`). Measured on 9.5.6.
+    // unproved(library): it compares tokens of the query
+    fn null_under_not(&self, of: &mut Expr, is_denied: bool) {
+        match &mut of.says {
+            Says::In(value, false, values) => null_beside_null(value, values),
+            Says::All(parts) if parts.len() > 1 => {
+                let one = self.words(parts.first().map_or(of.at, |part| part.at));
+                let is_one = parts.iter().all(|part| self.words(part.at) == one);
+                let lists_null = |part: &Expr| match &part.says {
+                    Says::In(_, false, values) => values.iter().any(|value| is_null(value, 0)),
+                    _ => false,
+                };
+                if is_one && parts.iter().all(lists_null) {
+                    self.dropped.borrow_mut().push(of.at);
+                    *of = made(of.at, Says::Null);
+                }
+            }
+            Says::Any(parts) if !is_denied => {
+                let mut has_null = false;
+                let things = parts.iter().map(|part| match &part.says {
+                    Says::In(of, false, values) if values.iter().all(|of| !of.has_name) => {
+                        has_null |= values.iter().any(|value| is_null(value, 0));
+                        Some(self.words(of.at))
+                    }
+                    Says::Compare(Compare::Eq, left, right) => {
+                        match (left.has_name, right.has_name) {
+                            (true, false) => Some(self.words(left.at)),
+                            (false, true) => Some(self.words(right.at)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+                let things: Option<Vec<&[Word<'_>]>> = things.collect();
+                let is_one = things.is_some_and(|of| of.windows(2).all(|two| two[0] == two[1]));
+                if is_one && has_null {
+                    self.dropped.borrow_mut().push(of.at);
+                    *of = made(of.at, Says::Null);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // unproved(library): it walks a `rowan` node
+    fn within_of(&self, node: &SyntaxNode, is_denied: bool, depth: usize) -> Says {
         let mut parts = node.children();
         let Some(left) = parts.next() else {
             return Says::Broken;
         };
-        let is_not = has(node, K::NOT_KW);
+        let is_not = has(node, K::NOT_KW) != is_denied;
         let rest: Vec<SyntaxNode> = parts.collect();
         if left.kind() == K::IN_TUPLE || rest.iter().any(|n| n.kind() == K::IN_TUPLE) {
             return Says::InTuples(self.each(left.children(), depth), is_not);

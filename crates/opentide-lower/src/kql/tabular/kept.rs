@@ -57,6 +57,86 @@ use opentide_semantics::module as means;
 
 verus! {
 
+/// One list more: what is set in its hidden column, if its elements are asked as a type.
+proof fn lemma_one_more_held(x: Expand, i: int, set: Seq<(String, Term)>, one: (String, Term))
+    requires
+        0 <= i < x.lists@.len(),
+        is_cast(x.lists@[i]),
+        are_held(set, x, i as nat),
+        one.0@ == hides_as(x, i),
+        forall|z: means::Term| #[trigger]
+            says_term(one.1.formal(), z) ==> z == means::Term::Held(
+                meant_list(x.lists@[i].0)->0,
+                None,
+            ),
+    ensures
+        are_held(set.push(one), x, (i + 1) as nat),
+{
+    lemma_of_casts(x, i as nat, |k: int| hides_as(x, k));
+    let all = set.push(one);
+    assert forall|k: int| 0 <= k < i + 1 && is_cast(#[trigger] x.lists@[k]) implies ({
+        let of = all[casts_in(x, k as nat) as int];
+        &&& of.0@ == hides_as(x, k)
+        &&& forall|y: means::Term| #[trigger]
+            says_term(of.1.formal(), y) ==> y == means::Term::Held(
+                meant_list(x.lists@[k].0)->0,
+                None,
+            )
+    }) by {
+        let m = casts_in(x, k as nat) as int;
+        if k < i {
+            assert(all[m] == set[m]);
+        } else {
+            assert(all[m] == one);
+        }
+    }
+}
+
+/// Whether these are the hidden columns, each with the name of its elements.
+spec fn are_kept_names(kept: Seq<(String, String)>, x: Expand, n: nat) -> bool {
+    &&& kept.len() == casts_in(x, n)
+    &&& forall|k: int|
+        0 <= k < n && is_cast(#[trigger] x.lists@[k]) ==> {
+            &&& kept[casts_in(x, k as nat) as int].0@ == hides_as(x, k)
+            &&& kept[casts_in(x, k as nat) as int].1@ == name_of(x.lists@[k].0)
+        }
+}
+
+/// The same of its name.
+proof fn lemma_one_more_name(x: Expand, i: int, kept: Seq<(String, String)>, one: (String, String))
+    requires
+        0 <= i < x.lists@.len(),
+        is_cast(x.lists@[i]),
+        are_kept_names(kept, x, i as nat),
+        one.0@ == hides_as(x, i),
+        one.1@ == name_of(x.lists@[i].0),
+    ensures
+        are_kept_names(kept.push(one), x, (i + 1) as nat),
+{
+    lemma_of_casts(x, i as nat, |k: int| hides_as(x, k));
+    let all = kept.push(one);
+    assert forall|k: int| 0 <= k < i + 1 && is_cast(#[trigger] x.lists@[k]) implies ({
+        &&& all[casts_in(x, k as nat) as int].0@ == hides_as(x, k)
+        &&& all[casts_in(x, k as nat) as int].1@ == name_of(x.lists@[k].0)
+    }) by {
+        let m = casts_in(x, k as nat) as int;
+        if k < i {
+            assert(all[m] == kept[m]);
+        } else {
+            assert(all[m] == one);
+        }
+    }
+}
+
+/// Whether these are the columns that the elements come out of, each with its own name.
+spec fn are_sources(from: Seq<(String, String)>, x: Expand, n: nat) -> bool {
+    &&& from.len() == n
+    &&& forall|k: int|
+        0 <= k < n ==> (#[trigger] from[k]).0@ == source_of(x, k) && from[k].1@ == name_of(
+            x.lists@[k].0,
+        )
+}
+
 /// Whether the rows of an expansion are those of another plan with the number of each element,
 /// no more of them than `most`, and each element whose list is kept as it stands in it.
 pub(super) open spec fn numbered_by(
@@ -348,15 +428,8 @@ pub(super) fn spread_kept(
             was.copies.keeps_none() ==> table.copies.keeps_none(),
             known(table.columns@) == spread_columns(known(was.columns@), *of, i as nat),
             are_held(set@, *of, i as nat),
-            from@.len() == i,
-            forall|k: int| 0 <= k < i ==> (#[trigger] from@[k]).0@ == source_of(*of, k)
-                && from@[k].1@ == name_of(of.lists@[k].0),
-            kept@.len() == casts_in(*of, i as nat),
-            forall|k: int|
-                0 <= k < i && is_cast(#[trigger] of.lists@[k]) ==> {
-                    &&& kept@[casts_in(*of, k as nat) as int].0@ == hides_as(*of, k)
-                    &&& kept@[casts_in(*of, k as nat) as int].1@ == name_of(of.lists@[k].0)
-                },
+            are_sources(from@, *of, i as nat),
+            are_kept_names(kept@, *of, i as nat),
             gone@.map_values(|n: String| n@) == of_casts(*of, i as nat, |k: int| hides_as(*of, k)),
         decreases pairs@.len() - i,
     ))]
@@ -384,38 +457,18 @@ pub(super) fn spread_kept(
         };
         table.set(name, ty);
         proof! {
-            let (x, i) = (*of, i as int);
-            lemma_of_casts(x, i as nat, |k: int| hides_as(x, k));
-            assert forall|k: int| 0 <= k < i + 1 implies (#[trigger] from@[k]).0@ == source_of(x, k)
-                && from@[k].1@ == name_of(x.lists@[k].0) by {
-                if k < i {
-                    assert(from@[k] == froms[k]);
-                }
+            let (x, n) = (*of, i as int);
+            if is_cast(x.lists@[n]) {
+                lemma_one_more_held(x, n, sets, set@.last());
+                lemma_one_more_name(x, n, keeps, kept@.last());
+                assert(set@ =~= sets.push(set@.last()));
+                assert(kept@ =~= keeps.push(kept@.last()));
             }
-            assert forall|k: int| 0 <= k < i + 1 && is_cast(#[trigger] x.lists@[k]) implies ({
-                let of = set@[casts_in(x, k as nat) as int];
-                &&& of.0@ == hides_as(x, k)
-                &&& forall|z: means::Term| #[trigger]
-                    says_term(of.1.formal(), z) ==> z == means::Term::Held(
-                        meant_list(x.lists@[k].0)->0,
-                        None,
-                    )
-            }) by {
-                if k < i {
-                    assert(set@[casts_in(x, k as nat) as int] == sets[casts_in(x, k as nat) as int]);
-                }
-            }
-            assert forall|k: int| 0 <= k < i + 1 && is_cast(#[trigger] x.lists@[k]) implies ({
-                &&& kept@[casts_in(x, k as nat) as int].0@ == hides_as(x, k)
-                &&& kept@[casts_in(x, k as nat) as int].1@ == name_of(x.lists@[k].0)
-            }) by {
-                if k < i {
-                    assert(kept@[casts_in(x, k as nat) as int] == keeps[casts_in(x, k as nat) as int]);
-                }
-            }
-            assert(gone@.map_values(|n: String| n@) =~= of_casts(
+            assert(from@ =~= froms.push(from@.last()));
+            assert(are_sources(from@, x, (n + 1) as nat));
+            assert(gone@.map_values(|s: String| s@) =~= of_casts(
                 x,
-                (i + 1) as nat,
+                (n + 1) as nat,
                 |k: int| hides_as(x, k),
             ));
         }
