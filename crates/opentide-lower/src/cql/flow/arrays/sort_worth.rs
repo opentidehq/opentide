@@ -26,6 +26,8 @@ use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads, says_term};
 #[cfg(verus_keep_ghost)]
+use crate::told::expanded::elements;
+#[cfg(verus_keep_ghost)]
 use crate::told::folded::{every, row_said};
 #[cfg(verus_keep_ghost)]
 use crate::told::groups::ended::are_sorted;
@@ -34,9 +36,9 @@ use crate::told::groups::ended::{about, orders_by};
 #[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_plain_gives, worth};
 #[cfg(verus_keep_ghost)]
-use crate::words::Dir;
-#[cfg(verus_keep_ghost)]
 use crate::words::Place;
+#[cfg(verus_keep_ghost)]
+use crate::words::{Dir, Maps};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::Item;
 #[cfg(verus_keep_ghost)]
@@ -105,6 +107,7 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
     r: formal::Json,
     x: means::Term,
     items: Seq<Value>,
+    held: Value,
     here: Scope,
 )
     requires
@@ -119,7 +122,9 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
         says_term(r, x),
         forall|y: means::Term, there: Scope|
             says_term(values, y) && #[trigger] alike(there, here) ==> #[trigger] term(w, y, there)
-                == Ok::<Value, Stop>(Value::List(items)),
+                == Ok::<Value, Stop>(held),
+        // A list gives its elements, a value that is none gives itself and `missing` none.
+        forall|maps: Maps| #[trigger] elements(held, maps) == items,
         forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] is Str,
     ensures
         exists|turn: Seq<int>|
@@ -144,7 +149,7 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
     assert(passed.len() == 1 && passed[0].0 == list && says_term(values, passed[0].1));
     let inner = here.part(0).part(0);
     assert(alike(inner, here));
-    let all = Value::List(items);
+    let all = held;
     assert(term(w, passed[0].1, inner) == Ok::<Value, Stop>(all));
     let given = seq![(list, all)];
     assert(keys::set(Seq::empty(), sets(w, passed), here.part(0)) == Ok::<Record, Stop>(given)) by {
@@ -210,7 +215,7 @@ pub(in crate::cql) proof fn lemma_sorted_texts_worth(
         ) implies #[trigger] good(row) by {
         reveal_with_fuel(one, 2);
     }
-    lemma_sorted_term(w, x, here, given, each, list, items, value, keyed, good);
+    lemma_sorted_term(w, x, here, given, each, list, items, held, value, keyed, good);
     let (rows, out) = choose|rows: Table, out: Seq<Item>|
         {
             &&& rows.len() == items.len()

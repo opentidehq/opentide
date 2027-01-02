@@ -5,13 +5,21 @@
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::is_order;
+use opentide_semantics::env::{Scope, Stop, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, one, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::merged::{lemma_into_list, merged};
+#[cfg(verus_keep_ghost)]
+use super::sort_worth::lemma_sorted_texts_worth;
 #[cfg(verus_keep_ghost)]
 use super::split_written::{
     lemma_column_of_the_name, lemma_element_name, lemma_last_open, lemma_other_field,
@@ -40,7 +48,17 @@ use crate::cql::steps::calls::array_filter::{
     elements_of, flat_items, held, lemma_column_reads, lemma_element_read, lemma_reads_column,
 };
 #[cfg(verus_keep_ghost)]
+use crate::cql::steps::calls::sort_built::{by_texts, sorts_texts};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Order, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
+#[cfg(verus_keep_ghost)]
+use crate::told::expanded::elements;
+#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use crate::words::{Dir, Maps};
 
 verus! {
 
@@ -358,6 +376,71 @@ pub(in crate::cql) proof fn lemma_sorted_itself(
     assert(row_asked(g, query, cols, x, q));
     assert(!longer_than_read(cols, x, array, array));
     assert(sort_does(query, cols, array, number, down, array, at)(g, x, wrote));
+}
+
+/// `array:sort()` of texts of one column into itself: whatever the term of the subquery
+/// gives at a place, the row with it in the list shows what the stage says.
+pub(in crate::cql) proof fn lemma_sorted_texts_itself(
+    g: Ground,
+    w: World,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    array: Text,
+    at: ByteSpan,
+    order: Dir,
+    by: Order,
+    values: formal::Json,
+    r: formal::Json,
+    x: means::Term,
+    held: Value,
+    here: Scope,
+)
+    requires
+        sound(g, query, cols, row),
+        cols.lists.contains(list_column(array)),
+        !unnumbered(event_of(g, query, cols, row), array),
+        rows_asked(g).env == w.env,
+        sorts_texts(
+            choose|plan: formal::Json| #[trigger] sorts_texts(plan, by.formal(), values, r),
+            by.formal(),
+            values,
+            r,
+        ),
+        by_texts(by, order),
+        says_term(r, x),
+        forall|y: means::Term, there: Scope|
+            says_term(values, y) && #[trigger] crate::told::alike(there, here)
+                ==> #[trigger] term(w, y, there) == Ok::<Value, Stop>(held),
+        forall|maps: Maps| #[trigger]
+            elements(held, maps) == elements_of(asked(g, query, cols, row), array),
+        forall|i: int|
+            0 <= i < elements_of(asked(g, query, cols, row), array).len() ==> #[trigger] elements_of(
+                asked(g, query, cols, row),
+                array,
+            )[i] is Str,
+        term(w, x, here) matches Ok(made) && list_set(row, new, array, made),
+    ensures
+        sound(g, query, list_in(cols, array), new),
+        exists|made: Event| #[trigger]
+            sort_does(query, cols, array, false, order is Desc, array, at)(
+                g,
+                event_of(g, query, cols, row),
+                made,
+            ) && alike(made, event_of(g, query, list_in(cols, array), new)),
+{
+    let items = elements_of(asked(g, query, cols, row), array);
+    lemma_sorted_texts_worth(rows_asked(g), w, order, by, values, r, x, items, held, here);
+    let turn = choose|turn: Seq<int>|
+        {
+            let sorted = Seq::new(items.len(), |i: int| items[turn[i]]);
+            &&& #[trigger] is_order(turn, items.len())
+            &&& arranged(rows_asked(g), sorted, false, order is Desc)
+            &&& term(w, x, here) == Ok::<Value, Stop>(one(Value::List(sorted)))
+        };
+    assert(Seq::new(items.len(), |i: int| items[turn[i]]) =~= in_turn(items, turn));
+    lemma_sorted_itself(g, query, cols, row, new, array, false, order is Desc, at, turn);
 }
 
 } // verus!

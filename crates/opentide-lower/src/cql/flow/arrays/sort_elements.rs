@@ -17,7 +17,8 @@ use crate::cql::stages::Asked;
 use crate::cql::stages::rows::{ReadAs, arranged, folded, stand};
 #[cfg(verus_keep_ghost)]
 use crate::told::expanded::{
-    Opening, cell, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of, spread,
+    Opening, cell, elements, lemma_count, lemma_expand_tells, lemma_row_is, lists_of, rows_of,
+    spread,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::folded::{every, group_at, group_own, lemma_one_row, row_said};
@@ -161,7 +162,8 @@ pub(in crate::cql) proof fn lemma_sorted_input(
 }
 
 /// An `expand` of a column of one row that holds a list, in place, gives a row for each
-/// element, in order, with the element in the column.
+/// element, in order, with the element in the column. A value that is no list is one
+/// element, and `missing` none.
 pub(in crate::cql) proof fn lemma_elements_table(
     w: World,
     p: means::Plan,
@@ -169,6 +171,7 @@ pub(in crate::cql) proof fn lemma_elements_table(
     t: Tuple,
     each: Text,
     items: Seq<Value>,
+    v: Value,
 )
     requires
         p matches means::Plan::Expand { input, columns, index, missing, empty, maps } && columns
@@ -176,7 +179,8 @@ pub(in crate::cql) proof fn lemma_elements_table(
             w.env,
             empty,
         ) is Drop && table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![t]),
-        cell(t, each) == Value::List(items),
+        cell(t, each) == v,
+        forall|maps: Maps| #[trigger] elements(v, maps) == items,
     ensures
         table(w, p, at) matches Ok(rows) && rows.len() == items.len() && forall|i: int|
             0 <= i < items.len() ==> value_at((#[trigger] rows[i]).row, each) == one(items[i]),
@@ -198,7 +202,7 @@ pub(in crate::cql) proof fn lemma_elements_table(
         }
         let lists = lists_of(t, o);
         assert(lists.len() == 1);
-        assert(lists[0] == items);
+        assert(lists[0] == elements(v, o.maps));
         assert(opentide_semantics::nodes::longest(lists) == items.len()) by {
             reveal_with_fuel(opentide_semantics::nodes::longest, 3);
         }
@@ -586,6 +590,7 @@ pub(in crate::cql) proof fn lemma_sorted_term(
     each: Text,
     list: Text,
     items: Seq<Value>,
+    held: Value,
     value: spec_fn(Record) -> Value,
     by: spec_fn(Record) -> Seq<Value>,
     good: spec_fn(Record) -> bool,
@@ -638,7 +643,8 @@ pub(in crate::cql) proof fn lemma_sorted_term(
             &&& (*one_row matches means::Plan::Values { columns: named, rows } && named.len() == 1
                 && rows.len() == 1 && rows[0].len() == 1 && rows[0][0] is Const)
         },
-        as_map(given).contains_key(list) && as_map(given)[list] == Value::List(items),
+        as_map(given).contains_key(list) && as_map(given)[list] == held,
+        forall|maps: Maps| #[trigger] elements(held, maps) == items,
         own(each) && forall|i: int| 0 <= i < each.len() ==> each[i] != '.',
         forall|row: Record, i: int|
             0 <= i < items.len() && value_at(row, each) == one(#[trigger] items[i])
@@ -696,13 +702,11 @@ pub(in crate::cql) proof fn lemma_sorted_term(
             if let means::Plan::Expand { input: mapped, .. } = *input {
                 let below = here.part(0);
                 let bottom = below.part(0);
-                assert(bottom.params.contains_key(list) && bottom.params[list] == Value::List(
-                    items,
-                ));
-                lemma_sorted_input(w, *mapped, bottom, each, list, Value::List(items));
+                assert(bottom.params.contains_key(list) && bottom.params[list] == held);
+                lemma_sorted_input(w, *mapped, bottom, each, list, held);
                 let first = table(w, *mapped, bottom)->Ok_0;
                 assert(first =~= seq![first[0]]);
-                lemma_elements_table(w, *input, below, first[0], each, items);
+                lemma_elements_table(w, *input, below, first[0], each, items, held);
                 let rows = table(w, *input, below)->Ok_0;
                 assert forall|k: int| 0 <= k < rows.len() implies good(#[trigger] rows[k].row) by {
                     assert(value_at(rows[k].row, each) == one(items[k]));
