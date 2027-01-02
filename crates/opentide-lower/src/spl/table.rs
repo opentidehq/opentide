@@ -477,7 +477,10 @@ impl Table {
     }
 
     /// Whether every column is known by name, but for some that begin with `_`.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            r == (self.closed || self.listed is Some),
+    )]
     pub(super) fn is_known(&self) -> bool {
         self.closed || self.listed.is_some()
     }

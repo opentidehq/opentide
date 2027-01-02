@@ -192,7 +192,7 @@ proof fn lemma_rows_hold_none(s: Searched, cols: Layout, rows: Seq<Record>)
 
 /// Nor is there more in the rows than one count can hold.
 #[verifier::spinoff_prover]
-proof fn lemma_count_reached(
+pub(in crate::spl) proof fn lemma_count_reached(
     s: Searched,
     cols: Layout,
     by: Seq<Text>,
@@ -393,6 +393,15 @@ proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
     lemma_chain_later(g, whole, of);
     lemma_chain_no_list(g, whole, of);
     lemma_chain_no_stream(g, whole, of);
+    assert(!super::whole::has_box(of)) by {
+        reveal(is_eval);
+        reveal(is_stats);
+        assert forall|i: int| 0 <= i < of.stages@.len() implies !super::boxed::is_boxed(
+            #[trigger] of.stages@[i],
+        ) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3);
+        }
+    }
 }
 
 /// Some run meets what the theorem takes for granted of this search, for any module.

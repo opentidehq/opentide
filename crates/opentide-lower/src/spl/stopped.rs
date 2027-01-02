@@ -21,6 +21,9 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::boxed::boxed_name;
+
+#[cfg(verus_keep_ghost)]
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::begun::{refused, refuses};
@@ -103,7 +106,8 @@ pub(in crate::spl) open spec fn stops_on(of: Stage) -> bool {
         Does::Eval(_) | Does::Columns(_) | Does::Rename(_) | Does::Fill(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Nomv(_) | Does::Convert(_) | Does::Bin(_) => true,
         Does::Counts(_) | Does::Top(_) | Does::Lookup(_) | Does::Mvexpand(_) => true,
-        Does::Head(_) | Does::Unread | Does::Dedup(_) | Does::Sort(_) => true,
+        Does::Unread => !boxed_name(of.name@),
+        Does::Head(_) | Does::Dedup(_) | Does::Sort(_) => true,
         _ => false,
     }
 }
@@ -138,7 +142,7 @@ pub(in crate::spl) open spec fn is_over(j: formal::Json, of: formal::Json) -> bo
 // ---- One plan
 /// A plan stops where the one that it reads does.
 #[verifier::spinoff_prover]
-proof fn lemma_over_fails(w: World, p: means::Plan)
+pub(in crate::spl) proof fn lemma_over_fails(w: World, p: means::Plan)
     requires
         input_of(p) matches Some(input) && fails(w, input),
     ensures

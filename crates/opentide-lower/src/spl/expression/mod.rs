@@ -346,12 +346,13 @@ pub(in crate::spl) open spec fn asked(
     &&& answers_no_span(on.env)
 }
 
-/// Whether no answer of Splunk's own, to a box that says nothing of its answer, is or has a
+/// Whether no value that Splunk answers, to a box that says nothing of its answer, is or has a
 /// length of time, which Splunk has as its seconds, or is a list without values, which
 /// Splunk has as nothing.
 pub(in crate::spl) open spec fn answers_no_span(e: opentide_semantics::env::Env) -> bool {
     forall|a: opentide_semantics::env::Ask|
-        a.call.holds is None && #[trigger] (e.boxes)(a) is Gives ==> no_span((e.boxes)(a)->Gives_0)
+        a.call.holds is None && a.call.reads is Args && #[trigger] (e.boxes)(a) is Gives
+            ==> no_span((e.boxes)(a)->Gives_0)
 }
 
 /// Whether a value is no length of time and has none in it, and is no list without values.
@@ -1540,7 +1541,14 @@ fn reads(of: &Expr) -> Vec<Read> {
     found
 }
 
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        match *of {
+            Read::Name(a) => r matches Read::Name(b) && a@ == b@,
+            Read::Field(a) => r matches Read::Field(b) && a@ == b@,
+            Read::Text(a) => r matches Read::Text(b) && a@ == b@,
+        },
+)]
 fn again(of: &Read) -> Read {
     match of {
         Read::Name(name) => Read::Name(name.clone()),

@@ -5,17 +5,25 @@ use super::assigned::all_whole;
 use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
 };
+#[cfg(verus_keep_ghost)]
+use super::boxed::{boxed_so, is_boxed, lemma_macro_stage};
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
 use super::expression::{groups, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
+use super::filed::filed_so;
+#[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
+#[cfg(verus_keep_ghost)]
+use super::flows::{flows, lemma_goes_on_itself};
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::started::{made_may, made_so, whole_seconds};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, own};
@@ -64,10 +72,17 @@ impl Lowering<'_> {
     /// rows of this one, which is said of a `chart` only.
     #[verus_spec(r =>
         ensures
-            !(of.name@ == "chart"@ && read) ==> stage_said(*old(self), table, *final(self), r.table, *of, first),
+            !(of.name@ == "chart"@ && read) || is_boxed(*of) ==> stage_said(*old(self), table, *final(self), r.table, *of, first),
             told_stage(cols_of(table), *of) && stops_on(*of) && !first && !(of.name@ == "chart"@ && read) && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
             first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
+            first ==> made_so(*old(self), *final(self), r.table, *of),
+            first ==> (of.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *of, asks)),
+            first ==> (is_boxed(*of) ==> boxed_so(*old(self), *final(self), r.table, *of)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "an arm for each command")
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool, read: bool) -> Made {
         proof! {
@@ -99,6 +114,21 @@ impl Lowering<'_> {
                     Ok(table) => Ok(table),
                     Err(table) => super::turned::tailed(self.session.profile(), of, cut, table),
                 }
+            }
+            Does::Unread
+                if of.name.as_str() == "transaction" || of.name.as_str() == "timechart" =>
+            {
+                let from = table;
+                proof_decl! { let ghost (was, before) = (*self, from); }
+                let to = super::boxed::of_command(self.session.profile(), of, from, first);
+                proof! {
+                    lemma_goes_on_itself(was);
+                    lemma_macro_stage(was, before, to, *of, first);
+                }
+                return Made {
+                    table: to,
+                    left_out: None,
+                };
             }
             Does::Unread => match super::turned::unread(of, table) {
                 Ok(made) => return made,
@@ -137,6 +167,35 @@ impl Lowering<'_> {
                 },
             },
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
+            Does::Macro(called) => {
+                let from = table;
+                proof_decl! { let ghost (was, before) = (*self, from); }
+                let to = super::boxed::of_macro(called, from, first);
+                proof! {
+                    lemma_goes_on_itself(was);
+                    lemma_macro_stage(was, before, to, *of, first);
+                }
+                return Made {
+                    table: to,
+                    left_out: None,
+                };
+            }
+            Does::Makeresults(false) if first => match super::started::made_rows(of) {
+                Some(table) => {
+                    proof! {
+                        lemma_goes_on_itself(*self);
+                        let was = *self;
+                        if was.elements() == Map::empty() && whole_seconds(was.whole()) {
+                            assert(flows(was, table, made_may(was.whole(), *of)));
+                        }
+                    }
+                    return Made {
+                        table,
+                        left_out: None,
+                    };
+                }
+                None => Err(table),
+            },
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),
@@ -435,7 +494,8 @@ impl Lowering<'_> {
             .collect()
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only `other_stage` calls it: for a stage that no proved function
+    // took, whose profile row says `Code`, and that writes the rows away or has only known options
     fn coded_stage(
         &mut self,
         name: &str,
@@ -556,7 +616,8 @@ impl Lowering<'_> {
         Ok(made.into())
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only a `rename` that `renamed::renamed` gives back comes here: a
+    // pair with a `*`, or pairs that meet
     fn rename(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Rename(Some(pairs)) = &of.does else {
             return Err(table);
@@ -599,7 +660,9 @@ impl Lowering<'_> {
     }
 
     /// `rex mode=sed`.
-    // unproved(pending #5244): what `replace` gives is not proved (`expression/texts.rs`).
+    // unproved(pending #5244): only `erex`, and a `rex` that `extracted::extracted` gives back: an
+    // option other than `field` and `max_match`, a `max_match` but 0 and 1, a pattern too long for
+    // its groups, a group that it cannot write, or an empty field name
     fn rex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Rex(Some(inside)) = &of.does else {
             return Err(table);
@@ -634,8 +697,9 @@ impl Lowering<'_> {
     }
 
     /// `fillnull` without names: every column, where the search says which there are.
-    // unproved(pending #5244): which columns it fills, and so what is known of them after it, is
-    // the environment's to say.
+    // unproved(pending #5244): only a `fillnull` that `filled::filled` does not take comes here:
+    // one without names, with an option but one `value`, or of an empty name, a `*`, `_time` or a
+    // column of times
     fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let with = option(of, "value").unwrap_or("0").to_owned();
         if !matches!(&of.does, Does::Fill(Some(names)) if names.is_empty()) {
@@ -667,7 +731,9 @@ impl Lowering<'_> {
     }
 
     /// `head` and `tail` of a number that the meaning leaves open: 0, and `+5`.
-    // unproved(pending #5244): the meaning says nothing of them.
+    // unproved(pending #5244): only what `headed::headed` and `turned::tailed` give back comes
+    // here: a condition, another option than `limit`, both a number and `limit`, 0, or no number
+    // that they read
     fn head(&mut self, head: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Head(cut) = &of.does else {
             return Err(table);
@@ -705,7 +771,8 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.keep(limit, Keys::None, order)))
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): reached by `append` and `join` after the first stage; an `append`
+    // that only streams, after stages that do, goes to `Lowering::woven_rows` instead
     fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         match &of.does {
             Does::Append(Some(pipeline)) if of.options.is_empty() => {
@@ -826,7 +893,8 @@ impl Lowering<'_> {
         Ok(table)
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only an `inputlookup` at the start of a search that
+    // `filed::of_file` gives back comes here
     fn inputlookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Inputlookup(Some(lookup)) = &of.does else {
             return Err(table);
@@ -851,7 +919,9 @@ impl Lowering<'_> {
         Ok(self.kept(table, lookup.terms.as_ref()))
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only a `convert` that `converted::dated` gives back comes here: an
+    // option but `timeformat`, a format that a module writes otherwise, or functions that are not
+    // at most 16 `ctime` of names that are told
     fn convert(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let format = option(of, "timeformat").unwrap_or("%m/%d/%Y %H:%M:%S");
         let Some(format) = super::expression::format_of(format) else {
@@ -937,7 +1007,7 @@ pub(super) fn numbered(of: Term, group: u32) -> Term {
 }
 
 /// `num` of `convert`: of each value the number it starts with, as it is written.
-// unproved(pending #5244): it goes by a pattern.
+// unproved(pending #5244): only the old `convert` calls it
 fn leading_number(of: super::expression::Val) -> Term {
     if of.list {
         let one = numbered(Term::element("it"), 0);
@@ -953,7 +1023,7 @@ fn leading_number(of: super::expression::Val) -> Term {
 
 /// Rows that stay where they are when the columns for which `lost` holds change: their keys
 /// become columns of the module's own.
-// unproved(pending #5244)
+// unproved(pending #5244): only `moved` calls it, so only the old `rename` reaches it
 fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
     let mut reads = Vec::new();
     if let Running::By(keys) = &table.order {
@@ -965,7 +1035,7 @@ fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
     super::pins::pinned(table, &reads)
 }
 
-// unproved(pending #5244)
+// unproved(pending #5244): only the old `rename` calls it, for what `renamed::renamed` gives back
 fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Table {
     let mut table = pinned(table, |read| read == own(old) || read == own(new));
     let known = table.may_have(old);
@@ -989,7 +1059,7 @@ fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Tabl
 /// `b`, and `a as b, c as a` works as written. The first holds only where some row of the results has
 /// a value in each of `a` and `b`, and a search does not say so: the answer is not known. No such rule
 /// holds for more pairs that meet this way.
-// unproved(pending #5244)
+// unproved(pending #5244): only the old `rename` calls it, for what `renamed::renamed` gives back
 fn renamed(pairs: Vec<(String, String)>, table: &Table) -> Option<Vec<(String, String)>> {
     let mut all: Vec<(String, String)> = Vec::new();
     for (old, new) in pairs {
@@ -1015,7 +1085,7 @@ fn renamed(pairs: Vec<(String, String)>, table: &Table) -> Option<Vec<(String, S
 }
 
 /// The columns a term reads.
-// unproved(pending #5244)
+// unproved(pending #5244): only `pinned` calls it, so only the old `rename` reaches it
 pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
     use opentide_mir::Kind as Is;
     match &of.kind {
@@ -1033,7 +1103,7 @@ pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
 }
 
 /// `s/a/b/g`: what is replaced, with what, and whether only once.
-// unproved(pending #5244)
+// unproved(pending #5244): only the old `rex` calls it
 fn sed(of: &str) -> Option<(String, String, bool)> {
     let rest = of.strip_prefix('s')?;
     let by = rest.chars().next().filter(|c| !c.is_alphanumeric())?;
@@ -1100,7 +1170,8 @@ pub(in crate::spl) fn goes_on(regex: &str, new: &str) -> bool {
 const LONG: usize = 2000;
 
 /// Whether every match has a character. A part that never matches is not said to.
-// unproved(pending #5244)
+// unproved(library): what it says is of `regex_syntax`'s tree of a pattern, which Verus does not
+// read
 fn takes_some(of: &regex_syntax::hir::Hir) -> bool {
     of.properties().minimum_len().is_some_and(|least| least > 0)
 }
@@ -1131,7 +1202,8 @@ fn simple_classes(regex: &str) -> bool {
 }
 
 /// Whether a pattern matches nothing at a place only where it matches nothing longer there.
-// unproved(pending #5244)
+// unproved(library): what it says is of `regex_syntax`'s tree of a pattern, which Verus does not
+// read
 fn nothing_last(of: &regex_syntax::hir::Hir) -> bool {
     use regex_syntax::hir::HirKind;
     match of.kind() {

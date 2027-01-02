@@ -32,6 +32,20 @@ impl Aggregates {
         Term::field(&name, None)
     }
 
+    /// Whether one of them reads a column that one of them makes.
+    // unproved(pending #5244): `beside::reads_as_came` is what is proved of it
+    pub(super) fn reads_back(&self, table: &Table) -> bool {
+        let mut reads = Vec::new();
+        for one in &self.all {
+            super::stages::fields_of(one.draft(), &mut reads);
+        }
+        let mut made = Vec::new();
+        for (name, _) in &self.columns {
+            super::stages::fields_of(table.read(name).draft(), &mut made);
+        }
+        made.iter().any(|name| reads.contains(name))
+    }
+
     /// How many rows meet a test.
     // unproved(pending #5244)
     fn hide_rows(&mut self, meets: Predicate) -> Term {

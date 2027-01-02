@@ -50,6 +50,7 @@ fn lays_out(of: &Does) -> bool {
             | Does::Bin(_)
             | Does::Top(_)
             | Does::Counts(_)
+            | Does::Macro(_)
     )
 }
 
@@ -69,8 +70,18 @@ fn shown_only(name: &str) -> bool {
     )
 }
 
+/// Whether a stage is a box of which something is said (`boxed::is_boxed`).
+fn is_boxed(of: &Stage) -> bool {
+    matches!(of.does, Does::Macro(_))
+        || matches!(of.does, Does::Unread)
+            && matches!(of.name.as_str(), "transaction" | "timechart")
+}
+
 /// What is known of the order after a stage (`laid::order_next`).
 fn order_next(before: u8, of: &Stage) -> u8 {
+    if is_boxed(of) {
+        return 0;
+    }
     let turned = u8::from(before >= 2);
     match &of.does {
         Does::Head(_) if of.name != "head" => turned,
@@ -79,13 +90,16 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Counts(_) if of.name == "stats" => 1,
         Does::Counts(_) if of.name == "chart" => 0,
         Does::Sort(_) | Does::Mvexpand(_) => 1,
-        Does::Convert(_) | Does::Top(_) => 0,
+        Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
 }
 
 /// Whether a stage is told of a table of whose order this is known (`laid::runs_at`).
 fn runs_at(kind: u8, of: &Stage) -> bool {
+    if is_boxed(of) {
+        return true;
+    }
     match &of.does {
         Does::Head(_) => kind >= 2 || kind == 1 && of.name == "head",
         Does::Unread => kind >= 2 || shown_only(&of.name),
@@ -182,16 +196,26 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
     match &of.stages[0].does {
         Does::Search(Some(_)) => {}
         Does::Tstats(tstats) => {
-            kind = 1;
+            // Of the order of a span's groups nothing is said.
+            kind = u8::from(!of.stages[0].options.iter().any(|one| one.name == "span"));
             let terms = tstats.terms.as_ref().and_then(|of| of.terms.as_ref());
             if terms.is_some_and(has_rows) {
                 all.push("`tstats` of a subsearch".to_owned());
             }
-            // Its groups are proved (`tallied_span`), and not yet put in the whole.
-            if of.stages[0].options.iter().any(|one| one.name == "span") {
-                all.push("`tstats` with a span".to_owned());
-            }
         }
+        Does::Makeresults(false)
+            if of.stages[0].name == "makeresults"
+                && of.stages[0].options.len() <= 1
+                && of.stages[0].options.iter().all(|one| {
+                    one.name == "count"
+                        && !one.joins
+                        && one.value.parse::<u32>().is_ok_and(|n| n <= 1000)
+                }) =>
+        {
+            kind = 0;
+        }
+        Does::Inputlookup(Some(_)) | Does::Macro(_) => kind = 0,
+        Does::Unread if is_boxed(&of.stages[0]) => kind = 0,
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
     let between = of.stages.len().saturating_sub(1).max(1);
@@ -204,6 +228,9 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
     for (i, stage) in of.stages.iter().enumerate().skip(1) {
         if stage.name == "chart" && super::charted::is_order_read(&of, i) {
             all.push("a `chart` whose order is read".to_owned());
+        }
+        if !is_boxed(stage) && of.stages[..i].iter().any(is_boxed) {
+            all.push(format!("after a box: {}", stage.name));
         }
         if !runs_at(kind, stage) {
             all.push(format!("an order that is not known: {}", stage.name));
@@ -280,7 +307,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(368, &all);
+    at_least(407, &all);
 }
 
 #[test]
@@ -294,10 +321,10 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(46, &all);
+    at_least(50, &all);
 }
 
-/// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
+/// Detection rules that are in use, most of which begin with `tstats`. One is of the theorem:
 /// each has a macro that nobody gave as a stage, and those that begin with `tstats` have another
 /// among its parts.
 #[test]
@@ -316,5 +343,27 @@ fn the_detection_rules() {
         .count();
     println!("{begin} of {} rules begin with tstats", all.len());
     assert!(begin > 0, "no rule begins with tstats");
-    at_least(0, &all);
+    at_least(1, &all);
+}
+
+/// Something is said of a box at the end, and of boxes one after another, and nothing of another
+/// stage after one; and nothing of a `streamstats` that reads what it writes.
+#[test]
+fn what_is_left_out() {
+    let told = |search: &str| kept_out(search).is_some_and(|why| why.is_empty());
+    for search in [
+        "index=main | `m`",
+        "index=main | `m` | timechart count",
+        "index=main | streamstats current=f sum(n) as s",
+    ] {
+        assert!(told(search), "{search}");
+    }
+    for search in [
+        "index=main | `m` | stats sum(n) as s by h",
+        "`m` | head 1",
+        "index=main | streamstats current=f sum(n) as n",
+        "index=main | streamstats current=f count as n sum(n) as s",
+    ] {
+        assert!(!told(search), "{search}");
+    }
 }

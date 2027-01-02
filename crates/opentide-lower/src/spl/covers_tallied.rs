@@ -89,11 +89,12 @@ pub(in crate::spl) open spec fn with_times(items: Seq<Item>) -> bool {
     &&& is_of_time(items[2], "max"@, "lastTime"@)
 }
 
-/// What is asked there: each of the rows or of their times, and none a sum.
+/// What is asked there: each of the rows or of their times, and none a sum or a `range`.
 spec fn asks_times(asks: Seq<Asked>) -> bool {
     forall|j: int|
         0 <= j < asks.len() ==> !((#[trigger] asks[j]).function is Sum) && !(
-        asks[j].function is Percentile) && (asks[j].of is Rows || asks[j].of == Of::Field("_time"@))
+        asks[j].function is Percentile) && !(asks[j].function is Range) && (asks[j].of is Rows
+            || asks[j].of == Of::Field("_time"@))
 }
 
 /// Whether a stage is `tstats count where index=main a=b by x`, or that with the first and the
@@ -322,6 +323,7 @@ proof fn lemma_reads_times(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: S
 {
     hide(held_in);
     hide(texts_found);
+    hide(super::counted_range::range_fits);
     hide(super::counted_sums::sum_fits);
     assert forall|j: int| 0 <= j < asks.len() implies texts_found(
         s,
@@ -435,7 +437,7 @@ pub(in crate::spl) proof fn check_ready(g: Ground, whole: Whole, of: Stage, tsta
 
 // ---- By the hour
 /// Whether a stage is `tstats count where index=main a=b by _time span=1h`, or that by `_time, h`.
-spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
+pub(in crate::spl) open spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
     &&& quiet(of) && filling(of) is None && spanning(of) == Some(seq!['1', 'h'])
     &&& !tstats.has_macro && !(tstats.source is Other) && is_one(source_of(tstats))
     &&& tstats.terms matches Some(search) && is_first(search)
@@ -444,13 +446,13 @@ spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
 }
 
 /// Whether the keys are `_time`, or `_time` and `h`.
-spec fn is_by_time(by: Seq<Text>) -> bool {
+pub(in crate::spl) open spec fn is_by_time(by: Seq<Text>) -> bool {
     by == seq!["_time"@] || by == seq!["_time"@, "h"@]
 }
 
 /// A stage with `span=1h` alone has such options.
 #[verifier::spinoff_prover]
-proof fn check_hour(of: Stage)
+pub(in crate::spl) proof fn check_hour(of: Stage)
     requires
         of.options@.len() == 1,
         !of.options@[0].joins,
@@ -512,7 +514,7 @@ proof fn lemma_told_hours(items: Seq<Item>, by: Seq<Text>)
 
 /// Something is said of it.
 #[verifier::spinoff_prover]
-proof fn check_told_hours(of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_told_hours(of: Stage, tstats: Tstats)
     requires
         is_hourly(of, tstats),
     ensures
@@ -546,6 +548,7 @@ proof fn lemma_hour_ready(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: Se
         span_ready(s, by, Span::Fixed(3600 * terms::nanos()), asks, rows),
 {
     hide(held_in);
+    hide(super::counted_range::range_fits);
     hide(super::counted_sums::sum_fits);
     hide(few_texts);
     hide(members);
@@ -570,7 +573,7 @@ proof fn lemma_hour_ready(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: Se
 
 /// The run is within what it is proved for.
 #[verifier::spinoff_prover]
-proof fn check_hours_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_hours_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
     requires
         is_hourly(of, tstats),
         g.run == its_run(),
