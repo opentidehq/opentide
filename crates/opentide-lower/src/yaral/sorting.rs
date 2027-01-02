@@ -1105,8 +1105,8 @@ impl Lowering<'_, '_> {
                 needs_told(*self, *expr, told),
                 needs@.len() == told.len() + n,
                 forall|k: int| 0 <= k < told.len() ==> #[trigger] needs@[k] == told[k],
-                forall|k: int| told.len() <= k < needs@.len() ==> {
-                    &&& btree_set_inv(&#[trigger] needs@[k])
+                forall|k: int| #![trigger needs@[k]] told.len() <= k < needs@.len() ==> {
+                    &&& btree_set_inv(&needs@[k])
                     &&& needs@[k]@ == set![of@[k - told.len()]]
                 },
             decreases of@.len() - n,
@@ -1121,8 +1121,8 @@ impl Lowering<'_, '_> {
             proof_decl! { let ghost had = needs@; }
             needs.push(one);
             proof! {
-                assert forall|k: int| told.len() <= k < needs@.len() implies {
-                    &&& btree_set_inv(&#[trigger] needs@[k])
+                assert forall|k: int| #![trigger needs@[k]] told.len() <= k < needs@.len() implies {
+                    &&& btree_set_inv(&needs@[k])
                     &&& needs@[k]@ == set![of@[k - told.len()]]
                 } by {
                     if k < had.len() {
@@ -1162,7 +1162,7 @@ impl Lowering<'_, '_> {
                         assert(has_need(all, s));
                     }
                 }
-                assert forall|k: int| 0 <= k < all.len() implies btree_set_inv(&#[trigger] all[k]) by {
+                assert forall|k: int| #![trigger all[k]] 0 <= k < all.len() implies btree_set_inv(&all[k]) by {
                     if k < told.len() {
                         assert(all[k] == told[k]);
                     }
@@ -1412,7 +1412,7 @@ fn put_in_order(out: &mut Vec<BTreeSet<usize>>, set: BTreeSet<usize>) {
     proof! {
         assert(out@ =~= had.insert(at as int, added));
         if btree_set_inv(&added) && sets_kept(had) {
-            assert forall|k: int| 0 <= k < out@.len() implies btree_set_inv(&#[trigger] out@[k]) by {
+            assert forall|k: int| #![trigger out@[k]] 0 <= k < out@.len() implies btree_set_inv(&out@[k]) by {
                 if k < at {
                     assert(out@[k] == had[k]);
                 } else if k > at {
