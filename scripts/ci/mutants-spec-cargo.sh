@@ -10,9 +10,10 @@
 #
 # The proof is `cargo run -p xtask-verus` (the driver apart from xtask, #2716) on the mutant's
 # `--package`s: Verus compiles the mutated tree under its own Rust and proves those crates only.
-# Of a crate with files in MUTANTS_PROOF_FILES it proves the file that the mutant changed, or, for the
-# baseline, those files: a mutant changes the body of a proved function, whose callers know its
-# contract alone, so no other module can refuse it. All of `opentide-lower` takes hours (#6232).
+# Of those it proves the file that the mutant changed or, for the baseline, each file with a mutant of
+# this run, which cargo-mutants lists in `mutants.json` before it starts: a mutant changes the body of
+# a proved function, whose callers know its contract alone, so no other module can refuse it. All of
+# `opentide-lower` takes hours (#6232). Without that list each crate is proved whole.
 #
 # A proof that could not run is neither: xtask-verus exits 1 when Verus refuses the crate, and with
 # another status when Verus did not start or did not finish (2: not installed, the solver or the
@@ -20,10 +21,9 @@
 # cargo-mutants reads any failure of this phase as a caught mutant, so the wrapper also writes
 # the status to MUTANTS_PROOF_ERRORS, and the shard fails on it (mutants-shard.sh).
 #
-# Environment: OPENTIDE_REAL_CARGO, the cargo to run (default `cargo`); MUTANTS_PROOF_FILES, the
-# files with the night's mutants, one a line (default: none, and each crate is proved whole);
-# MUTANTS_PROOF_ERRORS, a file that gets one line for each proof that could not run (default: none
-# is written).
+# Environment: OPENTIDE_REAL_CARGO, the cargo to run (default `cargo`); MUTANTS_OUT, the
+# run's output folder (default: `mutants.out`, as cargo-mutants'); MUTANTS_PROOF_ERRORS, a file that
+# gets one line for each proof that could not run (default: none is written).
 set -u
 real="${OPENTIDE_REAL_CARGO:-cargo}"
 
@@ -41,13 +41,26 @@ if [ "${phase}" = test ]; then
   # Each proof's arguments, one proof a line: the crates proved whole are one, and each other one.
   packages=()
   proofs=()
+  mutated=""
+  list="${MUTANTS_OUT:-mutants.out}/mutants.json"
+  if [ -f "${list}" ]; then
+    # A list that can't be read is an error of the shard, not a caught mutant.
+    mutated="$(python3 -c '
+import json, sys
+print(*sorted({mutant["file"] for mutant in json.load(open(sys.argv[1], encoding="utf-8"))}), sep="\n")
+' "${list}")" || {
+      echo "mutants-spec-cargo: ${list} could not be read" >&2
+      [ -z "${MUTANTS_PROOF_ERRORS-}" ] || echo "${list} could not be read" >> "${MUTANTS_PROOF_ERRORS}"
+      exit 2
+    }
+  fi
   for arg in "$@"; do
     case "${arg}" in
       # `name@version` when two versions of a package are in the tree.
       --package=*)
         name="${arg#--package=}"
         name="${name%%@*}"
-        mapfile -t files < <(grep -e "^crates/${name}/" <<< "${MUTANTS_PROOF_FILES-}")
+        mapfile -t files < <(grep -e "^crates/${name}/" <<< "${mutated}")
         if [ "${#files[@]}" -eq 0 ]; then
           packages+=(-p "${name}")
           continue

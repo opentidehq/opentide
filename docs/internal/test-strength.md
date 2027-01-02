@@ -506,7 +506,8 @@ same time boxes, shards and packing, and a base of its own (`nightly_mutants.py 
   whole crate, so the job has the proof jobs' swap.
   A mutant that fails to verify is *caught* (by the proof); one that verifies runs the tests, and
   one the tests also pass is *missed*, a spec gap. The baseline is the same two steps on the
-  unmutated tree, with every file the night mutates, so a file that does not verify fails the shard, as any failing baseline does.
+  unmutated tree, with every file the shard mutates, so a file that does not verify fails the shard,
+  as any failing baseline does.
   A proof that *could not run* (Verus did not start or did not finish, a crate with no proof)
   catches nothing: `xtask-verus` exits 1 only when cargo counts errors in the crate's own code, the
   shard is red with status 70 and its window is tested again the next night.

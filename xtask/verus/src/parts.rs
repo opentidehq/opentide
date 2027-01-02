@@ -323,7 +323,7 @@ fn read_crate(root: &Path, krate: &str) -> Result<(Vec<String>, Proved)> {
     let text = std::fs::read_to_string(&lib).with_context(|| format!("read {}", lib.display()))?;
     let declared =
         declared(&text).with_context(|| format!("read the modules of {}", lib.display()))?;
-    let sources = scope::sources_of(root, &src)?;
+    let sources = scope::every_source_of(root, &src)?;
     Ok((declared, proved(&src, &sources)?))
 }
 
@@ -376,7 +376,7 @@ pub fn of_files(root: &Path, crates: &[&str], files: &[String]) -> Result<Chosen
         bail!("--file proves files of one crate: give one -p");
     };
     let src = format!("crates/{krate}/src");
-    let sources = scope::sources_of(root, &src)?;
+    let sources = scope::every_source_of(root, &src)?;
     let mut selection = Selection {
         modules: Vec::new(),
         root: false,

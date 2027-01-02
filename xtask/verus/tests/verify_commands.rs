@@ -797,6 +797,28 @@ fn a_file_proves_the_modules_written_in_it_alone() {
     assert!(!log.contains("--verify-root"), "{log}");
 }
 
+/// `spl/counted_tests.rs` counts SPL's tests (`count(eval(..))`) and is no test of ours: the parts
+/// left it out by its name, and no job of CI proved it.
+#[test]
+fn a_proof_in_a_file_named_as_a_test_is_proved_too() {
+    let fake = Fake::new("file-tests");
+    fake.report(&[(SPLIT, 3.0)]);
+    fake.counts(&[(SPLIT, 1_000_000)]);
+    for args in [
+        &["--file", "crates/opentide-lower/src/spl/counted_tests.rs"][..],
+        &["--part", "5"],
+    ] {
+        let output = fake.run(&[&["-p", SPLIT][..], args].concat());
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {}", text(&output));
+        let log = fake.log("verus.log");
+        assert!(
+            log.contains("--verify-only-module spl::counted_tests "),
+            "{args:?}: {log}"
+        );
+        std::fs::remove_file(fake.dir.join("verus.log")).unwrap();
+    }
+}
+
 #[test]
 fn a_file_is_refused_where_it_is_none_of_the_one_crate() {
     let fake = Fake::new("file-refused");
@@ -812,6 +834,15 @@ fn a_file_is_refused_where_it_is_none_of_the_one_crate() {
             "is no source of",
         ),
         (&["-p", SPLIT, "--file", "src/none.rs"], "is no source of"),
+        (
+            &[
+                "-p",
+                SPLIT,
+                "--file",
+                "crates/opentide-lower/src/explain.rs",
+            ],
+            "holds no proof",
+        ),
         (
             &["-p", SPLIT, "--part", "1", "--file", lucene],
             "cannot be used",

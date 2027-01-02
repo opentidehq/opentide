@@ -59,13 +59,8 @@ case "${kind}" in
   tests) select=() ; runner=(cargo mutants) ;;
   spec)
     select=(--select)
-    # The proof of a mutant is its file's (mutants-spec-cargo.sh): the files the plan took.
-    planned=mutants-plan/planned.json
-    if [ -f "${planned}" ]; then
-      MUTANTS_PROOF_FILES="$(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1], encoding="utf-8")), sep="\n")' "${planned}")" \
-        || die "the plan's files could not be read"
-      export MUTANTS_PROOF_FILES
-    fi
+    # Where the wrapper finds the shard's mutants: it proves their files, not their crates.
+    export MUTANTS_OUT="${PWD}/mutants-shard/mutants.out"
     runner=(env "CARGO=${PWD}/scripts/ci/mutants-spec-cargo.sh" "OPENTIDE_REAL_CARGO=$(command -v cargo)" cargo-mutants mutants)
     ;;
   *) die "MUTANTS_KIND ${kind} is neither tests nor spec" ;;
