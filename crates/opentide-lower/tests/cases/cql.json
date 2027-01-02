@@ -21720,6 +21720,121 @@
   ]
  },
  {
+  "name": "groupBy reads an empty list of functions in parentheses",
+  "query": "groupBy(k, function=([]))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "a",
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "x": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "a"
+   },
+   {
+    "k": "b"
+   }
+  ]
+ },
+ {
+  "name": "groupBy reads a stats() of a list in parentheses",
+  "query": "groupBy(k, function=(stats([count()])))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "a",
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "x": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "a",
+    "_count": 2
+   },
+   {
+    "k": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "groupBy reads a stats() of a list",
+  "query": "groupBy(k, function=stats([count()]))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "k": "a",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "k": "a",
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "k": "b",
+     "x": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "a",
+    "_count": 2
+   },
+   {
+    "k": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
   "name": "a groupBy inside a groupBy",
   "query": "groupBy(method, function=[count(as=method_total), groupBy(statuscode, function=count(as=method_status_count))])",
   "covers": [

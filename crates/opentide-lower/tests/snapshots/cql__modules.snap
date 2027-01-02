@@ -2113,6 +2113,18 @@ groupBy(status_code, function=[])
 groupBy([status_code, ip], function=[])
 {"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[],"at":[0,39],"input":{"name":"events","node":"source"},"keys":[["status_code",{"args":[{"at":[0,39],"field":"status_code"}],"at":[0,39],"call":"cast","to":"string"}],["ip",{"args":[{"at":[0,39],"field":"ip"}],"at":[0,39],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
 
+## groupBy reads an empty list of functions in parentheses
+groupBy(k, function=([]))
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[],"at":[0,25],"input":{"name":"events","node":"source"},"keys":[["k",{"args":[{"at":[0,25],"field":"k"}],"at":[0,25],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
+## groupBy reads a stats() of a list in parentheses
+groupBy(k, function=(stats([count()])))
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[28,35],"name":"_count"}],"at":[0,39],"input":{"name":"events","node":"source"},"keys":[["k",{"args":[{"at":[0,39],"field":"k"}],"at":[0,39],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
+## groupBy reads a stats() of a list
+groupBy(k, function=stats([count()]))
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[27,34],"name":"_count"}],"at":[0,37],"input":{"name":"events","node":"source"},"keys":[["k",{"args":[{"at":[0,37],"field":"k"}],"at":[0,37],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
 ## a groupBy inside a groupBy
 groupBy(method, function=[count(as=method_total), groupBy(statuscode, function=count(as=method_status_count))])
 {"alert":null,"bounds":[{"max":{"from":"default","value":20000},"name":"groups of a groupBy() in another","reason":"A groupBy() in the functions of another keeps this many groups of each group of the outer one, which a node cannot say."}],"language":"cql","mir":"1.0","once":["events::1"],"plans":{"events::1":{"name":"events","node":"source"},"main":{"at":[0,111],"clash":"right","kind":"left","left":{"aggs":[{"agg":"count","at":[26,48],"name":"method_total"}],"at":[0,111],"input":{"at":[0,111],"node":"ref","plan":"events::1"},"keys":[["method",{"args":[{"at":[0,111],"field":"method"}],"at":[0,111],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"},"missing_key":"same","node":"join","on":[[{"at":[0,111],"field":"method"},{"at":[0,111],"field":"method"}]],"right":{"aggs":[{"agg":"count","at":[79,108],"name":"method_status_count"}],"at":[0,111],"input":{"at":[0,111],"node":"ref","plan":"events::1"},"keys":[["method",{"args":[{"at":[0,111],"field":"method"}],"at":[0,111],"call":"cast","to":"string"}],["statuscode",{"args":[{"at":[0,111],"field":"statuscode"}],"at":[0,111],"call":"cast","to":"string"}]],"missing_key":"same","node":"group"}}},"profile":"cql/1"}
