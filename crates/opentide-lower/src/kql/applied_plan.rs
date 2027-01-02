@@ -1862,7 +1862,9 @@ proof fn check_a_renamed_apply_is_covered(
                     < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
         }
         assert(covers_applied_list(q, t, x));
-        reveal(covers_applied_in_place);
+        assert(none_cast(x));
+        assert(covers_apply(q, t, s));
+        lemma_in_place(q, t, s);
     }
 }
 

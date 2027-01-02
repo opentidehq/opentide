@@ -2909,6 +2909,77 @@ proof fn lemma_covered_kinds(q: Asked, of: Source)
     hide(covers_workspace);
 }
 
+/// What a `print` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_print(q: Asked, of: Source)
+    requires
+        of.is is Print,
+    ensures
+        source(q, of) == tables::printed(q, of),
+{
+}
+
+/// What a name begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_named(q: Asked, of: Source)
+    requires
+        of.is is Named,
+    ensures
+        of.is matches Primary::Named(n) ==> source(q, of) == named_table(q, n),
+{
+}
+
+/// What a pipeline in brackets begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_of(q: Asked, of: Source)
+    requires
+        of.is is Of || of.is is Once,
+    ensures
+        of.is matches Primary::Of(t) ==> source(q, of) == tabled(q, t),
+        of.is matches Primary::Once(t) ==> source(q, of) == tabled(q, t),
+{
+}
+
+/// What a call begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_call(q: Asked, of: Source)
+    requires
+        of.is is Call,
+    ensures
+        of.is matches Primary::Call(e) ==> source(q, of) == tables::called_table(q, *e),
+{
+}
+
+/// What a `union` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_union(q: Asked, of: Source)
+    requires
+        of.is is Union,
+    ensures
+        source(q, of) == tables::joined::union_source(q, of),
+{
+}
+
+/// What a `datatable` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_written(q: Asked, of: Source)
+    requires
+        of.is is Written,
+    ensures
+        source(q, of) == tables::written_table(q, of),
+{
+}
+
+/// What a `range` begins with.
+#[verifier::spinoff_prover]
+proof fn lemma_source_is_points(q: Asked, of: Source)
+    requires
+        of.is is Points,
+    ensures
+        source(q, of) == tables::ranged(q, of),
+{
+}
+
 /// What a pipeline begins with, by its kind.
 #[verifier::spinoff_prover]
 proof fn lemma_source_is(q: Asked, of: Source)
@@ -2922,18 +2993,17 @@ proof fn lemma_source_is(q: Asked, of: Source)
         of.is is Written ==> source(q, of) == tables::written_table(q, of),
         of.is is Points ==> source(q, of) == tables::ranged(q, of),
 {
-    hide(covers_source);
-    hide(covers_tabular);
-    hide(tabled);
-    hide(named_table);
-    hide(tables::called_table);
-    hide(tables::printed);
-    hide(tables::joined::union_source);
-    hide(tables::written_table);
-    hide(tables::external_table);
-    hide(tables::finds::search_source);
-    hide(super::meaning::table_named);
-    hide(tables::ranged);
+    hide(source);
+    match of.is {
+        Primary::Print(_) => lemma_source_is_print(q, of),
+        Primary::Named(_) => lemma_source_is_named(q, of),
+        Primary::Of(_) | Primary::Once(_) => lemma_source_is_of(q, of),
+        Primary::Call(_) => lemma_source_is_call(q, of),
+        Primary::Union(_) => lemma_source_is_union(q, of),
+        Primary::Written(..) => lemma_source_is_written(q, of),
+        Primary::Points(..) => lemma_source_is_points(q, of),
+        _ => {},
+    }
 }
 
 /// So has one of this kind.
