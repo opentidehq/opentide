@@ -126,13 +126,8 @@ pub open spec fn gives_result(
 pub open spec fn answers(m: means::Module, query: Text) -> bool {
     &&& m.plans.contains_key("main"@)
     &&& exists|stages: Seq<Stage>, cols: Layout| #[trigger]
-        reads_chain(
-            step_means(query, 0),
-            first_layout(),
-            read_as(query).steps@,
-            stages,
-            cols,
-        ) && gives_result(m, query, stages, cols)
+        reads_chain(step_means(query, 0), first_layout(), read_as(query).steps@, stages, cols)
+            && gives_result(m, query, stages, cols)
 }
 
 // ---- That it is about something
@@ -150,12 +145,7 @@ pub proof fn lemma_some_run(m: means::Module, of: Seq<Logged>) -> (w: World)
     super::seen::lemma_answering(m);
     let env = super::seen::answering(m);
     let none = nowhere(m);
-    let w = World {
-        env,
-        run: Run { events: of, ..none.run },
-        left: m.plans.dom().len(),
-        ..none
-    };
+    let w = World { env, run: Run { events: of, ..none.run }, left: m.plans.dom().len(), ..none };
     assert(flow::answers_rows(Value::Missing)) by {
         assert(opentide_semantics::value::listed(Value::Missing) =~= seq![Value::Missing]);
     }
@@ -278,9 +268,8 @@ proof fn lemma_has_each(m: means::Module, named: Seq<(Text, formal::Json)>, main
         named.len() <= m.plans.dom().len(),
 {
     let all = named.push(("main"@, main));
-    assert forall|i: int| 0 <= i < all.len() implies m.plans.dom().contains(
-        (#[trigger] all[i]).0,
-    ) && says_plan(all[i].1, m.plans[all[i].0]) by {
+    assert forall|i: int| 0 <= i < all.len() implies m.plans.dom().contains((#[trigger] all[i]).0)
+        && says_plan(all[i].1, m.plans[all[i].0]) by {
         lemma_there(all, i);
     }
     assert(all[named.len() as int] == ("main"@, main));
