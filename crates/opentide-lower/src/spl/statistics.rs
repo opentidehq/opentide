@@ -312,6 +312,9 @@ impl Lowering<'_> {
         let Some(made) = self.aggregates(&counts.items, &table, rows > 0) else {
             return Err(table);
         };
+        if !current && made.reads_back(&table) {
+            return Err(table);
+        }
         let last = if current { 0 } else { -1 };
         let from = (rows > 0).then(|| last - rows + 1);
         Ok(self.windowed(

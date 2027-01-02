@@ -10547,7 +10547,7 @@
   },
   {
     "name": "streamstats: a time keeps the old time where there is none before it",
-    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\") | streamstats current=f max(_time) as _time by u | eval x=_time | table n u x",
+    "query": "| makeresults | eval n=split(\"1,2,3,4\",\",\") | mvexpand n | eval u=if(n=\"1\" OR n=\"2\",\"a\",null()), t=tonumber(n)*3600, _time=relative_time(t,\"@h\"), k=_time | streamstats current=f max(k) as _time by u | eval x=_time | table n u x",
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::mvexpand", "eval::relative_time", "command::table", "command::streamstats", "aggregate::max"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",

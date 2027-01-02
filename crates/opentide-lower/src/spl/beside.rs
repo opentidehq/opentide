@@ -12,6 +12,7 @@
 //! - a `window` other than 0 with a field after `by` where the stage does not say `global=f` (it
 //!   is then of the last rows of any key, and the node has one window for each), and such a window
 //!   with `earliest` or `latest`;
+//! - `current=f` where an aggregate reads a column that one of them writes, or an `eval(…)`;
 //! - a `streamstats` of a table whose order is not known;
 //! - an aggregate that is written to `_time`, to a column that holds a time, or to one that
 //!   begins with no letter of a name that may be written ([`is_filled`](super::filled::is_filled));
@@ -41,7 +42,7 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::{
-    beside_cols, beside_column, copies_none, either, is_always, is_written, told_beside,
+    beside_cols, beside_column, copies_none, either, is_always, is_before, is_written, told_beside,
     told_besides,
 };
 #[cfg(verus_keep_ghost)]
@@ -56,7 +57,7 @@ use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted::ask_columns;
 use super::counted::{
-    Ask, aggregates, are_asks, are_keys, ask_known, is_name, places, read_all, tests, texts,
+    Ask, What, aggregates, are_asks, are_keys, ask_known, is_name, places, read_all, tests, texts,
 };
 #[cfg(verus_keep_ghost)]
 use super::counted::{all_tested, are_fit, are_made, asked_all, is_fit, told_stats};
@@ -79,7 +80,7 @@ use super::mapped::{lemma_maps_dropping, maps, sets};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::{Asked, all_asked, names_of};
+use super::meaning::stages::statistics::{Asked, all_asked, may_read, names_of, reads_back};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, column_of, known_of, may_have};
 use super::pins::pinned;
@@ -1123,6 +1124,58 @@ fn may_slide(seen: Rows, each: bool, names: &[String], asks: &[Ask]) -> bool {
     true
 }
 
+/// Whether no aggregate reads a column that one of them writes, where the rows before one are read
+/// without it: Splunk reads what it has just written there.
+#[verus_spec(r =>
+    ensures
+        r <==> (is_before(seen_by(seen)) ==> !reads_back(asked_all(asks@))),
+)]
+fn reads_as_came(seen: Rows, asks: &[Ask]) -> bool {
+    if !matches!(seen, Rows::UpTo(false, _)) {
+        return true;
+    }
+    proof_decl! { let ghost all = asked_all(asks@); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= asks@.len(),
+            all == asked_all(asks@),
+            is_before(seen_by(seen)),
+            forall|j: int, k: int| 0 <= j < i && 0 <= k < asks@.len() ==> !may_read(#[trigger] all[j], (#[trigger] all[k]).name),
+        decreases asks@.len() - i,
+    ))]
+    while i < asks.len() {
+        proof! { assert(all[i as int] == asks@[i as int].asked()); }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < asks@.len(),
+                k <= asks@.len(),
+                all == asked_all(asks@),
+                is_before(seen_by(seen)),
+                all[i as int] == asks@[i as int].asked(),
+                forall|n: int| 0 <= n < k ==> !may_read(all[i as int], (#[trigger] all[n]).name),
+            decreases asks@.len() - k,
+        ))]
+        while k < asks.len() {
+            proof! { assert(all[k as int] == asks@[k as int].asked()); }
+            let name = asks[k].name.as_str();
+            let may = match asks[i].of {
+                What::Rows => false,
+                What::Field(_, read) => read == name,
+                What::If(_) => true,
+            };
+            if may || asks[i].word.timed() && name == "_time" {
+                proof! { assert(may_read(all[i as int], all[k as int].name)); }
+                return false;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// What the aggregates of a stage read, where it has no option that is not said.
 #[verus_spec(r =>
     ensures
@@ -1201,6 +1254,7 @@ pub(super) fn beside(
         || !are_asks(&asks, names, &table, true)
         || !are_written(&asks, names, &table)
         || !may_slide(seen, is_of_each_key(of), names, &asks)
+        || !reads_as_came(seen, &asks)
     {
         return Err(table);
     }

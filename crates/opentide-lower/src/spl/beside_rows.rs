@@ -11,7 +11,7 @@ use opentide_semantics::value::{Record, Text, Value, listed, one, own, with};
 use vstd::prelude::*;
 
 use super::beside_flow::{is_given_beside, is_one_beside};
-use super::beside_seen::{is_beside_stage, is_short, of_each_key, seen_at, seen_of};
+use super::beside_seen::{Seen, is_beside_stage, is_short, of_each_key, seen_at, seen_of};
 use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself, lemma_same_row,
     lemma_time_names, lemma_written,
@@ -31,8 +31,9 @@ use super::meaning::stages::rows::{
 };
 use super::meaning::stages::statistics::{
     Asked, all_asked, beside, copies_first, copies_made_text, eventstats_command,
-    gives as gives_of, honest, keys_said, last_rows, lasting, names_of, of_key, row_with,
-    said_again, streamstats_command, up_to, window_size, window_spoils, windowed, written_over,
+    gives as gives_of, honest, keys_said, last_rows, lasting, names_of, of_key, reads_back,
+    row_with, said_again, streamstats_command, up_to, window_size, window_spoils, windowed,
+    written_over,
 };
 use super::meaning::stages::{Flow, Searched, command};
 use super::meaning::{
@@ -73,6 +74,11 @@ pub(in crate::spl) open spec fn copies_none(asks: Seq<Asked>) -> bool {
     forall|j: int| 0 <= j < asks.len() ==> !by_time((#[trigger] asks[j]).function)
 }
 
+/// Whether the rows before one are read without it.
+pub(in crate::spl) open spec fn is_before(seen: Seen) -> bool {
+    seen matches Seen::UpTo(current, _) && !current
+}
+
 /// Whether something is said of an `eventstats` or a `streamstats`.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Counts) -> bool {
@@ -85,6 +91,7 @@ pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Co
     &&& counts.by matches Some(by) && told_beside(cols, texts_of(by@), all_asked(counts.items@))
     &&& is_short(seen_of(of)) ==> (texts_of(counts.by->0@).len() == 0 || of_each_key(of))
         && copies_none(all_asked(counts.items@))
+    &&& is_before(seen_of(of)) ==> !reads_back(all_asked(counts.items@))
 }
 
 // ---- The columns

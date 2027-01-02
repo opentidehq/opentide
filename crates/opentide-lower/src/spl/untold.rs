@@ -229,6 +229,9 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
         if stage.name == "chart" && super::charted::is_order_read(&of, i) {
             all.push("a `chart` whose order is read".to_owned());
         }
+        if !is_boxed(stage) && of.stages[..i].iter().any(is_boxed) {
+            all.push(format!("after a box: {}", stage.name));
+        }
         if !runs_at(kind, stage) {
             all.push(format!("an order that is not known: {}", stage.name));
         }
@@ -341,4 +344,26 @@ fn the_detection_rules() {
     println!("{begin} of {} rules begin with tstats", all.len());
     assert!(begin > 0, "no rule begins with tstats");
     at_least(1, &all);
+}
+
+/// Something is said of a box at the end, and of boxes one after another, and nothing of another
+/// stage after one; and nothing of a `streamstats` that reads what it writes.
+#[test]
+fn what_is_left_out() {
+    let told = |search: &str| kept_out(search).is_some_and(|why| why.is_empty());
+    for search in [
+        "index=main | `m`",
+        "index=main | `m` | timechart count",
+        "index=main | streamstats current=f sum(n) as s",
+    ] {
+        assert!(told(search), "{search}");
+    }
+    for search in [
+        "index=main | `m` | stats sum(n) as s by h",
+        "`m` | head 1",
+        "index=main | streamstats current=f sum(n) as n",
+        "index=main | streamstats current=f count as n sum(n) as s",
+    ] {
+        assert!(!told(search), "{search}");
+    }
 }

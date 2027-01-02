@@ -1581,9 +1581,30 @@ pub open spec fn copies_first(f: Function) -> bool {
     f is First || f is Earliest || f is Latest
 }
 
+/// Whether one of some aggregates reads a column that one of them writes, or may: of an `eval(…)`
+/// nothing is said here.
+pub(in crate::spl) open spec fn reads_back(asks: Seq<Asked>) -> bool {
+    exists|j: int, k: int|
+        0 <= j < asks.len() && 0 <= k < asks.len() && may_read(
+            #[trigger] asks[j],
+            (#[trigger] asks[k]).name,
+        )
+}
+
+/// Whether an aggregate may read a column.
+pub(in crate::spl) open spec fn may_read(a: Asked, name: Text) -> bool {
+    ||| a.of matches Of::Field(n) && n == name
+    ||| a.of is Says
+    ||| (a.function is Earliest || a.function is Latest) && name == "_time"@
+}
+
 /// `streamstats`: "a `window` up to the row, in the running order. Resets, `time_window`
 /// … are a box" (`commands.toml`). An aggregate reads the rows as they came: Splunk:
 /// `streamstats sum(n) as n` adds the old values. A table with [`window_spoils`] is a box.
+///
+/// So is one with `current=f` that [`reads_back`]: a row is then read after it was written. Splunk:
+/// `current=f sum(n) as n` of 1 to 5 gives 1, 1, 2, 4, 8, and `current=f count as n sum(n) as s` has
+/// 0, 1, 3, 6 for `s`.
 pub(in crate::spl) open spec fn streamstats_command(
     s: Searched,
     of: plain::Stage,
@@ -1602,7 +1623,9 @@ pub(in crate::spl) open spec fn streamstats_command(
             before,
             all_asked(counts.items@),
             n,
-        ) => {
+        ) && !(option(of, "current"@) is Some && !option_says(of, "current"@) && reads_back(
+            lasting(all_asked(counts.items@)),
+        )) => {
             let by = texts_of(by@);
             let current = option(of, "current"@) is None || option_says(of, "current"@);
             let global = option(of, "global"@) is None || option_says(of, "global"@);

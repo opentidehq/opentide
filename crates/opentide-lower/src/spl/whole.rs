@@ -23,14 +23,15 @@
 //!
 //! A macro that nobody gave, `transaction` and `timechart`, as a stage, are a box
 //! ([`super::boxed`]): **of the box itself nothing
-//! is said**. Any table may follow it, and what is said is of the stages before and after it, for a
-//! run in which each box answers with rows of fields (`boxes_answer`). No column and no order is
-//! known after it, and a refused window is not said of a search with one.
+//! is said**. Any table may follow it, and what is said is of the stages before it, for a
+//! run in which each box answers with rows of fields (`boxes_answer`). Only another box may stand
+//! after it ([`follows_box`]), and a refused window is not said of a search with one.
 //!
 //! Left out, by name:
 //! - a search that begins with neither `search`, `tstats`, an `inputlookup` that is told, a
-//!   `makeresults` with nothing after its name nor a macro, and one with a stage that
+//!   `makeresults` with nothing after its name but a `count=` nor a macro, and one with a stage that
 //!   `staged::told_stage` does not name;
+//! - one with a stage after a box that is none;
 //! - a run whose window Splunk refuses, of a search that begins with `tstats`;
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
 //!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
@@ -153,12 +154,20 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
             Does::Inputlookup(Some(asks)) => told_file(stage, asks),
             _ => false,
         }
+    } else if follows_box(of, i) {
+        is_boxed(stage)
     } else {
         &&& told_stage(cols_at(of, i as nat), stage)
         &&& runs_at(order_at(of, i as nat), stage)
         &&& stands(stage, false)
         &&& stage.name@ == "chart"@ ==> !order_read(of, i)
     }
+}
+
+/// Whether a stage before this one is a box. Any table may come of it, also one that no later stage
+/// is proved for, so that no run would be within reach ([`later_within`]).
+pub(in crate::spl) open spec fn follows_box(of: Pipeline, i: int) -> bool {
+    exists|j: int| 0 <= j < i && is_boxed(#[trigger] of.stages@[j])
 }
 
 /// Whether something is said of each of the first `n` stages, and the columns are of each but the
