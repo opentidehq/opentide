@@ -1090,7 +1090,7 @@ impl Lowering<'_, '_> {
     /// Whether a part is a word of a search that stands for several fields.
     #[verus_spec(r =>
         ensures
-            r ==> self.search && (part.is matches Kind::Word(name) && grouped_names(name@) is Some),
+            r == (self.search && (part.is matches Kind::Word(name) && grouped_names(name@) is Some)),
     )]
     pub(super) fn is_grouped_word(&self, part: &Part) -> bool {
         match &part.is {
