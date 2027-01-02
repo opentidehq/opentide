@@ -31,7 +31,7 @@ use super::meaning::{Asked, Tabled};
 use super::sourced::{lemma_knows_on, lemma_map_read, names_of_query, sets_kept};
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, gives, gives_so, runs,
-    sees, stands, walks_stage,
+    sees, stands, stood, walks_stage,
 };
 use super::tree::{Does, Stage};
 use super::types::{Table, Type};
@@ -648,6 +648,7 @@ proof fn lemma_keyed_gives(
         puts_texts(set_names, written, u.columns, r),
         q.names == names_of_query(set_names),
         u.columns == set_columns(t.columns, given, given.len()),
+        u.beside == t.beside,
         u.stored == Map::<Text, Text>::empty(),
         u.may == then(
             t.may,
@@ -666,7 +667,7 @@ proof fn lemma_keyed_gives(
     lemma_plain_set(t.columns, given, given.len());
     reveal(gives);
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, k.s.named()) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, k.s.named()) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
