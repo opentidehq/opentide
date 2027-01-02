@@ -19,17 +19,19 @@ use super::applied_sparse::{dotless, lemma_gives_back, plain_columns};
 use super::extended::item_value;
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, cells_at, elements, expanded, expanded_row, expands,
-    expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
-    longest, merged, put_columns, rows_expanded, stages_of, sub_table, well_listed,
+    expansion, given_back, is_listed, is_unnamed, list_key, list_name, list_values, listed_columns,
+    listed_row, longest, merged, names_once, put_columns, rows_expanded, stages_of, sub_table,
+    well_listed,
 };
 use super::meaning::tables::named::{items_of, made_names};
 use super::meaning::tables::rows::{Rows, alike_rows, exactly, has_column, set_column};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::tables::{at_row, on_row};
-use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
+use super::meaning::{Asked, Tabled, found, test, type_of, value};
 use super::staged::after_stages;
 use super::tree::{Does, Expand, Gives, Says, Stage};
 use super::types::Type;
+use crate::esql::value::doubled;
 use crate::told::applied::{
     lemma_column_there, lemma_filter_in_order, lemma_less_map, lemma_same_columns,
     lemma_with_in_order, lemma_with_map, less,
@@ -141,7 +143,7 @@ pub(in crate::kql) open spec fn listed_of(row: Record, name: Text, made: Record)
 /// derived from what `covers_where` and `covers_extend` promise.
 pub(in crate::kql) open spec fn covers_apply(q: Asked, t: Tabled, s: Stage) -> bool {
     s.is matches Does::Apply(x, stages, _) && {
-        &&& well_listed(t, x) && !x.as_arrays
+        &&& well_listed(t, x) && !x.as_arrays && names_once(t.columns, x) && x.index is None
         &&& adds_only(stages@) && plain_stages(q, t, x, stages@)
         &&& alone(q, t, x, stages@) && quiet(q, t, x, stages@) && lively(q, t, x, stages@)
         &&& quiet_lists(q, t, s)
@@ -355,7 +357,8 @@ proof fn lemma_sets_all(base: Seq<(Text, Type)>, more: Seq<(Text, Type)>, n: nat
 /// stages, and so are whether it is open and how its columns are stored.
 pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
     requires
-        s.is matches Does::Apply(x, stages, _) && well_listed(t, x) && adds_only(stages@),
+        s.is matches Does::Apply(x, stages, _) && well_listed(t, x) && adds_only(stages@)
+            && names_once(t.columns, x) && x.index is None,
         apart(t.columns),
     ensures
         s.is matches Does::Apply(_, stages, _) && ({
@@ -373,9 +376,6 @@ pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
         let start = sub_table(t, x, Seq::empty());
         let from = expanded(q, t, s);
         lemma_listed_grow(t, x, x.lists@.len());
-        if let Some(index) = x.index {
-            lemma_set_grows(t.columns, listed_columns(t, x, x.lists@.len()), index@, Type::Long);
-        }
         assert forall|k: int| 0 <= k < n implies !((#[trigger] of[k]).is is Sort) by {
             assert(is_added(of[k]));
         }
@@ -475,7 +475,7 @@ pub(in crate::kql) open spec fn is_plain_where(t: Tabled, s: Stage, b: Text, l: 
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
-        &&& b != l && kept_as(Map::empty(), b) == b && kept_as(Map::empty(), l) == l
+        &&& b != l && doubled(b) == b && doubled(l) == l
         &&& dotless(b) && dotless(l)
         &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
         &&& t.stored == Map::<Text, Text>::empty() && !t.open
@@ -495,12 +495,12 @@ pub(in crate::kql) open spec fn is_where_beside(
         &&& !x.as_arrays && x.index is None && x.limit is None
         &&& x.lists@.len() == 1 && x.lists@[0].1 is None
         &&& x.lists@[0].0.gives is Unnamed || (x.lists@[0].0.gives matches Gives::Named(_, Some(_)))
-        &&& list_name(t, x.lists@[0].0) == Some(new)
+        &&& list_name(t, x.lists@[0].0) == Some(new) && !is_unnamed(t.columns, x.lists@[0].0)
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
-        &&& b != l && kept_as(Map::empty(), b) == b && b != new
-        &&& kept_as(Map::empty(), l) == l && kept_as(Map::empty(), new) == new
+        &&& b != l && doubled(b) == b && b != new
+        &&& doubled(l) == l && doubled(new) == new
         &&& dotless(b) && dotless(l) && dotless(new)
         &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
         &&& t.stored == Map::<Text, Text>::empty() && !t.open
@@ -618,8 +618,10 @@ proof fn lemma_plain_test(
 /// No row's expansion turns the rule off, where the value of the list does not.
 proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<Seq<Record>>)
     requires
-        s.is matches Does::Apply(x, _, _) && x.limit is None && x.lists@.len() == 1
-            && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
+        s.is matches Does::Apply(x, _, _) && x.limit is None && x.index is None && names_once(
+            t.columns,
+            x,
+        ) && x.lists@.len() == 1 && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
         x.lists@[0].0.gives matches Gives::Named(_, Some(_)))),
         stays_on(q, t, s),
         expands(q, t, s, row, g),
@@ -649,8 +651,111 @@ proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<
     }
 }
 
+/// The tables of its stages have the columns of the list's, whatever their rows.
+#[verifier::spinoff_prover]
+proof fn lemma_where_tables(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && stages@.len() == 1 && {
+            let here = table_of(q, t, x, stages@, 0);
+            here.columns == set_column(t.columns, new, Type::Dyn) && here.stored == t.stored
+        },
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let listed = set_column(t.columns, new, Type::Dyn);
+        lemma_beside_columns(t, s, b, l, new);
+        assert(well_listed(t, x));
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
+        assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == listed by {}
+        assert(table_of(q, t, x, stages@, 0) == sub_table(t, x, Seq::empty()));
+    }
+}
+
+/// Its condition does not ask which rows there are.
+#[verifier::spinoff_prover]
+proof fn lemma_where_alone(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && alone(q, t, x, stages@),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        lemma_where_tables(q, t, s, b, l, new);
+        reveal(alone);
+        assert forall|
+            k: int,
+            m1: Rows,
+            m2: Rows,
+            a: Seq<Record>,
+            i: int,
+            c: Seq<Record>,
+            j: int,
+            g: Fate<Seq<Record>>,
+        |
+            0 <= k < of.len() && 0 <= i < a.len() && 0 <= j < c.len() && a[i] == c[j] implies (
+        #[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m1), of[k])(a)(i, g)) == (
+        #[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m2), of[k])(c)(j, g)) by {
+            let here = table_of(q, t, x, of, 0);
+            lemma_plain_test(q, t, said_of(here, m1), s, b, l, new, a, i, g);
+            lemma_plain_test(q, t, said_of(here, m2), s, b, l, new, c, j, g);
+        }
+    }
+}
+
+/// Its condition never turns the rule off.
+#[verifier::spinoff_prover]
+proof fn lemma_where_quiet(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && quiet(q, t, x, stages@),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        lemma_where_tables(q, t, s, b, l, new);
+        reveal(quiet);
+        assert forall|k: int, a: Seq<Record>, i: int, g: Fate<Seq<Record>>|
+            0 <= k < of.len() && 0 <= i < a.len() && #[trigger] stage_at(
+                q,
+                table_of(q, t, x, of, k as nat),
+                of[k],
+            )(a)(i, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
+            lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
+        }
+    }
+}
+
+/// Its condition says something of each row.
+#[verifier::spinoff_prover]
+proof fn lemma_where_lively(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
+    requires
+        is_where_beside(t, s, b, l, new),
+    ensures
+        s.is matches Does::Apply(x, stages, _) && lively(q, t, x, stages@),
+{
+    if let Does::Apply(x, stages, _) = s.is {
+        let of = stages@;
+        lemma_where_tables(q, t, s, b, l, new);
+        reveal(lively);
+        assert forall|k: int, a: Seq<Record>, i: int|
+            0 <= k < of.len() && 0 <= i < a.len() implies #[trigger] has_at(
+            stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a),
+            i,
+        ) by {
+            let g = keeps(b, a[i]);
+            lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
+            assert(stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a)(i, g));
+        }
+    }
+}
+
 /// Such a stage meets what `fits` asks, whatever columns its rows lack: what the
 /// theorem says is said of something.
+#[verifier::spinoff_prover]
 proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: Text)
     requires
         is_where_beside(t, s, b, l, new),
@@ -663,57 +768,17 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: 
         let listed = set_column(t.columns, new, Type::Dyn);
         lemma_beside_columns(t, s, b, l, new);
         assert(well_listed(t, x));
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
         assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == listed by {}
         assert(table_of(q, t, x, of, 0) == sub_table(t, x, Seq::empty()));
         assert(plain_stages(q, t, x, of)) by {
             reveal(plain_stages);
         }
-        assert(alone(q, t, x, of)) by {
-            reveal(alone);
-            assert forall|
-                k: int,
-                m1: Rows,
-                m2: Rows,
-                a: Seq<Record>,
-                i: int,
-                c: Seq<Record>,
-                j: int,
-                g: Fate<Seq<Record>>,
-            |
-                0 <= k < of.len() && 0 <= i < a.len() && 0 <= j < c.len() && a[i] == c[j] implies (
-            #[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m1), of[k])(a)(i, g))
-                == (#[trigger] stage_at(q, said_of(table_of(q, t, x, of, k as nat), m2), of[k])(c)(
-                j,
-                g,
-            )) by {
-                let here = table_of(q, t, x, of, 0);
-                lemma_plain_test(q, t, said_of(here, m1), s, b, l, new, a, i, g);
-                lemma_plain_test(q, t, said_of(here, m2), s, b, l, new, c, j, g);
-            }
-        }
-        assert(quiet(q, t, x, of)) by {
-            reveal(quiet);
-            assert forall|k: int, a: Seq<Record>, i: int, g: Fate<Seq<Record>>|
-                0 <= k < of.len() && 0 <= i < a.len() && #[trigger] stage_at(
-                    q,
-                    table_of(q, t, x, of, k as nat),
-                    of[k],
-                )(a)(i, g) implies g != Err::<Seq<Record>, Stop>(Stop::Off) by {
-                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
-            }
-        }
-        assert(lively(q, t, x, of)) by {
-            reveal(lively);
-            assert forall|k: int, a: Seq<Record>, i: int|
-                0 <= k < of.len() && 0 <= i < a.len() implies #[trigger] has_at(
-                stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a),
-                i,
-            ) by {
-                let g = keeps(b, a[i]);
-                lemma_plain_test(q, t, table_of(q, t, x, of, 0), s, b, l, new, a, i, g);
-                assert(stage_at(q, table_of(q, t, x, of, k as nat), of[k])(a)(i, g));
-            }
-        }
+        lemma_where_alone(q, t, s, b, l, new);
+        lemma_where_quiet(q, t, s, b, l, new);
+        lemma_where_lively(q, t, s, b, l, new);
         assert(quiet_lists(q, t, s)) by {
             reveal(quiet_lists);
             assert forall|row: Record, g: Fate<Seq<Record>>| #[trigger]

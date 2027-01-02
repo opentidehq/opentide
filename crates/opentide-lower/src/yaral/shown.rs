@@ -504,6 +504,7 @@ pub(super) proof fn lemma_shown_asked(
             assert(as_keys(shown)[c] == as_keys(g.values)[c]) by {
                 assert(as_keys(shown) == g.key.values + as_keys(bounds(g.key.span)));
             }
+            assert(c < as_keys(g.values).len() <= as_keys(shown).len() == shown.len());
             lemma_key_at(shown, g.values, c);
             assert(key(shown[c]) == key(g.values[c]));
             assert(is_shown_as(g.values[c]));

@@ -223,7 +223,7 @@ pub(super) proof fn lemma_same_double(bits: u64)
 
 /// Two fractions that are equal have one nearest double.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_same_nearest(n: int, d: int, k: int)
+pub(in crate::spl) proof fn lemma_same_nearest(n: int, d: int, k: int)
     requires
         d > 0,
         k > 0,

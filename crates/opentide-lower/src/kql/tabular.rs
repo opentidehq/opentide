@@ -32,25 +32,30 @@ use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
 use super::picked::{greatest_of, picked_by, shown_of};
 #[cfg(verus_keep_ghost)]
+use super::placed::{lemma_resolved, lemma_spread_names, lemma_spread_placed};
+#[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use super::sourced::{lemma_hand_kept, lemma_pipeline, walks_tabular};
+use super::sourced::{lemma_hand_kept, lemma_pipeline, names_of_query, walks_tabular};
 #[cfg(verus_keep_ghost)]
-use super::spread::lemma_spread;
+use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
-    lemma_same_rows, lemma_walked, lemma_where_stage, so_far, walks_stage_by, walks_stages,
+    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
+    lemma_open, lemma_open_number, lemma_same_rows, lemma_walked, lemma_where_stage, so_far,
+    walks_stage_by, walks_stages,
 };
-use super::tree::{Does, Keeps, Stage, Tabular};
+use super::tree::{Does, Expand, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
 #[cfg(verus_keep_ghost)]
 use super::united::lemma_union_stage;
 use super::{Kql, copies};
 use crate::form::{Term, under};
 use crate::words::BoxRows;
+#[cfg(verus_keep_ghost)]
+use lists::_VERUS_VERIFIED_number_name;
 
 mod added;
 pub(in crate::kql) mod after;
@@ -59,13 +64,15 @@ mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
-mod columns;
+pub(super) mod columns;
 mod computed;
 pub(super) mod cut;
 mod distinct;
 mod expand;
 pub(super) mod grouped;
+mod held;
 mod join;
+mod keyed;
 mod lists;
 mod narrowed;
 mod parse;
@@ -93,14 +100,19 @@ pub(super) struct Item {
     pub(super) plain: bool,
 }
 
-/// The column of a `search` that says which table a row is of.
+/// The column of a `search` that says which table a row is of: `$table`, which its result has.
 #[verus_verify]
-pub(super) const TABLE: &str = "$table";
+pub(super) const TABLE: &str = "$$table";
+
+/// The same while the rows are still looked through, and for a `find`, which gives it under
+/// another name: a column of the module's own, in which no search of a whole row looks.
+pub(super) const SEARCHED: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
 pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
     under(of, "field")
+        .or(under(of, "held"))
         .filter(|_| under(of, "of").is_none())
         .and_then(as_text)
 }
@@ -210,17 +222,29 @@ impl Kql<'_> {
             return r;
         }
         proof_decl! { let ghost (was, before) = (*self, table); }
+        // What the stage adds is all that is read otherwise after it.
+        let had = held::root(&table.plan, wanted);
         let mut made = self.stage(of, table, ordered);
         proof_decl! { let ghost (done, bare) = (*self, made); }
         // A function that ends in a `union` leaves one at the end as well.
-        if !matches!(of.is, Does::Union(_) | Does::Invoke(_)) {
+        if !matches!(of.is, Does::Union(_) | Does::Invoke(_) | Does::Listed(_)) {
             made.split.clear();
         }
         let placed = made.plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
-        let plan = self.s.eased(placed);
+        // Before `eased`, which may put the plan away under a name.
+        let held = held::where_wanted(
+            Table {
+                plan: placed,
+                ..made
+            },
+            &of.is,
+            wanted,
+            &had,
+        );
+        let plan = self.s.eased(held.plan);
         proof_decl! { let ghost named = *self; }
-        let r = Table { plan, ..made };
+        let r = Table { plan, ..held };
         self.takes_plans();
         proof! {
             lemma_hand_kept(done, named);
@@ -288,6 +312,10 @@ impl Kql<'_> {
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 7nat,
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
@@ -379,6 +407,14 @@ impl Kql<'_> {
                 }
                 r
             }
+            Does::ParseKv(given) => {
+                let r = self.keyed(table, given, at);
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             Does::Extend(_) | Does::Project(_) | Does::Fewer(..) => {
                 let r = self.other_stage(of, table);
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
@@ -394,6 +430,7 @@ impl Kql<'_> {
             !(of.is is Extend),
             !(of.is is Project),
             !(of.is is Parse),
+            !(of.is is ParseKv),
             !(of.is is Fewer),
             !(of.is is Rename),
             !(of.is is Where),
@@ -511,6 +548,11 @@ impl Kql<'_> {
                 r
             }
             Does::Expand(expand) => {
+                if self.hides_told(&table, expand) {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open_number(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                }
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
                     if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
@@ -522,9 +564,23 @@ impl Kql<'_> {
                     return r;
                 };
                 let then = lists::casts_of(self.s.followed(), expand, &pairs);
-                let r = lists::spread(table, expand, pairs, then);
+                // The number's name is found over the columns as the lists leave them.
+                proof_decl! {
+                    let ghost columns = spread_columns(known(table.columns@), *expand, expand.lists@.len());
+                }
                 proof! {
-                    lemma_spread(*self, was, r, *expand, *of);
+                    lemma_spread_names(known(table.columns@), *expand, pairs@);
+                    vstd::std_specs::vec::axiom_spec_len(&table.columns);
+                    vstd::std_specs::vec::axiom_spec_len(&pairs);
+                }
+                let number = {
+                    proof_with! { Ghost(columns) }
+                    lists::number_name(&table.columns, &pairs, expand.index.as_ref())
+                };
+                let r = lists::spread(table, expand, pairs, then, number.as_ref());
+                proof! {
+                    lemma_resolved(columns, *expand, number);
+                    lemma_spread_placed(*self, was, r, *expand, *of, number);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
                 r
@@ -585,13 +641,30 @@ impl Kql<'_> {
         }
     }
 
+    /// Whether the number of an `mv-expand` may meet a column that nobody lists.
+    #[verus_spec(r =>
+        ensures
+            r == hides_told(names_of_query(*self.told), table.open, *of),
+    )]
+    fn hides_told(&self, table: &Table, of: &Expand) -> bool {
+        match &of.index {
+            Some(index) => table.open && sources::any_numbers_on(&self.told, index),
+            None => false,
+        }
+    }
+
     /// Every stage that is not proved yet.
     // unproved(pending #5243): the stages that aggregate or spread, and what is not covered of the rest
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Render | Does::Parse(_) => table,
+            Does::Where(_)
+            | Does::Serialize
+            | Does::Render
+            | Does::Parse(_)
+            | Does::ParseKv(_)
+            | Does::Listed(_) => table,
             Does::Reorder(columns, ranks) => Self::ranked(table, columns, ranks),
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
@@ -622,15 +695,6 @@ impl Kql<'_> {
             Does::Join(join) => self.joined(table, join, at),
             Does::Expand(lists) => self.expanded_rows(table, lists, at),
             Does::Apply(lists, stages, names) => self.applied(table, lists, stages, names, at),
-            Does::ParseKv(given) => {
-                let names: Vec<String> = given.iter().map(|(n, _)| n.clone()).collect();
-                let mut table = self.unlowered("parse-kv", at, table, BoxRows::Each);
-                table.plan = table.plan.sets(names);
-                for (name, ty) in given {
-                    table.set(name, *ty);
-                }
-                self.never_missing(table)
-            }
             Does::Search(exact, predicate, called) => {
                 self.any_search_stage(table, predicate.as_ref(), *exact, called, at)
             }

@@ -434,10 +434,31 @@ pub(super) proof fn lemma_union_value(a: Value, b: Value)
     }
     assert(all =~= kept);
     let d = different(kept);
+    let (some, more) = (meaning::values_there(a), meaning::values_there(b));
+    assert(plain_values(some) && plain_values(more));
+    lemma_plain_joined(some, more);
     assert(plain_values(kept));
     lemma_different_in(kept);
     assert(plain_values(d));
     lemma_held_of(Value::List(d));
+}
+
+/// Values of two lists that are no list and not missing, one after the other.
+proof fn lemma_plain_joined(a: Seq<Value>, b: Seq<Value>)
+    requires
+        plain_values(a),
+        plain_values(b),
+    ensures
+        plain_values(a + b),
+{
+    assert forall|i: int| 0 <= i < (a + b).len() implies !((#[trigger] (a + b)[i]) is List) && !((a
+        + b)[i] is Missing) by {
+        if i < a.len() {
+            assert((a + b)[i] == a[i]);
+        } else {
+            assert((a + b)[i] == b[i - a.len()]);
+        }
+    }
 }
 
 /// What is there has a value to keep.

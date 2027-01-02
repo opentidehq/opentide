@@ -105,7 +105,7 @@ pub(in crate::kql) uninterp spec fn hunts(of: CatalogRef) -> bool;
 /// The names that a query, or who reads its rows, writes.
 pub(in crate::kql) uninterp spec fn names_of_query(of: BTreeSet<String>) -> Set<Text>;
 
-/// The same, one after the other.
+/// The names of such a set, one after the other.
 pub(in crate::kql) uninterp spec fn spelled_of(of: BTreeSet<String>) -> Seq<Text>;
 
 /// The names that KQL has for the module's own columns.
@@ -205,11 +205,12 @@ pub(in crate::kql) type Hand = (
     bool,
     CatalogRef,
     crate::profile::RowsSay,
+    BTreeSet<String>,
 );
 
 /// That of a walk.
 pub(in crate::kql) open spec fn hand(k: Kql) -> Hand {
-    (k.s.named(), k.made@, *k.names, k.ordered, *k.catalog, k.s.follows().says().rows)
+    (k.s.named(), k.made@, *k.names, k.ordered, *k.catalog, k.s.follows().says().rows, *k.told)
 }
 
 /// Whether what a walk holds is what a query, asked as [`unbound`], has of its tables: all
@@ -225,7 +226,8 @@ pub(in crate::kql) open spec fn at_hand(h: Hand, u: Asked) -> bool {
     &&& u.fields == own_fields(hunts(h.4))
     &&& forall|name: Text| #[trigger] (u.catalog)(name) == catalog_says(h.4, name)
     &&& forall|name: Text| #[trigger] (u.listed)(name) == catalog_lists(h.4, name)
-    &&& u.spelled == spelled_of(h.2)
+    &&& u.spelled == spelled_of(h.6)
+    &&& u.told == names_of_query(h.6)
 }
 
 /// A walk that knows what a meaning is asked with has it at hand.
@@ -270,7 +272,7 @@ pub(in crate::kql) proof fn lemma_hand_on(was: Hand, is: Hand, u: Asked)
     requires
         at_hand(was, u),
         extends(was.0, is.0),
-        is == (is.0, was.1, was.2, was.3, was.4, was.5),
+        is == (is.0, was.1, was.2, was.3, was.4, was.5, was.6),
     ensures
         at_hand(is, u),
 {
@@ -285,6 +287,7 @@ pub(in crate::kql) proof fn lemma_hand_kept(before: Kql, after: Kql)
         after.s.follows() == before.s.follows(),
         after.made@ == before.made@,
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
     ensures
@@ -305,6 +308,7 @@ pub(in crate::kql) proof fn lemma_hand_back(before: Kql, done: Kql, after: Kql, 
         after.s.named() == done.s.named(),
         after.s.follows() == before.s.follows(),
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
     ensures
@@ -336,7 +340,8 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& q.fields == own_fields(hunts(*k.catalog))
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(*k.catalog, name)
     &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(*k.catalog, name)
-    &&& q.spelled == spelled_of(*k.names)
+    &&& q.spelled == spelled_of(*k.told)
+    &&& q.told == names_of_query(*k.told)
     &&& given_everywhere(k.given@, q.given, q, k.s.named())
 }
 
@@ -373,6 +378,7 @@ pub(in crate::kql) proof fn lemma_knows_on(before: Kql, after: Kql, q: Asked)
     requires
         knows(before, q),
         after.names == before.names,
+        after.told == before.told,
         after.ordered == before.ordered,
         after.catalog == before.catalog,
         super::frame::hand_goes(unbound(q), before, after),
@@ -2180,6 +2186,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Reorder(..) => lemma_same_reorder(q, was, before, stage),
         Does::Rename(_) => lemma_same_rename(q, was, before, stage),
         Does::Parse(_) => lemma_same_parse(q, was, before, stage),
+        Does::ParseKv(_) => lemma_same_keyed(q, was, before, stage),
         Does::Count(_) => lemma_same_count(q, was, before, stage),
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
@@ -2335,6 +2342,23 @@ proof fn lemma_same_parse(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         stage.is is Parse,
         covers_stage(q, before, stage),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `parse-kv`.
+proof fn lemma_same_keyed(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is ParseKv,
         was.columns == before.columns,
         was.open == before.open,
         was.stored == before.stored,
@@ -2987,6 +3011,7 @@ pub(in crate::kql) proof fn lemma_answers(
         k.made@.len() == 0 ==> begun.made@.len() == 0,
         begun.catalog == k.catalog,
         begun.names == k.names,
+        begun.told == k.told,
         begun.ordered == k.ordered,
         begun.given@ == k.given@,
         begun.s.named() == k.s.named(),

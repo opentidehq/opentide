@@ -159,6 +159,29 @@ pub broadcast proof fn lemma_field(w: World, name: Text, of: Option<Text>, at: S
     reveal(term);
 }
 
+/// "The value of the same column as the row has it."
+#[verifier::spinoff_prover]
+pub broadcast proof fn lemma_held(w: World, name: Text, of: Option<Text>, at: Scope)
+    ensures
+        #[trigger] term(w, Term::Held(name, of), at) == Ok::<Value, Stop>(
+            column(
+                Value::Map(
+                    match of {
+                        None => at.row,
+                        Some(side) => if at.of.contains_key(side) {
+                            at.of[side]
+                        } else {
+                            Seq::empty()
+                        },
+                    },
+                ),
+                name,
+            ),
+        ),
+{
+    reveal(term);
+}
+
 /// A constant.
 #[verifier::spinoff_prover]
 pub broadcast proof fn lemma_const(w: World, v: Value, at: Scope)
@@ -242,13 +265,14 @@ pub broadcast proof fn lemma_element(w: World, name: Text, at: Scope)
 #[verifier::spinoff_prover]
 pub broadcast proof fn lemma_run(w: World, x: Term, at: Scope)
     requires
-        x is Now || x is Start || x is End || x is Row,
+        x is Now || x is Start || x is End || x is Row || x is Columns,
     ensures
         #[trigger] term(w, x, at) == Ok::<Value, Stop>(
             match x {
                 Term::Now => Value::Time(w.run.now),
                 Term::Start => time_or_missing(w.run.start),
                 Term::End => time_or_missing(w.run.end),
+                Term::Columns => Value::List(each_value(visible(at.row))),
                 _ => Value::List(leaves(Value::Map(at.row.filter(|c: (Text, Value)| !own(c.0))))),
             },
         ),

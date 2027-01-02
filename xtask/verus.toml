@@ -286,7 +286,7 @@ unverified = [
 # that each module named is the crate's own and is in one part only. To rebalance, move a module
 # between the lists and record the parts' budgets and times again.
 [parts]
-# `opentide-lower`: 10,524 M of solver work on 31 December 2026, and growing (#5237). A part is a job
+# `opentide-lower`: 24,100 M of solver work on 1 January 2027, and growing (#5237). A part is a job
 # of its own, and a job has 30 minutes. Each language whose proofs still grow, and `eql`, has a
 # part, and the last is the rest: the other languages, the shared modules and the root.
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
@@ -299,6 +299,12 @@ unverified = [
 # `esql`'s `STATS`, its sources and the theorem of a whole query are a third part too (#5242).
 # `kql` took 17 minutes with more to come: its stages have a part of their own (#5243).
 # `falco` and `s1ql` grew until the rest took 19 minutes, and have a part of their own (#5249, #5247).
+# `cql` took 20 minutes: its flows and what numbers are have a part of their own (#5245).
+# `spl` took 20 minutes once more: its tallies, its charts and what it counts by a time have a part of their own (#5244).
+# The two longest took 22 and 23 minutes, and are two each: what `esql`'s conditions come to, and SPL's meaning with
+# its ranks and percentiles, have parts of their own (#5237). `esql`'s arithmetic and calls went to its operands.
+# `yaral` took 28 minutes and `kql` 22, half of it before the first module: the rows and groups that a YARA-L rule's
+# matches come to, and what KQL means with its `mv-apply`, have parts of their own (#5237).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -309,23 +315,24 @@ opentide-lower = [
   [
     "esql::among",
     "esql::among_proof",
+    "esql::arithmetic",
+    "esql::arithmetic_proof",
     "esql::asked_proof",
+    "esql::call",
+    "esql::call_proof",
     "esql::cased",
     "esql::cased_proof",
+    "esql::coded",
     "esql::compared",
     "esql::compared_proof",
     "esql::compared_said",
-    "esql::condition",
-    "esql::condition_proof",
     "esql::dates",
     "esql::dates_proof",
     "esql::expr",
     "esql::expr_proof",
     "esql::fits",
-    "esql::like_proof",
-    "esql::matched",
-    "esql::matched_proof",
-    "esql::ordered_proof",
+    "esql::networks",
+    "esql::rounded",
     "esql::same",
     "esql::texts",
     "esql::texts_proof",
@@ -371,18 +378,11 @@ opentide-lower = [
     "spl::counted_spreads",
     "spl::counted_sums",
     "spl::counted_table",
-    "spl::covers_ranked",
-    "spl::covers_stats",
-    "spl::meaning",
-    "spl::ranked",
-    "spl::ranked_flow",
-    "spl::ranked_said",
-    "spl::spread",
-    "spl::spread_read",
-    "spl::spread_said",
-    "spl::spread_told",
   ],
   [
+    "esql::branched",
+    "esql::forked",
+    "esql::forked_proof",
     "esql::looked",
     "esql::looked_proof",
     "esql::metadata_proof",
@@ -428,6 +428,89 @@ opentide-lower = [
     "falco",
     "s1ql",
   ],
+  [
+    "cql::flow",
+    "cql::kv_build",
+    "cql::kv_value",
+    "cql::numbers",
+  ],
+  [
+    "spl::beside_seen",
+    "spl::charted",
+    "spl::charted_order",
+    "spl::counted_clock",
+    "spl::counted_hours",
+    "spl::counted_percents",
+    "spl::counted_shares",
+    "spl::covers_tallied",
+    "spl::tallied",
+    "spl::tallied_fill",
+    "spl::tallied_span",
+    "spl::whole",
+  ],
+  [
+    "esql::condition",
+    "esql::condition_proof",
+    "esql::like_proof",
+    "esql::matched",
+    "esql::matched_proof",
+    "esql::ordered_proof",
+  ],
+  [
+    "spl::covers_ranked",
+    "spl::covers_stats",
+    "spl::meaning",
+    "spl::ranked",
+    "spl::ranked_flow",
+    "spl::ranked_said",
+    "spl::spread",
+    "spl::spread_read",
+    "spl::spread_said",
+    "spl::spread_told",
+  ],
+  [
+    "yaral::above",
+    "yaral::aboved",
+    "yaral::absent_rows",
+    "yaral::absently",
+    "yaral::by_window",
+    "yaral::depths",
+    "yaral::event_row",
+    "yaral::event_rows",
+    "yaral::found",
+    "yaral::found_events",
+    "yaral::found_groups",
+    "yaral::group_row",
+    "yaral::grouped",
+    "yaral::headed",
+    "yaral::kept_once",
+    "yaral::match_held",
+    "yaral::node_rows",
+    "yaral::opened",
+    "yaral::own_rows",
+    "yaral::read_rows",
+    "yaral::row_keys",
+    "yaral::rule_met",
+    "yaral::single",
+    "yaral::stood",
+    "yaral::totalled",
+    "yaral::totals",
+    "yaral::uncounted",
+    "yaral::windowed",
+    "yaral::zero",
+    "yaral::zeroed",
+  ],
+  [
+    "kql::applied_last",
+    "kql::applied_list",
+    "kql::applied_plan",
+    "kql::applied_rows",
+    "kql::applied_sparse",
+    "kql::applied_term",
+    "kql::applied_where",
+    "kql::captured",
+    "kql::meaning",
+  ],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
@@ -454,18 +537,21 @@ opentide-mir = 7
 opentide-spl = 2
 
 # The warnings of a proof run (#6103). A crate has none, and one fails `cargo
-# xtask verify`: rustc's, and Verus's note on a trigger it chose itself. Write
-# the trigger, the doc line or the use that is missing; allow a warning only
-# where it is wrong, on the smallest item, with a reason.
+# xtask verify`: rustc's, Verus's note on a trigger it chose itself, and the
+# solver's on a trigger it drops. Write the trigger, the doc line or the use that
+# is missing. A dropped trigger holds a value that an `if` or a `match` gives:
+# put the quantifier in a spec function of its own. Allow a warning only where it
+# is wrong, on the smallest item, with a reason.
 [warnings]
-# Whether a crate below fails at another number. `false`: its number is
-# printed, so that no proof of 1.6.0 waits for a doc line.
+# Whether a crate below fails at another number, and a run at a trigger that
+# the solver drops. `false`: both are printed, so that no proof of 1.6.0 waits
+# for a doc line.
 enforce = false
 
 # How many places of these crates still have one, on 1 January 2027. A number
 # only goes down; a crate at none loses its line.
 [warnings.left]
-opentide-lower = 34
+opentide-lower = 19
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):

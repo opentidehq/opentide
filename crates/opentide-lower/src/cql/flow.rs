@@ -111,6 +111,18 @@ pub mod folds_sum;
 #[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
+pub mod joins_all;
+#[cfg(verus_keep_ghost)]
+pub mod joins_made;
+#[cfg(verus_keep_ghost)]
+pub mod joins_meets;
+#[cfg(verus_keep_ghost)]
+pub mod joins_pairs;
+#[cfg(verus_keep_ghost)]
+pub mod joins_parts;
+#[cfg(verus_keep_ghost)]
+pub mod joins_right;
+#[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
 pub mod json_top;
@@ -134,6 +146,8 @@ pub mod kv_reads;
 pub mod kv_regex;
 #[cfg(verus_keep_ghost)]
 pub mod kv_repeat;
+#[cfg(verus_keep_ghost)]
+pub mod kv_stage;
 #[cfg(verus_keep_ghost)]
 pub mod kv_text;
 #[cfg(verus_keep_ghost)]
@@ -188,6 +202,8 @@ pub mod ways;
 #[cfg(verus_keep_ghost)]
 pub mod widths;
 #[cfg(verus_keep_ghost)]
+pub mod windows;
+#[cfg(verus_keep_ghost)]
 use columns::settled;
 #[cfg(verus_keep_ghost)]
 use orders::*;
@@ -233,10 +249,12 @@ pub open spec fn all_alike(a: Events, b: Events) -> bool {
 }
 
 /// Whether a value is one that a field or an array of LogScale's may be: "a field
-/// holds one string", and "an array is several fields" (profile, "lists").
+/// holds one string", and "an array is several fields" (profile, "lists"). The column of
+/// an array holds its elements with no gap: none of them is missing.
 pub open spec fn flat(v: Value) -> bool {
     !(v is Map) && (v matches Value::List(items) ==> forall|i: int|
-        0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List))
+        0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List) && !(
+        items[i] is Missing))
 }
 
 /// What holds of each row of a flow: its columns hold what the layout says, and no

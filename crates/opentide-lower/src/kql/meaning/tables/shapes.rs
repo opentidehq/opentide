@@ -598,7 +598,8 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         Does::Where(Some(_)) => before,
         Does::Where(None) => refused_table(before),
         Does::Extend(_) => shape_extended(q, before, s),
-        Does::Serialize => before,
+        // It changes no row: it only says who reads the table.
+        Does::Serialize | Does::Listed(_) => before,
         Does::Project(_) => shape_projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
         Does::Reorder(of, _) => reordered(before, of@),
@@ -675,7 +676,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         },
         Does::Expand(x) => if super::expanded::well_listed(before, x) {
             Tabled {
-                columns: super::expanded::expanded_columns(before, x, x.lists@.len()),
+                columns: super::expanded::expanded_columns(
+                    before,
+                    super::expanded::placed(before, x, true),
+                    x.lists@.len(),
+                ),
                 ..before
             }
         } else {
@@ -689,7 +694,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                 stages@.len(),
             );
             Tabled {
-                columns: super::expanded::applied_columns(before, x, shape),
+                columns: super::expanded::applied_columns(
+                    before,
+                    super::expanded::as_named(before.columns, x, false),
+                    shape,
+                ),
                 open: before.open || shape.open,
                 ..before
             }
@@ -703,14 +712,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             },
             None => refused_table(before),
         },
-        Does::ParseKv(columns) => Tabled {
-            columns: before.columns + columns_of(columns@),
-            ..before
-        },
-        Does::Search(..) => if has_column(before.columns, "$table"@) {
+        Does::ParseKv(columns) => super::keyed::keyed_shape(before, columns_of(columns@)),
+        Does::Search(..) => if has_column(before.columns, "$$table"@) {
             before
         } else {
-            Tabled { columns: tag_first(before.columns, "$table"@), ..before }
+            Tabled { columns: tag_first(before.columns, "$$table"@), ..before }
         },
         Does::Invoke(_) => shape_invoked(q, before, s),
         Does::Unread(_, keeps) => match keeps {

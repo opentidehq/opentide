@@ -52,11 +52,13 @@ fn tells(of: Part<'_>) -> bool {
         Part::Term(x) => match x {
             Term::Param(name) => name.as_str() == "answer",
             Term::Field(..)
+            | Term::Held(..)
             | Term::Scalar(..)
             | Term::Now
             | Term::Start
             | Term::End
             | Term::Row
+            | Term::Columns
             | Term::Opaque(_)
             | Term::Open(_) => false,
             _ => true,

@@ -29,9 +29,9 @@ use super::flows::{
     mapped_by, neat, neat_key, nth_name, put_in_order, puts_beside, rank_of, starts, ways_of,
 };
 use super::flows::{after_knows, does_so, lemma_then, made_at, orders};
-use super::meaning::rows::rank_value;
+use super::meaning::rows::{null_place, rank_value};
 use super::meaning::{
-    Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, second, seen,
+    Flow, Hunted, alike as same_cols, cell, first_rows, in_turn, keys_of, same_rows, seen,
 };
 use crate::called::{
     lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
@@ -461,11 +461,6 @@ pub proof fn lemma_map_beside(
 }
 
 // ---- What a key of an order is
-/// The words by which a `lower` is read, and what a text is called.
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The lowering of letters that an environment takes (`case-mapping`).
 pub open spec fn lowering(w: World) -> means::Function {
     means::Function::Lower {
@@ -487,7 +482,7 @@ pub proof fn lemma_ranked(s: Hunted, w: World, kind: Option<Kind>, v: Value)
     ensures
         rank_value(s, kind, v) == core(w.env, lowering(w), seq![v]),
 {
-    spelled!("powerquery" ":" "case-mapping" "powerquery:case-mapping");
+    letters!("powerquery" ":" "case-mapping" "powerquery:case-mapping");
     assert("powerquery"@ + ":"@ + "case-mapping"@ =~= "powerquery:case-mapping"@);
 }
 
@@ -523,7 +518,7 @@ pub proof fn lemma_lowered(
         at,
         core(w.env, lowering(w), seq![v]),
     ) by {
-        spelled!("lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const");
+        letters!("lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const");
         lemma_dressed_term(r.formal(), bare, x);
         let args = each(seq![of]);
         let option = open_json(
@@ -611,7 +606,7 @@ pub proof fn lemma_is_text(
     ensures
         true_when(w, text, at, v is Str),
 {
-    spelled!("missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map" "type_of");
+    letters!("missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map" "type_of");
     assert forall|p: means::Predicate| #[trigger] says(text.formal(), p) implies tells(
         w,
         p,
@@ -739,26 +734,16 @@ pub proof fn lemma_either(
 }
 
 // ---- An order over keys
-/// How keys are ordered where where a null stands is open (`null-order`: first, else last).
+/// How keys are ordered where where a null stands is open (`null_place`).
 pub open spec fn asked_ways(s: Hunted, keys: Seq<(Term, Dir)>) -> Seq<(Dir, Place)> {
-    Seq::new(
-        keys.len(),
-        |k: int|
-            (
-                keys[k].1,
-                if second(s, "null-order"@) {
-                    Place::Last
-                } else {
-                    Place::First
-                },
-            ),
-    )
+    Seq::new(keys.len(), |k: int| (keys[k].1, null_place(s, keys[k].1)))
 }
 
 /// An order whose null has one of two places is read as an environment takes it.
 pub proof fn lemma_open_order(
     order: Order,
-    why: Unknown,
+    up: Unknown,
+    down: Unknown,
     keys: Seq<(Term, Dir)>,
     s: Hunted,
     e: Env,
@@ -769,17 +754,24 @@ pub proof fn lemma_open_order(
         forall|k: int|
             0 <= k < keys.len() ==> (#[trigger] order.0@[k]).1.formal() == keys[k].1.formal()
                 && order.0@[k].2.formal() == open_json(
-                why,
+                if keys[k].1 is Desc {
+                    down
+                } else {
+                    up
+                },
                 formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
             ),
-        why.name() == "powerquery:null-order"@,
+        up.name() == "powerquery:null-order"@,
+        down.name() == "powerquery:null-order-descending"@,
         s.env == e,
         says_order(order.formal(), o),
     ensures
         o matches means::Choice::Set(ks) && directions(e, ks) == asked_ways(s, keys),
 {
-    spelled!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
-    assert("powerquery:"@ + "null-order"@ =~= why.name());
+    letters!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
+    letters!("null-order-descending" "powerquery:null-order-descending");
+    assert("powerquery:"@ + "null-order"@ =~= up.name());
+    assert("powerquery:"@ + "null-order-descending"@ =~= down.name());
     lemma_order(order, o);
     let ks = o->Set_0;
     assert forall|k: int| 0 <= k < ks.len() implies #[trigger] directions(e, ks)[k] == asked_ways(
@@ -787,6 +779,11 @@ pub proof fn lemma_open_order(
         keys,
     )[k] by {
         let one = order.0@[k];
+        let why = if keys[k].1 is Desc {
+            down
+        } else {
+            up
+        };
         lemma_order_key(one, ks[k]);
         keys[k].1.lemma_reads();
         Place::First.lemma_reads();
@@ -1402,7 +1399,7 @@ proof fn lemma_keeps_first(
             flow_of(hunted(ground(w), of), k, out),
         ))),
 {
-    spelled!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
+    letters!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
     let members = seq![
         ("input"@, from),
         ("n"@, count),
@@ -1868,7 +1865,7 @@ pub proof fn lemma_union(after: Seq<String>, first: Seq<String>, given: Seq<Stri
         first.map_values(|n: String| n@).to_set(),
     );
     let c = given.map_values(|n: String| n@).to_set();
-    assert forall|t: Text| a.contains(t) <==> b.union(c).contains(t) by {
+    assert forall|t: Text| #[trigger] a.contains(t) <==> b.union(c).contains(t) by {
         lemma_named(after, t);
         lemma_named(first, t);
         lemma_named(given, t);

@@ -14,11 +14,15 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Stage as Written;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Asks, Call, Called, Filter, Given, Kind, Step};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::function::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -30,10 +34,11 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{Stage, each_by};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::values::split_string_given;
+use super::super::meaning::values::split_string_parts;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{
-    self, DEPTH, Layout, args_of, argument, bound, is_filter, passes_condition, room, step_holds,
+    self, DEPTH, ELEMENTS, Layout, args_of, argument, bound, is_filter, list_column,
+    passes_condition, room, step_holds, unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
 use super::named::{on_named, query_name};
@@ -134,14 +139,55 @@ pub open spec fn in_any_order(stage: Stage) -> Stage {
 /// - a field that the query does not name ([`on_named`]): so a field inside an element
 ///   (`a[0].b`) or behind the array's first gap is not said to be in an event or not. A
 ///   query that names one inside an element is a box.
-pub open spec fn split_means(query: Text, call: Call, stage: Stage) -> bool {
+///
+/// An array that a function made is one column, and its elements are values. Where the
+/// event has a field inside an element past those (`a[2].b` beside `[x, y]`), no page says
+/// whether that function left an element there, so the array may end at either
+/// ([`listed_run`]).
+pub open spec fn split_means(query: Text, before: Layout, call: Call, stage: Stage) -> bool {
     split_args(call) matches Some(array) && stage == on_named(
         in_any_order(
-            |g: Ground, before: Events, after: Events|
-                rows::split(rows_asked(g), before, array, after),
+            if before.lists.contains(list_column(array)) {
+                split_lists(array)
+            } else {
+                |g: Ground, before: Events, after: Events|
+                    rows::split(rows_asked(g), before, array, after)
+            },
         ),
         |name: Text| query_name(query, name),
     )
+}
+
+/// Whether the values of an array end at a place: `a[0]`, `a[1]` ... are there up to it.
+pub open spec fn values_end(x: Event, array: Text, n: nat) -> bool {
+    &&& forall|i: nat| i < n ==> there(x(#[trigger] nth(array, i)))
+    &&& !there(x(nth(array, n)))
+}
+
+/// What `split()` of an array that a function made may give of one event: a piece for each
+/// element, or for an array without one, nothing or the event.
+pub open spec fn listed_run(array: Text, x: Event, run: Events) -> bool {
+    exists|n: nat|
+        {
+            &&& #[trigger] values_end(x, array, n) || rows::ends_at(x, array, n)
+            &&& if n > 0 {
+                run == Seq::new(n, |k: int| rows::piece(x, array, k as nat))
+            } else {
+                run == Seq::<Event>::empty() || run == seq![x]
+            }
+        }
+}
+
+/// Every event becomes such a run.
+pub open spec fn split_lists(array: Text) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        exists|runs: Seq<Events>|
+            {
+                &&& #[trigger] runs.len() == before.len()
+                &&& forall|i: int|
+                    0 <= i < before.len() ==> listed_run(array, before[i], #[trigger] runs[i])
+                &&& after == runs.flatten()
+            }
 }
 
 // ---- splitString()
@@ -164,13 +210,36 @@ pub open spec fn split_string_args(call: Call) -> Option<Text> {
     }
 }
 
+/// Whether an event is another with parts written to an array from its start. Two things
+/// are not said: whether the elements past the parts stay, and what a field named `a[]`
+/// holds, as "Array Syntax" has that name for the array as a whole (syntax-array).
+pub open spec fn parts_written(x: Event, y: Event, to: Text, parts: Seq<Value>) -> bool {
+    exists|stays: bool|
+        forall|name: Text|
+            name != to + seq!['[', ']'] ==> #[trigger] y(name) == (#[trigger] rows::written(
+                x,
+                to,
+                0,
+                parts,
+                stays,
+            ))(name)
+}
+
+/// Whether an event is another but for the elements of an array and a field named `a[]`, as
+/// [`parts_written`] says of it.
+pub open spec fn but_for_the_array(x: Event, y: Event, array: Text) -> bool {
+    forall|name: Text|
+        name.len() > 0 && name != array + seq!['[', ']'] && !(exists|i: nat|
+            name == #[trigger] nth(array, i)) ==> #[trigger] y(name) == x(name)
+}
+
 /// What `splitString()` makes of one event: "Splits a string using a regular expression
-/// into an array of values" ([`split_string_given`]), "part[0], part[1], and part[2]"
+/// into an array of values" ([`split_string_parts`]), "part[0], part[1], and part[2]"
 /// (functions-splitstring). No page says whether the elements past the parts that an
 /// array of that name had stay, so either may. The field the array is named after is
-/// another field, and stays. An event without the field gives nothing to go by: "Zero or
-/// One Event per Input Event". Where the parts are the vendor's (an empty part at an end,
-/// a match of nothing), so are the elements.
+/// another field, and stays. An event without the field writes no parts, and no page says
+/// whether the elements that an array of that name had stay, so either may. Where the parts
+/// are the vendor's (an empty part at an end, a match of nothing), so are the elements.
 pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: Text) -> spec_fn(
     Ground,
     Event,
@@ -178,11 +247,15 @@ pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: T
 ) -> bool {
     |g: Ground, x: Event, y: Option<Event>|
         exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && match split_string_given(q, args_of(call)) {
-                Some(Value::List(items)) => y == Some(rows::written(x, to, 0, items, true)) || y
-                    == Some(rows::written(x, to, 0, items, false)),
-                Some(Value::Missing) => y matches Some(e) ==> e == x,
-                _ => y matches Some(e) ==> but_for_array(x, e, to),
+            row_asked(g, query, cols, x, q) && match split_string_parts(q, args_of(call)) {
+                // No page speaks of more elements than an index reaches.
+                Some(Value::List(items)) => y matches Some(e) && if items.len() <= i64::MAX {
+                    parts_written(x, e, to, items)
+                } else {
+                    but_for_the_array(x, e, to)
+                },
+                Some(Value::Missing) => y matches Some(e) && parts_written(x, e, to, Seq::empty()),
+                _ => y matches Some(e) && but_for_the_array(x, e, to),
             }
 }
 
@@ -470,6 +543,24 @@ pub open spec fn append_args(call: Call) -> Option<(Text, Seq<Arg>)> {
     }
 }
 
+/// Whether an array that is held as fields has more elements than a module reads: no
+/// page has a limit, so what the function makes of it is LogScale's. An array that is
+/// one column is read whole.
+pub open spec fn longer_than_read(cols: Layout, x: Event, array: Text, to: Text) -> bool {
+    &&& !cols.lists.contains(list_column(array))
+    &&& !cols.lists.contains(list_column(to))
+    &&& forall|i: nat| i <= ELEMENTS ==> there(x(#[trigger] nth(array, i)))
+}
+
+/// What is said of such an event: element `k` of the array written, for each place that
+/// is read, is item `k` of LogScale's answer, and every field that is no element of that
+/// array stays. Nothing is said of the elements further on.
+pub open spec fn as_a_whole(x: Event, y: Event, to: Text, answer: Value) -> bool {
+    &&& but_for_array(x, y, to)
+    &&& forall|k: nat|
+        k < ELEMENTS ==> y(#[trigger] nth(to, k)) == one(get(answer, Value::Int(k as int)))
+}
+
 /// What `array:append()` makes of one event ([`rows::array_append`]): each expression
 /// read of the event as it was.
 pub open spec fn append_does(
@@ -478,16 +569,21 @@ pub open spec fn append_does(
     depth: nat,
     array: Text,
     values: Seq<Arg>,
+    at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
         exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && rows::array_append(
-                rows_asked(g),
-                x,
-                array,
-                values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
-                y,
-            )
+            row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                as_a_whole(x, y, array, unsaid_value(q, "array:append"@, at))
+            } else {
+                rows::array_append(
+                    rows_asked(g),
+                    x,
+                    array,
+                    values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
+                    y,
+                )
+            }
 }
 
 /// `array:append()` as a stage.
@@ -499,7 +595,7 @@ pub open spec fn array_append_means(
     stage: Stage,
 ) -> bool {
     append_args(call) matches Some((array, values)) && stage == each_by(
-        append_does(query, before, depth, array, values),
+        append_does(query, before, depth, array, values, call.at),
     )
 }
 
@@ -552,11 +648,34 @@ pub open spec fn sort_args(call: Call) -> Option<(Text, bool, bool, Text)> {
 /// `array:sort()`: "sorts the elements of an array of values using the given sorting data
 /// type and order"; "if the target array has more entries than the source array, the
 /// array:sort() does not remove additional entries" ([`rows::array_sort`]).
-pub open spec fn array_sort_means(call: Call, stage: Stage) -> bool {
+pub open spec fn array_sort_means(query: Text, before: Layout, call: Call, stage: Stage) -> bool {
     sort_args(call) matches Some((array, number, down, to)) && stage == each_by(
-        |g: Ground, x: Event, y: Event|
-            rows::array_sort(rows_asked(g), x, array, number, down, to, y),
+        sort_does(query, before, array, number, down, to, call.at),
     )
+}
+
+/// What `array:sort()` makes of one event.
+pub open spec fn sort_does(
+    query: Text,
+    cols: Layout,
+    array: Text,
+    number: bool,
+    down: bool,
+    to: Text,
+    at: ByteSpan,
+) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event|
+        if longer_than_read(cols, x, array, to) {
+            exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && as_a_whole(
+                    x,
+                    y,
+                    to,
+                    unsaid_value(q, "array:sort"@, at),
+                )
+        } else {
+            rows::array_sort(rows_asked(g), x, array, number, down, to, y)
+        }
 }
 
 // ---- array:reduceAll() and array:reduceColumn()
@@ -807,7 +926,7 @@ pub open spec fn array_means(
 ) -> bool {
     let name = call.name@;
     if name == "split"@ {
-        split_means(query, call, stage)
+        split_means(query, before, call, stage)
     } else if name == "splitString"@ {
         split_string_means(query, before, call, stage)
     } else if name == "array:filter"@ {
@@ -817,7 +936,7 @@ pub open spec fn array_means(
     } else if name == "array:append"@ {
         array_append_means(query, before, call, depth, stage)
     } else if name == "array:sort"@ {
-        array_sort_means(call, stage)
+        array_sort_means(query, before, call, stage)
     } else if name == "array:reduceAll"@ {
         reduce_all_means(query, call, depth, stage, after)
     } else if name == "array:reduceColumn"@ {

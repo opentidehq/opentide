@@ -24,7 +24,7 @@ use super::frame::known;
 use super::meaning::tables::named::same_but_nulls;
 use super::meaning::tables::rows::{exactly, has_column, names_of, only_columns, then};
 use super::meaning::tables::{
-    by_pattern, dropped, fewer, is_left, kept_alone, listed_names, moved, names_among,
+    by_pattern, dropped, fewer, is_left, kept_alone, listed_names, moved, names_among, takes_name,
 };
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::projected::{has_text, lemma_held};
@@ -121,7 +121,7 @@ pub(in crate::kql) proof fn lemma_all_listed(names: Seq<String>, of: Seq<Column>
             let i = choose|i: int|
                 0 <= i < of.len() && match #[trigger] of[i] {
                     Column::Named(n) => n@ == c,
-                    Column::Like(p) => opentide_semantics::nodes::fits_name(p@, c),
+                    Column::Like(p) => takes_name(p@, c),
                 };
             assert(!(of[i] is Like));
             assert(has_text(names, c));
@@ -257,7 +257,7 @@ proof fn lemma_listed_names(of: Seq<Column>, name: Text)
         let i = choose|i: int|
             0 <= i < of.len() && match #[trigger] of[i] {
                 Column::Named(n) => n@ == name,
-                Column::Like(p) => opentide_semantics::nodes::fits_name(p@, name),
+                Column::Like(p) => takes_name(p@, name),
             };
         assert(!(of[i] is Like));
         assert(names[i] == name);
@@ -277,7 +277,7 @@ proof fn lemma_covered_name(t: Tabled, of: Seq<Column>, keep: bool, name: Text)
     let i = choose|i: int|
         0 <= i < of.len() && match #[trigger] of[i] {
             Column::Named(n) => n@ == name,
-            Column::Like(p) => opentide_semantics::nodes::fits_name(p@, name),
+            Column::Like(p) => takes_name(p@, name),
         };
     assert(!(of[i] is Like));
 }
@@ -571,21 +571,11 @@ proof fn lemma_rest_fits(q: Asked, t: Tabled, row: Record, of: Seq<Column>, keep
         as_map(made)[kept_as(u.stored, name)],
     ) is Missing) by {
         lemma_found_left(t.columns, of, keep, name);
-        let c = doubled(name);
-        assert(kept_as(t.stored, name) == c);
+        assert(kept_as(t.stored, name) == name);
         assert(found(t.columns, name) == Some(Type::Str));
-        assert(as_map(row).contains_key(c) && !(one(as_map(row)[c]) is Missing));
-        if c != name {
-            assert(doubled(c) != c);
-            if names_among(of, name) {
-                lemma_covered_name(t, of, keep, name);
-            }
-            if names_among(of, c) {
-                lemma_covered_name(t, of, keep, c);
-            }
-        }
-        assert(as_map(made).contains_key(c));
-        assert(as_map(made)[c] == as_map(row)[c]);
+        assert(as_map(row).contains_key(name) && !(one(as_map(row)[name]) is Missing));
+        assert(as_map(made).contains_key(name));
+        assert(as_map(made)[name] == as_map(row)[name]);
     }
 }
 
@@ -861,7 +851,7 @@ pub(in crate::kql) proof fn lemma_one_named(of: Column, name: Text)
     ensures
         names_among(seq![of], name) == match of {
             Column::Named(n) => n@ == name,
-            Column::Like(p) => opentide_semantics::nodes::fits_name(p@, name),
+            Column::Like(p) => takes_name(p@, name),
         },
 {
     assert(seq![of][0] == of);

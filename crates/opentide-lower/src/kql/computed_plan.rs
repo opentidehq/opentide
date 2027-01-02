@@ -22,7 +22,7 @@ use super::computed::{
 };
 use super::extended::{bared, lemma_bare_each, lemma_set_fits, lemma_stays};
 use super::frame::{asked, covered, goes_on, had_room, known, means_term, walks_terms};
-use super::meaning::tables::expanded::{expanded, list_name, listed_columns};
+use super::meaning::tables::expanded::{expanded, list_name, listed_columns, placed};
 use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{picks, row_by_row, set_column, then};
 use super::meaning::values::asks;
@@ -428,6 +428,7 @@ proof fn lemma_last(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -469,7 +470,7 @@ proof fn lemma_last(
 
 // ------------------------------------------------------------------ the step of the walk
 /// The columns are those that the meaning lists.
-proof fn lemma_listed_columns(t: Tabled, x: Expand, y: Expand, k: nat)
+pub(in crate::kql) proof fn lemma_listed_columns(t: Tabled, x: Expand, y: Expand, k: nat)
     requires
         k <= x.lists@.len(),
         are_computed(t.columns, x),
@@ -505,6 +506,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
         are_computed(known(from.columns@), x),
         walks_terms(k, row0, after, row1, computed_values(x), made),
         row0.columns@ == from.columns@,
@@ -540,6 +542,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
         after_stage(q, t, s),
     ) by {
         let n = x.lists@.len();
+        assert(placed(t, x, true) == x);
         let u = expanded(q, t, s);
         assert(after_stage(q, t, s) == u);
         lemma_not_columns(t.columns, x);

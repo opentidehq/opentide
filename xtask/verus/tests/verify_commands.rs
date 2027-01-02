@@ -627,7 +627,7 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     let fake = Fake::new("last-part");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
-    let output = fake.run(&["-p", SPLIT, "--part", "14"]);
+    let output = fake.run(&["-p", SPLIT, "--part", "20"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module sigma::value"), "{log}");
@@ -660,10 +660,7 @@ fn a_part_proves_modules_inside_one_that_another_part_lists() {
     let output = fake.run(&["-p", SPLIT, "--part", "7"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
-    assert!(
-        log.contains("--verify-only-module esql::condition "),
-        "{log}"
-    );
+    assert!(log.contains("--verify-only-module esql::dates "), "{log}");
     for other in ["esql::lists ", "esql::stats_whole ", "eql", "sigma"] {
         assert!(
             !log.contains(&format!("--verify-only-module {other}")),
@@ -775,7 +772,7 @@ fn a_part_is_refused_where_there_is_no_one_split_crate_or_no_such_part() {
             "give one -p",
         ),
         (&["-p", SPLIT, "--part", "0"], "none of them"),
-        (&["-p", SPLIT, "--part", "15"], "has 14 parts"),
+        (&["-p", SPLIT, "--part", "21"], "has 20 parts"),
         (&["-p", SPLIT, "--part", "1", "--check"], "cannot be used"),
     ] {
         let output = fake.run(args);

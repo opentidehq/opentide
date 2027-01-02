@@ -13,10 +13,14 @@
 //!
 //! Verus: pending #5243
 use opentide_semantics::env::{Fate, Stop, each_row, is_order};
+use opentide_semantics::meaning::said_of_one;
 use opentide_semantics::value::{Key, Order, Record, Text, Value, column, key, one};
 use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
+use super::meaning::tables::keyed::{
+    keyed_at, keyed_rows, keyed_shape, plainly_kept, texts_kept, with_texts,
+};
 use super::meaning::tables::named::{
     gives_many, is_made, item_row, items_at, items_of, made_at, made_rows, refuses_items,
     same_but_nulls,
@@ -30,9 +34,10 @@ use super::meaning::tables::rows::{
     row_by_row, set_value, then,
 };
 use super::meaning::tables::{
-    at_row, comes_before, counted, dropped, first_stop, in_keys_order, in_sorted_order, is_left,
-    is_null, kept_alone, key_at, keyed, listed_names, on_row, renamed_row, renamed_rows, sorted,
-    sorted_of, sorts_of, step, ways_of, where_at, where_rows,
+    Kept, as_kql_has, at_row, columns_of, comes_before, counted, dropped, first_stop,
+    in_keys_order, in_sorted_order, is_left, is_null, kept_alone, key_at, keyed, listed_names,
+    on_row, renamed_row, renamed_rows, sorted, sorted_of, sorts_of, step, ways_of, where_at,
+    where_rows,
 };
 use super::meaning::values::converted;
 use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
@@ -87,13 +92,25 @@ pub(in crate::kql) open spec fn sorts(of: Seq<Stage>) -> bool {
 /// What a stage that goes row by row says that each row gives, of the rows before it.
 pub(in crate::kql) type Each = spec_fn(Seq<Record>) -> spec_fn(int, Fate<Seq<Record>>) -> bool;
 
-/// Whether what a row gives depends on that row alone, and stops nothing but itself.
-pub(in crate::kql) open spec fn alone(one: Each) -> bool {
-    &&& forall|a: Seq<Record>, i: int, b: Seq<Record>, k: int, g: Fate<Seq<Record>>|
+/// Whether what a row gives depends on that row alone.
+pub(in crate::kql) open spec fn of_the_row(one: Each) -> bool {
+    forall|a: Seq<Record>, i: int, b: Seq<Record>, k: int, g: Fate<Seq<Record>>|
         #![trigger one(a)(i, g), one(b)(k, g)]
         0 <= i < a.len() && 0 <= k < b.len() && a[i] == b[k] && one(a)(i, g) ==> one(b)(k, g)
+}
+
+/// Whether what a row gives depends on that row alone, and stops nothing but itself.
+pub(in crate::kql) open spec fn alone(one: Each) -> bool {
+    &&& of_the_row(one)
     &&& forall|a: Seq<Record>, i: int, g: Fate<Seq<Record>>| #[trigger]
         one(a)(i, g) && 0 <= i < a.len() ==> (g matches Err(stop) ==> stop is Row)
+}
+
+/// Whether what a row gives depends on that row alone, and stops that row or the run.
+pub(in crate::kql) open spec fn alone_or_ends(one: Each) -> bool {
+    &&& of_the_row(one)
+    &&& forall|a: Seq<Record>, i: int, g: Fate<Seq<Record>>| #[trigger]
+        one(a)(i, g) && 0 <= i < a.len() ==> (g matches Err(stop) ==> stop is Row || stop is Run)
 }
 
 /// What `where` says of each row.
@@ -127,11 +144,13 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         Does::Extend(_) | Does::Project(_) => !gives_many(s) && alone(items_each(q, t, s)),
         Does::Parse(p) => p.of matches Some(e) && alone(parse_each(q, t, p, e)),
         Does::Where(None)
+        | Does::ParseKv(_)
         | Does::Fewer(..)
         | Does::Rename(_)
         | Does::Count(_)
         | Does::Sort(_)
         | Does::Serialize
+        | Does::Listed(_)
         | Does::Reorder(..)
         | Does::Render => true,
         Does::As(_, number) => number is None,
@@ -304,10 +323,150 @@ pub(in crate::kql) open spec fn all_given(n: nat, pick: spec_fn(int) -> Fate<Seq
     Seq::new(n, |i: int| given(pick(i)))
 }
 
-/// A stage that goes row by row goes along where each row is asked alone.
-pub(in crate::kql) proof fn lemma_rows_turn(one: Each)
+/// Where no row stops the run, rows in another order give the same rows in another order.
+proof fn lemma_picks_turned(
+    n: nat,
+    pick: spec_fn(int) -> Fate<Seq<Record>>,
+    order: Seq<int>,
+    other: spec_fn(int) -> Fate<Seq<Record>>,
+)
     requires
-        alone(one),
+        is_order(order, n),
+        forall|i: int| 0 <= i < n ==> #[trigger] other(i) == pick(order[i]),
+        forall|i: int| 0 <= i < n ==> ((#[trigger] pick(i)) matches Err(stop) ==> stop is Row),
+    ensures
+        each_row(n, pick) is Ok,
+        each_row(n, other) is Ok,
+        as_often(each_row(n, other)->Ok_0, each_row(n, pick)->Ok_0),
+{
+    assert forall|i: int| 0 <= i < n implies ((#[trigger] other(i)) matches Err(stop)
+        ==> stop is Row) by {
+        assert(0 <= order[i] < n);
+    }
+    lemma_each_run(n, pick);
+    lemma_each_run(n, other);
+    let (was, is) = (all_given(n, pick), all_given(n, other));
+    assert(is =~= turned(was, order)) by {
+        assert forall|i: int| 0 <= i < n implies #[trigger] is[i] == turned(was, order)[i] by {
+            assert(0 <= order[i] < n);
+        }
+    }
+    lemma_turned_same(was, order);
+    lemma_run_turned(was, is);
+}
+
+/// A stop of a row is of that row or of the run.
+proof fn lemma_only_ends(n: nat, pick: spec_fn(int) -> Fate<Seq<Record>>)
+    requires
+        forall|i: int|
+            0 <= i < n ==> ((#[trigger] pick(i)) matches Err(stop) ==> stop is Row || stop is Run),
+    ensures
+        each_row(n, pick) matches Err(stop) ==> stop is Run,
+    decreases n,
+{
+    if n > 0 {
+        lemma_only_ends((n - 1) as nat, pick);
+        assert(pick(n - 1) matches Err(stop) ==> stop is Row || stop is Run);
+    }
+}
+
+/// One row that stops the run stops all, wherever it stands.
+proof fn lemma_each_ends(n: nat, pick: spec_fn(int) -> Fate<Seq<Record>>, k: int)
+    requires
+        forall|i: int|
+            0 <= i < n ==> ((#[trigger] pick(i)) matches Err(stop) ==> stop is Row || stop is Run),
+        0 <= k < n,
+        pick(k) == Err::<Seq<Record>, Stop>(Stop::Run),
+    ensures
+        each_row(n, pick) == Err::<Seq<Record>, Stop>(Stop::Run),
+    decreases n,
+{
+    let less = (n - 1) as nat;
+    if k < n - 1 {
+        lemma_each_ends(less, pick, k);
+    } else {
+        lemma_only_ends(less, pick);
+    }
+}
+
+/// What one of the picks is, one of them in another order is.
+proof fn lemma_picked_turned(
+    n: nat,
+    pick: spec_fn(int) -> Fate<Seq<Record>>,
+    order: Seq<int>,
+    k: int,
+) -> (j: int)
+    requires
+        is_order(order, n),
+        0 <= k < n,
+    ensures
+        0 <= j < n,
+        order[j] == k,
+{
+    let all = Seq::new(n, |i: int| i);
+    let to = turned(all, order);
+    lemma_turned_same(all, order);
+    assert(all[k] == k);
+    assert(all.contains(k));
+    lemma_same_has(all, to, k);
+    let j = choose|j: int| 0 <= j < to.len() && to[j] == k;
+    assert(0 <= order[j] < n);
+    j
+}
+
+/// Picks for some rows are picks for the same rows in another order, and give as much.
+proof fn lemma_picks_turn(one: Each, a: Seq<Record>, b: Seq<Record>, f: Fate<Seq<Record>>)
+    requires
+        alone_or_ends(one),
+        as_often(a, b),
+        by_each(one)(b)(f),
+    ensures
+        in_any_order(by_each(one)(a))(f),
+{
+    let make = by_each(one);
+    let n = b.len();
+    let pick = choose|pick: spec_fn(int) -> Fate<Seq<Record>>| #[trigger] picks(n, one(b), pick, f);
+    lemma_same_len(a, b);
+    let order = lemma_same_turned(b, a);
+    let other = |i: int| pick(order[i]);
+    assert forall|i: int| 0 <= i < n implies one(a)(i, #[trigger] other(i)) by {
+        assert(0 <= order[i] < n);
+        assert(turned(b, order)[i] == b[order[i]]);
+        assert(one(b)(order[i], pick(order[i])));
+    }
+    assert forall|i: int| 0 <= i < n implies ((#[trigger] pick(i)) matches Err(stop) ==> stop is Row
+        || stop is Run) by {
+        assert(one(b)(i, pick(i)));
+    }
+    let g = each_row(n, other);
+    assert(picks(n, one(a), other, g));
+    assert(make(a)(g));
+    let ended = Err::<Seq<Record>, Stop>(Stop::Run);
+    if exists|k: int| 0 <= k < n && #[trigger] pick(k) == ended {
+        let k = choose|k: int| 0 <= k < n && #[trigger] pick(k) == ended;
+        lemma_each_ends(n, pick, k);
+        let j = lemma_picked_turned(n, pick, order, k);
+        assert forall|i: int| 0 <= i < n implies ((#[trigger] other(i)) matches Err(stop)
+            ==> stop is Row || stop is Run) by {
+            assert(one(a)(i, other(i)));
+        }
+        lemma_each_ends(n, other, j);
+        lemma_stop_orders(make(a), Stop::Run);
+    } else {
+        assert forall|i: int| 0 <= i < n implies ((#[trigger] pick(i)) matches Err(stop)
+            ==> stop is Row) by {
+            assert(pick(i) != ended);
+        }
+        lemma_picks_turned(n, pick, order, other);
+        lemma_some_order(make(a), g->Ok_0, f->Ok_0);
+    }
+}
+
+/// A stage that goes row by row goes along where each row is asked alone, also one where a
+/// row may stop the run.
+pub(in crate::kql) proof fn lemma_ends_turn(one: Each)
+    requires
+        alone_or_ends(one),
     ensures
         turns(by_each(one)),
 {
@@ -315,40 +474,40 @@ pub(in crate::kql) proof fn lemma_rows_turn(one: Each)
     assert forall|a: Seq<Record>, b: Seq<Record>, f: Fate<Seq<Record>>|
         #![trigger as_often(a, b), make(b)(f)]
         as_often(a, b) && make(b)(f) implies in_any_order(make(a))(f) by {
-        let n = b.len();
-        let pick = choose|pick: spec_fn(int) -> Fate<Seq<Record>>| #[trigger]
-            picks(n, one(b), pick, f);
-        lemma_same_len(a, b);
-        let order = lemma_same_turned(b, a);
-        let other = |i: int| pick(order[i]);
-        assert forall|i: int| 0 <= i < n implies one(a)(i, #[trigger] other(i)) by {
-            assert(0 <= order[i] < n);
-            assert(turned(b, order)[i] == b[order[i]]);
-            assert(one(b)(order[i], pick(order[i])));
-        }
-        assert forall|i: int| 0 <= i < n implies ((#[trigger] pick(i)) matches Err(stop)
-            ==> stop is Row) by {
-            assert(one(b)(i, pick(i)));
-        }
-        assert forall|i: int| 0 <= i < n implies ((#[trigger] other(i)) matches Err(stop)
-            ==> stop is Row) by {
-            assert(one(a)(i, other(i)));
-        }
-        lemma_each_run(n, pick);
-        lemma_each_run(n, other);
-        let (was, is) = (all_given(n, pick), all_given(n, other));
-        assert(is =~= turned(was, order)) by {
-            assert forall|i: int| 0 <= i < n implies #[trigger] is[i] == turned(was, order)[i] by {
-                assert(0 <= order[i] < n);
-            }
-        }
-        lemma_turned_same(was, order);
-        lemma_run_turned(was, is);
-        let g = each_row(n, other);
-        assert(picks(n, one(a), other, g));
-        assert(make(a)(g));
-        assert(as_often(run_on(is), run_on(was)));
-        lemma_some_order(make(a), run_on(is), run_on(was));
+        lemma_picks_turn(one, a, b, f);
+    }
+}
+
+/// A stage that goes row by row goes along where each row is asked alone.
+pub(in crate::kql) proof fn lemma_rows_turn(one: Each)
+    requires
+        alone(one),
+    ensures
+        turns(by_each(one)),
+{
+    lemma_ends_turn(one);
+}
+
+/// Two such steps, one after the other, are one.
+proof fn lemma_turns_then(
+    first: spec_fn(Seq<Record>) -> Rows,
+    next: spec_fn(Seq<Record>) -> Rows,
+    both: spec_fn(Seq<Record>) -> Rows,
+)
+    requires
+        turns(first),
+        turns(next),
+        forall|rows: Seq<Record>| #[trigger] both(rows) == then(first(rows), next),
+    ensures
+        turns(both),
+{
+    assert forall|a: Seq<Record>, b: Seq<Record>, f: Fate<Seq<Record>>|
+        #![trigger as_often(a, b), both(b)(f)]
+        as_often(a, b) && both(b)(f) implies in_any_order(both(a))(f) by {
+        assert(blends(first(b), first(a)));
+        lemma_then_along(first(b), first(a), next);
+        assert(both(b) == then(first(b), next));
+        assert(both(a) == then(first(a), next));
     }
 }
 
@@ -1030,6 +1189,59 @@ proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     }
 }
 
+/// The rows that `parse-kv` makes are the same of rows in another order.
+proof fn lemma_keyed_turns(q: Asked, given: Seq<(Text, Type)>, kept: Seq<Kept>)
+    ensures
+        turns(|rows: Seq<Record>| keyed_rows(q, given, kept, rows)),
+{
+    let one: Each = |rows: Seq<Record>| keyed_at(q, given, rows);
+    reveal(said_of_one);
+    assert(alone_or_ends(one));
+    lemma_ends_turn(one);
+    let texts = |row: Record| as_kql_has(kept, row);
+    let next = |rows: Seq<Record>| exactly(Ok(with_texts(kept, rows)));
+    assert forall|rows: Seq<Record>, f: Fate<Seq<Record>>| #[trigger]
+        next(rows)(f) <==> (f matches Ok(out) && out.len() == rows.len() && forall|i: int|
+            0 <= i < rows.len() ==> #[trigger] out[i] == texts(rows[i])) by {
+        if f is Ok && f->Ok_0.len() == rows.len() && (forall|i: int|
+            0 <= i < rows.len() ==> #[trigger] f->Ok_0[i] == texts(rows[i])) {
+            assert(f->Ok_0 =~= with_texts(kept, rows));
+        }
+    }
+    lemma_each_turns(next, |out: Record, row: Record| out == texts(row));
+    let both = |rows: Seq<Record>| keyed_rows(q, given, kept, rows);
+    assert forall|rows: Seq<Record>| #[trigger] both(rows) == then(by_each(one)(rows), next) by {
+        assert(by_each(one)(rows) == row_by_row(rows.len(), keyed_at(q, given, rows)));
+    }
+    lemma_turns_then(by_each(one), next, both);
+}
+
+/// `parse-kv` goes along.
+proof fn lemma_keyed_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        s.is is ParseKv,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
+{
+    if let Does::ParseKv(columns) = s.is {
+        let given = columns_of(columns@);
+        let kept = texts_kept(q, plainly_kept(keyed_shape(may, given)));
+        assert(plainly_kept(keyed_shape(has, given)).columns == plainly_kept(
+            keyed_shape(may, given),
+        ).columns);
+        assert(texts_kept(q, plainly_kept(keyed_shape(has, given))) == kept);
+        let make = |rows: Seq<Record>| keyed_rows(q, given, kept, rows);
+        lemma_keyed_turns(q, given, kept);
+        lemma_then_along(has.may, may.may, make);
+        assert(step(q, has, s).may =~= then(has.may, make));
+        assert(step(q, may, s).may =~= then(may.may, make));
+    }
+}
+
 /// `where`, `extend` and `project` go along where they ask each row alone.
 proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
@@ -1149,6 +1361,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
             lemma_each_along(q, has, may, s);
         },
         Does::Parse(_) => lemma_parse_along(q, has, may, s),
+        Does::ParseKv(_) => lemma_keyed_along(q, has, may, s),
         Does::Where(None) => lemma_blends_itself(refused()),
         Does::Fewer(..) | Does::Rename(_) => lemma_names_along(q, has, may, s),
         Does::Count(name) => lemma_count_along(has, may, name@),

@@ -27,7 +27,7 @@ use vstd::prelude::*;
 use super::Kql;
 use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::captured::{covers_parse, walks_parse};
-use super::computed::{are_computed, covers_computed, hides_as};
+use super::computed::{are_computed, covers_computed, hides_as, lists_apart, some_computed};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
@@ -39,8 +39,13 @@ use super::frame::{
     lemma_given_here, lemma_said, moment, plans_said, plans_there, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
+#[cfg(verus_keep_ghost)]
+use super::keyed_stage::{covers_keyed, walks_keyed};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::columns_of;
+use super::meaning::tables::expanded::{names_once, placed};
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::has_column;
 use super::meaning::tables::rows::number_text;
@@ -58,12 +63,12 @@ use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
-use super::sourced::{at_hand, hand, knows, lemma_knows_on};
-use super::spread::{are_lists, covers_expand};
+use super::sourced::{at_hand, hand, knows, lemma_knows_on, names_of_query};
+use super::spread::{are_plain_lists, covers_expand, none_cast, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
-use super::tree::{Does, Expr, Item, Stage};
+use super::tree::{Does, Expand, Expr, Item, Stage};
 use super::types::{Table, Type};
 use super::united::covers_union;
 use crate::form::{Plan, Predicate, Value as _};
@@ -795,12 +800,18 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Take(word, n) => covers_take(t, word@, n),
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Parse(p) => covers_parse(q, t, p),
+        Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
         Does::Serialize | Does::Render => true,
         Does::Reorder(of, _) => super::narrowed::are_there(t.columns, of@),
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
-        Does::Expand(x) => covers_expand(q, t, x) || covers_computed(q, t, x),
+        // Of lists each under a name of its own, and of the expand under the name that its
+        // number gets ([`placed`]).
+        Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
+            let y = placed(t, x, true);
+            (covers_expand(q, t, y) && none_cast(y)) || covers_computed(q, t, y)
+        },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,
             stages@,
@@ -1035,11 +1046,45 @@ pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, t
             Does::Extend(items) => walks_extend(k, from, after, to, items@),
             Does::Project(items) => walks_project(k, from, after, to, items@),
             Does::Parse(p) => walks_parse(k, from, after, to, p),
+            Does::ParseKv(given) => walks_keyed(k, from, after, to, given@),
             _ => false,
         },
     ensures
         walks_stage(k, from, after, to, of),
 {
+}
+
+/// Whether a name is this one, or this one with a number after it: the names among which that of
+/// an `mv-expand`'s number is found.
+pub(in crate::kql) open spec fn numbers_on(of: Text, name: Text) -> bool {
+    of.is_prefix_of(name) && forall|i: int|
+        of.len() <= i < name.len() ==> '0' <= #[trigger] name[i] <= '9'
+}
+
+/// Whether the number of an `mv-expand` may meet a column that nobody lists: where the table may
+/// have others than are known, one that the query reads before. With a number after it the name
+/// may also be the one that the stage gives, which the lowering takes it for, so nothing is claimed
+/// of that either.
+pub(in crate::kql) open spec fn hides_told(told: Set<Text>, open: bool, x: Expand) -> bool {
+    open && (x.index matches Some(index) && exists|name: Text| #[trigger]
+        told.contains(name) && numbers_on(index@, name))
+}
+
+/// Of an `mv-expand` with such a number nothing is claimed.
+pub(in crate::kql) proof fn lemma_open_number(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is matches Does::Expand(x) && hides_told(names_of_query(*k.told), from.open, x),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
 }
 
 /// Whether nothing is said of a stage: it is not covered of this table, or of no query of
@@ -1072,7 +1117,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             aggs@,
         )),
         // Nor is one of computed lists where a column is called as one that a list is set in.
-        Does::Expand(x) => !are_lists(known(from.columns@), x) && !(are_computed(
+        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !(are_computed(
             known(from.columns@),
             x,
         ) && forall|k: int|
@@ -1085,6 +1130,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         | Does::Render
         | Does::Count(_)
         | Does::Parse(_)
+        | Does::ParseKv(_)
         | Does::Union(_)
         | Does::Join(_)
         | Does::Take(..)
@@ -1099,6 +1145,40 @@ proof fn lemma_open_items(q: Asked, t: Tabled, items: Seq<Item>)
         covers_extend(q, t, items) ==> all_new(items),
         covers_project(q, t, items) ==> all_own(items),
 {
+}
+
+/// Lists that the lowering does not take for columns or for computed ones are not covered,
+/// under whatever name their number goes.
+proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
+    requires
+        names_once(t.columns, x),
+    ensures
+        ({
+            let y = placed(t, x, true);
+            &&& covers_expand(q, t, y) && none_cast(y) ==> are_plain_lists(t.columns, x)
+            &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
+                0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
+        }),
+{
+    let y = placed(t, x, true);
+    assert(y.lists == x.lists && y.limit == x.limit);
+    if covers_expand(q, t, y) {
+        assert(some_lists(t.columns, x, x.lists@.len())) by {
+            assert(some_lists(t.columns, y, y.lists@.len()));
+        }
+    }
+    if covers_computed(q, t, y) {
+        assert(some_computed(t.columns, x, x.lists@.len())) by {
+            assert(some_computed(t.columns, y, y.lists@.len()));
+        }
+        assert(lists_apart(t, y));
+        assert forall|k: int| 0 <= k < x.lists@.len() implies !has_column(
+            t.columns,
+            #[trigger] hides_as(x, k),
+        ) by {
+            assert(hides_as(y, k) == hides_as(x, k));
+        }
+    }
 }
 
 /// Such a stage is not covered.
@@ -1116,6 +1196,9 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Extend(items) => lemma_open_items(q, t, items@),
         Does::Project(items) => lemma_open_items(q, t, items@),
         Does::Rename(pairs) => lemma_refused(from.columns@, pairs@),
+        Does::Expand(x) => if names_once(t.columns, x) {
+            lemma_open_expand(q, t, x);
+        },
         Does::Summarize(..) => {
             if forall|i: int|
                 0 <= i < t.columns.len() ==> crate::esql::value::doubled(
@@ -1456,6 +1539,7 @@ pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
         Does::Apply(x, ..) => x.copied,
+        Does::Listed(_) => true,
         _ => false,
     }
 }

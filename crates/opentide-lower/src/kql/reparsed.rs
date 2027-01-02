@@ -410,6 +410,23 @@ pub(super) fn read(profile: &Profile, term: Term) -> Term {
     one_by(profile, "function", "parse_json", term)
 }
 
+/// What `extract_json` follows its path in: of a text that a module does not read nothing, or what
+/// the engine is asked.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), worth_any(w, term, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, term, at, may)
+                ==> worth_any(w, r, at, by_row(q, "conversion"@, "string::json"@, seq![may])),
+)]
+pub(super) fn opened(profile: &Profile, term: Term) -> Term {
+    one_by(profile, "conversion", "string::json", term)
+}
+
 /// What a row that computes makes of one value.
 #[verus_spec(r =>
     requires

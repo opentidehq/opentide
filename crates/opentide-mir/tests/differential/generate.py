@@ -248,6 +248,21 @@ def explore(mir: Any, case: dict, shuffles: int) -> list[dict]:
     return list(found.values())
 
 
+def held(of: Any, pick: random.Random) -> None:
+    """Some `field` terms of *of* made `held` ones, which name a column the same way. A generator
+    of its own picks them, so that nothing else of a case depends on it."""
+    if isinstance(of, list):
+        for part in of:
+            held(part, pick)
+    elif isinstance(of, dict):
+        if isinstance(of.get("field"), str) and pick.random() < 0.15:
+            of["held"] = of.pop("field")
+        for key, part in of.items():
+            # What a constant holds is no part of a module.
+            if key != "const":
+                held(part, pick)
+
+
 def build(seed: int, number: int, real_functions: bool) -> dict:
     """The module, trace and environment of one case."""
     g = values.Gen(seed, number, real_functions)
@@ -273,6 +288,9 @@ def build(seed: int, number: int, real_functions: bool) -> dict:
         trace["runs"] = alerts.runs(g)
     if p.once:
         module["once"] = p.once
+    # A term may stand in two places, and is changed once.
+    module = json.loads(json.dumps(module))
+    held(module, random.Random(f"held {seed} {number}"))
     written = text(module)
     used = [name for name in terms.TOKENIZER if f'"{name}"' in written + text(g.environment)]
     if used:
