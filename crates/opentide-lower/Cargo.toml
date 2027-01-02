@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
+# The cases and their snapshots: megabytes, and crates.io takes 10 MB a crate at most (#6292).
+# `release.py vendor` leaves out the modules that only Verus compiles.
+exclude = [
+    "/tests/",
+]
 description = "opentide engine component: lowers detection queries to the detection MIR (I/O-free). Internal: depend on the opentide crate."
 readme = "../COMPONENT.md"
 

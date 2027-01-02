@@ -167,6 +167,80 @@ class LegalFilesTest(unittest.TestCase):
         self.assertTrue(all((release.ROOT / rel).is_file() for rel in files), files)
 
 
+class ProofsLeftOutTest(unittest.TestCase):
+    """`vendor` keeps the modules that only Verus compiles out of the packages (#6292)."""
+
+    def crate(self, files: dict[str, str]) -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        return root
+
+    def test_a_module_for_verus_goes_with_everything_below_it(self) -> None:
+        crate = self.crate(
+            {
+                "src/lib.rs": "mod kept;\n#[cfg(verus_keep_ghost)]\npub(crate) mod proof;\n",
+                "src/kept.rs": "/// Says.\n#[cfg(verus_keep_ghost)]\nmod lemmas;\npub mod deep;\n",
+                "src/kept/lemmas.rs": "",
+                "src/kept/deep/mod.rs": "#[cfg(not(verus_keep_ghost))]\nmod plain;\n",
+                "src/kept/deep/plain.rs": "",
+                "src/proof.rs": "mod below;\n",
+                "src/proof/below.rs": "",
+            }
+        )
+        self.assertEqual(
+            release.proof_only(crate),
+            ["/src/kept/lemmas.rs", "/src/proof.rs", "/src/proof/below.rs"],
+        )
+
+    def test_a_file_that_is_also_compiled_stays(self) -> None:
+        crate = self.crate(
+            {
+                "src/lib.rs": '#[cfg(verus_keep_ghost)]\nmod proof;\n#[path = "proof/both.rs"]\n'
+                "mod both;\n",
+                "src/proof.rs": "mod both;\n",
+                "src/proof/both.rs": "",
+            }
+        )
+        self.assertEqual(release.proof_only(crate), ["/src/proof.rs"])
+
+    def test_a_crate_without_a_library_has_none(self) -> None:
+        self.assertEqual(release.proof_only(self.crate({"src/main.rs": "mod a;\n"})), [])
+
+    def test_the_manifest_gains_the_files_and_is_restored(self) -> None:
+        for manifest, excluded in (
+            ('[package]\nname = "a"\n\n[dependencies]\n', ["/src/p.rs"]),
+            (
+                '[package]\nname = "a"\nexclude = [\n    "/tests/",\n]\n',
+                ["/src/p.rs", "/tests/"],
+            ),
+        ):
+            with self.subTest(manifest=manifest):
+                changed = release.leave_out(manifest, ["/src/p.rs"])
+                package = tomllib.loads(changed)["package"]
+                self.assertEqual(package, {"name": "a", "exclude": excluded})
+                self.assertEqual(release.leave_out(changed, ["/src/p.rs"]), changed)
+                self.assertEqual(release.leave_out(changed, []), manifest)
+
+    def test_opentide_lower_ships_without_its_proofs_and_tests(self) -> None:
+        crate = Path(__file__).resolve().parents[2] / "crates" / "opentide-lower"
+        manifest = (crate / "Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn("/tests/", tomllib.loads(manifest)["package"]["exclude"])
+        proofs = release.proof_only(crate)
+        self.assertIn("/src/clock.rs", proofs)
+        self.assertNotIn("/src/seal.rs", proofs)
+
+    def test_every_crate_has_a_size_budget_below_what_crates_io_takes(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        budgets = tomllib.loads((root / "tests/bench/sizes.toml").read_text(encoding="utf-8"))
+        limits = {b["glob"]: b["max_bytes"] for b in budgets["artifact"]}
+        self.assertLessEqual(limits["opentide*.crate"], 10 * 1024 * 1024)
+        ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("python3 scripts/av/sizes.py target/package", ci)
+
+
 class VerifySumsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp())
