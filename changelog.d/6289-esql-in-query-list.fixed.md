@@ -1,0 +1,1 @@
+- **`IN (FROM …)` no longer finds the elements of a list in ES|QL** ([#6289](https://github.com/opentidehq/opentide/issues/6289)). Where a row of the subquery holds several values, Elasticsearch reads the field as null: `id IN (…)` does not find them, and `id NOT IN (…)` keeps no row. opentide compared with each value, so `opentide query` and `opentide backtest` gave other rows.

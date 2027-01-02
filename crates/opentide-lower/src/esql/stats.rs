@@ -1,11 +1,11 @@
 //! `STATS` and `INLINE STATS`.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #6287
 //!
-//! `asked`, `aggregated` and the small helpers are in `stats_made`, proved.
+//! `asked`, `aggregated` and the small helpers are in `stats_made`.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Pipeline, Stats};
+use opentide_esql::reading::Stats;
 use vstd::prelude::*;
 
 use super::expr::Lower;
@@ -21,67 +21,12 @@ use super::stages::single_keys;
 use super::stats_proof::stats_ready;
 #[cfg(verus_keep_ghost)]
 use super::stats_whole::{known_single, quiet_keys};
-use super::value::Val;
+use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Constant, Keys, Op, Plan, Predicate, Term, Why,
-};
-use crate::words::{Elements, OnEmpty, Truth};
 
 /// Why a field of `STATS` whose name another one takes is left out.
 pub(super) const REPLACED: &str = "another field of the same name is the column";
-
-impl Lower<'_> {
-    /// `x IN (FROM …)`: whether a value is in the one column of another query.
-    // unproved(pending #5242)
-    pub fn in_subquery(&mut self, left: Val, sub: &Pipeline) -> Predicate {
-        let aggs = self.aggs.take();
-        let env = std::mem::take(&mut self.env);
-        let carried = std::mem::take(&mut self.carried);
-        let (plan, _) = self.subquery(sub);
-        let inner = std::mem::replace(&mut self.env, env);
-        self.carried = carried;
-        self.aggs = aggs;
-        let ([(_, column)], false) = (inner.columns.list(), inner.open) else {
-            let of = Boxed::new("IN", Why::Unsupported, vec![Argument::Of(left.term)]);
-            let place = self.s.place(sub.at);
-            return Predicate::truth(Term::boxed(of).at(place, self.s.via()));
-        };
-        let read = || Term::field(&column.stored, None);
-        self.named += 1;
-        let missing = Predicate::not(Predicate::present(read()));
-        let found = plan.group(
-            Keys::None,
-            vec![
-                Aggregate::new("rows", Agg::Rows),
-                Aggregate::new("nulls", Agg::Rows).only(missing),
-                Aggregate::new("values", Agg::Set(read())).with("elements", "each"),
-            ],
-            OnEmpty::Row,
-        );
-        let found = self.s.plan(&format!("in::{}", self.named), found, true);
-        let more = |column: &str| {
-            let zero = vec![Term::constant(Constant::Int(0))];
-            let of = Term::scalar(found.again(), column);
-            Predicate::test(of, Op::Gt, zero, Truth::False)
-        };
-        // A list equals nothing here, and its elements must not be asked for.
-        let left = if left.one {
-            left.term
-        } else {
-            let size = Term::call("size", vec![left.term.again()]);
-            let one = vec![Term::constant(Constant::Int(1))];
-            let one = Predicate::test(size, Op::Eq(None), one, Truth::False);
-            Term::choose(vec![(one, left.term)], None)
-        };
-        let values = Term::scalar(found.again(), "values");
-        let is = Predicate::test(left, Op::Eq(None), vec![values], Truth::Unknown)
-            .elements(Elements::Any);
-        let unknown = Predicate::all(vec![more("nulls"), Predicate::literal(Truth::Unknown)]);
-        Predicate::all(vec![more("rows"), Predicate::some_of(vec![is, unknown])])
-    }
-}
 
 #[verus_verify]
 impl Lower<'_> {

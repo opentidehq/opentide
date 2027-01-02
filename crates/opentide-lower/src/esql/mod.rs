@@ -102,6 +102,7 @@ mod ordered_proof;
 mod others;
 mod outline;
 mod paired;
+mod queried;
 #[cfg(verus_keep_ghost)]
 mod renamed_proof;
 mod result;
