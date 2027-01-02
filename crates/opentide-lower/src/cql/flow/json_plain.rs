@@ -1052,7 +1052,7 @@ pub(in crate::cql) proof fn lemma_plain_allowed(
             ) by {
                 lemma_read_leaf(g.env, leaves[m].1);
             }
-            assert(super::super::stages::parsed::but_twice(y, made, leaves, prefix));
+            assert(super::super::stages::parsed::but_open(y, made, j, prefix, Nulls::Discard));
         }
     }
     assert forall|name: Text| name.len() > 0 && #[trigger] named(name) implies y(name) == does(

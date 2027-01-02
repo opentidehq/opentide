@@ -786,12 +786,48 @@ pub open spec fn named_twice(leaves: Seq<(Text, Json)>, prefix: Text, name: Text
         #[trigger] leaves[k]).0 == name
 }
 
-/// An event that is `made` in every name but those that two leaves are written to, of
-/// which nothing is said: no page says which of the two stays, and a text that names a
-/// member twice is the vendor's.
-pub open spec fn but_twice(e: Event, made: Event, leaves: Seq<(Text, Json)>, prefix: Text) -> bool {
+/// Whether a name, without the prefix, is that of a `null` in an object with more members
+/// than a whole number counts: a member of the object, or of an object behind a member.
+pub open spec fn uncounted_null(j: Json, name: Text) -> bool
+    decreases j,
+{
+    match j {
+        Json::Object(members) => exists|i: int|
+            0 <= i < members.len() && {
+                let key = (#[trigger] members[i]).0;
+                ||| !fits(members.len() as int) && members[i].1 is Null && name == key
+                ||| 0 <= i < members.len() && key.len() < name.len() && name.take(key.len() as int)
+                    == key && name[key.len() as int] == '.' && uncounted_null(
+                    members[i].1,
+                    name.skip(key.len() as int + 1),
+                )
+            },
+        _ => false,
+    }
+}
+
+/// Whether nothing is said of what a name gets: two leaves are written to it, so that no
+/// page says which of the two stays and a text that names a member twice is the vendor's;
+/// or `handleNull` gives a text to its `null`, in an object with more members than a whole
+/// number counts ([`uncounted_null`]).
+pub open spec fn left_open(j: Json, prefix: Text, nulls: rows::Nulls, name: Text) -> bool {
+    ||| named_twice(json_leaves(j, Seq::empty()), prefix, name)
+    ||| !(nulls is Discard) && under(prefix, name) && uncounted_null(
+        j,
+        name.skip(prefix.len() as int),
+    )
+}
+
+/// An event that is `made` in every name but those that are left open ([`left_open`]).
+pub open spec fn but_open(
+    e: Event,
+    made: Event,
+    j: Json,
+    prefix: Text,
+    nulls: rows::Nulls,
+) -> bool {
     forall|name: Text|
-        name.len() > 0 && !named_twice(leaves, prefix, name) ==> #[trigger] e(name) == made(name)
+        name.len() > 0 && !left_open(j, prefix, nulls, name) ==> #[trigger] e(name) == made(name)
 }
 
 /// The arguments of `parseJson([exclude], [excludeEmpty], [field], [handleNull],
@@ -882,7 +918,7 @@ pub open spec fn json_gives(
                                         (#[trigger] leaves[i]).1,
                                         values[i],
                                     )
-                                &&& but_twice(
+                                &&& but_open(
                                     e,
                                     json_event(
                                         x,
@@ -893,8 +929,9 @@ pub open spec fn json_gives(
                                         exclude_empty,
                                         replaces,
                                     ),
-                                    leaves,
+                                    j,
                                     prefix,
+                                    nulls,
                                 )
                             }
                     } else {
