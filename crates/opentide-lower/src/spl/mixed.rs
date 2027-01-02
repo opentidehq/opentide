@@ -16,19 +16,39 @@
 use vstd::prelude::*;
 
 use super::expression::lines::in_lines;
+#[cfg(verus_keep_ghost)]
+use super::expression::texted::lemma_read;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
+#[cfg(verus_keep_ghost)]
+use super::mixed_said::{lemma_part_gives, lemma_part_read, part_call, part_value};
 use super::pins::pinned;
 use super::plain::{Dedup, Sort, SortKey, Stage};
 use super::sorted::MOST_SORTED;
 use super::stages::numbered;
 use super::table::{Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, Why, search};
+#[cfg(verus_keep_ghost)]
+use crate::called::{lemma_arguments_give, lemma_calls};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, plainly, says_term};
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, worth};
 use crate::words::{
     Case, Depends, Dialect, MissingKey as Lacking, OnFailure, Repeats, TextUnit, Truth,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 
 /// A text that is a number and nothing else.
 #[verus_verify]
@@ -98,12 +118,42 @@ pub(in crate::spl) const SIGNED: &str = r"^(?:[\t-\r +.]|-(?:\.|0+(?:\z|[^0-9xX.
 pub(in crate::spl) const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
 
 /// A part of a text that a pattern finds.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            ==> worth(w, r, at, part_value(pattern@, group as nat, v)),
+)]
 fn part(of: &Term, pattern: &str, group: u32) -> Term {
-    Term::call("capture", vec![of.again()])
-        .with("pattern", pattern)
-        .with("dialect", Dialect::Pcre)
-        .with("case", Case::Exact)
-        .with("group", group)
+    let copy = of.again();
+    proof_decl! { let ghost own = copy; }
+    let args = vec![copy];
+    proof! { assert(args@ =~= seq![own]); }
+    let first = Term::call("capture", args);
+    proof_decl! { let ghost t0 = first; }
+    let with_pattern = first.with("pattern", pattern);
+    proof_decl! { let ghost t1 = with_pattern; }
+    let with_dialect = with_pattern.with("dialect", Dialect::Pcre);
+    proof_decl! { let ghost t2 = with_dialect; }
+    let with_case = with_dialect.with("case", Case::Exact);
+    proof_decl! { let ghost t3 = with_case; }
+    let r = with_case.with("group", group);
+    proof! {
+        letters!["call" "args" "lists" "field" "const" "row" "pattern" "dialect" "case" "group" "all" "flags" "no_match" "max"];
+        lemma_calls("capture"@, each(seq![own]));
+        lemma_part_read(r.formal(), pattern@, group);
+        lemma_read(r.formal(), "capture"@, each(seq![own]), false, part_call(pattern@, group as nat));
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (v is Str || v is Missing)
+            implies worth(w, r, at, part_value(pattern@, group as nat, v)) by {
+            assert(worth(w, own, at, v));
+            let u = part_value(pattern@, group as nat, v);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, u) by {
+                lemma_arguments_give(w, seq![own], x->Call_1, at, seq![v]);
+                lemma_part_gives(w, at, x, pattern@, group as nat, v);
+            }
+        }
+    }
+    r
 }
 
 /// The number that a text starts with, as `sort` reads it: `0x1A` is 26, of which the last 64 digits
