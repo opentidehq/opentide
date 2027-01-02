@@ -996,6 +996,7 @@ impl Kql<'_> {
         proof_decl! { let ghost eased = to; }
         let r = Self::without_order(to);
         proof! {
+            crate::kql::sourced::lemma_hand_kept(done0, done);
             lemma_projected_walk(
                 mid, between, k2, walked_adds, clean, done0, widened, bare, gone@, set, done,
                 eased, *self, r, adds@, of@, new@, ordered,
