@@ -5,6 +5,8 @@
 //! row is seen, and the columns beside it are what its named groups take (`captures`).
 
 #[cfg(verus_keep_ghost)]
+use super::meaning::event_value;
+#[cfg(verus_keep_ghost)]
 use super::seen::parameter_said;
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};

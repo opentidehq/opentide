@@ -6,6 +6,8 @@
 #[cfg(verus_keep_ghost)]
 use super::meaning::captures::said_group;
 #[cfg(verus_keep_ghost)]
+use super::meaning::event_value;
+#[cfg(verus_keep_ghost)]
 use super::meaning::read_pattern;
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
