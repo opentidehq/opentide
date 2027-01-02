@@ -9,8 +9,9 @@
 use opentide_semantics::aggregate::{aggregated, summed};
 use opentide_semantics::algebra::seqs::lemma_filter_permuted;
 use opentide_semantics::env::{Env, is_order};
-use opentide_semantics::function::{operand, present};
+use opentide_semantics::function::present;
 use opentide_semantics::module::{Agg, Aggregate};
+use opentide_semantics::number::operand;
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
 

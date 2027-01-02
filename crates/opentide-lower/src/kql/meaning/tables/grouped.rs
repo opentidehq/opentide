@@ -1340,7 +1340,7 @@ pub(in crate::kql) open spec fn of_members(
     rows: Seq<Record>,
     r: Record,
 ) -> Asked {
-    Asked { group: Some(Members { of: rows, free: any_order(t) }), ..on_row(q, t, r) }
+    Asked { group: Some(Members { of: rows, free: !t.sorted }), ..on_row(q, t, r) }
 }
 
 /// The one column of an aggregate: an outcome of its value.
