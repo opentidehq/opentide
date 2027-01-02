@@ -127,6 +127,33 @@ spec fn is_tree(part: Part, fields: bool, names: Set<Text>) -> bool {
         0 <= k < preorder(part).len() ==> is_node(#[trigger] preorder(part)[k], fields, names)
 }
 
+/// Whether a part and each in it are so.
+pub(super) open spec fn all_of(part: Part, p: spec_fn(Part) -> bool) -> bool {
+    forall|k: int| 0 <= k < preorder(part).len() ==> p(#[trigger] preorder(part)[k])
+}
+
+/// A part and each in it are so where it is and what is right under it are.
+pub(super) proof fn lemma_all_of(part: Part, p: spec_fn(Part) -> bool)
+    requires
+        p(part),
+        forall|i: int| 0 <= i < children(part).len() ==> all_of(#[trigger] children(part)[i], p),
+    ensures
+        all_of(part, p),
+{
+    lemma_preorder(part);
+    let all = preorder(part);
+    assert forall|k: int| 0 <= k < all.len() implies p(#[trigger] all[k]) by {
+        if k > 0 {
+            assert(all[k] == preorders(children(part))[k - 1]);
+            super::started::lemma_read_of(children(part), k - 1);
+            let (i, n) = choose|i: int, n: int|
+                0 <= i < children(part).len() && 0 <= n < preorder(children(part)[i]).len()
+                    && #[trigger] preorder(children(part)[i])[n] == all[k];
+            assert(all_of(children(part)[i], p));
+        }
+    }
+}
+
 /// A part is a tree where it is a node and what is right under it are trees.
 proof fn lemma_tree(part: Part, fields: bool, names: Set<Text>)
     requires
@@ -136,17 +163,20 @@ proof fn lemma_tree(part: Part, fields: bool, names: Set<Text>)
     ensures
         is_tree(part, fields, names),
 {
-    lemma_preorder(part);
-    let all = preorder(part);
-    assert forall|k: int| 0 <= k < all.len() implies is_node(#[trigger] all[k], fields, names) by {
-        if k > 0 {
-            assert(all[k] == preorders(children(part))[k - 1]);
-            super::started::lemma_read_of(children(part), k - 1);
-            let (i, n) = choose|i: int, n: int|
-                0 <= i < children(part).len() && 0 <= n < preorder(children(part)[i]).len()
-                    && #[trigger] preorder(children(part)[i])[n] == all[k];
-            assert(is_tree(children(part)[i], fields, names));
-        }
+    let p = |x: Part| is_node(x, fields, names);
+    assert forall|i: int| 0 <= i < children(part).len() implies all_of(
+        #[trigger] children(part)[i],
+        p,
+    ) by {
+        assert(is_tree(children(part)[i], fields, names));
+    }
+    lemma_all_of(part, p);
+    assert forall|k: int| 0 <= k < preorder(part).len() implies is_node(
+        #[trigger] preorder(part)[k],
+        fields,
+        names,
+    ) by {
+        assert(p(preorder(part)[k]));
     }
 }
 
@@ -250,13 +280,13 @@ proof fn lemma_tree_plain(part: Part, fields: bool, names: Set<Text>)
 }
 
 /// Whether a line says a part, and each part in it is so.
-spec fn says_all(line: Line, p: spec_fn(Part) -> bool) -> bool {
+pub(super) open spec fn says_all(line: Line, p: spec_fn(Part) -> bool) -> bool {
     line.says is Part && forall|n: int|
         0 <= n < preorder(said(line)).len() ==> p(#[trigger] preorder(said(line))[n])
 }
 
 /// What the parts of some lines all are, if the parts of each of them are.
-proof fn lemma_said_all(lines: Seq<Line>, p: spec_fn(Part) -> bool)
+pub(super) proof fn lemma_said_all(lines: Seq<Line>, p: spec_fn(Part) -> bool)
     requires
         forall|i: int| 0 <= i < lines.len() ==> says_all(#[trigger] lines[i], p),
     ensures
@@ -642,7 +672,7 @@ proof fn lemma_rule_reads(query: Query)
 }
 
 /// `count` takes no list.
-proof fn lemma_count_lists()
+pub(super) proof fn lemma_count_lists()
     ensures
         !super::meaning::stages::reads::takes_lists("count"@),
 {
@@ -739,7 +769,7 @@ proof fn lemma_no_groups(query: Query)
 }
 
 /// A variable that is no table's row can be counted by its name.
-proof fn lemma_countable_has(query: Query, v: Text)
+pub(super) proof fn lemma_countable_has(query: Query, v: Text)
     requires
         variables(query).contains(v),
         !is_table(v),

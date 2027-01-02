@@ -164,7 +164,7 @@ proof fn lemma_sides_two(part: Part, x: Text, y: Text)
 /// The lines of the rule read its two events and no other variable.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_rule_names(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_names(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
     ensures
@@ -237,7 +237,7 @@ proof fn lemma_rule_names(query: Query, a: Path, b: Path, login: Path, id: Path,
 }
 
 /// The rule meets what is asked of the names of a query and of its joins.
-proof fn lemma_rule_starts(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_starts(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
         names_told(a, b, ip),
@@ -553,7 +553,7 @@ proof fn lemma_rule_reads(query: Query, a: Path, b: Path, login: Path, id: Path,
 
 /// Both events of the rule are there in each detection, and it reads no other.
 #[verifier::rlimit(30)]
-proof fn lemma_rule_requires(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_requires(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
     ensures
@@ -623,10 +623,9 @@ proof fn lemma_rule_requires(query: Query, a: Path, b: Path, login: Path, id: Pa
     assert(may_lack(query) =~= Set::<Text>::empty());
 }
 
-/// The lines of `outcome` and `condition` are of the kinds that are proved.
+/// The `condition` is of the kinds that are proved.
 #[verifier::rlimit(30)]
-proof fn lemma_rule_covered(
-    l: Lowering,
+pub(super) proof fn lemma_rule_condition(
     query: Query,
     a: Path,
     b: Path,
@@ -636,17 +635,9 @@ proof fn lemma_rule_covered(
 )
     requires
         is_rule_of_two(query, a, b, login, id, ip),
-        has_function(l, "count"@),
     ensures
-        are_lines(l, query.outcome@, true),
         lines_covered(query.condition@),
 {
-    let counted = part_in(query.outcome@[0]);
-    if let Kind::Call(call) = counted.is {
-        let arg = call.args@[0].value->Some_0;
-        assert(children(arg).len() == 0);
-        assert(covered(arg, 1));
-    }
     let all = said(query.condition@[0]);
     if let Kind::And(of) = all.is {
         assert(children(all) == of@);
@@ -671,6 +662,32 @@ proof fn lemma_rule_covered(
         }
     }
     assert(covered_truth(all, 0));
+}
+
+/// The lines of `outcome` and `condition` are of the kinds that are proved.
+pub(super) proof fn lemma_rule_covered(
+    l: Lowering,
+    query: Query,
+    a: Path,
+    b: Path,
+    login: Path,
+    id: Path,
+    ip: Text,
+)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        has_function(l, "count"@),
+    ensures
+        are_lines(l, query.outcome@, true),
+        lines_covered(query.condition@),
+{
+    let counted = part_in(query.outcome@[0]);
+    if let Kind::Call(call) = counted.is {
+        let arg = call.args@[0].value->Some_0;
+        assert(children(arg).len() == 0);
+        assert(covered(arg, 1));
+    }
+    lemma_rule_condition(query, a, b, login, id, ip);
 }
 
 /// It holds of no window without events, and its one aggregate is the whole of a line.
@@ -723,7 +740,7 @@ pub(super) proof fn lemma_rule_denies(
 }
 
 /// Its `condition` asks for each of the two events.
-proof fn lemma_rule_asks(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_asks(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
     ensures

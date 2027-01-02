@@ -188,7 +188,7 @@ fn example(at: ByteSpan, count_at: ByteSpan) -> (r: Query)
 
 /// The names of the rule stand apart, and its one aggregate stands alone.
 #[verifier::spinoff_prover]
-proof fn lemma_rule_named(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_named(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
         names_told(a, b, ip),
@@ -287,7 +287,7 @@ proof fn lemma_sides_plain(part: Part)
 
 /// The rule has no list to look in and no `left join`.
 #[verifier::spinoff_prover]
-proof fn lemma_rule_lists(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_lists(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
     ensures
@@ -339,7 +339,7 @@ proof fn lemma_rule_lists(query: Query, a: Path, b: Path, login: Path, id: Path,
 
 /// Whether a path is of an event's own fields: its variable is no table's, and its first name is
 /// none that says another source.
-spec fn of_events(path: Path) -> bool {
+pub(super) open spec fn of_events(path: Path) -> bool {
     !is_table(path.of@) && named_root(path) is None
 }
 
@@ -433,7 +433,7 @@ proof fn lemma_rule_read(query: Query, a: Path, b: Path, login: Path, id: Path, 
 
 /// So its reads say their sources plainly.
 #[verifier::spinoff_prover]
-proof fn lemma_rule_sources(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_sources(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
         lists_plain(query),
