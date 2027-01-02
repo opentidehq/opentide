@@ -25,8 +25,8 @@ use super::super::super::columns_proof::{flat, flat_row, lemma_doubled_one, lemm
 use super::super::super::meaning::Columns;
 use super::super::super::stages::{
     Flow, Told, behind_inline, given_columns, group_values, in_any_order, inline_command,
-    key_columns, keyed_row, of_its_groups, put_all, row_keys_of, single_keys, stats_command,
-    stats_groups, titles,
+    inline_row, inline_values, key_columns, keyed_row, of_its_groups, put_all, row_keys_of,
+    single_keys, stats_command, stats_groups, titles,
 };
 use super::super::super::stats_over_proof::{lemma_bared_at, reads_alike};
 use super::super::super::stats_proof::{alike_rows, bared, named_in_order, rendered, stats_step};
@@ -709,27 +709,19 @@ pub(super) proof fn lemma_inline_rows(
     assert(inline_command(t, of.by@, of.gives@, before, bare)) by {
         reveal(are_those);
         assert(stats_groups(t, cols, rows, of.by@, of.gives@, groups));
-        assert forall|i: int| 0 <= i < bare.rows.len() implies {
-            &&& behind_inline(rows, groups, i, (#[trigger] bare.rows[i]).behind)
-            &&& exists|values: Seq<Value>|
-                {
-                    &&& #[trigger] values.len() == of.gives@.len()
-                    &&& forall|k: int|
-                        0 <= k < of.gives@.len() ==> if of.by@.len() == 0 {
-                            #[trigger] values[k] == said[0][k]
-                        } else {
-                            in_any_order(of_its_groups(groups, said, i, k), values[k])
-                        }
-                    &&& bare.rows[i].row == put_all(
-                        keyed_row(t, cols, rows, of.by@, rows[i].row),
-                        titles(t, of.gives@),
-                        values,
-                    )
-                }
-        } by {
+        assert(said.len() == groups.len());
+        assert forall|i: int| 0 <= i < bare.rows.len() implies inline_row(
+            t,
+            of.by@,
+            of.gives@,
+            before,
+            groups,
+            said,
+            i,
+            #[trigger] bare.rows[i],
+        ) by {
             assert(one_of(i, made[i]));
-            let v = made[i].1;
-            assert(v.len() == of.gives@.len());
+            assert(inline_values(of.by@, of.gives@, groups, said, i, made[i].1));
         }
     }
 }

@@ -13,7 +13,7 @@ use vstd::prelude::*;
 use super::super::chained_proof::{lemma_tidy_given, tidy_flow};
 use super::super::columns_proof::{
     apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, lemma_unmarked_names,
-    tidy, tidy_row, unmarked,
+    marked, tidy, tidy_row, unmarked,
 };
 use super::super::meaning::{Columns, stored};
 use super::super::staged::{How, gives, then};
@@ -174,10 +174,7 @@ pub(super) proof fn lemma_tidy_group(t: Told, cols: Columns, of: Stats, keys: Re
     lemma_named_apart(after);
     assert(unmarked(row)) by {
         lemma_unmarked_names();
-        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
-            row,
-            c,
-        ) is Missing by {
+        assert forall|c: Text| marked(c) implies #[trigger] value_at(row, c) is Missing by {
             assert forall|k: int| 0 <= k < keys.len() implies (#[trigger] keys[k]).0 != c by {}
             assert forall|i: int| 0 <= i < more.len() implies (#[trigger] more[i]).0 != c by {}
             lemma_over_other(none, keys, c);

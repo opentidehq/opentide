@@ -2,9 +2,10 @@
 //!
 //! What is proved: where [`covered`] holds, `in` is true exactly when a row of the
 //! list has the value, a pattern that is found in it or a network it is in, and a
-//! column whose type the query does not say is compared as the type that is taken.
+//! column whose type the query does not say is compared as the type that is taken. The same
+//! of one value of a grouped field ([`Lowering::among_rows`]).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -126,7 +127,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 6nat,
+        decreases *expr, 6nat, 0nat,
     )]
     pub(super) fn within_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
@@ -156,7 +157,7 @@ impl Lowering<'_, '_> {
         };
         let meets = self.row_test(how, &name, &column, at);
         proof_decl! { let ghost test = meets; }
-        let found = counted(self.session, &name, vec![column], meets, value, at);
+        let found = counted(&self.session, &name, vec![column], meets, value, at);
         proof_decl! { let ghost bare = found; }
         let found = found.at(self.session.place(at), self.session.via());
         proof_decl! { let ghost count = found; }
@@ -174,7 +175,7 @@ impl Lowering<'_, '_> {
                 }
             }
         }
-        let r = above_zero(self.session, found, nothing, at);
+        let r = above_zero(&self.session, found, nothing, at);
         proof! {
             if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
@@ -204,7 +205,7 @@ impl Lowering<'_, '_> {
                         }
                     }
                     lemma_holds_in(q, *expr, depth as nat);
-                    lemma_any_found(w, q, *expr, v, of, case);
+                    lemma_any_found(w, q, *within, *right, v, of, case);
                     lemma_fits_fewer(*old(self), *self, ctx, q, w, s);
                     lemma_same_enum(*old(self), ctx, q, w, s, *left);
                     lemma_no_letters(*old(self), ctx, q, w, s, *left);
@@ -220,8 +221,17 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a value of a grouped field is in a list or in a column of a data table.
-    // unproved(pending #5246): what a grouped field matches among a list is not written
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            self.profile.says().language == "yaral"@ ==> forall|q: Asked, w: World, s: Scope, v: Given|
+                #![trigger worth(w, value, s, v), found_among(q, within, v, rows.is, case_in(q.env, self.search, nocase))]
+                worth(w, value, s, v) && single(v) && q.env == w.env && rows_ready(q, *rows) ==> true_when(
+                    w,
+                    r,
+                    s,
+                    found_among(q, within, v, rows.is, case_in(q.env, self.search, nocase)) == Some(true),
+                ),
+    )]
     pub(super) fn among_rows(
         &self,
         value: Term,
@@ -241,23 +251,75 @@ impl Lowering<'_, '_> {
             nocase,
             kept: false,
         };
+        proof_decl! { let ghost told = value; }
         let meets = self.row_test(how, name, column, at);
+        proof_decl! { let ghost test = meets; }
         let place = self.session.place(at);
         let found = counted(
-            self.session,
+            &self.session,
             name,
             vec![column.to_owned()],
             meets,
             value,
             at,
         );
+        proof_decl! { let ghost bare = found; }
         let found = found.at(place, self.session.via());
-        above_zero(
-            self.session,
-            found,
-            zero().at(place, self.session.via()),
-            at,
-        )
+        proof_decl! { let ghost count = found; }
+        let nothing = zero();
+        proof_decl! { let ghost bare_zero = nothing; }
+        let nothing = nothing.at(place, self.session.via());
+        proof! {
+            assert(is_zero(nothing)) by {
+                assert forall|w: World, here: Scope| #[trigger] worth(w, nothing, here, Given::Int(0)) by {
+                    assert(worth(w, bare_zero, here, Given::Int(0)));
+                    assert forall|x: means::Term| #[trigger] says_term(nothing.formal(), x)
+                        implies gives(w, x, here, Given::Int(0)) by {
+                        lemma_dressed_term(nothing.formal(), bare_zero.formal(), x);
+                    }
+                }
+            }
+        }
+        let r = above_zero(&self.session, found, nothing, at);
+        proof! {
+            if self.profile.says().language == "yaral"@ {
+                reveal_strlit("value");
+                assert forall|q: Asked, w: World, s: Scope, v: Given|
+                    #![trigger worth(w, told, s, v), found_among(q, within, v, rows.is, case_in(q.env, self.search, nocase))]
+                    worth(w, told, s, v) && single(v) && q.env == w.env && rows_ready(q, *rows) implies true_when(
+                        w,
+                        r,
+                        s,
+                        found_among(q, within, v, rows.is, case_in(q.env, self.search, nocase)) == Some(true),
+                    ) by {
+                    let (table, looked) = looked_in(*rows)->0;
+                    assert(table == name@ && looked == column@);
+                    let as_type = taken_within(w.env, within, settled, table, looked);
+                    let case = letters(how, self.search, w.env);
+                    assert(case == case_in(q.env, self.search, nocase));
+                    assert(settled == (rows.is is List));
+                    let of = |row: Record| finds(w, as_type, v, looked, row, case);
+                    assert(passes_rows(w, test, v, of)) by {
+                        assert forall|here: Scope| here.params.contains_pair("v"@, v)
+                            implies #[trigger] true_when(w, test, here, of(here.row)) by {
+                            assert(true_when(w, test, here, finds(w, as_type, v, looked, here.row, case)));
+                        }
+                    }
+                    let n = many(w, table, of);
+                    assert(worth(w, bare, s, Given::Int(n as int)));
+                    assert(worth(w, count, s, Given::Int(n as int))) by {
+                        assert forall|x: means::Term| #[trigger] says_term(count.formal(), x)
+                            implies gives(w, x, s, Given::Int(n as int)) by {
+                            lemma_dressed_term(count.formal(), bare.formal(), x);
+                        }
+                    }
+                    lemma_any_found(w, q, within, *rows, v, of, case);
+                    lemma_one_is_settled(v);
+                    assert(found_among(q, within, one(v), rows.is, case) == Some(n > 0));
+                }
+            }
+        }
+        r
     }
 
     /// The test of one row: the value, which is passed in as `v`, with what the row
@@ -540,6 +602,15 @@ pub(super) open spec fn looked_in(right: Part) -> Option<(Text, Text)> {
     }
 }
 
+/// Whether a value can be looked for in these rows: a list or a column of a data table, each
+/// row of which has one value there, or none.
+pub(super) open spec fn rows_ready(q: Asked, right: Part) -> bool {
+    looked_in(right) matches Some((table, column)) && forall|i: int|
+        0 <= i < (q.env.references)(table).len() ==> single(
+            cell(#[trigger] (q.env.references)(table)[i], column),
+        )
+}
+
 /// No `any` or `all` is in an `in` that is proved.
 proof fn lemma_no_each(part: Part, depth: nat)
     requires
@@ -792,7 +863,8 @@ proof fn lemma_without_letters(q: Asked, within: Within, v: Given, right: Part, 
 proof fn lemma_any_found(
     w: World,
     q: Asked,
-    part: Part,
+    within: Within,
+    right: Part,
     v: Given,
     of: spec_fn(Record) -> bool,
     case: Case,
@@ -800,9 +872,7 @@ proof fn lemma_any_found(
     requires
         q.env == w.env,
         single(v),
-        part.is matches Kind::In(_, within, right, _) && (looked_in(*right) matches Some(
-            (table, column),
-        ) && {
+        looked_in(right) matches Some((table, column)) && {
             &&& forall|row: Record| #[trigger]
                 of(row) == finds(
                     w,
@@ -816,14 +886,14 @@ proof fn lemma_any_found(
                 0 <= i < (q.env.references)(table).len() ==> single(
                     cell(#[trigger] (q.env.references)(table)[i], column),
                 )
-        }),
+        },
     ensures
-        part.is matches Kind::In(_, within, right, _) && (looked_in(*right) matches Some((table, _))
-            && found_among(q, within, one(v), right.is, case) == Some(many(w, table, of) > 0)),
+        looked_in(right) matches Some((table, _)) && found_among(q, within, one(v), right.is, case)
+            == Some(many(w, table, of) > 0),
 {
     reveal(finds);
-    if let Kind::In(_, within, right, _) = part.is {
-        let (table, column) = looked_in(*right)->0;
+    if looked_in(right) is Some {
+        let (table, column) = looked_in(right)->0;
         let as_type = taken_within(w.env, within, right.is is List, table, column);
         assert(right.is is Column ==> as_type == column_within(q, within, table, column));
         let rows = (q.env.references)(table);
