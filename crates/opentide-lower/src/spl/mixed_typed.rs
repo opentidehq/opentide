@@ -11,7 +11,9 @@ use super::mixed::INFINITE;
 #[cfg(verus_keep_ghost)]
 use super::mixed_hex::{lemma_sorting_keyed, number_key, sorting_worth};
 #[cfg(verus_keep_ghost)]
-use super::text_kinds::{one_way, whole_key};
+use super::mixed_kinds::{are_kinds, has_word};
+#[cfg(verus_keep_ghost)]
+use super::text_kinds::{circles, one_way, whole_key};
 #[cfg(verus_keep_ghost)]
 use super::text_shapes::*;
 #[cfg(verus_keep_ghost)]
@@ -233,6 +235,48 @@ proof fn check_numeric()
     assert(t.skip(1) =~= Seq::<char>::empty());
     assert(power_length(t.skip(1)) == 0);
     assert(decimal_start(t) is Some);
+}
+
+/// The kinds of a column of whole numbers and texts are what [`mixed`](super::mixed) asks of a
+/// column before it says its keys: a list of words with no circle among them.
+proof fn check_kinds()
+    ensures
+        ({
+            let k = Value::List(seq![Value::Str("whole"@)]);
+            &&& are_kinds(k)
+            &&& !(k is Missing)
+            &&& !circles(|word: Text| has_word(k, word))
+            &&& has_word(k, "whole"@)
+        }),
+{
+    let k = Value::List(seq![Value::Str("whole"@)]);
+    let items = opentide_semantics::value::listed(k);
+    assert(items =~= seq![Value::Str("whole"@)]);
+    assert(items[0] == Value::Str("whole"@));
+    // Every word that a circle asks for is another one.
+    reveal_strlit("whole");
+    reveal_strlit("unread");
+    reveal_strlit("address");
+    reveal_strlit("padded address");
+    reveal_strlit("started");
+    reveal_strlit("long started");
+    reveal_strlit("early");
+    reveal_strlit("signed");
+    reveal_strlit("signed started");
+    reveal_strlit("signed long started");
+    reveal_strlit("long");
+    reveal_strlit("inf");
+    reveal_strlit("INF");
+    reveal_strlit("Inf");
+    reveal_strlit("Infinity");
+    reveal_strlit("INFINITY");
+    reveal_strlit("number");
+    reveal_strlit("huge");
+    assert forall|word: Text| #[trigger] has_word(k, word) implies word == "whole"@ by {
+        let i = choose|i: int| 0 <= i < items.len() && #[trigger] items[i] == Value::Str(word);
+        assert(items[i] == Value::Str("whole"@));
+    }
+    assert("whole"@.len() == 5 && "whole"@[0] == 'w');
 }
 
 } // verus!
