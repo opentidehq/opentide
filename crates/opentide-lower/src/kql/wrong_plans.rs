@@ -472,6 +472,7 @@ proof fn lemma_sides(at: Asked, e: Expr, left: Expr, right: Expr)
 proof fn lemma_five_covered(at: Asked, e: Expr, left: Expr, right: Expr)
     requires
         is_over_five(e, left, right),
+        at.group is None,
         at.columns == one_long(),
         at.stored == Map::<Text, Text>::empty(),
         column(Value::Map(at.row), "n"@) == Value::Int(3),

@@ -1607,6 +1607,9 @@ pub(in crate::kql) proof fn lemma_picked(
         t,
         after_stage(q, t, s),
     ) by {
+        if crate::kql::around::rounds::covers_around(q, t, keys, aggs) {
+            crate::kql::around::walked::lemma_around_alone(keys, aggs);
+        }
         assert(covers_picked(q, t, keys, aggs));
         lemma_picked_carry(k, from, row0, after, row1, s, made, to, q, w, t);
     }

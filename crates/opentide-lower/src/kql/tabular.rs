@@ -548,13 +548,13 @@ impl Kql<'_> {
                 }
                 r
             }
-            Does::Top(count, Some(by)) if !ordered && table.order.is_empty() => {
-                let Some(key) = &by.by else {
+            Does::Top(count, by) if !ordered && table.order.is_empty() => {
+                let Some(named) = top::keys_named(by) else {
                     let r = self.other_stage(of, table);
                     proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
                     return r;
                 };
-                let r = self.topped(table, count.as_ref(), by, key, of);
+                let r = self.topped(table, count.as_ref(), by, &named, of);
                 proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                 r
             }
@@ -746,7 +746,7 @@ impl Kql<'_> {
             Does::Distinct(all, items) => self.distinct(table, *all, items, at),
             Does::Take(word, count) => self.taken(table, count.as_ref(), word, at),
             Does::Top(count, by) => {
-                let table = self.sorted(table, by.as_slice());
+                let table = self.sorted(table, by);
                 let table = self.first(table, count.as_ref(), "top", at);
                 if self.ordered {
                     table

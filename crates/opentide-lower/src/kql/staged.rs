@@ -57,7 +57,7 @@ use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::unbound;
-use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
+use super::meaning::tables::{at_row, has_keys, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
@@ -782,10 +782,11 @@ pub(in crate::kql) open spec fn carries(
 /// What a stage makes of a table: the rows that [`step`] allows, with the columns that
 /// [`shape_step`] says. A pipeline has them so. A `sort` that is covered is left out, so the
 /// rows stay as they were: that these are what the meaning allows, in another order, is said
-/// of the whole pipeline ([`super::sorted`]).
+/// of the whole pipeline ([`super::sorted`]). Only that they are sorted is said here, so that
+/// no later stage takes them for rows in no order.
 pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> Tabled {
     if of.is is Sort {
-        t
+        Tabled { sorted: true, ..t }
     } else {
         let shape = shape_step(q, t, of);
         Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..step(q, t, of) }
@@ -858,7 +859,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Distinct(star, items) => covers_distinct(q, t, star, items@),
         Does::Sort(_) => !order_is_read(q.names) && can_sort(q, t, of),
         Does::Take(word, n) => covers_take(t, word@, n),
-        Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
+        Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by@),
         Does::Parse(p) => covers_parse(q, t, p),
         Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
         Does::Serialize | Does::Render => true,
@@ -1160,8 +1161,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         Does::Reorder(of, _) => !super::narrowed::are_there(known(from.columns@), of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
-        Does::Top(_, by) => ordered || from.order@.len() > 0 || !(by matches Some(by)
-            && by.by is Some),
+        Does::Top(_, by) => ordered || from.order@.len() > 0 || !has_keys(by@),
         Does::As(_, number) => number is Some,
         Does::Distinct(star, items) => !lists_columns(
             known(from.columns@),
@@ -1317,6 +1317,50 @@ pub(in crate::kql) proof fn lemma_open(
     }
 }
 
+/// A plan gives the same of a table that is said to be sorted.
+proof fn lemma_told_sorted(j: formal::Json, named: Seq<(Text, formal::Json)>, q: Asked, t: Tabled)
+    ensures
+        gives(j, named, q, Tabled { sorted: true, ..t }) == gives(j, named, q, t),
+{
+    reveal(gives);
+    let u = Tabled { sorted: true, ..t };
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        #![trigger gives_so(q, u, w, p, at)]
+        #![trigger gives_so(q, t, w, p, at)]
+        gives_so(q, u, w, p, at) == gives_so(q, t, w, p, at) by {
+        if let Ok(rows) = table(w, p, at) {
+            let bare = bare_rows(rows);
+            assert forall|i: int| 0 <= i < bare.len() implies fits_row(q, u, #[trigger] bare[i])
+                == fits_row(q, t, bare[i]) by {}
+            assert(all_fit(q, u, bare) == all_fit(q, t, bare));
+        }
+    }
+    if gives(j, named, q, t) {
+        assert forall|w: World, p: means_as::Plan, at: Scope|
+            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            q,
+            u,
+            w,
+            p,
+            at,
+        ) by {
+            assert(gives_so(q, t, w, p, at));
+        }
+    }
+    if gives(j, named, q, u) {
+        assert forall|w: World, p: means_as::Plan, at: Scope|
+            says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            q,
+            t,
+            w,
+            p,
+            at,
+        ) by {
+            assert(gives_so(q, u, w, p, at));
+        }
+    }
+}
+
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
@@ -1336,6 +1380,15 @@ pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of
         if stands(k, table, q, t) {
             lemma_more_named(table.plan.formal(), k.s.named(), after.s.named(), q, t);
         }
+    }
+    // That the rows are sorted is nothing that a plan gives.
+    assert forall|q: Asked, t: Tabled| #[trigger] at_work(after, table, q, t) implies at_work(
+        after,
+        table,
+        q,
+        Tabled { sorted: true, ..t },
+    ) && (stands(after, table, q, t) ==> stands(after, table, q, Tabled { sorted: true, ..t })) by {
+        lemma_told_sorted(table.plan.formal(), after.s.named(), q, t);
     }
 }
 

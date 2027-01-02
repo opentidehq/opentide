@@ -1120,6 +1120,7 @@ proof fn check_a_plain_in_a_table_is_covered(
     t: Box<Tabular>,
 )
     requires
+        q.group is None,
         e.says == Says::Among(op, left, Set::Table(t)),
         op@ == "in"@,
         left.says == Says::Name(s),

@@ -2295,7 +2295,9 @@ pub(in crate::kql) proof fn lemma_kind_shape(
         Does::Project(_) => lemma_same_project(q, was, before, stage),
         Does::Count(_) => lemma_same_count(q, was, before, stage),
         Does::Summarize(aggs, keys) => {
-            if super::grouped::tells_groups(keys@, aggs@) {
+            if super::around::taken::takes_around(keys@, aggs@) {
+                super::around::walked::lemma_same_around(q, was, before, stage);
+            } else if super::grouped::tells_groups(keys@, aggs@) {
                 super::grouped::lemma_same_groups(q, was, before, stage);
             } else if super::picked::picks_rows(keys@, aggs@) {
                 super::picked::lemma_same_picked(q, was, before, stage);

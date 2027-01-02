@@ -603,8 +603,8 @@ pub(super) enum Does {
     Distinct(bool, Vec<Item>),
     /// `take`, `limit` and `sample`, by the word it is written with.
     Take(String, Option<Expr>),
-    /// `top`.
-    Top(Option<Expr>, Option<Sort>),
+    /// `top`, which has one key, and a `sort` with the `take` right after it, which may have more.
+    Top(Option<Expr>, Vec<Sort>),
     /// `sort` and `order`.
     Sort(Vec<Sort>),
     /// `sample-distinct`.

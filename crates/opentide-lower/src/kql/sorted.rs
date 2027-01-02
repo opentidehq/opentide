@@ -44,7 +44,7 @@ use super::meaning::values::converted;
 use super::meaning::{Asked, Tabled, found, kept_as, own_function, test, type_of, value};
 
 use super::staged::{after_stage, after_stages, covers_stage};
-use super::tree::{Does, Expr, Gives, Item, Parse, Piece, Says, Stage};
+use super::tree::{Does, Expr, Gives, Item, Parse, Piece, Says, Sort, Stage};
 use super::types::Type;
 mod after;
 
@@ -182,9 +182,9 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         // It gives one row of each that are the same, however they come. The columns that it
         // lists are items, as `project`'s are.
         Does::Distinct(star, _) => star || (!gives_many(s) && alone(items_each(q, t, s))),
-        // It sorts the rows anew: the first of them in the order of its key, whatever order
+        // It sorts the rows anew: the first of them in the order of its keys, whatever order
         // they had, and of rows tied any.
-        Does::Top(_, by) => by matches Some(by) && by.by matches Some(e) && is_column(t, e),
+        Does::Top(_, by) => by_columns(t, by@),
         // The rows that `join` or `lookup` gives have no order, and which rows match, and
         // which of the left `innerunique` may keep, asks nothing of the order of the left.
         Does::Join(_) => true,
@@ -195,6 +195,13 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
             0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
         _ => false,
     }
+}
+
+/// Whether a `top` goes by columns alone.
+pub(in crate::kql) open spec fn by_columns(t: Tabled, by: Seq<Sort>) -> bool {
+    &&& by.len() > 0
+    &&& forall|j: int|
+        0 <= j < by.len() ==> ((#[trigger] by[j]).by matches Some(e) && is_column(t, e))
 }
 
 /// Whether each stage after a `sort` makes the same of rows in another order. It is said of
@@ -787,6 +794,7 @@ proof fn lemma_sort_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         step(q, may, s).given == has.given,
         step(q, may, s).untold == has.untold,
         step(q, may, s).beside == has.beside,
+        step(q, may, s).sorted,
 {
     let made = step(q, may, s).may;
     assert forall|f: Fate<Seq<Record>>| #[trigger] (has.may)(f) implies in_any_order(made)(f) by {
@@ -893,6 +901,7 @@ proof fn lemma_where_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
         step(q, has, s).beside == step(q, may, s).beside,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_blends_itself(refused());
     if let Does::Where(Some(e)) = s.is {
@@ -919,6 +928,7 @@ proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
         step(q, t, s).given == t.given,
         step(q, t, s).untold == t.untold,
         step(q, t, s).beside == t.beside,
+        step(q, t, s).sorted == t.sorted,
         step(q, t, s).may == if refuses_items(t.columns, s) {
             refused()
         } else {
@@ -967,6 +977,7 @@ proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_blends_itself(refused());
     lemma_items_along(q, has, may, s);
@@ -1219,6 +1230,7 @@ proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
         step(q, has, s).beside == step(q, may, s).beside,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     if let Does::Parse(p) = s.is {
         if let Some(e) = p.of {
@@ -1281,6 +1293,7 @@ proof fn lemma_keyed_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     if let Does::ParseKv(columns) = s.is {
         let given = columns_of(columns@);
@@ -1309,6 +1322,7 @@ proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
         step(q, has, s).beside == step(q, may, s).beside,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     if s.is is Where {
         lemma_where_along(q, has, may, s);
@@ -1329,6 +1343,7 @@ proof fn lemma_names_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
         step(q, has, s).beside == step(q, may, s).beside,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     match s.is {
         Does::Fewer(true, of) => {
@@ -1413,6 +1428,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         after_stage(q, has, s).given == step(q, may, s).given,
         after_stage(q, has, s).untold == step(q, may, s).untold,
         after_stage(q, has, s).beside == step(q, may, s).beside,
+        after_stage(q, has, s).sorted == step(q, may, s).sorted,
 {
     match s.is {
         Does::Where(Some(_)) | Does::Extend(_) | Does::Project(_) => {

@@ -31,7 +31,7 @@ use super::super::meaning::tables::rows::{
 };
 use super::super::meaning::tables::shapes::item_types;
 use super::super::meaning::tables::{
-    after, at_row, comes_before, count_of, deduplicated, distinct, distinct_of, has_same,
+    after, at_row, comes_before, count_of, deduplicated, distinct, distinct_of, has_keys, has_same,
     in_keys_order, in_sorted_order, is_of_one, keyed, on_row, projected, same_in, sorted_of,
     sorts_of, source, step, taken, ways_of,
 };
@@ -39,9 +39,9 @@ use super::super::meaning::{Asked, Members, Tabled, call, found, own_function, p
 use super::super::tree::{Does, Expr, Gives, Item, Join, Says, Sort, Stage};
 use super::super::types::Type;
 use super::{
-    alone, blends, commutes, counts_rows, is_column, is_count, items_each, lemma_blends_itself,
-    lemma_in_order, lemma_items_along, lemma_no_stop, lemma_of_some_order, lemma_some_order,
-    lemma_stop_orders, lemma_then_along,
+    alone, blends, by_columns, commutes, counts_rows, is_column, is_count, items_each,
+    lemma_blends_itself, lemma_in_order, lemma_items_along, lemma_no_stop, lemma_of_some_order,
+    lemma_some_order, lemma_stop_orders, lemma_then_along,
 };
 use crate::told::orders::{
     as_often, lemma_run_turned, lemma_same_has, lemma_same_len, lemma_same_turned,
@@ -207,6 +207,7 @@ pub(super) proof fn lemma_distinct_along(q: Asked, has: Tabled, may: Tabled, s: 
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_distinct_step(q, has, s);
     lemma_distinct_step(q, may, s);
@@ -228,6 +229,7 @@ proof fn lemma_distinct_star(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(distinct(q, has, s).may, distinct(q, may, s).may),
         distinct(q, has, s).given == distinct(q, may, s).given,
         distinct(q, has, s).untold == distinct(q, may, s).untold,
+        distinct(q, has, s).sorted == distinct(q, may, s).sorted,
 {
     lemma_deduplicated_along(has, may);
 }
@@ -243,6 +245,7 @@ proof fn lemma_distinct_listed(q: Asked, has: Tabled, may: Tabled, s: Stage)
         blends(distinct(q, has, s).may, distinct(q, may, s).may),
         distinct(q, has, s).given == distinct(q, may, s).given,
         distinct(q, has, s).untold == distinct(q, may, s).untold,
+        distinct(q, has, s).sorted == distinct(q, may, s).sorted,
 {
     lemma_columns_along(q, has, may, s);
     lemma_deduplicated_along(projected(q, has, s), projected(q, may, s));
@@ -290,7 +293,7 @@ proof fn lemma_sorted_turns(
     f: Fate<Seq<Record>>,
 )
     requires
-        s.is matches Does::Top(_, Some(by)) && by.by matches Some(e) && is_column(t, e),
+        s.is matches Does::Top(_, by) && by_columns(t, by@),
         as_often(a, b),
         by_keys(q, t, s)(b)(f),
     ensures
@@ -303,8 +306,9 @@ proof fn lemma_sorted_turns(
     assert forall|i: int, j: int| 0 <= i < fates.len() && 0 <= j < fates[i].len() implies (
     #[trigger] fates[i][j]) is Ok by {
         assert(keyed(q, t, s, b)(i, j, fates[i][j]));
-        if let Does::Top(_, Some(by)) = s.is {
-            lemma_name_gives(on_row(q, t, b[i]), by.by->0);
+        if let Does::Top(_, by) = s.is {
+            assert(is_column(t, by@[j].by->0));
+            lemma_name_gives(on_row(q, t, b[i]), by@[j].by->0);
         }
     }
     lemma_no_stop(fates, n);
@@ -377,7 +381,7 @@ proof fn lemma_in_keys_within(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
         has == (Tabled { may: has.may, ..may }),
         blends(has.may, may.may),
-        s.is matches Does::Top(_, Some(by)) && by.by matches Some(e) && is_column(has, e),
+        s.is matches Does::Top(_, by) && by_columns(has, by@),
     ensures
         forall|f: Fate<Seq<Record>>| #[trigger]
             (in_keys_order(q, has, s).may)(f) ==> (in_keys_order(q, may, s).may)(f),
@@ -431,7 +435,10 @@ proof fn lemma_taken_within(a: Tabled, b: Tabled, n: int)
 /// What `top` of so many is, said alone: to read all the stages there are is what costs.
 proof fn lemma_top_step(q: Asked, t: Tabled, s: Stage)
     requires
-        s.is matches Does::Top(n, Some(by)) && by.by is Some && count_of(after(q, t), n) is Some,
+        s.is matches Does::Top(n, by) && n is Some && has_keys(by@) && count_of(
+            after(q, t),
+            n,
+        ) is Some,
     ensures
         s.is matches Does::Top(n, _) && step(q, t, s) == taken(
             in_keys_order(q, t, s),
@@ -445,12 +452,12 @@ pub(super) proof fn lemma_top_along(q: Asked, has: Tabled, may: Tabled, s: Stage
     requires
         has == (Tabled { may: has.may, ..may }),
         blends(has.may, may.may),
-        s.is matches Does::Top(n, Some(by)) && by.by matches Some(e) && is_column(has, e)
-            && keeps_so_many(n),
+        s.is matches Does::Top(n, by) && by_columns(has, by@) && keeps_so_many(n),
     ensures
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     if let Does::Top(n, _) = s.is {
         assert(after(q, has) == after(q, may));
@@ -1116,6 +1123,7 @@ pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stag
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_join_step(q, has, s);
     lemma_join_step(q, may, s);
@@ -1419,6 +1427,7 @@ proof fn lemma_counts_step(q: Asked, t: Tabled, s: Stage)
     ensures
         step(q, t, s).given == t.given,
         step(q, t, s).untold == t.untold,
+        !step(q, t, s).sorted,
         step(q, t, s).may == in_any_order(then(t.may, summaries(q, t, s, summary_names(t, s)))),
 {
     assert(keyed_plainly(s));
@@ -1436,6 +1445,7 @@ pub(super) proof fn lemma_counts_along(q: Asked, has: Tabled, may: Tabled, s: St
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
         step(q, has, s).untold == step(q, may, s).untold,
+        step(q, has, s).sorted == step(q, may, s).sorted,
 {
     lemma_counts_step(q, has, s);
     lemma_counts_step(q, may, s);
@@ -1587,7 +1597,7 @@ proof fn check_a_distinct_commutes(q: Asked, t: Tabled, s: Stage, of: Vec<Item>,
 /// `top 3 by a` after a `sort` does, too.
 proof fn check_a_top_commutes(q: Asked, t: Tabled, s: Stage, n: Expr, by: Sort, e: Expr)
     requires
-        s.is == Does::Top(Some(n), Some(by)),
+        s.is matches Does::Top(count, sorts) && count == Some(n) && sorts@ == seq![by],
         by.by == Some(e),
         e.says matches Says::Name(name) && found(t.columns, name.text@) == Some(Type::Long),
     ensures

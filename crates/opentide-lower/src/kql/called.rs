@@ -1006,6 +1006,7 @@ spec fn declared_in(q: Asked, c: Call) -> Asked {
 /// parameter, a `long`, is, and is that column's value.
 proof fn check_a_call_is_covered(q: Asked, e: Expr, c: Call, f: Function, a: Expr, v: Expr)
     requires
+        q.group is None,
         e.says == Says::Call(c),
         own_function(c) == Some(f),
         c.args@ == seq![Argument::Of(a)],
