@@ -10,6 +10,7 @@ mod branches;
 mod collects;
 #[cfg(verus_keep_ghost)]
 mod collects_all;
+mod collects_many;
 mod created;
 mod distinct;
 mod either;
