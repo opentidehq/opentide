@@ -973,6 +973,7 @@ fn starts_number(of: &Term) -> Predicate {
         forall|w: World, at: Scope| #[trigger] worth(w, *of, at, Value::Missing) ==> worth(w, r, at, Value::Missing),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
 fn kind(of: &Term) -> Term {
     verus_exec_expr! { { hide(crate::told::worth); hide(crate::told::true_when); hide(in_double); hide(one_found); } };
     let (plain_one, long_one) = (has(of, PLAIN), is_long(of));
@@ -2237,6 +2238,9 @@ fn one_key(item: &SortKey, table: &Table, looks: &mut Vec<Look>) -> Option<Vec<T
     }
 }
 
+/// The keys of a sort, each with whether it goes down, and the looks that they go by.
+type Keyed = (Vec<(Term, bool)>, Vec<Look>);
+
 /// The keys of a sort, and the columns to look at first.
 #[verus_spec(r =>
     ensures
@@ -2244,11 +2248,7 @@ fn one_key(item: &SortKey, table: &Table, looks: &mut Vec<Look>) -> Option<Vec<T
             && keys_told(cols_of(*table), by, keys@, looks@, by.len())),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-fn sort_keys(
-    items: &[Option<SortKey>],
-    turned: bool,
-    table: &Table,
-) -> Option<(Vec<(Term, bool)>, Vec<Look>)> {
+fn sort_keys(items: &[Option<SortKey>], turned: bool, table: &Table) -> Option<Keyed> {
     verus_exec_expr! { { hide(all_said); hide(named_said); hide(looks_at); hide(looked); } };
     let mut keys: Vec<(Term, bool)> = Vec::new();
     let mut looks: Vec<Look> = Vec::new();
@@ -2621,6 +2621,13 @@ pub(super) fn sorted(
         },
     };
     proof_decl! { let ghost from = table; }
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::question_mark,
+            reason = "Verus does not know what `?` gives of an error"
+        )
+    )]
     let (table, any) = match in_order(sort.keys.as_slice(), sort.turned, n > 0, table) {
         Ok(found) => found,
         Err(table) => return Err(table),
