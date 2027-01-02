@@ -393,7 +393,8 @@ pub open spec fn filter_does(
         {
             ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
+                rows::stays(rows_asked(g), array, to) && longer_than_read(cols, x, to, to)) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -542,7 +543,8 @@ pub open spec fn eval_does(
         {
             ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
+                rows::stays(rows_asked(g), array, to) && longer_than_read(cols, x, to, to)) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
                 } else {
                     exists|made: Event| #[trigger]
