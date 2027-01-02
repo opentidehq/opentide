@@ -11539,6 +11539,92 @@
     ]
   },
   {
+    "name": "multisearch: a copy of the time in each of three searches",
+    "query": "| multisearch [search index=main id=1 | eval t=_time] [search index=main id=2 | eval t=_time] [search index=main id=3 | eval t=_time] | eval u=t-1 | where u>1767225600 | table id, u",
+    "covers": ["command::multisearch", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "3", "u": "2026-01-01T00:00:02Z"},
+      {"id": "2", "u": "2026-01-01T00:00:01Z"}
+    ]
+  },
+  {
+    "name": "multisearch: a copy of the time in two of three searches",
+    "query": "| multisearch [search index=main id=1 | eval t=_time] [search index=main id=2 | eval t=_time] [search index=main id=3] | eval u=t-1 | table id, u",
+    "covers": ["command::multisearch", "command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2", "u": 1767225601.0},
+      {"id": "1", "u": 1767225600.0}
+    ]
+  },
+  {
+    "name": "append: a copy of the time beside a table that has _indextime",
+    "query": "index=main id=1 | eval t=_time | table id, t, _indextime | append [search index=main id=2 | eval t=_time-3600] | eval u=t-id | table id, t, u",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "t": "2026-01-01T00:00:01Z", "u": "2026-01-01T00:00:00Z"},
+      {"id": "2", "t": "2025-12-31T23:00:02Z", "u": "2025-12-31T23:00:00Z"}
+    ]
+  },
+  {
+    "name": "append: a renamed time beside a text of the same name",
+    "query": "index=main id=1 | rename _time as t | append [search index=main id=2 | eval t=\"x\"] | eval u=t-1 | table id, t, u",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::rename"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "t": 1767225601.0, "u": 1767225600.0},
+      {"id": "2", "t": "x"}
+    ]
+  },
+  {
+    "name": "append: a row of `stats` has no arrival time",
+    "query": "index=main id=1 | append [search index=main | stats count] | eval z=if(isnull(_indextime), \"none\", \"some\") | table id, count, z",
+    "covers": ["command::append", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::stats"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "1", "z": "some"},
+      {"count": 4, "z": "none"}
+    ]
+  },
+  {
     "name": "stats: the range of each, beside a count",
     "query": "index=main | stats range(n) as r, count as c, range(m) as q by h",
     "covers": ["command::search", "command::stats", "aggregate::range", "aggregate::count", "option::stats:by"],
