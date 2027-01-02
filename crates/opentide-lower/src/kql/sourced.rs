@@ -1950,6 +1950,8 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
                 super::grouped::lemma_same_groups(q, was, before, stage);
             } else if super::picked::picks_rows(keys@, aggs@) {
                 super::picked::lemma_same_picked(q, was, before, stage);
+            } else if super::picked::alone::picks_alone(keys@, aggs@) {
+                super::picked::alone::lemma_same_alone(q, was, before, stage);
             } else {
                 super::picked::beside::lemma_same_beside(q, was, before, stage);
             }
