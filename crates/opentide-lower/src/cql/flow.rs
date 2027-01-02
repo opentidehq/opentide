@@ -100,13 +100,13 @@ pub mod folds_extreme;
 pub mod folds_latest;
 #[cfg(verus_keep_ghost)]
 pub mod folds_latest_said;
-pub mod folds_picked;
 #[cfg(verus_keep_ghost)]
 pub mod folds_list;
 #[cfg(verus_keep_ghost)]
 pub mod folds_mean;
 #[cfg(verus_keep_ghost)]
 pub mod folds_noughts;
+pub mod folds_picked;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]

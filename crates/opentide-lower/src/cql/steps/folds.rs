@@ -74,7 +74,8 @@ use super::super::stages::read::aggregates::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, collect_read, count_reading, gathered, select_from_read, select_last_read,
+    Reading, alone, called_reading, collect_read, count_reading, gathered, select_from_read,
+    select_last_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
