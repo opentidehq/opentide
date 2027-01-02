@@ -25404,9 +25404,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:split_longer": {
-     "value": [
+   "boxes": {
+    "split": {
+     "else": [
       "p",
       "p",
       "p",
@@ -25433,6 +25433,161 @@
    {
     "a": "p",
     "_count": 18
+   }
+  ]
+ },
+ {
+  "name": "split of two arrays longer than is read gives each its own values",
+  "query": "split(a) | groupBy(a)",
+  "covers": [
+   "function::split"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "p",
+     "a[1]": "p",
+     "a[2]": "p",
+     "a[3]": "p",
+     "a[4]": "p",
+     "a[5]": "p",
+     "a[6]": "p",
+     "a[7]": "p",
+     "a[8]": "p",
+     "a[9]": "p",
+     "a[10]": "p",
+     "a[11]": "p",
+     "a[12]": "p",
+     "a[13]": "p",
+     "a[14]": "p",
+     "a[15]": "p",
+     "a[16]": "p"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "q",
+     "a[1]": "q",
+     "a[2]": "q",
+     "a[3]": "q",
+     "a[4]": "q",
+     "a[5]": "q",
+     "a[6]": "q",
+     "a[7]": "q",
+     "a[8]": "q",
+     "a[9]": "q",
+     "a[10]": "q",
+     "a[11]": "q",
+     "a[12]": "q",
+     "a[13]": "q",
+     "a[14]": "q",
+     "a[15]": "q",
+     "a[16]": "q"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "split": {
+     "cases": [
+      {
+       "args": [
+        [
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p",
+         "p"
+        ]
+       ],
+       "gives": [
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p",
+        "p"
+       ]
+      },
+      {
+       "args": [
+        [
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q",
+         "q"
+        ]
+       ],
+       "gives": [
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q",
+        "q"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "p",
+    "_count": 17
+   },
+   {
+    "a": "q",
+    "_count": 17
    }
   ]
  },
@@ -25909,9 +26064,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:split_longer": {
-     "value": [
+   "boxes": {
+    "split": {
+     "else": [
       "1",
       "1",
       "1",
@@ -26324,9 +26479,9 @@
    }
   ],
   "environment": {
-   "open": {
-    "cql:split_longer": {
-     "value": [
+   "boxes": {
+    "split": {
+     "else": [
       "p",
       "p",
       "p",
@@ -30756,6 +30911,97 @@
        }
      }
    }
+ },
+ {
+  "name": "old elements past those read behind a missing one that may stay are LogScale's",
+  "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | a := b[0] | z := b[20] | select([a, z])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "was",
+     "b[20]": "far"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "z": "far"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   },
+   "boxes": {
+    "array:filter": {
+     "else": [
+      "x",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "far"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "array:sort into a longer array that is fields is LogScale's",
+  "query": "splitString(field=s, by=\",\", as=q) | array:sort(\"q[]\", asArray=\"b[]\") | a := b[0] | z := b[2] | select([a, z])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "s": "y,x",
+     "b[0]": "was",
+     "b[2]": "far"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "z": "far"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:sort": {
+     "else": [
+      "x",
+      null,
+      "far"
+     ]
+    }
+   }
+  }
  },
  {
   "name": "old elements past those read that may stay are LogScale's",

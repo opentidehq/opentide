@@ -174,10 +174,6 @@ name = "parse_int_sign"
 reason = "The page says that the conversion is always unsigned, and not what a text with a minus gives."
 
 [[open]]
-name = "split_longer"
-reason = "The module counts the first 16 elements of an array that is a field for each. What split() makes of a longer one is not in it."
-
-[[open]]
 name = "split_empty"
 reason = "Whether split() keeps an event that does not have the array is not said."
 

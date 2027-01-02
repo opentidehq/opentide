@@ -632,6 +632,11 @@ term_reads! {
     /// The end of its window.
     lemma_end() ["run" (formal::Json::Str("end"@))] ["now" "start" "end"]
         |x| { x == means::Term::End };
+    /// That of a plan that is passed values.
+    lemma_scalar_params(plan: formal::Json, column: Seq<char>, passed: formal::Json)
+        ["scalar" (plan), "column" (formal::Json::Str(column)), "params" (passed)] []
+        |x| { (x matches means::Term::Scalar(p, c, params) && says_plan(plan, *p) && c == column
+            && nodes::pairs_say(passed, params)) };
     /// The column of a plan's one row.
     lemma_scalar(plan: formal::Json, column: Seq<char>)
         ["scalar" (plan), "column" (formal::Json::Str(column))] ["params"]

@@ -35,6 +35,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box parseInt (unsupported)
      2  box parseJson (unsupported)
      2  box replace (unsupported)
+     2  box split (unsupported)
      2  box timeChart (unsupported)
      2  box upper (unsupported)
      2  open cql:parameter_default
@@ -52,7 +53,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box parseJson() value (unsupported)
      1  box parseUrl (unsupported)
      1  box regex (unsupported)
-     1  box split (unsupported)
      1  box urlDecode (unsupported)
      1  open cql:csv_quote
      1  open cql:csv_quoted
@@ -67,5 +67,4 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  open cql:once_scope
      1  open cql:remainder_sign
      1  open cql:sankey_missing
-     1  open cql:split_longer
      1  open cql:top_rest_key

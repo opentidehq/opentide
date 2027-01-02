@@ -1071,8 +1071,7 @@ proof fn lemma_two_pieces(
 {
     reveal_strlit("_index");
     let before = seq![x];
-    let base = |g: Ground, before: Events, after: Events|
-        split(super::super::super::stages::read::columns::rows_asked(g), before, array, after);
+    let base = super::super::super::stages::arrays::split_fields_of(query, cols, array);
     let any = super::super::super::stages::arrays::in_any_order(base);
     let named = |name: Text| query_name(query, name);
     let made = choose|made: Events| #[trigger]
@@ -1086,6 +1085,16 @@ proof fn lemma_two_pieces(
         };
     let ordered = reordered(before, taken);
     assert(ordered =~= before);
+    // Two elements are all that the event has: none is past those read.
+    assert(!super::super::super::stages::arrays::split_longer(x, array)) by {
+        assert(!has_element(x, array, 2));
+    }
+    assert(split(
+        super::super::super::stages::read::columns::rows_asked(g),
+        ordered,
+        array,
+        pieces,
+    ));
     let count = choose|count: spec_fn(Event) -> nat|
         {
             &&& forall|i: int|

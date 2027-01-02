@@ -6,6 +6,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::super::folds::lemma_group_node;
+#[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
     is_node, lemma_aggregate_says, lemma_expand_says, lemma_map_says, lemma_values_says,
     says_aggregate, says_order,
@@ -15,7 +17,7 @@ use crate::made::{says_plan, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::lemma_node;
 #[cfg(verus_keep_ghost)]
-use crate::words::DropKeep;
+use crate::words::{DropKeep, OnEmpty};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -45,6 +47,7 @@ pub(in crate::cql) open spec fn holds_param(p: means::Plan, each: Text, list: Te
 /// The `map` over the row of one constant.
 pub(in crate::cql) proof fn lemma_sort_row_node(
     m: formal::Json,
+    placed: formal::Json,
     v: formal::Json,
     column: formal::Json,
     one: formal::Json,
@@ -58,7 +61,7 @@ pub(in crate::cql) proof fn lemma_sort_row_node(
             m,
             "map"@,
             seq![
-                ("input"@, v),
+                ("input"@, placed),
                 (
                     "set"@,
                     formal::Json::List(
@@ -76,6 +79,7 @@ pub(in crate::cql) proof fn lemma_sort_row_node(
             ],
         ),
         says_plan(m, p),
+        forall|q: means::Plan| #[trigger] says_plan(placed, q) ==> says_plan(v, q),
         forall|x: means::Term| #[trigger] says_term(param, x) ==> x == means::Term::Param(list),
         forall|x: means::Term| #[trigger] says_term(one, x) ==> x is Const,
     ensures
@@ -93,7 +97,7 @@ pub(in crate::cql) proof fn lemma_sort_row_node(
     reveal_strlit("columns");
     reveal_strlit("rows");
     let of_map = seq![
-        ("input"@, v),
+        ("input"@, placed),
         (
             "set"@,
             formal::Json::List(seq![formal::Json::List(seq![formal::Json::Str(each), param])]),
@@ -112,11 +116,12 @@ pub(in crate::cql) proof fn lemma_sort_row_node(
     assert(get(m, "drop"@) is None && get(m, "drop_like"@) is None);
     if let means::Plan::Map { input, set, .. } = p {
         assert(get(m, "set"@) == Some(of_map[1].1));
-        assert(get(m, "input"@) == Some(v));
+        assert(get(m, "input"@) == Some(placed));
         let all = of_map[1].1->List_0;
         assert(all.len() == 1 && set.len() == 1);
         assert(all[0]->List_0.len() == 2);
         assert(says_term(param, set[0].1));
+        assert(says_plan(placed, *input));
         lemma_values_says(v, *input);
         if let means::Plan::Values { columns, rows } = *input {
             reveal(form::names);
@@ -228,6 +233,39 @@ pub(in crate::cql) proof fn lemma_sort_list_aggregate(
     reveal_strlit("list");
     lemma_aggregate_says(j, a);
     reveal(form::agg);
+}
+
+/// The `group` of that subquery as [`lemma_sorted_term`](super::sort_elements::lemma_sorted_term)
+/// asks for it: one ordered list of every element of the list that is passed in.
+pub(in crate::cql) open spec fn sorted_plan(
+    p: means::Plan,
+    each: Text,
+    list: Text,
+    order: formal::Json,
+) -> bool {
+    p matches means::Plan::Group { input, names, keys, aggs, max_groups, on_empty, .. } && {
+        &&& names.len() == 0 && keys.terms.len() == 0 && max_groups is None
+        &&& on_empty == Some(means::Choice::Set(OnEmpty::Row))
+        &&& aggs.len() == 1
+        &&& aggs[0].agg is List && !aggs[0].each && aggs[0].condition is None
+        &&& aggs[0].max is None && aggs[0].estimate is None
+        &&& aggs[0].of == Some(means::Term::Field(each, None))
+        &&& (aggs[0].order matches Some(by) && says_order(order, by))
+        &&& (*input matches means::Plan::Expand {
+            input: mapped,
+            columns,
+            index,
+            missing,
+            empty,
+            ..
+        } && {
+            &&& columns == seq![(each, each)] && index is None
+            &&& forall|env: opentide_semantics::env::Env|
+                #![trigger taken(env, missing)]
+                taken(env, missing) is Drop && taken(env, empty) is Drop
+            &&& holds_param(*mapped, each, list)
+        })
+    }
 }
 
 } // verus!
