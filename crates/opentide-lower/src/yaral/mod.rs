@@ -239,8 +239,8 @@ use query::Stage;
 
 #[cfg(verus_keep_ghost)]
 use answers::{
-    answers_file, asks_nothing, file_of, has_read_nothing, lemma_blank, lemma_main_says, names_of,
-    the_profile,
+    answers_file, asks_nothing, file_of, has_read_nothing, is_stage_of, lemma_blank,
+    lemma_main_says, names_of, the_profile,
 };
 #[cfg(verus_keep_ghost)]
 use fits::{input_from, input_of};
@@ -346,7 +346,7 @@ pub(super) struct Matched {
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Lowering<'a, 'q> {
-    session: &'a mut Session<'q>,
+    session: Session<'q>,
     profile: &'static Profile,
     /// Whether it is Search, where comparisons of text may ignore case and
     /// there is no zero filter.
@@ -388,13 +388,13 @@ impl<'a, 'q> Lowering<'a, 'q> {
     #[verus_spec(r =>
         ensures
             has_read_nothing(r),
-            *r.session == *old(session),
+            r.session == session,
             r.search == search,
             r.profile == profile,
             r.stages == stages,
     )]
     fn new(
-        session: &'a mut Session<'q>,
+        session: Session<'q>,
         profile: &'static Profile,
         search: bool,
         stages: &'a Named<Stage>,
@@ -484,7 +484,7 @@ fn parsed(query: &str) -> Result<File, Refused> {
             _ => file_of(query@) is None,
         },
         r matches Ok(it) ==> file_of(query@) matches Some(file) && !asks_nothing(file) && (
-        it.as_drafted && it.unread@.len() == 0 ==> answers_file(it.module@, query@, file)),
+        it.as_drafted && it.unread@.len() == 0 ==> answers_file(it.module@, query@, file, it.large@)),
 )]
 pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let Ok(profile) = profile() else {
@@ -492,8 +492,8 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     };
     let file = parsed(query)?;
     proof! { lemma_blank(file); }
-    let mut session = Session::new(profile, query);
-    let main = match &file.search {
+    let session = Session::new(profile, query);
+    let (main, session) = match &file.search {
         None if file.rules.is_empty() => return Err(Refused::Empty),
         None if file.rules.len() == 1 => {
             let stages: Named<Stage> = Named::default();
@@ -501,39 +501,36 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
             if query::is_empty(parts) {
                 return Err(Refused::Empty);
             }
-            query::assemble(
-                &mut Lowering::new(&mut session, profile, false, &stages),
-                parts,
-            )
-            .0
+            let mut l = Lowering::new(session, profile, false, &stages);
+            let main = query::assemble(&mut l, parts).0;
+            (main, l.session)
         }
         Some(search) if file.rules.is_empty() => {
             if plans::twice(&stage_names(&search.stages)) {
                 // `$name` of a later stage, or of the query, would name either.
-                whole("yaral.stage", "two stages of one name", query.len())
+                let main = whole("yaral.stage", "two stages of one name", query.len());
+                (main, session)
             } else {
-                let stages = staged(&mut session, profile, &search.stages);
+                let (session, stages) = staged(session, profile, &search.stages);
                 let parts = &search.query;
                 if query::is_empty(parts) {
                     return Err(Refused::Empty);
                 }
-                query::assemble(
-                    &mut Lowering::new(&mut session, profile, true, &stages),
-                    parts,
-                )
-                .0
+                let mut l = Lowering::new(session, profile, true, &stages);
+                let main = query::assemble(&mut l, parts).0;
+                (main, l.session)
             }
         }
         // Several rules, or a rule with a search beside it, are not one query.
-        _ => whole("yaral", query, query.len()),
+        _ => (whole("yaral", query, query.len()), session),
     };
     proof_decl! {
-        let ghost (plans, plan) = (session.named(), main.formal());
+        let ghost (plans, plan, large) = (session.named(), main.formal(), session.large());
     }
     let r = session.finish_boxing(main);
     proof! {
         if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
-            lemma_main_says(r->Ok_0.module@, plans, plan, query@, file);
+            lemma_main_says(r->Ok_0.module@, plans, plan, query@, file, large);
         }
     }
     r
@@ -565,24 +562,31 @@ fn stage_names(stages: &[(String, Query)]) -> Vec<String> {
 }
 
 /// The stages of a search, each a plan of the module that is called `stage::` and its name.
-#[verus_spec]
-fn staged(
-    session: &mut Session<'_>,
+#[verus_spec(r =>
+    ensures
+        forall|name: Seq<char>| (#[trigger] r.1.at(name) is Some) == is_stage_of(of@, name),
+)]
+fn staged<'q>(
+    session: Session<'q>,
     profile: &'static Profile,
     of: &[(String, Query)],
-) -> Named<Stage> {
+) -> (Session<'q>, Named<Stage>) {
+    let mut session = session;
     let mut stages: Named<Stage> = Named::default();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
+            forall|name: Seq<char>| (#[trigger] stages.at(name) is Some) == is_stage_of(of@.take(i as int), name),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
+        proof_decl! { let ghost had = stages; }
         let (name, parts) = &of[i];
         let mut lowering = Lowering::new(session, profile, true, &stages);
         lowering.staged = true;
         let (plan, made) = query::assemble(&mut lowering, parts);
+        session = lowering.session;
         let at = parts.at;
         session.stage(at);
         let plan = plan.at(session.place(at), session.via());
@@ -590,9 +594,26 @@ fn staged(
         called.push_str(name.as_str());
         session.plan(called.as_str(), plan, false);
         stages.insert(name.clone(), made);
+        proof! {
+            let (was, now) = (of@.take(i as int), of@.take(i + 1));
+            assert(now =~= was.push(of@[i as int]));
+            assert forall|x: Seq<char>| (#[trigger] stages.at(x) is Some) == is_stage_of(now, x) by {
+                assert(now[i as int].0@ == name@);
+                assert(had.at(x) is Some == is_stage_of(was, x));
+                if is_stage_of(was, x) {
+                    let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k]).0@ == x;
+                    assert(now[k].0@ == x);
+                }
+                if is_stage_of(now, x) && x != name@ {
+                    let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k]).0@ == x;
+                    assert(was[k].0@ == x);
+                }
+            }
+        }
         i += 1;
     }
-    stages
+    proof! { assert(of@.take(i as int) =~= of@); }
+    (session, stages)
 }
 
 /// The box a whole text of `length` bytes is, with what it says of it.

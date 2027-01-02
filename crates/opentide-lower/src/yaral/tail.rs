@@ -6,6 +6,7 @@
 //!
 //! Verus: proved in #5246
 use opentide_core::ByteSpan;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -2627,7 +2628,7 @@ impl Lowering<'_, '_> {
                 None => written_of(path),
             },
             Kind::Variable(name) => name.clone(),
-            _ => written_alone(self.session, e),
+            _ => written_alone(&self.session, e),
         }
     }
 
@@ -2721,8 +2722,8 @@ fn add_made(set: &[(String, Term)], made: &[String], joined: &mut Vec<String>) {
         r@ == bare(name@, prefix@),
 )]
 fn bare_name(name: &str, prefix: &str) -> String {
-    let n = name.unicode_len();
-    let p = prefix.unicode_len();
+    let (all, before) = (characters(name), characters(prefix));
+    let (n, p) = (all.len(), before.len());
     if p > n {
         return name.to_owned();
     }
@@ -2731,13 +2732,15 @@ fn bare_name(name: &str, prefix: &str) -> String {
         invariant
             i <= p,
             p <= n,
+            all@ == name@,
+            before@ == prefix@,
             n == name@.len(),
             p == prefix@.len(),
             forall|k: int| 0 <= k < i ==> name@[k] == #[trigger] prefix@[k],
         decreases p - i,
     ))]
     while i < p {
-        if name.get_char(i) != prefix.get_char(i) {
+        if all[i] != before[i] {
             proof! { assert(!prefix@.is_prefix_of(name@)) by {
                 if prefix@.is_prefix_of(name@) {
                     assert(name@.subrange(0, p as int)[i as int] == name@[i as int]);

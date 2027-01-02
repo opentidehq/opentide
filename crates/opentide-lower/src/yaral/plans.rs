@@ -2550,7 +2550,7 @@ impl Lowering<'_, '_> {
                 None => None,
             }, outcomes, condition.filters@),
             *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
-            final(self).session.keeps(*old(self).session),
+            final(self).session.keeps(old(self).session),
             final(self).session.source() == old(self).session.source(),
     )]
     fn gathered(
@@ -2695,7 +2695,7 @@ impl Lowering<'_, '_> {
         ensures
             stands_over(r.formal(), plan.formal(), columns@, filters@),
             *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
-            final(self).session.keeps(*old(self).session),
+            final(self).session.keeps(old(self).session),
             final(self).session.source() == old(self).session.source(),
     )]
     fn over_rows(
@@ -2755,7 +2755,7 @@ impl Lowering<'_, '_> {
         ensures
             tests_of(r@) == tests_of(filters@),
             *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
-            final(self).session.keeps(*old(self).session),
+            final(self).session.keeps(old(self).session),
             final(self).session.source() == old(self).session.source(),
     )]
     fn above(&mut self, filters: Vec<(Predicate, ByteSpan)>) -> Vec<(Predicate, ByteSpan)> {
@@ -2777,7 +2777,7 @@ impl Lowering<'_, '_> {
             invariant
                 i <= stages@.len(),
                 *self == (Lowering { session: self.session, ..*old(self) }),
-                self.session.keeps(*old(self).session),
+                self.session.keeps(old(self).session),
                 self.session.source() == old(self).session.source(),
             decreases stages@.len() - i,
         ))]

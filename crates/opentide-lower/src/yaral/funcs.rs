@@ -2,6 +2,9 @@
 //! the functions that are made here.
 //!
 //! Verus: proved in #5246
+//!
+//! Not what `arrays.min` and `arrays.length` of a repeated field give: [`coded_min`] and
+//! [`coded_length`] say little or nothing.
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -5722,7 +5725,7 @@ impl Lowering<'_, '_> {
                 depth as nat + 1,
             )))))),
             r is None && codes_covered(*old(self), *expr, *call, depth as nat) ==> grows(*old(self), *final(self)),
-        decreases *expr, 3nat,
+        decreases *expr, 3nat, 0nat,
     )]
     fn coded(
         &mut self,

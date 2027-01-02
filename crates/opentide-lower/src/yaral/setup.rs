@@ -4,6 +4,7 @@
 //! joins on (`exclusion`), and the plan that the operations make of the graph
 //! ([`Lowering::graph`]). A `graph_override` and a `graph_append` are boxes.
 use opentide_core::ByteSpan;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -879,7 +880,8 @@ fn add_once(names: &mut Vec<String>, one: &str) {
         r == (texts(first@, second@) is After),
 )]
 fn is_after(first: &str, second: &str) -> bool {
-    let (left, right) = (first.unicode_len(), second.unicode_len());
+    let (ones, others) = (characters(first), characters(second));
+    let (left, right) = (ones.len(), others.len());
     let mut i = 0;
     proof! {
         assert(first@.skip(0) =~= first@);
@@ -887,6 +889,8 @@ fn is_after(first: &str, second: &str) -> bool {
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            ones@ == first@,
+            others@ == second@,
             left == first@.len(),
             right == second@.len(),
             i <= left,
@@ -895,7 +899,7 @@ fn is_after(first: &str, second: &str) -> bool {
         decreases left - i,
     ))]
     while i < left && i < right {
-        let (a, b) = (first.get_char(i), second.get_char(i));
+        let (a, b) = (ones[i], others[i]);
         proof! {
             assert(first@.skip(i as int)[0] == a && second@.skip(i as int)[0] == b);
         }

@@ -6,18 +6,24 @@
 //! of the theorem (`fits::rows_hold`), which a test of the profile checks.
 //!
 //! [`lemma_rule_answers`] goes from the module of a text with one rule to the rows that the meaning
-//! allows. Of a search it is said that `main` is the plan of its last part, from a lowering that
-//! had read nothing but the stages. What the other plans of the module are, one for each stage, is
-//! not said, and no theorem goes on from there: those of the joins and groups are of rules.
+//! allows, where nothing of the text was too large for the module. Of a search it is said that
+//! `main` is the plan of its last part, from a lowering that had read nothing of that part and
+//! knows the names of the stages before it. What the other plans of the module are, one for each
+//! stage, is not said, and no theorem goes on from there: those of the joins and groups are of
+//! rules.
+//!
+//! What the theorem asks of the lowering and its plan ([`rule_is_fed`]) is not shown to hold of any
+//! rule yet.
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_core::ByteSpan;
 use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::{File, Query, Window as Matched};
+use opentide_yaral::reading::{File, Query, Search, Window as Matched};
 use vstd::prelude::*;
 
 use super::allowed::rows_allowed;
@@ -98,44 +104,83 @@ pub(super) open spec fn begins_rule(l: Lowering, source: Text) -> bool {
     &&& forall|name: Text| (#[trigger] l.stages.at(name)) is None
 }
 
-/// Whether a lowering is the one that the last part of a search is lowered from.
-pub(super) open spec fn begins_search(l: Lowering) -> bool {
+/// Whether a name is one of some stages'.
+pub(super) open spec fn is_stage_of(stages: Seq<(String, Query)>, name: Text) -> bool {
+    exists|k: int| 0 <= k < stages.len() && (#[trigger] stages[k]).0@ == name
+}
+
+/// Whether a lowering is the one that the last part of a search is lowered from: it knows each
+/// stage before it, and no other.
+pub(super) open spec fn begins_search(l: Lowering, stages: Seq<(String, Query)>) -> bool {
+    &&& forall|name: Text| (#[trigger] l.stages.at(name) is Some) == is_stage_of(stages, name)
     &&& has_read_nothing(l)
     &&& l.search
     &&& the_profile() == Some(*l.profile)
 }
 
-/// Whether a plan is what `assemble` makes of a rule of a text, where it is no box.
-pub(super) open spec fn made_of_rule<'a, 's>(j: formal::Json, source: Text, rule: Query) -> bool {
+/// Whether a plan is what `assemble` makes of a rule of a text, where it is no box. `large` is
+/// where something of the text was too large.
+pub(super) open spec fn made_of_rule<'a, 's>(
+    j: formal::Json,
+    source: Text,
+    rule: Query,
+    large: Seq<ByteSpan>,
+) -> bool {
     exists|before: Lowering<'a, 's>, end: Lowering<'a, 's>|
-        begins_rule(before, source) && #[trigger] assembled(before, end, j, rule)
+        begins_rule(before, source) && end.session.large() == large && #[trigger] assembled(
+            before,
+            end,
+            j,
+            rule,
+        )
 }
 
 /// The same of the last part of a search.
-pub(super) open spec fn made_of_search<'a, 's>(j: formal::Json, query: Query) -> bool {
+pub(super) open spec fn made_of_search<'a, 's>(
+    j: formal::Json,
+    search: Search,
+    large: Seq<ByteSpan>,
+) -> bool {
     exists|before: Lowering<'a, 's>, end: Lowering<'a, 's>|
-        begins_search(before) && #[trigger] assembled(before, end, j, query)
+        begins_search(before, search.stages@) && end.session.large() == large
+            && #[trigger] assembled(before, end, j, search.query)
 }
 
 /// Whether a plan is the one of a text: of its rule, of its search, or the box of the text where
 /// the text has more than one of these, or a search has two stages of one name.
-pub(super) open spec fn is_main_of(j: formal::Json, source: Text, file: File) -> bool {
+pub(super) open spec fn is_main_of(
+    j: formal::Json,
+    source: Text,
+    file: File,
+    large: Seq<ByteSpan>,
+) -> bool {
     match file.search {
-        None if file.rules@.len() == 1 => is_a_box(j) || made_of_rule(j, source, file.rules@[0]),
+        None if file.rules@.len() == 1 => is_a_box(j) || made_of_rule(
+            j,
+            source,
+            file.rules@[0],
+            large,
+        ),
         Some(search) if file.rules@.len() == 0 => if named_twice(names_of(search.stages@)) {
             is_whole_box(j, "yaral.stage"@, "two stages of one name"@)
         } else {
-            is_a_box(j) || made_of_search(j, search.query)
+            is_a_box(j) || made_of_search(j, search, large)
         },
         _ => is_whole_box(j, "yaral"@, source),
     }
 }
 
-/// Whether the plan `main` of a module is the one of a text.
-pub closed spec fn answers_file(m: means::Module, source: Text, file: File) -> bool {
+/// Whether the plan `main` of a module is the one of a text, of which something was too large
+/// at each of `large`.
+pub closed spec fn answers_file(
+    m: means::Module,
+    source: Text,
+    file: File,
+    large: Seq<ByteSpan>,
+) -> bool {
     &&& m.plans.dom().contains("main"@)
     &&& exists|j: formal::Json| #[trigger]
-        says_plan(j, m.plans["main"@]) && is_main_of(j, source, file)
+        says_plan(j, m.plans["main"@]) && is_main_of(j, source, file, large)
 }
 
 /// The module of a session says its `main`.
@@ -145,12 +190,13 @@ pub(super) proof fn lemma_main_says(
     main: formal::Json,
     source: Text,
     file: File,
+    large: Seq<ByteSpan>,
 )
     requires
         module_says(m, plans.push(("main"@, main))),
-        is_main_of(main, source, file),
+        is_main_of(main, source, file, large),
     ensures
-        answers_file(m, source, file),
+        answers_file(m, source, file, large),
 {
     let all = plans.push(("main"@, main));
     assert(all.last() == ("main"@, main));
@@ -158,7 +204,7 @@ pub(super) proof fn lemma_main_says(
 }
 
 /// What [`lemma_returned`] asks of the lowerings and the plan, of whatever the module may have been
-/// made of.
+/// made of, where nothing was too large.
 pub(super) open spec fn rule_is_fed<'a, 's>(
     m: means::Module,
     source: Text,
@@ -168,12 +214,8 @@ pub(super) open spec fn rule_is_fed<'a, 's>(
     at: Scope,
 ) -> bool {
     forall|before: Lowering<'a, 's>, end: Lowering<'a, 's>, j: formal::Json|
-        begins_rule(before, source) && says_plan(j, m.plans["main"@]) && #[trigger] assembled(
-            before,
-            end,
-            j,
-            ctx.query,
-        ) ==> {
+        begins_rule(before, source) && says_plan(j, m.plans["main"@]) && end.session.large().len()
+            == 0 && #[trigger] assembled(before, end, j, ctx.query) ==> {
             &&& are_lines(before, ctx.query.outcome@, true)
             &&& leaves_right(end, ctx.query)
             &&& !drops_last(j)
@@ -198,6 +240,7 @@ pub(super) proof fn lemma_rule_answers<'a, 's>(
     m: means::Module,
     source: Text,
     file: File,
+    large: Seq<ByteSpan>,
     ctx: Pages,
     asked: Matched,
     w: World,
@@ -206,7 +249,9 @@ pub(super) proof fn lemma_rule_answers<'a, 's>(
     requires
 // What `lower` ensures.
 
-        answers_file(m, source, file),
+        answers_file(m, source, file, large),
+        // Nothing of the text was too large.
+        large.len() == 0,
         // The text has one rule, and it is an ordinary one.
         file.search is None,
         file.rules@.len() == 1,
@@ -226,12 +271,18 @@ pub(super) proof fn lemma_rule_answers<'a, 's>(
             rows_allowed(l, ctx, w, at, out),
 {
     let p = m.plans["main"@];
-    let j = choose|j: formal::Json| #[trigger] says_plan(j, p) && is_main_of(j, source, file);
+    let j = choose|j: formal::Json| #[trigger]
+        says_plan(j, p) && is_main_of(j, source, file, large);
     if is_a_box(j) {
         lemma_is_box(j, p);
     }
     let (before, end) = choose|before: Lowering<'a, 's>, end: Lowering<'a, 's>|
-        begins_rule(before, source) && #[trigger] assembled(before, end, j, ctx.query);
+        begins_rule(before, source) && end.session.large() == large && #[trigger] assembled(
+            before,
+            end,
+            j,
+            ctx.query,
+        );
     lemma_begins(before, source);
     lemma_returned(before, end, j, ctx, asked, w, at, p);
 }

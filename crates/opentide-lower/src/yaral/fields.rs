@@ -6,6 +6,7 @@
 //!
 //! Of a place and a key of a path it is proved that they pick some value, not which (`picks`).
 use opentide_core::ByteSpan;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -1210,18 +1211,20 @@ fn unrepeat(steps: &mut Vec<Step>) {
         final(out)@ == old(out)@ + escaped(key@),
 )]
 fn escape(out: &mut String, key: &str) {
-    let n = key.unicode_len();
+    let all = characters(key);
+    let n = all.len();
     let mut i = 0;
     proof! { assert(out@ =~= old(out)@ + escaped(key@.take(0))); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all@ == key@,
             n == key@.len(),
             i <= n,
             out@ == old(out)@ + escaped(key@.take(i as int)),
         decreases n - i,
     ))]
     while i < n {
-        let c = key.get_char(i);
+        let c = all[i];
         if c == '"' || c == '\\' {
             out.push('\\');
         }
@@ -1295,7 +1298,8 @@ pub(super) fn written(steps: &[Step]) -> String {
         r@ == placeless(name@, false),
 )]
 pub(super) fn without_places(name: &str) -> String {
-    let n = name.unicode_len();
+    let all = characters(name);
+    let n = all.len();
     let mut out = String::from_str("");
     let mut skipping = false;
     let mut i = 0;
@@ -1307,6 +1311,7 @@ pub(super) fn without_places(name: &str) -> String {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= n,
+            all@ == name@,
             n == name@.len(),
             placeless(name@, false) == out@ + placeless(name@.subrange(i as int, n as int), skipping),
         invariant_except_break
@@ -1316,14 +1321,14 @@ pub(super) fn without_places(name: &str) -> String {
         decreases n - i,
     ))]
     while i < n {
-        let c = name.get_char(i);
+        let c = all[i];
         proof_decl! { let ghost rest = name@.subrange(i as int, n as int); }
         proof! {
             assert(rest.subrange(1, rest.len() as int) =~= name@.subrange(i + 1, n as int));
             assert(rest[0] == c);
         }
         if c == '[' {
-            if i + 1 < n && name.get_char(i + 1) == '"' {
+            if i + 1 < n && all[i + 1] == '"' {
                 proof! {
                     assert(rest[1] == '"');
                     assert(out@ + Seq::<char>::empty() =~= out@);
