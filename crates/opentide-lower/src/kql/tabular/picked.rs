@@ -2,9 +2,10 @@
 //! What the proof is said of is in `kql::picked`.
 //!
 //! Verus: proved in #6015
-
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::less;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, From, Keys, Limit, Order, Term};
@@ -212,7 +213,6 @@ pub(in crate::kql) open spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
 }
 
 } // verus!
-
 /// Whether some name is this one.
 #[verus_spec(r =>
     ensures
@@ -688,6 +688,7 @@ impl Kql<'_> {
     /// without one last, with the columns of the keys and that one before the others.
     #[verus_spec(r =>
         requires
+            of.is matches crate::kql::tree::Does::Summarize(some, by) && some@ == aggs@ && by@ == keys@,
             aggs@.len() == 1,
             pick_of(aggs@[0]) is Some,
             forall|i: int| 0 <= i < keys@.len() ==> key_column(#[trigger] keys@[i]) is Some,
@@ -716,6 +717,7 @@ impl Kql<'_> {
                         shown_of(aggs@),
                     )
                 },
+        decreases *of, 4nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -749,6 +751,11 @@ impl Kql<'_> {
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                less::are_items_of(keys@, *of),
+                less::are_items_of(aggs@, *of),
+                aggs@.len() == 1,
+                pick_of(aggs@[0]) is Some,
+                forall|k: int| 0 <= k < keys@.len() ==> key_column(#[trigger] keys@[k]) is Some,
                 i <= values@.len(),
                 all == picked_values(keys@, aggs@),
                 all == values@.map_values(|e: &Expr| *e),
@@ -760,6 +767,11 @@ impl Kql<'_> {
         ))]
         while i < values.len() {
             proof_decl! { let ghost (k1, row1, sofar) = (*self, row, made); }
+            proof! {
+                assert(all[i as int] == *values@[i as int]);
+                assert(aggs@ =~= seq![aggs@[0]]);
+                less::lemma_picked_less(*of, keys@, aggs@, 0, i as int);
+            }
             let (term, ty) = self.term(values[i], &mut row);
             proof! {
                 assert(all[i as int] == *values@[i as int]);

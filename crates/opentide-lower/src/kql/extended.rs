@@ -31,7 +31,7 @@ use super::meaning::{self, Asked, Tabled, found, kept_as, type_of};
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
 use super::staged::{
-    after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
+    after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
     lemma_asked_at, reads_table, runs, sees, stands, walks_stage,
 };
 use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage, Stands};
@@ -45,6 +45,10 @@ use crate::told::outcomes::{self, Comes, comes, worth_any};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 use crate::told::{alike, lemma_all_stay, lemma_each};
 
+#[cfg(verus_keep_ghost)]
+use super::frame::goes_with;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -842,15 +846,15 @@ pub(in crate::kql) proof fn lemma_all_mean(
         asks(one, w, here),
         covers_items(one, shape, items),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(one), k, after),
         row1 == row0,
-        ready(one, k, after) ==> all_mean(made, one, w, here, items),
+        ready(one, w, k, after) ==> all_mean(made, one, w, here, items),
 {
     let of = values_in(items);
     assert forall|m: int| 0 <= m < of.len() implies covered(one, #[trigger] of[m]) by {
         assert(of[m] == item_value(items[m]));
     }
-    if ready(one, k, after) {
+    if ready(one, w, k, after) {
         assert forall|n: int| 0 <= n < made.len() implies means_term(
             #[trigger] made[n],
             one,
@@ -991,12 +995,14 @@ proof fn lemma_extend(
         gives(j, k.s.named(), q, t),
         sets_so(set, items_of(s), made),
         is_node(r, "map"@, seq![("input"@, j), ("set"@, each_pair(set))]),
+        super::frame::extends(k.s.named(), after.s.named()),
     ensures
-        gives(r, k.s.named(), q, after_stage(q, t, s)),
+        gives(r, after.s.named(), q, after_stage(q, t, s)),
 {
+    super::staged::lemma_more_named(j, k.s.named(), after.s.named(), q, t);
     reveal(gives);
     let more = after_stage(q, t, s);
-    let named = k.s.named();
+    let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
         says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
@@ -1005,6 +1011,7 @@ proof fn lemma_extend(
         p,
         at,
     ) by {
+        super::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         lemma_map_read(r, j, set, p);
         if let means_as::Plan::Map { input, set: sets, keep, drop } = p {
             lemma_extend_beside(k, row0, after, row1, s, set, made, j, q, t, w, p, at);
@@ -1225,8 +1232,9 @@ proof fn lemma_extend_goes_on(
         reads_table(k, row0, q, t),
         covers_extend(q, t, items_of(s)),
         sees(q, w),
+        all_apart(k.s.named()),
     ensures
-        goes_on(k, after),
+        goes_with(unbound(q), k, after),
         row1 == row0,
         had_room(k, after) ==> forall|n: int|
             0 <= n < made.len() ==> (#[trigger] made[n]).1 == type_of(
@@ -1253,12 +1261,15 @@ proof fn lemma_extend_goes_on(
     };
     assert(asks(one, w, here));
     lemma_all_mean(k, row0, after, row1, items, made, one, shape, w, here);
+    let v = super::frame::lemma_run_with(q, w, after.s.named());
+    assert(asks(one, v, here));
+    lemma_all_mean(k, row0, after, row1, items, made, one, shape, v, here);
     if had_room(k, after) {
         assert forall|n: int| 0 <= n < made.len() implies (#[trigger] made[n]).1 == type_of(
             shape,
             item_value(items[n]),
         ) by {
-            assert(means_term(made[n], one, w, here, item_value(items[n])));
+            assert(means_term(made[n], one, v, here, item_value(items[n])));
         }
     }
 }
@@ -1305,6 +1316,7 @@ pub(in crate::kql) proof fn lemma_extended(
                 t,
                 s,
             ) implies carries(k, from, after, to, q, t, after_stage(q, t, s)) by {
+            super::sourced::lemma_at_hand(k, q);
             assert(reads_table(k, row0, q, t));
             lemma_extend_goes_on(k, row0, after, row1, s, made, q, w, t);
             let u = after_stage(q, t, s);
@@ -1319,6 +1331,7 @@ pub(in crate::kql) proof fn lemma_extended(
                         assert(columns[i].0@ == item_name(of[i]) && columns[i].1 == made[i].1);
                     }
                 }
+                super::staged::lemma_at_work_on(k, after, from, q, t);
                 assert(at_work(after, to, q, u));
                 if stands(k, from, q, t) {
                     lemma_extend(

@@ -33,6 +33,7 @@ use crate::kql::types::{Type, type_in};
 use crate::made::each;
 use crate::words::{JoinKind, MissingKey};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use vstd::prelude::*;
 
 /// The names of some columns and of some others.
@@ -61,6 +62,17 @@ pub(super) fn names_of(left: &[(String, Type)], right: &[(String, Type)]) -> BTr
 )]
 pub(super) fn add(names: &mut BTreeSet<String>, name: &str) {
     names.insert(name.to_owned());
+}
+
+/// The same of names that others may hold: theirs stay.
+// unproved(library): a set of the standard library
+#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        names_of_query(**final(names)) == names_of_query(**old(names)).insert(name@),
+)]
+pub(super) fn add_shared(names: &mut Rc<BTreeSet<String>>, name: &str) {
+    add(Rc::make_mut(names), name);
 }
 
 /// A name with a number after it.
@@ -399,7 +411,7 @@ pub(super) fn gives_both(of: &Join) -> Option<(JoinKind, Option<Limit<u32>>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Type, add, as_hidden, beside, names_of, with_number};
+    use super::{Rc, Type, add, add_shared, as_hidden, beside, names_of, with_number};
 
     fn columns(names: &[&str]) -> Vec<(String, Type)> {
         names.iter().map(|n| ((*n).to_owned(), Type::Str)).collect()
@@ -412,6 +424,15 @@ mod tests {
         add(&mut names, "d");
         add(&mut names, "a");
         assert_eq!(names.iter().collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_name_added_to_shared_names_is_not_added_for_who_else_has_them() {
+        let mut names = Rc::new(names_of(&columns(&["a"]), &[]));
+        let theirs = Rc::clone(&names);
+        add_shared(&mut names, "b");
+        assert_eq!(names.iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(theirs.iter().collect::<Vec<_>>(), ["a"]);
     }
 
     #[test]

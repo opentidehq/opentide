@@ -14,8 +14,8 @@ use super::compared::lemma_const_str;
 use super::convert::{self, converted, text_of, whole_of};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, is_converted, is_part, lemma_settled_value, means_term, reads_alike, ready,
-    values_of, walks_terms,
+    asked, covered, is_converted, is_part, lemma_ready_at, lemma_settled_value, means_term,
+    reads_alike, ready, values_of, walks_terms,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
@@ -156,6 +156,8 @@ pub(super) fn wording_of(name: &str, count: usize) -> Option<Wording> {
     }
 }
 
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::unbound;
 verus! {
 
 /// The values of a call of two, and of a third.
@@ -1273,9 +1275,9 @@ proof fn lemma_word_made(
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) implies {
-        &&& super::frame::goes_on(k, after)
+        &&& super::frame::goes_with(unbound(q), k, after)
         &&& row1 == row0
-        &&& ready(q, k, after) && fits_word(
+        &&& ready(q, w, k, after) && fits_word(
             q,
             word,
             values_said(q, of),
@@ -1289,9 +1291,9 @@ proof fn lemma_word_made(
             word_value(q, word, values_said(q, of), types_said(q, of), constants_said(q, of)),
         ))
     } by {
-        assert(super::frame::goes_on(k, k1));
-        if ready(q, k, after) {
-            assert(ready(q, k, k1));
+        assert(super::frame::goes_with(unbound(q), k, k1));
+        if ready(q, w, k, after) {
+            lemma_ready_at(q, w, k, k1, after);
             let vs = values_said(q, of);
             let cs = constants_said(q, of);
             assert forall|i: int| 0 <= i < vs.len() implies (cs[i] matches Some(one)
