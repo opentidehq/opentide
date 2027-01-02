@@ -135,6 +135,15 @@ mod mapped;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod mixed;
+#[cfg(verus_keep_ghost)]
+mod mixed_hex;
+#[cfg(verus_keep_ghost)]
+mod mixed_keys;
+#[cfg(verus_keep_ghost)]
+mod mixed_kinds;
+#[cfg(verus_keep_ghost)]
+mod mixed_said;
+mod mixed_typed;
 mod names;
 mod nested;
 #[cfg(verus_keep_ghost)]

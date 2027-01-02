@@ -3,6 +3,7 @@
 use super::Lowering;
 use super::counted_amounts::{amounts, one_amount};
 use super::expression::{Made, Val, is};
+use super::mixed::LEAST_LONG;
 use super::plain::{Aggregation, Item, Reads};
 use super::table::{Column, Kind, Table, element, number, whole};
 use crate::form::{
@@ -424,6 +425,12 @@ impl Lowering<'_> {
                 let middle = made.hide(middle, read);
                 each_of(made, 1);
                 let up = Term::call("floor", vec![Term::call("add", vec![middle.again(), half])]);
+                // From 2^53 a double is a whole number, and one may be too large for an `int`.
+                let small = Predicate::all(vec![
+                    is(middle.again(), Op::Lt, whole(LEAST_LONG)),
+                    is(middle.again(), Op::Gt, whole(-LEAST_LONG)),
+                ]);
+                let up = Term::choose(vec![(small, up)], Some(middle.again()));
                 let of = if of.whole {
                     up
                 } else if of.types.only_field() {

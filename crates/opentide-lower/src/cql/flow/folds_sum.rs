@@ -264,7 +264,7 @@ proof fn lemma_scaled_parts(p: nat, r: int)
 /// What the nearest double of a whole number that a field holds is: a double, no more than
 /// twice as far from 0, and the number itself up to 2^53.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_nearest_whole(n: int)
+pub(crate) proof fn lemma_nearest_whole(n: int)
     requires
         -two_to(63) <= n <= two_to(63),
     ensures
@@ -423,7 +423,7 @@ pub(super) proof fn lemma_nearest_whole(n: int)
     }
 }
 
-pub(super) open spec fn abs(n: int) -> int {
+pub(crate) open spec fn abs(n: int) -> int {
     if n < 0 {
         -n
     } else {

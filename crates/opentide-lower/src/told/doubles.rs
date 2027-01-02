@@ -382,7 +382,7 @@ pub(crate) proof fn lemma_large(n: nat)
 }
 
 /// Both parts of a fraction may be taken as many times.
-proof fn lemma_more_doublings(n: nat, d: nat, c: nat)
+pub(crate) proof fn lemma_more_doublings(n: nat, d: nat, c: nat)
     requires
         c > 0,
         d > 0,
@@ -411,7 +411,7 @@ proof fn lemma_more_doublings(n: nat, d: nat, c: nat)
 }
 
 /// The same of rounding it.
-proof fn lemma_more_rounded(n: nat, d: nat, c: nat)
+pub(crate) proof fn lemma_more_rounded(n: nat, d: nat, c: nat)
     requires
         c > 0,
         d > 0,

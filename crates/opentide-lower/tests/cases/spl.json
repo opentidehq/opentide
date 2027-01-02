@@ -11907,5 +11907,62 @@
       {"n": "2", "t": 1},
       {"n": "3", "t": 1}
     ]
+  },
+  {
+    "name": "sort: ip of addresses with six parts, a plus and a blank",
+    "query": "| makeresults | eval a=split(\"5.0.1.2.3.4|5.0.1.2.2.10|5.0.1.2.2.9|5.0.1.2|5.0.1.10|5.0.1.3|4.1.1.1.9|a|10| 5.0.1.4|+5.0.1.1|5.0.1.2 x\",\"|\") | mvexpand a | table a | sort 0 ip(a) | streamstats count as z | table z, a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::sort", "command::streamstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "a": "+5.0.1.1"},
+      {"z": 2, "a": "5.0.1.2"},
+      {"z": 3, "a": "5.0.1.2.2.9"},
+      {"z": 4, "a": "5.0.1.2.2.10"},
+      {"z": 5, "a": "5.0.1.2.3.4"},
+      {"z": 6, "a": "5.0.1.3"},
+      {"z": 7, "a": " 5.0.1.4"},
+      {"z": 8, "a": "5.0.1.10"},
+      {"z": 9, "a": "10"},
+      {"z": 10, "a": "4.1.1.1.9"},
+      {"z": 11, "a": "5.0.1.2 x"},
+      {"z": 12, "a": "a"}
+    ]
+  },
+  {
+    "name": "sort: the same in the other direction, by ip",
+    "query": "| makeresults | eval a=split(\"5.0.1.2.3.4|5.0.1.2.2.10|5.0.1.2.2.9|5.0.1.2|5.0.1.10|5.0.1.3|4.1.1.1.9|a|10| 5.0.1.4|+5.0.1.1|5.0.1.2 x\",\"|\") | mvexpand a | table a | sort 0 - ip(a) | streamstats count as z | table z, a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::table", "command::sort", "command::streamstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"z": 1, "a": "5.0.1.10"},
+      {"z": 2, "a": " 5.0.1.4"},
+      {"z": 3, "a": "5.0.1.3"},
+      {"z": 4, "a": "5.0.1.2.3.4"},
+      {"z": 5, "a": "5.0.1.2.2.10"},
+      {"z": 6, "a": "5.0.1.2.2.9"},
+      {"z": 7, "a": "5.0.1.2"},
+      {"z": 8, "a": "+5.0.1.1"},
+      {"z": 9, "a": "a"},
+      {"z": 10, "a": "5.0.1.2 x"},
+      {"z": 11, "a": "4.1.1.1.9"},
+      {"z": 12, "a": "10"}
+    ]
+  },
+  {
+    "name": "stats: median of numbers that are too large for 64 bits",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval a=case(i=1,split(\"1234567890123456789012345,2\",\",\"),i=2,split(\"1e308,1e307,2\",\",\"),i=3,split(\"-1e30,-3e30\",\",\")) | stats median(a) as m by i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::stats", "option::stats:by", "aggregate::median"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "m": 6.172839450617284e+23},
+      {"i": "2", "m": 1e+307},
+      {"i": "3", "m": -2e+30}
+    ]
   }
 ]

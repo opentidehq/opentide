@@ -103,7 +103,7 @@ pub(in crate::spl) open spec fn in_order(v: Value) -> bool {
 }
 
 /// Whether a draft is read as this function alone.
-pub(super) open spec fn reads_as(j: formal::Json, f: means::Function) -> bool {
+pub(in crate::spl) open spec fn reads_as(j: formal::Json, f: means::Function) -> bool {
     forall|deep: nat|
         (#[trigger] form::function_form(form::readers(deep), j)) is Some ==> form::function_form(
             form::readers(deep),
@@ -125,7 +125,7 @@ spec fn of_texts(f: means::Function, g: spec_fn(Text) -> Value, lists: bool) -> 
 }
 
 /// A call with its options, as the terms it can be read as.
-pub(super) proof fn lemma_read(
+pub(in crate::spl) proof fn lemma_read(
     j: formal::Json,
     name: Seq<char>,
     args: formal::Json,

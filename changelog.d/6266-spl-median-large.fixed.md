@@ -1,0 +1,1 @@
+- **SPL's `median` of numbers above 64 bits** is a number ([#6266](https://github.com/opentidehq/opentide/issues/6266)). It had no value.
