@@ -744,6 +744,9 @@ pub(super) struct Expand {
     /// The columns that the query shows the rows to have, by reading them before the stage or in
     /// its lists ([`super::shown`]).
     pub(super) shown: BTreeSet<String>,
+    /// Of an `mv-apply`, every name that its lists and its pipeline write. None where one of
+    /// them may read another table: a plan with a name is read outside of the row.
+    pub(super) asked: Option<Vec<Name>>,
 }
 
 /// `parse` and `parse-where`.

@@ -205,6 +205,19 @@ pub(in crate::kql) proof fn lemma_first_type(
     }
 }
 
+/// In a group, the type of an aggregate's call is what the aggregate gives.
+proof fn lemma_type_of_a_group(q: Asked, e: Expr, c: Call)
+    requires
+        e.says == Says::Call(c),
+        own_function(c) is None,
+        q.group is Some,
+        grouped::is_aggregate(c.name@),
+    ensures
+        call_type(q, e) == grouped::aggregate_type(c.name@, grouped::first_type(q, e)),
+{
+    reveal(grouped::first_type);
+}
+
 /// A function of KQL reads the columns for its type only as `column_ifexists`.
 proof fn lemma_call_type(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
     requires
@@ -222,6 +235,10 @@ proof fn lemma_call_type(a: Asked, b: Asked, e: Expr, n: vstd::iset::ISet<Text>)
         } else {
             lemma_argument_types(a, b, e, n);
             lemma_first_type(a, b, e, n);
+            if a.group is Some && grouped::is_aggregate(c.name@) {
+                lemma_type_of_a_group(a, e, c);
+                lemma_type_of_a_group(b, e, c);
+            }
             if c.args@.len() > 0 {
                 match c.args@[0] {
                     Argument::Of(x) => {
@@ -473,7 +490,7 @@ proof fn lemma_by_box(a: Asked, b: Asked, name: Text, args: Seq<Comes>)
     assert(values::by_box(a, name, args) =~= values::by_box(b, name, args));
 }
 
-proof fn lemma_by_row(a: Asked, b: Asked, kind: Text, name: Text, args: Seq<Comes>)
+pub(in crate::kql) proof fn lemma_by_row(a: Asked, b: Asked, kind: Text, name: Text, args: Seq<Comes>)
     requires
         same_world(a, b),
     ensures
@@ -485,7 +502,7 @@ proof fn lemma_by_row(a: Asked, b: Asked, kind: Text, name: Text, args: Seq<Come
     }
 }
 
-proof fn lemma_converted(a: Asked, b: Asked, v: Comes, from: Type, to: Type)
+pub(in crate::kql) proof fn lemma_converted(a: Asked, b: Asked, v: Comes, from: Type, to: Type)
     requires
         same_world(a, b),
     ensures
@@ -1361,6 +1378,14 @@ proof fn lemma_builtin(
     }
     assert(ta =~= tb);
     assert(calls::as_texts(a, args, types, consts) =~= calls::as_texts(b, args, types, consts));
+    lemma_by_its_row(a, b, name, calls::listed_arguments(name, args, types, consts), types);
+    assert(calls::by_listed_row(a, name, args, types, consts) == calls::by_listed_row(
+        b,
+        name,
+        args,
+        types,
+        consts,
+    ));
     lemma_by_its_row(a, b, name, args, types);
     lemma_by_its_row(a, b, "round"@, args, types);
     lemma_by_box(a, b, "round"@, args);
@@ -1433,8 +1458,46 @@ proof fn lemma_builtin(
             typed,
         ));
     }
-    if name == "extract"@ || name == "extract_all"@ || name == "extractall"@ || name
-        == "extract_json"@ || name == "extractjson"@ {
+    if name == "extract"@ {
+        assert forall|x: Comes, pattern: Text, group: nat| #[trigger]
+            calls::extracted_dynamic(a, x, pattern, group) == calls::extracted_dynamic(
+                b,
+                x,
+                pattern,
+                group,
+            ) by {
+            lemma_parsed(a, b, calls::extracted(x, pattern, group), Type::Str, false);
+        }
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "extract_all"@ || name == "extractall"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "extract_json"@ || name == "extractjson"@ {
+        assert forall|x: Comes, steps: Seq<Value>| #[trigger]
+            calls::at_path(a, x, steps) == calls::at_path(b, x, steps) by {
+            lemma_by_row(a, b, "conversion"@, "string::json"@, seq![x]);
+        }
+        assert forall|x: Comes| #[trigger]
+            calls::parsed(a, x, Type::Str, false) == calls::parsed(b, x, Type::Str, false) by {
+            lemma_parsed(a, b, x, Type::Str, false);
+        }
         assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
             b,
             name,

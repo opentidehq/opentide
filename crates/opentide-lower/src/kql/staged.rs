@@ -25,6 +25,8 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::anew::base::one_of;
+use super::anew::covered::{covers_apart, expansion, is_passed};
 use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::around::rounds::covers_around;
 use super::around::taken::takes_around;
@@ -48,7 +50,7 @@ use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::columns_of;
-use super::meaning::tables::expanded::{names_once, placed};
+use super::meaning::tables::expanded::{expanded, names_once, placed};
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::has_column;
 use super::meaning::tables::rows::number_text;
@@ -790,9 +792,43 @@ pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> T
     }
 }
 
+/// Whether the proof covers an `mv-expand`: of lists each under a name of its own, and of the
+/// expand under the name that its number gets ([`placed`]).
+pub(in crate::kql) open spec fn covers_expansion(q: Asked, t: Tabled, x: Expand) -> bool {
+    names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
+        let y = placed(t, x, true);
+        (covers_expand(q, t, y) && none_cast(y)) || covers_kept(q, t, y) || covers_computed(q, t, y)
+    }
+}
+
+/// Whether it covers an `mv-apply` whose pipeline makes its rows anew: each stage of it over what
+/// the ones before it make of each row that the table may have.
+pub(in crate::kql) open spec fn covers_applied_anew(q: Asked, t: Tabled, s: Stage) -> bool
+    decreases s, 0nat,
+{
+    &&& covers_apart(q, t, s)
+    &&& s.is matches Does::Apply(x, of, _) && forall|
+        cols: Seq<(String, Type)>,
+        row: Record,
+        params: Map<Text, Value>,
+        i: int,
+    |
+        #![trigger is_passed(q, t, s, cols, row, params), of@[i]]
+        is_passed(q, t, s, cols, row, params) && 0 <= i < of@.len() ==> covers_stage(
+            q,
+            after_stages(
+                q,
+                expanded(q, one_of(t, cols, row, params), expansion(s)),
+                of@,
+                i as nat,
+            ),
+            of@[i],
+        )
+}
+
 /// Whether the proof covers a stage, of this table.
 pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool
-    decreases of,
+    decreases of, 1nat,
 {
     match of.is {
         Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@) || covers_picked(
@@ -834,20 +870,12 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             u,
         ),
         Does::Join(j) => t.given == q.given && t.beside is None && covers_join(outside(q), t, j),
-        // Of lists each under a name of its own, and of the expand under the name that its
-        // number gets ([`placed`]).
-        Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
-            let y = placed(t, x, true);
-            (covers_expand(q, t, y) && none_cast(y)) || covers_kept(q, t, y) || covers_computed(
-                q,
-                t,
-                y,
-            )
-        },
-        Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
-            q.names,
-            stages@,
-        ),
+        Does::Expand(x) => covers_expansion(q, t, x),
+        Does::Apply(_, stages, _) => !reads_beyond_row(q.names, stages@) && (covers_applied(
+            q,
+            t,
+            of,
+        ) || covers_applied_anew(q, t, of)),
         _ => false,
     }
 }

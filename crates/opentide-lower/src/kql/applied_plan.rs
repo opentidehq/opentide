@@ -836,7 +836,7 @@ pub(in crate::kql) proof fn lemma_chosen_stage(
     of: Stage,
 )
     requires
-        of.is is Apply,
+        of.is matches Does::Apply(_, stages, _) && super::anew::covered::stays_in_place(stages@),
         walks_chosen(k.ordered, k, from, after, made, of),
         made == Ok::<Table, Table>(to),
     ensures
@@ -865,6 +865,7 @@ pub(in crate::kql) proof fn lemma_chosen_none(
     requires
         of.is is Apply,
         walks_chosen(k.ordered, k, from, k, Err(left), of),
+        super::anew::covered::walks_anew(k.ordered, k, from, k, Err(left), of),
     ensures
         walks_stage_by(ordered, k, from, after, to, of),
 {

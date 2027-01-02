@@ -1241,7 +1241,7 @@ proof fn lemma_groups_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
         runs(q, w, after.s.named()),
-        stood(after_stage(q, t, s), at),
+        stood(after_sums(q, t, sg), at),
         super::frame::extends(k.s.named(), after.s.named()),
     ensures
         gives_so(q, after_sums(q, t, sg), w, p, at),

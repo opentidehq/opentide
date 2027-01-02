@@ -119,6 +119,7 @@ pub(super) fn applied_column(
         copied: of.copied,
         later: Vec::new(),
         shown: same_names(&of.shown),
+        asked: None,
     };
     let set = vec![(as_hidden(new), listed_column(read, name))];
     let pairs = vec![(as_hidden(new), new.to_owned())];
@@ -479,6 +480,7 @@ impl Kql<'_> {
             whole.is matches Does::Apply(x, then, _) && x == *of && then@ == stages@,
         ensures
             r matches Err(left) ==> left == table && *final(self) == *old(self),
+            r is Ok ==> super::super::anew::covered::stays_in_place(stages@),
             forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@ == stages@)
                 ==> #[trigger] walks_chosen(ordered, *old(self), table, *final(self), r, s),
         decreases whole, 5nat,
@@ -728,6 +730,7 @@ mod tests {
             copied: false,
             later: Vec::new(),
             shown: BTreeSet::new(),
+            asked: None,
         }
     }
 

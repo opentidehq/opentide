@@ -23,6 +23,8 @@
 mod abreast;
 mod aggregate;
 #[cfg(verus_keep_ghost)]
+mod anew;
+#[cfg(verus_keep_ghost)]
 mod among_list;
 #[cfg(verus_keep_ghost)]
 mod among_rows;

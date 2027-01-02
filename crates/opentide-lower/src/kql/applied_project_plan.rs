@@ -217,7 +217,7 @@ proof fn lemma_all_stay_here(r: Record, gone: spec_fn(Text) -> bool)
 }
 
 /// Of the columns whose names stay, a name is found as before.
-proof fn lemma_found_stays(columns: Seq<(Text, Type)>, name: Text, gone: spec_fn(Text) -> bool)
+pub(in crate::kql) proof fn lemma_found_stays(columns: Seq<(Text, Type)>, name: Text, gone: spec_fn(Text) -> bool)
     ensures
         found(columns.filter(stays_of(gone)), name) == if gone(name) {
             None
@@ -908,7 +908,9 @@ pub(in crate::kql) proof fn lemma_projected_at(
                 assert(mid.s.named() =~= k.s.named());
                 assert(done.s.named() =~= clean.s.named());
             }
-            lemma_beside_on(q, expanded(q, t, s), adds_of(s.is->Apply_1@), adds_of(s.is->Apply_1@).len());
+            if let Does::Apply(_, all, _) = s.is {
+                lemma_beside_on(q, expanded(q, t, s), adds_of(all@), adds_of(all@).len());
+            }
             assert(had_room(k, mid));
             assert(stands(mid, between, q, c));
             assert(stands(clean, between, q, c));

@@ -2212,7 +2212,56 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         Does::Search(..) => lemma_same_searched(q, was, before, stage),
-        Does::Apply(..) => super::applied_plan::lemma_apply_same(q, was, before, stage),
+        Does::Apply(..) => {
+            if super::applied_plan::covers_applied(q, before, stage) {
+                super::applied_plan::lemma_apply_same(q, was, before, stage);
+            } else {
+                super::anew::shaped::lemma_anew_same(q, was, before, stage);
+            }
+        },
+        _ => lemma_same_others(q, was, before, stage),
+    }
+}
+
+/// The same of a stage of an `mv-apply` that makes its rows anew, which is covered over some
+/// other table: of the stage itself that says enough.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_kind_shape(
+    q: Asked,
+    was: Tabled,
+    before: Tabled,
+    some: Tabled,
+    stage: Stage,
+)
+    requires
+        same_columns(was, before),
+        super::anew::covered::is_kind(stage),
+        covers_stage(q, some, stage),
+    ensures
+        same_columns(shape_step(q, was, stage), after_stage(q, before, stage)),
+{
+    hide(after_stage);
+    hide(shape_step);
+    match stage.is {
+        Does::Extend(_) => {
+            assert(on_row(q, was, Seq::empty()) == on_row(q, before, Seq::empty()));
+            lemma_same_types(q, was, before, stage, items_of(stage).len());
+            reveal(after_stage);
+            reveal(shape_step);
+        },
+        Does::Project(_) => lemma_same_project(q, was, before, stage),
+        Does::Count(_) => lemma_same_count(q, was, before, stage),
+        Does::Summarize(aggs, keys) => {
+            if super::grouped::tells_groups(keys@, aggs@) {
+                super::grouped::lemma_same_groups(q, was, before, stage);
+            } else if super::picked::picks_rows(keys@, aggs@) {
+                super::picked::lemma_same_picked(q, was, before, stage);
+            } else if super::picked::alone::picks_alone(keys@, aggs@) {
+                super::picked::alone::lemma_same_alone(q, was, before, stage);
+            } else {
+                super::picked::beside::lemma_same_beside(q, was, before, stage);
+            }
+        },
         _ => lemma_same_others(q, was, before, stage),
     }
 }

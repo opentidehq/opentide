@@ -70,8 +70,8 @@ pub(in crate::kql) open spec fn rows_pair(
         a(f) ==> exists|g: Fate<Seq<Record>>| #[trigger] b(g) && paired(stored, n, f, g)
 }
 
-/// Two tables that a stage cannot tell apart by the names of `n`.
-pub(in crate::kql) open spec fn tables_alike(
+/// Two tables that say the same of the names of `n`, whatever rows each has.
+pub(in crate::kql) open spec fn shapes_alike(
     a: Tabled,
     b: Tabled,
     n: vstd::iset::ISet<Text>,
@@ -83,6 +83,15 @@ pub(in crate::kql) open spec fn tables_alike(
     &&& forall|name: Text|
         #![trigger n.contains(name)]
         n.contains(name) ==> found(a.columns, name) == found(b.columns, name)
+}
+
+/// Two tables that a stage cannot tell apart by the names of `n`.
+pub(in crate::kql) open spec fn tables_alike(
+    a: Tabled,
+    b: Tabled,
+    n: vstd::iset::ISet<Text>,
+) -> bool {
+    &&& shapes_alike(a, b, n)
     &&& rows_pair(a.stored, n, a.may, b.may)
     &&& rows_pair(a.stored, n, b.may, a.may)
 }
@@ -155,7 +164,7 @@ pub(in crate::kql) open spec fn plain_stage(
     }
 }
 
-proof fn lemma_each_paired(
+pub(in crate::kql) proof fn lemma_each_paired(
     stored: Map<Text, Text>,
     n: vstd::iset::ISet<Text>,
     k: nat,
@@ -283,7 +292,7 @@ proof fn lemma_where(
     y: Seq<Record>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         writes(e, n),
         valued(e),
         paired(a.stored, n, Ok(x), Ok(y)),
@@ -342,7 +351,7 @@ proof fn lemma_first_names(
     }
 }
 
-proof fn lemma_names(
+pub(in crate::kql) proof fn lemma_names(
     s: Stage,
     n: vstd::iset::ISet<Text>,
     c: Seq<(Text, Type)>,
@@ -381,9 +390,9 @@ proof fn lemma_one_name_each(
     }
 }
 
-proof fn lemma_item_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>, k: nat)
+pub(in crate::kql) proof fn lemma_item_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>, k: nat)
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_items(s, n),
         s.is is Extend || s.is is Project,
         k <= items_of(s).len(),
@@ -406,7 +415,7 @@ proof fn lemma_item_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::ise
     }
 }
 
-proof fn lemma_items_at(
+pub(in crate::kql) proof fn lemma_items_at(
     q: Asked,
     a: Tabled,
     b: Tabled,
@@ -418,7 +427,7 @@ proof fn lemma_items_at(
     vs: Seq<Fate<Value>>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_items(s, n),
         s.is is Extend || s.is is Project,
         paired(a.stored, n, Ok(x), Ok(y)),
@@ -467,7 +476,7 @@ proof fn lemma_no_path(r: Record, name: Text, most: nat)
 }
 
 /// Setting the same cells keeps two rows alike.
-proof fn lemma_put(
+pub(in crate::kql) proof fn lemma_put(
     stored: Map<Text, Text>,
     n: vstd::iset::ISet<Text>,
     x: Record,
@@ -536,7 +545,7 @@ proof fn lemma_put(
     }
 }
 
-proof fn lemma_set_columns(
+pub(in crate::kql) proof fn lemma_set_columns(
     c: Seq<(Text, Type)>,
     d: Seq<(Text, Type)>,
     more: Seq<(Text, Type)>,
@@ -626,7 +635,7 @@ proof fn lemma_made(
     y: Seq<Record>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_items(s, n),
         s.is is Extend || s.is is Project,
         s.is is Extend ==> forall|name: Text|
@@ -739,7 +748,7 @@ proof fn lemma_cut(a: Tabled, b: Tabled, k: int, n: vstd::iset::ISet<Text>)
 }
 
 /// The rows of `before`, each in the order of the keys.
-spec fn ordered(q: Asked, t: Tabled, s: Stage) -> spec_fn(Seq<Record>) -> Rows {
+pub(in crate::kql) open spec fn ordered(q: Asked, t: Tabled, s: Stage) -> spec_fn(Seq<Record>) -> Rows {
     |rows: Seq<Record>|
         |f: Fate<Seq<Record>>|
             exists|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
@@ -767,7 +776,7 @@ proof fn lemma_sorted(
     y: Seq<Record>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_key(s, n),
         paired(a.stored, n, Ok(x), Ok(y)),
     ensures
@@ -1271,7 +1280,7 @@ proof fn lemma_ordered_aggregate(
     v: Fate<Value>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_call(e, n),
         paired(a.stored, n, Ok(x), Ok(y)),
         grouped::in_some_order(q, a, x, e)(v),
@@ -1304,7 +1313,7 @@ proof fn lemma_ordered_aggregate(
     assert(is_order(order, y.len()));
 }
 
-proof fn lemma_summaries(
+pub(in crate::kql) proof fn lemma_summaries(
     q: Asked,
     a: Tabled,
     b: Tabled,
@@ -1316,7 +1325,7 @@ proof fn lemma_summaries(
     f: Fate<Seq<Record>>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_summary(s, n),
         paired(a.stored, n, Ok(x), Ok(y)),
         grouped::summaries(q, a, s, names)(x)(f),
@@ -1522,7 +1531,7 @@ proof fn lemma_aggregate_names(
 /// The types of its keys are the same of both tables.
 proof fn lemma_key_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>, k: nat)
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_summary(s, n),
         k <= keys_of(s).len(),
     ensures
@@ -1554,7 +1563,7 @@ proof fn lemma_types_given(
     n: vstd::iset::ISet<Text>,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_call(e, n),
     ensures
         grouped::types_given(q, a, keys, e) == grouped::types_given(q, b, keys, e),
@@ -1567,6 +1576,7 @@ proof fn lemma_types_given(
     lemma_first_type(l, r, e, n);
 }
 
+/// The types of its aggregates are the same of both tables.
 proof fn lemma_aggregate_types(
     q: Asked,
     a: Tabled,
@@ -1576,41 +1586,73 @@ proof fn lemma_aggregate_types(
     k: nat,
 )
     requires
-        tables_alike(a, b, n),
+        shapes_alike(a, b, n),
         plain_summary(s, n),
         k <= aggregates_of(s).len(),
     ensures
         grouped::aggregate_types(q, a, s, k) == grouped::aggregate_types(q, b, s, k),
     decreases k,
 {
-    reveal_with_fuel(grouped::aggregate_types, 2);
     if k > 0 {
         lemma_aggregate_types(q, a, b, s, n, (k - 1) as nat);
         let it = aggregates_of(s)[k - 1];
         assert(plain_aggregate(it, n));
         match it.gives {
-            Gives::Named(_, Some(e)) => lemma_types_given(q, a, b, keys_of(s), e, n),
-            Gives::Unnamed(e) => lemma_types_given(q, a, b, keys_of(s), e, n),
-            _ => {},
+            Gives::Named(_, Some(e)) | Gives::Unnamed(e) => {
+                lemma_types_given(q, a, b, keys_of(s), e, n);
+                assert(super::extended::item_value(it) == e);
+                super::grouped::lemma_types_go_on(q, a, s, k);
+                super::grouped::lemma_types_go_on(q, b, s, k);
+            },
+            _ => {
+                assert(false);
+            },
         }
+    } else {
+        reveal_with_fuel(grouped::aggregate_types, 1);
     }
 }
 
-/// A `summarize` of the two tables has the same columns, and gives its rows the same names.
-proof fn lemma_same_columns(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
+/// The columns are the same where their names and types are.
+#[verifier::spinoff_prover]
+proof fn lemma_columns_same(q: Asked, a: Tabled, b: Tabled, s: Stage)
     requires
-        tables_alike(a, b, n),
+        grouped::summary_names(a, s) == grouped::summary_names(b, s),
+        grouped::aggregate_types(q, a, s, aggregates_of(s).len()) == grouped::aggregate_types(
+            q,
+            b,
+            s,
+            aggregates_of(s).len(),
+        ),
+        grouped::key_types(q, a, s, keys_of(s).len()) == grouped::key_types(
+            q,
+            b,
+            s,
+            keys_of(s).len(),
+        ),
+    ensures
+        grouped::summary_columns(q, a, s) == grouped::summary_columns(q, b, s),
+{
+    hide(grouped::summary_names);
+}
+
+/// A `summarize` of the two tables has the same columns, and gives its rows the same names.
+pub(in crate::kql) proof fn lemma_same_columns(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
+    requires
+        shapes_alike(a, b, n),
         plain_summary(s, n),
     ensures
         grouped::summary_names(a, s) == grouped::summary_names(b, s),
         grouped::summary_columns(q, a, s) == grouped::summary_columns(q, b, s),
 {
+    hide(grouped::summary_columns);
     let keys = keys_of(s);
     let aggs = aggregates_of(s);
     lemma_first_names(keys, n, a.columns, b.columns, a.columns, b.columns, keys.len());
     lemma_aggregate_names(a, b, keys, aggs, n, aggs.len());
     lemma_key_types(q, a, b, s, n, keys.len());
     lemma_aggregate_types(q, a, b, s, n, aggs.len());
+    lemma_columns_same(q, a, b, s);
 }
 
 proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::iset::ISet<Text>)
@@ -1657,6 +1699,8 @@ proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::
     lemma_then(a.stored, none, n, m, b.may, a.may, r, l);
     lemma_any_order(none, m, then(a.may, l), then(b.may, r));
     lemma_any_order(none, m, then(b.may, r), then(a.may, l));
+    super::grouped::lemma_after_is(q, a, s);
+    super::grouped::lemma_after_is(q, b, s);
     let u = after_stage(q, a, s);
     let w = after_stage(q, b, s);
     reveal_with_fuel(step, 2);
@@ -1666,8 +1710,6 @@ proof fn lemma_summary_stage(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::
     assert(u.stored == none && w.stored == none);
     assert(u.given == a.given && w.given == b.given);
     assert(u.open == w.open);
-    assert(u.columns == grouped::summary_columns(q, a, s));
-    assert(w.columns == grouped::summary_columns(q, b, s));
 }
 
 proof fn lemma_sampled(a: Tabled, b: Tabled, k: int, n: vstd::iset::ISet<Text>)

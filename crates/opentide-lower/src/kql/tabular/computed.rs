@@ -423,6 +423,7 @@ fn over_columns(of: &Expand) -> Expand {
         copied: false,
         later: Vec::new(),
         shown: same_names(&of.shown),
+        asked: None,
     }
 }
 
@@ -614,6 +615,7 @@ mod tests {
             copied: false,
             later: Vec::new(),
             shown: BTreeSet::new(),
+            asked: None,
         }
     }
 
