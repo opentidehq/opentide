@@ -114,6 +114,50 @@ impl Lowerer<'_> {
         true
     }
 
+    /// What `parseCsv()` gives one column for a line: the part of the line, or
+    /// LogScale's answer where no page says the parts.
+    pub(super) fn csv_part(
+        &self,
+        text: &Term,
+        column: i64,
+        delimiter: &str,
+        trim: bool,
+        no_empty: bool,
+        at: ByteSpan,
+    ) -> Term {
+        let parts = self.csv_parts(text, delimiter, trim, at);
+        let index = self.at(Term::constant(Constant::Int(column)), at);
+        let mut part = self.at(Term::call("get", vec![parts.again(), index]), at);
+        if trim {
+            part = self.at(Term::call("trim", vec![part]), at);
+        }
+        // The page shows a quoted value with its quotes.
+        let inside = Term::call("capture", vec![part.again()])
+            .with("pattern", r#"(?s)^"(.*)"$"#)
+            .with("dialect", "java")
+            .with("group", 1_u32)
+            .with("case", "exact");
+        let inside = self.at(inside, at);
+        let shown = Term::open(&self.profile.unknown("csv_quoted"), inside, part.again());
+        let in_quotes = self.found(part.again(), "^\"", at);
+        let value = Term::choose(vec![(in_quotes, self.at(shown, at))], Some(part));
+        let value = self.at(value, at);
+        let there = self.at(Predicate::present(text.again()), at);
+        let taken = self.at(Predicate::present(parts.again()), at);
+        let not_taken = self.at(Predicate::not(taken), at);
+        let mut cases = vec![(
+            self.at(Predicate::all(vec![there, not_taken]), at),
+            self.csv_asked(text, column, delimiter, trim, no_empty, at),
+        )];
+        if no_empty {
+            let empty = self.at(Term::text(""), at);
+            let blank = Predicate::test(value.again(), Op::Eq(None), vec![empty], Truth::False);
+            let missing = self.at(Term::constant(Constant::Missing), at);
+            cases.push((self.at(blank, at), missing));
+        }
+        self.at(Term::choose(cases, Some(value)), at)
+    }
+
     /// What `parseCsv()` gives a column for a line with a quote that no page
     /// explains, asked for the line and the column.
     fn csv_asked(

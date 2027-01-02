@@ -66,7 +66,28 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Stated and not proved yet: `parseCsv()`. Whether it is lowered; if not, the flow is as it was.
+    /// `parseCsv()`: whether it is lowered; if not, the flow is as it was. With its
+    /// arguments written out and columns that can be set, the stage is proved
+    /// ([`Lowerer::csv_step`]) but for the term of a column's value.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow))
+                && exists|s: Stage|
+                    #[trigger] csv_means(*call, s) && final(flow).may() == behind(old(flow).may(), s),
+    )]
+    fn csv_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        self.csv_step(call, flow, at) || self.csv_other(call, flow, at)
+    }
+
+    /// Stated and not proved yet: a `parseCsv()` that the proved way does not take.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
@@ -83,7 +104,7 @@ impl Lowerer<'_> {
                 && exists|s: Stage|
                     #[trigger] csv_means(*call, s) && final(flow).may() == behind(old(flow).may(), s),
     )]
-    fn csv_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+    fn csv_other(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         self.parse_csv(call, flow, at)
     }
 
