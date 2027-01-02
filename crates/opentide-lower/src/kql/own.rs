@@ -177,9 +177,8 @@ proof fn lemma_itself(j: formal::Json, key: Text, name: Text)
         }
     }
     assert(of_others("const"@) && of_others("call"@) && of_others("choose"@) && of_others("bool"@)
-        && of_others("scalar"@) && of_others("run"@) && of_others("param"@) && of_others(
-        "element"@,
-    ) && of_others("row"@) && of_others("box"@) && of_others("of"@));
+        && of_others("scalar"@) && of_others("run"@) && of_others("param"@) && of_others("element"@)
+        && of_others("row"@) && of_others("box"@) && of_others("of"@));
     assert(only(j, seq!["field"@, "of"@]) || key != "field"@) by {
         lemma_more_keys(j, key);
     }
@@ -227,7 +226,11 @@ proof fn lemma_more_keys(j: formal::Json, key: Text)
 )]
 pub(super) fn is_column_itself(of: &Term, name: &str) -> bool {
     let of = of.draft();
-    let key = if under(of, "field").is_some() { "field" } else { "held" };
+    let key = if under(of, "field").is_some() {
+        "field"
+    } else {
+        "held"
+    };
     let Some(read) = under(of, key) else {
         return false;
     };

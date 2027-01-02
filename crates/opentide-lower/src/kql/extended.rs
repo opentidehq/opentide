@@ -67,7 +67,8 @@ pub(in crate::kql) open spec fn may_be_column(e: Expr, name: Text) -> bool
             ||| !(c.stands is Nothing)
             ||| is_if_exists(c.name@) && !names_another(c, name)
             ||| exists|i: int|
-                0 <= i < c.args@.len() && !(i == 0 && is_if_exists(c.name@)) && match #[trigger] c.args@[i] {
+                0 <= i < c.args@.len() && !(i == 0 && is_if_exists(c.name@))
+                    && match #[trigger] c.args@[i] {
                     Argument::Of(a) => may_be_column(a, name),
                     _ => true,
                 }

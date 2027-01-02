@@ -44,9 +44,9 @@ use super::sourced::{lemma_hand_kept, lemma_pipeline, names_of_query, walks_tabu
 use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_rewrite_stage, lemma_one_more,
-    lemma_open, lemma_open_number, lemma_same_rows, lemma_walked, lemma_where_stage, so_far,
-    walks_stage_by, walks_stages,
+    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
+    lemma_open, lemma_open_number, lemma_rewrite_stage, lemma_same_rows, lemma_walked,
+    lemma_where_stage, so_far, walks_stage_by, walks_stages,
 };
 use super::tree::{Does, Expand, Keeps, Stage, Tabular};
 use super::types::{Table, Type};

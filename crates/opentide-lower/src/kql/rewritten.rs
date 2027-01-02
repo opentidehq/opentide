@@ -28,8 +28,10 @@ use super::meaning::tables::{at_row, on_row, unbound};
 use super::meaning::values::asks;
 use super::meaning::{self, Asked, Tabled, found, kept_as, type_of};
 use super::own::is_itself;
-use super::projected::{lemma_between, lemma_held, lemma_nth_set, lemma_set_before, nth_set, set_before};
 use super::projected::lemma_filled;
+use super::projected::{
+    lemma_between, lemma_held, lemma_nth_set, lemma_set_before, nth_set, set_before,
+};
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
 use super::staged::{
@@ -41,10 +43,10 @@ use super::types::{Table, Type};
 use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{each_pair, says_plan, says_term};
+use crate::told::alike;
 use crate::told::applied::{lemma_over_in_order, lemma_over_map};
 use crate::told::outcomes::{self, comes};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
-use crate::told::alike;
 
 verus! {
 
@@ -299,22 +301,17 @@ spec fn rest_fates(
 }
 
 /// A column itself comes to what its item means.
-proof fn lemma_itself_is_meant(
-    q: Asked,
-    w: World,
-    here: Scope,
-    it: Item,
-    made: (Term, Type),
-)
+proof fn lemma_itself_is_meant(q: Asked, w: World, here: Scope, it: Item, made: (Term, Type))
     requires
         means_term(made, q, w, here, item_value(it)),
         is_itself(made.0.formal(), item_name(it)),
     ensures
-        meaning::value(q, item_value(it))(
-            Ok(own_value(here.row, item_name(it), made.0.formal())),
-        ),
+        meaning::value(q, item_value(it))(Ok(own_value(here.row, item_name(it), made.0.formal()))),
 {
-    broadcast use {opentide_semantics::spelled::lemma_field, opentide_semantics::spelled::lemma_held};
+    broadcast use {
+        opentide_semantics::spelled::lemma_field,
+        opentide_semantics::spelled::lemma_held,
+    };
 
     let (j, name) = (made.0.formal(), item_name(it));
     let may = meaning::value(q, item_value(it));
@@ -487,12 +484,7 @@ proof fn lemma_beside_all(
         |k: int| (sets[k].0, few[k]),
     ));
     // Of each column that is named, in both.
-    assert forall|i: int| 0 <= i < names.len() implies #[trigger] at_name(
-        row,
-        a,
-        b,
-        names[i],
-    ) by {
+    assert forall|i: int| 0 <= i < names.len() implies #[trigger] at_name(row, a, b, names[i]) by {
         let c = names[i];
         assert(c == item_name(items[i]));
         if kept[i] {

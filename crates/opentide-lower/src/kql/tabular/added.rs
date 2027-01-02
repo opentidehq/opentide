@@ -9,15 +9,15 @@ use crate::form::Term;
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{
-    all_given, all_new, is_choice, is_given, is_new, is_wider, item_name, lemma_beside, lemma_extended, may_be_column as may_be,
-    names_another,
-    sets_so, typed_so, values_in, walks_beside, walks_extend,
+    all_given, all_new, is_choice, is_given, is_new, is_wider, item_name, lemma_beside,
+    lemma_extended, may_be_column as may_be, names_another, sets_so, typed_so, values_in,
+    walks_beside, walks_extend,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
+use crate::kql::looked_up;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::shapes::set_columns;
-use crate::kql::looked_up;
 use crate::kql::own::is_column_itself;
 #[cfg(verus_keep_ghost)]
 use crate::kql::rewritten::{

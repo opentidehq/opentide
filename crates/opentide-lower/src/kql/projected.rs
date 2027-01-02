@@ -21,8 +21,8 @@ use vstd::prelude::*;
 use super::Kql;
 use super::extended::{
     all_mean, all_own, bared, covers_items, is_new, is_own, is_plain, item_name, item_value,
-    lemma_all_mean, lemma_bare_each, lemma_named_so, lemma_one_fate, lemma_own_is_told, names_plain, typed_so,
-    values_in,
+    lemma_all_mean, lemma_bare_each, lemma_named_so, lemma_one_fate, lemma_own_is_told,
+    names_plain, typed_so, values_in,
 };
 use super::frame::{covered, goes_on, had_room, known, means_term, walks_terms};
 use super::meaning::tables::named::{
@@ -585,7 +585,12 @@ proof fn lemma_left_is_meant(q: Asked, t: Tabled, rows: Seq<Record>, i: int, it:
 
 /// What some places give, and the same with values that are there between them: both stop
 /// alike, and where they do not the values are the same.
-pub(in crate::kql) proof fn lemma_between(vs: Seq<Fate<Value>>, all: Seq<Fate<Value>>, kept: Seq<bool>, n: nat)
+pub(in crate::kql) proof fn lemma_between(
+    vs: Seq<Fate<Value>>,
+    all: Seq<Fate<Value>>,
+    kept: Seq<bool>,
+    n: nat,
+)
     requires
         n <= kept.len() == all.len(),
         vs.len() == set_before(kept, kept.len()),

@@ -3,9 +3,9 @@
 //!
 //! Verus: pending #5243
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -17,8 +17,8 @@ use vstd::prelude::*;
 use super::Kql;
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, goes_with, is_column, is_part, known, lemma_builtin, lemma_builtin_type,
-    means, means_term, ready, walks, walks_term,
+    asked, covered, goes_with, is_column, is_part, known, lemma_builtin, lemma_builtin_type, means,
+    means_term, ready, walks, walks_term,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{conversion_target, is_parse_json, is_window};
@@ -36,9 +36,9 @@ use super::types::Type;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 use crate::esql::value::stored;
+use crate::form::{Constant, Term};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Unknown, Value as _};
-use crate::form::{Constant, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term, term_opens};
 use crate::profile::Profile;
@@ -64,7 +64,6 @@ pub(in crate::kql) open spec fn said(a: Argument) -> Expr {
         _ => arbitrary(),
     }
 }
-
 
 /// Whether a function gives a column where there is one.
 pub(in crate::kql) open spec fn is_if_exists(name: Text) -> bool {
@@ -373,10 +372,7 @@ pub(in crate::kql) proof fn lemma_instead(
             lemma_meant(q, of, c);
             assert(means_term(other, q, w, at, e));
             let may = meaning::value(q, of);
-            let (first, second) = (
-                meaning::read(q, name, Type::Unknown),
-                meaning::value(q, e),
-            );
+            let (first, second) = (meaning::read(q, name, Type::Unknown), meaning::value(q, e));
             assert forall|f: Fate<Value>| q.open && #[trigger] first(f) implies may(f) by {
                 assert(read_or(q, name, e)(f));
             }

@@ -34,7 +34,6 @@ use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
 use super::extended::{all_given, all_new, all_own, covers_extend, walks_extend};
-use super::rewritten::{covers_rewrite, walks_rewrite};
 use super::found_alone::lone_word;
 pub(in crate::kql) use super::frame::extends;
 use super::frame::{
@@ -66,6 +65,7 @@ use super::picked::beside::{can_pick_beside, covers_beside, picks_beside};
 use super::picked::{covers_picked, picked_by, picks_rows, shown_of};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
+use super::rewritten::{covers_rewrite, walks_rewrite};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{at_hand, hand, knows, lemma_knows_on, names_of_query};
@@ -1086,11 +1086,8 @@ pub(in crate::kql) proof fn lemma_rewrite_stage(
         walks_stage(k, from, after, to, of),
 {
     if let Does::Extend(items) = of.is {
-        assert forall|q: Asked, t: Tabled| #[trigger] covers_extend(
-            q,
-            t,
-            items@,
-        ) implies covers_rewrite(q, t, items@) by {
+        assert forall|q: Asked, t: Tabled| #[trigger]
+            covers_extend(q, t, items@) implies covers_rewrite(q, t, items@) by {
             super::rewritten::lemma_covers_both(q, t, items@);
         }
     }
