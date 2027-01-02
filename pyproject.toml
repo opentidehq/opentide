@@ -4,7 +4,7 @@
 # a candidate's or a CI build's is written into that crate in the workflow's
 # checkout (`scripts/engine/release.py pypi-version`).
 [build-system]
-requires = ["maturin==1.16.0"]
+requires = ["maturin==1.17.0"]
 build-backend = "maturin"
 
 [project]
