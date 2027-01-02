@@ -151,6 +151,7 @@ pub(super) open spec fn are_tied(
     &&& made.grouped ==> of.counted.len() == of.counts.len()
     &&& grows(made.last, join.l)
     &&& super::columns::spares_names(join.l.inputs@)
+    &&& super::relaid::laid_anew(join.l, query)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.then.session.source() == of.l.session.source()
     &&& of.then.session.large()

@@ -601,8 +601,6 @@ impl Lowering<'_, '_> {
             if nothing_later(*parts) {
                 assert forall|v: Text| #[trigger] is_found(found@, v) == names_input(*parts, v) by {}
             }
-        }
-        proof! {
             if nothing_later(*parts) && sources_plain(*parts) && parts.matched@.len() <= 1 {
                 lemma_uses_wanted(*parts, Want::Misshapen);
                 assert forall|v: Text| #[trigger]
