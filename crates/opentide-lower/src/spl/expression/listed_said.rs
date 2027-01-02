@@ -166,6 +166,11 @@ pub(super) proof fn lemma_call_said(
 }
 
 // ---- Which calls
+/// `mvjoin` by what is not a written text: it is computed in the row.
+pub(in crate::spl) open spec fn is_joined_by(name: Text, args: Seq<Expr>) -> bool {
+    name == "mvjoin"@ && args.len() == 2 && !(args[1].says is Text)
+}
+
 /// The functions of one list that are proved.
 pub(in crate::spl) open spec fn is_list_call(name: Text, args: Seq<Expr>) -> bool {
     ||| (name == "mvcount"@ || name == "mvsort"@ || name == "mvdedup"@) && args.len() == 1
@@ -275,7 +280,7 @@ impl Of<'_> {
 #[verifier::spinoff_prover]
 proof fn lemma_no_other(how: Of, name: Text, args: Seq<Expr>)
     requires
-        how.names(name, args),
+        how.names(name, args) || name == "mvjoin"@,
     ensures
         name != "mvfilter"@,
         name != "mvmap"@,
@@ -504,6 +509,35 @@ pub(super) proof fn lemma_part_worth(x: Val, w: World, at: Scope, a: Meant, firs
     }
 }
 
+/// The same by any text.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_join_text(x: Val, w: World, at: Scope, a: Meant, by: Text)
+    requires
+        told_val(x, w, at, a),
+    ensures
+        ({
+            let single = only(side(a));
+            (if single is Missing {
+                together(listed(side(a)), by)
+            } else {
+                single
+            }) == plain(join(a, Meant { v: Value::Str(by), ty: Ty::Str }).v)
+        }),
+{
+    lemma_values(x, w, at, a);
+    lemma_side(x, w, at, a);
+    lemma_text_side(x, w, at, a);
+    assert(text_given(Meant { v: Value::Str(by), ty: Ty::Str }) == Some(by));
+    if let Value::List(all) = a.v {
+        lemma_texts_of(all);
+    } else if a.v is Missing {
+        let l = listed(side(a));
+        assert(l =~= seq![Value::Missing]);
+        reveal_with_fuel(opentide_semantics::function::all_texts, 2);
+        assert(l.last() is Missing);
+    }
+}
+
 /// `mvjoin` of a list.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_join_worth(x: Val, w: World, at: Scope, a: Meant, by: &str)
@@ -524,17 +558,7 @@ pub(super) proof fn lemma_join_worth(x: Val, w: World, at: Scope, a: Meant, by: 
 {
     reveal(Of::gives);
     lemma_values(x, w, at, a);
-    lemma_side(x, w, at, a);
-    lemma_text_side(x, w, at, a);
-    assert(text_given(Meant { v: Value::Str(by@), ty: Ty::Str }) == Some(by@));
-    if let Value::List(all) = a.v {
-        lemma_texts_of(all);
-    } else if a.v is Missing {
-        let l = listed(side(a));
-        assert(l =~= seq![Value::Missing]);
-        reveal_with_fuel(opentide_semantics::function::all_texts, 2);
-        assert(l.last() is Missing);
-    }
+    lemma_join_text(x, w, at, a, by@);
 }
 
 /// Texts are in one order by their keys and by themselves.
@@ -1143,6 +1167,204 @@ pub(super) proof fn lemma_list_said(
         }
     }
     lemma_call_said(me, table, of, name, args, r);
+}
+
+// ---- `mvjoin` by what is computed
+/// What the functions of lists give of it.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_among(name: Text, a: Meant, b: Meant, written: Seq<Expr>)
+    requires
+        name == "mvjoin"@,
+        written.len() == 2,
+    ensures
+        calls::lists::given(name, seq![a, b], written) == Some(join(a, b)),
+{
+    hide(count);
+    hide(element);
+    hide(join);
+    hide(in_order);
+    hide(once_each);
+    hide(reads);
+    hide(beyond_ascii_case);
+    hide(calls::lists::zipped);
+    hide(calls::lists::splits);
+    hide(first_found);
+    letters!["mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "mvzip" "split"];
+}
+
+/// What the meaning gives of it.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_given(on: On, name: Text, a: Meant, b: Meant, written: Seq<Expr>)
+    requires
+        name == "mvjoin"@,
+        written.len() == 2,
+    ensures
+        call_made(on, name, seq![a, b], written) == join(a, b),
+{
+    hide(chosen);
+    hide(join);
+    hide(calls::lists::given);
+    hide(calls::texts::is_one);
+    hide(calls::lists::is_one);
+    reveal(calls::given);
+    lemma_no_other(Of::Count, name, written);
+    lemma_joined_among(name, a, b, written);
+}
+
+/// What is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_known(cols: Layout, of: Expr, args: Seq<Expr>)
+    requires
+        calls_it(of, "mvjoin"@, args),
+        args.len() == 2,
+    ensures
+        ({
+            let first = told_known(cols, args[0]);
+            told_known(cols, of) == column(
+                if first.list {
+                    text_if(first.kind is Str)
+                } else {
+                    first.kind
+                },
+                false,
+            )
+        }),
+{
+    hide(crate::spl::meaning::values::typing::picked);
+    hide(crate::spl::meaning::values::typing::either_column);
+    letters!["isnull" "isnotnull" "isnum" "isint" "isstr" "like" "match" "cidrmatch" "searchmatch"
+        "true" "false" "abs" "ceil" "ceiling" "floor" "ln" "sqrt" "sin" "cos" "tan" "asin" "acos"
+        "atan" "len" "length" "mvcount" "tonumber" "atan2" "bit_and" "bit_or" "bit_xor" "pi" "round"
+        "log" "mvfind" "now" "relative_time" "md5" "sha1" "sha256" "sha512" "tostring" "urldecode"
+        "substr" "strftime" "replace" "mvjoin" "lower" "upper" "trim" "ltrim" "rtrim" "in" "split"
+        "mvzip" "mvdedup" "mvsort" "mvindex" "min" "max" "mvappend" "mvfilter" "mvmap" "if" "case"
+        "validate" "coalesce" "ifnull" "nullif"];
+    reveal(told_known);
+}
+
+/// And its type.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_checked(of: Expr, args: Seq<Expr>)
+    requires
+        calls_it(of, "mvjoin"@, args),
+        args.len() == 2,
+    ensures
+        told_type(of) == Checked::Str,
+        !told_condition(of),
+{
+    hide(crate::spl::meaning::values::typing::argument_refused);
+    hide(crate::spl::meaning::values::typing::written_refused);
+    hide(crate::spl::meaning::values::typing::takes);
+    letters!["isnull" "isnotnull" "isnum" "isint" "isstr" "like" "match" "cidrmatch" "searchmatch"
+        "true" "false" "if" "case" "coalesce" "ifnull" "min" "max" "nullif" "split" "mvzip" "null"
+        "in" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "lower" "upper" "len"
+        "substr" "replace" "trim" "ltrim" "rtrim" "urldecode" "md5" "sha1" "sha256" "sha512"
+        "tostring" "strftime" "printf" "mvappend" "mvmap" "mvfilter"];
+    reveal(told_type);
+    reveal(told_condition);
+}
+
+/// Its value at a row.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_row(x: Val, y: Val, r: Val, w: World, at: Scope, a: Meant, b: Meant)
+    requires
+        told_val(x, w, at, a),
+        told_val(y, w, at, b),
+        plainly(r.term.formal()),
+        worth(w, r.term, at, given_as(r.kind, join(a, b)).v),
+        r.kind == Of::Joined("").holds(x.kind, x.list),
+        r.list == false,
+        r.types == Of::Joined("").may_be(x),
+        r.whole_of is None,
+    ensures
+        told_val(r, w, at, given_as(r.kind, join(a, b))),
+        !(join(a, b).ty is Bool),
+{
+    let how = Of::Joined("");
+    let made = join(a, b);
+    lemma_values(x, w, at, a);
+    lemma_side(x, w, at, a);
+    lemma_values(y, w, at, b);
+    reveal_strlit("");
+    if text_given(b) is None {
+        assert(made == (Meant { v: Value::Missing, ty: Ty::Str }));
+    } else if a.v is List {
+        assert(made.v is Str && made.ty is Str);
+    } else {
+        reveal(Of::gives);
+        assert(made == how.gives(a)) by {
+            assert(text_given(Meant { v: Value::Str(""@), ty: Ty::Str }) == Some(""@));
+        }
+        lemma_answer_told(how, x, r, w, at, a);
+    }
+}
+
+/// Such a call, by a term that is worth what it gives.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_joined_by_said(
+    me: Lowering,
+    table: Table,
+    of: Expr,
+    args: Seq<Expr>,
+    x: Val,
+    y: Val,
+    r: Val,
+)
+    requires
+        calls_it(of, "mvjoin"@, args),
+        args.len() == 2,
+        value_said(me, table, args[0], x),
+        value_said(me, table, args[1], y),
+        plainly(r.term.formal()),
+        forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger]
+            told_val(x, w, at, a) && #[trigger] told_val(y, w, at, b) ==> worth(
+                w,
+                r.term,
+                at,
+                given_as(r.kind, join(a, b)).v,
+            ),
+        r.kind == Of::Joined("").holds(x.kind, x.list),
+        r.list == false,
+        r.types == Of::Joined("").may_be(x),
+        r.whole_of is None,
+        r.check.says() == Checked::Str,
+    ensures
+        made_said(me, table, of, Made::Value(r)),
+{
+    hide(join);
+    hide(made_of);
+    hide(given_as);
+    hide(super::held_by);
+    hide(super::sides::typed);
+    let cols = table.layout(me.elements());
+    letters!["mvjoin" "mvfilter" "mvmap"];
+    if told_covered(cols, of) {
+        lemma_argument_taken(cols, of, "mvjoin"@, args, 0);
+        lemma_argument_taken(cols, of, "mvjoin"@, args, 1);
+        lemma_joined_known(cols, of, args);
+        lemma_joined_checked(of, args);
+        assert forall|on: On, w: World, at: Scope| #[trigger]
+            asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+            r,
+            w,
+            at,
+            given_as(r.kind, made_of(on, "mvjoin"@, args)),
+        ) && !(made_of(on, "mvjoin"@, args).ty is Bool) by {
+            lemma_reach_part(on, of, 0);
+            lemma_reach_part(on, of, 1);
+            let a = told_made(on, args[0]);
+            let b = told_made(on, args[1]);
+            assert(told_val(x, w, at, a));
+            assert(told_val(y, w, at, b));
+            assert(values_of(on, args) =~= seq![a, b]);
+            lemma_joined_given(on, "mvjoin"@, a, b, args);
+            assert(made_of(on, "mvjoin"@, args) == join(a, b)) by {
+                reveal(made_of);
+            }
+            lemma_joined_row(x, y, r, w, at, a, b);
+        }
+    }
+    lemma_call_said(me, table, of, "mvjoin"@, args, r);
 }
 
 // ---- `mvappend`

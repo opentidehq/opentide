@@ -22,6 +22,9 @@ const ROUNDS: usize = 8;
 pub(crate) enum Sides {
     /// A side that is none of both, by its number. Two of one number say the same.
     One(usize),
+    /// `NOT n IS NULL`, by the number of `n IS NOT NULL`, which says the same: the engine takes
+    /// a repetition of the two for one test, and looks for what one of them says in the other.
+    Denied(usize),
     /// `true` or `false`.
     Constant(bool),
     /// A `NOT` before an `AND`, an `OR` or another `NOT`.
@@ -164,6 +167,16 @@ impl Sides {
         }
         let mut of = sides.to_vec();
         let mut is_new = false;
+        // `n IS NOT NULL` settles `NOT n IS NULL`, and is settled by it: no test of `n` is left.
+        for side in &mut of {
+            if let Self::One(n) = side
+                && matches!(told.kind(*n), Kind::IsNull(..))
+                && sides.contains(&Self::Denied(*n))
+            {
+                *side = Self::Constant(true);
+                is_new = true;
+            }
+        }
         for (columns, is_null) in [(nulls, true), (values, false)] {
             for column in columns {
                 for side in &mut of {
@@ -185,6 +198,10 @@ impl Sides {
             Self::One(n) => match told.kind(*n) {
                 Kind::IsNull(of, asks) if of == column => Some(Self::Constant(asks == is_null)),
                 _ if is_null => told.of_null(*n, column).map(Self::One),
+                _ => None,
+            },
+            Self::Denied(n) => match told.kind(*n) {
+                Kind::IsNull(of, asks) if of == column => Some(Self::Constant(asks == is_null)),
                 _ => None,
             },
             Self::Constant(_) => None,
@@ -211,7 +228,7 @@ impl Sides {
     /// What a side is.
     fn kind(&self, told: &dyn Told) -> Kind {
         match self {
-            Self::One(n) => told.kind(*n),
+            Self::One(n) | Self::Denied(n) => told.kind(*n),
             Self::Taken(kind, ..) => *kind,
             _ => Kind::Other,
         }
@@ -231,7 +248,7 @@ impl Sides {
     /// The numbers of the sides that are left.
     pub(crate) fn numbers(&self, out: &mut Vec<usize>) {
         match self {
-            Self::One(n) => out.push(*n),
+            Self::One(n) | Self::Denied(n) => out.push(*n),
             Self::Constant(_) => {}
             Self::Not(of) => of.numbers(out),
             Self::Two(_, left, right) | Self::Taken(_, _, _, left, right) => {
@@ -592,6 +609,7 @@ impl Sides {
     fn says_as(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Not(of), Self::Not(other)) => of.says_as(other),
+            (Self::One(n), Self::Denied(other)) | (Self::Denied(n), Self::One(other)) => n == other,
             (Self::Two(a, left, right), Self::Two(b, one, two)) => {
                 a == b
                     && (left.says_as(one) && right.says_as(two)
@@ -671,6 +689,7 @@ mod tests {
     fn said(of: &Sides) -> String {
         match of {
             Sides::One(n) => n.to_string(),
+            Sides::Denied(n) => format!("~{n}"),
             Sides::Constant(of) => of.to_string(),
             Sides::Not(of) => format!("!{}", said(of)),
             Sides::Two(and, a, b) => {
@@ -757,6 +776,22 @@ mod tests {
             ),
         ] {
             assert_eq!(said(&of.simplified(&mut Of, is_where)), expected, "{of:?}");
+        }
+    }
+
+    #[test]
+    fn a_test_for_null_and_its_denied_opposite_settle_each_other() {
+        let denied = || Sides::Denied(5);
+        for (of, expected) in [
+            // Beside a third side no test of the column is left.
+            (all(one(5), all(one(7), denied())), "7"),
+            (all(denied(), all(one(7), one(5))), "7"),
+            // One spelling twice is one test, and an `OR` keeps it.
+            (all(denied(), denied()), "~5"),
+            (any(one(7), denied()), "(7 | ~5)"),
+        ] {
+            let mut told = Of;
+            assert_eq!(said(&of.simplified(&mut told, true)), expected);
         }
     }
 

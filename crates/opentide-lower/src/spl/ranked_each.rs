@@ -115,7 +115,7 @@ pub open spec fn kept_of(gs: Seq<Seq<Text>>, n: nat, m: int) -> Seq<int>
 }
 
 /// They go up, and are those that stay.
-proof fn lemma_kept_of(gs: Seq<Seq<Text>>, n: nat, m: int)
+pub(in crate::spl) proof fn lemma_kept_of(gs: Seq<Seq<Text>>, n: nat, m: int)
     requires
         0 <= m,
     ensures
@@ -195,7 +195,7 @@ pub open spec fn by_of(all: Seq<Seq<Text>>, n: int) -> Seq<Seq<Text>> {
 
 /// The first of each `by` of all the groups are those that `top` or `rare` gives.
 #[verifier::spinoff_prover]
-proof fn lemma_each_ranks(
+pub(in crate::spl) proof fn lemma_each_ranks(
     rows: Seq<Record>,
     cells: spec_fn(Record) -> Seq<Value>,
     of: Ranked,
@@ -343,7 +343,7 @@ pub open spec fn by_values(cols: Layout, of: Ranked, row: Record) -> Seq<Value> 
 
 /// The key of a row is its group of `by`.
 #[verifier::spinoff_prover]
-proof fn lemma_by_key(cols: Layout, of: Ranked, row: Record, k: Seq<Text>)
+pub(in crate::spl) proof fn lemma_by_key(cols: Layout, of: Ranked, row: Record, k: Seq<Text>)
     requires
         is_counted(cols, of, row),
         k.len() == of.by.len() + of.fields.len(),
@@ -426,7 +426,7 @@ proof fn lemma_numbers_kept(gs: Seq<Seq<Text>>, n: nat, test: spec_fn(int) -> bo
 
 /// The rows that a `keep` of each `by` leaves are those whose numbers stay.
 #[verifier::spinoff_prover]
-proof fn lemma_rows_kept(
+pub(in crate::spl) proof fn lemma_rows_kept(
     run: Seq<Record>,
     values: spec_fn(Record) -> Seq<Value>,
     gs: Seq<Seq<Text>>,

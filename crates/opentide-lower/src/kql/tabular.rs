@@ -84,6 +84,7 @@ pub(in crate::kql) mod picked;
 mod picks_alone;
 mod picks_beside;
 mod printed;
+mod projected;
 mod renamed;
 mod sources;
 mod summarize;
