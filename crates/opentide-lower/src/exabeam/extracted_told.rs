@@ -146,7 +146,14 @@ pub open spec fn extracts_to(k: Known, columns: Seq<Selected>) -> spec_fn(
 /// A read of a column has its value.
 pub proof fn lemma_term_reads(w: World, s: Scope, of: Column, read: Term)
     requires
-        forall|w: World, at: Scope| #[trigger] worth(w, read, at, raw(w.env, of.means(), at.row)),
+        admits(w.module, w.env),
+        forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                read,
+                at,
+                raw(w.env, of.means(), at.row),
+            ),
     ensures
         worth(w, read, s, raw_read(w.env, s.row, of.means())),
         one(raw_read(w.env, s.row, of.means())) == value_of(row_alone(w.env, s.row), of.means()),
@@ -621,8 +628,8 @@ pub proof fn lemma_sets_column(
                     q.shown == super::column::names_of(of.shown.names@) && q.closed
                         == of.shown.closed && q.before == super::column::before_of(of.shown.before)
                         ==> column.means() == #[trigger] field_of(q, field@)
-                &&& forall|w: World, s: Scope| #[trigger]
-                    worth(
+                &&& forall|w: World, s: Scope|
+                    admits(w.module, w.env) ==> #[trigger] worth(
                         w,
                         own,
                         s,

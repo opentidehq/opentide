@@ -389,7 +389,7 @@ impl Lowering<'_, '_> {
                 tumbled(plan, time, window.seconds, &origin, at)
             }
             WindowKind::Hop => {
-                let step = self.profile.unknown("hop_step");
+                let step = super::windows::step_of(self.profile, window.seconds);
                 let origin = self.profile.unknown("hop_origin");
                 hopped(plan, time, window.seconds, &step, &origin, at)
             }
@@ -3278,6 +3278,11 @@ pub(super) open spec fn open_name(l: Lowering, name: Text) -> Text {
     l.profile.says().language + seq![':'] + name
 }
 
+/// The name of the step of the hop windows of some seconds.
+pub(super) open spec fn open_step(l: Lowering, seconds: int) -> Text {
+    open_name(l, "hop_step"@) + seq![':'] + opentide_semantics::text::int_text(seconds)
+}
+
 /// Whether the rows of an input are detections, of whose windows nothing is said.
 pub(super) open spec fn detections_at(l: Lowering, i: int) -> bool {
     0 <= i < l.inputs@.len() && l.inputs@[i].source is Detections
@@ -3310,7 +3315,7 @@ pub(super) open spec fn in_windows(
                 from,
                 "$time"@,
                 window.seconds as int,
-                (open_name(l, "hop_step"@), open_name(l, "hop_origin"@)),
+                (open_step(l, window.seconds as int), open_name(l, "hop_origin"@)),
             ),
             _ => j == from,
         }

@@ -3,6 +3,7 @@
 //! Only ghost code: a normal build has none of it.
 use opentide_exabeam::statements::{Selected, Shows, Statement};
 use opentide_semantics::env::{Scope, Table, Tuple, as_map};
+use opentide_semantics::formed::admits;
 use opentide_semantics::json::{self as formal};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
@@ -84,7 +85,13 @@ pub proof fn lemma_plain_column(r: Record, name: Text)
 /// A read of a column is a term with the value of the field.
 pub proof fn lemma_is_read(of: Lower<'_, '_>, read: Term, from: Column)
     requires
-        forall|w: World, at: Scope| #[trigger] worth(w, read, at, raw(w.env, from.means(), at.row)),
+        forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                read,
+                at,
+                raw(w.env, from.means(), at.row),
+            ),
     ensures
         is_set(of, read, read_want(from.means())),
 {
@@ -132,8 +139,13 @@ pub proof fn lemma_sets_listed(
     beside: bool,
 )
     requires
-        forall|w: World, at: Scope| #[trigger]
-            worth(w, read, at, raw(w.env, listed.from.means(), at.row)),
+        forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> #[trigger] worth(
+                w,
+                read,
+                at,
+                raw(w.env, listed.from.means(), at.row),
+            ),
         forall|q: Asked, w: World, s: Scope, x: Value|
             #![trigger of.on_row(q, w, s), worth(w, read, s, x)]
             of.on_row(q, w, s) && worth(w, read, s, x) ==> exists|y: Value| #[trigger]

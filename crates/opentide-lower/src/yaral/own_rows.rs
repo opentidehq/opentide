@@ -19,13 +19,13 @@ use super::fits::{
     comes_from, input_of, lemma_value_under, located, own_root, path_fits, path_value, plain,
     source_root,
 };
-use super::meaning::asked::{Asked, Root, Seen, Step, Typing};
+use super::meaning::asked::{Asked, Root, Seen, Step};
 use super::meaning::fields::{
-    or_zero, root_of, rootless, seen, start, step_of, steps_of, typed_after, zero,
+    or_zero, root_of, rootless, seen, start, step_of, steps_of, typed_after,
 };
 use super::own::{
     event_value, last_repeated, lemma_first_steps, lemma_list_told, lemma_value_told,
-    lemma_walked_repeats, repeated_at, set_right, told_of,
+    lemma_walked_repeats, repeated_at, set_right, told_of, zeros_single,
 };
 use super::spelled::unique::{lemma_spelled_unique, spelled};
 use super::spelled::{below_root, ends_repeated, read_name, walked};
@@ -111,7 +111,7 @@ pub(super) proof fn lemma_one_once(v: Value)
 proof fn lemma_value_whole(q: Asked, of: Seen, root: Root, under: Seq<Step>, all: bool)
     requires
         told_of(of, root, under, all),
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
     ensures
         one(event_value(q, of, root, under, all)) == event_value(q, of, root, under, all),
 {
@@ -220,7 +220,7 @@ proof fn lemma_row_set(
         values_told(q, root, of, set, values),
         named.len() == set.len(),
         forall|k: int| 0 <= k < set.len() ==> (#[trigger] named[k]).0 == set[k].0@,
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
     ensures
         holds_paths(
             q,
@@ -325,7 +325,7 @@ pub(super) proof fn lemma_own_rows(
 )
     requires
         q.env == w.env,
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
         is_node(j, "map"@, seq![("input"@, from), ("set"@, each_pair(set))]),
         says_plan(j, p),
         forall|k: int, here: Scope, of: Seen, under: Seq<Step>, all: bool|
@@ -431,7 +431,7 @@ pub(super) proof fn lemma_input_rows(
 )
     requires
         q.env == w.env,
-        one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
+        zeros_single(q),
         input.unnests_nothing(),
         input.right(),
         input.depths@[0].0@.len() > 0,

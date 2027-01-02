@@ -34,7 +34,9 @@ use super::meaning::asked::From;
 use super::meaning::stages::copies::{Copy, copies_of, unnested};
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{Bound, Ctx, excluded, options, rows_of, source_of};
-use super::meaning::stages::groups::{Span, all_intervals, keeps, meets, nanos, spans_of};
+use super::meaning::stages::groups::{
+    Span, all_intervals, keeps, meets, nanos, spans_of, step_name,
+};
 use super::meaning::stages::reads::variables;
 use super::query::{Events, Window};
 use super::read_rows::{Reads, all_bounds, lemma_options, lemma_read_rows, reads_over, row_is};
@@ -151,7 +153,7 @@ pub(super) open spec fn feeds_paned(
             f.tests,
         ) && match lie {
             Some(l) => if l.hop {
-                hops_over(m, k, "$time"@, seconds, ("yaral:hop_step"@, "yaral:hop_origin"@))
+                hops_over(m, k, "$time"@, seconds, (step_name(seconds), "yaral:hop_origin"@))
             } else {
                 tumbles(m, k, "$time"@, seconds, "yaral:tumbling_origin"@)
             },
@@ -278,7 +280,7 @@ pub(super) proof fn lemma_paned_below(
     requires
         reads_over(f.reads.input, k, f.base, f.reads.bound, f.tests),
         if l.hop {
-            hops_over(m, k, "$time"@, seconds, ("yaral:hop_step"@, "yaral:hop_origin"@))
+            hops_over(m, k, "$time"@, seconds, (step_name(seconds), "yaral:hop_origin"@))
         } else {
             tumbles(m, k, "$time"@, seconds, "yaral:tumbling_origin"@)
         },
@@ -312,7 +314,7 @@ pub(super) proof fn lemma_paned_below(
             k,
             "$time"@,
             seconds,
-            ("yaral:hop_step"@, "yaral:hop_origin"@),
+            (step_name(seconds), "yaral:hop_origin"@),
             p,
         );
         (*p->Hop_input, at.part(0))
@@ -354,7 +356,7 @@ pub(super) proof fn lemma_paned_below(
                 k,
                 "$time"@,
                 seconds,
-                ("yaral:hop_step"@, "yaral:hop_origin"@),
+                (step_name(seconds), "yaral:hop_origin"@),
                 l.step,
                 l.origin,
                 p,
@@ -374,7 +376,7 @@ pub(super) proof fn lemma_paned_below(
                 k,
                 "$time"@,
                 seconds,
-                ("yaral:hop_step"@, "yaral:hop_origin"@),
+                (step_name(seconds), "yaral:hop_origin"@),
                 l.step,
                 l.origin,
                 p,
@@ -498,7 +500,7 @@ pub(super) proof fn lemma_paned_rows(
             f.tests,
         ) && match lie {
             Some(l) => if l.hop {
-                hops_over(m, k, "$time"@, seconds, ("yaral:hop_step"@, "yaral:hop_origin"@))
+                hops_over(m, k, "$time"@, seconds, (step_name(seconds), "yaral:hop_origin"@))
             } else {
                 tumbles(m, k, "$time"@, seconds, "yaral:tumbling_origin"@)
             },
@@ -723,10 +725,10 @@ pub(super) proof fn lemma_plan_paned(
     reveal_strlit("hop_step");
     reveal_strlit("hop_origin");
     reveal_strlit("tumbling_origin");
-    reveal_strlit("yaral:hop_step");
+    reveal_strlit("yaral:hop_step:");
     reveal_strlit("yaral:hop_origin");
     reveal_strlit("yaral:tumbling_origin");
-    assert(open_name(l, "hop_step"@) =~= "yaral:hop_step"@);
+    assert(super::joins::open_step(l, window.seconds as int) =~= step_name(window.seconds as int));
     assert(open_name(l, "hop_origin"@) =~= "yaral:hop_origin"@);
     assert(open_name(l, "tumbling_origin"@) =~= "yaral:tumbling_origin"@);
     assert(carries(f.reads.input, j, mid, f.mark, f.names) && reads_over(

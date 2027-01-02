@@ -55,7 +55,7 @@ use crate::told::filled::row_value;
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, Defined, From, Typing, defined};
+use crate::yaral::meaning::asked::{Asked, Defined, From, defined, untyped};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::looked;
 #[cfg(verus_keep_ghost)]
@@ -132,10 +132,19 @@ pub open spec fn blocks(from: int, to: int, size: int, origin: int) -> Seq<Span>
     )
 }
 
-/// How far apart hop windows start: what the environment says, above nothing and not above the
-/// size, else the size.
-pub open spec fn hop_step(env: Env, size: int) -> int {
-    match (env.opened)("yaral:hop_step"@).value {
+/// What the environment calls the step of the hop windows of some seconds (open `hop_step`): "the
+/// system defines the overlap interval" (windowing logic), and its one example has 3 minutes for
+/// windows of 30. Windows of another size may have another step, so each size has its own answer, and
+/// two stages with one size share it.
+pub open spec fn step_name(seconds: int) -> Text {
+    "yaral:hop_step:"@ + opentide_semantics::text::int_text(seconds)
+}
+
+/// How far apart hop windows of some seconds start: what the environment says, above nothing and
+/// not above the size, else the size.
+pub open spec fn hop_step(env: Env, seconds: int) -> int {
+    let size = nanos(seconds);
+    match (env.opened)(step_name(seconds)).value {
         Value::Duration(step) => if 0 < step <= size {
             step
         } else {
@@ -382,7 +391,7 @@ pub open spec fn spans_of(ctx: Ctx, window: Window) -> Seq<Span> {
             once(
                 all.map_values(
                     |at: (int, int)|
-                        hops(env, at.0, at.1, size, hop_step(env, size), hop_origin(env)),
+                        hops(env, at.0, at.1, size, hop_step(env, s as int), hop_origin(env)),
                 ).flatten(),
             )
         },
@@ -515,7 +524,7 @@ pub open spec fn passes_zero(ctx: Ctx, held: Held) -> bool {
                 if held.typed.contains_key(x@) {
                     held.typed[x@]
                 } else {
-                    Typing::Unknown
+                    untyped()
                 },
             ),
             _ => true,

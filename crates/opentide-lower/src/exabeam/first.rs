@@ -8,6 +8,8 @@ use opentide_semantics::env::{Env, Scope, Table, is_order, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
@@ -136,7 +138,7 @@ proof fn lemma_sorted_keys(e: Env, by: Seq<Named>, row: Record)
 
 /// Whether a term has what a `keep` reads of a column.
 pub open spec fn reads_column(w: World, x: means::Term, here: Scope, of: Named) -> bool {
-    gives(w, x, here, sorted_value(w.env, of, here.row))
+    admits(w.module, w.env) ==> gives(w, x, here, sorted_value(w.env, of, here.row))
 }
 
 /// Whether a key of an order sorts by a column, this way.
@@ -181,6 +183,7 @@ proof fn lemma_order_keys(
     sorted: Option<Sorted>,
 )
     requires
+        admits(w.module, w.env),
         of.len() == keys.len(),
         forall|i: int|
             0 <= i < keys.len() ==> nodes::says_order_key(
@@ -332,6 +335,7 @@ proof fn lemma_first_step(
     k: Known,
 )
     requires
+        admits(w.module, w.env),
         p matches means::Plan::Keep { n, per, order, ties, past, .. } && per.terms.len() == 0
             && ties == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(
             PastKeep::Cut,
@@ -653,7 +657,9 @@ impl Lower<'_, '_> {
                     assert forall|x: means::Term, w: World, here: Scope|
                         says_term(by.formal(), x) implies #[trigger] reads_column(w, x, here, column.means()) by {
                         assert(says_term(made.formal(), x));
-                        assert(worth(w, made, here, raw(w.env, column.means(), here.row)));
+                        if admits(w.module, w.env) {
+                            assert(worth(w, made, here, raw(w.env, column.means(), here.row)));
+                        }
                     }
                 }
                 order.0.push((by, dir, nulls));
