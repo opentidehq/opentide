@@ -54,10 +54,12 @@ use super::compared::text_test;
 use super::compared::{as_texts, lemma_any_passes};
 use super::filter::trimmed;
 #[cfg(verus_keep_ghost)]
-use super::filter::{event_value, lemma_event_values, lemma_trimmed};
+use super::filter::{lemma_event_values, lemma_trimmed};
 #[cfg(verus_keep_ghost)]
 use super::given::lemma_argument;
 use super::given::{Named, field_in, named};
+#[cfg(verus_keep_ghost)]
+use super::meaning::event_value;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, args_of, argument, cidr_said, field, field_named, field_of, ignoring, in_said,

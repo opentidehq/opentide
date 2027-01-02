@@ -5,6 +5,8 @@
 //! row is seen, and the columns beside it are what its named groups take (`captures`).
 
 #[cfg(verus_keep_ghost)]
+use super::meaning::event_value;
+#[cfg(verus_keep_ghost)]
 use super::seen::parameter_said;
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
@@ -565,6 +567,32 @@ impl Lowerer<'_> {
             }
             Event::Lost => None,
         }
+    }
+
+    /// The values free text reads: those of the event, or of the row where the event is
+    /// gone.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                worth(w, r, s, event_value(q)),
+    )]
+    pub(super) fn searched_values(&self, cols: &Columns, at: ByteSpan) -> Term {
+        proof! { super::lemma_event_kept(*cols); }
+        if let Some(of) = self.event(cols, at) {
+            return of;
+        }
+        self.all_read(cols);
+        let made = Term::row();
+        proof_decl! { let ghost asked = made; }
+        let of = term(&self.s, made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies worth(w, of, s, event_value(q)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_row_value(w, asked, of, q, s);
+            }
+        }
+        of
     }
 
     /// A text searched for in the event.
@@ -1327,16 +1355,6 @@ fn word(sign: Sign) -> &'static str {
 
 verus! {
 
-/// What the event is read as where it is still there: every value of the row, or
-/// what the column that keeps them holds.
-pub(super) closed spec fn event_value(q: Asked) -> Value {
-    if q.cols.event is Kept {
-        read(q, "$event"@)
-    } else {
-        Value::List(leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0)))))
-    }
-}
-
 /// Its elements are the values that free text reads.
 pub(super) proof fn lemma_event_values(q: Asked)
     requires
@@ -1370,7 +1388,7 @@ proof fn lemma_row_value(w: World, asked: Term, of: Term, q: Asked, s: Scope)
         forall|x: means::Term| #[trigger]
             says_term(of.formal(), x) ==> says_term(asked.formal(), x),
         q.row == s.row,
-        q.cols.event is Row,
+        !(q.cols.event is Kept),
     ensures
         worth(w, of, s, event_value(q)),
 {
