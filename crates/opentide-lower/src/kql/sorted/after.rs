@@ -1140,7 +1140,7 @@ pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stag
 /// `count()` of a group is how many rows it has.
 proof fn lemma_count_is(here: Asked, e: Expr)
     requires
-        here.group is Some,
+        here.group matches Some(rows) && !rows.free,
         is_count(e),
     ensures
         value(here, e) == just(Value::Int(here.group->0.of.len() as int)),
