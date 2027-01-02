@@ -49,7 +49,7 @@ use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of};
 use super::flow::chain::first_layout;
 #[cfg(verus_keep_ghost)]
 use super::flow::{
-    self, Shape, Stage, arranged, events, flows, in_turn, logged, logged_fields, sits, sound,
+    self, May, Shape, Stage, arranged, events, flows, in_turn, logged, logged_fields, sits, sound,
     text_files, vendors,
 };
 #[cfg(verus_keep_ghost)]
@@ -234,22 +234,28 @@ proof fn lemma_has_each(m: means::Module, named: Seq<(Text, formal::Json)>, main
     vstd::set_lib::lemma_len_subset(names.to_set(), m.plans.dom());
 }
 
-/// The rows of a flow are a result, whatever is known of their order.
-proof fn lemma_sits_result(
-    g: Ground,
-    s: Shape,
-    stages: Seq<Stage>,
-    rows: Table,
-)
+/// The events of a table do not depend on what is known of its order.
+proof fn lemma_same_events(g: Ground, s: Shape, rows: Table)
+    ensures
+        events(g, s, rows) == events(g, unordered(s.query, s.cols), rows),
+{
+    assert(events(g, s, rows) =~= events(g, unordered(s.query, s.cols), rows));
+}
+
+/// The rows of a flow are a result, whatever is known of their order: they stand in some
+/// order that nothing rules out, and what may be is so in each.
+proof fn lemma_sits_result(g: Ground, s: Shape, stages: Seq<Stage>, may: May, rows: Table)
     requires
-        sits(g, s, one_after_another(searched(s.query, first_layout()), stages), rows),
+        sits(g, s, may, rows),
+        may == one_after_another(searched(s.query, first_layout()), stages),
     ensures
         result_of(g, s.query, stages, s.cols, rows),
 {
-    hide(sound);
-    hide(one_after_another);
-    hide(searched);
-    let may = one_after_another(searched(s.query, first_layout()), stages);
+    let order = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
+    assert(in_turn(g, s.by, rows, order));
+    assert(may(g, arranged(events(g, s, rows), order)));
+    lemma_same_events(g, s, rows);
+    assert(is_order(order, rows.len()));
     assert forall|i: int| 0 <= i < rows.len() implies sound(
         g,
         s.query,
@@ -258,10 +264,54 @@ proof fn lemma_sits_result(
     ) by {
         assert(flow::fit(g, s, rows[i].row));
     }
-    let order = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
-    assert(events(g, s, rows) =~= events(g, unordered(s.query, s.cols), rows));
-    assert(is_order(order, rows.len()));
-    assert(may(g, arranged(events(g, s, rows), order)));
+}
+
+/// A run of a module that has the plans of a session is one that they are told in.
+proof fn lemma_runs_has(w: World, names: Names)
+    requires
+        runs(w),
+        names == flow::names_of(names.plans, names.once),
+        w.module.once == names.once.to_set(),
+        names.plans.len() <= w.module.plans.dom().len(),
+        forall|i: int|
+            0 <= i < names.plans.len() ==> {
+                let one = #[trigger] names.plans[i];
+                w.module.plans.contains_key(one.0) && says_plan(one.1, w.module.plans[one.0])
+            },
+    ensures
+        has_plans(w, names),
+{
+    assert forall|i: int| 0 <= i < names.once.len() implies w.module.once.contains(
+        #[trigger] names.once[i],
+    ) by {
+        assert(names.once.contains(names.once[i]));
+    }
+    assert((names.given)(ground(w)));
+}
+
+/// What a flow gives in one run of a module that has its plans.
+proof fn lemma_gives(
+    w: World,
+    at: Scope,
+    names: Names,
+    main: formal::Json,
+    p: means::Plan,
+    s: Shape,
+    stages: Seq<Stage>,
+)
+    requires
+        flows(main, names, s, one_after_another(searched(s.query, first_layout()), stages)),
+        has_plans(w, names),
+        says_plan(main, p),
+    ensures
+        table(w, p, at) matches Ok(rows) && result_of(ground(w), s.query, stages, s.cols, rows),
+{
+    let may = one_after_another(searched(s.query, first_layout()), stages);
+    let sat = |g: Ground, rows: Table| sits(g, s, may, rows);
+    lemma_table_of(w, main, p, at, names, sat);
+    let rows = table(w, p, at)->Ok_0;
+    assert(sat(ground(w), rows));
+    lemma_sits_result(ground(w), s, stages, may, rows);
 }
 
 /// What is proved of the plan of a query holds of the module's.
@@ -288,31 +338,15 @@ proof fn lemma_answers(
     ensures
         answers(m, s.query),
 {
-    hide(reads_chain);
-    hide(step_means);
-    hide(sits);
-    hide(result_of);
-    hide(vendors);
-    hide(logged_fields);
     lemma_has_each(m, names.plans, main);
-    let may = one_after_another(searched(s.query, first_layout()), stages);
     let p = m.plans["main"@];
     assert forall|w: World, at: Scope| w.module == m && runs(w) implies (#[trigger] table(
         w,
         p,
         at,
     ) matches Ok(rows) && result_of(ground(w), s.query, stages, s.cols, rows)) by {
-        assert forall|i: int| 0 <= i < names.once.len() implies w.module.once.contains(
-            #[trigger] names.once[i],
-        ) by {
-            assert(names.once.contains(names.once[i]));
-        }
-        assert((names.given)(ground(w)));
-        assert(has_plans(w, names));
-        let sat = |g: Ground, rows: Table| sits(g, s, may, rows);
-        lemma_table_of(w, main, p, at, names, sat);
-        let rows = table(w, p, at)->Ok_0;
-        lemma_sits_result(ground(w), s, stages, rows);
+        lemma_runs_has(w, names);
+        lemma_gives(w, at, names, main, p, s, stages);
     }
     assert(gives_result(m, s.query, stages, s.cols));
 }
