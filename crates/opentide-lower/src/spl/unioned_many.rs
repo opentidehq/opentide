@@ -708,7 +708,7 @@ proof fn lemma_all_flowing(
         let founds = Seq::new(
             n,
             |i: int|
-                choose|found: Seq<int>|
+                choose|found: Seq<int>| #[trigger]
                     may_run(g, tables[i].order, us[i], ts[i], found) && mays[i](
                         g,
                         flow_in(parts[i], ts[i], found),
