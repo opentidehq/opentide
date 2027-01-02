@@ -29,7 +29,8 @@ use super::expression::told_covered;
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
-    Asked, Function, Of, Span, all_asked, function, names_of, said_again, time_span,
+    Asked, Function, Of, Span, all_asked, function, may_read, names_of, reads_back, said_again,
+    time_span,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, Searched};
@@ -113,6 +114,7 @@ proof fn lemma_items(items: Seq<Item>)
         all_asked(items)[1].name == "b"@ && all_asked(items)[1].function is Values && all_asked(
             items,
         )[1].of is Field,
+        all_asked(items)[1].of == Of::Field("a"@),
 {
     letters();
     super::counted::lemma_words();
@@ -368,6 +370,27 @@ proof fn check_eventstats(cols: Layout, of: Stage, items: Seq<Item>)
     lemma_told_beside(cols, all_asked(items));
 }
 
+/// The two read no column that they write.
+#[verifier::spinoff_prover]
+proof fn lemma_reads_none(all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "count"@ && all[0].function is Count && all[0].of is Rows,
+        all[1].name == "b"@ && all[1].function is Values && all[1].of == Of::Field("a"@),
+    ensures
+        !reads_back(all),
+{
+    letters();
+    assert("a"@[0] == 'a' && "b"@[0] == 'b');
+    assert forall|j: int, k: int| 0 <= j < all.len() && 0 <= k < all.len() implies !may_read(
+        #[trigger] all[j],
+        (#[trigger] all[k]).name,
+    ) by {
+        assert(j == 0 || j == 1);
+        assert(k == 0 || k == 1);
+    }
+}
+
 /// `streamstats count, values(a) as b by h` of events, in a known order, with `current=f` too.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -398,6 +421,8 @@ proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Run
     hide(super::beside_rows::told_beside);
     hide(said_again);
     hide(is_plain_item);
+    hide(reads_back);
+    hide(may_read);
     reveal(super::beside_rows::told_besides);
     reveal_strlit("eventstats");
     reveal_strlit("streamstats");
@@ -420,6 +445,7 @@ proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Run
     lemma_items(items);
     lemma_keyed_groups(cols, all_asked(items));
     lemma_told_beside(cols, all_asked(items));
+    lemma_reads_none(all_asked(items));
 }
 
 /// `streamstats window=2 count` is said of too: the last rows of the table, of any key.
