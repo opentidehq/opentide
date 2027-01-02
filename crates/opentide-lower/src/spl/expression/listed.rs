@@ -138,6 +138,23 @@ proof fn lemma_least(e: Env, v: Value)
     }
 }
 
+/// [`lemma_get`] of the function alone, which the solver has to read by itself.
+#[verifier::spinoff_prover]
+proof fn lemma_taken(e: Env, v: Value, at: int, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        fits(at),
+        !(v is Missing),
+    ensures
+        function(e, Function::Get, seq![v, Value::Int(at)], inner) == Ok::<Value, Stop>(
+            at_place(v, at),
+        ),
+{
+    reveal(function);
+    let args = seq![v, Value::Int(at)];
+    assert(args[0] == v && args[1] == Value::Int(at));
+    lemma_whole(at);
+}
+
 proof fn lemma_get(e: Env, v: Value, at: int)
     requires
         fits(at),
@@ -148,13 +165,12 @@ proof fn lemma_get(e: Env, v: Value, at: int)
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(e, Function::Get, args, false, inner) == Ok::<Value, Stop>(at_place(v, at)) by {
         reveal(call);
-        reveal(function);
         assert(args[0] == v && args[1] == Value::Int(at));
         if v is Missing {
             assert(some_missing(args));
         } else {
             assert(!some_missing(args));
-            lemma_whole(at);
+            lemma_taken(e, v, at, inner);
         }
     }
 }
@@ -178,6 +194,23 @@ pub(super) open spec fn sliced(v: Value, from: int, many: Option<int>) -> Value 
     }
 }
 
+/// [`lemma_slice`] of the function alone, which the solver has to read by itself.
+#[verifier::spinoff_prover]
+proof fn lemma_rest(e: Env, v: Value, from: int, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        fits(from),
+    ensures
+        function(e, Function::Slice, seq![v, Value::Int(from)], inner) == Ok::<Value, Stop>(
+            Value::List(slice(listed(v), from, None)),
+        ),
+{
+    hide(slice);
+    reveal(function);
+    let args = seq![v, Value::Int(from)];
+    assert(args.len() == 2 && args[0] == v && args[1] == Value::Int(from));
+    lemma_whole(from);
+}
+
 proof fn lemma_slice(e: Env, v: Value, from: int)
     requires
         fits(from),
@@ -190,15 +223,42 @@ proof fn lemma_slice(e: Env, v: Value, from: int)
             sliced(v, from, None),
         ) by {
         reveal(call);
-        reveal(function);
         assert(args[0] == v && args[1] == Value::Int(from));
         if v is Missing {
             assert(some_missing(args));
         } else {
             assert(!some_missing(args));
-            lemma_whole(from);
+            lemma_rest(e, v, from, inner);
         }
     }
+}
+
+/// [`lemma_slice_of`] of the function alone, which the solver has to read by itself.
+#[verifier::spinoff_prover]
+proof fn lemma_part(
+    e: Env,
+    v: Value,
+    from: int,
+    many: int,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        fits(from),
+        fits(many),
+    ensures
+        function(e, Function::Slice, seq![v, Value::Int(from), Value::Int(many)], inner) == Ok::<
+            Value,
+            Stop,
+        >(Value::List(slice(listed(v), from, Some(many)))),
+{
+    hide(slice);
+    reveal(function);
+    let args = seq![v, Value::Int(from), Value::Int(many)];
+    assert(args.len() == 3 && args[0] == v && args[1] == Value::Int(from) && args[2] == Value::Int(
+        many,
+    ));
+    lemma_whole(from);
+    lemma_whole(many);
 }
 
 proof fn lemma_slice_of(e: Env, v: Value, from: int, many: int)
@@ -219,14 +279,12 @@ proof fn lemma_slice_of(e: Env, v: Value, from: int, many: int)
             sliced(v, from, Some(many)),
         ) by {
         reveal(call);
-        reveal(function);
         assert(args[0] == v && args[1] == Value::Int(from) && args[2] == Value::Int(many));
         if v is Missing {
             assert(some_missing(args));
         } else {
             assert(!some_missing(args));
-            lemma_whole(from);
-            lemma_whole(many);
+            lemma_part(e, v, from, many, inner);
         }
     }
 }
@@ -283,6 +341,7 @@ pub(super) open spec fn stands_at(v: Value, what: Value) -> Value {
 }
 
 /// [`lemma_index`] of the function alone, which the solver has to read by itself.
+#[verifier::spinoff_prover]
 proof fn lemma_position(e: Env, v: Value, what: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
         !(v is Str),

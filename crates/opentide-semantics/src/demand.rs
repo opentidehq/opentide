@@ -142,7 +142,8 @@ pub proof fn lemma_fewer(a: Record, b: Record, columns: Columns, fewer: Columns)
 /// Whether a part asks, by itself, for a column of the row, or of the row of a
 /// side when one is named.
 pub open spec fn asks_itself(of: Part, side: Option<Text>, column: Text) -> bool {
-    of matches Part::Term(Term::Field(name, own)) && own == side && read_from(name, column)
+    of matches Part::Term(Term::Field(name, own) | Term::Held(name, own)) && own == side
+        && read_from(name, column)
 }
 
 /// Whether a part asks, by itself, for the whole of it.

@@ -5,7 +5,8 @@
 //! one, with a column for the number of each element or none, and no more elements of each row
 //! than a limit that the query writes. None of them may be a copy of
 //! another column ([`super::copies::mark_copied`]): the lowering then reads the list of that
-//! one. No element of a list that is asked as a type may itself be a list of one
+//! one. Lists of which elements are asked as a type are not covered ([`are_plain_lists`]), but for
+//! those of a `split` (`kql::computed`): there no element is itself a list of one
 //! ([`no_list_of_one`]).
 //!
 //! Only ghost code: a normal build has none of it.
@@ -127,13 +128,24 @@ pub(in crate::kql) open spec fn are_lists(columns: Seq<(Text, Type)>, x: Expand)
     &&& some_lists(columns, x, x.lists@.len())
 }
 
+/// Whether the elements of no list are asked as a type.
+pub(in crate::kql) open spec fn none_cast(x: Expand) -> bool {
+    forall|k: int| 0 <= k < x.lists@.len() ==> !is_cast(#[trigger] x.lists@[k])
+}
+
+/// Whether the lowering expands the columns alone. Of elements that are asked as a type it keeps
+/// the list beside them, which tells a list of one (#6022), and that is not proved yet.
+pub(in crate::kql) open spec fn are_plain_lists(columns: Seq<(Text, Type)>, x: Expand) -> bool {
+    are_lists(columns, x) && none_cast(x)
+}
+
 /// The value that the `k`th list holds in a row.
 pub(in crate::kql) open spec fn held(x: Expand, row: Record, k: int) -> Value {
     column(Value::Map(row), list_of(x.lists@[k].0)->0)
 }
 
-/// Whether no element of a list that is asked as a type is itself a list of one. KQL asks such a
-/// list as the type, the lowering what is in it (#5624).
+/// Whether no element of a list that is asked as a type is itself a list of one. KQL gives null
+/// for one (#6022), and the expansion alone gives what is in it.
 pub(in crate::kql) open spec fn no_list_of_one(x: Expand, row: Record) -> bool {
     forall|k: int, j: int|
         #![trigger elements(held(x, row, k), false)[j]]
@@ -888,9 +900,10 @@ spec fn casts_here(q: Asked, t: Tabled, x: Expand, row: Record, fates: Seq<Fate<
     &&& fates.len() == casts_in(x, x.lists@.len())
     &&& forall|k: int, el: Value|
         #![trigger x.lists@[k], typed_somewhere(q, t, asked_as(x.lists@[k].1), el)]
-        0 <= k < x.lists@.len() && is_cast(x.lists@[k]) && one(
-            column(Value::Map(row), name_of(x.lists@[k].0)),
-        ) == el ==> typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
+        0 <= k < x.lists@.len() && is_cast(x.lists@[k]) && column(
+            Value::Map(row),
+            name_of(x.lists@[k].0),
+        ) == el && one(el) == el ==> typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
             fates[casts_in(x, k as nat) as int],
         )
 }
@@ -1235,7 +1248,7 @@ proof fn lemma_made_rows(
     assert forall|k: int| 0 <= k < spread(rows, o).len() implies (#[trigger] g(k) matches Ok(more)
         ==> all_fit(q, held_table(q, t, x), more)) by {
         assert(node::from_one(rows, o, k));
-        let (i, j) = choose|i: int, j: int|
+        let (i, j) = choose|i: int, j: int| #[trigger]
             node::comes_from(rows, o, rows.len() as int, k, i, j) && spread(rows, o)[k] == row_at(
                 rows[i],
                 o,
@@ -1523,8 +1536,8 @@ proof fn lemma_casts_here(
     let n = x.lists@.len();
     assert forall|k: int, el: Value|
         #![trigger x.lists@[k], typed_somewhere(q, t, asked_as(x.lists@[k].1), el)]
-        0 <= k < n && is_cast(x.lists@[k]) && one(column(Value::Map(row), name_of(x.lists@[k].0)))
-            == el implies typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
+        0 <= k < n && is_cast(x.lists@[k]) && column(Value::Map(row), name_of(x.lists@[k].0)) == el
+            && one(el) == el implies typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
         fates[casts_in(x, k as nat) as int],
     ) by {
         let m = casts_in(x, k as nat) as int;

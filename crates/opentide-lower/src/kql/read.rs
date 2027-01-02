@@ -15,7 +15,9 @@ use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
-use super::copies::mark_copied;
+use super::copies::{
+    LetLists, LostLets, keep_asked, list_for, listed_lets, mark_copied, read_by_table,
+};
 use super::kinds::Kinds;
 use super::shown::shown_before;
 use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
@@ -31,6 +33,7 @@ use crate::session::{Refused, Session};
 const DEEPEST_TREE: usize = 600;
 
 /// Reads a query, and tells a session of its connectives and stages.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 pub(super) fn query(
     session: &mut Session<'_>,
     source: &str,
@@ -43,16 +46,27 @@ pub(super) fn query(
         return Err(Refused::Empty);
     };
     outline::draw(session, &file);
-    let reader = Reader {
+    let reader = |listed: LetLists| Reader {
         source,
         catalog,
         reach: Reach::default(),
         tables: BTreeSet::new(),
         numbers: 0,
         named: BTreeSet::new(),
+        listed,
+        read: LetLists::new(),
+        lost: LostLets::new(),
         lets: tree::Lets::default(),
     };
-    reader.file(&file, last)
+    let (query, read) = reader(LetLists::new()).file(&file, last)?;
+    // A `let` is read before what reads it: where a list of it is read later, the
+    // query is read again, and only then.
+    let listed = listed_lets(&query, read);
+    if listed.is_empty() {
+        return Ok(query);
+    }
+    drop(query);
+    Ok(reader(listed).file(&file, last)?.0)
 }
 
 /// The parser's tree of a query.
@@ -422,11 +436,22 @@ struct Reader<'q> {
     numbers: usize,
     /// Those that an `as` gave.
     named: BTreeSet<usize>,
+    /// What [`listed_lets`] says of each `let`.
+    listed: LetLists,
+    /// What the tables read so far make rows of in each `let` that they read, also those in a
+    /// value, as in a `toscalar`.
+    read: LetLists,
+    /// The columns that lose a list of one in each `let`.
+    lost: LostLets,
     lets: tree::Lets,
 }
 
 impl Reader<'_> {
-    fn file(mut self, file: &ast::SourceFile, last: &ast::Query) -> Result<tree::Query, Refused> {
+    fn file(
+        mut self,
+        file: &ast::SourceFile,
+        last: &ast::Query,
+    ) -> Result<(tree::Query, LetLists), Refused> {
         let (mut own, mut parameters, mut before) = (Vec::new(), Vec::new(), Vec::new());
         for part in file.syntax().children() {
             if let Some(of) = ast::LetStatement::cast(part.clone()) {
@@ -440,7 +465,7 @@ impl Reader<'_> {
             }
         }
         let body = self.tabular(&last.body().ok_or(Refused::Empty)?);
-        Ok(tree::Query {
+        let query = tree::Query {
             body,
             own,
             parameters,
@@ -448,7 +473,8 @@ impl Reader<'_> {
             made: made_by_lists(file.syntax()),
             before,
             lets: self.lets,
-        })
+        };
+        Ok((query, self.read))
     }
 
     fn text(&self, node: &SyntaxNode) -> &str {
@@ -522,10 +548,11 @@ impl Reader<'_> {
         one
     }
 
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn let_statement(&mut self, of: &ast::LetStatement) -> Option<Rc<tree::Let>> {
         let (name, value) = (of.name()?, of.value()?);
         let outer = self.reach.clone();
-        let is = match value {
+        let mut is = match value {
             LetValue::Expr(value) => Of::Value(self.expr(&value)),
             // The grammar reads `ago(1d)` as a table: a call may give one.
             LetValue::TabularExpression(value) => match self.alone(&value) {
@@ -536,7 +563,19 @@ impl Reader<'_> {
         };
         // What an `as` names is known to the end of its statement.
         self.reach = outer;
-        Some(self.define(name_of(&name), span(of.syntax()), is))
+        let at = span(of.syntax());
+        if let Some(wanted) = self.listed.get(&at.start) {
+            match &mut is {
+                Of::Table(table) => list_for(table, wanted),
+                Of::Function(function) => {
+                    if let Body::Table(table) = &mut function.body {
+                        list_for(table, wanted);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(self.define(name_of(&name), at, is))
     }
 
     /// The call, or the name of a value, that the table of a `let` or of a function
@@ -845,7 +884,7 @@ impl Reader<'_> {
 
     fn tabular(&mut self, of: &ast::TabularExpression) -> tree::Tabular {
         let at = span(of.syntax());
-        let source = match of.tabular_source() {
+        let mut source = match of.tabular_source() {
             Some(source) => self.source(&source),
             None => tree::Source {
                 at,
@@ -853,14 +892,17 @@ impl Reader<'_> {
             },
         };
         let mut stages = self.stages(of.tabular_operators());
-        mark_copied(&source, &mut stages);
+        keep_asked(&source, &mut stages, &mut self.lost);
+        mark_copied(&mut source, &mut stages);
         let called = called_by(&source, &mut stages);
-        tree::Tabular {
+        let table = tree::Tabular {
             at,
             source: Box::new(source),
             stages,
             called,
-        }
+        };
+        read_by_table(&table, BTreeSet::new(), &mut self.read);
+        table
     }
 
     fn source(&mut self, of: &ast::TabularSource) -> tree::Source {
@@ -1332,6 +1374,7 @@ impl Reader<'_> {
         .collect()
     }
 
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn mv_expand(&mut self, of: &ast::MvExpandOperator) -> tree::Expand {
         let (mut as_arrays, mut index) = (false, None);
         for one in of.mv_options() {
@@ -1348,11 +1391,13 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
+            later: Vec::new(),
             shown: shown_before(of.syntax()),
         }
     }
 
     /// `mv-apply`: of its options it reads `with_itemindex` alone.
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn mv_apply(&mut self, of: &ast::MvApplyOperator) -> Does {
         let Some(inner) = of.subquery() else {
             return unlowered("mv-apply", Keeps::Any);
@@ -1369,6 +1414,7 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
+            later: Vec::new(),
             shown: shown_before(of.syntax()),
         };
         let names = self.mentioned(inner.syntax());

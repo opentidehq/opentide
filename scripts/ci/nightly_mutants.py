@@ -46,7 +46,8 @@ issue with every survivor nobody has reported yet. Nothing here runs on a pull r
 
 The spec-gap night (`plan --kind spec`, `report --kind spec`, #4122) is the same
 machinery on the other side of that line: cargo-mutants on the proved functions only,
-with `cargo xtask verify -p <crate>` ahead of the tests (scripts/ci/mutants-spec-cargo.sh),
+with `cargo xtask verify -p <crate> --file <file>` ahead of the tests
+(scripts/ci/mutants-spec-cargo.sh),
 so that a mutant the proof rejects is caught and one that still verifies AND passes the
 package's tests is a spec gap: the contract says too little about the code. It has its
 own base (`spec-gaps-state`), shards and hidden marker, and a section of the night's report.
@@ -1598,8 +1599,8 @@ WORDINGS = {
         noun=("proved-code gap", "proved-code gaps"),
         intro=(
             "Each change below, to a proved function, still verifies (`cargo xtask verify -p "
-            "<crate>` passes) and still passes every test of its package: the contract does not "
-            "say what the code does."
+            "<crate> --file <file>` passes) and still passes every test of its package: the "
+            "contract does not say what the code does."
         ),
         advice=(
             "For each one, either strengthen the contract so that the mutant no longer verifies "

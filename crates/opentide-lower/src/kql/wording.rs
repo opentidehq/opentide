@@ -1352,7 +1352,7 @@ impl Kql<'_> {
         }
         // The rows that the conversion is read from are those before the walk.
         let rows = self.s.followed();
-        let all = self.arguments(three, row);
+        let all = self.arguments(name, three, row);
         proof_decl! { let ghost (k1, terms) = (*self, all@); }
         let profile = self.s.followed();
         let is_held = to.is(Type::Dyn);
@@ -1423,7 +1423,7 @@ impl Kql<'_> {
         row: &mut Row<'_>,
     ) -> Expressed {
         proof_decl! { let ghost (k, row0) = (*self, *row); }
-        let all = self.arguments(args, row);
+        let all = self.arguments(name, args, row);
         proof_decl! { let ghost (k1, terms) = (*self, all@); }
         // `strcat` is said of whatever it is given.
         let again = if matches!(word, Wording::Strcat) {
