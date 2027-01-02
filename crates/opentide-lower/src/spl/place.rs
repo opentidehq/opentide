@@ -19,7 +19,10 @@ pub(super) struct Places<'e>(pub(super) Option<&'e Expanded>);
 impl Places<'_> {
     /// Where the search writes a range of the expanded text: for a part of a
     /// macro's definition, its outermost call.
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            self.0 is None ==> r.start == range.0 && r.end == range.1,
+    )]
     pub(super) fn span(&self, range: (usize, usize)) -> ByteSpan {
         let Some(expanded) = self.0 else {
             return ByteSpan {
@@ -32,7 +35,10 @@ impl Places<'_> {
     }
 
     /// The macros a range comes from, outermost first.
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            self.0 is None ==> r@.len() == 0,
+    )]
     pub(super) fn via(&self, range: (usize, usize)) -> Vec<Via> {
         let Some(expanded) = self.0 else {
             return Vec::new();

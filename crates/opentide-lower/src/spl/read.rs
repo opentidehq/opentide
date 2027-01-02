@@ -289,7 +289,10 @@ pub(super) fn query(tree: &Node, expanded: Option<&Expanded>) -> Option<Pipeline
     Some(pipeline(&first, &Places(expanded)))
 }
 
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        places.0 is None ==> r.span.start == range.0 && r.span.end == range.1 && r.via@.len() == 0,
+)]
 fn at_of(places: &Places<'_>, range: Range) -> At {
     At {
         span: places.span(range),

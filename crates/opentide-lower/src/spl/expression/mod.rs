@@ -9,7 +9,6 @@ mod among;
 mod among_said;
 mod arms;
 mod bits;
-mod boxed_calls;
 mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
@@ -1898,8 +1897,8 @@ fn reads(of: &Expr) -> Vec<Read> {
     found
 }
 
-/// [`reads`] behind what is found. The calls are as deep as the expression, which the
-/// parser bounds and which was built by calls as deep.
+/// [`reads`] behind what is found. The calls are as deep as the expression. The parser bounds
+/// that, but not of a chain of `XOR`, which `read::either` nests as deep as it is long.
 #[verus_spec(
     ensures
         final(found)@.map_values(|x: Read| said_read(x))
