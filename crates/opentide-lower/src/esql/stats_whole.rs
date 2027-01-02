@@ -51,6 +51,8 @@ use super::staged::{How, gives, gives_so, is_read, singles, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, closed, given_columns, is_aggregate_call, key_columns, title};
 #[cfg(verus_keep_ghost)]
+use super::stats_fixed::{fixes, lemma_fixed_type, lemma_reads_apart};
+#[cfg(verus_keep_ghost)]
 use super::stats_made::{
     adds_wide, aggs_grow, is_list, is_open, is_ready, lemma_call_reads, lemma_reads_value,
     lemma_written_reads, lemma_written_renamed, names_apart, of_rows, open_id, takes_all,
@@ -591,6 +593,9 @@ pub(super) proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Co
 {
     hide(meaning::single);
     lemma_ends_apart(call_in(f.value));
+    if fixes(call_in(f.value)) {
+        lemma_fixed_type(call_in(f.value).args@[0], cols, beside);
+    }
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
         "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values" "first" "last"];
     assert("first"@[0] == 'f' && "last"@[0] == 'l' && "median"@[0] == 'm' && "percentile"@[0] == 'p'
@@ -1090,6 +1095,7 @@ pub(super) proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l
     assert(field_ready(t, cols, of, of.gives@[i]));
     let c = call_in(of.gives@[i].value);
     if counts_rows(c) && reads_one(c) {
+        lemma_reads_apart(c);
         assert(false);
     }
 }

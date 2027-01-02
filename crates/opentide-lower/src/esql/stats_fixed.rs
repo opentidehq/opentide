@@ -42,7 +42,7 @@ use super::stages::aggregate_type;
 use super::stats_made::{is_flag, says_flag};
 use super::stats_made::{is_folded, percent_of};
 #[cfg(verus_keep_ghost)]
-use super::stats_proof::{counts_rows, is_percent, is_precision, shown};
+use super::stats_proof::{counts_rows, is_percent, is_precision, reads_one, shown};
 use super::value::{Ty, Val, number};
 use super::widened::widened;
 #[cfg(verus_keep_ghost)]
@@ -94,6 +94,28 @@ pub(super) proof fn lemma_fixed_free(of: Expr)
         row_free(of),
 {
     reveal_with_fuel(row_free, 2);
+}
+
+/// An aggregate that reads a column is none of these.
+pub(super) proof fn lemma_reads_apart(c: Call)
+    requires
+        reads_one(c),
+    ensures
+        !counts_rows(c) && !fixes(c),
+{
+    if fixed_value(c.args@[0]) is Some {
+        lemma_fixed_free(c.args@[0]);
+    }
+}
+
+/// Its type is the same beside any columns.
+pub(super) proof fn lemma_fixed_type(of: Expr, cols: Columns, beside: Columns)
+    requires
+        fixed_value(of) is Some,
+    ensures
+        type_of(cols, of) == type_of(beside, of),
+{
+    reveal_with_fuel(type_of, 2);
 }
 
 /// Whether an expression is such a constant, and not null.

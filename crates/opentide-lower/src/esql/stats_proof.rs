@@ -490,7 +490,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
     &&& agg_proved(f.value)
     &&& key_written(t, of.by@, f.value) is None
     &&& f.only matches Some(c) ==> proved(c) && !written_only(c)
-    &&& reads_one(call_in(f.value)) && !counts_rows(call_in(f.value)) ==> {
+    &&& reads_one(call_in(f.value)) ==> {
         let x = call_in(f.value).args@[0];
         let ty = type_of(cols, x);
         &&& typed(cols, x)
