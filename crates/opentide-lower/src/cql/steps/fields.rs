@@ -5,7 +5,7 @@ use opentide_cql::reading::{Arg, Call};
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
-use crate::form::{Choice, Op, Term};
+use crate::form::Term;
 
 use super::super::DEPTH;
 #[cfg(verus_keep_ghost)]
@@ -26,8 +26,6 @@ use super::super::flow::flags::flag_says;
 use super::super::flow::layouts::sets_in;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::puts::sets_as;
-#[cfg(verus_keep_ghost)]
-use super::super::flow::widths::part_says;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, each_by, holds_field, worth_there};
 #[cfg(verus_keep_ghost)]
@@ -444,42 +442,6 @@ impl Lowerer<'_> {
             lemma_flag_holds(old(self).plans(), old(self).query@, cols.layout(), number@, bit as nat, only_true, *call, key@, depth);
         }
         Some(r)
-    }
-
-    /// The value of a column of `parseFixedWidth()`: `width` characters of the text of
-    /// a field from `start` on, trimmed if asked, and nothing where the text ends
-    /// before them.
-    ///
-    /// Stated and not proved: that comes with CQL's values.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            crate::cql::steps::pending_holds(),
-        ensures
-            worth_there(self.plans(), self.query@, cols.layout(), r, part_says(number@, start as int, width as int, trim)),
-            holds_field(self.plans(), self.query@, cols.layout(), part_says(number@, start as int, width as int, trim), false),
-    )]
-    pub(in crate::cql) fn fixed_part(
-        &self,
-        number: &str,
-        cols: &Columns,
-        (start, width, trim): (i64, i64, bool),
-        at: ByteSpan,
-    ) -> Term {
-        let unit =
-            |of: &Self| Choice::open(&of.profile.unknown("fixed_width_unit"), "char", "utf16");
-        let text = |of: &Self| of.read(number, cols, at).0;
-        let length = Term::call("length", vec![text(self)]).with("unit", unit(self));
-        let length = self.at(length, at);
-        let reaches = self.holds(length, Op::Gt, self.whole(start, at), at);
-        let numbers = vec![text(self), self.whole(start, at), self.whole(width, at)];
-        let part = Term::call("substring", numbers).with("unit", unit(self));
-        let mut part = self.at(part, at);
-        if trim {
-            part = self.at(Term::call("trim", vec![part]).with("side", "both"), at);
-        }
-        self.at(Term::choose(vec![(reaches, part)], None), at)
     }
 
     /// Sets several fields, each from what the row held before: `says` is what each
