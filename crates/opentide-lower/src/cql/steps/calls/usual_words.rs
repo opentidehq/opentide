@@ -7,15 +7,15 @@ use vstd::prelude::*;
 use super::super::written::{given, switched, text_written};
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::keyed_test::mode_of;
+#[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{args_of, argument};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::joins::Mode;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::spelled;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
-#[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::mode_of;
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::joins::Mode;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 #[cfg(verus_keep_ghost)]

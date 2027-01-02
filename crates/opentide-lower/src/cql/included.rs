@@ -26,9 +26,8 @@ use super::keyed_test::{How, folding};
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::stages::joins::{
-    Include, Lookup, Mode, answered, crowded, enriched, file_row, found, match_event,
-    match_event_counted, meets_cell, preferred, row_meets, taken_column,
-    ignoring_case,
+    Include, Lookup, Mode, answered, crowded, enriched, file_row, found, ignoring_case,
+    match_event, match_event_counted, meets_cell, preferred, row_meets, taken_column,
 };
 #[cfg(verus_keep_ghost)]
 use super::stages::{Asked, Event, Events, in_any_order};

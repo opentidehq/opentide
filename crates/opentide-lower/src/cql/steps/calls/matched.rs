@@ -10,7 +10,7 @@
 //! rows in an order of their own, are left to `join_entry`.
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{mode_of, How, folding};
+use super::super::super::keyed_test::{How, folding, mode_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
@@ -747,7 +747,8 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let Some((file, fields, columns, cidr, ignore)) = self.matched_asked(call, &flow.cols) else {
+        let Some((file, fields, columns, cidr, ignore)) = self.matched_asked(call, &flow.cols)
+        else {
             return false;
         };
 

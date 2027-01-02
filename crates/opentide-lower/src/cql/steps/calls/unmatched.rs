@@ -8,7 +8,7 @@
 //! a filter and does not perform any transformation" (functions-match). Every other form, a name that the query gives a table
 //! of its own, and rows in an order of their own, are left to `negated_entry`.
 #[cfg(verus_keep_ghost)]
-use super::super::super::keyed_test::{mode_of, How, folding};
+use super::super::super::keyed_test::{How, folding, mode_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
