@@ -25,6 +25,9 @@ const SORTED: &str = "$sorted";
 
 /// The column that holds elements while they are written to an array.
 const WRITTEN: &str = "$written";
+
+/// What is written instead of the values, and where.
+type Instead = Option<(Predicate, Term)>;
 /// The first index that the array read has no element at.
 const FIRST: &str = "$first";
 
@@ -217,13 +220,15 @@ impl Lowerer<'_> {
 
     /// Writes values to an array that may have elements: those past the
     /// written ones stay, or, where `gone` names an open value, may be gone.
-    /// Where `instead` holds, what it gives is written and nothing else.
+    /// Where `instead` holds, what it gives is written and nothing else. With
+    /// `gone`, what it gives for an array `out` that is fields and has more
+    /// elements than are read is `stays`: those further on would be lost.
     pub(super) fn write_over(
         &mut self,
         flow: &mut Flow,
         out: &str,
         values: Term,
-        (gone, instead): (Option<&str>, Option<(Predicate, Term)>),
+        (gone, instead): (Option<(&str, Instead)>, Instead),
         at: ByteSpan,
     ) {
         self.node(flow, at, |plan| {
@@ -250,7 +255,11 @@ impl Lowerer<'_> {
         let rest = self.at(Term::call("slice", vec![old, count, most]), at);
         let merged = Term::call("list_concat", vec![written.again(), rest]);
         let mut merged = self.at(merged, at);
-        if let Some(name) = gone {
+        if let Some((name, stays)) = gone {
+            if let Some((longer, answer)) = stays {
+                let either = Term::choose(vec![(longer, answer)], Some(merged));
+                merged = self.at(either, at);
+            }
             let either = Term::open(&self.profile.unknown(name), merged, written);
             merged = self.at(either, at);
         }

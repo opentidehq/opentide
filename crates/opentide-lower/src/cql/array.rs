@@ -230,7 +230,9 @@ impl Lowerer<'_> {
             let asked = self.asked_if_longer(call, &of, &flow.cols, at);
             if of != name {
                 // Another array than the one it reads may have elements already.
-                return self.write_over(flow, &name, list, (Some("eval_target"), asked), at);
+                let stays = self.asked_if_longer(call, &name, &flow.cols, at);
+                let gone = Some(("eval_target", stays));
+                return self.write_over(flow, &name, list, (gone, asked), at);
             }
             if let Some((longer, answer)) = asked {
                 let either = Term::choose(vec![(longer, answer)], Some(list));

@@ -119,7 +119,7 @@ proof fn lemma_whole_number(n: int)
 }
 
 /// `slice` of a list from a place on.
-proof fn lemma_slice_from(e: Env, v: Value, from: int)
+pub(in crate::cql) proof fn lemma_slice_from(e: Env, v: Value, from: int)
     requires
         !(v is Missing),
         fits(from),

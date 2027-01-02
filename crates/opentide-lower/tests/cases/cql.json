@@ -29529,45 +29529,45 @@
   ]
  },
  {
- "name": "match with ignoreCase keeps the events whose field a cell has in any letter case",
- "query": "match(file=\"m.csv\", field=u, include=[], ignoreCase=true) | count()",
- "covers": [
-  "function::match"
- ],
- "says": "documented",
- "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
- "events": [
-  {
-   "fields": {
-    "u": "ADA"
-   }
-  },
-  {
-   "fields": {
-    "u": "ada"
-   }
-  },
-  {
-   "fields": {
-    "u": "bob"
-   }
-  }
- ],
- "environment": {
-  "references": {
-   "m.csv": [
-    {
-     "u": "Ada"
+  "name": "match with ignoreCase keeps the events whose field a cell has in any letter case",
+  "query": "match(file=\"m.csv\", field=u, include=[], ignoreCase=true) | count()",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "u": "ADA"
     }
-   ]
-  }
+   },
+   {
+    "fields": {
+     "u": "ada"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "u": "Ada"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
  },
- "rows": [
-  {
-   "_count": 2
-  }
- ]
-},
  {
   "name": "a negated match with ignoreCase drops the events that a cell has in any letter case",
   "query": "!match(file=\"m.csv\", field=u, ignoreCase=true) | count()",
@@ -29609,119 +29609,204 @@
   ]
  },
  {
- "name": "match with ignoreCase gives the included columns of the row that has the field in another letter case",
- "query": "match(file=\"m.csv\", field=u, include=[team], ignoreCase=true) | groupBy([u, team])",
- "covers": [
-  "function::match"
- ],
- "says": "documented",
- "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
- "events": [
-  {"fields": {"u": "ADA"}},
-  {"fields": {"u": "bob"}}
- ],
- "environment": {
-  "references": {
-   "m.csv": [
-    {"u": "Ada", "team": "red"}
-   ]
-  }
+  "name": "match with ignoreCase gives the included columns of the row that has the field in another letter case",
+  "query": "match(file=\"m.csv\", field=u, include=[team], ignoreCase=true) | groupBy([u, team])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "u": "ADA"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "m.csv": [
+     {
+      "u": "Ada",
+      "team": "red"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "u": "ADA",
+    "team": "red",
+    "_count": 1
+   }
+  ]
  },
- "rows": [
-  {"u": "ADA", "team": "red", "_count": 1}
- ]
-},
  {
- "name": "selfJoin with a limit below the number of keys gives a row for no more keys than that",
- "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from, to], limit=1) | count()",
- "covers": [
-  "function::selfJoin"
- ],
- "says": "documented",
- "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
- "events": [
-  {"fields": {"id": "1", "from": "peter"}},
-  {"fields": {"id": "1", "to": "anders"}},
-  {"fields": {"id": "2", "from": "peter"}},
-  {"fields": {"id": "2", "to": "anders"}}
- ],
- "rows": [
-  {"_count": 1}
- ]
-},
- {
- "name": "match in mode cidr keeps once the events whose address a subnet of the file holds",
- "query": "match(file=\"nets.csv\", field=ip, column=net, mode=cidr, include=[]) | count()",
- "covers": [
-  "function::match"
- ],
- "says": "documented",
- "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
- "events": [
-  {"fields": {"ip": "10.1.2.3"}},
-  {"fields": {"ip": "192.168.1.1"}},
-  {"fields": {"ip": "example"}}
- ],
- "environment": {
-  "references": {
-   "nets.csv": [
-    {"net": "10.0.0.0/8"},
-    {"net": "10.1.0.0/16"}
-   ]
-  }
+  "name": "selfJoin with a limit below the number of keys gives a row for no more keys than that",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from, to], limit=1) | count()",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 1
+   }
+  ]
  },
- "rows": [
-  {"_count": 1}
- ]
-},
  {
- "name": "a negated match in mode cidr drops the events whose address a subnet of the file holds",
- "query": "!match(file=\"nets.csv\", field=ip, column=net, mode=cidr) | count()",
- "covers": [
-  "function::match"
- ],
- "says": "documented",
- "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
- "events": [
-  {"fields": {"ip": "10.1.2.3"}},
-  {"fields": {"ip": "192.168.1.1"}},
-  {"fields": {"ip": "example"}}
- ],
- "environment": {
-  "references": {
-   "nets.csv": [
-    {"net": "10.0.0.0/8"},
-    {"net": "10.1.0.0/16"}
-   ]
-  }
+  "name": "match in mode cidr keeps once the events whose address a subnet of the file holds",
+  "query": "match(file=\"nets.csv\", field=ip, column=net, mode=cidr, include=[]) | count()",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.1.2.3"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.168.1.1"
+    }
+   },
+   {
+    "fields": {
+     "ip": "example"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "nets.csv": [
+     {
+      "net": "10.0.0.0/8"
+     },
+     {
+      "net": "10.1.0.0/16"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "_count": 1
+   }
+  ]
  },
- "rows": [
-  {"_count": 2}
- ]
-},
  {
- "name": "match in mode glob reads a backslash before a star as a backslash",
- "query": "match(file=\"paths.csv\", field=path, column=pattern, mode=glob, include=[]) | table([path])",
- "covers": [
-  "function::match"
- ],
- "says": "documented",
- "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
- "events": [
-  {"fields": {"path": "C:\\Windows\\a"}},
-  {"fields": {"path": "C:*"}}
- ],
- "environment": {
-  "references": {
-   "paths.csv": [
-    {"pattern": "C:\\*"}
-   ]
-  }
+  "name": "a negated match in mode cidr drops the events whose address a subnet of the file holds",
+  "query": "!match(file=\"nets.csv\", field=ip, column=net, mode=cidr) | count()",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.1.2.3"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.168.1.1"
+    }
+   },
+   {
+    "fields": {
+     "ip": "example"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "nets.csv": [
+     {
+      "net": "10.0.0.0/8"
+     },
+     {
+      "net": "10.1.0.0/16"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
  },
- "rows": [
-  {"path": "C:\\Windows\\a"}
- ]
-},
+ {
+  "name": "match in mode glob reads a backslash before a star as a backslash",
+  "query": "match(file=\"paths.csv\", field=path, column=pattern, mode=glob, include=[]) | table([path])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "path": "C:\\Windows\\a"
+    }
+   },
+   {
+    "fields": {
+     "path": "C:*"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "paths.csv": [
+     {
+      "pattern": "C:\\*"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "path": "C:\\Windows\\a"
+   }
+  ]
+ },
  {
   "name": "elements past those array:filter writes stay",
   "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | table([b[0], b[1]])",
@@ -29969,6 +30054,301 @@
     "b": "9007199254740993"
    }
   ]
+ },
+ {
+  "name": "old elements past those read that may stay are LogScale's",
+  "query": "array:filter(\"q[]\", asArray=\"b[]\", var=v, function={v=*}) | a := b[0] | z := b[16] | select([a, z])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "old0",
+     "b[1]": "old1",
+     "b[2]": "old2",
+     "b[3]": "old3",
+     "b[4]": "old4",
+     "b[5]": "old5",
+     "b[6]": "old6",
+     "b[7]": "old7",
+     "b[8]": "old8",
+     "b[9]": "old9",
+     "b[10]": "old10",
+     "b[11]": "old11",
+     "b[12]": "old12",
+     "b[13]": "old13",
+     "b[14]": "old14",
+     "b[15]": "old15",
+     "b[16]": "old16"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "z": "old16"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   },
+   "boxes": {
+    "array:filter": {
+     "else": [
+      "x",
+      "old1",
+      "old2",
+      "old3",
+      "old4",
+      "old5",
+      "old6",
+      "old7",
+      "old8",
+      "old9",
+      "old10",
+      "old11",
+      "old12",
+      "old13",
+      "old14",
+      "old15",
+      "old16"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:filter writes stay",
+  "query": "splitString(field=s, by=\",\", as=z) | splitString(field=t, by=\",\", as=b) | array:filter(\"z[]\", var=v, function={v=/^a/}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a1,c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1",
+    "c": "y",
+    "e": "w"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:filter writes are gone",
+  "query": "splitString(field=s, by=\",\", as=z) | splitString(field=t, by=\",\", as=b) | array:filter(\"z[]\", var=v, function={v=/^a/}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a1,c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:eval writes stay",
+  "query": "splitString(field=s, by=\",\", as=z) | splitString(field=t, by=\",\", as=b) | array:eval(\"z[]\", var=v, function={v=/^a/ | b := v}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a1,c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1",
+    "c": "y",
+    "e": "w"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:eval writes are gone",
+  "query": "splitString(field=s, by=\",\", as=z) | splitString(field=t, by=\",\", as=b) | array:eval(\"z[]\", var=v, function={v=/^a/ | b := v}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a1,c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:filter of fields writes stay",
+  "query": "splitString(field=t, by=\",\", as=b) | array:filter(\"z[]\", var=v, function={v=/^a/}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1",
+    "c": "y",
+    "e": "w"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:filter of fields writes are gone",
+  "query": "splitString(field=t, by=\",\", as=b) | array:filter(\"z[]\", var=v, function={v=/^a/}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:eval of fields writes stay",
+  "query": "splitString(field=t, by=\",\", as=b) | array:eval(\"z[]\", var=v, function={v=/^a/ | b := v}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1",
+    "c": "y",
+    "e": "w"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements of a list past those array:eval of fields writes are gone",
+  "query": "splitString(field=t, by=\",\", as=b) | array:eval(\"z[]\", var=v, function={v=/^a/ | b := v}, asArray=\"b[]\") | a := b[0] | c := b[1] | e := b[2] | select([a, c, e])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "z[0]": "a1",
+     "z[1]": "c",
+     "t": "x,y,w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "a1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
  },
  {
   "name": "parseJson gives a name its value and not the null that another member writes to it",

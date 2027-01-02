@@ -377,7 +377,8 @@ pub open spec fn but_for_the_name(x: Event, y: Event, array: Text) -> bool {
 /// named as the output array holds behind it ([`but_for_the_name`]). An array held as
 /// fields with more elements than are read is LogScale's ([`filtered_as_a_whole`]). The
 /// page is also silent on how many elements an array may have, and only an array that is
-/// one column can have more than a number names ([`unnumbered`]): of that one nothing is
+/// one column can have more than a number names ([`unnumbered`]): of that one, and of such
+/// an output whose rest stays, nothing is
 /// said.
 pub open spec fn filter_does(
     query: Text,
@@ -392,8 +393,11 @@ pub open spec fn filter_does(
     |g: Ground, x: Event, y: Event|
         {
             ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| rows::stays(rows_asked(g), array, to) && cols.lists.contains(list_column(to))
+                && unnumbered(x, to)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
+                rows::stays(rows_asked(g), array, to) && longer_than_read(cols, x, to, to)) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
                 } else {
                     exists|made: Event| #[trigger]
@@ -542,8 +546,11 @@ pub open spec fn eval_does(
     |g: Ground, x: Event, y: Event|
         {
             ||| cols.lists.contains(list_column(array)) && unnumbered(x, array)
+            ||| rows::stays(rows_asked(g), array, to) && cols.lists.contains(list_column(to))
+                && unnumbered(x, to)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) {
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, array) || (
+                rows::stays(rows_asked(g), array, to) && longer_than_read(cols, x, to, to)) {
                     filtered_as_a_whole(x, y, to, unsaid_value(q, "array:eval"@, at))
                 } else {
                     exists|made: Event| #[trigger]
