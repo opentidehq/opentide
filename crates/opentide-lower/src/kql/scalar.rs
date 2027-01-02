@@ -1090,6 +1090,7 @@ impl Kql<'_> {
             walks(*old(self), *old(row), *final(self), *final(row), *of, r),
         decreases *of, 0nat,
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn told_call(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         proof_decl! { let ghost k = *self; let ghost row0 = *row; }
         let Says::Call(call) = &of.says else {

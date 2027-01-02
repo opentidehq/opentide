@@ -50,7 +50,12 @@ pub(super) fn may_be_column(of: &Expr, name: &str) -> bool {
             if if_exists && !asks_for_another(call, name) {
                 return true;
             }
-            some_may_be(&call.args, if if_exists { 1 } else { 0 }, name)
+            #[expect(
+                clippy::bool_to_int_with_if,
+                reason = "Verus has no contract of `from` a bool"
+            )]
+            let first = if if_exists { 1 } else { 0 };
+            some_may_be(&call.args, first, name)
         }
         Says::Literal(_)
         | Says::Dynamic(_)
