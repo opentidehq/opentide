@@ -7,11 +7,11 @@
 //! Elasticsearch's `Grok.toRegex` and `GrokPatternBank` do. The library is the part of theirs
 //! that needs no other pattern (`GET _ingest/processor/grok`); a pattern that uses another is
 //! not read, and the engine is asked.
+use opentide_mir::spelled::{characters, part};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::decimal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
-use opentide_mir::spelled::{characters, part};
 use vstd::prelude::*;
 
 use super::once::push_digits;
@@ -644,7 +644,11 @@ pub fn read_grok(pattern: &str) -> Option<ReadGrok> {
                 assert(opened + Seq::<char>::empty() =~= opened);
             }
             i = end + 1;
-        } else if c == '(' && inside == 0 && left > 2 && of[i + 1] == '?' && of[i + 2] == '<'
+        } else if c == '('
+            && inside == 0
+            && left > 2
+            && of[i + 1] == '?'
+            && of[i + 2] == '<'
             && (left == 3 || (of[i + 3] != '=' && of[i + 3] != '!'))
         {
             proof! { assert(begins_group(rest) && !begins(rest, '%', '{')); }
@@ -694,7 +698,11 @@ mod tests {
             it.pattern,
             "(?<g1>\\b[0-9A-Za-z_]+\\b): (?<g2>[0-9]+) (?<g3>(?:[+-]?(?:[0-9]+)))(?:[ \\t\\n\\x0b\\f\\r]*)$"
         );
-        let columns: Vec<_> = it.groups.iter().map(|g| (g.column.as_str(), g.to.is_some())).collect();
+        let columns: Vec<_> = it
+            .groups
+            .iter()
+            .map(|g| (g.column.as_str(), g.to.is_some()))
+            .collect();
         assert_eq!(columns, [("user.name", false), ("n", false), ("x", true)]);
         assert!(matches!(it.groups[2].to, Some(Number::Int)));
         assert!(read_grok("%{IP:a}").is_none(), "its text needs others");
@@ -704,8 +712,14 @@ mod tests {
 
     #[test]
     fn a_class_and_what_is_escaped_are_read_as_they_stand() {
-        assert_eq!(read_grok(r"[\w.]\W(?<a>\d)\\").unwrap().pattern, r"[0-9A-Za-z_.][^0-9A-Za-z_](?<g1>[0-9])\\");
-        assert!(read_grok(r"a\%{WORD:n}").is_none(), "what stands after `\\` is a group there");
+        assert_eq!(
+            read_grok(r"[\w.]\W(?<a>\d)\\").unwrap().pattern,
+            r"[0-9A-Za-z_.][^0-9A-Za-z_](?<g1>[0-9])\\"
+        );
+        assert!(
+            read_grok(r"a\%{WORD:n}").is_none(),
+            "what stands after `\\` is a group there"
+        );
         assert!(read_grok("[%{WORD:n}]").is_none(), "no group in a class");
         assert!(read_grok(r"(?<a>x)\k<a>").is_none());
         assert!(read_grok("%{WORD:}").is_none() && read_grok("%{WORD:a:long}").is_none());

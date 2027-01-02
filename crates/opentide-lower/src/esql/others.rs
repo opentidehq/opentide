@@ -30,9 +30,9 @@ use super::expr::{Column, Columns, Env, Lower, Stands, in_32_bits, pure, some_of
 use super::expr_proof::lemma_same_state;
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, keeps, lemma_extends_refl, lemma_extends_trans};
+use super::grokked::{Number, read_grok};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{source_at, upper};
-use super::grokked::{Number, read_grok};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, turned};
@@ -339,7 +339,14 @@ impl Lower<'_> {
                     } else {
                         each
                     };
-                    (term, if to == Number::Int { Ty::Int } else { Ty::Double })
+                    (
+                        term,
+                        if to == Number::Int {
+                            Ty::Int
+                        } else {
+                            Ty::Double
+                        },
+                    )
                 }
             };
             let term = if of.one { term } else { stats_list(term, ty) };

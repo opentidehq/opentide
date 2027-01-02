@@ -69,8 +69,8 @@ use super::stats_proof::tops::{is_top_of, top_count, top_falls, tops};
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, flags, gathers, given_type,
     is_percent, is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name,
-    p_of, ranks, reads_one, shown, sorts, splits, stats_ready, stats_row_ok, type_added, type_ranked,
-    value_of, varies,
+    p_of, ranks, reads_one, shown, sorts, splits, stats_ready, stats_row_ok, type_added,
+    type_ranked, value_of, varies,
 };
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_two_to;
