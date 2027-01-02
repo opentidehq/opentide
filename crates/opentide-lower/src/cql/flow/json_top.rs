@@ -93,7 +93,7 @@ pub open spec fn top_field(
 }
 
 /// Each of a flattened run is in one of its runs.
-proof fn lemma_flat_all<A>(parts: Seq<Seq<A>>, says: spec_fn(A) -> bool)
+pub(super) proof fn lemma_flat_all<A>(parts: Seq<Seq<A>>, says: spec_fn(A) -> bool)
     requires
         forall|i: int, k: int|
             0 <= i < parts.len() && 0 <= k < parts[i].len() ==> says(#[trigger] parts[i][k]),
@@ -124,7 +124,7 @@ proof fn lemma_flat_all<A>(parts: Seq<Seq<A>>, says: spec_fn(A) -> bool)
 }
 
 /// Each of each run is in the flattened run.
-proof fn lemma_flat_has<A>(parts: Seq<Seq<A>>, i: int, k: int)
+pub(super) proof fn lemma_flat_has<A>(parts: Seq<Seq<A>>, i: int, k: int)
     requires
         0 <= i < parts.len(),
         0 <= k < parts[i].len(),
@@ -205,7 +205,7 @@ proof fn lemma_below(j: Json, at: Text)
 }
 
 /// A member of the whole object writes its own name, or marked ones.
-proof fn lemma_of_member(key: Text, j: Json)
+pub(super) proof fn lemma_of_member(key: Text, j: Json)
     requires
         key.len() > 0,
     ensures
@@ -252,7 +252,7 @@ proof fn lemma_of_member(key: Text, j: Json)
 }
 
 /// What a name has once several are assigned, where all that assign it give one value.
-proof fn lemma_assigned(e: Event, to: Seq<(Text, Value)>, name: Text, v: Value)
+pub(super) proof fn lemma_assigned(e: Event, to: Seq<(Text, Value)>, name: Text, v: Value)
     requires
         forall|k: int| 0 <= k < to.len() && (#[trigger] to[k]).0 == name ==> to[k].1 == v,
     ensures

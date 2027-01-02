@@ -22,6 +22,8 @@ use crate::kql::meaning::tables::grouped::{arg_star, is_internal};
 #[cfg(verus_keep_ghost)]
 use crate::kql::narrowed::read;
 #[cfg(verus_keep_ghost)]
+use crate::kql::picked::alone::{is_keep_all, makes_picked_all};
+#[cfg(verus_keep_ghost)]
 use crate::kql::picked::{
     Shown, argument_column, column_said, greatest_of, key_column, named_in, none_internal, pick_of,
     picked_by, picked_columns, picks_rows, shown_by, shown_of, taken_by,
@@ -283,7 +285,7 @@ pub(super) fn differ(names: &[String]) -> bool {
 /// are walked, and the names of their columns.
 #[verus_spec(r =>
     ensures
-        r is Some == (aggs@.len() == 1 && pick_of(aggs@[0]) is Some && keys@.len() > 0
+        r is Some == (aggs@.len() == 1 && pick_of(aggs@[0]) is Some
             && forall|i: int| 0 <= i < keys@.len() ==> key_column(#[trigger] keys@[i]) is Some),
         r matches Some((greatest, values, by, star, ordered)) ==> {
             &&& greatest == greatest_of(aggs@)
@@ -304,7 +306,7 @@ pub(super) fn said<'a>(
     keys: &'a [Item],
     aggs: &'a [Item],
 ) -> Option<(bool, Vec<&'a Expr>, Vec<String>, bool, bool)> {
-    if aggs.len() != 1 || keys.is_empty() {
+    if aggs.len() != 1 {
         return None;
     }
     let Gives::Unnamed(agg) = &aggs[0].gives else {
@@ -492,6 +494,19 @@ fn any_internal(columns: &[(String, Type)]) -> bool {
             && can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
 )]
 pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
+    !keys.is_empty() && can_take(table, keys, aggs)
+}
+
+/// The same of a `summarize` with keys or without: one aggregate that picks a row, keys that
+/// are columns, and a table to pick from.
+#[verus_spec(r =>
+    ensures
+        r == (aggs@.len() == 1 && pick_of(aggs@[0]) is Some
+            && (forall|i: int| 0 <= i < keys@.len() ==> key_column(#[trigger] keys@[i]) is Some)
+            && all_differ(picked_by(keys@, aggs@) + named_in(shown_of(aggs@)))
+            && can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
+)]
+pub(super) fn can_take(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
     let Some((_, values, by, star, ordered)) = said(keys, aggs) else {
         return false;
     };
@@ -566,9 +581,10 @@ pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
         assert forall|j: int| 0 <= j < more.len() implies found(known(table.columns@), #[trigger] more[j]) is Some by {
             assert(wanted[few.len() + j] == more[j]);
         }
-        assert(values@.len() > 0);
-        assert(few.last() == by@[values@.len() - 1]@) by {
-            assert(wanted[values@.len() - 1] == few.last());
+        if ordered {
+            assert(few.last() == by@[values@.len() - 1]@) by {
+                assert(wanted[values@.len() - 1] == few.last());
+            }
         }
     }
     !ordered
@@ -672,14 +688,25 @@ impl Kql<'_> {
     /// without one last, with the columns of the keys and that one before the others.
     #[verus_spec(r =>
         requires
-            picks_rows(keys@, aggs@),
+            aggs@.len() == 1,
+            pick_of(aggs@[0]) is Some,
+            forall|i: int| 0 <= i < keys@.len() ==> key_column(#[trigger] keys@[i]) is Some,
             can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@)),
         ensures
             exists|row0: Row, row1: Row, made: Seq<(Term, Type)>|
                 {
                     &&& is_row_of(row0, table)
                     &&& #[trigger] walks_terms(*old(self), row0, *final(self), row1, picked_values(keys@, aggs@), made)
-                    &&& table.copies.keeps_none() && table.order@.len() == 0 ==> makes_picked(
+                    &&& keys@.len() == 0 && table.copies.keeps_none() && table.order@.len() == 0
+                        ==> makes_picked_all(
+                        table,
+                        r,
+                        made.last().0,
+                        greatest_of(aggs@),
+                        picked_by(keys@, aggs@),
+                        shown_of(aggs@),
+                    )
+                    &&& keys@.len() > 0 && table.copies.keeps_none() && table.order@.len() == 0 ==> makes_picked(
                         table,
                         r,
                         per_of(made, shown_of(aggs@)),
@@ -786,6 +813,8 @@ impl Kql<'_> {
             if was.copies.keeps_none() && was.order@.len() == 0 {
                 assert(table == was);
                 let (few, more) = (picked_by(keys@, aggs@), named_in(shown_of(aggs@)));
+                assert(names_of(listed) == few + more);
+                assert(names_of(listed).len() == listed.len());
                 assert forall|i: int| 0 <= i < listed.len() implies found(known(table.columns@), #[trigger] names_of(listed)[i]) is Some by {
                     assert(names_of(listed)[i] == (few + more)[i]);
                     if i >= few.len() {
@@ -808,6 +837,7 @@ impl Kql<'_> {
                 }
                 assert(!r.open);
                 assert(r.order@.len() == 0);
+                assert(each_key.len() == keys@.len());
                 let head = seq![
                     ("input"@, was.plan.formal()),
                     ("n"@, n_of.formal()),
@@ -817,20 +847,36 @@ impl Kql<'_> {
                 assert(ordered_by.formal() == order_said(best, greatest, shown_of(aggs@).ordered)) by {
                     assert(ordered_by.formal()->List_0 =~= order_said(best, greatest, shown_of(aggs@).ordered)->List_0);
                 }
-                assert(head =~= seq![
-                    ("input"@, was.plan.formal()),
-                    ("n"@, opentide_semantics::json::Json::Object(seq![("value"@, 1u32.formal()), ("from"@, From::Engine.formal())])),
-                    ("per"@, each(each_key)),
-                    ("missing_key"@, MissingKey::Same.formal()),
-                    ("order"@, ordered_by.formal()),
-                ]);
                 assert(r.copies == was.copies && r.split == was.split);
-                assert(is_keep_of(keep_of, was.plan.formal(), each_key, best, greatest, shown_of(aggs@).ordered));
+                let n_said = opentide_semantics::json::Json::Object(seq![("value"@, 1u32.formal()), ("from"@, From::Engine.formal())]);
+                if keys@.len() > 0 {
+                    assert(head =~= seq![
+                        ("input"@, was.plan.formal()),
+                        ("n"@, n_said),
+                        ("per"@, each(each_key)),
+                        ("missing_key"@, MissingKey::Same.formal()),
+                        ("order"@, ordered_by.formal()),
+                    ]);
+                    assert(is_keep_of(keep_of, was.plan.formal(), each_key, best, greatest, shown_of(aggs@).ordered));
+                } else {
+                    assert(each_key =~= Seq::<Term>::empty());
+                    assert(head =~= seq![
+                        ("input"@, was.plan.formal()),
+                        ("n"@, n_said),
+                        ("per"@, each(Seq::<Term>::empty())),
+                        ("order"@, ordered_by.formal()),
+                    ]);
+                    assert(is_keep_all(keep_of, was.plan.formal(), best, greatest, shown_of(aggs@).ordered));
+                }
                 if !star {
                     assert(is_only(r.plan.formal(), keep_of, listed));
                     assert(read(listed) =~= picked_by(keys@, aggs@) + named_in(shown_of(aggs@)));
                 }
-                assert(makes_picked(was, r, each_key, best, greatest, picked_by(keys@, aggs@), shown_of(aggs@)));
+                if keys@.len() > 0 {
+                    assert(makes_picked(was, r, each_key, best, greatest, picked_by(keys@, aggs@), shown_of(aggs@)));
+                } else {
+                    assert(makes_picked_all(was, r, best, greatest, picked_by(keys@, aggs@), shown_of(aggs@)));
+                }
             }
         }
         r

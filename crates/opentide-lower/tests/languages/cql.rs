@@ -82,6 +82,23 @@ fn corpus() {
     });
 }
 
+/// `split()` of a list column, which is proved where no text reads a field of an
+/// element: a saved search that does makes the elements objects, and the call a box.
+#[test]
+fn split_asks_saved_searches_for_element_fields() {
+    let query = "split(b) | a := splitString(x, by=\",\") | split(a) | $after()";
+    let lowered = |after: &str| {
+        let definitions = definitions(&json!({"saved_searches": {"after": after}}));
+        let lowered = lower(query, &definitions).expect("a module");
+        lowered.module.write().matches("\"expand\"").count()
+    };
+    // The first split() is lowered either way.
+    assert_eq!(lowered("a=*"), 2);
+    assert_eq!(lowered("a.name=*"), 1);
+    assert_eq!(lowered("a[0].name=*"), 1);
+    assert_eq!(lowered("y=\"`a`.name\""), 1);
+}
+
 /// The module of a query without the places.
 fn placeless(query: &str) -> Option<Value> {
     fn bare(of: &mut Value) {

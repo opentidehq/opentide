@@ -2,13 +2,16 @@
 //! the counts, the least and the greatest of some values are those of [`stages`](super::stages).
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_semantics::aggregate::{mean, sort_of, sum, summed, total};
+use opentide_semantics::aggregate::{
+    deviation, mean, sort_of, squares, sum, summed, total, variance,
+};
 use opentide_semantics::env::{Table, is_order};
 use opentide_semantics::function::{different, extreme, present};
 use opentide_semantics::number::{clocked, fraction, operand};
 use opentide_semantics::value::{
     Key, Order, Record, Value, key, keys, lemma_one_is_settled, listed, one, turned,
 };
+use opentide_semantics::words::{OfOne, Over};
 use vstd::multiset::group_multiset_axioms;
 use vstd::prelude::*;
 use vstd::seq_lib::group_to_multiset_ensures;
@@ -27,9 +30,24 @@ pub(super) open spec fn flat(v: Value) -> bool {
         0 <= i < items.len() ==> !((#[trigger] items[i]) is Missing) && is_plain(items[i])
 }
 
+/// The same, and it is no list of nothing, which no column of Elasticsearch holds: a field
+/// without a value is missing.
+pub(super) open spec fn whole_value(v: Value) -> bool {
+    flat(v) && v != Value::List(Seq::empty())
+}
+
 /// Whether a value is no list and no map.
 pub(super) open spec fn is_plain(v: Value) -> bool {
     !(v is List) && !(v is Map)
+}
+
+/// Such a value is one of a column.
+pub(super) proof fn lemma_plain_whole(v: Value)
+    requires
+        is_plain(v),
+    ensures
+        whole_value(v),
+{
 }
 
 // The order of the values ----------------------------------------------------------
@@ -449,7 +467,57 @@ proof fn lemma_summed(of: Seq<Value>)
     lemma_all_present(read);
 }
 
-/// The sum and the mean of some numbers in another order are theirs.
+/// The sum of the squares of some values is that of all but one and its square.
+proof fn lemma_squares_less(of: Seq<Value>, j: int)
+    requires
+        0 <= j < of.len(),
+    ensures
+        squares(of) == plus(
+            squares(of.remove(j)),
+            (fraction(of[j]).0 * fraction(of[j]).0, fraction(of[j]).1 * fraction(of[j]).1),
+        ),
+    decreases of.len(),
+{
+    let last = of.len() - 1;
+    if j == last {
+        assert(of.remove(j) =~= of.drop_last());
+    } else {
+        let less = of.drop_last();
+        lemma_squares_less(less, j);
+        assert(of.remove(j).drop_last() =~= less.remove(j));
+        assert(of.remove(j).last() == of.last());
+        let (m, e) = fraction(of[j]);
+        let (n, d) = fraction(of.last());
+        lemma_plus_turn(squares(less.remove(j)), (m * m, e * e), (n * n, d * d));
+    }
+}
+
+/// The sum of the squares of some values is the same in any order.
+proof fn lemma_squares_taken(a: Seq<Value>, b: Seq<Value>)
+    requires
+        a.to_multiset() == b.to_multiset(),
+    ensures
+        squares(a) == squares(b),
+    decreases a.len(),
+{
+    broadcast use group_to_multiset_ensures, group_multiset_axioms;
+
+    assert(a.to_multiset().len() == a.len() && b.to_multiset().len() == b.len());
+    if a.len() > 0 {
+        let x = b.last();
+        assert(b[b.len() - 1] == x && b.contains(x));
+        assert(a.to_multiset().count(x) > 0);
+        assert(a.contains(x));
+        let j = choose|j: int| 0 <= j < a.len() && a[j] == x;
+        assert(b.remove(b.len() - 1) =~= b.drop_last());
+        assert(a.remove(j).to_multiset() =~= a.to_multiset().remove(x));
+        assert(b.drop_last().to_multiset() =~= b.to_multiset().remove(x));
+        lemma_squares_taken(a.remove(j), b.drop_last());
+        lemma_squares_less(a, j);
+    }
+}
+
+/// The sum, the mean and the variance of some numbers in another order are theirs.
 pub(super) proof fn lemma_added_taken(of: Seq<Value>, taken: Seq<Value>, whole: bool)
     requires
         taken.to_multiset() == of.to_multiset(),
@@ -459,10 +527,15 @@ pub(super) proof fn lemma_added_taken(of: Seq<Value>, taken: Seq<Value>, whole: 
         total(taken) == total(of),
         mean(taken) == mean(of),
         taken.len() == of.len(),
+        forall|over: Over, one: OfOne| #[trigger]
+            variance(taken, over, one) == variance(of, over, one),
+        forall|over: Over, one: OfOne| #[trigger]
+            deviation(taken, over, one) == deviation(of, over, one),
 {
     broadcast use group_to_multiset_ensures, group_multiset_axioms;
 
     lemma_sum_taken(taken, of);
+    lemma_squares_taken(taken, of);
     assert forall|j: int| 0 <= j < taken.len() implies of.contains(#[trigger] taken[j]) by {
         assert(taken.contains(taken[j]));
         assert(taken.to_multiset().count(taken[j]) > 0);
@@ -603,7 +676,7 @@ pub(super) proof fn lemma_different_taken(a: Seq<Value>, b: Seq<Value>)
 }
 
 /// The different ones of some values are among them.
-proof fn lemma_different_of(of: Seq<Value>)
+pub(super) proof fn lemma_different_of(of: Seq<Value>)
     ensures
         forall|i: int| 0 <= i < different(of).len() ==> of.contains(#[trigger] different(of)[i]),
     decreases of.len(),

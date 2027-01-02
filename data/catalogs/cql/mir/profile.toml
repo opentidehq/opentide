@@ -131,7 +131,7 @@ reason = "Without `span` the engine picks the width from the search interval."
 
 [[open]]
 name = "false_positives"
-reason = "selfJoinFilter() uses a probabilistic filter that may pass events it should drop."
+reason = "selfJoinFilter() uses a probabilistic filter that may take a key for one that has the events asked for. It may pass events it should drop, and negated it may drop events it should pass."
 
 [[open]]
 name = "relative_time"

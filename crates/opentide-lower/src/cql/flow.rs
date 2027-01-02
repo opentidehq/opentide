@@ -125,7 +125,13 @@ pub mod joins_right;
 #[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
+pub mod json_prefixed;
+#[cfg(verus_keep_ghost)]
+pub mod json_stage;
+#[cfg(verus_keep_ghost)]
 pub mod json_top;
+#[cfg(verus_keep_ghost)]
+pub mod json_written;
 #[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
@@ -164,6 +170,10 @@ pub mod parsed;
 pub mod puts;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
+#[cfg(verus_keep_ghost)]
+pub mod sieves;
+#[cfg(verus_keep_ghost)]
+pub mod sieves_stage;
 #[cfg(verus_keep_ghost)]
 pub mod sort_ends;
 #[cfg(verus_keep_ghost)]
@@ -270,10 +280,14 @@ pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> boo
     &&& events_timed(cols, row)
 }
 
-/// While the rows are still the events of the search, and no stage has taken the time from
-/// them, each has its time: an event "happened" at one (specs/mir.md, "Traces").
+/// While no stage has made rows of its own or taken the time from them, a row that has a
+/// time of arrival has its time: an event "happened" at one (specs/mir.md, "Traces"). A row
+/// that the query writes (`createEvents()`) has neither.
 pub open spec fn events_timed(cols: Layout, row: Record) -> bool {
-    !cols.changed && !cols.no_time ==> value_at(row, "$time"@) is Time
+    !cols.changed && !cols.no_time && !(value_at(row, "$arrived"@) is Missing) ==> value_at(
+        row,
+        "$time"@,
+    ) is Time
 }
 
 /// What a field holds that is no array: one string, and so does the id of an event that no

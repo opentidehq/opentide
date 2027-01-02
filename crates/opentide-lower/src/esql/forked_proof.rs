@@ -141,7 +141,7 @@ proof fn lemma_tagged_apart(cols: Columns)
     assert forall|name: Text| after.known.contains_key(name) implies (
     #[trigger] after.known[name]).stored == doubled(name) || opentide_semantics::value::own(
         after.known[name].stored,
-    ) && !super::sorted_proof::sort_column(after.known[name].stored) by {
+    ) && !super::sorted_proof::is_own(after.known[name].stored) by {
         if name != "_fork"@ {
             assert(after.known[name] == cols.known[name]);
         }
@@ -339,6 +339,9 @@ proof fn lemma_alike_stands(a: Columns, b: Columns, rows: Table, series: bool)
 {
     assert forall|name: Text| #[trigger] known_to(b, name) implies named_type(a, name)
         == named_type(b, name) && said_single(a, name) == said_single(b, name) by {}
+    assert forall|name: Text| #[trigger] known_to(a, name) implies known_to(b, name) by {
+        assert(super::united_proof::has(a, name) == super::united_proof::has(b, name));
+    }
     assert forall|k: int| 0 <= k < rows.len() implies row_stands(
         a,
         (#[trigger] rows[k]).row,
