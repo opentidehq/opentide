@@ -2745,6 +2745,17 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
     }
 }
 
+verus! {
+
+/// Whether the first `n` steps are the fields before the first step that is no field.
+pub(super) open spec fn fields_lead(steps: Seq<Step>, n: int) -> bool {
+    &&& 0 <= n <= steps.len()
+    &&& forall|k: int| 0 <= k < n ==> #[trigger] steps[k] is Field
+    &&& n < steps.len() ==> !(steps[n] is Field)
+}
+
+} // verus!
+
 impl Input {
     /// The column of a map or a repeated field in the event itself, before
     /// anything is unnested: of a field below a repeated one, all its values.
@@ -2787,6 +2798,10 @@ impl Input {
             final(self).source == old(self).source,
             final(self).depths == old(self).depths,
             !(old(self).source is Graph) ==> *final(self) == *old(self),
+            old(self).source is Graph ==> exists|n: int|
+                #[trigger] fields_lead(steps@, n) && forall|other: Seq<char>| #[trigger]
+                    final(self).table.has(other) == (other == written_as(all_said(steps@.take(n)))
+                        || old(self).table.has(other)),
     )]
     fn ask_graph(&mut self, steps: &[Step]) {
         if matches!(self.source, Source::Graph) {
@@ -2794,12 +2809,17 @@ impl Input {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     plain <= steps@.len(),
+                    forall|k: int| 0 <= k < plain ==> #[trigger] steps@[k] is Field,
                 decreases steps@.len() - plain,
             ))]
             while plain < steps.len() && matches!(steps[plain], Step::Field { .. }) {
                 plain += 1;
             }
             self.table.insert(written(slice_subrange(steps, 0, plain)));
+            proof! {
+                assert(steps@.take(plain as int) =~= steps@.subrange(0, plain as int));
+                assert(fields_lead(steps@, plain as int));
+            }
         }
     }
 
