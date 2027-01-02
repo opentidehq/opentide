@@ -21,6 +21,7 @@ use super::stages::single_keys;
 use super::stats_made::{is_computed, is_folded, is_name_or_constant};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::stats_ready;
+use super::stats_weighed;
 use super::stats_whole::keyed;
 #[cfg(verus_keep_ghost)]
 use super::stats_whole::{known_single, quiet_keys};
@@ -86,6 +87,7 @@ impl Lower<'_> {
             env,
             only: None,
             keys: repeated,
+            is_grouped: !stats.by.is_empty(),
         }));
         let mut outputs: Vec<(String, Val)> = Vec::new();
         let mut whole = true;
@@ -312,6 +314,16 @@ impl Lower<'_> {
                 let agg = Agg::Variance(term, Over::Population, OfOne::Zero);
                 Val::one(self.made(agg, each), Ty::Double)
             }
+            // Without a key Elasticsearch takes a row that meets the condition for a value, or
+            // does not, as the rows are split.
+            "present" | "absent"
+                if self
+                    .aggs
+                    .as_ref()
+                    .is_some_and(|a| a.only.is_some() && !a.is_grouped) =>
+            {
+                self.collected(function, args, stands)
+            }
             "present" | "absent" => {
                 let count = self.made(Agg::Count(term), each);
                 let zero = vec![Term::constant(Constant::Int(0))];
@@ -368,12 +380,14 @@ impl Lower<'_> {
                 Val::one(self.made(Agg::Avg(term), each), Ty::Double)
             }
             "weighted_avg" => {
-                let Some(weight) = args.get(1) else {
+                let (Some(x), Some(weight)) = (args.first(), args.get(1)) else {
                     return self.collected(function, args, stands);
                 };
+                // The product is that of `*`: null past the type of the two.
+                let product = stats_weighed::product(x, weight);
+                let product = self.with_rows(|l| l.value(&product, stands)).term;
                 let weight = self.with_rows(|l| l.value(weight, stands)).term;
-                let product = Term::call("multiply", vec![term, weight.again()]);
-                let above = self.made(Agg::Sum(product), here);
+                let above = self.made(Agg::Sum(product), each);
                 let below = self.made(Agg::Sum(weight), each);
                 let of = Term::call("divide", vec![above, below]).with("result", "real");
                 Val::one(of, Ty::Double)
@@ -382,8 +396,9 @@ impl Lower<'_> {
         }
     }
 
-    /// An aggregate of a constant, which the engine works out before it reads a
-    /// row: it is the same over no rows. `None` where it is no such.
+    /// An aggregate of a constant that is computed (`1 + 1`, a cast), which the engine works
+    /// out before it reads a row: it is the same over no rows. One that is written out is
+    /// proved (`stats_fixed`). `None` where it is no such.
     // unproved(pending #5242)
     fn of_constant(
         &mut self,
