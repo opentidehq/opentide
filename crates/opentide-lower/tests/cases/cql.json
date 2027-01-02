@@ -30000,5 +30000,91 @@
  "rows": [
   {"path": "C:*"}
  ]
-}
+},
+ {
+  "name": "a glob cell with two backslashes before a star asks for two backslashes",
+  "query": "!match(file=\"paths.csv\", field=path, column=pattern, mode=glob) | table([path])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "path": "C:\\\\a"
+    }
+   },
+   {
+    "fields": {
+     "path": "C:\\a"
+    }
+   },
+   {
+    "fields": {
+     "path": "C:*"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "paths.csv": [
+     {
+      "pattern": "C:\\\\*"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "path": "C:\\a"
+   },
+   {
+    "path": "C:*"
+   }
+  ]
+ },
+ {
+  "name": "a glob cell that ends in one backslash asks for that backslash",
+  "query": "!match(file=\"paths.csv\", field=path, column=pattern, mode=glob) | table([path])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "path": "C:\\"
+    }
+   },
+   {
+    "fields": {
+     "path": "C:"
+    }
+   },
+   {
+    "fields": {
+     "path": "C:\\\\"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "paths.csv": [
+     {
+      "pattern": "C:\\"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "path": "C:"
+   },
+   {
+    "path": "C:\\\\"
+   }
+  ]
+ }
 ]
